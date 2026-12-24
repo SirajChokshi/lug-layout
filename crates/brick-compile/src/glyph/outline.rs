@@ -60,6 +60,14 @@ fn advance([x, z]: [u32; 2], direction: u8) -> [u32; 2] {
     }
 }
 
+fn right_of(direction: u8) -> u8 {
+    (direction + 1) % DIRECTIONS
+}
+
+fn runs_along_x(direction: u8) -> bool {
+    direction == EAST || direction == WEST
+}
+
 #[derive(Default)]
 struct Boundary {
     edges: Vec<BoundaryEdge>,
@@ -109,9 +117,7 @@ impl Boundary {
             .get(&advance(edge.from, edge.direction))
             .copied()
             .unwrap_or([NO_EDGE, NO_EDGE]);
-        if second == NO_EDGE
-            || self.edges[first as usize].direction == (edge.direction + 1) % DIRECTIONS
-        {
+        if second == NO_EDGE || self.edges[first as usize].direction == right_of(edge.direction) {
             first
         } else {
             second
@@ -156,7 +162,7 @@ fn turns(origin: [u32; 2], directions: &[u8]) -> Vec<[u16; 2]> {
     let first = vertices
         .iter()
         .enumerate()
-        .filter(|(_, (_, direction))| *direction == EAST || *direction == WEST)
+        .filter(|(_, (_, direction))| runs_along_x(*direction))
         .min_by_key(|(_, ([x, z], direction))| (*z, *x, *direction))
         .map_or(0, |(k, _)| k);
     vertices.rotate_left(first);

@@ -1299,23 +1299,29 @@ fn top_assembly(model: &BakedModel, mut submodel: Option<usize>) -> Option<usize
 
 #[test]
 fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
-    let pipeline = Pipeline::new();
     let mut left_off = Vec::new();
-    for file in [
-        "4555-1.mpd",
-        "10133-1.mpd",
-        "10014-1.mpd",
-        "10020-1.mpd",
-        "10022-1_Dining-Car.mpd",
-        "10025-1_Baggage-Car.mpd",
-        "10205-1.mpd",
-        "10013-1.mpd",
-        "10016-1.mpd",
-        "10017-1.mpd",
-    ] {
+    let mut trains = 0;
+    let mut files: Vec<String> = fs::read_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/omr"),
+    )
+    .expect("the pinned OMR fixture models are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`")
+    .map(|entry| entry.expect("an OMR entry").file_name().into_string().expect("an OMR name"))
+    .filter(|file| file.ends_with(".mpd"))
+    .collect();
+    files.sort();
+    for file in &files {
         let text = corrected_omr(file);
+        let mut pipeline = Pipeline::new();
+        pipeline.add_inline_parts(&text);
         let (vehicles, issue) = pipeline.reported(&text);
-        assert!(!vehicles.is_empty(), "{file} has rolling stock");
+        if vehicles.is_empty() && issue.is_none() {
+            continue;
+        }
+        trains += 1;
+        assert!(!vehicles.is_empty(), "{file} has rolling stock: {issue:?}");
+        if let Some(issue) = &issue {
+            left_off.push(format!("{file}: {issue}"));
+        }
         let model = pipeline.identified_model(&text);
         let carried: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
         let assemblies: Vec<Option<usize>> = carried
@@ -1339,9 +1345,7 @@ fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
                 loose.join(", ")
             ));
         }
-        if let Some(issue) = issue.filter(|issue| issue.contains("left off the car")) {
-            left_off.push(format!("{file}: {issue}"));
-        }
     }
+    assert!(trains >= 10, "every pinned OMR train is read");
     assert_eq!(left_off, Vec::<String>::new());
 }

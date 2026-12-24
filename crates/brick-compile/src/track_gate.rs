@@ -7,6 +7,55 @@ use brick_solid::coaxial::RollingSurface;
 
 const HALVES: i64 = 2;
 
+#[derive(Clone, Copy, Debug)]
+struct Ratio {
+    numerator: i128,
+    denominator: i128,
+}
+
+impl Ratio {
+    fn whole(value: i128) -> Ratio {
+        Ratio {
+            numerator: value,
+            denominator: 1,
+        }
+    }
+
+    fn new(numerator: i128, denominator: i128) -> Ratio {
+        if denominator < 0 {
+            Ratio {
+                numerator: -numerator,
+                denominator: -denominator,
+            }
+        } else {
+            Ratio {
+                numerator,
+                denominator,
+            }
+        }
+    }
+
+    fn compare(self, other: Ratio) -> Ordering {
+        (self.numerator * other.denominator).cmp(&(other.numerator * self.denominator))
+    }
+
+    fn min(self, other: Ratio) -> Ratio {
+        if other.compare(self) == Ordering::Less {
+            other
+        } else {
+            self
+        }
+    }
+
+    fn max(self, other: Ratio) -> Ratio {
+        if other.compare(self) == Ordering::Greater {
+            other
+        } else {
+            self
+        }
+    }
+}
+
 struct Band {
     from: i128,
     to: i128,
@@ -68,12 +117,8 @@ fn breakpoints(bands: &[Band], lo: i128, hi: i128) -> Vec<i128> {
 fn dips_below(bands: &[Band], lo: i128, hi: i128, radius: i128) -> bool {
     breakpoints(bands, lo, hi).windows(2).any(|pair| {
         let (start, end) = (pair[0], pair[1]);
-        let exact = |numerator: i128, denominator: i128| {
-            ExactRational::new(numerator.into(), denominator.into())
-                .expect("a band crossing has a non-zero denominator")
-        };
-        let mut low = exact(start, 1);
-        let mut high = exact(end, 1);
+        let mut low = Ratio::whole(start);
+        let mut high = Ratio::whole(end);
         for band in bands
             .iter()
             .filter(|band| band.from <= start && end <= band.to)
@@ -87,17 +132,17 @@ fn dips_below(bands: &[Band], lo: i128, hi: i128, radius: i128) -> bool {
             if at_start < level && at_end < level {
                 continue;
             }
-            let crossing = exact(
+            let crossing = Ratio::new(
                 start * (at_end - at_start) + (level - at_start) * (end - start),
                 at_end - at_start,
             );
-            if at_start < level && crossing.compare(&high) == Ordering::Less {
-                high = crossing;
-            } else if at_start >= level && crossing.compare(&low) == Ordering::Greater {
-                low = crossing;
+            if at_start < level {
+                high = high.min(crossing);
+            } else {
+                low = low.max(crossing);
             }
         }
-        low.compare(&high) == Ordering::Less
+        low.compare(high) == Ordering::Less
     })
 }
 

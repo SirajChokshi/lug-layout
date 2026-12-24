@@ -216,6 +216,49 @@ impl Pipeline {
         bake_model_with(text, kept.options(&identified)).expect("the model reads")
     }
 
+    pub fn add_inline_parts(&mut self, text: &str) {
+        let mut sections: Vec<(String, String)> = Vec::new();
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix("0 FILE ") {
+                sections.push((name.trim().to_lowercase(), String::new()));
+            } else if let Some((_, body)) = sections.last_mut() {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        let official_of = |name: &str| match name.split_once(" - ") {
+            Some((_, part)) => part.to_string(),
+            None => name.to_string(),
+        };
+        let inline: Vec<(String, String)> = sections
+            .into_iter()
+            .skip(1)
+            .filter(|(name, _)| name.ends_with(".dat") || name.ends_with(".ldr"))
+            .collect();
+        for (name, body) in &inline {
+            let mut rewritten = String::new();
+            for line in body.lines() {
+                let mut out = line.to_string();
+                for (other, _) in &inline {
+                    if out.to_lowercase().ends_with(other.as_str()) {
+                        let keep = out.len() - other.len();
+                        out = format!("{}{}", &out[..keep], official_of(other));
+                        break;
+                    }
+                }
+                rewritten.push_str(&out);
+                rewritten.push('\n');
+            }
+            for path in [official_of(name), name.clone()] {
+                let path = format!("parts/{}", path.replace('\\', "/"));
+                self.library
+                    .0
+                    .entry(path)
+                    .or_insert_with(|| rewritten.clone());
+            }
+        }
+    }
+
     fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {
         let faces = self.faces(instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();

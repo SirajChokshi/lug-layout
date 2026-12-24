@@ -7,10 +7,10 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 
 #[derive(Debug, Default)]
 pub struct Element {
-    pub name: String,
+    name: String,
     attributes: Vec<(String, String)>,
-    pub children: Vec<Element>,
-    pub text: String,
+    children: Vec<Element>,
+    text: String,
 }
 
 impl Element {
@@ -19,11 +19,23 @@ impl Element {
         TreeBuilder::default().build(source.strip_prefix(BYTE_ORDER_MARK).unwrap_or(source))
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    pub fn children(&self) -> &[Element] {
+        &self.children
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     fn opened(start: &BytesStart<'_>) -> Result<Element, String> {
@@ -127,8 +139,8 @@ mod tests {
     fn text_keeps_references_and_normalises_line_ends() {
         let root = Element::parse(b"<a><b>x &amp; y&#13;\r\nz</b><c><![CDATA[<d>]]></c></a>")
             .expect("well-formed");
-        assert_eq!(&root.children[0].text, "x & y\r\nz");
-        assert_eq!(&root.children[1].text, "<d>");
+        assert_eq!(root.children()[0].text(), "x & y\r\nz");
+        assert_eq!(root.children()[1].text(), "<d>");
     }
 
     #[test]

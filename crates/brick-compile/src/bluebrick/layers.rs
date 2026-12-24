@@ -106,7 +106,7 @@ impl LayerReader for BrickLayerReader {
 
     fn read(&self, layer: &Node<'_>, context: LayerContext) -> Result<LayerRead, BlueBrickError> {
         let format = context.format;
-        let show_elevation = if format.version() >= 9 {
+        let show_elevation = if format.has_elevation_display() {
             layer.boolean("DisplayBrickElevation")?
         } else {
             false
@@ -115,7 +115,7 @@ impl LayerReader for BrickLayerReader {
         let mut references = Vec::new();
         let mut bricks = Vec::new();
         for (index, brick) in layer.required("Bricks")?.each("Brick").enumerate() {
-            let id = if format.version() >= 7 {
+            let id = if format.has_brick_ids() {
                 Some(brick.id_attribute()?)
             } else {
                 None
@@ -146,7 +146,7 @@ impl LayerReader for BrickLayerReader {
                 part: brick.string("PartNumber")?,
                 area,
                 orientation: brick.decimal("Orientation")?,
-                altitude: if format.version() >= 3 {
+                altitude: if format.has_altitude() {
                     brick.decimal("Altitude")?
                 } else {
                     DecimalText::zero()
@@ -216,7 +216,7 @@ impl LayerReader for TextLayerReader {
                 orientation: cell.decimal("Orientation")?,
                 color: cell.read("FontColor", format)?,
                 font: cell.read("Font", format)?,
-                alignment: match cell.required("TextAlignment")?.element.text.as_str() {
+                alignment: match cell.required("TextAlignment")?.text() {
                     "Near" => TextAlignment::Near,
                     "Far" => TextAlignment::Far,
                     _ => TextAlignment::Center,
@@ -255,7 +255,7 @@ impl LayerReader for RulerLayerReader {
                 }
                 Ok(())
             };
-            let shape = match ruler.element.name.as_str() {
+            let shape = match ruler.name() {
                 "LinearRuler" => {
                     attach(RulerEnd::From, "AttachedBrick1")?;
                     attach(RulerEnd::To, "AttachedBrick2")?;
@@ -315,9 +315,7 @@ fn read_ruler(
         unit: usize::try_from(unit.as_integer()?)
             .ok()
             .and_then(|index| DISTANCE_UNITS.get(index).copied())
-            .ok_or_else(|| {
-                unit.malformed(format!("{:?} isn't a distance unit", unit.element.text))
-            })?,
+            .ok_or_else(|| unit.malformed(format!("{:?} isn't a distance unit", unit.text())))?,
         measure_font: ruler.read("MeasureFont", format)?,
         measure_color: ruler.read("MeasureFontColor", format)?,
         shape,

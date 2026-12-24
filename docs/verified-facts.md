@@ -562,6 +562,7 @@ Bores found from round inward runs miss axle holes (polygons) and many pin-hole 
 | 15 Rebrickable crosswalk coverage | INCONCLUSIVE | Needs an API key |
 | 21 Table overhang and reach norms | UNVERIFIABLE | No source found |
 | 22 Rebrickable collection CSV export columns | INCONCLUSIVE | Rebrickable's help pages are behind a Cloudflare challenge |
+| Seven official-train connector-seat errata | APPLIED | `omr-errata.json` seats 10002-1, 4547-1 and 4543-1 magnet casings on their holders, 10002-1 and 4547-1 side stickers on the faces they cover, 7730-1 buffer beams on their plates, 10183-1's modern locomotive coupler assemblies on their cars, and 10001-1 and 4558-1 wheelsets in the 2878 axle slot. `every_pinned_official_train_keeps_its_parts_on_their_cars` reads every pinned OMR train with these errata. |
 | 10170-1 connector-seat erratum | APPLIED | `omr-errata.json` seats the magnet casing at line 138 onto its holder clip's measured seat. 10170-1 is only in the OMR library index, so the bundle's More sets list carries the erratum and an import of those pinned bytes applies it. The vehicle test `the_well_car_carries_the_containers_resting_in_its_wells_once_its_magnet_is_seated` records that the authored file names both lost couplers, and that the seated file reads both outer couplers and carries the containers resting in its wells. |
 
 ## Manual reads

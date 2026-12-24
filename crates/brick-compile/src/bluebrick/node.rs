@@ -10,7 +10,7 @@ pub trait FromNode: Sized {
 }
 
 pub struct Node<'a> {
-    pub element: &'a Element,
+    element: &'a Element,
     path: String,
 }
 
@@ -18,8 +18,12 @@ impl<'a> Node<'a> {
     pub fn root(element: &'a Element) -> Node<'a> {
         Node {
             element,
-            path: element.name.clone(),
+            path: element.name().to_string(),
         }
+    }
+
+    pub fn name(&self) -> &'a str {
+        self.element.name()
     }
 
     pub fn malformed(&self, problem: impl Into<String>) -> BlueBrickError {
@@ -31,9 +35,9 @@ impl<'a> Node<'a> {
 
     pub fn child(&self, name: &str) -> Option<Node<'a>> {
         self.element
-            .children
+            .children()
             .iter()
-            .find(|child| child.name == name)
+            .find(|child| child.name() == name)
             .map(|element| Node {
                 element,
                 path: format!("{}/{name}", self.path),
@@ -54,21 +58,21 @@ impl<'a> Node<'a> {
 
     pub fn elements(&self) -> impl Iterator<Item = Node<'a>> + '_ {
         let mut seen: FxHashMap<&str, usize> = FxHashMap::default();
-        self.element.children.iter().map(move |element| {
-            let position = seen.entry(&element.name).or_insert(0);
+        self.element.children().iter().map(move |element| {
+            let position = seen.entry(element.name()).or_insert(0);
             *position += 1;
             Node {
                 element,
-                path: format!("{}/{}[{position}]", self.path, element.name),
+                path: format!("{}/{}[{position}]", self.path, element.name()),
             }
         })
     }
 
     pub fn each<'s>(&'s self, name: &'s str) -> impl Iterator<Item = Node<'a>> + 's {
         self.element
-            .children
+            .children()
             .iter()
-            .filter(move |child| child.name == name)
+            .filter(move |child| child.name() == name)
             .enumerate()
             .map(move |(position, element)| Node {
                 element,
@@ -76,17 +80,24 @@ impl<'a> Node<'a> {
             })
     }
 
+    pub fn attribute(&self, name: &str) -> Option<&'a str> {
+        self.element.attribute(name)
+    }
+
     pub fn id_attribute(&self) -> Result<ItemId, BlueBrickError> {
         let text = self
-            .element
             .attribute("id")
             .ok_or_else(|| self.malformed("has no id attribute"))?;
         parse_id(text)
             .ok_or_else(|| self.malformed(format!("its id {text:?} isn't a whole number")))
     }
 
+    pub fn text(&self) -> &'a str {
+        self.element.text()
+    }
+
     pub fn as_reference(&self) -> Result<Option<ItemId>, BlueBrickError> {
-        let text = &self.element.text.trim();
+        let text = self.text().trim();
         if text.is_empty() {
             return Ok(None);
         }
@@ -96,9 +107,8 @@ impl<'a> Node<'a> {
     }
 
     pub fn as_decimal(&self) -> Result<DecimalText, BlueBrickError> {
-        DecimalText::parse(&self.element.text).ok_or_else(|| {
-            self.malformed(format!("{:?} isn't a finite decimal", self.element.text))
-        })
+        DecimalText::parse(self.text())
+            .ok_or_else(|| self.malformed(format!("{:?} isn't a finite decimal", self.text())))
     }
 
     pub fn as_number(&self) -> Result<f64, BlueBrickError> {
@@ -107,19 +117,18 @@ impl<'a> Node<'a> {
             .parse::<f64>()
             .ok()
             .filter(|number| number.is_finite())
-            .ok_or_else(|| self.malformed(format!("{:?} is out of range", self.element.text)))
+            .ok_or_else(|| self.malformed(format!("{:?} is out of range", self.text())))
     }
 
     pub fn as_integer(&self) -> Result<i32, BlueBrickError> {
-        self.element
-            .text
+        self.text()
             .trim()
             .parse::<i32>()
-            .map_err(|_| self.malformed(format!("{:?} isn't a 32-bit integer", self.element.text)))
+            .map_err(|_| self.malformed(format!("{:?} isn't a 32-bit integer", self.text())))
     }
 
     pub fn as_boolean(&self) -> Result<bool, BlueBrickError> {
-        match self.element.text.trim() {
+        match self.text().trim() {
             "true" | "1" => Ok(true),
             "false" | "0" => Ok(false),
             other => Err(self.malformed(format!("{other:?} isn't true or false"))),
@@ -127,7 +136,7 @@ impl<'a> Node<'a> {
     }
 
     pub fn as_hex(&self) -> Result<u32, BlueBrickError> {
-        let text = &self.element.text.trim();
+        let text = self.text().trim();
         let shaped = !text.is_empty()
             && text.len() <= HEX_DIGITS_IN_ARGB
             && text.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -138,7 +147,7 @@ impl<'a> Node<'a> {
     }
 
     pub fn string(&self, name: &str) -> Result<String, BlueBrickError> {
-        Ok(self.required(name)?.element.text.to_string())
+        Ok(self.required(name)?.text().to_string())
     }
 
     pub fn decimal(&self, name: &str) -> Result<DecimalText, BlueBrickError> {

@@ -239,6 +239,14 @@ fn piece_geometry(record: &TrackPieceRecord) -> Result<PieceGeometry, String> {
     Ok(PieceGeometry { connectors, hull })
 }
 
+fn decimal(text: &DecimalText) -> f64 {
+    text.as_str().parse().unwrap_or(f64::NAN)
+}
+
+fn precedes(a: &ConnectionRef, b: &ConnectionRef) -> bool {
+    (a.layer, a.brick, a.connection) < (b.layer, b.brick, b.connection)
+}
+
 fn rotated(point: PlaneStuds, steps: f64) -> PlaneStuds {
     let cos = cos(steps * step_radians());
     let sin = sin(steps * step_radians());
@@ -273,6 +281,14 @@ fn box_centre(hull: &[PlaneStuds], steps: f64) -> PlaneStuds {
     }
 }
 
+fn nearest_step(steps: f64) -> i64 {
+    normalize_heading(js_round(steps) as i64)
+}
+
+fn distance_studs(a: PlaneStuds, b: PlaneStuds) -> f64 {
+    planar_length(a.x - b.x, a.z - b.z)
+}
+
 fn brick_at(map: &BlueBrickMap, at: BrickRef) -> Option<&Brick> {
     match &map.layers.get(at.layer)?.content {
         LayerContent::Brick(layer) => layer.bricks.get(at.brick),
@@ -282,10 +298,8 @@ fn brick_at(map: &BlueBrickMap, at: BrickRef) -> Option<&Brick> {
 
 fn centre_studs(brick: &Brick) -> PlaneStuds {
     PlaneStuds {
-        x: brick.area.x.as_str().parse().unwrap_or(f64::NAN)
-            + brick.area.width.as_str().parse().unwrap_or(f64::NAN) / 2.0,
-        z: brick.area.y.as_str().parse().unwrap_or(f64::NAN)
-            + brick.area.height.as_str().parse().unwrap_or(f64::NAN) / 2.0,
+        x: decimal(&brick.area.x) + decimal(&brick.area.width) / 2.0,
+        z: decimal(&brick.area.y) + decimal(&brick.area.height) / 2.0,
     }
 }
 
@@ -316,8 +330,8 @@ fn nearest_ends(a: &TrackBrick, b: &TrackBrick) -> Pairing {
         .flat_map(|(i, end)| {
             theirs.iter().enumerate().map(move |(j, other)| Candidate {
                 ends: (i, j),
-                distance: planar_length(end.at.x - other.at.x, end.at.z - other.at.z),
-                facing: normalize_heading(js_round(end.steps - other.steps) as i64) == HALF_TURN,
+                distance: distance_studs(end.at, other.at),
+                facing: nearest_step(end.steps - other.steps) == HALF_TURN,
             })
         })
         .collect();
@@ -354,7 +368,7 @@ fn track_links(map: &BlueBrickMap, bricks: &[TrackBrick]) -> Vec<Link> {
                 connection,
             };
             let Some(to) = link.link else { continue };
-            if (from.layer, from.brick, from.connection) >= (to.layer, to.brick, to.connection) {
+            if !precedes(&from, &to) {
                 continue;
             }
             let other = BrickRef {
@@ -417,7 +431,7 @@ fn paired_edges(
 }
 
 fn anchor_pose(brick: &TrackBrick) -> Pose16 {
-    let heading = normalize_heading(js_round(brick.steps) as i64);
+    let heading = nearest_step(brick.steps);
     let middle = box_centre(&brick.geometry.hull, heading as f64);
     let x = js_round(brick.centre.x - middle.x) as i64;
     let z = js_round(brick.centre.z - middle.z) as i64;
@@ -431,9 +445,12 @@ fn laid_piece(brick: &TrackBrick, placement: Pose16) -> RelayedPiece {
         brick: brick.brick,
         piece: brick.piece,
         placement,
-        shift_studs: planar_length(
-            origin.x + middle.x - brick.centre.x,
-            origin.z + middle.z - brick.centre.z,
+        shift_studs: distance_studs(
+            PlaneStuds {
+                x: origin.x + middle.x,
+                z: origin.z + middle.z,
+            },
+            brick.centre,
         ),
     }
 }
@@ -489,10 +506,7 @@ impl Laying<'_> {
                 issues.push(RelayIssue::NotClosing {
                     from: link.from,
                     to: link.to,
-                    gap_studs: planar_length(
-                        to_studs(&end.position).x - to_studs(&theirs.position).x,
-                        to_studs(&end.position).z - to_studs(&theirs.position).z,
-                    ),
+                    gap_studs: distance_studs(to_studs(&end.position), to_studs(&theirs.position)),
                 });
             }
         }
@@ -607,7 +621,7 @@ pub fn relay(map: &BlueBrickMap, query: &RelayQuery) -> Result<Relay, String> {
                 geometry: &geometries[piece],
                 altitude: &brick.altitude,
                 centre: centre_studs(brick),
-                steps: brick.orientation.as_str().parse().unwrap_or(f64::NAN) / DEGREES_PER_STEP,
+                steps: decimal(&brick.orientation) / DEGREES_PER_STEP,
             }),
             Target::Part { part, .. } => part_targets.push((at, brick, part)),
         }
@@ -632,8 +646,7 @@ pub fn relay(map: &BlueBrickMap, query: &RelayQuery) -> Result<Relay, String> {
     let mut components = Vec::new();
     for quarter_turns_only in [true, false] {
         for (i, brick) in bricks.iter().enumerate() {
-            let quarter_turned =
-                normalize_heading(js_round(brick.steps) as i64) % QUARTER_TURN_STEPS == 0;
+            let quarter_turned = nearest_step(brick.steps) % QUARTER_TURN_STEPS == 0;
             if laying.placements[i].is_none() && (quarter_turned || !quarter_turns_only) {
                 components.push(laying.lay(i, &mut issues));
             }

@@ -26,7 +26,7 @@ impl FromNode for Color {
         let name = node.required("Name")?;
         Ok(if node.boolean("IsKnownColor")? {
             Color::Named {
-                name: name.element.text.to_string(),
+                name: name.text().to_string(),
             }
         } else {
             Color::Argb {
@@ -38,11 +38,10 @@ impl FromNode for Color {
 
 impl FromNode for Font {
     fn from_node(node: &Node<'_>, format: Format) -> Result<Font, BlueBrickError> {
-        let style = if format.version() >= 6 {
+        let style = if format.has_font_style() {
             let style = node.required("Style")?;
-            font_style(&style.element.text).ok_or_else(|| {
-                style.malformed(format!("{:?} isn't a font style", style.element.text))
-            })?
+            font_style(style.text())
+                .ok_or_else(|| style.malformed(format!("{:?} isn't a font style", style.text())))?
         } else {
             0
         };
@@ -102,7 +101,7 @@ impl FromNode for CellPoint {
 impl FromNode for Hull {
     fn from_node(node: &Node<'_>, format: Format) -> Result<Hull, BlueBrickError> {
         Ok(Hull {
-            visible: node.element.attribute("isVisible") == Some("true"),
+            visible: node.attribute("isVisible") == Some("true"),
             color: node.read("hullColor", format)?,
             thickness: node.integer("hullThickness")?,
         })

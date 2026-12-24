@@ -1820,7 +1820,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 273,
       "from": "1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
-      "to": "1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 160 -36 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -1831,7 +1831,7 @@
           "line": 125,
           "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
         },
-        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -1840,7 +1840,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 274,
       "from": "1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
-      "to": "1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 80 -36 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -1851,7 +1851,7 @@
           "line": 125,
           "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093C.DAT"
         },
-        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+        "summary": "Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2080,7 +2080,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 596,
       "from": "1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
-      "to": "1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 -150 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2091,7 +2091,7 @@
           "line": 624,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
         },
-        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2100,7 +2100,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 597,
       "from": "1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
-      "to": "1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 -70 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2111,7 +2111,7 @@
           "line": 624,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
         },
-        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+        "summary": "Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2140,7 +2140,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 362,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT",
-      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 8 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2151,7 +2151,7 @@
           "line": 268,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2160,7 +2160,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 363,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT",
-      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 8 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2171,7 +2171,7 @@
           "line": 268,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2200,7 +2200,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 599,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT",
-      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "to": "1 0 2 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2211,7 +2211,7 @@
           "line": 591,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
         },
-        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2220,7 +2220,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 600,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT",
-      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "to": "1 0 2 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2231,7 +2231,7 @@
           "line": 591,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
         },
-        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2260,7 +2260,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 565,
       "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT",
-      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 -2 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2271,7 +2271,7 @@
           "line": 414,
           "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2280,7 +2280,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 566,
       "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT",
-      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 -2 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2291,7 +2291,7 @@
           "line": 414,
           "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2380,7 +2380,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 620,
       "from": "1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
-      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
+      "to": "1 0 -622 -50 0 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2391,7 +2391,7 @@
           "line": 624,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
         },
-        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -2660,7 +2660,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 267,
       "from": "1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
-      "to": "1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 160 -36 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2671,7 +2671,7 @@
           "line": 119,
           "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
         },
-        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2680,7 +2680,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 268,
       "from": "1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
-      "to": "1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 80 -36 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2691,7 +2691,7 @@
           "line": 119,
           "text": "1 7 310 -86 0 -1 0 0 0 1 0 0 0 -1 4093c.dat "
         },
-        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate."
+        "summary": "Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2920,7 +2920,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 584,
       "from": "1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
-      "to": "1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 -150 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2931,7 +2931,7 @@
           "line": 612,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
         },
-        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2940,7 +2940,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 585,
       "from": "1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
-      "to": "1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 -70 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2951,7 +2951,7 @@
           "line": 612,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
         },
-        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate."
+        "summary": "Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878, whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
       }
     },
     {
@@ -2980,7 +2980,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 356,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat ",
-      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 8 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2991,7 +2991,7 @@
           "line": 262,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3000,7 +3000,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 357,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat ",
-      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 8 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3011,7 +3011,7 @@
           "line": 262,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3040,7 +3040,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 587,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat ",
-      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "to": "1 0 2 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3051,7 +3051,7 @@
           "line": 579,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
         },
-        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3060,7 +3060,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 588,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat ",
-      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "to": "1 0 2 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3071,7 +3071,7 @@
           "line": 579,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
         },
-        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3100,7 +3100,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 556,
       "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat ",
-      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 -2 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3111,7 +3111,7 @@
           "line": 405,
           "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3120,7 +3120,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 557,
       "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat ",
-      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 -2 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3131,7 +3131,7 @@
           "line": 405,
           "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -3220,7 +3220,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 608,
       "from": "1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
-      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
+      "to": "1 0 -622 -50 0 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -3231,7 +3231,7 @@
           "line": 612,
           "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
         },
-        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. The magnet casing also moves onto its holder 2920's measured seat."
       }
     },
     {
@@ -5506,6 +5506,1126 @@
           "text": "1 0 -0.002 -48 70 -1 0 0 0 1 0 0 0 -1 2920.dat"
         },
         "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 332,
+      "from": "1 16 104.5 28.5 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 102 28 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 332,
+          "text": "1 16 104.5 28.5 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT"
+        },
+        "seat": {
+          "line": 331,
+          "text": "1 16 70 24 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing 73092 is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the holder's clip."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 325,
+      "from": "1 16 104.5 28.5 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 102 28 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 325,
+          "text": "1 16 104.5 28.5 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT"
+        },
+        "seat": {
+          "line": 324,
+          "text": "1 16 70 24 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing 73092 is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the holder's clip."
+      }
+    },
+    {
+      "model": "4543-1",
+      "file": "4543-1.mpd",
+      "sha256": "18638cc480badcff817eab83e3c089d6d05c4630946e4ae61cfe20d6d22433b8",
+      "line": 91,
+      "from": "1 16 125.75 29 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 122 28 0 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 91,
+          "text": "1 16 125.75 29 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT"
+        },
+        "seat": {
+          "line": 92,
+          "text": "1 16 90 24 0 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing 73092 is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the holder's clip."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 154,
+      "from": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "to": "1 0 0 -62 -120 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 154,
+          "text": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat"
+        },
+        "seat": {
+          "line": 156,
+          "text": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 156). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 155,
+      "from": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "to": "1 0 0 -62 120 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 155,
+          "text": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat"
+        },
+        "seat": {
+          "line": 157,
+          "text": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 157). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 221,
+      "from": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "to": "1 0 0 -62 -120 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 221,
+          "text": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat"
+        },
+        "seat": {
+          "line": 229,
+          "text": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 229). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 228,
+      "from": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "to": "1 0 0 -62 120 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 228,
+          "text": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat"
+        },
+        "seat": {
+          "line": 230,
+          "text": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 230). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 322,
+      "from": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "to": "1 0 0 -62 -120 1 0 0 0 1 0 0 0 1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 322,
+          "text": "1 0 0 -62 -125 1 0 0 0 1 0 0 0 1 4022c01.dat"
+        },
+        "seat": {
+          "line": 326,
+          "text": "1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 326). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "7730-1",
+      "file": "7730-1.mpd",
+      "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
+      "line": 325,
+      "from": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "to": "1 0 0 -62 120 -1 0 0 0 1 0 0 0 -1 4022c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 325,
+          "text": "1 0 0 -62 125 -1 0 0 0 1 0 0 0 -1 4022c01.dat"
+        },
+        "seat": {
+          "line": 327,
+          "text": "1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat"
+        },
+        "summary": "The buffer beam 4022c01 is drawn 5 LDU along the car from the studs of the 3795 plate (line 327). It moves 5 LDU onto that plate's studs so the beam's underside studs seat."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 235,
+      "from": "1 0 540 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 540 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 235,
+          "text": "1 0 540 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 234,
+          "text": "1 0 540 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 234), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 238,
+      "from": "1 0 460 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 460 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 238,
+          "text": "1 0 460 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 237,
+          "text": "1 0 460 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 237), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 408,
+      "from": "1 0 70 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 70 -36 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 408,
+          "text": "1 0 70 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 407,
+          "text": "1 0 70 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 407), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 411,
+      "from": "1 0 150 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "to": "1 0 150 -36 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 411,
+          "text": "1 0 150 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 410,
+          "text": "1 0 150 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 410), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 444,
+      "from": "1 0 450 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 450 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 444,
+          "text": "1 0 450 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 436,
+          "text": "1 0 450 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 436), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 445,
+      "from": "1 0 530 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "to": "1 0 530 -36 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 445,
+          "text": "1 0 530 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT"
+        },
+        "seat": {
+          "line": 434,
+          "text": "1 0 530 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT"
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 434), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 229,
+      "from": "1 0 540 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 540 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 229,
+          "text": "1 0 540 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 228,
+          "text": "1 0 540 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 228), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 232,
+      "from": "1 0 460 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 460 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 232,
+          "text": "1 0 460 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 231,
+          "text": "1 0 460 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 231), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 399,
+      "from": "1 0 70 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 70 -36 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 399,
+          "text": "1 0 70 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 398,
+          "text": "1 0 70 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 398), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 402,
+      "from": "1 0 150 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "to": "1 0 150 -36 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 402,
+          "text": "1 0 150 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 401,
+          "text": "1 0 150 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 401), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 435,
+      "from": "1 0 450 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 450 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 435,
+          "text": "1 0 450 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 427,
+          "text": "1 0 450 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 427), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 436,
+      "from": "1 0 530 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "to": "1 0 530 -36 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 436,
+          "text": "1 0 530 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat "
+        },
+        "seat": {
+          "line": 425,
+          "text": "1 0 530 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat "
+        },
+        "summary": "The wheelset 70720c01 is drawn 2 LDU above the axle slot of its holder 2878 (line 425), whose measured slot is 34 LDU below the holder's top. The wheelset moves 2 LDU down into that slot."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 301,
+      "from": "1 7 -230 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "to": "1 7 -230 -163.1383 59.87 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 301,
+          "text": "1 7 -230 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 68,
+          "text": "1 7 -160 -159 49.87 1 0 0 0 1 0 0 0 1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 68), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 302,
+      "from": "1 7 229.8649 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "to": "1 7 229.8649 -163.1383 59.94 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 302,
+          "text": "1 7 229.8649 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 67,
+          "text": "1 7 160 -159 49.94 1 0 0 0 1 0 0 0 1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 67), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 303,
+      "from": "1 7 229.8649 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "to": "1 7 229.8649 -163.1383 -60.01 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 303,
+          "text": "1 7 229.8649 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 63,
+          "text": "1 7 160 -159 -50.01 -1 0 0 0 1 0 0 0 -1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 63), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 304,
+      "from": "1 7 -230 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "to": "1 7 -230 -163.1383 -60.06 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 304,
+          "text": "1 7 -230 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 62,
+          "text": "1 7 -160 -159 -50.06 -1 0 0 0 1 0 0 0 -1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 62), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 305,
+      "from": "1 47 -120 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 -120 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 305,
+          "text": "1 47 -120 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 306,
+      "from": "1 47 -40.5432 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 -40.5432 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 306,
+          "text": "1 47 -40.5432 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 307,
+      "from": "1 47 40.4324 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 40.4324 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 307,
+          "text": "1 47 40.4324 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 308,
+      "from": "1 47 119.8892 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 119.8892 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 308,
+          "text": "1 47 119.8892 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 309,
+      "from": "1 47 119.8892 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 119.8892 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 309,
+          "text": "1 47 119.8892 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 310,
+      "from": "1 47 40.4324 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 40.4324 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 310,
+          "text": "1 47 40.4324 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 311,
+      "from": "1 47 -40.5432 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 -40.5432 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 311,
+          "text": "1 47 -40.5432 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10002-1",
+      "file": "10002-1.mpd",
+      "sha256": "c86dbc1cc6a26eb43d6ede5c449992f7e7b24538897cd34007d6489720f638af",
+      "line": 312,
+      "from": "1 47 -120 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 -120 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 312,
+          "text": "1 47 -120 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 174,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 174), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 295,
+      "from": "1 7 -230 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "to": "1 7 -230 -163.1383 59.87 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 295,
+          "text": "1 7 -230 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 62,
+          "text": "1 7 -160 -159 49.87 1 0 0 0 1 0 0 0 1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 62), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 296,
+      "from": "1 7 229.8649 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "to": "1 7 229.8649 -163.1383 59.94 -1 0 0 0 0 -1 0 -1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 296,
+          "text": "1 7 229.8649 -163.1383 59.7214 -1 0 0 0 0 -1 0 -1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 61,
+          "text": "1 7 160 -159 49.94 1 0 0 0 1 0 0 0 1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 61), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 297,
+      "from": "1 7 229.8649 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "to": "1 7 229.8649 -163.1383 -60.01 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 297,
+          "text": "1 7 229.8649 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 57,
+          "text": "1 7 160 -159 -50.01 -1 0 0 0 1 0 0 0 -1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 57), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 298,
+      "from": "1 7 -230 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "to": "1 7 -230 -163.1383 -60.06 1 0 0 0 0 -1 0 1 0 821420c.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 298,
+          "text": "1 7 -230 -163.1383 -60.4116 1 0 0 0 0 -1 0 1 0 821420c.dat"
+        },
+        "seat": {
+          "line": 56,
+          "text": "1 7 -160 -159 -50.06 -1 0 0 0 1 0 0 0 -1 4625.DAT"
+        },
+        "summary": "The sticker 821420c is drawn off the outer face of the 4625 window (line 56), whose side face lies 10 LDU from the window's centre. The sticker moves onto that face so it lies on the side of the car."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 299,
+      "from": "1 47 -120 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 -120 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 299,
+          "text": "1 47 -120 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 300,
+      "from": "1 47 -40.5432 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 -40.5432 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 300,
+          "text": "1 47 -40.5432 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 301,
+      "from": "1 47 40.4324 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 40.4324 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 301,
+          "text": "1 47 40.4324 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 302,
+      "from": "1 47 119.8892 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "to": "1 47 119.8892 -79.7432 -56.06 1 0 0 0 0 -1 0 1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 302,
+          "text": "1 47 119.8892 -79.7432 -57.9462 1 0 0 0 0 -1 0 1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 303,
+      "from": "1 47 119.8892 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 119.8892 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 303,
+          "text": "1 47 119.8892 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 304,
+      "from": "1 47 40.4324 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 40.4324 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 304,
+          "text": "1 47 40.4324 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 305,
+      "from": "1 47 -40.5432 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 -40.5432 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 305,
+          "text": "1 47 -40.5432 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "4547-1",
+      "file": "4547-1.mpd",
+      "sha256": "258dbd4ed426ae7dcc0a8ff089fd6b19220ee7e18c9f992f9f3828f38fb464df",
+      "line": 306,
+      "from": "1 47 -120 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "to": "1 47 -120 -79.7432 55.94 -1 0 0 0 0 -1 0 -1 0 821420b.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 306,
+          "text": "1 47 -120 -79.7432 58.4877 -1 0 0 0 0 -1 0 -1 0 821420b.dat"
+        },
+        "seat": {
+          "line": 168,
+          "text": "1 7 0 -79 -0.06 1 0 0 0 1 0 0 0 1 2972.DAT"
+        },
+        "summary": "The sticker 821420b is drawn off the recessed side of the 2972 base (line 168), whose middle side face lies 56 LDU from the base's centre. The sticker moves onto that face so it lies on the base."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 568,
+      "from": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "to": "1 0 602 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 568,
+          "text": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT"
+        },
+        "seat": {
+          "line": 567,
+          "text": "1 0 570 -54 0 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame (line 567). The casing moves onto that seat so its pins mate with the holder."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 569,
+      "from": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "to": "1 0 602 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 569,
+          "text": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT"
+        },
+        "seat": {
+          "line": 567,
+          "text": "1 0 570 -54 0 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame (line 567). The casing moves onto that seat so its pins mate with the holder."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 559,
+      "from": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "to": "1 0 602 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 559,
+          "text": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat "
+        },
+        "seat": {
+          "line": 558,
+          "text": "1 0 570 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat "
+        },
+        "summary": "The magnet casing is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame (line 558). The casing moves onto that seat so its pins mate with the holder."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 560,
+      "from": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "to": "1 0 602 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 560,
+          "text": "1 0 604 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat "
+        },
+        "seat": {
+          "line": 558,
+          "text": "1 0 570 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat "
+        },
+        "summary": "The magnet casing is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame (line 558). The casing moves onto that seat so its pins mate with the holder."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 412,
+      "from": "1 0 0 -40 -85 1 0 0 0 1 0 0 0 1 4022.dat",
+      "to": "1 0 0 -40 -80 1 0 0 0 1 0 0 0 1 4022.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 412,
+          "text": "1 0 0 -40 -85 1 0 0 0 1 0 0 0 1 4022.dat"
+        },
+        "seat": {
+          "line": 407,
+          "text": "1 0 0 -32 -90 1 0 0 0 1 0 0 0 1 3009.dat"
+        },
+        "summary": "The buffer beam 4022 is drawn 5 LDU along the car from the studs of the 3009 brick (line 407). The coupler assembly moves 5 LDU onto those studs so the beam seats on the car."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 413,
+      "from": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat",
+      "to": "1 0 0 -24 -110 1 0 0 0 1 0 0 0 1 2920.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 413,
+          "text": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat"
+        },
+        "seat": {
+          "line": 407,
+          "text": "1 0 0 -32 -90 1 0 0 0 1 0 0 0 1 3009.dat"
+        },
+        "summary": "The magnet holder 2920 rides on the 4022 buffer beam, which is drawn 5 LDU along the car from the studs of the 3009 brick (line 407). The holder moves 5 LDU with the beam."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 414,
+      "from": "1 0 0 -20 -147 1 0 0 0 1 0 0 0 1 2959c01.dat",
+      "to": "1 0 0 -20 -142 1 0 0 0 1 0 0 0 1 2959c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 414,
+          "text": "1 0 0 -20 -147 1 0 0 0 1 0 0 0 1 2959c01.dat"
+        },
+        "seat": {
+          "line": 413,
+          "text": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat"
+        },
+        "summary": "The coupler assembly is drawn 5 LDU along the car from the studs of the 3009 brick under its 4022 buffer beam. The assembly moves 5 LDU with the beam so the magnet casing stays on its holder 2920 (line 413)."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 455,
+      "from": "1 0 0 -40 -85 1 0 0 0 1 0 0 0 1 4022.dat",
+      "to": "1 0 0 -40 -80 1 0 0 0 1 0 0 0 1 4022.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 455,
+          "text": "1 0 0 -40 -85 1 0 0 0 1 0 0 0 1 4022.dat"
+        },
+        "seat": {
+          "line": 450,
+          "text": "1 0 0 -32 -90 1 0 0 0 1 0 0 0 1 3009.dat"
+        },
+        "summary": "The buffer beam 4022 is drawn 5 LDU along the car from the studs of the 3009 brick (line 450). The coupler assembly moves 5 LDU onto those studs so the beam seats on the car."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 456,
+      "from": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat",
+      "to": "1 0 0 -24 -110 1 0 0 0 1 0 0 0 1 2920.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 456,
+          "text": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat"
+        },
+        "seat": {
+          "line": 450,
+          "text": "1 0 0 -32 -90 1 0 0 0 1 0 0 0 1 3009.dat"
+        },
+        "summary": "The magnet holder 2920 rides on the 4022 buffer beam, which is drawn 5 LDU along the car from the studs of the 3009 brick (line 450). The holder moves 5 LDU with the beam."
+      }
+    },
+    {
+      "model": "10183-1_Modern-urban-electric-locomotive",
+      "file": "10183-1_Modern-urban-electric-locomotive.mpd",
+      "sha256": "5c49e28e8b59d02b17995c10e8917ed57716075f3f60a6db2c73c74187c4cb04",
+      "line": 457,
+      "from": "1 0 0 -20 -147 1 0 0 0 1 0 0 0 1 2959c01.dat",
+      "to": "1 0 0 -20 -142 1 0 0 0 1 0 0 0 1 2959c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 457,
+          "text": "1 0 0 -20 -147 1 0 0 0 1 0 0 0 1 2959c01.dat"
+        },
+        "seat": {
+          "line": 456,
+          "text": "1 0 0 -24 -115 1 0 0 0 1 0 0 0 1 2920.dat"
+        },
+        "summary": "The coupler assembly is drawn 5 LDU along the car from the studs of the 3009 brick under its 4022 buffer beam. The assembly moves 5 LDU with the beam so the magnet casing stays on its holder 2920 (line 456)."
+      }
+    },
+    {
+      "model": "4533-1",
+      "file": "4533-1.mpd",
+      "sha256": "203982466582be02bfa38ba4122f02a9a6518723587074297fe660eca7df0fa9",
+      "line": 22,
+      "from": "1 0 -172.125 -42.75 0.04 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -167.875 -43 0.02 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 22,
+          "text": "1 0 -172.125 -42.75 0.04 0 0 1 0 1 0 -1 0 0 73092.DAT"
+        },
+        "seat": {
+          "line": 23,
+          "text": "1 0 -135.875 -47 0.02 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing 73092 is drawn off its holder 2920's measured seat at (0, 4, -32) in the holder's frame (line 23). The casing moves onto that seat so its pins mate with the holder."
       }
     }
   ]
