@@ -732,6 +732,56 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
+  it("lists the other tabs' matches under the open tab's when the open tab has few matches, and keeps a tab with many matches to its own", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+    const roadElsewhere = () =>
+      search
+        .snapshot()
+        .elsewhereRows.find((group) => group.tab === "road")
+        ?.rows.map((row) => (row.kind === "item" ? row.row.entry.category : row.kind)) ?? [];
+
+    search.setTab("sets");
+    search.setQuery("road");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    const onSets = {
+      road: roadElsewhere(),
+      roadCount: search.snapshot().counts.get("road") ?? 0,
+    };
+
+    search.setTab("road");
+    search.setQuery("road");
+    const onRoad = { many: (search.snapshot().counts.get("road") ?? 0) > 5, tabs: elsewhereTabs() };
+
+    search.setTab("all");
+    const onAll = elsewhereTabs();
+
+    expect(onSets.road.length).toBe(onSets.roadCount);
+    expect(onSets.road.length).toBeGreaterThan(0);
+    expect(new Set(onSets.road)).toEqual(new Set(["road"]));
+    expect(onRoad).toEqual({ many: true, tabs: [] });
+    expect(onAll).toEqual([]);
+  }, 120_000);
+
+  it("lists no other tab's matches on the Parts tab while its library search is loading, while the settled Sets tab still lists the Road tab's plates", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+
+    search.setTab("parts");
+    search.setQuery("road");
+    const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+
+    search.setTab("sets");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    const settledSets = elsewhereTabs();
+
+    expect(whileLoading).toEqual({ library: "loading", tabs: [] });
+    expect(settledSets).toContain("road");
+  }, 120_000);
+
   it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);

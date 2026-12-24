@@ -113,6 +113,16 @@ export interface FarModelPlacement {
   readonly chunkKeys: ReadonlyArray<number>;
 }
 
+const CROSSING_RAMP_PREVIEW_BASE = -(2 ** 48);
+
+export function crossingRampPreviewChunk(chunk: number): number {
+  return CROSSING_RAMP_PREVIEW_BASE - chunk;
+}
+
+export function isCrossingRampPreviewChunk(key: number): boolean {
+  return key <= CROSSING_RAMP_PREVIEW_BASE;
+}
+
 export interface ChunkInstances {
   readonly originX: number;
   readonly originZ: number;
@@ -280,11 +290,21 @@ export interface GroundRect {
   readonly maxZ: number;
 }
 
+export interface GroundUnderlay {
+  readonly image: Blob;
+  readonly cornerX: number;
+  readonly cornerZ: number;
+  readonly lduPerPixel: number;
+  readonly opacity: number;
+  readonly undrawn: () => void;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
+  readonly underlay?: GroundUnderlay;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";
