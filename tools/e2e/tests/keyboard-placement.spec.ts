@@ -33,11 +33,20 @@ function customTower(): string {
 
 async function tabTo(page: Page, selector: string): Promise<void> {
   for (let tab = 0; tab < TAB_LIMIT; tab++) {
-    const reached = await page.evaluate(
-      (wanted) => document.activeElement?.matches(wanted) ?? false,
-      selector,
-    );
-    if (reached) return;
+    const state = await page.evaluate((wanted) => {
+      const active = document.activeElement;
+      const section = active?.closest<HTMLDetailsElement>("details.palette-section") ?? null;
+      return {
+        reached: active?.matches(wanted) ?? false,
+        openSectionWithout:
+          active?.tagName === "SUMMARY" &&
+          section !== null &&
+          section.open &&
+          section.querySelector(wanted) === null,
+      };
+    }, selector);
+    if (state.reached) return;
+    if (state.openSectionWithout) await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
   }
   throw new Error(`Tab never reached ${selector}`);
@@ -142,6 +151,12 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   await page.keyboard.press("Enter");
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
   await expectCursorAimed(page);
+  for (let step = 0; step < 6; step++) await page.keyboard.press("Shift+ArrowRight");
+  await placeWithEnter(editor, page);
+  await expect(page.locator(".hotbar .hotbar-slot").nth(1)).toHaveAttribute(
+    "data-item",
+    OTHER_BASEPLATE,
+  );
 
   await dropHeld(page);
   await page.locator("#library input").first().focus();
