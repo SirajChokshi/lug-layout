@@ -7,7 +7,8 @@ use brick_layout::units::{
     PLATE_SIXTEENTHS, REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS,
 };
 use brick_layout::{
-    Collide, Completion, Held, LatticePose, PartFrame, PartKey, PlacementId, QuarterTurn, Verdict,
+    group_member, Collide, Completion, Held, LatticePose, PartFrame, PartKey, PlacementId,
+    QuarterTurn, Verdict, GROUP_FRAME, GROUP_HELD,
 };
 use support::{fixture, library_faces, model_faces, model_parts, part_faces, Scene};
 
@@ -491,4 +492,101 @@ fn a_module_held_with_its_origin_on_the_last_stud_in_reach_gets_every_pin_though
     assert!(beyond.completions.is_empty());
     assert!(beyond.unmet.is_empty());
     assert_eq!(beyond_count, 0);
+}
+
+fn group_scene() -> (Scene, PartKey, PartKey) {
+    let source = fixture(CUSTOM);
+    let parts = part_faces(
+        model_parts(&source)
+            .iter()
+            .map(String::as_str)
+            .chain(["3003.dat"]),
+    );
+    let mut scene = Scene::new();
+    let module = scene.load("module", &model_faces(&source, &parts));
+    let anchor = scene.load("3003.dat", &parts["3003.dat"]);
+    for (name, faces) in &parts {
+        scene.load(name, faces);
+    }
+    scene.place(PLACED, module, upright(0, 0, 0));
+    (scene, module, anchor)
+}
+
+fn carried_group(scene: &mut Scene, module: PartKey, anchor: PartKey, members: &[LatticePose]) {
+    scene.place(GROUP_FRAME.0, anchor, upright(0, 4000, 0));
+    for (index, &pose) in members.iter().enumerate() {
+        let index = u32::try_from(index).expect("a few members");
+        scene.place(group_member(index).0, module, pose);
+    }
+}
+
+#[test]
+fn a_moved_group_offers_pins_for_every_member_it_carries_and_none_inside_the_group() {
+    let (mut scene, module, anchor) = group_scene();
+    let beside = upright(0, CUSTOM_DEPTH_LDU, 0);
+    carried_group(
+        &mut scene,
+        module,
+        anchor,
+        &[
+            upright(0, 4000 + CUSTOM_DEPTH_LDU, 0),
+            upright(0, 4000 + 2 * CUSTOM_DEPTH_LDU, 0),
+        ],
+    );
+    let alone = scene
+        .hold_through_registry(held(module, beside))
+        .completions;
+    let group = Held {
+        placement: GROUP_HELD,
+        part: anchor,
+        pose: upright(0, 0, 0),
+    };
+    let (out, count) = scene.hold_group(group);
+    assert_eq!(joins(&alone).len(), 3);
+    assert_eq!(joins(&out.completions).len(), joins(&alone).len());
+    assert_eq!(count, 3);
+    for completion in &out.completions {
+        let sides = completion.joins.map(|(placement, _)| placement.0);
+        assert!(sides.contains(&PLACED), "{completion:?}");
+        assert!(sides.contains(&group_member(0).0), "{completion:?}");
+    }
+    let shifted: BTreeSet<[i32; 3]> = alone
+        .iter()
+        .map(|c| c.origin().expect("a seated pin"))
+        .collect();
+    let found: BTreeSet<[i32; 3]> = out
+        .completions
+        .iter()
+        .map(|c| c.origin().expect("a seated pin"))
+        .collect();
+    assert_eq!(found, shifted);
+}
+
+#[test]
+fn a_group_staged_at_a_quarter_turn_carries_its_members_to_the_held_frame() {
+    let (mut scene, module, anchor) = group_scene();
+    let straight = scene.hold_through_registry(held(module, upright(0, CUSTOM_DEPTH_LDU, 0)));
+    scene.place(
+        GROUP_FRAME.0,
+        anchor,
+        LatticePose::new(4000, 0, 0, QuarterTurn::R90),
+    );
+    scene.place(
+        group_member(0).0,
+        module,
+        LatticePose::new(4000 + CUSTOM_DEPTH_LDU, 0, 0, QuarterTurn::R90),
+    );
+    let (turned, count) = scene.hold_group(Held {
+        placement: GROUP_HELD,
+        part: anchor,
+        pose: upright(0, 0, 0),
+    });
+    assert_eq!(count, 3);
+    let origins = |found: &[Completion]| -> BTreeSet<[i32; 3]> {
+        found
+            .iter()
+            .map(|c| c.origin().expect("a seated pin"))
+            .collect()
+    };
+    assert_eq!(origins(&turned.completions), origins(&straight.completions));
 }
