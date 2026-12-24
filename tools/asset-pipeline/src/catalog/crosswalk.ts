@@ -270,6 +270,14 @@ function isUnresolved(part: CrosswalkPart): boolean {
   );
 }
 
+function rejectsIdsOf(part: CrosswalkPart, other: CrosswalkPart): boolean {
+  const { rebrickable = [], bricklink = [] } = part.rejectedAssemblyIds ?? {};
+  return (
+    (other.rebrickable !== null && rebrickable.includes(other.rebrickable)) ||
+    (other.bricklink !== null && bricklink.includes(other.bricklink))
+  );
+}
+
 class PartResolver {
   private readonly rebrickableByLdraw = new Map<string, string[]>();
   private readonly bricklinkByRebrickable = new Map<string, ReadonlyArray<string>>();
@@ -343,6 +351,27 @@ class PartResolver {
   }
 
   resolve(id: string): CrosswalkPart {
+    const own = this.resolveFile(id);
+    const target = canonicalTarget(id, this.inputs.ldrawParts);
+    return target === id ? own : this.completedByMove(own, target);
+  }
+
+  private completedByMove(own: CrosswalkPart, target: string): CrosswalkPart {
+    const moved = this.resolveFile(target);
+    const agrees = (["rebrickable", "bricklink"] as const).every(
+      (system) => own[system] === null || own[system] === moved[system],
+    );
+    if (!agrees || own.components !== undefined || rejectsIdsOf(own, moved)) return own;
+    return {
+      ...moved,
+      via: {
+        rebrickable: own.via.rebrickable ?? (moved.rebrickable === null ? null : `moved:${target}`),
+        bricklink: moved.via.bricklink,
+      },
+    };
+  }
+
+  private resolveFile(id: string): CrosswalkPart {
     const direct = this.resolveDirect(id);
     if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
     return this.fromReplacement(id) ?? this.fromAgreeingVariants(id) ?? direct;

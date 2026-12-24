@@ -94,6 +94,9 @@ const inputs: CrosswalkInputs = {
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
+    ["2495c00", facts("~Moved to 2495c01")],
+    ["2495old", facts("~Moved to 2495", "Rebrickable 2495")],
+    ["2454old", facts("~Moved to 2454")],
     ["2889", facts("Animal Dog Alsatian Puppy")],
     ["2557c01", facts("Train Coupling Assembly", "Rebrickable 2557c02")],
     ["3815bpc44", facts("Minifig Hips with Pattern")],
@@ -211,6 +214,19 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.parts["ldraw:2495c01"]?.components).toEqual([
       { part: "ldraw:2495", color: 16 },
       { part: "ldraw:2496", color: 0 },
+    ]);
+  });
+
+  it("gives a file that moved whatever ids or component parts the file it moved to has", () => {
+    expect(
+      ["2495c00", "2495old", "2454old"].map((id) => {
+        const part = crosswalk.parts[`ldraw:${id}`];
+        return [part?.rebrickable, part?.bricklink, part?.components?.length];
+      }),
+    ).toEqual([
+      [null, null, 2],
+      ["2495", "2495", undefined],
+      [null, "2454", undefined],
     ]);
   });
 
