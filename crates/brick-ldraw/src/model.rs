@@ -5,7 +5,7 @@ use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::Affine;
+use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
@@ -17,9 +17,7 @@ const UNOFFICIAL_PREFIX: &str = "unofficial_";
 const PART_FILE_EXTENSION: &str = ".dat";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const EXACT_PRINT_DECIMALS: u32 = 2;
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions<'a> {
