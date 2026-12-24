@@ -296,6 +296,7 @@ export const WorldHeader = v.pipe(
     "activePlan",
     "tableTypes",
     "event",
+    "underlay",
     "allowThirdParty",
     "leftOut",
   ]),

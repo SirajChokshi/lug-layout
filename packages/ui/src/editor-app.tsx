@@ -20,6 +20,7 @@ import {
   type IEditor,
   type IEditorCamera,
   type IEventDetails,
+  type IUnderlayService,
   type IHotbar,
   type IContributorRoster,
   type IInputController,
@@ -138,6 +139,7 @@ interface EditorAppProps {
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly events: IEventDetails;
+  readonly underlay: IUnderlayService;
   readonly layoutSize: ILayoutSize;
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
@@ -371,6 +373,7 @@ function EditorShell({
   sheets,
   sheetSets,
   events,
+  underlay,
   layoutSize,
   bomService,
   ownedParts,
@@ -756,6 +759,7 @@ function EditorShell({
                 plans={plans}
                 sheets={sheets}
                 sheetSets={sheetSets}
+                underlay={underlay}
                 ready={snapshot.status === "ready"}
                 readOnly={snapshot.readOnly}
                 armedType={snapshot.armedTable?.typeId ?? null}
@@ -817,7 +821,6 @@ function EditorShell({
         <LiveSnapshot editor={editor}>
           {(live) => (
             <ToolStatus
-              editor={editor}
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
