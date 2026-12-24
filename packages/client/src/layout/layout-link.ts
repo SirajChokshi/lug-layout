@@ -181,6 +181,7 @@ const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
 const BATCH_WORDS = 256;
+const NO_HOVER = new Float64Array(0);
 const NO_TRANSFERS: Transferable[] = [];
 const EVERY_TURN = 4;
 const NEXT_TURN = 1;
@@ -1423,6 +1424,7 @@ export class LayoutLink {
       this.turnFollowUp = false;
     }
     const words = reply.words;
+    const request = this.flightHovers[at] ?? NO_HOVER;
     const answers = words[HOVER_REPLY.answers] ?? 0;
     let cursor = HOVER_REPLY.header;
     for (let a = 0; a < answers; a++) {
@@ -1433,7 +1435,7 @@ export class LayoutLink {
       const argsAt = this.hoverArenaCount;
       this.reserveHoverArena(argCount);
       const arena = this.hoverArena;
-      for (let k = 0; k < shared; k++) arena[argsAt + k] = this.hoverRequest[k] ?? 0;
+      for (let k = 0; k < shared; k++) arena[argsAt + k] = request[k] ?? 0;
       for (let k = 0; k < tail; k++) arena[argsAt + shared + k] = words[cursor + 3 + k] ?? 0;
       cursor += 3 + tail;
       const answerCount = words[cursor] ?? 0;
@@ -1472,7 +1474,9 @@ export class LayoutLink {
     }
   }
 
-  private hoverRequest = new Float64Array(BATCH_WORDS);
+  private readonly flightHovers: Array<Float64Array | undefined> = Array.from({
+    length: FLIGHTS,
+  });
   private hoverArena = new Float64Array(BATCH_WORDS * 4);
   private hoverArenaCount = 0;
   private hoverView = new Float64Array(BATCH_WORDS);
@@ -1488,9 +1492,14 @@ export class LayoutLink {
     words: new Float64Array(0),
   };
 
-  private rememberHover(words: Float64Array, from: number, count: number): void {
-    if (this.hoverRequest.length < count) this.hoverRequest = new Float64Array(count * 2);
-    for (let k = 0; k < count; k++) this.hoverRequest[k] = words[from + k] ?? 0;
+  private rememberHover(flight: number, words: Float64Array, from: number, count: number): void {
+    const at = flight % FLIGHTS;
+    let request = this.flightHovers[at];
+    if (request === undefined || request.length < count) {
+      request = new Float64Array(Math.max(BATCH_WORDS, count * 2));
+      this.flightHovers[at] = request;
+    }
+    for (let k = 0; k < count; k++) request[k] = words[from + k] ?? 0;
   }
 
   private reserveHoverArena(count: number): void {
@@ -1625,7 +1634,12 @@ export class LayoutLink {
         this.roadLiftTemplate = null;
         batch.words[countAt] = batch.count - countAt - 1;
         this.hoverPending = slot;
-        this.rememberHover(batch.words, countAt + 1, batch.count - countAt - 1);
+        this.rememberHover(
+          batch.words[countAt - 1] ?? 0,
+          batch.words,
+          countAt + 1,
+          batch.count - countAt - 1,
+        );
         this.turnFollowUp = (plan.flags & HOVER_PLAN.turn) !== 0;
         this.owedReplies++;
         this.flush();

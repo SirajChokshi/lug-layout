@@ -7772,8 +7772,19 @@ export class Editor implements IEditor, IEditedWorld {
         () => {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
-          this.continueHold(id);
-          if (queued?.item === id) this.replayQueued(queued);
+          let holding = true;
+          this.settleEdit(() => {
+            if (holding) {
+              const pending = this.state.pendingItem;
+              if (pending !== id && !(pending === null && this.active?.id === id)) {
+                holding = false;
+                return;
+              }
+              if (pending === id) this.continueHold(id);
+              holding = false;
+            }
+            if (queued?.item === id) this.replayClick(queued);
+          });
         },
         (error: unknown) => {
           if (this.state.pendingItem !== id) return;

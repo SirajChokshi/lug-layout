@@ -1123,7 +1123,8 @@ export class LayoutSession {
     collected.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
     this.hoverAnswers = 0;
     this.hoverError = null;
-    this.hoverBase = args;
+    if (this.hoverBase.length < args.length) this.hoverBase = new Float64Array(args.length);
+    this.hoverBase.set(args);
     const announced = this.announced;
     this.collected = collected;
     this.liftedOwners.length = 0;
