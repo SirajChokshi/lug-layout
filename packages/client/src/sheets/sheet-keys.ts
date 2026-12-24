@@ -191,7 +191,8 @@ function entryGroups(
 type PlacementRow =
   | { readonly kind: "title"; readonly text: string }
   | { readonly kind: "header" }
-  | { readonly kind: "group"; readonly title: string; readonly continued: boolean }
+  | { readonly kind: "group"; readonly text: string }
+  | { readonly kind: "group-continuation"; readonly text: string }
   | {
       readonly kind: "placement";
       readonly placed: PlacedEntry;
@@ -201,12 +202,21 @@ type PlacementRow =
   | { readonly kind: "continuation"; readonly text: string; readonly group: string | null }
   | { readonly kind: "total" };
 
-const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set(["title", "header", "group"]);
-const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set(["continuation"]);
+const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set([
+  "title",
+  "header",
+  "group",
+  "group-continuation",
+]);
+const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set([
+  "group-continuation",
+  "continuation",
+]);
 
 interface KeyColumns {
   readonly partsRight: number;
   readonly label: number;
+  readonly labelWidth: number;
   readonly where: number;
   readonly width: number;
 }
@@ -265,7 +275,7 @@ export class PlacementKey implements KeyTable {
     const rows: PlacementRow[] = [
       ...(continuing && placementsContinue ? [{ kind: "header" } satisfies PlacementRow] : []),
       ...(continuing && midGroup !== null
-        ? [{ kind: "group", title: midGroup, continued: true } satisfies PlacementRow]
+        ? [{ kind: "group", text: this.continuedTitle(midGroup) } satisfies PlacementRow]
         : []),
       ...shown,
     ];
@@ -321,14 +331,41 @@ export class PlacementKey implements KeyTable {
     const width = Math.max(
       Math.min(fixed + natural, Math.max(maxWidthMm, fixed + narrowest)),
       Math.min(titleWidth, maxWidthMm),
+      label + this.widthOf(this.totalLine, size),
     );
-    const labelWidth = Math.max(width - fixed, narrowest);
-    return { partsRight, label, where: label + labelWidth + gap, width };
+    const labelWidth = Math.max(
+      width - fixed,
+      Math.min(natural, Math.max(maxWidthMm - fixed, narrowest)),
+    );
+    return { partsRight, label, labelWidth, where: label + labelWidth + gap, width };
+  }
+
+  private groupRows(title: string): ReadonlyArray<PlacementRow> {
+    const { lines } = wrappedName(
+      this.typeface,
+      title,
+      this.keyType.type.smallMm,
+      this.columns.width,
+    );
+    return lines.map((line, i): PlacementRow => ({
+      kind: i === 0 ? "group" : "group-continuation",
+      text: line,
+    }));
+  }
+
+  private continuedTitle(title: string): string {
+    const { smallMm } = this.keyType.type;
+    const room = this.columns.width - this.widthOf(CONTINUED, smallMm);
+    return `${this.typeface.fitted(title, smallMm, room)}${CONTINUED}`;
+  }
+
+  private get totalLine(): string {
+    return `Total: ${plural(this.placementCount, "placement", "placements")}`;
   }
 
   private rowsFor(groups: ReadonlyArray<EntryGroup>): ReadonlyArray<PlacementRow> {
     const size = this.keyType.type.smallMm;
-    const labelWidth = this.columns.where - this.columns.label;
+    const { labelWidth } = this.columns;
     const rows: PlacementRow[] = [
       ...this.typeface
         .wrapped(PLACEMENT_TITLE, this.keyType.type.textMm, this.columns.width)
@@ -336,7 +373,7 @@ export class PlacementKey implements KeyTable {
       { kind: "header" },
     ];
     for (const group of groups) {
-      if (group.title !== null) rows.push({ kind: "group", title: group.title, continued: false });
+      if (group.title !== null) rows.push(...this.groupRows(group.title));
       for (const placed of group.entries) {
         const [label = "", ...more] = wrappedName(
           this.typeface,
@@ -373,14 +410,8 @@ export class PlacementKey implements KeyTable {
           ...(this.positions ? [text([columns.where, y], HEADERS.where, keyType.smallBold)] : []),
         ];
       case "group":
-        return [
-          text(
-            [0, y],
-            row.continued ? `${row.title}${CONTINUED}` : row.title,
-            keyType.smallBold,
-            "key-group",
-          ),
-        ];
+      case "group-continuation":
+        return [text([0, y], row.text, keyType.smallBold, "key-group")];
       case "placement": {
         const { entry, where } = row.placed;
         return [
@@ -412,11 +443,7 @@ export class PlacementKey implements KeyTable {
                   keyType.smallBoldEnd,
                 ),
               ]),
-          text(
-            [columns.label, y],
-            `Total: ${plural(this.placementCount, "placement", "placements")}`,
-            keyType.smallBold,
-          ),
+          text([columns.label, y], this.totalLine, keyType.smallBold),
         ];
       default: {
         const unhandled: never = row;

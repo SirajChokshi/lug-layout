@@ -900,6 +900,39 @@ describe("a sheet fitted to one page", () => {
     });
   });
 
+  it("keeps every line of the key inside the margins, for a plan with nothing placed yet and for one whose table has a long name, on every paper either way up", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const longNamed = sheetWith([{ ...COTTAGE, rings: square(600, 600, 160) }]);
+    const sheets = [
+      sheetWith([]),
+      {
+        ...longNamed,
+        tables: longNamed.tables.map((table) => ({
+          ...table,
+          name: `${"Folding trestle from the community hall store room, ".repeat(3)}${table.name}`,
+        })),
+      },
+    ];
+    const outside = sheets.flatMap((sheet) =>
+      (["a4", "a3", "letter"] as const).flatMap((paper) =>
+        (["portrait", "landscape"] as const).flatMap((orientation) =>
+          composer
+            .compose(sheet, { kind: "fit", paper, orientation }, WHOLE_PLAN_SELECTION)
+            .pages.flatMap((page) =>
+              walk(page.items).flatMap(({ item, transform, roles }) => {
+                const box = bounds.boxOf(item, transform);
+                if (item.kind !== "text" || !roles.includes("key") || box === null) return [];
+                const right = page.size.widthMm - 10 + WITHIN_MM;
+                return box.x + box.width > right ? [`${paper} ${orientation}: ${item.text}`] : [];
+              }),
+            ),
+        ),
+      ),
+    );
+
+    expect(outside).toEqual([]);
+  });
+
   it("puts a key too long for the plan's page whole on pages of its own, listing every placement once and in order", () => {
     const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
       number: i + 1,
