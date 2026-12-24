@@ -1,6 +1,7 @@
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -424,7 +425,7 @@ function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanR
   const { aisles } = grown.footprint;
   const aisle: PlanAisle = {
     id: aisleId,
-    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    name: lowestFreeName(AISLE_NOUN, aisles),
     rect: mmRectFromWorld(grown, rect),
     side: DRAWN_AISLE_SIDE,
   };
@@ -1373,7 +1374,7 @@ export class PlanService implements IPlanService {
     const active = this.active;
     if (active === null) {
       const region = this.newRegion({
-        name: lowestFreePlanName(this.regions),
+        name: lowestFreeName(PLAN_NOUN, this.regions),
         roomWidthMm: 0,
         roomDepthMm: 0,
         originChunkX: chunkOf(rect.minX),

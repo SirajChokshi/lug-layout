@@ -247,8 +247,8 @@ test("the two dead-end sidings of my own yard, marked as dead ends by design, ar
     moved: [tally(moved, "trackOpenEnd"), await counts.getAttribute("data-dead-ends")],
   }).toEqual({
     laid: [
-      ["warning", "Dead-end siding at (1280 mm, 576 mm) on my-yard.ldr at stud 0, 0"],
-      ["warning", "Dead-end siding at (1408 mm, 576 mm) on my-yard.ldr at stud 0, 0"],
+      ["warning", "Dead-end siding at stud 0, -24 on my-yard.ldr at stud 0, 0"],
+      ["warning", "Dead-end siding at stud 16, -24 on my-yard.ldr at stud 0, 0"],
     ],
     oneMarked: ["0 errors, 1 warnings", "1"],
     bothMarked: ["0 errors, 0 warnings", "2"],

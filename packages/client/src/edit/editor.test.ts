@@ -28224,10 +28224,6 @@ async function brickBesideRun() {
 
 const RUN_PLAN_ORIGIN_CHUNK = -2;
 
-function runPlanMm(ldu: number): number {
-  return (ldu - RUN_PLAN_ORIGIN_CHUNK * CHUNK_LDU) / LDU_PER_MM;
-}
-
 describe("selection groups with laid track", () => {
   it("shows plan listeners only the track rows a group nudge or delete of a user's brick and laid track leaves", async () => {
     const { editor, backend, container } = await brickBesideRun();
@@ -28255,8 +28251,8 @@ describe("selection groups with laid track", () => {
     editor.deleteSelection(0);
 
     const runEnds = (zLdu: number) => [
-      `Open end at (${runPlanMm(-24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #1`,
-      `Open end at (${runPlanMm(24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #3`,
+      `Open end at stud -24, ${zLdu / STUD} on Train Track 9V Straight #1`,
+      `Open end at stud 24, ${zLdu / STUD} on Train Track 9V Straight #3`,
     ];
 
     expect(before).toEqual(runEnds(0));

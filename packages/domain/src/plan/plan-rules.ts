@@ -1684,10 +1684,10 @@ function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
 
 function modelNoMoveText({ offTables, disconnects }: NearestMoves): string {
   if (disconnects && offTables) {
-    return "no move of the model alone keeps its connections and keeps it on the tables";
+    return "no move of the model alone off this seam keeps its connections and keeps it on the tables";
   }
   if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps it on the tables";
+  if (offTables) return "no move just off this seam keeps it on the tables";
   return "no single move clears every seam";
 }
 

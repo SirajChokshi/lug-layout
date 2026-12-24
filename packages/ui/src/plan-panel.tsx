@@ -14,13 +14,14 @@ import {
   planTally,
   lduFromMm,
   loopKey,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
   placementKeyText,
   planCoverage,
-  planPointText,
+  studPointText,
   planVerdict,
   planVerdictReason,
   planVerdictText,
@@ -434,7 +435,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: lowestFreePlanName(plans.plans()),
+            name: lowestFreeName(PLAN_NOUN, plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -948,9 +949,7 @@ function VenueSection<L extends VenueList, T extends string>({
           <button
             type="button"
             data-action={`add-${list}`}
-            onClick={() =>
-              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
-            }
+            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
           >
             Add {noun.toLowerCase()}
           </button>
@@ -1437,7 +1436,7 @@ function MarkedEndRow({
   return (
     <li data-marked-end={mark.kind} data-stale={mark.stale}>
       <span>
-        {what} at {planPointText(plan, mark.x, mark.z)}
+        {what} at {studPointText(mark.x, mark.z)}
         {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
       </span>
       <span className="plan-end-actions">
