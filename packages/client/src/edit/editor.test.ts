@@ -22849,6 +22849,71 @@ it("a sliced assist search with hole snapping on settles where the whole search 
   expect(whole.votes).toBeGreaterThan(0);
 });
 
+const DEEP_HOLE_MODULE = "deep-hole-module.ldr";
+const DEEP_HOLE_MODULE_TEXT = [
+  "0 Module with holes two studs deep at two edges",
+  `0 Name: ${DEEP_HOLE_MODULE}`,
+  "0 Author: Brick Railroad tests",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 300 -14 -240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 300 -14 240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 -300 -14 -240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 -300 -14 240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "",
+].join("\n");
+
+it("my own module whose holes are two studs deep joins my module of one-stud holes with a pin long enough to reach through both, though the bundle's palette and sets have no such pin", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  declareOutsideParts("6558 Technic Pin Long with Friction and Slot turned 4 at 10 6 0.ldr", [
+    "ldraw:6558",
+  ]);
+  const shallow = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const deep = await importUserFile(
+    editor,
+    DEEP_HOLE_MODULE,
+    new TextEncoder().encode(DEEP_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(shallow, 0, 0);
+  await chosen(editor, deep);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, deep, pose);
+  const { parts } = await container.get(PART_BUNDLE_LOADER).loadManifest("standard");
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    pose: [pose.x, pose.z, pose.yPlates],
+    pin: top.pin.title,
+    bundled: parts.some((part) => part.id === top.pin.part),
+    hint: hint.includes(`Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE}`),
+    shopping: shoppingLines(bom.shopping?.asParts),
+  }).toEqual({
+    pose: [640, 0, 0],
+    pin: "Technic Pin Long with Friction and Slot",
+    bundled: false,
+    hint: true,
+    shopping: [
+      [
+        "models",
+        [
+          [DEEP_HOLE_MODULE, 1, 5],
+          [PIN_HOLE_MODULE, 1, 5],
+        ],
+      ],
+      ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 2, 1]]],
+    ],
+  });
+}, 120_000);
+
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const module = await importUserFile(
