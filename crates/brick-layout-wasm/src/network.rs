@@ -2,8 +2,8 @@ use brick_layout::LatticePose;
 use brick_math::zeta16::{Pose16, Zeta16, COEFFICIENTS};
 use lug_engine::track::network::{piece_end, Position, WidePose};
 use lug_engine::track::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    TrackNetwork, Window, NO_INSTANCE,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, PieceEnd, TrackNetwork,
+    Window, NO_INSTANCE,
 };
 
 use crate::state::{lattice_pose, State, BAD_POSE};
@@ -18,8 +18,7 @@ const COEFFICIENT_WORDS: usize = 2;
 pub(crate) const POSITION_WORDS: usize = COEFFICIENT_WORDS * COEFFICIENTS;
 pub(crate) const POSE_WORDS: usize = POSITION_WORDS + 1;
 const PIECE_END_WORDS: usize = POSE_WORDS + 1;
-const HELD_END_WORDS: usize = POSE_WORDS + 2;
-const AMONG_END_WORDS: usize = POSE_WORDS + 2;
+const TAGGED_END_WORDS: usize = POSE_WORDS + 2;
 const NOT_JOINED: u32 = u32::MAX;
 const AMONG_OWNER: u32 = 0;
 
@@ -32,7 +31,6 @@ pub struct Network {
     ends: Vec<EndRef>,
     piece_ends: Vec<EndPose>,
     among: TrackNetwork,
-    pub(crate) probes: NetworkProbes,
 }
 
 impl Default for Network {
@@ -46,17 +44,8 @@ impl Default for Network {
             ends: Vec::new(),
             piece_ends: Vec::new(),
             among: TrackNetwork::new(),
-            probes: NetworkProbes::default(),
         }
     }
-}
-
-fn signed(word: u32) -> i32 {
-    i32::from_ne_bytes(word.to_ne_bytes())
-}
-
-fn unsigned(value: i32) -> u32 {
-    u32::from_ne_bytes(value.to_ne_bytes())
 }
 
 fn coefficient(low: u32, high: u32) -> i64 {
@@ -79,7 +68,7 @@ pub(crate) fn position_of(words: &[u32]) -> Option<Position> {
 
 pub(crate) fn pose_of(words: &[u32]) -> Option<Pose16> {
     let heading = *words.get(POSITION_WORDS)?;
-    Some(Pose16::new(zeta_of(words)?, i64::from(signed(heading))))
+    Some(Pose16::new(zeta_of(words)?, i64::from(heading as i32)))
 }
 
 fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
@@ -95,47 +84,29 @@ fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
         let block = words.get(at..at + PIECE_END_WORDS)?;
         ends.push(PieceEnd {
             pose: pose_of(block)?,
-            rise_plates: signed(block[POSE_WORDS]),
+            rise_plates: block[POSE_WORDS] as i32,
         });
         at += PIECE_END_WORDS;
     }
     Some((owner, piece, ends))
 }
 
-fn held_ends_into(words: &[u32], ends: &mut Vec<HeldEnd>) -> Option<()> {
+fn ends_into<T>(
+    words: &[u32],
+    ends: &mut Vec<T>,
+    end: impl Fn(WidePose, i32, u32) -> T,
+) -> Option<()> {
     let count = *words.first()? as usize;
     let mut at = 1;
-    if count > (words.len() - at) / HELD_END_WORDS {
+    if count > (words.len() - at) / TAGGED_END_WORDS {
         return None;
     }
     ends.clear();
     for _ in 0..count {
-        let block = words.get(at..at + HELD_END_WORDS)?;
-        ends.push(HeldEnd {
-            pose: WidePose::of(&pose_of(block)?),
-            y_plates: signed(block[POSE_WORDS]),
-            instance: block[POSE_WORDS + 1],
-        });
-        at += HELD_END_WORDS;
-    }
-    Some(())
-}
-
-fn among_ends_into(words: &[u32], ends: &mut Vec<EndPose>) -> Option<()> {
-    let count = *words.first()? as usize;
-    let mut at = 1;
-    if count > (words.len() - at) / AMONG_END_WORDS {
-        return None;
-    }
-    ends.clear();
-    for _ in 0..count {
-        let block = words.get(at..at + AMONG_END_WORDS)?;
-        ends.push(EndPose {
-            pose: WidePose::of(&pose_of(block)?),
-            y_plates: signed(block[POSE_WORDS]),
-            frame: block[POSE_WORDS + 1],
-        });
-        at += AMONG_END_WORDS;
+        let block = words.get(at..at + TAGGED_END_WORDS)?;
+        let pose = WidePose::of(&pose_of(block)?);
+        ends.push(end(pose, block[POSE_WORDS] as i32, block[POSE_WORDS + 1]));
+        at += TAGGED_END_WORDS;
     }
     Some(())
 }
@@ -201,7 +172,17 @@ impl State {
         let network = &mut self.network;
         let staged = self.words.get(..words);
         if staged
-            .and_then(|staged| held_ends_into(staged, &mut network.held_ends))
+            .and_then(|staged| {
+                ends_into(
+                    staged,
+                    &mut network.held_ends,
+                    |pose, y_plates, instance| HeldEnd {
+                        pose,
+                        y_plates,
+                        instance,
+                    },
+                )
+            })
             .is_none()
         {
             return BAD_NETWORK_STAGING;
@@ -234,14 +215,13 @@ impl State {
             Window { pose, turns, cells },
             except,
             &mut network.poses,
-            &mut network.probes,
         );
         self.out.clear();
         for at in &network.poses {
             self.out.extend_from_slice(&[
-                unsigned(at.x),
-                unsigned(at.z),
-                unsigned(at.y_plates),
+                at.x as u32,
+                at.z as u32,
+                at.y_plates as u32,
                 u32::from(at.turn.index()),
             ]);
         }
@@ -354,7 +334,15 @@ impl State {
         if self
             .words
             .get(..words)
-            .and_then(|staged| among_ends_into(staged, &mut network.piece_ends))
+            .and_then(|staged| {
+                ends_into(staged, &mut network.piece_ends, |pose, y_plates, frame| {
+                    EndPose {
+                        pose,
+                        y_plates,
+                        frame,
+                    }
+                })
+            })
             .is_none()
         {
             return BAD_NETWORK_STAGING;
