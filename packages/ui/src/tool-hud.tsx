@@ -337,7 +337,6 @@ export function ToolStatus({
             <button
               type="button"
               className="tool-first-tip-done"
-              tabIndex={-1}
               onClick={() => toolTips.dismiss()}
             >
               Got it
@@ -381,12 +380,7 @@ export function ToolTip({
       <span className="tool-first-tip-text" aria-hidden="true">
         {tip}
       </span>
-      <button
-        type="button"
-        className="tool-first-tip-done"
-        tabIndex={-1}
-        onClick={() => toolTips.dismiss()}
-      >
+      <button type="button" className="tool-first-tip-done" onClick={() => toolTips.dismiss()}>
         Got it
       </button>
     </div>

@@ -423,7 +423,16 @@
 .editor[data-layout="narrow"] .tool-hud > .tool-first-tip {
   display: flex;
   flex: 1 1 0;
-  overflow: hidden;
+  padding-block: 0;
+}
+
+.editor[data-layout="narrow"] .tool-hud > .tool-first-tip .tool-first-tip-done {
+  position: relative;
+  z-index: 1;
+  block-size: var(--control-hit-size);
+  margin-block: calc((1.25em - var(--control-hit-size)) / 2);
+  padding-block: 0;
+  line-height: 1;
 }
 
 .editor[data-layout="narrow"] .tool-hud:has(> .tool-first-tip) {
@@ -437,14 +446,25 @@
   max-width: 50%;
 }
 
+.editor[data-layout="narrow"] .tool-hud:has(> .tool-first-tip) > .tool-hints {
+  display: none;
+}
+
 .editor[data-layout="narrow"] .tool-hud > .tool-first-tip .tool-first-tip-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.editor.editor.editor[data-layout="narrow"] > .editor-footer > .tool-first-tip,
-.editor.editor.editor[data-layout="narrow"] > :is(.library, .side-panel) > .tool-first-tip {
+.editor[data-layout="narrow"]:not(
+    :has(> .side-panel[data-open="true"]:not([hidden]), > .library[data-open="true"]:not([hidden]))
+  )
+  > .editor-footer
+  > .tool-first-tip,
+.editor[data-layout="narrow"]:not(:has(> .side-panel[data-open="true"]:not([hidden])))
+  > .library
+  > .tool-first-tip,
+.editor[data-layout="narrow"] > .side-panel > .tool-first-tip {
   display: none;
 }
 
