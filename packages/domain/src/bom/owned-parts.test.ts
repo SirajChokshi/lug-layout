@@ -45,6 +45,34 @@ function owning(csv: string): OwnedParts {
 }
 
 describe("readOwnedPartsCsv", () => {
+  it.each([
+    ["semicolons", ";"],
+    ["tabs", "\t"],
+  ])("reads a list a spreadsheet saved again with %s", (_name, delimiter) => {
+    const rows = [
+      ["Part", "Color", "Quantity", "Note"],
+      ["3001", "4", "6", "red, bright"],
+    ];
+    expect(owning(rows.map((row) => row.join(delimiter)).join("\n")).parts).toEqual([
+      { part: "3001", color: 4, quantity: 6 },
+    ]);
+  });
+
+  it("reads every row after a cell with an inch mark in it", () => {
+    const owned = owning('Part,Color,Quantity,Note\n3001,4,6,Box 12" wide\n3811,2,3,Shelf\n');
+    expect([owned.total, owned.rejected]).toEqual([9, []]);
+  });
+
+  it("refuses a file with a quote that never closes instead of losing the rows after it", () => {
+    expect(
+      readOwnedPartsCsv("mine.csv", 'Part,Color,Quantity,Note\n3001,4,6,"Box\n3811,2,3,Shelf\n'),
+    ).toEqual({
+      ok: false,
+      problem:
+        "mine.csv: line 2 opens a quote that is never closed, so the rows after it can't be read",
+    });
+  });
+
   it("reads Part, Color and Quantity in any column order and case, sums repeated rows and lists the rows it can't read by line", () => {
     const read = readOwnedPartsCsv(
       "mine.csv",
