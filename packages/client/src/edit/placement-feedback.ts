@@ -143,7 +143,6 @@ export interface SettleView extends PlacementModeView {
   readonly mode: string;
   readonly hover: { readonly x: number; readonly z: number } | null;
   readonly placements: number;
-  readonly refusedClicks: number;
   readonly ghostRot: number;
   readonly activeItem: string | null;
   readonly ghostSettled: boolean;
@@ -259,8 +258,7 @@ function sameHeldCell(before: SettleView, after: SettleView): boolean {
 function sameAsk(before: SettleView, after: SettleView): boolean {
   return (
     before.placementMode === after.placementMode &&
-    before.placementModeOverride === after.placementModeOverride &&
-    before.refusedClicks === after.refusedClicks
+    before.placementModeOverride === after.placementModeOverride
   );
 }
 

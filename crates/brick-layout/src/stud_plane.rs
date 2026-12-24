@@ -50,6 +50,7 @@ pub struct StudPlane {
     counts: Vec<u8>,
     fill: Vec<u32>,
     owners: Vec<TileOwners>,
+    spare_cells: Vec<Box<[i32]>>,
     stacks: FxHashMap<u32, Vec<i32>>,
     reach: Option<Reach>,
 }
@@ -72,6 +73,7 @@ impl StudPlane {
             counts: Vec::new(),
             fill: Vec::new(),
             owners: Vec::new(),
+            spare_cells: Vec::new(),
             stacks: FxHashMap::default(),
             reach: None,
         }
@@ -130,10 +132,12 @@ impl StudPlane {
         self.rows.fill(0);
         self.counts.fill(0);
         self.fill.fill(0);
-        for owners in &mut self.owners {
-            *owners = TileOwners::Empty;
+        for tile in 0..self.owners.len() {
+            self.vacate(tile);
         }
-        self.stacks.clear();
+        for stack in self.stacks.values_mut() {
+            stack.clear();
+        }
     }
 
     pub fn owner_at(&self, cell_x: i32, cell_z: i32) -> CellOwner {
@@ -243,10 +247,16 @@ impl StudPlane {
                 return;
             }
             let first = s * TILE_CELLS;
-            let cells: Box<[i32]> = self.counts[first..first + TILE_CELLS]
-                .iter()
-                .map(|&count| if count > 0 { sole } else { NO_OWNER })
-                .collect();
+            let mut cells = self
+                .spare_cells
+                .pop()
+                .unwrap_or_else(|| vec![NO_OWNER; TILE_CELLS].into_boxed_slice());
+            for (cell, &count) in cells
+                .iter_mut()
+                .zip(&self.counts[first..first + TILE_CELLS])
+            {
+                *cell = if count > 0 { sole } else { NO_OWNER };
+            }
             self.owners[s] = TileOwners::Mixed(cells);
         }
         let TileOwners::Mixed(cells) = &mut self.owners[s] else {
@@ -279,15 +289,11 @@ impl StudPlane {
         self.fill[s] -= 1;
         let fill = self.fill[s];
         match &mut self.owners[s] {
-            TileOwners::Empty => Err(PlaneError::NotInTile { owner }),
+            TileOwners::Empty => return Err(PlaneError::NotInTile { owner }),
             TileOwners::Sole(sole) => {
                 if *sole != owner {
                     return Err(PlaneError::NotInTile { owner });
                 }
-                if fill == 0 {
-                    self.owners[s] = TileOwners::Empty;
-                }
-                Ok(())
             }
             TileOwners::Mixed(cells) => {
                 let at = cells[local];
@@ -298,11 +304,19 @@ impl StudPlane {
                 } else if stacked == 1 {
                     cells[local] = NO_OWNER;
                 }
-                if fill == 0 {
-                    self.owners[s] = TileOwners::Empty;
-                }
-                Ok(())
             }
+        }
+        if fill == 0 {
+            self.vacate(s);
+        }
+        Ok(())
+    }
+
+    fn vacate(&mut self, tile: usize) {
+        if let TileOwners::Mixed(cells) =
+            std::mem::replace(&mut self.owners[tile], TileOwners::Empty)
+        {
+            self.spare_cells.push(cells);
         }
     }
 
@@ -391,13 +405,12 @@ fn pop_stacked(
         .ok_or(PlaneError::NotInCell { owner })?;
     stack.remove(at);
     let Some(&only) = stack.first() else {
-        stacks.remove(&key);
         return Ok(NO_OWNER);
     };
     if stack.iter().any(|&entry| entry != only) {
         return Ok(STACKED);
     }
-    stacks.remove(&key);
+    stack.clear();
     Ok(only)
 }
 

@@ -1,3 +1,4 @@
+import { installSimEngine } from "../src/sim-engine.ts";
 import {
   LayoutKernel,
   NO_SWITCH,
@@ -24,6 +25,8 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { createSimSession } from "../src/create-sim-session.ts";
 import type { SimTrainLoad } from "../src/sim-session.ts";
 import { SIM_TICK_HZ, type Simulation, type TrainSpec } from "../src/simulation.ts";
+
+installSimEngine(new WebAssembly.Module(await engineModuleBytes("sim")));
 
 const kernel = new LayoutKernel(
   layoutExportsFrom(

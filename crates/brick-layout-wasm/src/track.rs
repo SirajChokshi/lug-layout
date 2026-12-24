@@ -2,8 +2,8 @@ use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
     end_miss, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
-    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Frame, KitFrames, Outcome, PieceMove, Placed,
-    Step, Turnout, HEADINGS,
+    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Exchange, Frame, KitFrames, LaidAt, Outcome,
+    PieceMove, Placed, Step, Turnout, WidePose, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -222,6 +222,77 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
     Some((pieces, turnout, moves))
 }
 
+const UNMATCHED: u32 = 0;
+const SWAPPED: u32 = 1;
+const SWAP_WORDS: usize = 1 + POSE_WORDS + 2;
+
+struct SwapInput {
+    fresh_ends: Vec<WidePose>,
+    laid_ends: Vec<WidePose>,
+    laid: Vec<LaidAt>,
+}
+
+impl Staged<'_> {
+    fn signed(&mut self) -> Option<i32> {
+        let word = *self.words.get(self.at)?;
+        self.at += 1;
+        Some(i32::from_ne_bytes(word.to_ne_bytes()))
+    }
+
+    fn wide(&mut self) -> Option<WidePose> {
+        self.pose().map(|pose| WidePose::of(&pose))
+    }
+
+    fn ends(&mut self) -> Option<Vec<WidePose>> {
+        let count = self.word()?;
+        if count > (self.words.len() - self.at) / POSE_WORDS {
+            return None;
+        }
+        (0..count).map(|_| self.wide()).collect()
+    }
+
+    fn laid_at(&mut self) -> Option<LaidAt> {
+        Some(LaidAt {
+            placement: self.wide()?,
+            y_plates: self.signed()?,
+            rise: self.signed()?,
+        })
+    }
+}
+
+fn swap_input(words: &[u32]) -> Option<SwapInput> {
+    let mut staged = Staged { words, at: 0 };
+    let fresh_ends = staged.ends()?;
+    let laid_ends = staged.ends()?;
+    let count = staged.word()?;
+    if count > (words.len() - staged.at) / (POSE_WORDS + 2) {
+        return None;
+    }
+    let laid = (0..count)
+        .map(|_| staged.laid_at())
+        .collect::<Option<Vec<LaidAt>>>()?;
+    (staged.at == words.len()).then_some(SwapInput {
+        fresh_ends,
+        laid_ends,
+        laid,
+    })
+}
+
+fn push_laid(out: &mut Vec<u32>, laid: &LaidAt) -> Option<()> {
+    out.push(SWAPPED);
+    for &coefficient in &laid.placement.position {
+        let bits = u64::from_ne_bytes(i64::try_from(coefficient).ok()?.to_ne_bytes());
+        out.push(bits as u32);
+        out.push((bits >> 32) as u32);
+    }
+    out.push(u32::from_ne_bytes(
+        i32::try_from(laid.placement.heading).ok()?.to_ne_bytes(),
+    ));
+    out.push(u32::from_ne_bytes(laid.y_plates.to_ne_bytes()));
+    out.push(u32::from_ne_bytes(laid.rise.to_ne_bytes()));
+    Some(())
+}
+
 fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
     let mut tokens = text.split_ascii_whitespace();
     let mut rails = Vec::new();
@@ -235,6 +306,28 @@ fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
 }
 
 impl State {
+    pub fn track_swap(&mut self, words: usize) -> i32 {
+        let Some(input) = self.words.get(..words).and_then(swap_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let exchange = Exchange {
+            laid_ends: &input.laid_ends,
+            fresh_ends: &input.fresh_ends,
+        };
+        self.out.clear();
+        for laid in &input.laid {
+            match exchange.swap(laid) {
+                Some(swapped) => {
+                    if push_laid(&mut self.out, &swapped).is_none() {
+                        return BAD_TRACK_STAGING;
+                    }
+                }
+                None => self.out.resize(self.out.len() + SWAP_WORDS, UNMATCHED),
+            }
+        }
+        i32::try_from(input.laid.len()).unwrap_or(BAD_TRACK_STAGING)
+    }
+
     pub fn track_rail_meetings(&mut self, rails: usize, text: usize) -> i32 {
         let Some(ends) = self
             .staged_text(text)
@@ -565,6 +658,12 @@ impl State {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_ladder(sidings, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_swap(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_swap(words))
 }
 
 #[allow(unsafe_code)]
