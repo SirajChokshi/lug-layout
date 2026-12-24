@@ -10291,6 +10291,44 @@ function notCountedRows(csv: string | undefined): number {
   return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
 }
 
+it("lists a hose once after a figure is taken out of the user's own file that holds it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const file = "my-pump-and-figure.mpd";
+  const pump = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const text = [
+    `0 FILE ${file}`,
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 pump.ldr",
+    "1 16 60 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+    "0 FILE pump.ldr",
+    pump,
+    "0 FILE figure.ldr",
+    new TextDecoder().decode(myFigure()),
+  ].join("\n");
+  const item = await importUserFile(editor, file, new TextEncoder().encode(text));
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${file} wasn't placed`);
+  const listed = async () => {
+    const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+    return {
+      parts: bom.parts,
+      custom: bom.rebrickable.custom.length,
+      hoses: bom.lsynth.map((line) => [line.quantity, line.label, line.segmentsNotCounted]),
+    };
+  };
+  const whole = await listed();
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const selected = editor.snapshot().selection?.primary;
+  const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  expect(whole.hoses).toEqual([[1, "HOSE_FLEXIBLE_8.5L", 50]]);
+  expect(await listed()).toEqual(whole);
+}, 240_000);
+
 it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const pump = await importUserFile(

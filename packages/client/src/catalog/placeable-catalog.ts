@@ -1997,6 +1997,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.bakes.set(placeable.id, remapped);
     this.importedTracks.set(placeable, result.track);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
+    this.lsynthById.set(placeable.id, result.lsynth);
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
     const pieceSlot = placeableSlot(
