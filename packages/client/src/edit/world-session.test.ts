@@ -918,6 +918,9 @@ describe("unsaved edits after a failed save", () => {
 
     const { world, unsavedEdits } = session.view();
     expect({ name: world?.name, unsavedEdits }).toEqual({ name: "World 1", unsavedEdits: true });
+    expect(session.view().fileError).toContain(
+      `"World 1" has edits that weren't saved (the disk failed)`,
+    );
   });
 
   it.each([
