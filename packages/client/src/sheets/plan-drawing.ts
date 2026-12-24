@@ -188,6 +188,7 @@ const BEFORE_FIRST: ReadonlyArray<EdgeSide> = ["before", "after"];
 const AFTER_FIRST: ReadonlyArray<EdgeSide> = ["after", "before"];
 const TABLE_NUMBER_RADIUS_MM = 6;
 const TABLE_NUMBER_TEXT_MM = 5;
+const SMALLEST_TABLE_NUMBER = 0.3;
 const ZONE_FILL_OPACITY = 0.18;
 const ZONE_STROKE_MM = 0.4;
 const HALF_CAP = 0.3;
@@ -1490,25 +1491,36 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     legends: ReadonlyArray<Box>,
   ): DrawItem[] {
-    const sizeMm = frame.type.mm(TABLE_NUMBER_TEXT_MM);
-    return sheet.tables.flatMap((table): DrawItem[] => {
-      if (!frame.shows(table.surface)) return [];
-      const cx = frame.x((table.surface.minX + table.surface.maxX) / 2);
-      const cz = frame.z((table.surface.minZ + table.surface.maxZ) / 2);
+    const largestMm = frame.type.mm(TABLE_NUMBER_RADIUS_MM);
+    const numbered = sheet.tables
+      .filter(({ surface }) => frame.shows(surface))
+      .map(({ number, surface }) => ({
+        number,
+        cx: frame.x((surface.minX + surface.maxX) / 2),
+        cz: frame.z((surface.minZ + surface.maxZ) / 2),
+      }));
+    return numbered.flatMap(({ number, cx, cz }): DrawItem[] => {
+      const nearest = numbered.reduce((least, other) => {
+        const apart = Math.hypot(other.cx - cx, other.cz - cz);
+        return apart > 0 ? Math.min(least, apart) : least;
+      }, Number.POSITIVE_INFINITY);
+      const shareMm = (nearest - PAINTS.tableNumber.strokeMm) / 2;
+      const fit = Math.max(SMALLEST_TABLE_NUMBER, Math.min(1, shareMm / largestMm));
+      const sizeMm = TABLE_NUMBER_TEXT_MM * fit;
       const items: DrawItem[] = [
         {
           kind: "circle",
           role: "table-number",
           paint: PAINTS.tableNumber,
           center: [cx, cz],
-          radius: frame.type.mm(TABLE_NUMBER_RADIUS_MM),
+          radius: largestMm * fit,
         },
         {
           kind: "text",
           role: "table-number",
-          style: frame.type.style(TABLE_NUMBER_TEXT_MM, { anchor: "middle", bold: true }),
-          at: [cx, cz + this.typeface.capHeightMm(sizeMm) / 2],
-          text: String(table.number),
+          style: frame.type.style(sizeMm, { anchor: "middle", bold: true }),
+          at: [cx, cz + this.typeface.capHeightMm(frame.type.mm(sizeMm)) / 2],
+          text: String(number),
           turn: "none",
         },
       ];

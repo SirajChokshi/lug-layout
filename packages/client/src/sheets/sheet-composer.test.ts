@@ -2002,6 +2002,44 @@ describe("a sheet's legend", () => {
 });
 
 describe("table numbers", () => {
+  it("keep every number's ring off its neighbours' on a long hall's table plan at a small scale", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const hall: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 48_000, 2500),
+      tables: Array.from({ length: 24 }, (_, i): TableTop => ({
+        id: `t${i}`,
+        name: `Table ${i + 1}`,
+        number: i + 1,
+        heightMm: 730,
+        surface: at(200 + 1900 * i, 200, 1829, 762),
+        studs: { studsWide: 228, studsDeep: 95, rect: at(200 + 1900 * i, 200, 1829, 762) },
+      })),
+    };
+    const tablePlan = {
+      ...selection(ROOM_AREA),
+      content: "tables",
+      layers: TABLE_PLAN_LAYERS,
+    } as const;
+    const [page] = composer.compose(
+      hall,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      tablePlan,
+    ).pages;
+    const rings = walk(page?.items ?? []).flatMap(({ item, transform }) => {
+      const box =
+        item.kind === "circle" && item.role === "table-number"
+          ? bounds.boxOf(item, transform)
+          : null;
+      return box === null ? [] : [insetBox(box, WITHIN_MM)];
+    });
+    const touching = rings.filter((ring, i) =>
+      rings.some((other, j) => i !== j && boxesOverlap(ring, other)),
+    );
+
+    expect({ rings: rings.length, touching }).toEqual({ rings: 24, touching: [] });
+  });
+
   it("number each table on the table plan and in its schedule by the table's own number, the one its name carries, whatever its place in the list", () => {
     const sheet = { ...sheetWith([]), tables: tableTops(RENUMBERED) };
     const [page] = composer.compose(
