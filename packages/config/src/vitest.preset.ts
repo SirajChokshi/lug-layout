@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
-import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allocation.ts";
+import { MEASURING_FLAGS } from "./allocation.ts";
 
 interface TestShard {
   readonly index: number;
@@ -14,14 +14,6 @@ declare module "vitest" {
 }
 
 const ALLOCATION_TESTS = "src/**/*-allocation.test.ts";
-const ALLOCATION_EXEC_ARGV = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-  "--no-concurrent-recompilation",
-  ...TIERS_UP_WITHIN_THE_WARM_UP,
-  COLLECTS_ON_THE_MAIN_THREAD,
-];
 const TEST_SHARD_VARIABLE = "TEST_SHARD";
 const TEST_SHARD_FORMAT = /^(?<index>[1-9]\d*)\/(?<count>[1-9]\d*)$/u;
 const TEST_SHARD_SETUP = fileURLToPath(new URL("./test-shard.ts", import.meta.url));
@@ -94,7 +86,7 @@ export function nodeProjectsWithAllocation(
             include: [ALLOCATION_TESTS],
             fileParallelism: false,
             sequence: { groupOrder: 1 },
-            execArgv: ALLOCATION_EXEC_ARGV,
+            execArgv: [...MEASURING_FLAGS],
             globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,

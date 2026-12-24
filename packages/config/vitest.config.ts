@@ -1,22 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
-import {
-  COLLECTS_ON_THE_MAIN_THREAD,
-  INLINED_PROJECT_MARKER,
-  TIERS_UP_WITHIN_THE_WARM_UP,
-} from "./src/allocation.ts";
+import { INLINED_PROJECT_MARKER, INLINING_OFF, MEASURING_FLAGS } from "./src/allocation.ts";
 import { nodePreset } from "./src/vitest.preset.ts";
 
 const INLINED_TESTS = "src/**/*-inlined.test.ts";
 const UNPINNED_TESTS = "src/**/*-unpinned.test.ts";
-const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
-const INLINING_OFF = ["--no-turbo-inlining", "--no-maglev-inlining"];
-const MEASURING_FLAGS = [
-  "--expose-gc",
-  ...INLINING_OFF,
-  COMPILES_ON_THE_MAIN_THREAD,
-  ...TIERS_UP_WITHIN_THE_WARM_UP,
-  COLLECTS_ON_THE_MAIN_THREAD,
-];
 
 export default defineConfig({
   test: {
@@ -26,7 +13,7 @@ export default defineConfig({
           ...nodePreset.test,
           name: "config",
           exclude: [...configDefaults.exclude, INLINED_TESTS, UNPINNED_TESTS],
-          execArgv: MEASURING_FLAGS,
+          execArgv: [...MEASURING_FLAGS],
         },
       },
       {
@@ -34,12 +21,7 @@ export default defineConfig({
           ...nodePreset.test,
           name: "config-inlined",
           include: [INLINED_TESTS],
-          execArgv: [
-            "--expose-gc",
-            COMPILES_ON_THE_MAIN_THREAD,
-            ...TIERS_UP_WITHIN_THE_WARM_UP,
-            COLLECTS_ON_THE_MAIN_THREAD,
-          ],
+          execArgv: MEASURING_FLAGS.filter((flag) => !INLINING_OFF.includes(flag)),
           env: { [INLINED_PROJECT_MARKER]: "on" },
         },
       },

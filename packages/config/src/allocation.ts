@@ -16,7 +16,7 @@ const DEFAULT_CONFIRM_CALLS = 60_000;
 const SETTLING_WINDOWS = 64;
 const SETTLED_REPEATS = 4;
 const CONFIRMATION_ROUNDS = 8;
-const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
+export const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
 export const COLLECTS_ON_THE_MAIN_THREAD = "--single-threaded-gc";
 export const TIERS_UP_WITHIN_THE_WARM_UP: ReadonlyArray<string> = [
@@ -24,8 +24,15 @@ export const TIERS_UP_WITHIN_THE_WARM_UP: ReadonlyArray<string> = [
   "--invocation-count-for-maglev=40",
   "--minimum-invocations-after-ic-update=50",
 ];
+export const MEASURING_FLAGS: ReadonlyArray<string> = [
+  "--expose-gc",
+  ...INLINING_OFF,
+  COMPILES_ON_THE_MAIN_THREAD,
+  ...TIERS_UP_WITHIN_THE_WARM_UP,
+  COLLECTS_ON_THE_MAIN_THREAD,
+];
 export const INLINED_PROJECT_MARKER = "BRR_ALLOCATION_INLINING";
-const NO_READINGS: ReadonlyArray<string> = [];
+const NO_READINGS: ReadonlyArray<WindowReading> = [];
 const REPORTED_READINGS = 64;
 const NO_OVERHEAD = { young: 0, old: 0 };
 const HEAP_BYTES_PER_COMPILED_BYTE = 4;
@@ -60,10 +67,7 @@ export interface SteadyWindows {
   readonly inlining?: Inlining;
 }
 
-export interface PerCallAllocation {
-  readonly young: number;
-  readonly old: number;
-}
+export type PerCallAllocation = Generations;
 
 export interface SessionWindows {
   readonly windowCalls: number;
@@ -174,12 +178,12 @@ function describe({ young, old, collections }: HeapAllocation): string {
   return collections === 0 ? bytes : `${bytes} (${collections} collections)`;
 }
 
-function windowBytes(readings: ReadonlyArray<string>): string {
+function windowBytes(readings: ReadonlyArray<WindowReading>): string {
   const reported =
     readings.length <= REPORTED_READINGS
       ? ""
       : `, the last ${REPORTED_READINGS} of ${readings.length}`;
-  return `bytes per window beyond the probe's own${reported}: ${readings.slice(-REPORTED_READINGS).join(", ")}`;
+  return `bytes per window beyond the probe's own${reported}: ${readings.slice(-REPORTED_READINGS).map(describeReading).join(", ")}`;
 }
 
 function budgetFor(measurement: string, budgetMs: number): Budget {
@@ -191,7 +195,7 @@ function withinBudget(
   done: number,
   of: number | null,
   stage: string,
-  readings: ReadonlyArray<string> = NO_READINGS,
+  readings: ReadonlyArray<WindowReading> = NO_READINGS,
 ): void {
   if (!budget) return;
   const elapsedMs = performance.now() - budget.startedMs;
@@ -362,56 +366,38 @@ function readWindow(
   window: Window,
   calls: number,
   overhead: Generations,
-  readings: string[],
+  readings: WindowReading[],
 ): WindowReading {
   const reading = measuredReading(window, calls, overhead);
-  readings.push(describeReading(reading));
+  readings.push(reading);
   return reading;
 }
 
-const READING_PATTERN =
-  /^(-?\d+) young \+ (-?\d+) old(?: \((\d+) collections\))?(?: \(code compiled (-?\d+)\))?$/u;
-
-function refuseSettlingSpikes(calls: number, readings: ReadonlyArray<string>): void {
-  let steadyYoung = Number.NaN;
-  let steadyOld = Number.NaN;
-  let lastYoung = Number.NaN;
-  let lastOld = Number.NaN;
-  let lastQuiet = false;
+function refuseSettlingSpikes(calls: number, readings: ReadonlyArray<WindowReading>): void {
+  let steady: WindowReading | null = null;
+  let last: WindowReading | null = null;
   let spiked = false;
-  for (const text of readings) {
-    const match = READING_PATTERN.exec(text);
-    if (!match) continue;
-    const young = Number(match[1]);
-    const old = Number(match[2]);
-    const quiet = match[3] === undefined;
-    const compiled = match[4] !== undefined;
-    const codeBytes = compiled ? Number(match[4]) : 0;
-    const onSteady = quiet && young === steadyYoung && old === steadyOld;
-    if (onSteady) {
+  for (const reading of readings) {
+    const { young, old, collections, compiled, codeBytes } = reading;
+    if (steady && sameQuietWindow(steady, reading)) {
       if (spiked) throw allocationBetweenNothingError(calls, readings);
-    } else if (steadyYoung === 0 && steadyOld === 0) {
+    } else {
       if (
-        quiet &&
+        steady?.young === 0 &&
+        steady.old === 0 &&
+        collections === 0 &&
         young >= 0 &&
         old >= 0 &&
         !(compiled && young + old <= HEAP_BYTES_PER_COMPILED_BYTE * codeBytes)
       ) {
         spiked = true;
       }
-      if (quiet && lastQuiet && young === lastYoung && old === lastOld) {
-        steadyYoung = young;
-        steadyOld = old;
+      if (last && sameQuietWindow(last, reading)) {
+        steady = reading;
         spiked = false;
       }
-    } else if (quiet && lastQuiet && young === lastYoung && old === lastOld) {
-      steadyYoung = young;
-      steadyOld = old;
-      spiked = false;
     }
-    lastYoung = young;
-    lastOld = old;
-    lastQuiet = quiet;
+    last = reading;
   }
 }
 
@@ -419,7 +405,7 @@ function settledReading(
   window: Window,
   calls: number,
   overhead: Generations,
-  readings: string[],
+  readings: WindowReading[],
 ): HeapAllocation {
   let previous: HeapAllocation | null = null;
   let repeats = 0;
@@ -441,7 +427,7 @@ function firstDiffering(
   overhead: Generations,
   settled: HeapAllocation,
   windows: number,
-  readings: string[],
+  readings: WindowReading[],
 ): WindowReading | null {
   for (let held = 0; held < windows; held++) {
     const reading = readWindow(window, calls, overhead, readings);
@@ -462,7 +448,10 @@ function allocationBetweenNothing(
   return settledAtZero && unexplained && sameQuietWindow(before, after);
 }
 
-function allocationBetweenNothingError(calls: number, readings: ReadonlyArray<string>): Error {
+function allocationBetweenNothingError(
+  calls: number,
+  readings: ReadonlyArray<WindowReading>,
+): Error {
   return new Error(
     `a window of ${calls} calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back, which is an allocation, not a change or a tier-up; ${windowBytes(readings)}`,
   );
@@ -475,7 +464,7 @@ function settleAndConfirm(
   confirmCalls: number,
 ): void {
   const confirmWindows = Math.ceil(confirmCalls / calls);
-  const readings: string[] = [];
+  const readings: WindowReading[] = [];
   let broken: HeapAllocation | null = null;
   let spike: WindowReading | null = null;
   for (let round = 0; round < CONFIRMATION_ROUNDS; round++) {
@@ -536,7 +525,7 @@ export function measureSteady(
   const window = warmedWindow(run, windowCalls, warmWindows, budget);
   const overhead = probeOverhead(maxWindows, budget, EMPTY_WINDOWS);
   const confirmWindows = Math.ceil(confirmCalls / windowCalls);
-  const readings: string[] = [];
+  const readings: WindowReading[] = [];
   let previous: HeapAllocation | null = null;
   let settled: HeapAllocation | null = null;
   let steady: HeapAllocation | null = null;
