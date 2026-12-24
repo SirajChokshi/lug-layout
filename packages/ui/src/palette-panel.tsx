@@ -73,6 +73,7 @@ const PALETTE_FIELDS = [
   "trackTools",
   "readOnly",
   "pendingItem",
+  "placedModels",
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
@@ -293,6 +294,18 @@ function CustomBadge({ item }: { readonly item: CatalogItemView }) {
   );
 }
 
+function placedUnder(
+  item: CatalogItemView,
+  snapshot: Pick<PaletteSnapshot, "catalog" | "placedModels">,
+): number {
+  let placed = snapshot.placedModels.get(item.id) ?? 0;
+  for (const entry of snapshot.catalog) {
+    if (entry.id === item.id || catalogItemOf(entry) !== item.id) continue;
+    placed += snapshot.placedModels.get(entry.id) ?? 0;
+  }
+  return placed;
+}
+
 function ItemButton({
   item,
   editor,
@@ -300,6 +313,8 @@ function ItemButton({
   drag,
   prefetch,
 }: PaletteProps & { readonly item: CatalogItemView }) {
+  const placed = placedUnder(item, snapshot);
+  const meta = itemMeta(item);
   return (
     <li className="palette-item-row">
       <Thumbnail item={item} />
@@ -318,7 +333,11 @@ function ItemButton({
           {item.label} <CustomBadge item={item} />
         </span>
         <span className="catalog-meta">
-          {snapshot.pendingItem === item.id ? "loading…" : itemMeta(item)}
+          {snapshot.pendingItem === item.id
+            ? "loading…"
+            : placed > 0
+              ? `${meta} · ${integer.format(placed)} placed`
+              : meta}
         </span>
       </button>
       <FavoriteStar entryKey={item.group} title={item.label} />
