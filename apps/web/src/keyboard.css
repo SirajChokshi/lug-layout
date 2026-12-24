@@ -426,13 +426,25 @@
   padding-block: 0;
 }
 
+@media (hover: hover) {
+  .editor[data-layout="narrow"] .tool-hud > .tool-first-tip {
+    min-block-size: var(--hud-hint-row);
+  }
+}
+
 .editor[data-layout="narrow"] .tool-hud > .tool-first-tip .tool-first-tip-done {
   position: relative;
   z-index: 1;
   block-size: var(--control-hit-size);
-  margin-block: calc((1.25em - var(--control-hit-size)) / 2);
+  margin-block: calc((var(--text-small) - var(--control-hit-size)) / 2);
   padding-block: 0;
-  line-height: 1;
+  line-height: var(--leading-body);
+}
+
+@media (hover: hover) {
+  .editor[data-layout="narrow"] .tool-hud > .tool-first-tip .tool-first-tip-done {
+    margin-block: calc((var(--hud-hint-row) - var(--control-hit-size)) / 2);
+  }
 }
 
 .editor[data-layout="narrow"] .tool-hud:has(> .tool-first-tip) {
