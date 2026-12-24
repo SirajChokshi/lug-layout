@@ -1920,9 +1920,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const bytes =
       recorded === null
         ? source.bytes.slice()
-        : new TextEncoder().encode(
-            correctedCopyText(ldrawFileText(source.bytes), recorded),
-          );
+        : new TextEncoder().encode(correctedCopyText(ldrawFileText(source.bytes), recorded));
     const result = await this.importer.importPiece(
       source.name,
       bytes,

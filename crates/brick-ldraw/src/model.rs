@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
+use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
 use crate::buffer_exchange::shown_at_the_end;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
@@ -1073,7 +1073,7 @@ impl WalkOutput<'_> {
         let Some(authored) = self.authored.as_mut() else {
             return Ok(*line_matrix);
         };
-        if !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])) {
+        if !is_quarter_turn(line_matrix) {
             authored.excluded_rotated.push((kind, line));
             return Ok(*line_matrix);
         }
@@ -1129,7 +1129,7 @@ impl WalkOutput<'_> {
         kind: AuthoredLineKind,
         line: usize,
     ) -> Result<Affine, ModelError> {
-        let rotated = !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry]));
+        let rotated = !is_quarter_turn(line_matrix);
         let mut identified = *line_matrix;
         for (axis, (&entry, &decimal)) in (0u8..).zip(TRANSLATION_ENTRIES.iter().zip(printed)) {
             let Some(row) = recorded.rows.get(&(kind, line, axis)) else {
@@ -1162,6 +1162,10 @@ impl WalkOutput<'_> {
         }
         Ok(identified)
     }
+}
+
+fn is_quarter_turn(line_matrix: &Affine) -> bool {
+    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])).is_some()
 }
 
 const ROTATED_LINE: &str = "a rotated line";
@@ -1724,6 +1728,17 @@ mod tests {
             (columns.excluded_line, columns.excluded_line_kind),
             (vec![1], vec!["instance"])
         );
+    }
+
+    #[test]
+    fn a_line_whose_turn_identifies_to_a_quarter_turn_is_identified_like_one_printed_exactly() {
+        let source = "1 15 90.00052 -24 50 1.000005 0 0 0 1 0 0 0 1.000005 3024.dat
+1 15 90.00052 -24 50 0 0 0.999999 0 1 0 -0.999999 0 0 3024.dat
+1 15 90.00052 -24 50 1 0 0.0006 0 1 0 -0.0006 0 1 3024.dat
+";
+        let baked = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let across: Vec<f64> = baked.instances.iter().map(|i| i.matrix.m[3]).collect();
+        assert_eq!(across, [90.0, 90.0, 90.00052]);
     }
 
     #[test]
