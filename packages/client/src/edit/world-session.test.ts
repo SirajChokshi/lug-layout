@@ -254,7 +254,12 @@ class BaseplateWorld implements IEditedWorld {
     return false;
   }
 
-  async load({ shards, groups }: StoredContents): Promise<ReadonlyArray<Issue>> {
+  async load(
+    { shards, groups }: StoredContents,
+    _worldName: string,
+    leaveOpenWorld: () => Promise<void>,
+  ): Promise<ReadonlyArray<Issue>> {
+    await leaveOpenWorld();
     const world = new World();
     const handles = addShards(world, shards, baseplateTarget);
     if (!handles.ok) return handles.issues;
@@ -266,7 +271,7 @@ class BaseplateWorld implements IEditedWorld {
   }
 
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
-    return this.load(stored);
+    return this.load(stored, "", async () => undefined);
   }
 
   async addArrived(): Promise<ReadonlyArray<Issue>> {
@@ -747,6 +752,111 @@ it("says in plain words when a save fails because the browser's storage for the 
   expect(session.view().fileError).toBe(
     "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
   );
+});
+
+class GatedCreateRepository extends FailingSaveRepository {
+  readonly savedModels: Array<ReadonlyArray<string>> = [];
+  importRefusals = 0;
+  creating: () => Promise<void> = async () => undefined;
+
+  override async create(
+    ...world: Parameters<FailingSaveRepository["create"]>
+  ): Promise<WorldIndexEntry> {
+    await this.creating();
+    return super.create(...world);
+  }
+
+  override async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    const entry = await super.save(id, change);
+    this.savedModels.push(change.header.models ?? []);
+    return entry;
+  }
+
+  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (this.importRefusals > 0) {
+      this.importRefusals--;
+      throw new DOMException("", "QuotaExceededError");
+    }
+    return super.putImportedFiles(files);
+  }
+}
+
+async function startedYard() {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new GatedCreateRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  container.rebind(ASSET_CACHE).toConstantValue(new CountingAssetCache());
+  container.rebind(BAKE_CACHE).toConstantValue(new CountingAssetCache());
+  const session = container.get(WORLD_SESSION);
+  const edited = new YardWorld();
+  await session.start(edited, "test");
+  const editedWhileCreating = (): void => {
+    repository.creating = async () => {
+      session.placementsEdited(edited.place(0));
+    };
+  };
+  return { session, edited, repository, editedWhileCreating };
+}
+
+describe("leaving a world for a new one", () => {
+  it("stores an edit made to the open world while the new one is being created", async () => {
+    const { session, repository, editedWhileCreating } = await startedYard();
+    editedWhileCreating();
+
+    expect(await session.newWorld("Other")).toBe(true);
+
+    expect(session.view().world?.name).toBe("Other");
+    expect(repository.storedPlacements()).toBe(1);
+  });
+
+  it("stays on the open world when an edit made meanwhile can't be stored", async () => {
+    const { session, edited, repository, editedWhileCreating } = await startedYard();
+    editedWhileCreating();
+    const save = repository.save.bind(repository);
+    vi.spyOn(repository, "save").mockImplementation(async (id, change) => {
+      if (change.put.length > 0) throw new Error("the disk failed");
+      return save(id, change);
+    });
+
+    expect(await session.newWorld("Other")).toBe(false);
+
+    const { world, unsavedEdits, fileError } = session.view();
+    expect({ name: world?.name, placed: edited.placements, unsavedEdits }).toEqual({
+      name: "World 1",
+      placed: 1,
+      unsavedEdits: true,
+    });
+    expect(fileError).toContain('so "World 1" stays open');
+  });
+
+  it("keeps the open world's unplaced models when the new world can't be created", async () => {
+    const { session, edited, repository } = await startedYard();
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+    repository.creating = async () => {
+      throw new Error("the disk failed");
+    };
+
+    expect(await session.newWorld("Other")).toBe(false);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+
+    expect(repository.savedModels.at(-1)).toEqual([hut]);
+  });
+
+  it("stores an imported model on a second try once the cached part files are cleared from a full storage", async () => {
+    const { session, repository } = await startedYard();
+    repository.importRefusals = 1;
+
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+    await vi.waitFor(async () => expect(await repository.importedFile(hut)).toBeDefined());
+
+    expect(session.view()).toMatchObject({ fileError: null, storageWarnings: [] });
+  });
 });
 
 describe("unsaved edits after a failed save", () => {
