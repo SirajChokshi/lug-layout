@@ -269,6 +269,7 @@ import {
   type IBomSource,
   type PartNames,
 } from "../bom/bom-service.ts";
+import { importGapItems } from "../bom/import-gaps.ts";
 import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
@@ -13190,7 +13191,14 @@ export class Editor implements IEditor, IEditedWorld {
       uncounted: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
         if (!placeable) return [];
-        return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
+        return [
+          ...notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count),
+          ...importGapItems(
+            this.catalog.shortName(placeable),
+            this.catalog.importGaps(placeable),
+            count,
+          ),
+        ];
       }),
       lsynth: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
