@@ -32,7 +32,6 @@ export function memberName(
   builders: ReadonlyArray<ContributorRecordV2>,
   builder: number | null,
 ): string {
-  if (builder === null) return UNOWNED;
   return builders.find((found) => found.id === builder)?.name ?? UNOWNED;
 }
 
@@ -40,7 +39,6 @@ export function memberColor(
   builders: ReadonlyArray<ContributorRecordV2>,
   builder: number | null,
 ): string | null {
-  if (builder === null) return null;
   return builders.find((found) => found.id === builder)?.color ?? null;
 }
 
