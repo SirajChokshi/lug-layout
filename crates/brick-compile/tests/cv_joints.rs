@@ -8,8 +8,8 @@ use brick_connect::{
     mating_faces, Gender, Mate, MatingFace, SnapShape, Source, Status, CAP_DIRECTED, SPHERE,
 };
 use brick_extract::{
-    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
-    ShadowPatches, ShadowSnaps,
+    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::bake_model;
@@ -83,6 +83,7 @@ struct Inputs {
     shadow: MemoryLibrary,
     patches: MemoryLibrary,
     verified: HashSet<String>,
+    copies: Vec<GeometryCopy>,
 }
 
 impl Inputs {
@@ -92,12 +93,20 @@ impl Inputs {
             shadow: shadow_library(),
             patches: library_at(&repo("tools/asset-pipeline/shadow-patches")),
             verified: HashSet::new(),
+            copies: GeometryCopy::of_manifest(
+                &serde_json::from_str(
+                    &fs::read_to_string(repo("tools/asset-pipeline/shadow-patches/manifest.json"))
+                        .expect("the shadow patch manifest"),
+                )
+                .expect("the shadow patch manifest parses"),
+            ),
         }
     }
 
     fn upstream() -> Inputs {
         Inputs {
             patches: MemoryLibrary(HashMap::new()),
+            copies: Vec::new(),
             ..Inputs::committed()
         }
     }
@@ -111,7 +120,7 @@ impl Inputs {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
-                copies: &[],
+                copies: &self.copies,
             }),
             PrimitiveConnectors::new(
                 &self.library,

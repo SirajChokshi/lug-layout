@@ -655,6 +655,7 @@ struct Walk {
     lattice_only: bool,
 }
 
+#[derive(Clone, Copy)]
 struct PlacedConnector {
     index: u32,
     at: [i32; 3],
@@ -693,6 +694,7 @@ pub struct SparseFinder {
     slots: Vec<Slot>,
     used: usize,
     free: i32,
+    placing: Vec<PlacedConnector>,
     joints: FxHashSet<[i32; 6]>,
     nearby: Vec<i32>,
     candidates: Vec<u32>,
@@ -725,6 +727,7 @@ impl SparseFinder {
             slots: Vec::new(),
             used: 0,
             free: NO_SLOT,
+            placing: Vec::new(),
             joints: FxHashSet::default(),
             nearby: Vec::new(),
             candidates: Vec::new(),
@@ -902,36 +905,44 @@ impl SparseFinder {
         ]
     }
 
-    fn placed(&self, part: PartKey, pose: SparsePose) -> Result<Vec<PlacedConnector>, SparseError> {
+    fn placed(
+        &self,
+        part: PartKey,
+        pose: SparsePose,
+        placing: &mut Vec<PlacedConnector>,
+    ) -> Result<(), SparseError> {
         let loaded = self
             .parts
             .get(&part)
             .ok_or(SparseError::UnknownPart(part))?;
         let rot = usize::from(pose.rot);
         let (cos, sin) = (turn_cos(rot), turn_sin(rot));
-        Ok(loaded
-            .connectors
-            .iter()
-            .zip(&loaded.line_shared)
-            .enumerate()
-            .filter_map(|(i, (&connector, &line_shared))| {
-                let [mx, my, mz] = connector.origin;
-                let at = [
-                    cos * mx + sin * mz + pose.x * SIXTEENTHS_PER_LDU,
-                    my + pose.y_plates * PLATE_SIXTEENTHS,
-                    -sin * mx + cos * mz + pose.z * SIXTEENTHS_PER_LDU,
-                ];
-                let axis = turned_axis(connector.axis, rot);
-                (self.classes.ball(connector.class) || !is_lattice_stud(axis, at[0], at[2]))
-                    .then_some(PlacedConnector {
-                        index: i as u32,
-                        at,
-                        axis,
-                        connector,
-                        line_shared,
-                    })
-            })
-            .collect())
+        placing.clear();
+        placing.extend(
+            loaded
+                .connectors
+                .iter()
+                .zip(&loaded.line_shared)
+                .enumerate()
+                .filter_map(|(i, (&connector, &line_shared))| {
+                    let [mx, my, mz] = connector.origin;
+                    let at = [
+                        cos * mx + sin * mz + pose.x * SIXTEENTHS_PER_LDU,
+                        my + pose.y_plates * PLATE_SIXTEENTHS,
+                        -sin * mx + cos * mz + pose.z * SIXTEENTHS_PER_LDU,
+                    ];
+                    let axis = turned_axis(connector.axis, rot);
+                    (self.classes.ball(connector.class) || !is_lattice_stud(axis, at[0], at[2]))
+                        .then_some(PlacedConnector {
+                            index: i as u32,
+                            at,
+                            axis,
+                            connector,
+                            line_shared,
+                        })
+                }),
+        );
+        Ok(())
     }
 
     pub fn insert(
@@ -940,7 +951,16 @@ impl SparseFinder {
         pose: SparsePose,
         owner: i32,
     ) -> Result<(), SparseError> {
-        for placed in self.placed(part, pose)? {
+        let mut placing = std::mem::take(&mut self.placing);
+        let inserted = self
+            .placed(part, pose, &mut placing)
+            .map(|()| self.link(&placing, owner));
+        self.placing = placing;
+        inserted
+    }
+
+    fn link(&mut self, placing: &[PlacedConnector], owner: i32) {
+        for &placed in placing {
             let PlacedConnector {
                 index,
                 at,
@@ -984,7 +1004,6 @@ impl SparseFinder {
             self.count_chunk(at, 1);
         }
         self.revision = self.revision.wrapping_add(1);
-        Ok(())
     }
 
     pub fn remove(
@@ -993,7 +1012,16 @@ impl SparseFinder {
         pose: SparsePose,
         owner: i32,
     ) -> Result<(), SparseError> {
-        for PlacedConnector { index, at, .. } in self.placed(part, pose)? {
+        let mut placing = std::mem::take(&mut self.placing);
+        let removed = self
+            .placed(part, pose, &mut placing)
+            .and_then(|()| self.unlink(&placing, owner));
+        self.placing = placing;
+        removed
+    }
+
+    fn unlink(&mut self, placing: &[PlacedConnector], owner: i32) -> Result<(), SparseError> {
+        for &PlacedConnector { index, at, .. } in placing {
             let Some(slot) = self.unlink_cell(at, owner, index) else {
                 self.gathered_revision = [None; QUARTER_TURNS];
                 return Err(SparseError::NothingToRemove(at));

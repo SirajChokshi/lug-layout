@@ -20,6 +20,10 @@ export const TRACK_REASON = {
 
 export type TrackReasonCode = (typeof TRACK_REASON)[keyof typeof TRACK_REASON];
 
+export const TRACK_REMEDY = {
+  moveTrainOff: "brick-track:move-train-off",
+} as const;
+
 export type TrackBlock = Reason & {
   readonly code: TrackReasonCode | typeof REASON.trackLocked;
 };

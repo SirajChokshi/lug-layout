@@ -145,6 +145,7 @@ export const REMEDY = {
   tryInAMinute: "lug:try-in-a-minute",
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
+  unlockLayer: "lug:unlock-layer",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

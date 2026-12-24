@@ -10,7 +10,7 @@ import {
   type Subject,
 } from "@brr/schema/outcome";
 import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
-import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
 import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
@@ -295,8 +295,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
   },
-  [REASON.layerLocked]: ({ subjects }) =>
-    `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
+  [REASON.layerLocked]: ({ subjects, detail }) =>
+    detail ?? `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
   [REASON.layerHidden]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
@@ -452,6 +452,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
+  [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
+  [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 
 function isPhrased(code: string): code is PhrasedCode {
