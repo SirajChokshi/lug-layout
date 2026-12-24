@@ -32,7 +32,7 @@ import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -75,6 +75,7 @@ beforeAll(async () => {
     const color = part?.producedColor;
     if (!part || color === undefined) throw new Error(`${id} has no produced colour`);
     return partPlaceable(
+      testRoads,
       part,
       index,
       color,
