@@ -2446,53 +2446,55 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-raised-deck.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-viaduct-module.ldr` | `` | lug-layout screening | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-angled-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-ball-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-own-ball-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Modified from LDraw 14417.dat: renamed |
-| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Modified from LDraw 14418.dat: renamed |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `my-cv-joint-female.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `my-cv-joint-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
 | `packages/test-fixtures/user-files/my-cv-joints.mpd` | `my-cv-joints.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `u9477.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `my-long-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `my-older-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `my-upright-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `my-upright-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `u9477.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2021-09-11 [Philo] Split for reuse; 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-files/my-flower-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-friends-garden.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `my-grouped-ball.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `my-grouped-ball.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `my-grouped-socket.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `my-long-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-files/my-mixed-corner.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `my-older-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2021-09-11 [Philo] Split for reuse; 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-own-ball-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-03-23 [MagFors] removed the incorrect groove; 2014-12-23 [PTadmin] Official Update 2014-02; 2017-12-30 [Philo] Used joint8ball primitive; 2018-01-30 [PTadmin] Official Update 2018-01; 2026-12-22 [lug-layout] Modified from LDraw 14417.dat: renamed |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-01-06 [MMR1988] Removed t-junctions; 2014-01-06 [MMR1988] Used subpart; 2017-12-30 [PTadmin] Official Update 2017-01; 2026-12-22 [lug-layout] Modified from LDraw 14418.dat: renamed |
 | `packages/test-fixtures/user-files/my-road-layout.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `my-upright-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2022-09-15 [PTadmin] Official Update 2022-05 |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `my-upright-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |
 | `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 
 ## Hand-edited worlds
