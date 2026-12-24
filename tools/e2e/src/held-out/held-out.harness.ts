@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { randomInt } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,29 +7,24 @@ import { expect, it } from "vitest";
 import { acceptanceMarkdown, runAcceptance } from "./acceptance.ts";
 import { collisions } from "./assembly.ts";
 import { openBundle } from "./bundle.ts";
-import { checkInput, type ConnectorMemo, type InputChecks } from "./checks.ts";
+import { checkInput, type ConnectorMemo } from "./checks.ts";
 import { fetchPinned, formatOf, readCorpus } from "./corpus.ts";
-import {
-  blockPools,
-  generateBuilds,
-  modulePair,
-  type BlockPools,
-  type GeneratedKind,
-} from "./generator.ts";
+import { generateBuilds, modulePair, type BlockPools, type GeneratedKind } from "./generator.ts";
 import { importsWithinLimit } from "./import-limit.ts";
 import { cachingFetch, type HeldOutInput } from "./import-path.ts";
 import { runTrains, trainsMarkdown } from "./trains/train-harness.ts";
-import { poolCandidates } from "./pool-candidates.ts";
 import { markdownReport, partCoverage, type CheckedInput, type InputSet } from "./report.ts";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  REPO_ROOT,
+  openPools,
+  seedFrom,
+} from "./harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CORPUS = fileURLToPath(new URL("../../held-out/corpus.json", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const SEED_RANGE = 2 ** 31;
 const DEFAULT_BUILDS_PER_KIND = 4;
 const DEFAULT_TRAINS_PER_KIND = 1;
 const DEFAULT_IMPORT_LIMIT_SECONDS = 60;
@@ -44,14 +38,6 @@ const SET_OF_KIND: Readonly<Record<GeneratedKind, InputSet>> = {
   modular: "generated modulars",
   "small MOC": "generated small MOCs",
 };
-
-function seedFromEnvironment(): number {
-  const given = process.env["HELD_OUT_SEED"];
-  if (given === undefined || given === "") return randomInt(SEED_RANGE);
-  const seed = Number(given);
-  if (!Number.isInteger(seed) || seed < 0) throw new Error(`HELD_OUT_SEED ${given} is not a seed`);
-  return seed;
-}
 
 function importLimitFromEnvironment(): number {
   const given = process.env["HELD_OUT_IMPORT_LIMIT_SECONDS"];
@@ -78,16 +64,9 @@ function bareBaseplate(pools: BlockPools): string {
   return `0 Bare baseplate\n0 Name: baseplate.ldr\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 ${square.reference}\n`;
 }
 
-interface Detail {
-  readonly input: string;
-  readonly set: InputSet;
-  readonly checks: InputChecks;
-  readonly importSeconds: number;
-}
-
-function detailJson(details: ReadonlyArray<Detail>): string {
+function detailJson(checked: ReadonlyArray<CheckedInput>): string {
   return JSON.stringify(
-    details.map(({ input, set, checks, importSeconds }) => ({
+    checked.map(({ input, set, checks, importSeconds }) => ({
       input,
       set,
       importSeconds,
@@ -105,7 +84,7 @@ it(
   "runs the pinned held-out corpus and freshly generated builds through the import worker path and the editor's checks",
   async () => {
     const started = performance.now();
-    const seed = seedFromEnvironment();
+    const seed = seedFrom("HELD_OUT_SEED");
     process.stdout.write(`held-out generator seed ${seed} (HELD_OUT_SEED=${seed} reproduces it)\n`);
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const ldrawCache = join(CACHE_ROOT, "ldraw");
@@ -122,11 +101,11 @@ it(
     );
     const memo: ConnectorMemo = new Map();
     const checked: CheckedInput[] = [];
-    const details: Detail[] = [];
     const run = async (set: InputSet, label: string, input: HeldOutInput): Promise<void> => {
       const { outcome, seconds } = await imports.run(input);
       const checks = await checkInput(outcome, bundle, memo);
       checked.push({
+        input: label,
         set,
         checks,
         importSeconds: seconds,
@@ -136,7 +115,6 @@ it(
         timings: outcome.kind === "imported" ? outcome.result.report.timings : null,
         compilerStartMs: outcome.kind === "imported" ? outcome.compilerStartMs : null,
       });
-      details.push({ input: label, set, checks, importSeconds: seconds });
       process.stdout.write(`${set}: ${checked.length} inputs checked\n`);
     };
     const unsound: string[] = [];
@@ -154,11 +132,7 @@ it(
     }
 
     const perKind = Number(process.env["HELD_OUT_BUILDS_PER_KIND"] ?? DEFAULT_BUILDS_PER_KIND);
-    const pools = blockPools(
-      await poolCandidates(bundle, fetchUrl),
-      bundle.colors,
-      bundle.producedColors,
-    );
+    const pools = await openPools(bundle, fetchUrl);
     const encoder = new TextEncoder();
     const builds = join(CACHE_ROOT, "results", `seed-${seed}`);
     await mkdir(builds, { recursive: true });
@@ -221,12 +195,12 @@ it(
     const results = join(CACHE_ROOT, "results");
     await mkdir(results, { recursive: true });
     await writeFile(join(results, `seed-${seed}.md`), report);
-    await writeFile(join(results, `seed-${seed}.detail.json`), detailJson(details));
+    await writeFile(join(results, `seed-${seed}.detail.json`), detailJson(checked));
     const summary = process.env["GITHUB_STEP_SUMMARY"];
     if (summary) await appendFile(summary, `${report}\n`);
     process.stdout.write(`${report}\n`);
     expect(
-      details
+      checked
         .filter(({ set }) => set.startsWith("generated"))
         .flatMap(({ input, checks }) =>
           checks.outcomes.get("import")?.kind === "pass" ? [] : [input],

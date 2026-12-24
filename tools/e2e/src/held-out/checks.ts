@@ -180,9 +180,7 @@ async function connectorOutcome(
   for (const partId of result.partIds) {
     const connectors = await connectorsOf(bundle, memo, partId, compiled);
     sources.set(connectors.source, (sources.get(connectors.source) ?? 0) + 1);
-    if (connectors.problem !== null) {
-      missing.push([`connector table unreadable: ${normalized(connectors.problem)}`, partId]);
-    } else if (connectors.total === 0) {
+    if (connectors.total === 0) {
       missing.push([
         `no connectors (${connectors.source}): ${partFamily(connectors.title)}`,
         partId,

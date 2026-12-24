@@ -1,7 +1,9 @@
-import { type PinnedLibrary } from "./pinned-library.ts";
+import type { PinnedLibrary } from "./pinned-library.ts";
 import { BrickCompiler } from "@brr/import";
 import type { Vec3 } from "../assembly.ts";
 import type { Bundle } from "../bundle.ts";
+import { parseGlb, readPartMesh, type ParsedGlb } from "@brr/catalog/glb";
+import type { PartExtras } from "@brr/schema/bundle";
 
 export interface PrimitiveFrame {
   readonly primitive: string;
@@ -23,94 +25,21 @@ export interface PartReading {
 }
 
 const PINNED_LIBRARY_KEY = "held-out-pinned";
-const GLB_HEADER_BYTES = 12;
-const CHUNK_HEADER_BYTES = 8;
-const COMPONENT_FLOAT = 5126;
-const COMPONENT_UNSIGNED_INT = 5125;
-const MODE_TRIANGLES = 4;
 const VEC3 = 3;
-const TRIANGLE_FLOATS = 9;
 const BATCH = 150;
 const MAX_COMPILE_ROUNDS = 8;
 
-interface GltfJson {
-  readonly meshes: ReadonlyArray<{
-    readonly primitives: ReadonlyArray<{
-      readonly attributes: { readonly POSITION: number };
-      readonly indices: number;
-      readonly mode: number;
-    }>;
-  }>;
-  readonly accessors: ReadonlyArray<{
-    readonly bufferView: number;
-    readonly componentType: number;
-    readonly count: number;
-    readonly byteOffset?: number;
-  }>;
-  readonly bufferViews: ReadonlyArray<{ readonly byteOffset: number; readonly byteLength: number }>;
-  readonly extras: {
-    readonly studs: ReadonlyArray<{ readonly primitive: string; readonly matrix: number[] }>;
-    readonly bounds: { readonly min: number[]; readonly max: number[] };
-    readonly ldraw: { readonly file: string };
-  };
+function triangles(glb: ParsedGlb, label: string): Float32Array {
+  if (!glb.document.meshes[0]?.primitives.length) return new Float32Array();
+  const { positions, groups } = readPartMesh(glb, label);
+  return Float32Array.from(
+    groups.flatMap(({ indices }) =>
+      [...indices].flatMap((index) => [...positions.subarray(index * VEC3, (index + 1) * VEC3)]),
+    ),
+  );
 }
 
-interface Glb {
-  readonly json: GltfJson;
-  readonly binary: Uint8Array;
-}
-
-function readGlb(glb: Uint8Array): Glb {
-  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
-  const jsonLength = view.getUint32(GLB_HEADER_BYTES, true);
-  const jsonStart = GLB_HEADER_BYTES + CHUNK_HEADER_BYTES;
-  const json = JSON.parse(
-    new TextDecoder().decode(glb.subarray(jsonStart, jsonStart + jsonLength)),
-  ) as GltfJson;
-  const binaryHeader = jsonStart + jsonLength;
-  const binaryLength =
-    binaryHeader + CHUNK_HEADER_BYTES <= glb.byteLength ? view.getUint32(binaryHeader, true) : 0;
-  const binaryStart = binaryHeader + CHUNK_HEADER_BYTES;
-  return { json, binary: glb.subarray(binaryStart, binaryStart + binaryLength) };
-}
-
-function accessorArray(glb: Glb, index: number): Float32Array | Uint32Array {
-  const accessor = glb.json.accessors[index];
-  if (!accessor) throw new Error(`glb accessor ${index} missing`);
-  const view = glb.json.bufferViews[accessor.bufferView];
-  if (!view) throw new Error(`glb buffer view ${accessor.bufferView} missing`);
-  const start = glb.binary.byteOffset + view.byteOffset + (accessor.byteOffset ?? 0);
-  const buffer = glb.binary.buffer.slice(start, start + view.byteLength);
-  switch (accessor.componentType) {
-    case COMPONENT_FLOAT:
-      return new Float32Array(buffer, 0, accessor.count * VEC3);
-    case COMPONENT_UNSIGNED_INT:
-      return new Uint32Array(buffer, 0, accessor.count);
-    default:
-      throw new Error(`glb component type ${accessor.componentType} unsupported`);
-  }
-}
-
-function triangles(glb: Glb): Float32Array {
-  const out: number[] = [];
-  for (const mesh of glb.json.meshes) {
-    for (const primitive of mesh.primitives) {
-      if (primitive.mode !== MODE_TRIANGLES) continue;
-      const positions = accessorArray(glb, primitive.attributes.POSITION);
-      const indices = accessorArray(glb, primitive.indices);
-      for (const index of indices) {
-        out.push(
-          positions[index * VEC3] ?? 0,
-          positions[index * VEC3 + 1] ?? 0,
-          positions[index * VEC3 + 2] ?? 0,
-        );
-      }
-    }
-  }
-  return Float32Array.from(out.slice(0, out.length - (out.length % TRIANGLE_FLOATS)));
-}
-
-function frameOf(stud: { readonly primitive: string; readonly matrix: number[] }): PrimitiveFrame {
+function frameOf(stud: PartExtras["studs"][number]): PrimitiveFrame {
   const m = stud.matrix;
   const at = (i: number): number => m[i] ?? 0;
   return {
@@ -141,7 +70,7 @@ export class PartReader {
   private async compile(
     references: ReadonlyArray<string>,
     vocabulary: ReadonlyArray<string>,
-  ): Promise<Map<string, Glb>> {
+  ): Promise<Map<string, ParsedGlb>> {
     const closure = await this.library.files(references);
     const files = new Map(Object.entries(closure.files));
     const absent = new Set(closure.absent);
@@ -169,9 +98,11 @@ export class PartReader {
         outcome.status === "need" ? outcome.paths : [],
       );
       if (needed.length === 0) {
-        const out = new Map<string, Glb>();
+        const out = new Map<string, ParsedGlb>();
         for (const outcome of output.parts) {
-          if (outcome.status === "compiled") out.set(outcome.reference, readGlb(outcome.glb));
+          if (outcome.status === "compiled") {
+            out.set(outcome.reference, parseGlb(outcome.glb.slice().buffer, outcome.reference));
+          }
         }
         return out;
       }
@@ -195,7 +126,7 @@ export class PartReader {
       const compiled = await this.compile(batch, this.frameVocabulary);
       for (const reference of batch) {
         const glb = compiled.get(reference);
-        this.framed.set(reference, glb ? glb.json.extras.studs.map(frameOf) : null);
+        this.framed.set(reference, glb ? glb.document.extras.studs.map(frameOf) : null);
       }
     }
     const out = new Map<string, ReadonlyArray<PrimitiveFrame>>();
@@ -224,12 +155,12 @@ export class PartReader {
         this.cache.set(reference, {
           reference,
           bounds: {
-            min: vec3(meshed.json.extras.bounds.min),
-            max: vec3(meshed.json.extras.bounds.max),
+            min: vec3(meshed.document.extras.bounds.min),
+            max: vec3(meshed.document.extras.bounds.max),
           },
           frames,
-          studs: meshed.json.extras.studs.map(frameOf),
-          triangles: triangles(meshed),
+          studs: meshed.document.extras.studs.map(frameOf),
+          triangles: triangles(meshed, reference),
         });
       }
     }

@@ -50,10 +50,6 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return sameNumbers(a, b);
-}
-
 function importDifferences(a: ImportResult, b: ImportResult): string[] {
   const differences: string[] = [];
   if (a.instanceCount !== b.instanceCount) differences.push("instance count");
@@ -65,7 +61,7 @@ function importDifferences(a: ImportResult, b: ImportResult): string[] {
     a.compiled.length !== b.compiled.length ||
     a.compiled.some((part, i) => {
       const other = b.compiled[i];
-      return !other || other.partId !== part.partId || !sameBytes(other.glb, part.glb);
+      return !other || other.partId !== part.partId || !sameNumbers(other.glb, part.glb);
     })
   ) {
     differences.push("compiled parts");

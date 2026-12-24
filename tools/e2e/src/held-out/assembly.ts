@@ -14,6 +14,8 @@ export interface AssemblyPart {
   readonly pin: PinSegment | null;
 }
 
+type Extent = Pick<AssemblyPart, "min" | "max">;
+
 export type Assembly = ReadonlyArray<AssemblyPart>;
 
 export type PinOutcome =
@@ -55,11 +57,11 @@ export function translated(assembly: Assembly, offset: Vec3): Assembly {
   }));
 }
 
-function overlap(a: AssemblyPart, b: AssemblyPart, axis: Axis): readonly [number, number] {
+function overlap(a: Extent, b: Extent, axis: Axis): readonly [number, number] {
   return [Math.max(a.min[axis], b.min[axis]), Math.min(a.max[axis], b.max[axis])];
 }
 
-function boxesOverlap(a: AssemblyPart, b: AssemblyPart): boolean {
+export function boxesOverlap(a: Extent, b: Extent): boolean {
   return AXES.every((axis) => {
     const [low, high] = overlap(a, b, axis);
     return high > low;

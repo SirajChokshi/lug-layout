@@ -1,7 +1,5 @@
-import { randomInt } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle, type Bundle } from "./bundle.ts";
 import {
@@ -16,10 +14,8 @@ import {
   solidEdgeChecks,
   turnedAwayCheck,
   type EditorCheck,
-  type Pose,
 } from "./editor-pairs.ts";
 import {
-  blockPools,
   cornerJoinedModule,
   modulePair,
   templateEdges,
@@ -30,23 +26,25 @@ import {
 import { startHeadlessEditor } from "./headless-editor.ts";
 import { cachingFetch } from "./import-path.ts";
 import { solidShiftCollides } from "./pair-scenario.ts";
-import { poolCandidates } from "./pool-candidates.ts";
 import type { FetchFunction } from "@brr/import";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  REPO_ROOT,
+  SEED_RANGE,
+  openPools,
+  placeAtOrigin,
+  seedFrom,
+} from "./harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const SEED_RANGE = 2 ** 31;
 const DEFAULT_PAIRS = 3;
 const MAX_GENERATOR_ATTEMPTS_PER_PAIR = 8;
 const PAIR_TIMEOUT_MS = 180_000;
 const FULL_SWEEP_TIMEOUT_FACTOR = 4;
 const FULL_SWEEP = process.env["HELD_OUT_SWEEP"] === "full";
 const MS_PER_SECOND = 1000;
-const ORIGIN = 0;
 const CUSTOM_MODULE = join(REPO_ROOT, "packages/import/test-data/terrain-module.ldr");
 
 interface HoledModule {
@@ -61,14 +59,6 @@ interface PairOutcome {
   readonly pins: number;
   readonly checks: ReadonlyArray<EditorCheck>;
   readonly seconds: number;
-}
-
-function baseSeed(): number {
-  const given = process.env["HELD_OUT_SEED"];
-  if (given === undefined || given === "") return randomInt(SEED_RANGE);
-  const seed = Number(given);
-  if (!Number.isInteger(seed) || seed < 0) throw new Error(`HELD_OUT_SEED ${given} is not a seed`);
-  return seed;
 }
 
 function pairCount(): number {
@@ -127,33 +117,21 @@ async function checkCornerModule(
     name: corner.module.names.file,
     text: corner.module.text,
   });
+  const seam = pairPoses(
+    path,
+    corner.offset,
+    corner.alongEdge,
+    neighbourItem,
+    neighbourPose,
+    moduleItem,
+  );
   return {
     seed,
     pins: corner.pins,
     label: `corner-joined module beside the user's own ${neighbour.name}`,
     seconds: (performance.now() - started) / MS_PER_SECOND,
-    checks: [
-      await cornerModuleCheck(
-        path,
-        neighbourItem,
-        neighbourPose,
-        moduleItem,
-        corner.offset,
-        corner.pins,
-        FULL_SWEEP,
-      ),
-    ],
+    checks: [await cornerModuleCheck(path, moduleItem, seam, corner.pins, FULL_SWEEP)],
   };
-}
-
-async function placeAtOrigin(path: EditorPath, item: string): Promise<Pose> {
-  await path.hold(item);
-  const step = await path.step(ORIGIN, ORIGIN, true);
-  if (!step.committed)
-    throw new Error(
-      `placing ${item} on the empty table was refused: ${step.refusal ?? "no reason"}`,
-    );
-  return step.committed;
 }
 
 function renamedSettleNote(settled: EditorCheck): string {
@@ -317,7 +295,7 @@ it(
   "places freshly generated pinned and holed module pairs through the editor's own interface",
   async () => {
     const started = performance.now();
-    const seed = baseSeed();
+    const seed = seedFrom("HELD_OUT_SEED");
     process.stdout.write(
       `editor-path pairs base seed ${seed} (HELD_OUT_SEED=${seed} reproduces it)\n`,
     );
@@ -326,11 +304,7 @@ it(
     const engine = (await startHeadlessEditor(BUNDLE_ROOT, bundle, fetchUrl)).editor.snapshot()
       .engine.layout;
     process.stdout.write(`layout module ${JSON.stringify(engine)}\n`);
-    const pools = blockPools(
-      await poolCandidates(bundle, fetchUrl),
-      bundle.colors,
-      bundle.producedColors,
-    );
+    const pools = await openPools(bundle, fetchUrl);
     const outcomes: PairOutcome[] = [];
     for (const pair of generatedPairs(pools, seed, pairCount())) {
       outcomes.push(await checkPair(bundle, fetchUrl, pair));

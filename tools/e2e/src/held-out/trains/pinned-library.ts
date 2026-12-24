@@ -94,13 +94,7 @@ export function subfileLines(text: string): ReadonlyArray<SubfileLine> {
 }
 
 function references(text: string): string[] {
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    const fields = line.trim().split(FIELDS);
-    if (fields[0] !== "1" || fields.length <= REFERENCE_FIELD) continue;
-    out.push(fields.slice(REFERENCE_FIELD).join(" ").replaceAll("\\", "/").toLowerCase());
-  }
-  return out;
+  return subfileLines(text).map((line) => line.reference);
 }
 
 function hasOwnGeometry(text: string): boolean {

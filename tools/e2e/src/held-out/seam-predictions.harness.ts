@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle } from "./bundle.ts";
 import {
@@ -10,33 +9,29 @@ import {
   predictedMates,
   snapsToPredicted,
 } from "./editor-pairs.ts";
-import { blockPools, modulePair } from "./generator.ts";
+import { modulePair } from "./generator.ts";
 import { startHeadlessEditor } from "./headless-editor.ts";
 import { cachingFetch } from "./import-path.ts";
 import { seamPredictions } from "./pair-scenario.ts";
-import { poolCandidates } from "./pool-candidates.ts";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  openPools,
+  placeAtOrigin,
+} from "./harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const LDRAW_CACHE = join(REPO_ROOT, ".cache/held-out/ldraw");
 const PAIR_WITH_A_ROW_OF_EMPTY_HOLES = 1856337818;
 const FOUR_STUDS_BACK = { along: -4, across: 0 };
-const ORIGIN = 0;
 const TIMEOUT_MS = 180_000;
 
 it(
   "predicts the mate a pinned pair's lined-up empty holes make two studs past the cursor four studs back along the seam, with no pin/hole joint, and assist snaps exactly onto it",
   async () => {
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
-    const fetchUrl = cachingFetch(LDRAW_CACHE);
-    const pools = blockPools(
-      await poolCandidates(bundle, fetchUrl),
-      bundle.colors,
-      bundle.producedColors,
-    );
+    const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
+    const pools = await openPools(bundle, fetchUrl);
     const pair = modulePair(pools, PAIR_WITH_A_ROW_OF_EMPTY_HOLES);
     const { editor, backend, frame, clock } = await startHeadlessEditor(
       BUNDLE_ROOT,
@@ -53,9 +48,7 @@ it(
       name: pair.partner.names.file,
       text: pair.partner.text,
     });
-    await path.hold(subject);
-    const subjectPose = (await path.step(ORIGIN, ORIGIN, true)).committed;
-    if (!subjectPose) throw new Error("the pinned module was refused on the empty table");
+    const subjectPose = await placeAtOrigin(path, subject);
     const seam = pairPoses(path, pair.partnerOffset, pair.alongEdge, subject, subjectPose, partner);
     await path.hold(partner);
     path.setMode("assist");

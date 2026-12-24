@@ -1,42 +1,33 @@
 import { defaultTrackTool, type CatalogItemView } from "@brr/client";
 import { STUD_LDU } from "@brr/math";
-import { randomInt } from "node:crypto";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle } from "../held-out/bundle.ts";
 import { EditorPath } from "../held-out/editor-pairs.ts";
-import { blockPools, SeededRandom, showModule } from "../held-out/generator.ts";
+import { SeededRandom, showModule } from "../held-out/generator.ts";
 import { startHeadlessEditor } from "../held-out/headless-editor.ts";
 import { cachingFetch } from "../held-out/import-path.ts";
-import { poolCandidates } from "../held-out/pool-candidates.ts";
 import { SHOW_SCALES, ShowLayout, type ShowSpec, type TrackKit } from "./show-layout.ts";
 import { ShowWorldBuilder, type ShowWorld } from "./show-world-builder.ts";
 import { TrackLayer } from "./track-layer.ts";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  REPO_ROOT,
+  SEED_RANGE,
+  openPools,
+  seedFrom,
+} from "../held-out/harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
 const OUT_ROOT = process.env["SHOW_WORLD_OUT"] ?? join(REPO_ROOT, ".cache/show-world");
-const SEED_RANGE = 2 ** 31;
 const PROBE_CLEARANCE_CELLS = 8;
 const MINUTE_MS = 60_000;
 const MINUTES_PER_MODEL = 0.5;
 const BASE_MINUTES = 10;
 const MS_PER_SECOND = 1000;
-
-function seedOf(): number {
-  const given = process.env["SHOW_WORLD_SEED"];
-  if (given === undefined || given === "") return randomInt(SEED_RANGE);
-  const seed = Number(given);
-  if (!Number.isInteger(seed) || seed < 0)
-    throw new Error(`SHOW_WORLD_SEED ${given} is not a seed`);
-  return seed;
-}
 
 const STRAIGHT = /\bstraight\b/iu;
 
@@ -115,15 +106,11 @@ it(
   `builds the ${scale}-scale show world through the editor's own interface`,
   async () => {
     const started = performance.now();
-    const seed = seedOf();
+    const seed = seedFrom("SHOW_WORLD_SEED");
     process.stdout.write(`show world ${scale} seed ${seed} (SHOW_WORLD_SEED=${seed})\n`);
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
-    const pools = blockPools(
-      await poolCandidates(bundle, fetchUrl),
-      bundle.colors,
-      bundle.producedColors,
-    );
+    const pools = await openPools(bundle, fetchUrl);
     const { editor, backend, frame, clock, plans } = await startHeadlessEditor(
       BUNDLE_ROOT,
       bundle,

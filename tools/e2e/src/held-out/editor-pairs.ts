@@ -9,7 +9,7 @@ import type {
   PlacementMode,
 } from "@brr/client";
 import { distinctJoints } from "@brr/client/placement-hover";
-import { type Assembly, type AssemblyPart } from "./assembly.ts";
+import type { Assembly, AssemblyPart } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
 import {
   jointsAbove,
@@ -337,36 +337,22 @@ export class EditorPath {
   }
 
   async step(x: number, z: number, commit: boolean): Promise<Step> {
-    const { hover, text, cursor, firstFrame, settleReads, handlerMs } = await this.hoverAt(x, z);
+    const { text, ...hovered } = await this.hoverAt(x, z);
     const before = this.editor.snapshot();
     const refusedBefore = this.editor.refusedClicks;
-    const aim: Pose = { x, z, yPlates: 0, rot: before.ghostRot };
-    if (!commit)
-      return {
-        aim,
-        cursor,
-        hover,
-        firstFrame,
-        settleReads,
-        handlerMs,
-        hoverText: text,
-        committed: null,
-        refused: false,
-        refusal: null,
-      };
+    const aimed = {
+      ...hovered,
+      aim: { x, z, yPlates: 0, rot: before.ghostRot },
+      hoverText: text,
+    };
+    if (!commit) return { ...aimed, committed: null, refused: false, refusal: null };
     this.editor.click(0, 0, NO_TIME);
     await this.clickSettled(x, z);
     const after = this.editor.snapshot();
     const refused = this.editor.refusedClicks > refusedBefore;
     const committed = after.placements > before.placements ? this.lastPlacement() : null;
     return {
-      aim,
-      cursor,
-      hover,
-      firstFrame,
-      settleReads,
-      handlerMs,
-      hoverText: text,
+      ...aimed,
       committed,
       refused,
       refusal: refused ? (this.editor.lastRefusal?.reason ?? null) : null,
@@ -457,7 +443,6 @@ export interface LoggedStep {
 }
 
 export interface PairRun {
-  readonly placedLabel: string;
   readonly checks: ReadonlyArray<EditorCheck>;
   readonly steps: ReadonlyArray<LoggedStep>;
 }
@@ -475,12 +460,12 @@ function namesPart(part: string | null, parts: Assembly): boolean {
   );
 }
 
-export interface PosedAssembly {
+interface PosedAssembly {
   readonly parts: Assembly;
   readonly origin: Vec3;
 }
 
-export function posed(parts: Assembly, pose: Pose, shift: Vec3): PosedAssembly {
+function posed(parts: Assembly, pose: Pose, shift: Vec3): PosedAssembly {
   if (pose.rot !== 0) throw new Error("the harness poses assemblies unturned only");
   return {
     parts,
@@ -518,7 +503,7 @@ function overlapsHit(part: AssemblyPart, origin: Vec3, box: HitBox): boolean {
   );
 }
 
-export function hitIsReal(
+function hitIsReal(
   hit: HoverRefusalHit | null,
   placedItem: string,
   named: PosedAssembly,
@@ -536,6 +521,25 @@ export function hitIsReal(
     named.parts.some(
       (part) => namesPart(hit.part, [part]) && overlapsHit(part, named.origin, box),
     ) && held.parts.some((part) => overlapsHit(part, held.origin, box))
+  );
+}
+
+export function realHit(
+  placement: Pick<PlacementHover, "accepted" | "hit" | "pose"> | null,
+  placedItem: string,
+  named: Assembly,
+  held: Assembly,
+  { placed, placedShift, heldShift }: Pick<PairPoses, "placed" | "placedShift" | "heldShift">,
+): boolean {
+  return (
+    placement !== null &&
+    !placement.accepted &&
+    hitIsReal(
+      placement.hit,
+      placedItem,
+      posed(named, placed, placedShift),
+      posed(held, placement.pose, heldShift),
+    )
   );
 }
 
@@ -652,19 +656,21 @@ function magnetIsExact(hover: PlacementHover, cursor: Pose): boolean {
   );
 }
 
-function snapsFlush(step: Step, seam: Seam, pins: number): boolean {
-  const { hover, cursor } = step;
+function snappedTo({ aim, hover, cursor }: Step, pose: Pose): boolean {
   return (
     hover !== null &&
     cursor !== null &&
-    samePose(cursor, step.aim) &&
+    samePose(cursor, aim) &&
     settledIn(hover, "assist") &&
     hover.accepted &&
-    samePose(hover.pose, seam.flush) &&
+    samePose(hover.pose, pose) &&
     !hover.lifted &&
-    pinHoleJoints(hover.mates) === pins &&
     magnetIsExact(hover, cursor)
   );
+}
+
+function snapsFlush(step: Step, seam: Seam, pins: number): boolean {
+  return snapsToPredicted(step, { pose: seam.flush, joints: pins });
 }
 
 function atCursor(step: Step, mode: PlacementMode): boolean {
@@ -820,19 +826,11 @@ export function nearestPredicted(
   return ranked[0] ?? null;
 }
 
-export function snapsToPredicted(step: Step, target: PredictedMate): boolean {
-  const { hover, cursor } = step;
-  return (
-    hover !== null &&
-    cursor !== null &&
-    samePose(cursor, step.aim) &&
-    settledIn(hover, "assist") &&
-    hover.accepted &&
-    samePose(hover.pose, target.pose) &&
-    !hover.lifted &&
-    pinHoleJoints(hover.mates) === target.joints &&
-    magnetIsExact(hover, cursor)
-  );
+export function snapsToPredicted(
+  step: Step,
+  { pose, joints }: Pick<PredictedMate, "pose" | "joints">,
+): boolean {
+  return snappedTo(step, pose) && pinHoleJoints(step.hover?.mates ?? []) === joints;
 }
 
 interface MateAbove {
@@ -943,19 +941,11 @@ function nearestMated(
 }
 
 function snapsTo(step: Step, target: MatedPose): boolean {
-  const { hover, cursor } = step;
   const expected = target.step.hover;
   return (
-    hover !== null &&
     expected !== null &&
-    cursor !== null &&
-    samePose(cursor, step.aim) &&
-    settledIn(hover, "assist") &&
-    hover.accepted &&
-    samePose(hover.pose, expected.pose) &&
-    !hover.lifted &&
-    JSON.stringify(hover.mates) === JSON.stringify(expected.mates) &&
-    magnetIsExact(hover, cursor)
+    snappedTo(step, expected.pose) &&
+    JSON.stringify(step.hover?.mates) === JSON.stringify(expected.mates)
   );
 }
 
@@ -1072,21 +1062,13 @@ export async function pinnedPairChecks(
   const alongForward = await log.at("precise", ONE_STUD_ALONG, true);
   const alongBack = await log.at("precise", ONE_STUD_BACK_ALONG, true);
   path.setMode("assist");
-  const named = posed(pair.subject.assembly, poses.placed, poses.placedShift);
-  const realHit = (step: Step): boolean =>
-    step.hover !== null &&
-    step.hover.accepted === false &&
-    hitIsReal(
-      step.hover.hit,
-      placedItem,
-      named,
-      posed(pair.partner.assembly, step.hover.pose, poses.heldShift),
-    );
+  const refusedForReal = (step: Step): boolean =>
+    realHit(step.hover, placedItem, pair.subject.assembly, pair.partner.assembly, poses);
   const committedFlush = (step: Step): boolean => samePose(step.committed, poses.flush);
   const shiftedAllowed = (step: Step, sign: number): boolean => {
     if (!atCursor(step, "precise")) return false;
     if (shiftedOutcomes(pair, sign).some((shifted) => shifted.kind === "colliding")) {
-      return realHit(step) && step.committed === null;
+      return refusedForReal(step) && step.committed === null;
     }
     return step.hover !== null && pinHoleJoints(step.hover.mates) < pins;
   };
@@ -1098,7 +1080,7 @@ export async function pinnedPairChecks(
     const joints = pinHoleJoints(step.hover.mates);
     switch (prediction.fit) {
       case "out":
-        return !realHit(step);
+        return !refusedForReal(step);
       case "mated":
         return !step.hover.accepted || joints !== prediction.joints;
       case "free":
@@ -1166,7 +1148,7 @@ export async function pinnedPairChecks(
       ({ assist, precise }) =>
         stepVerdict(assist) === stepVerdict(precise) &&
         atCursor(precise, "precise") &&
-        (precise.hover?.accepted === true || realHit(precise)),
+        (precise.hover?.accepted === true || refusedForReal(precise)),
       ({ at, assist, precise }) =>
         `${describeOffset(at)}: assist ${outcome(assist)}; precise ${outcome(precise)}`,
       `${beyond.length} offsets: ${refusedBeyond} refused with a real hit, ${beyond.length - refusedBeyond} accepted at the cursor pose, assist identical to precise at each`,
@@ -1204,7 +1186,7 @@ export async function pinnedPairChecks(
         "Precise: one stud in is refused, naming the part and cell it hits, and the click places nothing",
       passed:
         atCursor(preciseIn, "precise") &&
-        realHit(preciseIn) &&
+        refusedForReal(preciseIn) &&
         preciseIn.refused &&
         preciseIn.committed === null,
       detail: outcome(preciseIn),
@@ -1216,7 +1198,7 @@ export async function pinnedPairChecks(
       detail: `forward: ${outcome(alongForward)}; back: ${outcome(alongBack)}`,
     },
   ];
-  return { placedLabel: "pinned", checks: [...checks, settledCheck(log.steps)], steps: log.steps };
+  return { checks: [...checks, settledCheck(log.steps)], steps: log.steps };
 }
 
 export async function holesAgainstHolesCheck(
@@ -1348,31 +1330,11 @@ export function sameOutcomes(a: PairRun, b: PairRun): ReadonlyArray<string> {
 
 export async function cornerModuleCheck(
   path: EditorPath,
-  templateItem: string,
-  templatePose: Pose,
   moduleItem: string,
-  offsetFromTemplate: Vec3,
+  seam: Seam,
   pins: number,
   full: boolean,
 ): Promise<EditorCheck> {
-  const templateShift = path.frameShift(templateItem);
-  const moduleShift = path.frameShift(moduleItem);
-  const worldOffset = fromLdrawFrame(offsetFromTemplate);
-  const toward: Vec3 = [
-    -Math.sign(worldOffset[0]) * STUD_LDU,
-    0,
-    -Math.sign(worldOffset[2]) * STUD_LDU,
-  ];
-  const seam: Seam = {
-    flush: {
-      x: templatePose.x + templateShift[0] + worldOffset[0] - moduleShift[0],
-      z: templatePose.z + templateShift[2] + worldOffset[2] - moduleShift[2],
-      yPlates: templatePose.yPlates,
-      rot: templatePose.rot,
-    },
-    toward,
-    along: [toward[2] === 0 ? 0 : STUD_LDU, 0, toward[0] === 0 ? 0 : STUD_LDU],
-  };
   const log = new StepLog(path, moduleItem, seam);
   const probe = await log.at("assist", AT_FLUSH, false);
   const neighbourhood = probe.hover?.assistNeighbourhood ?? NO_NEIGHBOURHOOD;
@@ -1427,15 +1389,8 @@ export async function solidEdgeChecks(
   }
   const clicked = await log.at("assist", AT_FLUSH, true);
   path.setMode("assist");
-  const realHit = (step: Step, named: Assembly, held: Assembly): boolean =>
-    step.hover !== null &&
-    step.hover.accepted === false &&
-    hitIsReal(
-      step.hover.hit,
-      placedItem,
-      posed(named, poses.placed, poses.placedShift),
-      posed(held, step.hover.pose, poses.heldShift),
-    );
+  const refusedForReal = (step: Step, held = heldParts): boolean =>
+    realHit(step.hover, placedItem, solidParts, held, poses);
   const bothModes = (item: Compared, holds: (step: Step) => boolean): boolean =>
     holds(item.assist) && holds(item.precise);
   const describe = ({ at, assist, precise }: Compared): string =>
@@ -1446,9 +1401,7 @@ export async function solidEdgeChecks(
   const shifted = compared.filter(
     ({ at }) => at.across === 0 && at.along !== 0 && pinsMeetBricksAt(at.along),
   );
-  const shiftedRefused = shifted.filter(
-    (item) => !bothModes(item, (step) => realHit(step, solidParts, heldParts)),
-  );
+  const shiftedRefused = shifted.filter((item) => !bothModes(item, (step) => refusedForReal(step)));
   const checks: EditorCheck[] = [
     sweepCheck(
       "Pins against a solid edge: at every cursor offset assist gives exactly the precise result at the cursor pose, so it never relocates to an unmated free pose, and every refusal names a part and cell where the models overlap",
@@ -1457,7 +1410,7 @@ export async function solidEdgeChecks(
         stepVerdict(item.assist) === stepVerdict(item.precise) &&
         atCursor(item.assist, "assist") &&
         atCursor(item.precise, "precise") &&
-        (item.precise.hover?.accepted === true || realHit(item.precise, solidParts, heldParts)),
+        (item.precise.hover?.accepted === true || refusedForReal(item.precise)),
       describe,
       `${compared.length} offsets, assist identical to precise at each`,
     ),
@@ -1468,8 +1421,7 @@ export async function solidEdgeChecks(
         bothModes(
           item,
           (step) =>
-            realHit(step, solidParts, pinsOf(heldParts)) &&
-            pinHoleJoints(step.hover?.mates ?? []) === 0,
+            refusedForReal(step, pinsOf(heldParts)) && pinHoleJoints(step.hover?.mates ?? []) === 0,
         ) &&
         clicked.refused &&
         clicked.committed === null,
@@ -1479,7 +1431,7 @@ export async function solidEdgeChecks(
     sweepCheck(
       "Pins against a solid edge, pressed in by a stud or more: refused in both modes, naming a part and cell where the models overlap",
       pressed,
-      (item) => bothModes(item, (step) => realHit(step, solidParts, heldParts)),
+      (item) => bothModes(item, (step) => refusedForReal(step)),
       describe,
       `${pressed.length} offsets, all refused with a real hit`,
     ),
@@ -1501,5 +1453,5 @@ export async function solidEdgeChecks(
           : `${shiftedRefused.length} of ${shifted.length} fail: ${shiftedRefused.slice(0, LISTED_FAILURES).map(describe).join("; ")}`,
     },
   ];
-  return { placedLabel: "solid", checks: [...checks, settledCheck(log.steps)], steps: log.steps };
+  return { checks: [...checks, settledCheck(log.steps)], steps: log.steps };
 }

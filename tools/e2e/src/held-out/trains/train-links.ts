@@ -340,6 +340,22 @@ function stackedDrawbars(sharedBogie: boolean): Recipe {
   };
 }
 
+function carrierOf(stack: PlacedStack | null, unit: string): Carrier | null {
+  const index = stack?.indices.at(-1);
+  if (!stack || index === undefined) return null;
+  const { min, max } = stack.box;
+  return {
+    index,
+    unit,
+    bottom: min[1],
+    top: max[1],
+    x0: min[0],
+    z0: min[2],
+    x1: max[0],
+    z1: max[2],
+  };
+}
+
 function sharedBogieUnder(
   context: RecipeContext,
   wheel: WheelPart,
@@ -363,18 +379,8 @@ function sharedBogieUnder(
     "shared bogie",
     null,
   );
-  const index = stack?.indices.at(-1);
-  if (!stack || index === undefined) return null;
-  const carrier: Carrier = {
-    index,
-    unit: "shared bogie",
-    bottom: top - plates * PLATE_LDU,
-    top,
-    x0: stack.box.min[0],
-    z0: stack.box.min[2],
-    x1: stack.box.max[0],
-    z1: stack.box.max[2],
-  };
+  const carrier = carrierOf(stack, "shared bogie");
+  if (!stack || !carrier) return null;
   const hung = axles(
     context,
     carrier,
@@ -507,18 +513,8 @@ const jacobsTwoAxis: Recipe = (context) => {
     "shared bogie",
     null,
   );
-  const truckIndex = truck?.indices.at(-1);
-  if (!truck || truckIndex === undefined) return null;
-  const carrier: Carrier = {
-    index: truckIndex,
-    unit: "shared bogie",
-    bottom: -length,
-    top: bogieTop,
-    x0: truck.box.min[0],
-    z0: truck.box.min[2],
-    x1: truck.box.max[0],
-    z1: truck.box.max[2],
-  };
+  const carrier = carrierOf(truck, "shared bogie");
+  if (!truck || !carrier) return null;
   const truckAxles = axles(
     context,
     carrier,

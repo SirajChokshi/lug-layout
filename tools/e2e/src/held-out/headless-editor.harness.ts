@@ -1,16 +1,10 @@
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { openBundle } from "./bundle.ts";
 import { startHeadlessEditor } from "./headless-editor.ts";
 import { cachingFetch } from "./import-path.ts";
+import { BUNDLE_ROOT, CACHE_ROOT, LIBRARY_CONNECTORS_ROOT, RECORDS_ROOT } from "./harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
 const LAYOUT_COMPILE_HELD_MS = 2_000;
 const TEST_TIMEOUT_MS = 120_000;
 

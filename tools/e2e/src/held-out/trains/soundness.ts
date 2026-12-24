@@ -1,3 +1,4 @@
+import { headBandSpan } from "./placement.ts";
 import { lineUnits } from "./expectation.ts";
 import { clearOfHeadBands, meetsHeadBand } from "./head-band-contact.ts";
 import { VERTICAL } from "./part-geometry.ts";
@@ -6,12 +7,7 @@ import type { TrainModel } from "./train-model.ts";
 import type { TrainPlan } from "./train-plan.ts";
 const LOWEST_TOLERANCE_LDU = 0.5;
 
-function bandsOf(rail: RailHeadBands): ReadonlyArray<readonly [number, number]> {
-  return [
-    [rail.inner, rail.outer],
-    [-rail.outer, -rail.inner],
-  ];
-}
+const SIDES = [1, -1] as const;
 
 export function soundness(
   model: TrainModel,
@@ -34,7 +30,7 @@ export function soundness(
     }
     if (line.negative === "gauge miss") {
       const touches = rails.some((rail) =>
-        bandsOf(rail).some(([from, to]) =>
+        SIDES.map((side) => headBandSpan(rail, side)).some(({ from, to }) =>
           line.instances.some((instance) => !clearOfHeadBands(model, instance, line, from, to)),
         ),
       );
@@ -42,7 +38,7 @@ export function soundness(
     }
     if (line.negative === "one head band") {
       const reached = rails.filter((rail) =>
-        bandsOf(rail).every(([from, to]) =>
+        SIDES.map((side) => headBandSpan(rail, side)).every(({ from, to }) =>
           line.instances.some((instance) => !clearOfHeadBands(model, instance, line, from, to)),
         ),
       );

@@ -1,4 +1,4 @@
-import { type SeededRandom } from "../generator.ts";
+import type { SeededRandom } from "../generator.ts";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   type PivotOption,
@@ -33,9 +33,6 @@ export interface BogieRequest {
 export interface HungBogie {
   readonly bogie: Carrier;
   readonly pivots: ReadonlyArray<readonly [number, number]>;
-  readonly bodyIndices: ReadonlyArray<number>;
-  readonly bogieIndices: ReadonlyArray<number>;
-  readonly pivotParts: ReadonlyArray<number>;
 }
 
 export function hangBogie(
@@ -69,10 +66,9 @@ export function hangBogie(
     if (!onLattice(zCorner, body.z0)) continue;
     const xCorners: number[] = [];
     const [length, width] = footprint(bogieOption.block, bogieOption.turns);
-    for (let x = body.x0; x <= body.x1; x += STUD_LDU) {
+    for (let x = body.x0; x + length * STUD_LDU <= body.x1; x += STUD_LDU) {
       const pivotX = x + firstHole[0];
       if (pivotX < request.pivotRange[0] || pivotX > request.pivotRange[1]) continue;
-      if (x < body.x0 || x + length * STUD_LDU > body.x1) continue;
       xCorners.push(x);
     }
     const xCorner = random.choice(xCorners);
@@ -84,7 +80,6 @@ export function hangBogie(
     const color = pickColor(random, pools);
     const checkpoint = model.checkpoint();
     if (request.join === "rigid") {
-      if (!onLattice(xCorner, body.x0) || !onLattice(zCorner, body.z0)) continue;
       const placed = stackUnderBody(
         model,
         pools,
@@ -113,9 +108,7 @@ export function hangBogie(
         zCorner,
         placed.bottom - PLATE_LDU,
         pivots,
-        placed.indices,
         bogieIndices,
-        [],
         request.unitBogie,
       );
       if (rigid && !model.collidesSince(checkpoint)) return rigid;
@@ -164,7 +157,7 @@ export function hangBogie(
       null,
     );
     const bogieBottom = bogieTop - bogiePlates * PLATE_LDU;
-    const pivotParts = pivots.map((pivot) => {
+    for (const pivot of pivots) {
       const index = placeAlong(
         model,
         axle,
@@ -187,17 +180,14 @@ export function hangBogie(
         );
         if (bush !== null) model.join(bush, index);
       }
-      return index;
-    });
+    }
     const pivoted = finishBogie(
       bogieOption,
       xCorner,
       zCorner,
       bogieBottom,
       pivots,
-      bodyIndices,
       bogieIndices,
-      pivotParts,
       request.unitBogie,
     );
     if (pivoted && !model.collidesSince(checkpoint)) return pivoted;
@@ -248,9 +238,7 @@ function finishBogie(
   zCorner: number,
   bottom: number,
   pivots: ReadonlyArray<readonly [number, number]>,
-  bodyIndices: ReadonlyArray<number>,
   bogieIndices: ReadonlyArray<number>,
-  pivotParts: ReadonlyArray<number>,
   unit: string,
 ): HungBogie | null {
   const index = bogieIndices.at(-1);
@@ -268,9 +256,6 @@ function finishBogie(
       z1: zCorner + width * STUD_LDU,
     },
     pivots,
-    bodyIndices,
-    bogieIndices,
-    pivotParts,
   };
 }
 

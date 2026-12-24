@@ -1,6 +1,6 @@
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { BundleColor, ManifestPart } from "@brr/schema/bundle";
-import type { Assembly, AssemblyPart, Vec3 } from "./assembly.ts";
+import { boxesOverlap, type Assembly, type AssemblyPart, type Vec3 } from "./assembly.ts";
 import type { ProducedColorsOf } from "./produced-elements.ts";
 import {
   holeLines,
@@ -10,6 +10,8 @@ import {
   type LdrawBounds,
   type PinFrame,
 } from "./technic-frames.ts";
+import { transformedBox } from "./trains/train-model.ts";
+import type { Mat3 } from "./trains/train-pools.ts";
 
 export type GeneratedKind = "MILS-style module" | "modular" | "small MOC";
 type Section = "ground" | "edge" | "pins" | "scenery";
@@ -360,16 +362,8 @@ function turnedSize(block: Block, turn: number): readonly [number, number] {
 }
 
 function turnedMin(block: Block, turn: number): readonly [number, number] {
-  let minX = Infinity;
-  let minZ = Infinity;
-  for (const x of [block.minX, block.minX + block.width * STUD_LDU]) {
-    for (const z of [block.minZ, block.minZ + block.depth * STUD_LDU]) {
-      const [rx, , rz] = rotated([x, 0, z], turn);
-      minX = Math.min(minX, rx);
-      minZ = Math.min(minZ, rz);
-    }
-  }
-  return [minX, minZ];
+  const { min } = blockBounds(block, turn, [0, 0, 0]);
+  return [min[0], min[2]];
 }
 
 function acrossAxes(axis: Axis): readonly [Axis, Axis] {
@@ -501,7 +495,7 @@ class Build {
     const y = this.base.y + this.base.block.topY - layer * PLATE_LDU - block.bottomY;
     const z = this.base.z + baseMinZ + cellZ * STUD_LDU - minZ;
     const bounds = blockBounds(block, turn, [x, y, z]);
-    if (this.keptClear.some((volume) => boundsOverlap(bounds, volume))) return null;
+    if (this.keptClear.some((volume) => boxesOverlap(bounds, volume))) return null;
     const placed: Placed = {
       block,
       color: this.colorOf(block.reference),
@@ -703,10 +697,6 @@ function blockBounds(block: Block, turn: number, origin: Vec3): LdrawBounds {
     }
   }
   return { min, max };
-}
-
-function boundsOverlap(a: LdrawBounds, b: LdrawBounds): boolean {
-  return AXES.every((axis) => a.min[axis] < b.max[axis] && a.max[axis] > b.min[axis]);
 }
 
 function shiftedBounds(bounds: LdrawBounds, by: Vec3): LdrawBounds {
@@ -1083,10 +1073,9 @@ export interface TemplateEdges {
 }
 
 export interface CornerModule {
-  readonly seed: number;
-  readonly edge: number;
   readonly module: ModuleModel;
   readonly offset: Vec3;
+  readonly alongEdge: Vec3;
   readonly pins: number;
 }
 
@@ -1124,31 +1113,6 @@ function partsByReference(
   );
 }
 
-function placementBounds(values: ReadonlyArray<number>, part: ManifestPart): LdrawBounds {
-  const [x = 0, y = 0, z = 0, ...matrix] = values;
-  const local = ldrawBounds(part);
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const cx of [local.min[0], local.max[0]]) {
-    for (const cy of [local.min[1], local.max[1]]) {
-      for (const cz of [local.min[2], local.max[2]]) {
-        const corner = [x, y, z].map(
-          (origin, row) =>
-            origin +
-            (matrix[row * 3] ?? 0) * cx +
-            (matrix[row * 3 + 1] ?? 0) * cy +
-            (matrix[row * 3 + 2] ?? 0) * cz,
-        );
-        for (const axis of AXES) {
-          min[axis] = Math.min(min[axis], corner[axis] ?? 0);
-          max[axis] = Math.max(max[axis], corner[axis] ?? 0);
-        }
-      }
-    }
-  }
-  return { min, max };
-}
-
 function partsBeyondBase(
   lines: ReadonlyArray<string>,
   base: Block,
@@ -1168,7 +1132,8 @@ function partsBeyondBase(
         `the template places ${reference}, which the bundle's part table doesn't list, so its reach past the baseplate is unknown`,
       );
     }
-    const bounds = placementBounds(values, part);
+    const [x = 0, y = 0, z = 0, ...matrix] = values;
+    const bounds = transformedBox(ldrawBounds(part), matrix as unknown as Mat3, [x, y, z]);
     const beyond = PLAN_AXES.some(
       (axis) => bounds.min[axis] < footprint.min[axis] || bounds.max[axis] > footprint.max[axis],
     );
@@ -1258,10 +1223,9 @@ export function cornerJoinedModule(
   landscape(module, pools, random);
   const names = namedModule(`corner-module-${seed}`, `Corner-joined module ${seed}`);
   return {
-    seed,
-    edge,
     module: { names, text: mpdText(module, names), assembly: module.assembly() },
     offset,
+    alongEdge: frame.normal === 0 ? [0, 0, -STUD_LDU] : [STUD_LDU, 0, 0],
     pins: module.pins.length,
   };
 }

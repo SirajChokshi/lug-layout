@@ -1,5 +1,5 @@
-import { type SeededRandom } from "../generator.ts";
-import { type Vec3 } from "../assembly.ts";
+import type { SeededRandom } from "../generator.ts";
+import type { Vec3 } from "../assembly.ts";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { meetsHeadBand } from "./head-band-contact.ts";
 import { VERTICAL } from "./part-geometry.ts";
@@ -22,7 +22,6 @@ import type { PlannedWheelset } from "./train-plan.ts";
 import type { Mat3, RunningGearPart, TrainPools } from "./train-pools.ts";
 export interface MountedRunningGear {
   readonly wheelsets: ReadonlyArray<PlannedWheelset>;
-  readonly indices: ReadonlyArray<number>;
   readonly occupied: readonly [number, number];
   readonly pivot: readonly [number, number] | null;
 }
@@ -162,7 +161,6 @@ export function mountRunningGear(
       for (const index of indices) model.join(index, carrier.index);
       return {
         wheelsets,
-        indices,
         occupied: [x + box.min[TRAVEL], x + box.max[TRAVEL]],
         pivot: null,
       };
@@ -238,7 +236,6 @@ export function mountPinBogie(
         if (indices && everyOnRail(wheelsets) && !model.collidesSince(checkpoint)) {
           return {
             wheelsets,
-            indices,
             occupied: [position[TRAVEL] + box.min[TRAVEL], position[TRAVEL] + box.max[TRAVEL]],
             pivot,
           };

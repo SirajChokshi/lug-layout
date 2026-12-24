@@ -1,4 +1,4 @@
-import { type SeededRandom } from "../generator.ts";
+import type { SeededRandom } from "../generator.ts";
 import { PLATE_LDU } from "@brr/math";
 import { type Block, VERTICAL } from "./part-geometry.ts";
 import type { Box } from "./part-readings.ts";
@@ -120,7 +120,6 @@ export function linkLengths(pools: TrainPools): ReadonlyArray<number> {
 
 export interface PlacedStack {
   readonly indices: ReadonlyArray<number>;
-  readonly pivot: readonly [number, number];
   readonly box: Box;
 }
 
@@ -163,7 +162,7 @@ export function stackWithHoleAt(
         unit,
         joinTo,
       );
-      if (!model.collidesSince(checkpoint)) return { indices, pivot, box };
+      if (!model.collidesSince(checkpoint)) return { indices, box };
       model.rollback(checkpoint);
     }
   }

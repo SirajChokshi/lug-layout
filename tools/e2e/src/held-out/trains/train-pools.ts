@@ -19,7 +19,7 @@ import {
   sameLine,
   studsOf,
 } from "./part-geometry.ts";
-import { type PartReader, type PartReading, type PrimitiveFrame } from "./part-readings.ts";
+import type { PartReader, PartReading, PrimitiveFrame } from "./part-readings.ts";
 import {
   type LibraryPart,
   type PinnedLibrary,
@@ -63,7 +63,6 @@ export interface PinPart {
 interface RollingRun {
   readonly from: number;
   readonly to: number;
-  readonly radius: number;
 }
 
 interface RollingAxis extends AxisLine {
@@ -141,9 +140,8 @@ function centreOf(reading: PartReading): Vec3 {
 
 function wheelOf(reading: PartReading): WheelPart | null {
   if (reading.studs.length > 0) return null;
-  if (reading.frames.some((frame) => /^(axleEnd|pinHalf)$/u.test(familyName(frame.primitive)))) {
-    return null;
-  }
+  if (framesOf(reading.frames, "axleEnd").length > 0) return null;
+  if (framesOf(reading.frames, "pinHalf").length > 0) return null;
   const holes = holeLines(reading.frames);
   const [hole] = holes;
   if (!hole || holes.length !== 1) return null;
@@ -164,13 +162,6 @@ function wheelOf(reading: PartReading): WheelPart | null {
   return { reading, hole, lateral: [min[hole.axis], max[hole.axis]], radius };
 }
 
-function familyName(primitive: string): string {
-  for (const [family, pattern] of Object.entries(PRIMITIVE_FAMILIES)) {
-    if (pattern.test(primitive)) return family;
-  }
-  return "";
-}
-
 function rollingRuns(reading: PartReading, line: AxisLine): ReadonlyArray<RollingRun> {
   const { min } = reading.bounds;
   const [p] = across(line.axis);
@@ -185,15 +176,14 @@ function rollingRuns(reading: PartReading, line: AxisLine): ReadonlyArray<Rollin
   const slabs = new Set<number>();
   for (const [from, to] of windows) for (let at = from; at < to; at += RUN_SLAB_LDU) slabs.add(at);
   const runs: RollingRun[] = [];
-  let open: { from: number; to: number; radius: number } | null = null;
+  let open: { from: number; to: number } | null = null;
   for (const at of [...slabs].toSorted((a, b) => a - b)) {
     const rim = roundProfile(reading.triangles, line, at, at + RUN_SLAB_LDU, DOWN);
     const contact = rim.smooth && rim.radius >= CONTACT_FRACTION * height;
-    if (contact && open && open.to === at)
-      open = { from: open.from, to: at + RUN_SLAB_LDU, radius: Math.max(open.radius, rim.radius) };
+    if (contact && open && open.to === at) open.to = at + RUN_SLAB_LDU;
     else {
       if (open) runs.push(open);
-      open = contact ? { from: at, to: at + RUN_SLAB_LDU, radius: rim.radius } : null;
+      open = contact ? { from: at, to: at + RUN_SLAB_LDU } : null;
     }
   }
   if (open) runs.push(open);

@@ -1,22 +1,21 @@
-import { randomInt } from "node:crypto";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { crosswalkMaps } from "@brr/catalog";
 import { realElementsOf, type RealElements } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
 import { expect, it } from "vitest";
 import { openBundle, type Bundle } from "./bundle.ts";
-import { blockPools, generateBuilds, modulePair, showModule } from "./generator.ts";
+import { generateBuilds, modulePair, showModule } from "./generator.ts";
 import { cachingFetch, importThroughWorkerPath } from "./import-path.ts";
-import { poolCandidates } from "./pool-candidates.ts";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  SEED_RANGE,
+  openPools,
+  seedFrom,
+} from "./harness-setup.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const SEED_RANGE = 2 ** 31;
 const BUILDS_PER_KIND = 4;
 const SHOW_MODULES = 4;
 const MODULE_PAIRS = 3;
@@ -29,14 +28,6 @@ interface ElementLine {
   readonly part: string;
   readonly ldrawColor: number;
   readonly quantity: number;
-}
-
-function seedFromEnvironment(): number {
-  const given = process.env["HELD_OUT_SEED"];
-  if (given === undefined || given === "") return randomInt(SEED_RANGE);
-  const seed = Number(given);
-  if (!Number.isInteger(seed) || seed < 0) throw new Error(`HELD_OUT_SEED ${given} is not a seed`);
-  return seed;
 }
 
 async function importedLines(
@@ -82,15 +73,11 @@ function notAllProduced(name: string, result: RealElements) {
 it(
   "every model the generator makes, of every kind, as a show module and as both halves of a module pair, is made only of parts in colours Rebrickable lists that exact part as produced in",
   async () => {
-    const seed = seedFromEnvironment();
+    const seed = seedFrom("HELD_OUT_SEED");
     process.stdout.write(`real elements seed ${seed} (HELD_OUT_SEED=${seed})\n`);
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const fetchUrl = cachingFetch(join(CACHE_ROOT, "ldraw"));
-    const pools = blockPools(
-      await poolCandidates(bundle, fetchUrl),
-      bundle.colors,
-      bundle.producedColors,
-    );
+    const pools = await openPools(bundle, fetchUrl);
     const crosswalk = crosswalkMaps(bundle.elements.crosswalk, [...bundle.parts.values()]);
     const models: Array<readonly [string, string]> = generateBuilds(
       pools,
