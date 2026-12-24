@@ -9,7 +9,7 @@ export interface MeshPackSource {
 }
 
 interface WantedMesh {
-  readonly priority: FetchPriority;
+  priority: FetchPriority;
   readonly choose: (pack: MeshPack | null) => void;
 }
 
@@ -85,8 +85,10 @@ export class MeshPacks {
     return mesh;
   }
 
-  hurry(file: string): void {
-    this.opened(file)?.hurry();
+  setPriority(file: string, priority: FetchPriority): void {
+    const wanted = this.wanted.get(file);
+    if (wanted !== undefined) wanted.priority = priority;
+    else if (priority === "high") this.opened(file)?.hurry();
   }
 
   private opened(file: string): MeshPack | null {

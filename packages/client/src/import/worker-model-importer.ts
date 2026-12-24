@@ -222,6 +222,7 @@ export class WorkerModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {
     this.workers.warmCompiler();
+    await this.prefetchRecords([]);
   }
 
   async prefetchRecords(
@@ -229,7 +230,7 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
   ): Promise<void> {
     const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
-    if (readable.length === 0) return;
+    if (files.length > 0 && readable.length === 0) return;
     const context = await this.loader.importContext(lod);
     const { fileName: _, ...job } = await this.job("", lod);
     const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));

@@ -351,7 +351,7 @@ const PRIMARY_SLICES = 1;
 const HELPER_SLICES = 2;
 const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
-const FETCH_CONCURRENCY = 16;
+export const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
 const MATRIX_TRANSLATION_X = 3;
 const MATRIX_TRANSLATION_Z = 11;
@@ -733,7 +733,7 @@ function inferredLoad(
   return { kind: "loaded", connectors: table };
 }
 
-function libraryKey(source: MirrorSource): string {
+export function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 

@@ -8,7 +8,7 @@ import { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
 const JOB = {
   lod: "standard",
   source: { repo: "owner/parts", commit: "c0ffee", root: "" },
-  studPrimitives: [],
+  studPrimitives: ["stud.dat"],
   unofficialAllowlist: [],
   primitives: null,
   bundlePartIds: ["ldraw:bundled"],
@@ -39,6 +39,10 @@ class Asked implements PartConnectorSource {
 }
 
 const compiler = {
+  bakeNeeds: ({ source }: { source: string }, { files }: { files: ReadonlyMap<string, string> }) =>
+    files.has("p/stud.dat")
+      ? { status: "complete" as const }
+      : { status: "need" as const, paths: [`p/${source.trim().split(" ").at(-1)}`, "p/none.dat"] },
   readModel: (text: string) =>
     ({
       parts: text.split(" "),
@@ -46,9 +50,41 @@ const compiler = {
     }) as unknown as ModelRead,
 };
 
+const probed: string[] = [];
+const mirror = {
+  probe: async (paths: ReadonlyArray<string>) => {
+    probed.push(...paths);
+    return { found: new Map([["p/stud.dat", "a stud"]]), absent: ["p/none.dat"] };
+  },
+};
+
+it("fetches the files every pick's studs need, before any part is picked", async () => {
+  const asked = new Asked();
+  await new RecordPrefetch(
+    compiler,
+    mirror,
+    asked.records,
+    asked,
+    JOB,
+    async () => undefined,
+  ).studs();
+
+  expect({ probed, records: asked.files }).toEqual({
+    probed: ["p/stud.dat", "p/none.dat"],
+    records: [],
+  });
+});
+
 it("asks once for the records an import of each model reads, in the models' order, whatever fails", async () => {
   const asked = new Asked();
-  const prefetch = new RecordPrefetch(compiler, asked.records, asked, JOB, async () => undefined);
+  const prefetch = new RecordPrefetch(
+    compiler,
+    mirror,
+    asked.records,
+    asked,
+    JOB,
+    async () => undefined,
+  );
 
   await prefetch.models(["bundled.dat broken.dat", "broken.dat inline.dat unpinned.dat"]);
   await vi.waitFor(() => expect(asked.connectors).toHaveLength(4));

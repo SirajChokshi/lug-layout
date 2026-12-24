@@ -275,9 +275,7 @@ async function pick(
   round: number,
   first: boolean,
 ): Promise<PickResult> {
-  const requested = page.locator(
-    `.palette-ranked [data-library-item="${part}@${requestedColor}"]`,
-  );
+  const requested = page.locator(`.palette-ranked [data-library-item="${part}@${requestedColor}"]`);
   const swatch =
     (await requested.count()) > 0
       ? requested

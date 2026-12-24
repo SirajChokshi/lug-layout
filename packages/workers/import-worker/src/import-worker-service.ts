@@ -187,12 +187,21 @@ export class ImportWorkerService implements IImportWorkerService {
     const { compiler } = await this.compilers.load();
     const prefetch = new RecordPrefetch(
       compiler,
+      this.createMirror(
+        request.job.source,
+        request.ldrawLibraryUrl,
+        this.libraryListing(request.libraryFiles),
+      ),
       this.partRecords(request.libraryBake),
       this.partConnectors(request, request.job.source),
       request.job,
       () => new Promise((resolve) => setTimeout(resolve, 0)),
     );
-    await prefetch.models(request.texts);
+    await Promise.allSettled([
+      prefetch.studs(),
+      prefetch.indexes(),
+      prefetch.models(request.texts),
+    ]);
   }
 
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {

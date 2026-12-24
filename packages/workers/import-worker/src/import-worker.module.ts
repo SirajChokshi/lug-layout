@@ -7,7 +7,7 @@ import {
 } from "@brr/catalog/link-progress";
 import { LdrawMirror, ModelImportEngine } from "@brr/import";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
-import { assetCacheModule, BAKE_CACHE } from "@brr/storage";
+import { ASSET_CACHE, assetCacheModule, BAKE_CACHE } from "@brr/storage";
 import { ContainerModule } from "inversify";
 import { BakeHelperRegistry } from "./bake-helper-registry.ts";
 import { CompilerLoader } from "./compiler-loader.ts";
@@ -54,7 +54,9 @@ function importWorkerModule(port: RpcPort): ContainerModule {
     bind(LDRAW_MIRROR_FACTORY)
       .toDynamicValue((context) => {
         const fetchUrl = context.get(PART_LIBRARY_FETCH);
-        return (source, baseUrl, listing) => new LdrawMirror(source, fetchUrl, baseUrl, listing);
+        const cache = context.get(ASSET_CACHE);
+        return (source, baseUrl, listing) =>
+          new LdrawMirror(source, fetchUrl, baseUrl, listing, cache);
       })
       .inSingletonScope();
     bind(MODEL_IMPORT_ENGINE_FACTORY)

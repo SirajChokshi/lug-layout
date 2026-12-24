@@ -244,6 +244,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly manifests = new Map<BundleLod, Promise<BundleManifest>>();
   private readonly meshes = new Map<string, Promise<PartMesh>>();
   private readonly meshPacks = new Map<BundleLod, MeshPacks>();
+  private readonly unpackingPriorities = new Map<string, FetchPriority>();
   private readonly partAssets = new Map<string, Promise<PartAsset>>();
   private readonly studPrimitiveAssets = new Map<
     BundleLod,
@@ -413,15 +414,20 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const path = `${lod}/${file}`;
     return this.cached(this.meshes, path, async () => {
       const packs = this.meshPacks.get(lod);
+      this.unpackingPriorities.set(path, priority);
       const packed = packs === undefined ? null : await packs.mesh(file, priority);
+      const latestPriority = this.unpackingPriorities.get(path) ?? priority;
+      this.unpackingPriorities.delete(path);
       if (packed !== null) return readPartMesh(parseMeshGlb(packed.buffer, file), file);
-      return readPartMesh(parseGlb(await this.bytes(path, priority), file), file);
+      return readPartMesh(parseGlb(await this.bytes(path, latestPriority), file), file);
     });
   }
 
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void {
-    this.pool.setPriority(`${lod}/${file}`, priority);
-    if (priority === "high") this.meshPacks.get(lod)?.hurry(file);
+    const path = `${lod}/${file}`;
+    if (this.unpackingPriorities.has(path)) this.unpackingPriorities.set(path, priority);
+    this.pool.setPriority(path, priority);
+    this.meshPacks.get(lod)?.setPriority(file, priority);
   }
 
   async loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {

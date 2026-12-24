@@ -80,10 +80,19 @@ it("hurries an open pack when one of its meshes is wanted sooner", async () => {
   const { packs, bucket } = packsOver([HOUSE]);
   const reading = read(packs, ["door", "roof"]);
   await Promise.resolve();
-  packs.hurry("door");
+  packs.setPriority("door", "high");
   await reading;
 
   expect(bucket.hurried).toEqual(["house.bin high"]);
+});
+
+it("opens a pack at the priority its meshes have by the time it is chosen", async () => {
+  const { packs, bucket } = packsOver([HOUSE]);
+  const reading = read(packs, ["door", "roof"]);
+  packs.setPriority("door", "high");
+  await reading;
+
+  expect(bucket.fetched).toEqual(["house.bin high"]);
 });
 
 it("leaves the meshes of a pack that fails to load to their own files, and asks for the pack again next time", async () => {
