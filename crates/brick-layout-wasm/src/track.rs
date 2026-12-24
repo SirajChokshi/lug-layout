@@ -7,7 +7,7 @@ use lug_engine::track::{
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
-use crate::state::State;
+use crate::state::{slot, State};
 use crate::STATE;
 
 pub const END_MISS_NONE: i32 = 0;
@@ -66,19 +66,6 @@ pub struct Tracks {
     clearances: Vec<Option<Clearance>>,
     kits: Vec<Option<KitFrames>>,
     jobs: Vec<Option<Job>>,
-}
-
-fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
-    match slots.iter().position(Option::is_none) {
-        Some(free) => {
-            slots[free] = Some(value);
-            free as i32
-        }
-        None => {
-            slots.push(Some(value));
-            (slots.len() - 1) as i32
-        }
-    }
 }
 
 fn get<T>(slots: &[Option<T>], handle: u32) -> Option<&T> {

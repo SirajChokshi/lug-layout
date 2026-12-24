@@ -1,10 +1,6 @@
 use std::rc::Rc;
 
-#[cfg(test)]
-use brick_layout::bodies::HeldBody;
 use brick_layout::bodies::{Body, BodyError, BodyWorld};
-#[cfg(test)]
-use brick_layout::mate_zones::{Engagement, MateRow};
 use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, StudSolids};
 use brick_layout::stud_lattice::MateClasses;
 use brick_layout::technic_fit::{Feature, TechnicError, TechnicKind, TechnicSet};
@@ -33,31 +29,19 @@ pub const BAD_TECHNIC: i32 = -105;
 pub const BAD_STUDS: i32 = -106;
 
 const CELL_WORDS: usize = 5;
-#[cfg(test)]
-const HIT_WORDS: usize = 9;
 const BODY_HEADER_WORDS: usize = 8;
 const BOX_WORDS: usize = 6;
 const FEATURE_WORDS: usize = 6;
 const CONNECTOR_WORDS: usize = 6;
-#[cfg(test)]
-const ROW_WORDS: usize = 6;
-#[cfg(test)]
-const ROW_FLOATS: usize = 5;
 const NO_AXIS: u32 = u32::MAX;
-#[cfg(test)]
-const NOT_ENGAGED: u32 = u32::MAX;
 const KIND_HOLE: u32 = 1;
 const KIND_SHAFT: u32 = 2;
 const NO_MOVING: i32 = i32::MIN;
-#[cfg(test)]
-const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
     worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
-    #[cfg(test)]
-    rows: Vec<MateRow>,
     owners: Vec<i32>,
     passed: Vec<i32>,
     slab: PosedCells,
@@ -79,7 +63,7 @@ pub fn volume_pose(x: i32, z: i32, y_plates: i32, rot: u32) -> Option<VolumePose
     })
 }
 
-fn moving_of(moving: i32) -> Option<i32> {
+pub(crate) fn moving_of(moving: i32) -> Option<i32> {
     (moving != NO_MOVING).then_some(moving)
 }
 
@@ -149,8 +133,7 @@ pub(crate) fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
     }
 }
 
-#[cfg(test)]
-fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
+pub(crate) fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
     out.extend(
         [
             hit.owner,
@@ -165,23 +148,6 @@ fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
         ]
         .map(|value| value as u32),
     );
-}
-
-#[cfg(test)]
-fn hit_of(words: &[u32; HIT_WORDS]) -> OverlapHit {
-    let [owner, instance, bottom, top, cell_x, cell_z, candidate, candidate_bottom, candidate_top] =
-        words.map(|word| word as i32);
-    OverlapHit {
-        owner,
-        instance,
-        bottom_sixteenths: bottom,
-        top_sixteenths: top,
-        cell_x,
-        cell_z,
-        candidate_instance: candidate,
-        candidate_bottom_sixteenths: candidate_bottom,
-        candidate_top_sixteenths: candidate_top,
-    }
 }
 
 pub struct LoadVolumes {
@@ -368,37 +334,6 @@ fn body_connectors(staged: &[StagedConnector], classes: &[u32]) -> Option<BodyCo
     Some(BodyConnectors::new(connectors))
 }
 
-#[cfg(test)]
-fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> {
-    out.clear();
-    let rows = words.as_chunks::<ROW_WORDS>().0;
-    let engaged = floats.as_chunks::<ROW_FLOATS>().0;
-    for (row, &[u, v, from, to, radius]) in rows.iter().zip(engaged) {
-        let [partner, instance, partner_instance, joint, gender, _] = row.map(|w| w as i32);
-        let engaged = match row[5] {
-            NOT_ENGAGED => None,
-            along @ 0..=2 => Some(Engagement {
-                along: along as usize,
-                u,
-                v,
-                from,
-                to,
-                radius,
-            }),
-            _ => return None,
-        };
-        out.push(MateRow {
-            partner,
-            instance,
-            partner_instance,
-            joint: joint as u32,
-            male: gender == 0,
-            engaged,
-        });
-    }
-    Some(())
-}
-
 impl VolumeWorlds {
     pub(crate) fn world_mut(&mut self, handle: u32) -> Option<&mut BodyWorld> {
         self.worlds
@@ -408,13 +343,6 @@ impl VolumeWorlds {
 }
 
 impl State {
-    fn volume_world(&mut self, handle: u32) -> Option<&mut BodyWorld> {
-        self.volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-    }
-
     pub fn volumes_new(&mut self) -> i32 {
         let VolumeWorlds {
             worlds, classes, ..
@@ -446,7 +374,7 @@ impl State {
             return BAD_STAGING;
         };
         let key = load.key;
-        let Some(world) = self.volume_world(handle) else {
+        let Some(world) = self.volumes.world_mut(handle) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
         match world.load_volumes(key, local) {
@@ -456,7 +384,7 @@ impl State {
     }
 
     pub fn volumes_unload(&mut self, handle: u32, key: u64) -> i32 {
-        match self.volume_world(handle) {
+        match self.volumes.world_mut(handle) {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
                 world.unload_volumes(key);
@@ -501,7 +429,7 @@ impl State {
     }
 
     pub fn volumes_body_unload(&mut self, handle: u32, key: u64) -> i32 {
-        match self.volume_world(handle) {
+        match self.volumes.world_mut(handle) {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
                 world.unload_body(key);
@@ -537,7 +465,7 @@ impl State {
         let Some(Held { key, pose }) = held else {
             return BAD_POSE;
         };
-        let Some(world) = self.volume_world(handle) else {
+        let Some(world) = self.volumes.world_mut(handle) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
         match world.add(owner, key, pose, item) {
@@ -547,7 +475,7 @@ impl State {
     }
 
     pub fn volumes_remove(&mut self, handle: u32, owner: i32) -> i32 {
-        let Some(world) = self.volume_world(handle) else {
+        let Some(world) = self.volumes.world_mut(handle) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
         match world.remove(owner) {
@@ -557,7 +485,7 @@ impl State {
     }
 
     pub fn volumes_clear(&mut self, handle: u32) -> i32 {
-        match self.volume_world(handle) {
+        match self.volumes.world_mut(handle) {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
                 world.clear();
@@ -570,243 +498,12 @@ impl State {
         let Some(staged) = self.words.get(..owners) else {
             return BAD_STAGING;
         };
-        match self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        {
+        match self.volumes.world_mut(handle) {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
                 world.withhold(staged.iter().map(|&word| word as i32));
                 0
             }
-        }
-    }
-
-    #[cfg(test)]
-    pub fn volumes_first_overlap(
-        &mut self,
-        handle: u32,
-        held: Option<Held>,
-        moving: i32,
-        hints: usize,
-    ) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        if hints > self.words.len() {
-            return BAD_STAGING;
-        }
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let (volumes, posed, exemptions) = match world.split_held(held.key, held.pose) {
-            Ok(split) => split,
-            Err(error) => return report(&mut self.out, error),
-        };
-        exemptions.moving = moving_of(moving);
-        let mut hit = OverlapHit {
-            instance: UNWRITTEN,
-            ..OverlapHit::default()
-        };
-        let mut ignore = Ignore::Bystanders(exemptions);
-        let found = self.words[..hints]
-            .iter()
-            .map(|&cell| cell as i32)
-            .find(|&cell| {
-                cell >= 0
-                    && (cell as usize) < posed.count()
-                    && volumes
-                        .index
-                        .overlaps_at(posed, cell as usize, &mut ignore, &mut hit)
-            })
-            .unwrap_or(NO_OVERLAP);
-        self.out.clear();
-        push_hit(&mut self.out, &hit);
-        self.out.push(u32::from(hit.instance != UNWRITTEN));
-        found
-    }
-
-    #[cfg(test)]
-    pub fn volumes_overlap_at(
-        &mut self,
-        handle: u32,
-        held: Option<Held>,
-        cell: [i32; 2],
-        held_cell: i32,
-        moving: i32,
-    ) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let Ok(held_cell) = usize::try_from(held_cell) else {
-            return BAD_STAGING;
-        };
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let mut hit = OverlapHit::default();
-        let found = world.first_overlap_at(
-            held.key,
-            held.pose,
-            cell,
-            held_cell,
-            moving_of(moving),
-            &mut hit,
-        );
-        self.out.clear();
-        match found {
-            Ok(found) => {
-                push_hit(&mut self.out, &hit);
-                i32::from(found)
-            }
-            Err(error) => report(&mut self.out, error),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn volumes_zones(
-        &mut self,
-        handle: u32,
-        held: Option<Held>,
-        rows: usize,
-        joints: u32,
-    ) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let (Some(words), Some(floats)) = (
-            rows.checked_mul(ROW_WORDS)
-                .and_then(|end| self.words.get(..end)),
-            rows.checked_mul(ROW_FLOATS)
-                .and_then(|end| self.floats.get(..end)),
-        ) else {
-            return BAD_STAGING;
-        };
-        let VolumeWorlds {
-            worlds,
-            rows: mates,
-            ..
-        } = &mut self.volumes;
-        if rows_of(words, floats, mates).is_none() {
-            return BAD_STAGING;
-        }
-        let Some(world) = worlds.get_mut(handle as usize).and_then(Option::as_mut) else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let held = HeldBody {
-            body: held.key,
-            pose: held.pose,
-        };
-        match world.collect_zones(held, mates, joints as usize) {
-            Ok(zones) => zones as i32,
-            Err(error) => report(&mut self.out, error),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn volumes_blocking(&mut self, handle: u32, held: Option<Held>, moving: i32) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let Some(world) = self.volume_world(handle) else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let mut hit = OverlapHit {
-            instance: UNWRITTEN,
-            ..OverlapHit::default()
-        };
-        let held = HeldBody {
-            body: held.key,
-            pose: held.pose,
-        };
-        let cell = world.blocking_cell(held, moving_of(moving), &mut hit);
-        self.out.clear();
-        match cell {
-            Ok(cell) => {
-                push_hit(&mut self.out, &hit);
-                cell
-            }
-            Err(error) => report(&mut self.out, error),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn volumes_name_blocker(
-        &mut self,
-        handle: u32,
-        held: Option<Held>,
-        held_cell: i32,
-        zoned: bool,
-        moving: i32,
-    ) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let (Ok(held_cell), Some(staged)) = (
-            usize::try_from(held_cell),
-            self.words
-                .get(..HIT_WORDS)
-                .and_then(|words| words.as_chunks::<HIT_WORDS>().0.first()),
-        ) else {
-            return BAD_STAGING;
-        };
-        let mut hit = hit_of(staged);
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let held = HeldBody {
-            body: held.key,
-            pose: held.pose,
-        };
-        let named = world.name_blocker(held, held_cell, zoned, moving_of(moving), &mut hit);
-        self.out.clear();
-        match named {
-            Ok(()) => {
-                push_hit(&mut self.out, &hit);
-                0
-            }
-            Err(error) => report(&mut self.out, error),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn volumes_pushes_in(&mut self, handle: u32, held: Option<Held>, moving: i32) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let Some(world) = self.volume_world(handle) else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let mut hit = OverlapHit::default();
-        let held = HeldBody {
-            body: held.key,
-            pose: held.pose,
-        };
-        let pushed = world.pushes_in(held, moving_of(moving), &mut hit);
-        self.out.clear();
-        match pushed {
-            Ok(pushed) => {
-                push_hit(&mut self.out, &hit);
-                i32::from(pushed)
-            }
-            Err(error) => report(&mut self.out, error),
         }
     }
 

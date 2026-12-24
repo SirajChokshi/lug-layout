@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use lug_engine::roads::{
-    CellStatus, CellVolumes, Footprint, Heights, LiftVerdict, PlacedPose, Pose, RoadSurface,
-    RoadWorld, Side, StagedParts, SurfaceCells, TopBox, WorldError,
+    CellStatus, CellVolumes, Footprint, Heights, LiftVerdict, PlacedPose, Pose, RoadFit,
+    RoadSurface, RoadWorld, Side, StagedParts, SurfaceCells, TopBox, WorldError,
 };
 use std::collections::BTreeMap;
 
-use crate::state::State;
+use crate::state::{slot, State};
 use crate::STATE;
 
 pub const UNKNOWN_ROADS: i32 = -140;
@@ -48,10 +48,6 @@ fn code(error: WorldError) -> i32 {
         WorldError::UnknownPlacement => UNKNOWN_ROAD_PLACEMENT,
         WorldError::BadBody => BAD_ROAD_STAGING,
     }
-}
-
-fn key(low: u32, high: u32) -> u64 {
-    u64::from(high) << 32 | u64::from(low)
 }
 
 fn side_code(side: Side) -> u32 {
@@ -102,6 +98,18 @@ impl RoadPose {
     }
 }
 
+fn write_fit(out: &mut Vec<u32>, fit: &RoadFit) {
+    out.clear();
+    out.extend_from_slice(&[
+        fit.met_cells,
+        fit.equal_cells,
+        fit.joined_cells,
+        fit.joined_road_cells,
+        fit.mismatched_cells,
+        fit.overlapping_cells,
+    ]);
+}
+
 fn status(result: Result<(), WorldError>) -> i32 {
     match result {
         Ok(()) => 0,
@@ -119,16 +127,7 @@ impl State {
     }
 
     pub fn roads_new(&mut self) -> i32 {
-        let worlds = &mut self.roads.worlds;
-        let slot = match worlds.iter().position(Option::is_none) {
-            Some(slot) => slot,
-            None => {
-                worlds.push(None);
-                worlds.len() - 1
-            }
-        };
-        worlds[slot] = Some(RoadWorld::new());
-        slot as i32
+        slot(&mut self.roads.worlds, RoadWorld::new())
     }
 
     pub fn roads_drop(&mut self, handle: u32) {
@@ -143,6 +142,10 @@ impl State {
             .get(&surface)
             .cloned()
             .ok_or(UNKNOWN_ROAD_SURFACE)
+    }
+
+    fn posed_surface(&self, surface: u64, at: &RoadPose) -> Result<(Pose, Rc<RoadSurface>), i32> {
+        Ok((at.pose()?, self.road_surface(surface)?))
     }
 
     pub fn roads_surface(
@@ -354,12 +357,8 @@ impl State {
     }
 
     pub fn roads_add(&mut self, handle: u32, id: i32, surface: u64, at: &RoadPose) -> i32 {
-        let pose = match at.pose() {
-            Ok(pose) => pose,
-            Err(code) => return code,
-        };
-        let surface = match self.road_surface(surface) {
-            Ok(surface) => surface,
+        let (pose, surface) = match self.posed_surface(surface, at) {
+            Ok(posed) => posed,
             Err(code) => return code,
         };
         match self.road_world(handle) {
@@ -463,12 +462,8 @@ impl State {
     }
 
     pub fn roads_fit(&mut self, handle: u32, view: u32, surface: u64, at: &RoadPose) -> i32 {
-        let pose = match at.pose() {
-            Ok(pose) => pose,
-            Err(code) => return code,
-        };
-        let surface = match self.road_surface(surface) {
-            Ok(surface) => surface,
+        let (pose, surface) = match self.posed_surface(surface, at) {
+            Ok(posed) => posed,
             Err(code) => return code,
         };
         let fit = match self.road_world(handle) {
@@ -477,15 +472,7 @@ impl State {
         };
         match fit {
             Ok(fit) => {
-                self.out.clear();
-                self.out.extend_from_slice(&[
-                    fit.met_cells,
-                    fit.equal_cells,
-                    fit.joined_cells,
-                    fit.joined_road_cells,
-                    fit.mismatched_cells,
-                    fit.overlapping_cells,
-                ]);
+                write_fit(&mut self.out, &fit);
                 0
             }
             Err(error) => code(error),
@@ -500,12 +487,8 @@ impl State {
         at: &RoadPose,
         contact: bool,
     ) -> i32 {
-        let pose = match at.pose() {
-            Ok(pose) => pose,
-            Err(code) => return code,
-        };
-        let surface = match self.road_surface(surface) {
-            Ok(surface) => surface,
+        let (pose, surface) = match self.posed_surface(surface, at) {
+            Ok(posed) => posed,
             Err(code) => return code,
         };
         let clean = match self.road_world(handle) {
@@ -514,15 +497,7 @@ impl State {
         };
         match clean {
             Ok(Some(fit)) => {
-                self.out.clear();
-                self.out.extend_from_slice(&[
-                    fit.met_cells,
-                    fit.equal_cells,
-                    fit.joined_cells,
-                    fit.joined_road_cells,
-                    fit.mismatched_cells,
-                    fit.overlapping_cells,
-                ]);
+                write_fit(&mut self.out, &fit);
                 1
             }
             Ok(None) => 0,
@@ -538,12 +513,8 @@ impl State {
         at: &RoadPose,
         enough: u32,
     ) -> i32 {
-        let pose = match at.pose() {
-            Ok(pose) => pose,
-            Err(code) => return code,
-        };
-        let surface = match self.road_surface(surface) {
-            Ok(surface) => surface,
+        let (pose, surface) = match self.posed_surface(surface, at) {
+            Ok(posed) => posed,
             Err(code) => return code,
         };
         match self.road_world(handle) {
@@ -563,12 +534,8 @@ impl State {
         at: &RoadPose,
         surroundings: bool,
     ) -> i32 {
-        let pose = match at.pose() {
-            Ok(pose) => pose,
-            Err(code) => return code,
-        };
-        let surface = match self.road_surface(surface) {
-            Ok(surface) => surface,
+        let (pose, surface) = match self.posed_surface(surface, at) {
+            Ok(posed) => posed,
             Err(code) => return code,
         };
         let Some(world) = self
@@ -682,7 +649,7 @@ impl State {
         roads.footprints.clear();
         for &[low, high, x, z, rot] in placed.as_chunks::<FOOTPRINT_WORDS>().0 {
             roads.footprints.push(Footprint {
-                cells: key(low, high),
+                cells: road_key(low, high),
                 x: x as i32,
                 z: z as i32,
                 rot,
@@ -690,7 +657,7 @@ impl State {
         }
         roads.plates.clear();
         for &[low, high] in plate_keys.as_chunks::<PLATE_WORDS>().0 {
-            roads.plates.push(key(low, high));
+            roads.plates.push(road_key(low, high));
         }
         roads.steps.clear();
         for &[dx, dz] in offsets.as_chunks::<STEP_WORDS>().0 {
@@ -785,7 +752,7 @@ impl State {
 }
 
 pub fn road_key(low: u32, high: u32) -> u64 {
-    key(low, high)
+    u64::from(high) << 32 | u64::from(low)
 }
 
 #[allow(unsafe_code)]

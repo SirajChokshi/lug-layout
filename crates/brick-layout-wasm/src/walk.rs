@@ -3,7 +3,8 @@ use brick_layout::walk::{Advanced, Aim, Budget, Pauses, Step, WalkError, WalkWin
 use brick_layout::{LatticePose, Layout, PlacementId, Region};
 
 use crate::check::{footing_code, moving_of, refusal};
-use crate::state::{lattice_pose, part_key, State};
+use crate::state::{lattice_pose, part_key, slot, State};
+use crate::volumes::push_hit;
 
 pub const UNKNOWN_SEARCH: i32 = -170;
 pub const UNKNOWN_SEARCH_SOLVER: i32 = -171;
@@ -103,7 +104,6 @@ fn answer(
         out.resize(SEARCH_ANSWER_WORDS as usize, 0);
         return;
     };
-    let hit = checked.hit;
     out.extend([
         1,
         pose.x as u32,
@@ -116,20 +116,7 @@ fn answer(
         u32::from(checked.accepted),
         u32::from(checked.blocked),
     ]);
-    out.extend(
-        [
-            hit.owner,
-            hit.instance,
-            hit.bottom_sixteenths,
-            hit.top_sixteenths,
-            hit.cell_x,
-            hit.cell_z,
-            hit.candidate_instance,
-            hit.candidate_bottom_sixteenths,
-            hit.candidate_top_sixteenths,
-        ]
-        .map(|value| value as u32),
-    );
+    push_hit(out, &checked.hit);
 }
 
 fn advanced_answer(out: &mut Vec<u32>, advanced: &Advanced) {
@@ -190,19 +177,13 @@ fn stage(
 
 impl State {
     pub fn search_new(&mut self) -> i32 {
-        let walkers = &mut self.walkers.walkers;
         let walking = Box::new(Walking {
             walker: Walker::default(),
             solver: 0,
             bodies: 0,
             rests: 0,
         });
-        if let Some(free) = walkers.iter().position(Option::is_none) {
-            walkers[free] = Some(walking);
-            return free as i32;
-        }
-        walkers.push(Some(walking));
-        walkers.len() as i32 - 1
+        slot(&mut self.walkers.walkers, walking)
     }
 
     pub fn search_drop(&mut self, handle: u32) {
