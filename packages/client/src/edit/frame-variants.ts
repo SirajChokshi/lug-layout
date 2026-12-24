@@ -28,6 +28,7 @@ interface FrameFamily {
 }
 
 const NO_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
+const NO_HELD = "";
 const BUILDING: FrameVariantLookup = { kind: "building" };
 
 function sameOffset(a: ArrayLike<number>, b: Int32Array): boolean {
@@ -52,6 +53,10 @@ export class FrameVariants {
     return this.families.get(item)?.source ?? item;
   }
 
+  variantOf(source: string, offset: ArrayLike<number>): FrameVariantLookup {
+    return this.lookUp(source, offset, NO_HELD);
+  }
+
   variantFor(held: string, residual: ArrayLike<number>): FrameVariantLookup {
     if (held === this.lastHeld && sameOffset(residual, this.lastResidual)) return this.lastLookup;
     const lookup = this.lookUp(held, residual);
@@ -61,7 +66,7 @@ export class FrameVariants {
     return lookup;
   }
 
-  private lookUp(held: string, residual: ArrayLike<number>): FrameVariantLookup {
+  private lookUp(held: string, residual: ArrayLike<number>, forHeld = held): FrameVariantLookup {
     const family = this.families.get(held);
     const source = family?.source ?? held;
     addFrameOffsets(family?.offset ?? NO_OFFSET, residual, this.target);
@@ -72,9 +77,9 @@ export class FrameVariants {
     this.building.add(key);
     const offset = Int32Array.from(this.target);
     this.host.build(source, offset).then(
-      (outcome) => this.settle(key, source, offset, held, outcome),
+      (outcome) => this.settle(key, source, offset, forHeld, outcome),
       (error: unknown) =>
-        this.settle(key, source, offset, held, { kind: "refused", reason: errorText(error) }),
+        this.settle(key, source, offset, forHeld, { kind: "refused", reason: errorText(error) }),
     );
     return BUILDING;
   }
