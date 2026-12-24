@@ -22,6 +22,7 @@ const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
+const STICKER_SHORTCUT_CATEGORY = "Sticker Shortcut";
 
 export interface ApiPart {
   readonly r: string;
@@ -82,6 +83,7 @@ function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[]
 }
 
 export function expandsToComponents(facts: LdrawPartFacts | undefined): boolean {
+  if (facts?.category === STICKER_SHORTCUT_CATEGORY) return true;
   return (facts?.ldrawOrg.split(/\s+/u) ?? []).some((kind) => EXPANDED_ORG_KINDS.has(kind));
 }
 

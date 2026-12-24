@@ -88,6 +88,14 @@ const inputs: CrosswalkInputs = {
         keywords: ["Bricklink 3001pb044", "Rebrickable 43822"],
       },
     ],
+    [
+      "3001d03",
+      {
+        ...shortcut("Brick  2 x  4 with Logo Sticker", ["3001", 16], ["4188571a", 16]),
+        ldrawOrg: "Part",
+        category: "Sticker Shortcut",
+      },
+    ],
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
     ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
@@ -228,6 +236,10 @@ describe("crosswalk derivation", () => {
       ["2495", "2495", undefined],
       [null, "2454", undefined],
     ]);
+  });
+
+  it("expands a stickered part whose file LDraw files as a part, not a shortcut", () => {
+    expect(crosswalk.parts["ldraw:3001d03"]?.components).toHaveLength(2);
   });
 
   it("leaves a part unmapped when only a Rebrickable part of the same number exists", () => {
