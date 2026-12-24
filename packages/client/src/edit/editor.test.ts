@@ -766,7 +766,11 @@ async function startEditor(
       );
   }
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const shippedEngine = { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
+  const shippedEngine = {
+    layout: { bytes: await engineModuleBytes("layout") },
+    compiler: null,
+    sim: null,
+  };
   container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
   rebind(container);
   const editor = container.get(EDITOR);
@@ -1006,7 +1010,7 @@ it("waits for the layout module's fetch before it opens the world, then opens it
     (bound) => {
       bound
         .rebind(ENGINE_MODULE_SOURCES)
-        .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+        .toConstantValue({ layout: { url: layoutUrl }, compiler: null, sim: null });
       const starting = bound.get(EDITOR);
       vi.stubGlobal("fetch", async (url: string) => {
         fetched.push(url);
@@ -1051,7 +1055,7 @@ it.each([
       (bound) => {
         bound
           .rebind(ENGINE_MODULE_SOURCES)
-          .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+          .toConstantValue({ layout: { url: layoutUrl }, compiler: null, sim: null });
         bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async (url: string) => {
           fetches++;
           if (fetches > failures) return new Response(bytes);
@@ -1096,7 +1100,7 @@ it("stops on a layout module its url doesn't serve, naming the answer, and says 
     (bound) => {
       bound
         .rebind(ENGINE_MODULE_SOURCES)
-        .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+        .toConstantValue({ layout: { url: layoutUrl }, compiler: null, sim: null });
       bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async () => {
         fetches++;
         return new Response(null, { status: NOT_FOUND });
@@ -1130,7 +1134,7 @@ it("stops before opening a world when the layout module fails to load, and says 
     (bound) =>
       bound
         .rebind(ENGINE_MODULE_SOURCES)
-        .toConstantValue({ layout: { bytes: notAModule }, compiler: null }),
+        .toConstantValue({ layout: { bytes: notAModule }, compiler: null, sim: null }),
     false,
   );
   const { tone, title } = toolHints(editor.snapshot());
@@ -39716,7 +39720,9 @@ async function clearanceEditor(
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
     bound
       .rebind(ENGINE_MODULE_SOURCES)
-      .toConstantValue(layout ? { layout: { bytes: layout }, compiler: null } : NO_ENGINE_MODULES);
+      .toConstantValue(
+        layout ? { layout: { bytes: layout }, compiler: null, sim: null } : NO_ENGINE_MODULES,
+      );
     if (kernel) bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel });
   });
   await vi.waitFor(
@@ -39944,7 +39950,7 @@ it("says there is nothing to check for trains clearing the models in a world wit
       bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
       bound
         .rebind(ENGINE_MODULE_SOURCES)
-        .toConstantValue({ layout: { bytes: layout }, compiler: null });
+        .toConstantValue({ layout: { bytes: layout }, compiler: null, sim: null });
     },
   );
   await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
