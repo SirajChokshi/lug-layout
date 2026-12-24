@@ -1191,6 +1191,12 @@ export class PlanDrawing implements IPlanDrawing {
   ): SheetLabels {
     const fitted = layers.has("notes") ? this.fittedNotes(sheet.notes, frame) : [];
     const legends = this.legendBoxes(sheet, frame, layers);
+    const badges = this.badgeBoxes(
+      sheet,
+      frame,
+      layers,
+      markers.filter((item) => item.kind !== "line"),
+    );
     const dimensions = layers.has("dimensions")
       ? this.dimensionItems(
           sheet,
@@ -1215,16 +1221,19 @@ export class PlanDrawing implements IPlanDrawing {
             this.staysBy(note.note, note.lines, frame),
             moves,
           );
+    const clearedLabel = (note: WrittenNote): ReadonlyArray<TextItem> | null =>
+      clearedOf(note, [...taken, ...badges], "straight") ?? clearedOf(note, taken, "any");
     const labels = this.boxesOf(
-      fitted.flatMap((note) =>
-        note.note.kind === "text" ? (clearedOf(note, taken, "any") ?? []) : [],
-      ),
+      fitted.flatMap((note) => (note.note.kind === "text" ? (clearedLabel(note) ?? []) : [])),
     );
     const written = fitted.map((note): WrittenNote => {
       if (note.lines === null) return note;
-      const offLabels =
-        note.note.kind === "text" ? null : clearedOf(note, [...taken, ...labels], "straight");
-      const cleared = offLabels ?? clearedOf(note, taken, "any");
+      const cleared =
+        note.note.kind === "text"
+          ? clearedLabel(note)
+          : (clearedOf(note, [...taken, ...labels, ...badges], "straight") ??
+            clearedOf(note, [...taken, ...labels], "straight") ??
+            clearedOf(note, taken, "any"));
       return cleared === null
         ? { ...note, lines: null, reason: "no-clear-spot" }
         : { ...note, lines: cleared };

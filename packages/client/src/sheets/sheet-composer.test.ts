@@ -1194,6 +1194,34 @@ describe("print notes on the room's sheet", () => {
     ).toEqual([true]);
   });
 
+  it("moves a label and a zone's name off the number of a placement they were written over", () => {
+    const middle: Point = [room.minX + 3600, room.minZ + 1500];
+    const sheet = sheetWith([{ ...COTTAGE, rings: square(middle[0] - 80, middle[1] - 80, 160) }]);
+    const zone: LduRect = {
+      minX: middle[0] - 900,
+      minZ: middle[1] - 600,
+      maxX: middle[0] + 900,
+      maxZ: middle[1] + 600,
+    };
+    const covered = [noteLabel("CASTLE", ...middle, 40), noteZone("CASTLE", zone)].map((note) => {
+      const { layers } = drawings.draw(
+        { ...sheet, notes: [note] },
+        20,
+        new Set(["models", "notes", "numbers"]),
+      );
+      const drawn = walk(layers.flatMap(({ items }) => items)).flatMap(({ item, transform }) => {
+        const box = printedBounds.boxOf(item, transform);
+        return box === null ? [] : [{ item, box }];
+      });
+      const written = drawn.find(({ item }) => item.kind === "text" && item.text === "CASTLE");
+      const number = drawn.find(({ item }) => item.kind === "circle");
+      if (!written || !number) throw new Error("the note and the number are drawn");
+      return boxesOverlap(written.box, number.box);
+    });
+
+    expect(covered).toEqual([false, false]);
+  });
+
   it("writes the name of a zone reaching past the wall on the part of it inside the room", () => {
     const zones: ReadonlyArray<readonly [string, number, number]> = [
       ["Dock", room.maxX - 1600, room.maxX + 6000],
