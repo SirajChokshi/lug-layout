@@ -67,7 +67,6 @@ struct Scratch {
 #[derive(Default)]
 pub struct Pins {
     snaps: Snaps,
-    loaded: BTreeSet<PartKey>,
     part_holes: FxHashMap<PartKey, PartHoles>,
     males_of: FxHashMap<PartKey, Vec<PinFace>>,
     world_shapes: RefCell<WorldShapes>,
@@ -412,7 +411,6 @@ impl LayoutPlugin for Pins {
             });
         }
         self.unload(part);
-        self.loaded.insert(part);
         let males: Vec<PinFace> = faces
             .iter()
             .filter(|face| face.gender == Gender::Male)
@@ -471,7 +469,6 @@ impl LayoutPlugin for Pins {
     }
 
     fn unload(&mut self, part: PartKey) {
-        self.loaded.remove(&part);
         self.part_holes.remove(&part);
         self.males_of.remove(&part);
         self.candidates.remove(&part);

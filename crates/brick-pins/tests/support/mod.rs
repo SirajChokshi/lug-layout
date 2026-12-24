@@ -116,17 +116,11 @@ impl Scene {
         Region { min, max }
     }
 
-    pub fn hold(&self, held: Held) -> (Proposals, Probes) {
-        self.hold_among(held, &Unchecked)
-    }
-
-    pub fn hold_among(&self, held: Held, collide: &dyn Collide) -> (Proposals, Probes) {
-        let mut out = Proposals::default();
-        let mut probes = Probes::default();
-        let view = WorldView {
+    fn view<'a>(&'a self, held: Option<Held>, collide: &'a dyn Collide) -> WorldView<'a> {
+        WorldView {
             connectors: self.world.connectors(),
             shapes: self.world.shapes(),
-            held: Some(HeldView {
+            held: held.map(|held| HeldView {
                 placement: held.placement,
                 part: held.part,
                 faces: self
@@ -138,7 +132,29 @@ impl Scene {
             }),
             collide,
             support: &Unchecked,
-        };
+        }
+    }
+
+    fn plugins(&self) -> LayoutPlugins {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Pins::new())).expect("pins registers");
+        let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
+        for (key, record) in &self.faces {
+            plugins
+                .load("pins", FORMAT, *key, record)
+                .expect("pins admits its own format");
+        }
+        plugins
+    }
+
+    pub fn hold(&self, held: Held) -> (Proposals, Probes) {
+        self.hold_among(held, &Unchecked)
+    }
+
+    pub fn hold_among(&self, held: Held, collide: &dyn Collide) -> (Proposals, Probes) {
+        let mut out = Proposals::default();
+        let mut probes = Probes::default();
+        let view = self.view(Some(held), collide);
         self.pins.propose(
             &view,
             self.near(held.part, held.pose),
@@ -150,22 +166,7 @@ impl Scene {
     }
 
     pub fn count_held(&self, held: Held) -> u32 {
-        let view = WorldView {
-            connectors: self.world.connectors(),
-            shapes: self.world.shapes(),
-            held: Some(HeldView {
-                placement: held.placement,
-                part: held.part,
-                faces: self
-                    .world
-                    .faces(held.part)
-                    .expect("the held part is loaded"),
-                pose: held.pose,
-                carried: &[],
-            }),
-            collide: &Unchecked,
-            support: &Unchecked,
-        };
+        let view = self.view(Some(held), &Unchecked);
         self.pins
             .count(
                 &view,
@@ -180,22 +181,7 @@ impl Scene {
             min: [i32::MIN; 3],
             max: [i32::MAX; 3],
         };
-        let view = WorldView {
-            connectors: self.world.connectors(),
-            shapes: self.world.shapes(),
-            held: Some(HeldView {
-                placement: held.placement,
-                part: held.part,
-                faces: self
-                    .world
-                    .faces(held.part)
-                    .expect("the held part is loaded"),
-                pose: held.pose,
-                carried: &[],
-            }),
-            collide: &Unchecked,
-            support: &Unchecked,
-        };
+        let view = self.view(Some(held), &Unchecked);
         let mut out = Proposals::default();
         self.pins
             .propose(&view, everywhere, &mut out, &mut Probes::default());
@@ -209,13 +195,7 @@ impl Scene {
 
     pub fn propose_placed(&self, held: Held) -> Proposals {
         let mut out = Proposals::default();
-        let view = WorldView {
-            connectors: self.world.connectors(),
-            shapes: self.world.shapes(),
-            held: None,
-            collide: &Unchecked,
-            support: &Unchecked,
-        };
+        let view = self.view(None, &Unchecked);
         self.pins.propose(
             &view,
             self.near(held.part, held.pose),
@@ -227,14 +207,7 @@ impl Scene {
     }
 
     pub fn hold_through_registry(&self, held: Held) -> Proposals {
-        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(Pins::new())).expect("pins registers");
-        let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
-        for (key, record) in &self.faces {
-            plugins
-                .load("pins", FORMAT, *key, record)
-                .expect("pins admits its own format");
-        }
+        let plugins = self.plugins();
         let mut out = Proposals::default();
         self.world
             .propose_held(
@@ -249,14 +222,7 @@ impl Scene {
     }
 
     pub fn hold_group(&self, held: Held) -> (Proposals, u32) {
-        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(Pins::new())).expect("pins registers");
-        let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
-        for (key, record) in &self.faces {
-            plugins
-                .load("pins", FORMAT, *key, record)
-                .expect("pins admits its own format");
-        }
+        let plugins = self.plugins();
         let everywhere = Region {
             min: [i32::MIN; 3],
             max: [i32::MAX; 3],
