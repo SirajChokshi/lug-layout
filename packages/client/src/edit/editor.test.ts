@@ -31159,7 +31159,7 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
   const { editor, backend, frame, file } = await sidingBesideRun(
     ARCH_SIDING,
     archSidingFile(),
-    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => lost && path === straight),
+    new InFlightFetcher(new UnpackedMeshFetcher(), (path) => lost && path === straight),
     () => {
       lost = true;
     },
@@ -35604,6 +35604,9 @@ it("constructs no Set or typed array once warm while a double oval just laid on 
   };
   sweep();
   await supportChecked(editor);
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+    timeout: 60_000,
+  });
   seen.length = 0;
 
   const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
