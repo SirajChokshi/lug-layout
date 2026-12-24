@@ -10,7 +10,7 @@ Terraform for the server-side catalog search (`apps/catalog-api`) and for the bu
 | `cloudflare_workers_script_subdomain.catalog_api` | | `brr-catalog-api.<account>.workers.dev` on or off. |
 | `cloudflare_workers_route.catalog_api` | | Optional zone route. Needed for the edge cache: the Cache API does nothing on workers.dev, so there every uncached request reaches D1 or R2. |
 | `cloudflare_r2_bucket.part_bundles` | `brr-part-bundles` | The compiled part bundle (GLBs, model JSON, one manifest per LOD) under content-addressed keys, and the pinned library's connector records under `library-connectors/`. Written only by CI on `main`; deployed apps read it. Pruned to the bundles the live app and the app it replaced pin, and `library-bake/` to its current and previous records plus those the live bundles name, and `library-connectors/` to its current and previous indexes plus those the live bundles name (`docs/part-bundle.md`). |
-| `cloudflare_r2_bucket_cors.part_bundles` | | `GET` and `HEAD` from any origin, so apps on Vercel can read the bucket. |
+| `cloudflare_r2_bucket_cors.part_bundles` | | `GET` and `HEAD` from any origin, so the app can read the bucket from its own address. |
 | `cloudflare_r2_custom_domain.part_bundles` | `part_bundle_domain` | Public custom domain in `zone_id`, when `part_bundle_domain` is set. |
 | `cloudflare_r2_managed_domain.part_bundles` | `pub-….r2.dev` | The bucket's r2.dev domain, on while `part_bundle_r2_dev` is true (the default). Cloudflare rate-limits r2.dev, so set `part_bundle_domain` for production. |
 | `cloudflare_r2_bucket.ldraw_library` | `brr-ldraw-library` | The pinned LDraw library files the import worker reads, unmodified, at the same paths as on GitHub's raw mirror, plus one index per pinned commit. Written only by CI on `main` (`docs/ldraw-library.md`). Pruned to the current and previous commits plus those the live part bundles name. |
@@ -18,9 +18,9 @@ Terraform for the server-side catalog search (`apps/catalog-api`) and for the bu
 | `cloudflare_r2_custom_domain.ldraw_library` | `ldraw_library_domain` | Optional public custom domain in `zone_id`. |
 | `cloudflare_r2_managed_domain.ldraw_library` | `pub-….r2.dev` | The library bucket's r2.dev domain, on while `ldraw_library_r2_dev` is true (the default). |
 
-The web app finds the Worker through `base_url` in `catalog-api.json`, which `apps/web/vercel-build.sh` exports as `VITE_CATALOG_API_BASE_URL` unless Vercel sets it. While it is `null`, deployed apps search only locally. Copy the output `catalog_api_base_url` into it once `route_pattern` is set (workers.dev has no edge cache) and commit it; its push to `main` deploys Production with it.
+The web app finds the Worker through `base_url` in `catalog-api.json`, which `apps/web/production-build.sh` exports as `VITE_CATALOG_API_BASE_URL` unless it's already set. While it is `null`, deployed apps search only locally. Copy the output `catalog_api_base_url` into it once `route_pattern` is set (workers.dev has no edge cache) and commit it; its push to `main` deploys Production with it.
 
-Names, the compatibility date, the rate limits and observability come from `apps/catalog-api/wrangler.json`, so `wrangler dev`, the loader and Terraform can't drift apart. The part bundle bucket's name comes from `part-bundles.json`, which the asset pipeline's uploader reads too, and the LDraw library bucket's name comes from `ldraw-library.json` in the same way. Terraform uploads the Worker bundle; nothing here runs `wrangler deploy`. `pnpm check:infra` (run by CI and `pnpm check`) checks formatting and validates the configuration with the pinned provider.
+Names, the compatibility date, the rate limits and observability come from `apps/catalog-api/wrangler.json`, so `wrangler dev`, the loader and Terraform can't drift apart. The part bundle bucket's name comes from `part-bundles.json`, which the asset pipeline's uploader reads too, and the LDraw library bucket's name comes from `ldraw-library.json` in the same way. Terraform uploads the Worker bundle; nothing here runs `wrangler deploy`. The web app is a separate Worker, `brick-railroad`, which the Deploy workflow owns and Terraform doesn't (*Hosting* in `docs/part-bundle.md`). `pnpm check:infra` (run by CI and `pnpm check`) checks formatting and validates the configuration with the pinned provider.
 
 Why wrangler is used only for `dev` and the loader:
 - **The code upload stays in Terraform.** `wrangler deploy` uploads the script together with its bindings and settings. If it ran next to Terraform, the two would overwrite each other's view of the same `cloudflare_workers_script`, and every plan would show drift. With one owner, a plan shows exactly what an apply changes, including a new bundle (`content_sha256`).
@@ -167,7 +167,7 @@ Older releases stay in D1 until their tables are dropped by hand; their SQLite f
   3. Set `part_bundle_r2_dev` to false and apply, but only once no deployment you might serve or roll back to was built against r2.dev. Such deployments lose their parts when r2.dev goes off.
 - **CORS.** `GET` and `HEAD` from any origin. The objects are public and immutable.
 - **Caching.** The uploader stores every object with `Cache-Control: public, max-age=31536000, immutable`. Manifests can be immutable too, because their name changes whenever their inputs do.
-- **The app's URL.** `public_base_url` in `part-bundles.json` is a committed copy of the `part_bundle_base_url` output. Terraform doesn't read it. The Vercel build and the part bundle workflow do, so neither needs a variable set.
+- **The app's URL.** `public_base_url` in `part-bundles.json` is a committed copy of the `part_bundle_base_url` output. Terraform doesn't read it. The production build and the part bundle workflow do, so neither needs a variable set.
 
 ## LDraw library bucket
 

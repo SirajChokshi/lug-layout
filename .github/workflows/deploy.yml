@@ -38,7 +38,7 @@ jobs:
           : "${PART_BUNDLE_BASE_URL:=$(node -p "require('./infra/cloudflare/part-bundles.json').public_base_url")}"
           export PART_BUNDLE_BASE_URL
           node tools/asset-pipeline/src/cli.ts served
-      - name: Check whether current/latest.json already names this input key
+      - name: Check whether current/app.json already names this input key
         id: pointer
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
@@ -353,14 +353,8 @@ jobs:
     outputs:
       pointed: ${{ steps.point.outputs.pointed }}
     env:
-      HAS_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
-      PRODUCTION_URL: https://brick-railroad.vercel.app/
+      PRODUCTION_URL: https://brickrailroad.chokshi.org/
     steps:
-      - name: Report a missing Vercel token
-        if: env.HAS_VERCEL_TOKEN != 'true'
-        run: |
-          echo "::error::Not deployed: the production environment has no VERCEL_TOKEN secret, and Vercel builds nothing from git. Production keeps its last app and the bundle that app pins. Add it, then Run workflow on main; see docs/part-bundle.md."
-          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -375,26 +369,23 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: npm install --global vercel@68.6.0
-      - name: Pull the project's settings and environment variables
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: vercel pull --yes --environment=production --project brick-railroad --scope siraj
-      - name: Build with them as Vercel would, running vercel-build.sh, which pins this commit's bundle
-        run: vercel build --prod
       - run: pnpm install --frozen-lockfile --filter "@brr/web..." --filter "@brr/asset-pipeline..." --filter "@brr/e2e..."
+      - name: Build the app, pinned to this commit's bundle
+        working-directory: apps/web
+        run: sh production-build.sh
       - name: Verify every served file of the bundle the build pins against its content address
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
         run: node tools/asset-pipeline/src/pointer/cli.ts verify-served --all --wait
       - name: Hold every model the pinned bundle ships and open every starter, in the very output that deploys
         env:
-          E2E_APP_DIR: ${{ github.workspace }}/.vercel/output/static
+          E2E_APP_DIR: ${{ github.workspace }}/apps/web/dist
         run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
       - name: Upload the build output while this commit is main's tip
         id: deploy
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           tip=$(git ls-remote --exit-code origin refs/heads/main)
           tip=${tip%%[[:space:]]*}
@@ -403,19 +394,20 @@ jobs:
             echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          url=$(vercel deploy --prebuilt --prod)
+          pnpm --filter @brr/web exec wrangler deploy
           echo "deployed=true" >> "$GITHUB_OUTPUT"
-          echo "Deployed $GITHUB_SHA to Production: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed $GITHUB_SHA to $PRODUCTION_URL" >> "$GITHUB_STEP_SUMMARY"
       - name: Wait until Production serves this build
         if: steps.deploy.outputs.deployed == 'true'
         run: |
+          entry=$(grep -o 'assets/index-[^"]*\.js' apps/web/dist/index.html)
           for attempt in $(seq 1 30); do
-            if curl -fsS "$PRODUCTION_URL" | cmp -s - .vercel/output/static/index.html; then exit 0; fi
+            if curl -fsS "$PRODUCTION_URL" | grep -qF "$entry"; then exit 0; fi
             sleep 10
           done
-          echo "::error::$PRODUCTION_URL still doesn't serve this build's index.html after 5 minutes."
+          echo "::error::$PRODUCTION_URL still doesn't serve this build after 5 minutes."
           exit 1
-      - name: Move current/latest.json to the bundle Production now pins, keeping the one it replaces as previous
+      - name: Move current/app.json to the bundle Production now pins, keeping the one it replaces as previous
         id: point
         if: steps.deploy.outputs.deployed == 'true'
         env:
@@ -425,7 +417,7 @@ jobs:
         run: |
           node tools/asset-pipeline/src/pointer/cli.ts point
           echo "pointed=true" >> "$GITHUB_OUTPUT"
-      - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
+      - name: Check that the app Production serves pins the bundle current/app.json names, and that it's served
         if: steps.deploy.outputs.deployed == 'true'
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
