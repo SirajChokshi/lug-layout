@@ -29,6 +29,8 @@ const LEVER_HIT_RADIUS_PX = 18;
 const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
+const CALLOUT_LINE_PX = 18;
+const CALLOUT_DROP_PX = 24;
 const PAIRED_RADIUS_PX = 17;
 const STEM_HIT_RADIUS_PX = 4;
 const CALLOUT_FLOATS = 4;
@@ -143,7 +145,7 @@ function onLever(
   c: number,
 ): boolean {
   const head = dy + LEVER_RISE_PX;
-  const ringed = view?.lockedBy != null || view?.setByTrain === true;
+  const ringed = view?.lock != null || view?.setByTrain === true;
   const reach = ringed ? Math.max(hitRadius, RING_OUTER_PX) : hitRadius;
   if (dx * dx + head * head <= reach * reach) return true;
   if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
@@ -166,9 +168,14 @@ function setText(view: PlaySwitchView): string {
 }
 
 function leverLabel(view: PlaySwitchView): string {
-  const locked = view.lockedBy === null ? "" : `, locked while ${view.lockedBy} is on it`;
   const byTrain = view.setByTrain ? ", set by a train" : "";
-  return `${view.label}, set ${setText(view)}${byTrain}${locked}`;
+  return `${view.label}, set ${setText(view)}${byTrain}`;
+}
+
+function leverTitle(view: PlaySwitchView): string {
+  return view.lock === null
+    ? `${leverLabel(view)}. Click to throw it.`
+    : `${leverLabel(view)}. ${view.lock.why}. ${view.lock.unlock}.`;
 }
 
 function Lever({
@@ -190,25 +197,21 @@ function Lever({
     <g
       className="switch-lever"
       data-switch={view.index}
-      data-locked={view.lockedBy !== null}
+      data-locked={view.lock !== null}
       data-refused={view.refused}
       data-set-by-train={view.setByTrain}
       data-paired={paired}
       role="button"
       tabIndex={0}
       aria-pressed={view.branch !== null}
-      aria-label={leverLabel(view)}
+      aria-label={view.lock === null ? leverLabel(view) : leverTitle(view)}
       transform="translate(0 0)"
       visibility="hidden"
       onClick={throwIt}
       onKeyDown={onKeyDown}
       {...switchPointer(view.index)}
     >
-      <title>
-        {view.lockedBy === null
-          ? `${leverLabel(view)}. Click to throw it.`
-          : `${leverLabel(view)}. It can be thrown once the train has left it.`}
-      </title>
+      <title>{leverTitle(view)}</title>
       {paired && <circle className="switch-lever-pair" cy={-LEVER_RISE_PX} r={PAIRED_RADIUS_PX} />}
       <circle className="switch-lever-hit" cy={-LEVER_RISE_PX} r={LEVER_HIT_RADIUS_PX} />
       <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
@@ -231,12 +234,15 @@ function Lever({
       <text className="switch-lever-number" y={-LEVER_RISE_PX}>
         {view.index + 1}
       </text>
-      {view.lockedBy !== null && (
+      {view.lock !== null && (
         <circle className="switch-lever-lock" cy={-LEVER_RISE_PX} r={LEVER_LOCK_RADIUS_PX} />
       )}
-      {view.refused && view.lockedBy !== null && (
-        <text className="switch-lever-callout" x={CALLOUT_GAP_PX} y={-LEVER_RISE_PX}>
-          Locked while {view.lockedBy} is on it
+      {view.refused && view.lock !== null && (
+        <text className="switch-lever-callout" x={CALLOUT_GAP_PX} y={CALLOUT_DROP_PX}>
+          <tspan x={CALLOUT_GAP_PX}>{view.lock.why}</tspan>
+          <tspan x={CALLOUT_GAP_PX} dy={CALLOUT_LINE_PX}>
+            {view.lock.unlock}
+          </tspan>
         </text>
       )}
     </g>
