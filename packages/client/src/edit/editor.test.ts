@@ -48234,7 +48234,8 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
     brickHangs: {
       lifts: [],
-      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+      refusal:
+        "Can't replace the my-pinned-brick at stud 32, 16 under it: it holds up my-technic-brick. To place this, move that model off it first",
     },
   });
 }, 180_000);
