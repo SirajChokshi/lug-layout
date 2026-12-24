@@ -1,6 +1,9 @@
 #[path = "support/wheel_profiles.rs"]
 mod wheel_profiles;
 
+#[path = "common/mod.rs"]
+mod common;
+
 use std::collections::HashMap;
 
 use brick_compile::end_faces::end_faces_of;
@@ -683,6 +686,36 @@ fn rails_too_close_for_any_railway_wheelset_of_the_pool_are_built_but_given_no_s
         .iter()
         .all(|end| end["riders"] == json!([])));
     assert_eq!(row.get("system"), None);
+}
+
+fn turned_half_way_round(element: &str) -> MemoryLibrary {
+    let mut files = common::fixture_library().0;
+    let drawn = files
+        .remove(&format!("parts/{element}.dat"))
+        .expect("a pinned element");
+    files.insert("parts/my-track.dat".to_string(), drawn);
+    files.extend(import_fixtures().files);
+    files.insert(
+        "parts/my-turned-track.dat".to_string(),
+        "0 My own track\n0 Name: my-turned-track.dat\n1 16 0 0 0 -1 0 0 0 1 0 0 0 -1 my-track.dat\n"
+            .to_string(),
+    );
+    MemoryLibrary { files }
+}
+
+#[test]
+fn a_users_own_switch_drawn_with_its_points_at_the_far_end_is_a_switch_entered_at_its_points() {
+    let rows = imported_rows(&turned_half_way_round("75542-f2"), &["my-turned-track"]);
+    let row = &rows[0];
+    assert_eq!(row.get("refusal"), None);
+    assert_eq!(row["piece"]["kind"], json!("switch"));
+    let headings: Vec<&Value> = row["piece"]["connectors"]
+        .as_array()
+        .expect("three ends")
+        .iter()
+        .map(|end| &end["heading"])
+        .collect();
+    assert_eq!(headings[..2], [&json!(8), &json!(0)]);
 }
 
 #[test]

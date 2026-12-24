@@ -353,52 +353,52 @@ fn heading_difference(a: i64, b: i64) -> i64 {
 }
 
 fn order_connectors(ends: &[ExactEnd]) -> Vec<usize> {
-    let Some(entry) = ends.first() else {
-        return Vec::new();
-    };
-    let others: Vec<usize> = (1..ends.len()).collect();
-    let opposite: Vec<usize> = others
-        .iter()
-        .copied()
-        .filter(|&index| heading_difference(ends[index].heading, entry.heading) == HALF_TURN)
-        .collect();
-    let rest: Vec<usize> = others
-        .iter()
-        .copied()
-        .filter(|index| !opposite.contains(index))
-        .collect();
-    std::iter::once(0).chain(opposite).chain(rest).collect()
+    let mut order: Vec<usize> = (0..ends.len()).collect();
+    order.sort_by_key(|&index| {
+        index != 0 && heading_difference(ends[index].heading, ends[0].heading) != HALF_TURN
+    });
+    order
 }
 
 pub fn routes_of(headings: &[i64]) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    for (i, a) in headings.iter().enumerate() {
-        for (j, b) in headings.iter().enumerate() {
-            if j > i && ROUTE_HEADING_DIFFERENCES.contains(&heading_difference(*a, *b)) {
-                pairs.push((i, j));
-            }
-        }
+    (0..headings.len())
+        .flat_map(|i| (i + 1..headings.len()).map(move |j| (i, j)))
+        .filter(|&(i, j)| {
+            ROUTE_HEADING_DIFFERENCES.contains(&heading_difference(headings[i], headings[j]))
+        })
+        .collect()
+}
+
+fn from_the_entry(face_ends: &[FaceEnd]) -> Vec<&FaceEnd> {
+    let poses: Vec<EndPose> = face_ends.iter().map(EndPose::from).collect();
+    let relative = relative_to_entry(&poses);
+    let headings: Vec<i64> = relative
+        .iter()
+        .map(|end| end.heading_steps as i64)
+        .collect();
+    let routes = routes_of(&headings);
+    let mut ordered: Vec<&FaceEnd> = face_ends.iter().collect();
+    let on_every_route = |&end: &usize| routes.iter().all(|&(from, to)| from == end || to == end);
+    if let Some(entry) = (0..ordered.len()).find(on_every_route) {
+        ordered[..=entry].rotate_right(1);
     }
-    pairs
+    ordered
 }
 
 fn kind_of(headings: &[i64], routes: &[(usize, usize)]) -> Result<PieceKind, String> {
-    let shape = routes
-        .iter()
-        .map(|(a, b)| format!("{a}-{b}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    match (headings.len(), shape.as_str()) {
-        (2, "0-1") => Ok(if headings[1] == 0 {
-            PieceKind::Straight
-        } else {
-            PieceKind::Curve
-        }),
-        (3, "0-1,0-2") => Ok(PieceKind::Switch),
-        (4, "0-1,2-3") => Ok(PieceKind::Crossing),
-        (count, shape) => Err(format!(
-            "{count} ends with routes {shape} match no track piece kind"
-        )),
+    match (headings, routes) {
+        ([_, 0], [(0, 1)]) => Ok(PieceKind::Straight),
+        ([_, _], [(0, 1)]) => Ok(PieceKind::Curve),
+        ([_, _, _], [(0, 1), (0, 2)]) => Ok(PieceKind::Switch),
+        ([_, _, _, _], [(0, 1), (2, 3)]) => Ok(PieceKind::Crossing),
+        _ => {
+            let pairs: Vec<String> = routes.iter().map(|(a, b)| format!("{a}-{b}")).collect();
+            Err(format!(
+                "{} ends with routes {} match no track piece kind",
+                headings.len(),
+                pairs.join(",")
+            ))
+        }
     }
 }
 
@@ -466,7 +466,8 @@ pub fn build_track_piece(
     rails: &[MeasuredRail],
     contacts: &[u32],
 ) -> Result<BuiltPiece, String> {
-    let ends: Vec<EndPose> = face_ends.iter().map(EndPose::from).collect();
+    let face_ends = from_the_entry(face_ends);
+    let ends: Vec<EndPose> = face_ends.iter().copied().map(EndPose::from).collect();
     let relative = relative_to_entry(&ends);
     let measured = relative
         .iter()
@@ -493,7 +494,7 @@ pub fn build_track_piece(
     let end_rails: Vec<EndRail> = order
         .iter()
         .map(|&index| {
-            let found = &face_ends[index];
+            let found = face_ends[index];
             identify_end_rail(flat, &found.line(), rails, contacts)
         })
         .collect();
