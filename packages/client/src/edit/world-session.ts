@@ -3675,9 +3675,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private loadCredits(): Promise<CreditsView> {
-    this.creditsView ??= this.credits.load().catch((error: unknown) => {
+    this.creditsView ??= this.credits.load().catch(() => {
       this.creditsView = null;
-      throw error;
+      return this.credits.loadReachable();
     });
     return this.creditsView;
   }
