@@ -1,4 +1,4 @@
-import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/domain";
+import { isMarker, type LduRect, type OutlineRing } from "@brr/domain";
 import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { studGridSteps } from "./drawing-scale.ts";
 import { inject, injectable } from "inversify";
@@ -15,7 +15,7 @@ import {
   legendWidthEm,
 } from "../notes/legend-frame.ts";
 import { mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
-import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetNote, SheetPlacement, SheetTable } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import {
@@ -806,6 +806,20 @@ function studGridItems(
   );
 }
 
+function broughtTableLines(
+  name: string,
+  builder: string,
+  size: string,
+  walls: string,
+): ReadonlyArray<ReadonlyArray<string>> {
+  const brought = `brought by ${builder}`;
+  return [
+    [`${name} · ${brought} · ${size}`, walls],
+    [`${name} · ${size}`, brought],
+    [name, brought],
+  ];
+}
+
 @injectable()
 export class PlanDrawing implements IPlanDrawing {
   private readonly bounds: DrawBounds;
@@ -1269,18 +1283,22 @@ export class PlanDrawing implements IPlanDrawing {
 
   private tableSpots(
     sheet: PlanSheet,
-    table: TableTop,
+    table: SheetTable,
     box: Box,
     frame: DrawingFrame,
   ): LabelSpot[] {
-    const { surface, studs, name } = table;
+    const { surface, studs, name, broughtBy } = table;
     const inset = frame.type.mm(TABLE_TEXT_INSET_MM);
-    const details = `${name} · ${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
+    const size = `${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
+    const details = `${name} · ${size}`;
     const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
     return [
-      ...[[details, walls], [details], [name]].flatMap((lines) =>
-        this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST),
-      ),
+      ...[
+        ...(broughtBy === undefined ? [] : broughtTableLines(name, broughtBy, size, walls)),
+        [details, walls],
+        [details],
+        [name],
+      ].flatMap((lines) => this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST)),
       ...this.outsideSpots(frame, box, name),
     ];
   }

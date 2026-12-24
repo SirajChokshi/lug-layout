@@ -159,7 +159,7 @@ export type PlanPatch = Partial<
 > &
   Partial<Pick<PlanRegion["footprint"], "roomWidthMm" | "roomDepthMm">>;
 
-export type TableInput = Omit<PlanTable, "id" | "number" | "typeId">;
+export type TableInput = Omit<PlanTable, "id" | "number" | "typeId" | "owner">;
 export type TableTypeInput = Omit<TableType, "id">;
 export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
 
@@ -245,6 +245,7 @@ export interface IPlanService {
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
+  setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
@@ -1281,6 +1282,24 @@ export class PlanService implements IPlanService {
         },
       }),
       !onlyName(patch),
+    );
+  }
+
+  setTableOwner(planId: string, tableId: string, owner: number | null): void {
+    this.editRegion(
+      planId,
+      (plan) => ({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: plan.footprint.tables.map((table) => {
+            if (table.id !== tableId) return table;
+            const { owner: _before, ...unowned } = table;
+            return owner === null ? unowned : { ...unowned, owner };
+          }),
+        },
+      }),
+      false,
     );
   }
 

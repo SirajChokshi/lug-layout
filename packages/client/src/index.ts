@@ -248,6 +248,11 @@ export {
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export type {
+  BuilderKeyRow,
+  BuilderKeyView,
+  IBuilderColours,
+} from "./contributors/builder-colours.ts";
 export {
   CONTRIBUTOR_COLORS,
   type ContributorPatch,
@@ -404,6 +409,7 @@ export {
   NOTICES,
   OUTCOMES,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
@@ -721,6 +727,7 @@ export type {
   BillOfMaterials,
   BomFiles,
   BroughtModel,
+  BroughtTables,
   BomInput,
   BomScope,
   BomTotals,
@@ -736,6 +743,7 @@ export type {
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
+export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";

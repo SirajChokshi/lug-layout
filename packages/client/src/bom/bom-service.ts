@@ -102,8 +102,14 @@ export interface BroughtModel {
   readonly quantity: number;
 }
 
+export interface BroughtTables {
+  readonly what: string;
+  readonly names: ReadonlyArray<string>;
+}
+
 export interface BomInput {
   readonly name: string;
+  readonly broughtTables?: ReadonlyArray<BroughtTables>;
   readonly brought?: ReadonlyArray<BroughtModel>;
   readonly layout?: string;
   readonly lod: BundleLod;
@@ -219,6 +225,7 @@ export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
   readonly brought: ReadonlyArray<BroughtModel>;
+  readonly broughtTables: ReadonlyArray<BroughtTables>;
   readonly layout: string;
   readonly disclaimer: string;
   readonly lod: BundleLod;
@@ -283,6 +290,7 @@ export interface IBomService {
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
 const NOTHING_BROUGHT: ReadonlyArray<BroughtModel> = [];
+const NO_TABLES_BROUGHT: ReadonlyArray<BroughtTables> = [];
 
 function lineKey(part: string, ldrawColor: number): string {
   return `${part}\u0000${ldrawColor}`;
@@ -477,6 +485,7 @@ export class BomService implements IBomService {
       name: input.name,
       scope,
       brought: input.brought ?? NOTHING_BROUGHT,
+      broughtTables: input.broughtTables ?? NO_TABLES_BROUGHT,
       layout: input.layout ?? input.name,
       disclaimer,
       lod: input.lod,

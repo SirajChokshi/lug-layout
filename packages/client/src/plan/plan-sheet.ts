@@ -102,13 +102,17 @@ interface SheetLegend {
 
 export type SheetNote = SheetZone | SheetLabel | SheetRuler | SheetLegend;
 
+export interface SheetTable extends TableTop {
+  readonly broughtBy?: string;
+}
+
 export interface PlanSheet {
   readonly name: string;
   readonly event: SheetEvent | null;
   readonly originX: number;
   readonly originZ: number;
   readonly room: LduRect;
-  readonly tables: ReadonlyArray<TableTop>;
+  readonly tables: ReadonlyArray<SheetTable>;
   readonly obstacles: ReadonlyArray<SheetObstacle>;
   readonly aisles: ReadonlyArray<SheetAisle>;
   readonly roadway: ReadonlyArray<LduRect>;

@@ -264,6 +264,7 @@ import {
   lsynthInputs,
   notDrawnItems,
   type BroughtModel,
+  type BroughtTables,
   type LeftOutLine,
   type UnloadedLine,
   type BomInput,
@@ -271,6 +272,7 @@ import {
   type IBomSource,
   type PartNames,
 } from "../bom/bom-service.ts";
+import { tablesBroughtBy } from "../bom/brought-tables.ts";
 import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
@@ -611,6 +613,7 @@ import {
 } from "./selection-filter.ts";
 import {
   ANNOTATION_SERVICE,
+  BUILDER_COLOURS,
   CONTRIBUTOR_ROSTER,
   EDITOR_CAMERA,
   LAYER_SERVICE,
@@ -649,6 +652,7 @@ import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IBuilderColours } from "../contributors/builder-colours.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
@@ -1640,6 +1644,7 @@ interface ScopedBom {
   readonly placements: number;
   readonly tables: TableNeeds | null;
   readonly brought?: ReadonlyArray<BroughtModel>;
+  readonly broughtTables?: ReadonlyArray<BroughtTables>;
 }
 
 const UNOWNED_STEM = "no-owner";
@@ -4453,6 +4458,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
     @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
+    @inject(BUILDER_COLOURS) builderColours: Pick<IBuilderColours, "follow">,
   ) {
     this.heldSeam = new HeldSeam(solver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
@@ -4464,6 +4470,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
     this.placed.listen(this.kernelRoads);
+    builderColours.follow({
+      modelsVersion: () => this.placed.version,
+      models: () => this.placed.models(),
+      groups: () => this.groupTable,
+    });
     this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
       this.placed,
@@ -13116,7 +13127,11 @@ export class Editor implements IEditor, IEditedWorld {
         track.countPiece(counter, placement);
       },
     };
-    const { name, placements, tables, brought } = this.scopedBom(scope, counter, contents);
+    const { name, placements, tables, brought, broughtTables } = this.scopedBom(
+      scope,
+      counter,
+      contents,
+    );
     this.addCountedParts(counter, placeables, placedCounts, "the world holds");
     this.addCountedParts(counter, placeables, stockCounts, "a train holds");
     let vehicles = 0;
@@ -13125,6 +13140,7 @@ export class Editor implements IEditor, IEditedWorld {
       name,
       layout: this.worldName(),
       ...(brought === undefined ? {} : { brought }),
+      ...(broughtTables === undefined ? {} : { broughtTables }),
       lod: "standard",
       placements,
       vehicles,
@@ -13367,6 +13383,7 @@ export class Editor implements IEditor, IEditedWorld {
       name: exportFileStem(this.worldName(), stem),
       placements,
       tables: null,
+      broughtTables: tablesBroughtBy(this.plans.plans(), this.plans.tableTypes(), builder),
       brought: [...brought.values()].toSorted((a, b) =>
         a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
       ),

@@ -32,6 +32,7 @@ import {
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
+  type IContributorRoster,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
@@ -70,6 +71,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { OwnerField } from "./builders.tsx";
 import { downloadBlob } from "./download.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
@@ -490,12 +492,14 @@ const TableRow = memo(function TableRow({
   type,
   studs,
   plans,
+  roster,
 }: {
   readonly planId: string;
   readonly table: PlanTable;
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
 }) {
   const headId = useId();
   return (
@@ -528,6 +532,13 @@ const TableRow = memo(function TableRow({
         typed={type !== undefined}
         onChange={(patch) => plans.updateTable(planId, table.id, patch)}
       />
+      <OwnerField
+        roster={roster}
+        owner={table.owner ?? null}
+        mixed={false}
+        disabled={false}
+        onChange={(owner) => plans.setTableOwner(planId, table.id, owner)}
+      />
       <p className="plan-meta" data-table-studs={table.id}>
         {studs}
       </p>
@@ -553,6 +564,7 @@ function TablesEditor({
   plan,
   tops,
   plans,
+  roster,
 }: {
   readonly editor: IEditor;
   readonly drawing: boolean;
@@ -561,6 +573,7 @@ function TablesEditor({
   readonly plan: PlanRegion;
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
 }) {
   const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
   const tables = plan.footprint.tables.length;
@@ -594,6 +607,7 @@ function TablesEditor({
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
             plans={plans}
+            roster={roster}
           />
         ))}
       </PlanItems>
@@ -1783,6 +1797,7 @@ function ActivePlan({
   held,
   fillGridStuds,
   plans,
+  roster,
   sheets,
   sheetSets,
   plan,
@@ -1797,6 +1812,7 @@ function ActivePlan({
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly plan: PlanRegion;
@@ -1893,6 +1909,7 @@ function ActivePlan({
           plan={plan}
           tops={plans.regionView(plan.id).tables}
           plans={plans}
+          roster={roster}
         />
         <VenueEditors plan={plan} plans={plans} editor={editor} drawingAisles={drawingAisles} />
       </PlanEdits>
@@ -1977,6 +1994,7 @@ export function PlanPanel({
   held,
   fillGridStuds,
   plans,
+  roster,
   sheets,
   sheetSets,
   underlay,
@@ -1992,6 +2010,7 @@ export function PlanPanel({
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly underlay: IUnderlayService;
@@ -2072,6 +2091,7 @@ export function PlanPanel({
           held={held}
           fillGridStuds={fillGridStuds}
           plans={plans}
+          roster={roster}
           sheets={sheets}
           sheetSets={sheetSets}
           plan={active}
