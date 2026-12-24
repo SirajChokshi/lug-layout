@@ -33,30 +33,36 @@ function customTower(): string {
 
 async function tabTo(page: Page, selector: string): Promise<void> {
   for (let tab = 0; tab < TAB_LIMIT; tab++) {
-    const state = await page.evaluate((wanted) => {
-      const active = document.activeElement;
-      const section = active?.closest<HTMLDetailsElement>("details.palette-section") ?? null;
-      return {
-        reached: active?.matches(wanted) ?? false,
-        openSectionWithout:
-          active?.tagName === "SUMMARY" &&
-          section !== null &&
-          section.open &&
-          section.querySelector(wanted) === null,
-      };
-    }, selector);
-    if (state.reached) return;
-    if (state.openSectionWithout) await page.keyboard.press("Enter");
+    const reached = await page.evaluate(
+      (wanted) => document.activeElement?.matches(wanted) ?? false,
+      selector,
+    );
+    if (reached) return;
     await page.keyboard.press("Tab");
   }
   throw new Error(`Tab never reached ${selector}`);
 }
 
-async function holdWithKeyboard(page: Page, item: string): Promise<void> {
-  await tabTo(page, `#library button[data-item="${item}"], .hotbar button[data-item="${item}"]`);
-  await page.keyboard.press("Enter");
+async function expectHeld(page: Page, item: string): Promise<void> {
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", item);
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready");
+}
+
+async function holdFromLibrary(page: Page, item: string): Promise<void> {
+  await tabTo(page, `#library button[data-item="${item}"]`);
+  await page.keyboard.press("Enter");
+  await expectHeld(page, item);
+}
+
+async function holdThroughFind(page: Page, name: string, item: string): Promise<void> {
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(name);
+  await expect(page.locator(`.cmdk-result[data-result="item:${item}"]`)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.keyboard.press("Enter");
+  await expectHeld(page, item);
 }
 
 async function placeWithEnter(editor: EditorPage, page: Page): Promise<ReadonlyArray<Pose>> {
@@ -83,11 +89,11 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
   await editor.escape();
   await page.locator("#layout").focus();
 
-  await holdWithKeyboard(page, BASEPLATE);
+  await holdFromLibrary(page, BASEPLATE);
   const [baseplate] = await placeWithEnter(editor, page);
   expect(baseplate).toMatchObject({ item: BASEPLATE, rot: 0 });
 
-  await holdWithKeyboard(page, tower.item);
+  await holdThroughFind(page, "keyboard-tower", tower.item);
   await expect.poll(() => editor.hoverState()).not.toBeNull();
   const aimed = await editor.hoverState();
   await page.keyboard.press("ArrowRight");
@@ -103,7 +109,7 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
   const placedTower = (await placeWithEnter(editor, page)).find((pose) => pose.item === tower.item);
   expect(placedTower).toMatchObject({ x: moved?.x, z: moved?.z, rot: 1 });
 
-  await holdWithKeyboard(page, plate.item);
+  await holdThroughFind(page, "keyboard-plate", plate.item);
   for (let step = 0; step < 2; step++) await page.keyboard.press("ArrowUp");
   await expect.poll(async () => (await editor.hoverPlacement())?.mode ?? null).not.toBeNull();
   const atop = await editor.hoverState();
@@ -131,6 +137,9 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   const editor = await EditorPage.open(page);
   await page.locator("#layout").focus();
   const baseplate = page.locator(`#library button[data-item="${BASEPLATE}"]`);
+  const first = await editor.itemStuds(BASEPLATE);
+  const other = await editor.itemStuds(OTHER_BASEPLATE);
+  const clearOfFirstPlate = Math.ceil((first.wide + other.wide) / 2 / FAR_STUDS);
 
   await baseplate.focus();
   await page.keyboard.press("ArrowDown");
@@ -151,12 +160,10 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   await page.keyboard.press("Enter");
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
   await expectCursorAimed(page);
-  for (let step = 0; step < 6; step++) await page.keyboard.press("Shift+ArrowRight");
-  await placeWithEnter(editor, page);
-  await expect(page.locator(".hotbar .hotbar-slot").nth(1)).toHaveAttribute(
-    "data-item",
-    OTHER_BASEPLATE,
-  );
+  for (let step = 0; step < clearOfFirstPlate; step++)
+    await page.keyboard.press("Shift+ArrowRight");
+  const placed = await placeWithEnter(editor, page);
+  expect(placed.map((pose) => pose.item)).toContain(OTHER_BASEPLATE);
 
   await dropHeld(page);
   await page.locator("#library input").first().focus();
