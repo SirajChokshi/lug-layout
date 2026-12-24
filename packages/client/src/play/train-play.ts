@@ -582,7 +582,13 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "running" || !train) return;
     train.targetLduPerS = 0;
     this.update({ targetLduPerS: 0, notice: null });
-    void this.sim.command({ kind: "rerail", train: this.state.driven });
+    void this.sim.command({ kind: "rerail", train: this.state.driven }).then((accepted) => {
+      if (accepted) return;
+      const label = trainLabel(train.members);
+      this.update({
+        notice: `Another train stands where ${label} would go back on the rails. Move it away first.`,
+      });
+    });
   }
 
   setCamera(mode: PlayCameraMode): void {

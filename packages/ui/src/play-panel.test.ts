@@ -81,3 +81,7 @@ it("says which train holds another by its own name when it has one, and by its n
   expect(heldRowText(train(1, "Ore Runner", true))).toBe("held by Ore Runner");
   expect(heldRowText(train(1, "my-container-and-tank-wagons.ldr", false))).toBe("held by train 2");
 });
+
+it("says a train that its own tail holds is held by its own cars", () => {
+  expect(heldRowText(train(0, "Ore Runner", true))).toBe("held by its own cars on the track ahead");
+});
