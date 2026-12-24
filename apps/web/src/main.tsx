@@ -164,4 +164,4 @@ function root(): ReactNode {
 }
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);
-keepEditorOffline();
+keepEditorOffline(container.get(EDITOR), container.get(STARTER_WORLDS));

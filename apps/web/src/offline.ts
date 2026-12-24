@@ -1,4 +1,10 @@
+import type { IEditor, IStarterWorlds } from "@brr/client";
+
 const RESOURCE_TIMING_ENTRIES = 10_000;
+const OPENED = { opened: true } as const;
+
+type OpeningEditor = Pick<IEditor, "snapshot" | "subscribe">;
+type Welcome = Pick<IStarterWorlds, "view" | "subscribe">;
 
 function keepResources(urls: readonly string[]): void {
   const controller = navigator.serviceWorker.controller;
@@ -17,45 +23,8 @@ function fetchedBeforeWorker(entries: readonly PerformanceEntry[]): readonly str
     .map((entry) => entry.name);
 }
 
-let editorHasOpened = false;
-
 function tellEditorOpened(): void {
-  if (!editorHasOpened) return;
-  navigator.serviceWorker.controller?.postMessage({ opened: true }, []);
-}
-
-function editorOpened(editor: Element): boolean {
-  return (
-    editor.getAttribute("data-status") === "ready" &&
-    editor.getAttribute("data-opening") === "" &&
-    (editor.getAttribute("data-world") ?? "") !== "" &&
-    editor.querySelector(".welcome") === null
-  );
-}
-
-function whenEditorOpens(): void {
-  const watch = (): void => {
-    const editor = document.querySelector(".editor");
-    if (editor === null) {
-      requestAnimationFrame(watch);
-      return;
-    }
-    const check = (): void => {
-      if (editorHasOpened || !editorOpened(editor)) return;
-      editorHasOpened = true;
-      observer.disconnect();
-      requestAnimationFrame(() => requestAnimationFrame(tellEditorOpened));
-    };
-    const observer = new MutationObserver(check);
-    observer.observe(editor, {
-      attributes: true,
-      attributeFilter: ["data-status", "data-opening", "data-world"],
-      childList: true,
-      subtree: true,
-    });
-    check();
-  };
-  watch();
+  navigator.serviceWorker.controller?.postMessage(OPENED, []);
 }
 
 function keepSeenResources(): void {
@@ -64,30 +33,54 @@ function keepSeenResources(): void {
 }
 
 function keepLaterResources(): void {
-  performance.setResourceTimingBufferSize(RESOURCE_TIMING_ENTRIES);
   new PerformanceObserver((list) => {
     keepResources(fetchedBeforeWorker(list.getEntries()));
   }).observe({ type: "resource" });
 }
 
 async function register(): Promise<void> {
+  navigator.serviceWorker.addEventListener("controllerchange", keepSeenResources);
   await navigator.serviceWorker.register(new URL("./offline-worker.ts", import.meta.url), {
     type: "module",
     scope: "/",
     updateViaCache: "none",
   });
-  navigator.serviceWorker.addEventListener("controllerchange", keepSeenResources);
+  (await navigator.serviceWorker.ready).active?.postMessage(OPENED, []);
   keepSeenResources();
 }
 
-function startOffline(): void {
-  register().catch(() => undefined);
+function worldOpen(editor: OpeningEditor, welcome: Welcome): boolean {
+  const { status, opening, world } = editor.snapshot();
+  const starter = welcome.view();
+  return (
+    status === "ready" &&
+    opening === null &&
+    world !== null &&
+    !starter.open &&
+    starter.opening === null
+  );
 }
 
-export function keepEditorOffline(): void {
+function whenWorldOpens(editor: OpeningEditor, welcome: Welcome, opened: () => void): void {
+  let waiting = true;
+  const check = (): void => {
+    if (!waiting || !worldOpen(editor, welcome)) return;
+    waiting = false;
+    stopEditor();
+    stopWelcome();
+    opened();
+  };
+  const stopEditor = editor.subscribe(check);
+  const stopWelcome = welcome.subscribe(check);
+  check();
+}
+
+export function keepEditorOffline(editor: OpeningEditor, welcome: Welcome): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
-  keepLaterResources();
-  whenEditorOpens();
-  if (document.readyState === "complete") startOffline();
-  else addEventListener("load", startOffline, { once: true });
+  performance.setResourceTimingBufferSize(RESOURCE_TIMING_ENTRIES);
+  whenWorldOpens(editor, welcome, () => {
+    tellEditorOpened();
+    keepLaterResources();
+    register().catch(() => undefined);
+  });
 }

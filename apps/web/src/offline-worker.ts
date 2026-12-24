@@ -141,7 +141,7 @@ let opened = false;
 
 async function writesSettled(): Promise<void> {
   while (dataWrites.size > 0) await Promise.all(dataWrites.values());
-  if (opened) await picturePrefetch;
+  if (opened) await resumedPictures();
   await ledgerWrites;
 }
 
@@ -298,6 +298,21 @@ function keepListedPictures(manifestUrl: string, manifest: Response): Promise<vo
   return keeping;
 }
 
+async function resumedPictures(): Promise<void> {
+  const data = await caches.open(DATA_CACHE);
+  const read = await buildReads();
+  const manifests = (await data.keys()).filter(
+    (key) => BUNDLE_MANIFEST.test(new URL(key.url).pathname) && read.has(key.url),
+  );
+  await Promise.all(
+    manifests.map(async (key) => {
+      const kept = await data.match(key);
+      if (kept !== undefined) await keepListedPictures(key.url, kept);
+    }),
+  );
+  await picturePrefetch;
+}
+
 async function boundData(previous: string | undefined): Promise<void> {
   const data = await caches.open(DATA_CACHE);
   const entries = await data.keys();
@@ -367,6 +382,7 @@ addEventListener("message", (raw) => {
   const [reply] = event.ports;
   if (isOpenedMessage(event.data)) {
     openEditor();
+    event.waitUntil(resumedPictures().catch(() => undefined));
     return;
   }
   const kept = keepSeen(seenList(event.data));

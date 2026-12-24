@@ -16,7 +16,7 @@ export function keptFetch(
     const response = await fetchUrl(url);
     if (!response.ok) return response;
     const body = await response.arrayBuffer();
-    await cache.put(key, new Uint8Array(body)).catch(() => undefined);
+    cache.put(key, new Uint8Array(body)).catch(() => undefined);
     return new Response(body, { status: response.status, headers: response.headers });
   };
 }
