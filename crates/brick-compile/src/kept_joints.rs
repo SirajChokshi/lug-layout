@@ -4,13 +4,13 @@ use brick_ldraw::model::{
     bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
     BakedModel, Carry, ModelError, ModelInstance,
 };
+use brick_math::affine::TRANSLATION_ENTRIES;
 use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::vehicle::{face_reach, parts_join, PartFace};
 
 const IDENTIFIED_MOVE_MARGIN_LDU: f64 = 1.0;
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 
 #[derive(Debug)]
 pub enum KeptJointsError {
