@@ -29,20 +29,6 @@ describe("zip", () => {
     expect(writeStoredZip(entries)).toEqual(archive);
   });
 
-  it("refuses a damaged entry instead of returning its bytes", async () => {
-    const archive = writeStoredZip([{ name: "a.json", bytes: utf8.encode("[1,2,3]") }]);
-    const firstDataByte = 30 + "a.json".length;
-    archive[firstDataByte] = (archive[firstDataByte] ?? 0) ^ 0xff;
-
-    const read = await readZip(archive);
-
-    expect(read.ok).toBe(false);
-  });
-
-  it("refuses bytes that are not a ZIP file", async () => {
-    expect((await readZip(utf8.encode("not a zip"))).ok).toBe(false);
-  });
-
   it("says whether an unreadable file is empty, cut short, not a ZIP at all, or damaged", async () => {
     const archive = writeStoredZip([{ name: "manifest.json", bytes: utf8.encode('{"a":1}\n') }]);
     const flipped = archive.slice();
