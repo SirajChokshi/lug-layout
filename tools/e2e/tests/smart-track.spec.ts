@@ -1,10 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM, type TrackEnd } from "./editor-page.ts";
+import {
+  EditorPage,
+  NINE_VOLT_TRACK,
+  TRACK_ITEM,
+  type TrackEnd,
+  STUD,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const CROSSING = "ldraw:32087";
 const STRAIGHT = "ldraw:74746";
-const STUD = 20;
 const HALF_TURN = 8;
 const LINES_APART = 32 * STUD;
 const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1"]);
@@ -100,9 +106,7 @@ test('the Draw track section says whether Smart track is on and what it does, S 
   expect((await editor.trackCounts()).pieces).toBe(run.pieces);
 });
 
-test("with Smart track on, a stroke across or pressed on the track of a user's own .ldr placed as a model says the track is part of that file and Smart track won't cut it", async ({
-  page,
-}) => {
+async function yardPlaced(page: Page, zoom: number, at: LatticePoint) {
   const editor = await EditorPage.open(page);
   const file = test.info().outputPath("my-twin-line-yard.ldr");
   await writeFile(file, await readFile(USERS_YARD));
@@ -110,14 +114,21 @@ test("with Smart track on, a stroke across or pressed on the track of a user's o
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
   await editor.escape();
-  await editor.zoom(300);
-  await editor.placeAt(imported.item, { x: 800, z: 0 });
+  await editor.zoom(zoom);
+  await editor.placeAt(imported.item, at);
   await editor.escape();
   const west = (await editor.trackEnds())
     .filter((end: TrackEnd) => end.heading === HALF_TURN)
     .toSorted((a, b) => b.zLdu - a.zLdu)[0];
   if (!west) throw new Error("the user's yard has no open end facing west");
   await editor.choose(TRACK_ITEM);
+  return { editor, west };
+}
+
+test("with Smart track on, a stroke across or pressed on the track of a user's own .ldr placed as a model says the track is part of that file and Smart track won't cut it", async ({
+  page,
+}) => {
+  const { editor, west } = await yardPlaced(page, 300, { x: 800, z: 0 });
 
   await editor.dragTrack(
     { x: west.xLdu + 40 * STUD, z: west.zLdu - 24 * STUD },
@@ -144,21 +155,7 @@ test("with Smart track on, a stroke across or pressed on the track of a user's o
 test("never cuts into the track of a user's own layout imported from their .ldr, and from its open end lays a crossing through laid track that joins the layout exactly", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  const file = test.info().outputPath("my-twin-line-yard.ldr");
-  await writeFile(file, await readFile(USERS_YARD));
-  await editor.serveLdrawLibrary();
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  await editor.escape();
-  await editor.zoom(300);
-  await editor.placeAt(imported.item, { x: 800, z: 0 });
-  await editor.escape();
-  const west = (await editor.trackEnds())
-    .filter((end: TrackEnd) => end.heading === HALF_TURN)
-    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
-  if (!west) throw new Error("the user's yard has no open end facing west");
-  await editor.choose(TRACK_ITEM);
+  const { editor, west } = await yardPlaced(page, 300, { x: 800, z: 0 });
 
   const acrossYard = await editor.dragTrack(
     { x: west.xLdu + 40 * STUD, z: west.zLdu - 24 * STUD },
@@ -187,21 +184,7 @@ test("never cuts into the track of a user's own layout imported from their .ldr,
 test("with Smart track on, a stroke from one laid line to a parallel one lays a crossover of two switches as one undo step, and one ending on the track of a user's own layout imported from their .ldr stops short", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  const file = test.info().outputPath("my-twin-line-yard.ldr");
-  await writeFile(file, await readFile(USERS_YARD));
-  await editor.serveLdrawLibrary();
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  await editor.escape();
-  await editor.zoom(700);
-  await editor.placeAt(imported.item, { x: 0, z: -1600 });
-  await editor.escape();
-  const yardEnd = (await editor.trackEnds())
-    .filter((end: TrackEnd) => end.heading === HALF_TURN)
-    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
-  if (!yardEnd) throw new Error("the user's yard has no open end facing west");
-  await editor.choose(TRACK_ITEM);
+  const { editor, west: yardEnd } = await yardPlaced(page, 700, { x: 0, z: -1600 });
   await editor.dragTrack({ x: -1280, z: 0 }, { x: 1280, z: 0 });
   const lines = await editor.dragTrack({ x: -1280, z: LINES_APART }, { x: 1280, z: LINES_APART });
 

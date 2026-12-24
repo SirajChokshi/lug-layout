@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint, type ScreenPoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  STUD,
+  type LatticePoint,
+  type ScreenPoint,
+  twoFrames,
+  OVERLAY_HIDDEN,
+} from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const MODEL_FILE = "my-ticket-booth.ldr";
@@ -39,8 +46,6 @@ const TIGHT_MARGIN_PX = 40;
 const MARKED_PX = 40;
 const DRAG_STEPS = 6;
 const TABLE_ZOOM_OUT = 400;
-const OVERLAY_HIDDEN =
-  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const AWAY_PX = 300;
 const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 
@@ -65,15 +70,6 @@ function ticketBooth(): string {
     "1 19 0 -32 0 1 0 0 0 1 0 0 0 1 3460.dat",
     "",
   ].join("\n");
-}
-
-async function frames(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
 }
 
 async function zoomOntoFootprint(
@@ -112,7 +108,7 @@ async function shotAround(
   reachPx: number,
 ): Promise<Buffer> {
   const style = await page.addStyleTag({ content: OVERLAY_HIDDEN });
-  await frames(page);
+  await twoFrames(page);
   const png = await page.screenshot({
     clip: clipAround(centre, reachPx),
     path: test.info().outputPath(`${name}.png`),

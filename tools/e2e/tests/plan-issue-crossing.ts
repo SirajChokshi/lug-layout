@@ -15,7 +15,7 @@ const RIBBON = { r: 224, g: 138, bMax: 80 };
 const ISSUE_INK = { r: 224, g: 17, b: 95 };
 const COLOUR_TOLERANCE = 40;
 const INK_BLUE_RISE = 30;
-const BYTES_PER_ROW_ALIGNMENT = 256;
+export const WEBGPU_ROW_ALIGNMENT = 256;
 const READBACK_TIMEOUT_MS = 60_000;
 const LEAST_INK_OVER_RIBBON_PX = 40;
 
@@ -114,8 +114,6 @@ export function readPresentedWebGpuFrames(alignment: number): void {
     return texture;
   };
 }
-
-export const WEBGPU_ROW_ALIGNMENT = BYTES_PER_ROW_ALIGNMENT;
 
 export async function presentedWebGpuFrame(page: Page): Promise<Buffer> {
   await page.evaluate(() => {

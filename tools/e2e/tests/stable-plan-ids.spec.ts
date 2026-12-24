@@ -1,18 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, type PlanFootprint } from "./editor-page.ts";
-
-const SIGNAL_BOX = [
-  "0 my-signal-box.ldr",
-  "0 Name: my-signal-box.ldr",
-  "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
-  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 4 -20 0 -40 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 4 -20 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 72 -20 -32 0 1 0 0 0 1 0 0 0 1 3035.dat",
-  "",
-].join("\n");
+import { SIGNAL_BOX } from "./user-models.ts";
 
 const SIGNAL_BOX_AT = { x: 60_000, z: 0 };
 const HALL_LDU = 30_000;

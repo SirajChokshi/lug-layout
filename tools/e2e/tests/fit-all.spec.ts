@@ -1,6 +1,12 @@
 import type { EditorSnapshot } from "@brr/client";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseShellMode, editStateText, openMinimap } from "./editor-page.ts";
+import {
+  chooseShellMode,
+  editStateText,
+  openMinimap,
+  twoFrames,
+  restingView,
+} from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const THROTTLE_PRESSES = 3;
@@ -109,25 +115,6 @@ async function trainClearanceChecked(page: Page): Promise<boolean> {
   return trainClearance.state !== "building" && !trainClearance.checking;
 }
 
-async function settled(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
-
-async function restingView(page: Page, camera: Locator): Promise<string> {
-  let view = "";
-  await expect
-    .poll(async () => {
-      const before = view;
-      await settled(page);
-      view = (await camera.textContent()) ?? "";
-      return before !== "" && view === before;
-    })
-    .toBe(true);
-  return view;
-}
-
 async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
@@ -166,13 +153,13 @@ test("Fit all while a train runs leaves Follow as it was: on stays on, and off s
   const fitAll = page.locator('[data-action="fit-all"]');
 
   await fitAll.click();
-  await settled(page);
+  await twoFrames(page);
   await expect(follow).toHaveAttribute("aria-pressed", "true");
   await free.click();
   await fitAll.click();
-  const framed = await restingView(page, camera);
+  const framed = await restingView(page);
   await page.waitForTimeout(TRAIN_RUNS_MS);
-  const later = await restingView(page, camera);
+  const later = await restingView(page);
   await expect(follow).toHaveAttribute("aria-pressed", "false");
   await follow.click();
   await expect.poll(async () => camera.textContent()).not.toBe(later);
@@ -188,7 +175,7 @@ test("Fit all before Run leaves Follow on, so Run follows the train away from th
   const camera = page.locator("#camera-state");
 
   await page.locator('[data-action="fit-all"]').click();
-  const framed = await restingView(page, camera);
+  const framed = await restingView(page);
   await run(cab, page);
 
   await expect.poll(async () => camera.textContent()).not.toBe(framed);
@@ -215,13 +202,13 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
 
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await restingView(page, camera);
+  await restingView(page);
   await editorQuiet(page);
   const pressed = { view: await camera.textContent(), commits: await commitCounts(page) };
   await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
     steps: MINIMAP_MOVES,
   });
-  await settled(page);
+  await twoFrames(page);
   const dragged = { view: await camera.textContent(), commits: await commitCounts(page) };
   await page.mouse.up();
   await chooseShellMode(page, "play");
@@ -245,7 +232,6 @@ test("a minimap drag keeps panning the view after the layout under it changes", 
   page,
 }) => {
   await trainLoop(page);
-  const camera = page.locator("#camera-state");
   const minimap = page.locator(".minimap canvas");
   const placed = page.locator(".minimap .minimap-legend");
   await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled", {
@@ -259,7 +245,7 @@ test("a minimap drag keeps panning the view after the layout under it changes", 
 
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  const pressed = await restingView(page, camera);
+  const pressed = await restingView(page);
   const placedBefore = (await placed.textContent()) ?? "";
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.press("Delete");
@@ -267,7 +253,7 @@ test("a minimap drag keeps panning the view after the layout under it changes", 
   await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
     steps: MINIMAP_MOVES,
   });
-  const dragged = await restingView(page, camera);
+  const dragged = await restingView(page);
   await page.mouse.up();
 
   expect(dragged).not.toBe(pressed);

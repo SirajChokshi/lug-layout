@@ -1,17 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
   chooseShellMode,
-  isCurve,
   nearestLattice,
-  routeMiddle,
+  straightNearest,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const WAGONS = "my-container-and-tank-wagons.ldr";
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
@@ -33,11 +29,7 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
   expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
   await editor.escape();
-  const middle = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-  if (!middle) throw new Error("the oval has no straight");
+  const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
   await editor.placeAt(RIGHT_SWITCH, middle);
   await editor.escape();
   const wagons = await editor.importModel(MY_WAGONS);

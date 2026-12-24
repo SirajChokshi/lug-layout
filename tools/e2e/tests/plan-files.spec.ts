@@ -63,12 +63,7 @@ async function snapshot(editor: EditorPage) {
   return {
     poses: (await editor.poses()).toSorted(byPosition),
     track: await editor.laidTrack(),
-    plans: (await editor.plans()).map(({ id: _plan, footprint, ...plan }) => ({
-      ...plan,
-      room: [footprint.roomWidthMm, footprint.roomDepthMm],
-      tables: footprint.tables.map(({ id: _table, ...table }) => table),
-      obstacles: footprint.obstacles.map(({ id: _obstacle, ...obstacle }) => obstacle),
-    })),
+    plans: await editor.plansWithoutIds(),
     crossings: (await editor.crossings()).length,
   };
 }

@@ -1,4 +1,4 @@
-import { expect, test as base } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { EditorPage } from "./editor-page.ts";
 import {
   expectSunkStudTinted,
@@ -8,34 +8,15 @@ import {
   probeWebGpuCanvasCapture,
   UNCOMPOSITED_CAPTURE_PIXEL,
 } from "./transparent-stack.ts";
+import { requireWebGpu, webGpuTest as test } from "./webgpu-test.ts";
 
-const WEBGPU_ON_VULKAN = [
-  "--enable-unsafe-webgpu",
-  "--enable-features=Vulkan",
-  "--use-angle=vulkan",
-];
 const UNCOMPOSITED_WEBGPU = "webgpu canvases uncomposited";
-
-const test = base.extend({
-  launchOptions: [
-    async ({ launchOptions }, use) => {
-      const args = (launchOptions.args ?? []).filter((arg) => !arg.startsWith("--use-angle="));
-      await use({ ...launchOptions, args: [...args, ...WEBGPU_ON_VULKAN] });
-    },
-    { scope: "worker" },
-  ],
-});
 
 test("on WebGPU, a stud sunk into the transparent brick stacked on it shows through that brick tinted by it, as on WebGL2, wherever this Chrome composites WebGPU canvases into what it captures", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page, "", "webgpu");
-  const api = await editor.hud("API");
-  test.skip(
-    api !== "webgpu" && !process.env["CI"],
-    `this Chrome drew the editor on ${api}; on Linux without a GPU, WebGPU needs Mesa's lavapipe Vulkan driver (mesa-vulkan-drivers)`,
-  );
-  expect(api).toBe("webgpu");
+  await requireWebGpu(editor);
   const probe = await probeWebGpuCanvasCapture(page);
   expect(probe.texture, "a WebGPU canvas cleared to opaque red holds red").toEqual([
     ...OPAQUE_RED_TEXEL,

@@ -1,10 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startEmpty } from "./editor-page.ts";
+import { expect, test, type Page } from "@playwright/test";
+import { startEmpty, twoFrames } from "./editor-page.ts";
+import { channels, contrast } from "./contrast.ts";
 
 const AA_TEXT = 4.5;
 const READY_TIMEOUT_MS = 120_000;
 const NEUTRAL_SPREAD = 8;
-const WEIGHTS = [0.2126, 0.7152, 0.0722] as const;
 
 interface QuietText {
   readonly label: string;
@@ -12,18 +12,8 @@ interface QuietText {
   readonly backdrop: string;
 }
 
-function luminance(color: string): number {
-  const channels = (color.match(/\d+(\.\d+)?/gu) ?? []).slice(0, 3).map(Number);
-  return channels.reduce((sum, channel, i) => {
-    const s = channel / 255;
-    const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    return sum + linear * (WEIGHTS[i] ?? 0);
-  }, 0);
-}
-
-function contrast({ text, backdrop }: QuietText): number {
-  const [light, dark] = [luminance(text), luminance(backdrop)].toSorted((a, b) => b - a);
-  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+function shownContrast({ text, backdrop }: QuietText): number {
+  return contrast(channels(text), channels(backdrop));
 }
 
 async function quietText(page: Page): Promise<ReadonlyArray<QuietText>> {
@@ -101,17 +91,8 @@ async function quietText(page: Page): Promise<ReadonlyArray<QuietText>> {
 
 function short(rows: ReadonlyArray<QuietText>): ReadonlyArray<string> {
   return rows
-    .filter((row) => contrast(row) < AA_TEXT)
-    .map((row) => `${row.label} ${contrast(row).toFixed(2)} ${row.text} on ${row.backdrop}`);
-}
-
-async function settle(target: Locator): Promise<void> {
-  await target.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
+    .filter((row) => shownContrast(row) < AA_TEXT)
+    .map((row) => `${row.label} ${shownContrast(row).toFixed(2)} ${row.text} on ${row.backdrop}`);
 }
 
 test("quiet editor text reads at 4.5:1 or more: the welcome card, the library, Find, a highlighted menu shortcut and the idle status detail", async ({
@@ -137,13 +118,13 @@ test("quiet editor text reads at 4.5:1 or more: the welcome card, the library, F
   const keyed = page.locator(".menu-list .menu-item:not(:disabled):has(.menu-item-keys)");
   await expect(keyed.first()).toBeVisible();
   await keyed.first().hover();
-  await settle(keyed.first());
+  await twoFrames(page);
   const hovered = await quietText(page);
   await page.mouse.move(900, 500);
   await keyed.last().focus();
   await page.keyboard.press("ArrowUp");
   await expect(page.locator(".menu-list .menu-item:focus-visible")).toHaveCount(1);
-  await settle(keyed.last());
+  await twoFrames(page);
   const focused = await quietText(page);
   await page.keyboard.press("Escape");
 

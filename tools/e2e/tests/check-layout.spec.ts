@@ -7,13 +7,15 @@ import {
   chooseFromFileMenu,
   startEmpty,
   type PlanRegion,
+  newWorldFromFileMenu,
+  gridDown,
+  gridUp,
 } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const COTTAGE_FILE = "my-cottage.ldr";
 const SHED_FILE = "my-shed.ldr";
-const TABLE_GRID_LDU = 8 * STUD;
 const PLATE_HALF_LDU = 16 * STUD;
 const TRACK_Z_LDU = 2 * PLATE_HALF_LDU;
 const STRAIGHT_LDU = 16 * STUD;
@@ -54,14 +56,6 @@ function tablesInWorld(plan: PlanRegion): ReadonlyArray<Rect> {
     maxX: x0 + lduFromMm(rect.x + rect.width),
     maxZ: z0 + lduFromMm(rect.z + rect.depth),
   }));
-}
-
-function gridDown(ldu: number): number {
-  return Math.floor(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
-}
-
-function gridUp(ldu: number): number {
-  return Math.ceil(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
 }
 
 function onGridAround(boxes: ReadonlyArray<Rect>): Rect {
@@ -135,11 +129,7 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
   );
 
   const worldOne = await page.locator(".world-title").getAttribute("data-world-id");
-  await chooseFromFileMenu(page, "new-world");
-  const worlds = page.getByRole("dialog", { name: "Worlds" });
-  await worlds.getByLabel("New world").fill("Elsewhere");
-  await worlds.getByRole("button", { name: "Create" }).click();
-  await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
+  await newWorldFromFileMenu(page, "Elsewhere");
   await startEmpty(page);
   await expect(page.locator(".plan-glance")).toHaveText("No plan yet");
   expect(await editor.plans()).toEqual([]);

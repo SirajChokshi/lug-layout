@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition, type LatticePoint, type Pose } from "./editor-page.ts";
+import { EditorPage, type LatticePoint, byPositionThenItem } from "./editor-page.ts";
+import { FLAT_ROOFED_SIGNAL_BOX, SIGNAL_BOX_FILE } from "./user-models.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const STATION_FILE = "my-signal-box.ldr";
 const TABLE_ONE: readonly [LatticePoint, LatticePoint] = [
   { x: -1600, z: -640 },
   { x: 0, z: 640 },
@@ -13,30 +13,10 @@ const TABLE_TWO: readonly [LatticePoint, LatticePoint] = [
   { x: 0, z: -640 },
 ];
 
-const USER_SIGNAL_BOX = [
-  `0 ${STATION_FILE}, a user's own model of official parts`,
-  `0 Name: ${STATION_FILE}`,
-  "0 Author: lug-layout e2e",
-  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
-  "1 4 -20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 4 20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3031.dat",
-  "",
-].join("\n");
-
-function byPositionThenItem(a: Pose, b: Pose): number {
-  return byPosition(a, b) || a.item.localeCompare(b.item);
-}
-
 async function planOf(editor: EditorPage) {
   return {
     poses: (await editor.poses()).toSorted(byPositionThenItem),
-    plans: (await editor.plans()).map(({ id: _plan, footprint, ...plan }) => ({
-      ...plan,
-      room: [footprint.roomWidthMm, footprint.roomDepthMm],
-      tables: footprint.tables.map(({ id: _table, ...table }) => table),
-      obstacles: footprint.obstacles.map(({ id: _obstacle, ...obstacle }) => obstacle),
-    })),
+    plans: await editor.plansWithoutIds(),
     rows: await editor.planRows(),
   };
 }
@@ -44,8 +24,8 @@ async function planOf(editor: EditorPage) {
 test("tables drawn in a world, the plan's reach limit and a user's own model on them are still there after a reload, and another tab shows them without letting it edit the plan", async ({
   page,
 }) => {
-  const signalBoxFile = test.info().outputPath(STATION_FILE);
-  await writeFile(signalBoxFile, USER_SIGNAL_BOX);
+  const signalBoxFile = test.info().outputPath(SIGNAL_BOX_FILE);
+  await writeFile(signalBoxFile, FLAT_ROOFED_SIGNAL_BOX);
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const signalBox = await editor.importModel(signalBoxFile);

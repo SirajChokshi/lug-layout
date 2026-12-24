@@ -10,6 +10,7 @@ import {
   type LatticePoint,
 } from "./editor-page.ts";
 import { fetchOrAbort } from "./served-bake.ts";
+import { userFile } from "./catalog-track-file.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -120,20 +121,6 @@ function farLayout(): string {
   ].join("\n");
 }
 
-function offLatticeFile(): string {
-  return [
-    "0 Bricks a hair off the lattice",
-    "0 Name: off-lattice.ldr",
-    "0 Author: lug-layout import pass (generated)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 40.0004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 80.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "",
-  ].join("\r\n");
-}
-
 function bricksFile(name: string, title: string, bricks: ReadonlyArray<string>): string {
   return [
     `0 ${title}`,
@@ -193,15 +180,10 @@ test("a custom model file imported through the UI says so in a toast that goes b
 });
 
 function smallWall(name: string, color: number): string {
-  return [
-    `0 ${name}`,
-    `0 Name: ${name}`,
-    "0 Author: lug-layout e2e (generated at test time)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  return userFile(name, [
     `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
     `1 ${color} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
-    "",
-  ].join("\n");
+  ]);
 }
 
 const SELF_PLACING = "my-self-placing.ldr";
@@ -270,8 +252,7 @@ test("several files a builder picks at once are each reported by name in one out
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
   await expect(page.locator(".toast")).toHaveCount(1);
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const menu = await openWorldSection(page);
   const card = menu.locator(".world-outcome");
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
@@ -444,9 +425,7 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  await openWorldSection(page);
-  const report = page.locator('.model-import[data-file="custom-module.ldr"] .model-import-report');
-  await report.locator("summary").click();
+  const report = await openImportReport(page, "custom-module.ldr");
   const stats = page.locator('.editor-hud [aria-label="Last import"]');
 
   await expect(report).toContainText("lug-layout e2e (generated at test time)");
@@ -469,15 +448,21 @@ test("a user's file with bricks 0.0004, 0.3 and 0.4 LDU off the lattice lists th
   page,
 }) => {
   const file = test.info().outputPath("off-lattice.ldr");
-  await writeFile(file, offLatticeFile());
+  await writeFile(
+    file,
+    bricksFile("off-lattice.ldr", "Bricks a hair off the lattice", [
+      `0 0 0 ${SQUARE}`,
+      `40.0004 0 0 ${SQUARE}`,
+      `80.4 0 0 ${SQUARE}`,
+      `0 -24.4 0 ${SQUARE}`,
+    ]),
+  );
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  await openWorldSection(page);
-  const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
-  await report.locator("> summary").click();
+  const report = await openImportReport(page, "off-lattice.ldr");
   const offLattice = report.locator('[data-kind="offLattice"]');
   const brick = offLattice.locator("details");
 
@@ -503,11 +488,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  await openWorldSection(page);
-  const report = page.locator(
-    '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
-  );
-  await report.locator("summary").click();
+  const report = await openImportReport(page, "my-glowing-wall.ldr");
   const row = report.locator('[data-kind="realElements"]');
 
   await expect(row).toHaveAttribute("data-level", "never-produced");
@@ -529,10 +510,7 @@ test("a custom file that defines its own colours draws the bricks in them, a tra
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  const report = page.locator('.model-import[data-file="my-orange-shed.mpd"] .model-import-report');
-  await report.locator("summary").click();
+  const report = await openImportReport(page, "my-orange-shed.mpd");
 
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
     "8 of 8",
@@ -714,47 +692,5 @@ test("a file the importer can't take is named with what's wrong and what to do: 
   }
 
   expect(said).toEqual(BROKEN_FILES.map(([, , text]) => `refused: ${text}`));
-  expect(await editor.poses()).toEqual([]);
-});
-
-const LOOP_FILE = "my-loop.mpd";
-
-function loopingModel(): string {
-  const placed = "1 0 0 0 1 0 0 0 1";
-  return [
-    `0 FILE ${LOOP_FILE}`,
-    "0 Submodels in a loop",
-    `0 Name: ${LOOP_FILE}`,
-    "0 Author: lug-layout e2e (generated at test time)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    `1 4 0 0 0 ${placed} 3001.dat`,
-    `1 16 0 -24 0 ${placed} left.ldr`,
-    "0 NOFILE",
-    "0 FILE left.ldr",
-    "0 Left",
-    `1 1 0 0 0 ${placed} 3001.dat`,
-    `1 16 0 -24 0 ${placed} right.ldr`,
-    "0 NOFILE",
-    "0 FILE right.ldr",
-    "0 Right",
-    `1 2 0 0 0 ${placed} 3001.dat`,
-    `1 16 0 -24 0 ${placed} left.ldr`,
-    "0 NOFILE",
-    "",
-  ].join("\n");
-}
-
-test("a file whose submodels place each other in a loop is refused, naming the loop by its files", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  const file = test.info().outputPath(LOOP_FILE);
-  await writeFile(file, loopingModel());
-  await page.locator("input.model-file-import").setInputFiles(file);
-
-  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
-    "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
-  );
   expect(await editor.poses()).toEqual([]);
 });

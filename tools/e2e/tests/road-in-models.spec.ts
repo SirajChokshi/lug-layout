@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint, type ScreenPoint } from "./editor-page.ts";
+import { contrast } from "./contrast.ts";
 
 const SIX_STUD_STRAIGHT = "ldraw:44336p04@72";
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
@@ -254,19 +255,8 @@ async function patchAt(page: Page, centre: ScreenPoint, reachPx = PATCH_REACH_PX
   );
 }
 
-function linearChannel(channel: number): number {
-  const c = channel / 255;
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-function luminance({ r, g, b }: Patch): number {
-  return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
-}
-
-function contrast(one: Patch, other: Patch): number {
-  const a = luminance(one);
-  const b = luminance(other);
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+function shownContrast(one: Patch, other: Patch): number {
+  return contrast([one.r, one.g, one.b], [other.r, other.g, other.b]);
 }
 
 test("in the 2D plan the table is the only grid, and a user's own road and white shed stand out from the ground they lie on", async ({
@@ -316,8 +306,8 @@ test("in the 2D plan the table is the only grid, and a user's own road and white
   );
   const rim = { ...ground, g: shedEdge.darkest, r: shedEdge.darkest, b: shedEdge.darkest };
 
-  expect(contrast(road, ground)).toBeGreaterThan(CONTRAST_LEAST);
-  expect(contrast(rim, ground)).toBeGreaterThan(RIM_CONTRAST_LEAST);
+  expect(shownContrast(road, ground)).toBeGreaterThan(CONTRAST_LEAST);
+  expect(shownContrast(rim, ground)).toBeGreaterThan(RIM_CONTRAST_LEAST);
   expect(tableGrid.jump).toBeGreaterThan(FLOOR_FLAT_JUMP);
   expect(floor.jump).toBeLessThanOrEqual(FLOOR_FLAT_JUMP);
   await page.screenshot({ path: test.info().outputPath("plan-one-grid-road-on-ground.png") });

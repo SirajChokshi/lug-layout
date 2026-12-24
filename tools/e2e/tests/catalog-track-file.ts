@@ -46,7 +46,7 @@ function catalogPiece(id: string): CatalogPiece {
   return found;
 }
 
-function connector(id: string, index: number): Pose16 {
+export function connector(id: string, index: number): Pose16 {
   const end = catalogPiece(id).connectors[index];
   if (!end) throw new Error(`${id} has no connector ${index}`);
   return pose16(zeta16(end.coefficients.map((value) => BigInt(value))), end.heading);
@@ -93,4 +93,8 @@ export function userFileHeader(name: string): ReadonlyArray<string> {
     "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
   ];
+}
+
+export function userFile(name: string, lines: ReadonlyArray<string>): string {
+  return [...userFileHeader(name), ...lines, ""].join("\n");
 }

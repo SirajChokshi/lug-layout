@@ -1,12 +1,12 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { downloadedList } from "./parts-list-files.ts";
 
 const OWNED_PARTS_CSV = fileURLToPath(
   new URL("../../../packages/test-fixtures/owned-parts.csv", import.meta.url),
 );
-const RELOAD_TIMEOUT_MS = 150_000;
 const WANTED_ITEM =
   /<ITEMID>([^<]+)<\/ITEMID>\s*<COLOR>([^<]+)<\/COLOR>\s*<MINQTY>([^<]+)<\/MINQTY>/gu;
 
@@ -54,11 +54,6 @@ async function tableCentre(page: Page): Promise<LatticePoint> {
   };
 }
 
-async function downloaded(page: Page, button: Locator): Promise<string> {
-  const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
-  return readFile(await file.path(), "utf8");
-}
-
 test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids and lists by name, the list follows undo and redo with nothing to rebuild, and the owned parts survive a reload", async ({
   page,
 }) => {
@@ -101,22 +96,15 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
     parts: toBuyRows.map((row) => row.part.split(" ")[0]),
     named: toBuyRows.every((row) => /^\d+ \S/u.test(row.part)),
   }).toEqual({ buy: ["1", "1", "1"], parts: ["3003", "3700", "3811"], named: true });
-  const toBuy = page.getByRole("group", { name: "To buy" });
-  const rebrickable = await downloaded(
-    page,
-    toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" }),
-  );
+  const rebrickable = await downloadedList(page, "To buy", "Rebrickable part list (.csv)");
   expect(rebrickable).toBe("Part,Color,Quantity\r\n3003,1,1\r\n3700,14,1\r\n3811,2,1\r\n");
-  const bricklink = await downloaded(
-    page,
-    toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
-  );
+  const bricklink = await downloadedList(page, "To buy", "BrickLink wanted list (.xml)");
   expect([...bricklink.matchAll(WANTED_ITEM)].map((item) => item.slice(1))).toEqual([
     ["3003", "7", "1"],
     ["3700", "3", "1"],
     ["3811", "6", "1"],
   ]);
-  const plain = await downloaded(page, toBuy.getByRole("button", { name: "Spreadsheet (.csv)" }));
+  const plain = await downloadedList(page, "To buy", "Spreadsheet (.csv)");
   expect(plain.trimEnd().split("\r\n").slice(1, -1)).toEqual([
     "ldraw:3003,1,1,3003,1,3003,7,,",
     "ldraw:3700,14,1,3700,14,3700,3,,",
@@ -131,9 +119,6 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
   await expect(placedParts).toHaveAttribute("data-parts", "11");
   await expect(ownVsBuy).toHaveAttribute("data-buy", "3");
 
-  await page.reload();
-  await expect(editor.root).toHaveAttribute("data-status", "ready", {
-    timeout: RELOAD_TIMEOUT_MS,
-  });
+  await editor.reload();
   await expect(page.locator(".own-vs-buy")).toHaveAttribute("data-owned", "17");
 });

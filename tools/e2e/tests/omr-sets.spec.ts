@@ -1,16 +1,13 @@
 import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
-import { expect, test, type Route } from "@playwright/test";
+import { expect, test, type Route, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { EditorPage } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
 const STANDARD_BUNDLE = new URL("../../asset-pipeline/dist/bundle/standard/", import.meta.url);
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
 const PALETTE_SET = "7936-1";
 const IMPORTED_TIMEOUT_MS = 180_000;
@@ -37,16 +34,28 @@ async function bundleJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(file, STANDARD_BUNDLE), "utf8"));
 }
 
-async function shippedSets(): Promise<ShippedSets> {
-  const manifest = decodedOrThrow(
+async function shippedIndex() {
+  const { omrSets, realSetInputs } = decodedOrThrow(
     decode(BundleIndex, await bundleJson("manifest.json")),
     "manifest",
   );
-  if (manifest.omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
-  const index = decodedOrThrow(
-    decode(OmrSetsFile, await bundleJson(manifest.omrSets.file)),
-    manifest.omrSets.file,
+  if (omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
+  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  return { omrSets, realSetInputs, index };
+}
+
+async function serveIndex(page: Page, file: string, index: OmrSetsFile): Promise<void> {
+  await page.context().route(`**/${file}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(index),
+    }),
   );
+}
+
+async function shippedSets(): Promise<ShippedSets> {
+  const { index } = await shippedIndex();
   const withModel = new Set(index.models.set);
   const modelled = index.sets.number[index.models.set[0] ?? -1];
   const model = index.models.file[0];
@@ -103,15 +112,8 @@ test("a set the palette doesn't carry is found by its number and refused unless 
 test("the editor fetches the real-set inputs only once a More sets pick has downloaded an official set's pinned file, never while it opens or sits ready", async ({
   page,
 }) => {
-  const manifest = decodedOrThrow(
-    decode(BundleIndex, await bundleJson("manifest.json")),
-    "manifest",
-  );
-  const { omrSets, realSetInputs } = manifest;
-  if (omrSets === undefined || realSetInputs === undefined) {
-    throw new Error("the shipped bundle has no OMR set index or real-set inputs");
-  }
-  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  const { realSetInputs, omrSets, index } = await shippedIndex();
+  if (realSetInputs === undefined) throw new Error("the shipped bundle has no real-set inputs");
   const bytes = await readFile(PALETTE_SET_FILE);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const set = index.sets.number.length;
@@ -141,13 +143,7 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
   });
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await page.context().route(`**/${omrSets.file}`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(withPaletteSet),
-    }),
-  );
+  await serveIndex(page, omrSets.file, withPaletteSet);
   await page.context().route(`${index.baseUrl}**`, async (route) => {
     downloaded = true;
     await route.fulfill({ status: 200, body: bytes });
@@ -195,13 +191,7 @@ test("the Sets tab browses a theme and a part of it with no query, says which se
 test("a set's download keeps the aim its own pick came from, whatever the builder picks while it downloads", async ({
   page,
 }, testInfo) => {
-  const manifest = decodedOrThrow(
-    decode(BundleIndex, await bundleJson("manifest.json")),
-    "manifest",
-  );
-  const { omrSets } = manifest;
-  if (omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
-  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  const { omrSets, index } = await shippedIndex();
   const second = index.models.set.findIndex((set) => set !== index.models.set[0]);
   const picks = [0, second].map((model) => ({
     number: index.sets.number[index.models.set[model] ?? -1],
@@ -228,13 +218,7 @@ test("a set's download keeps the aim its own pick came from, whatever the builde
   };
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await page.context().route(`**/${omrSets.file}`, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(pinned),
-    }),
-  );
+  await serveIndex(page, omrSets.file, pinned);
 
   const run = async (setByKeyboard: boolean) => {
     await page.locator("#layout").focus();

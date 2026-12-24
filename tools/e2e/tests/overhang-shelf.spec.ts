@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
 
@@ -42,10 +42,6 @@ async function imported(editor: EditorPage, name: string, text: string): Promise
   return outcome.item;
 }
 
-async function planView(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "2D plan" }).click();
-}
-
 test("a custom brick goes on a custom shelf's plate in the gap under its overhang, and is refused where it would cut into the shelf's pillar, naming the brick it hits", async ({
   page,
 }) => {
@@ -53,7 +49,7 @@ test("a custom brick goes on a custom shelf's plate in the gap under its overhan
   await editor.serveLdrawLibrary();
   const shelfItem = await imported(editor, SHELF_NAME, shelf());
   const brickItem = await imported(editor, BRICK_NAME, brick());
-  await planView(page);
+  await page.getByRole("button", { name: "2D plan" }).click();
   await editor.placementSwitch().click();
 
   await editor.placeAt(brickItem, FAR);

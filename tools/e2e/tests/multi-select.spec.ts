@@ -13,6 +13,7 @@ const BASEPLATE = "ldraw:3811@2";
 const BASEPLATE_HALF = 320;
 const START: LatticePoint = { x: 800, z: 0 };
 const GROUP_SHIFT = 640;
+const COTTAGE_NAME = "custom-cottage.ldr";
 
 const HEADING_STEPS = 16;
 const QUARTER_TURN_STEPS = 4;
@@ -57,17 +58,23 @@ function customCottage(): string {
   ].join("\n");
 }
 
-test("an imported model drags flush beside a baseplate and, dragged one stud in, replaces the plate as a click there does, the arrows nudge it, and a box-selected group moves, turns, pastes and deletes, each one undo step", async ({
-  page,
-}) => {
+async function cottageEditor(
+  page: Page,
+): Promise<{ readonly editor: EditorPage; readonly cottage: string }> {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const file = test.info().outputPath("custom-cottage.ldr");
+  const file = test.info().outputPath(COTTAGE_NAME);
   await writeFile(file, customCottage());
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const cottage = imported.item;
   await editor.zoom(400);
+  return { editor, cottage: imported.item };
+}
+
+test("an imported model drags flush beside a baseplate and, dragged one stud in, replaces the plate as a click there does, the arrows nudge it, and a box-selected group moves, turns, pastes and deletes, each one undo step", async ({
+  page,
+}) => {
+  const { editor, cottage } = await cottageEditor(page);
   const states: Array<ReadonlyArray<Pose>> = [];
   const record = async (): Promise<void> => {
     states.push(await editor.poses());
@@ -147,14 +154,7 @@ test("an imported model drags flush beside a baseplate and, dragged one stud in,
 test("an imported model and laid track box-selected together nudge, turn and delete as one undo step each that redo repeats, and a nudge that pulls a piece off its join unclips it like real track, which undo joins again", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  const file = test.info().outputPath("custom-cottage.ldr");
-  await writeFile(file, customCottage());
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  const cottage = imported.item;
-  await editor.zoom(400);
+  const { editor, cottage } = await cottageEditor(page);
 
   await editor.press("t");
   const laidRun = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
@@ -251,23 +251,16 @@ test("an imported model and laid track box-selected together nudge, turn and del
 const COTTAGE_A: LatticePoint = { x: 0, z: 0 };
 const COTTAGE_B: LatticePoint = { x: 320, z: 0 };
 const COTTAGE_C: LatticePoint = { x: 0, z: 320 };
-const COTTAGE_NAME = "custom-cottage.ldr";
 const COTTAGE_BUILDER_NAME = "custom-cottage";
 const BASEPLATE_NAME = "3811 Baseplate 32 × 32, Green";
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 
 async function threeCottages(page: Page): Promise<{ editor: EditorPage; cottage: string }> {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  const file = test.info().outputPath(COTTAGE_NAME);
-  await writeFile(file, customCottage());
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  await editor.zoom(400);
-  for (const at of [COTTAGE_A, COTTAGE_B, COTTAGE_C]) await editor.placeAt(imported.item, at);
+  const { editor, cottage } = await cottageEditor(page);
+  for (const at of [COTTAGE_A, COTTAGE_B, COTTAGE_C]) await editor.placeAt(cottage, at);
   await editor.escape();
   await editor.escape();
-  return { editor, cottage: imported.item };
+  return { editor, cottage };
 }
 
 async function selectFirstTwo(editor: EditorPage): Promise<void> {
@@ -302,17 +295,9 @@ test("Ctrl+D with two copies of one model selected holds another like them, and 
   await expect(page.locator(".tool-hud")).toContainText("Mixed selection · copy and paste instead");
 });
 
-test("a refusal leaves the HUD at the next command", async ({ page }) => {
-  const { editor } = await threeCottages(page);
-  await selectFirstTwo(editor);
-  await editor.press("r");
-  await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
-  await editor.press("f");
-  await expect(page.locator(".tool-hud")).not.toContainText(GROUP_TURN_REFUSED);
-  expect(await editor.selectionCount()).toBe(2);
-});
-
-test("a refusal says which copy of a model it hit by where that copy stands", async ({ page }) => {
+test("a refusal says which copy of a model it hit by where that copy stands, and leaves the HUD at the next command", async ({
+  page,
+}) => {
   const { editor } = await threeCottages(page);
   await selectFirstTwo(editor);
   await editor.press("r");
@@ -320,6 +305,9 @@ test("a refusal says which copy of a model it hit by where that copy stands", as
   await expect(page.locator(".tool-hud")).toContainText(
     `overlaps ${COTTAGE_BUILDER_NAME} at stud ${COTTAGE_C.x / STUD}, ${COTTAGE_C.z / STUD}`,
   );
+  await editor.press("f");
+  await expect(page.locator(".tool-hud")).not.toContainText(GROUP_TURN_REFUSED);
+  expect(await editor.selectionCount()).toBe(2);
 });
 
 test("a refusal names a one-part model once, and by where it stands once there are copies", async ({

@@ -74,12 +74,6 @@ function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<PlanRo
   return rows.filter((row) => row.rule === rule);
 }
 
-async function planTable(editor: EditorPage): Promise<void> {
-  await editor.serveLdrawLibrary();
-  await editor.zoom(ZOOMED_OUT);
-  await editor.drawTable(TABLE_FROM, TABLE_TO);
-}
-
 async function placed(
   editor: EditorPage,
   name: string,
@@ -99,7 +93,9 @@ async function placedInPlan(
   name: string,
   text: string,
 ): Promise<ReadonlyArray<PlanRow>> {
-  await planTable(editor);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(ZOOMED_OUT);
+  await editor.drawTable(TABLE_FROM, TABLE_TO);
   return placed(editor, name, text);
 }
 

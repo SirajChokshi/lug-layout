@@ -1,10 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const NEW_NAME = "Ore Runner";
 const SECOND_RUN_Z = 400;
 

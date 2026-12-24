@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, openMinimap } from "./editor-page.ts";
+import { EditorPage, openMinimap, twoFrames } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const MINIMAP_POINT = { across: 0.3, down: 0.6 } as const;
@@ -73,9 +73,7 @@ test("clicking the minimap while a model imports keeps the view on a finite grou
   await keepClickingTheMinimap(page);
   const imported = await editor.importModel(file);
   const clicks = await stopClickingTheMinimap(page);
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
+  await twoFrames(page);
 
   expect(imported.status, imported.text).toBe("placeable");
   expect(clicks).toBeGreaterThan(0);

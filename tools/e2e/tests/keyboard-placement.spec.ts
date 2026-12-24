@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type Pose } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, type Pose, heldRequests } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -260,12 +260,8 @@ test("official sets picked with Enter stay aimed once they finish loading", asyn
   await page.locator('.palette [role="tab"][data-filter="sets"]').click();
 
   for (const item of OFFICIAL_SETS) {
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const model = `**/bundle/standard/model-${item.slice("omr:".length)}.*`;
-    await page.route(model, async (route) => {
-      await released;
-      await route.continue();
-    });
+    const release = await heldRequests(page, model);
     const set = page.locator(`#library button[data-item="${item}"]`);
     await set.focus();
     await page.keyboard.press("Enter");
@@ -277,7 +273,7 @@ test("official sets picked with Enter stay aimed once they finish loading", asyn
     });
     await page.waitForTimeout(500);
     await expectCursorAimed(page);
-    await page.unroute(model);
+    await page.context().unroute(model);
     await dropHeld(page);
   }
 });

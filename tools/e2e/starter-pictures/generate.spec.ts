@@ -11,6 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { STARTERS_ROOT, starterSource } from "../src/starter-picture-source.ts";
+import { twoFrames } from "../tests/editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const PICTURE_WIDTH = 640;
@@ -43,9 +44,7 @@ async function showcasePicture(page: Page, world: string): Promise<Buffer> {
   await page.keyboard.press("h");
   await expect(editor).toHaveAttribute("data-showcase", "on");
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await twoFrames(page);
   const download = page.waitForEvent("download");
   await page.locator('.showcase-bar [data-action="save-picture"]').click();
   return readFile(await (await download).path());

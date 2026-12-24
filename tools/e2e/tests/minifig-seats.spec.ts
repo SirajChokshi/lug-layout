@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, STUD, type LatticePoint, tiltTowardTopDown } from "./editor-page.ts";
 import { libraryPart } from "./library-part.ts";
+import { userFile } from "./catalog-track-file.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const HIPS_AND_LEGS = libraryPart("73200bp05");
@@ -15,36 +16,11 @@ const QUARTER_TURN = 1;
 const ONE_PEG = 1;
 const OVERVIEW_ZOOM = 120;
 const TILTS_TOWARD_TOP_DOWN = 4;
-const TILT_STEP_PX = 52;
 const ZOOM_IN_STEPS = 3;
 const ZOOM_IN_STEP = -120;
 
-async function tiltTowardTopDown(page: Page): Promise<void> {
-  const box = await page.locator("canvas.scene").boundingBox();
-  if (!box) throw new Error("the scene canvas has no box to drag the view from");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down({ button: "right" });
-  await page.mouse.move(x, y + TILTS_TOWARD_TOP_DOWN * TILT_STEP_PX, {
-    steps: TILTS_TOWARD_TOP_DOWN,
-  });
-  await page.mouse.up({ button: "right" });
-}
-
 async function frameTheFigure(editor: EditorPage, at: LatticePoint): Promise<void> {
   for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(at, ZOOM_IN_STEP);
-}
-
-function usersFile(name: string, line: string): string {
-  return [
-    `0 ${name}, a user's own figure part`,
-    `0 Name: ${name}`,
-    "0 Author: lug-layout e2e (generated at test time)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    line,
-    "",
-  ].join("\n");
 }
 
 async function seatOn(editor: EditorPage, page: Page, at: LatticePoint) {
@@ -83,7 +59,7 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM);
-  await tiltTowardTopDown(page);
+  await tiltTowardTopDown(page, TILTS_TOWARD_TOP_DOWN);
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();
   await editor.searchPalette(HIPS_AND_LEGS.number);
@@ -124,7 +100,7 @@ test("a user's own torso seats on both hip pegs of the user's own short legs, ba
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM);
-  await tiltTowardTopDown(page);
+  await tiltTowardTopDown(page, TILTS_TOWARD_TOP_DOWN);
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();
   const seats: Array<{
@@ -137,14 +113,13 @@ test("a user's own torso seats on both hip pegs of the user's own short legs, ba
     const torsoFile = test.info().outputPath(`my-short-torso-${index}.ldr`);
     await writeFile(
       legsFile,
-      usersFile(
-        `my-short-legs-${index}.ldr`,
+      userFile(`my-short-legs-${index}.ldr`, [
         `1 2 0 ${figure.legsLift} 0 1 0 0 0 1 0 0 0 1 ${figure.legs}`,
-      ),
+      ]),
     );
     await writeFile(
       torsoFile,
-      usersFile(`my-short-torso-${index}.ldr`, `1 1 0 -72 0 1 0 0 0 1 0 0 0 1 ${figure.torso}`),
+      userFile(`my-short-torso-${index}.ldr`, [`1 1 0 -72 0 1 0 0 0 1 0 0 0 1 ${figure.torso}`]),
     );
     const legs = await editor.importModel(legsFile);
     expect(legs.status, legs.text).toBe("placeable");
@@ -183,16 +158,16 @@ test("a user's own figure files built from the library's printed hips and legs a
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM);
-  await tiltTowardTopDown(page);
+  await tiltTowardTopDown(page, TILTS_TOWARD_TOP_DOWN);
   const legsFile = test.info().outputPath("my-printed-legs.ldr");
   const torsoFile = test.info().outputPath("my-torso-with-arms.ldr");
   await writeFile(
     legsFile,
-    usersFile("my-printed-legs.ldr", "1 4 0 -40 0 1 0 0 0 1 0 0 0 1 73200bp05.dat"),
+    userFile("my-printed-legs.ldr", ["1 4 0 -40 0 1 0 0 0 1 0 0 0 1 73200bp05.dat"]),
   );
   await writeFile(
     torsoFile,
-    usersFile("my-torso-with-arms.ldr", "1 1 0 -72 0 1 0 0 0 1 0 0 0 1 76382.dat"),
+    userFile("my-torso-with-arms.ldr", ["1 1 0 -72 0 1 0 0 0 1 0 0 0 1 76382.dat"]),
   );
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();

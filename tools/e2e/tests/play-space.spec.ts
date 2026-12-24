@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, nearestLattice } from "./editor-page.ts";
 
@@ -9,9 +9,7 @@ const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
 
-test("in Play, Space stops a user's own train without pressing the camera button a mouse click focused, still presses a camera button reached by Tab, and on the Throttle still stops the train", async ({
-  page,
-}) => {
+async function logTrainInPlay(page: Page): Promise<void> {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
@@ -28,6 +26,12 @@ test("in Play, Space stops a user's own train without pressing the camera button
   await editor.placeAt(train.item, { x: 0, z: 0 });
   await editor.escape();
   await editor.startPlay();
+}
+
+test("in Play, Space stops a user's own train without pressing the camera button a mouse click focused, still presses a camera button reached by Tab, and on the Throttle still stops the train", async ({
+  page,
+}) => {
+  await logTrainInPlay(page);
   const panel = page.locator("section.play-panel");
   const speed = async () => Number(await panel.getAttribute("data-speed"));
   const camera = (mode: string) => page.locator(`.play-camera [data-camera="${mode}"]`);
@@ -82,22 +86,7 @@ test("in Play, Space stops a user's own train without pressing the camera button
 test("in Play, Space starts a user's own train from rest, stops it after Forward is clicked, starts it again at the speed it had after Back is clicked and Space stops it, and types a space in Find's search without driving", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  await editor.zoom(700);
-  await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
-  const ends = await editor.trackEnds();
-  const east = ends.find((end) => end.heading === EAST);
-  const west = ends.find((end) => end.heading === WEST);
-  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
-  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
-  await editor.escape();
-  const train = await editor.importModel(MY_LOG_TRAIN);
-  expect(train.status, train.text).toBe("placeable");
-  await editor.placeAt(train.item, { x: 0, z: 0 });
-  await editor.escape();
-  await editor.startPlay();
+  await logTrainInPlay(page);
   const panel = page.locator("section.play-panel");
   const throttle = page.locator(".play-throttle input");
   const forward = page.locator('[data-action="drive-forward"]');

@@ -1,12 +1,12 @@
-import { expect, test, type CDPSession, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD } from "./editor-page.ts";
+import { EditorPage, STUD, twoFrames, type CameraView } from "./editor-page.ts";
+import { Fingers, type Point, TOUCH_STEPS, between } from "./fingers.ts";
 
 test.use({ hasTouch: true });
 
 const CABIN_FILE = "my-signal-cabin.ldr";
 const BASEPLATE = "ldraw:3811@2";
-const STEPS = 12;
 const PINCH_SPREAD_PX = 120;
 const PAN_PX = { x: 120, y: 80 };
 const TWIST_RADIANS = Math.PI / 6;
@@ -25,90 +25,6 @@ const USER_CABIN = [
   "1 1 -20 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat",
   "",
 ].join("\n");
-
-type TouchPhase = "touchStart" | "touchMove" | "touchEnd";
-
-interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-interface CameraView {
-  readonly targetX: number;
-  readonly targetZ: number;
-  readonly distance: number;
-  readonly yaw: number;
-  readonly pitch: number;
-}
-
-class Fingers {
-  constructor(
-    private readonly page: Page,
-    private readonly cdp: CDPSession,
-  ) {}
-
-  static async of(page: Page): Promise<Fingers> {
-    return new Fingers(page, await page.context().newCDPSession(page));
-  }
-
-  private async send(type: TouchPhase, points: ReadonlyArray<Point>): Promise<void> {
-    await this.cdp.send("Input.dispatchTouchEvent", {
-      type,
-      touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id })),
-    });
-  }
-
-  async tap(at: Point): Promise<void> {
-    await this.page.touchscreen.tap(at.x, at.y);
-  }
-
-  async drag(from: Point, to: Point): Promise<void> {
-    await this.slide([from], [to]);
-  }
-
-  async press(at: ReadonlyArray<Point>): Promise<void> {
-    for (let down = 1; down <= at.length; down++) {
-      await this.send("touchStart", at.slice(0, down));
-    }
-  }
-
-  async moveTo(at: ReadonlyArray<Point>): Promise<void> {
-    await this.send("touchMove", at);
-  }
-
-  async lift(): Promise<void> {
-    await this.send("touchEnd", []);
-    await nextFrames(this.page);
-  }
-
-  async moveAndLift(at: ReadonlyArray<Point>): Promise<void> {
-    await Promise.all([this.send("touchMove", at), this.send("touchEnd", [])]);
-    await nextFrames(this.page);
-  }
-
-  async slide(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>): Promise<void> {
-    await this.press(from);
-    for (let step = 1; step <= STEPS; step++) await this.moveTo(between(from, to, step / STEPS));
-    await this.lift();
-  }
-}
-
-function between(
-  from: ReadonlyArray<Point>,
-  to: ReadonlyArray<Point>,
-  t: number,
-): ReadonlyArray<Point> {
-  return from.map((start, i) => {
-    const end = to[i] ?? start;
-    return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
-  });
-}
-
-async function nextFrames(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
 
 type WebKitGesture = "gesturestart" | "gesturechange" | "gestureend";
 
@@ -311,12 +227,12 @@ test.describe("on a touchscreen", () => {
 
     await fingers.press(from);
     let at: ReadonlyArray<Point> = from;
-    for (let step = 1; step <= STEPS; step++) {
-      const next = between(from, to, step / STEPS);
+    for (let step = 1; step <= TOUCH_STEPS; step++) {
+      const next = between(from, to, step / TOUCH_STEPS);
       for (let finger = 0; finger < next.length; finger++) {
         at = at.map((point, i) => (i === finger ? (next[i] ?? point) : point));
         await fingers.moveTo(at);
-        await nextFrames(page);
+        await twoFrames(page);
       }
     }
     await fingers.lift();
@@ -415,9 +331,9 @@ test.describe("on a touchscreen", () => {
 
     await fingers.press(from);
     await webKitGesture(page, "gesturestart", 1);
-    for (let step = 1; step <= STEPS; step++) {
-      await fingers.moveTo(between(from, to, step / STEPS));
-      await webKitGesture(page, "gesturechange", 1 + step / STEPS);
+    for (let step = 1; step <= TOUCH_STEPS; step++) {
+      await fingers.moveTo(between(from, to, step / TOUCH_STEPS));
+      await webKitGesture(page, "gesturechange", 1 + step / TOUCH_STEPS);
     }
     await webKitGesture(page, "gestureend", 2);
     await fingers.lift();
@@ -435,7 +351,7 @@ test.describe("on a touchscreen", () => {
     await webKitGesture(page, "gesturechange", 1.5);
     await webKitGesture(page, "gesturechange", 2);
     await webKitGesture(page, "gestureend", 2);
-    await nextFrames(page);
+    await twoFrames(page);
 
     const after = await cameraView(editor);
     expect(before.distance / after.distance).toBeCloseTo(2, 6);

@@ -1,15 +1,14 @@
-import {
-  expect,
-  test,
-  type CDPSession,
-  type Download,
-  type Locator,
-  type Page,
-} from "@playwright/test";
+import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, chooseFromFileMenu, chooseShellMode } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseFromFileMenu,
+  chooseShellMode,
+  twoFrames,
+} from "./editor-page.ts";
+import { Fingers } from "./fingers.ts";
 
-const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
 const SELECTION_TOLERANCE = 10;
 const LOOP_MIDDLE = { x: 0, z: 0 } as const;
@@ -28,7 +27,6 @@ const PANELS = [
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
 const THROTTLE_PRESSES = 3;
-const TOUCH_STEPS = 12;
 const FINGER_FROM = { x: 860, y: 520 } as const;
 const FINGER_TO = { x: 700, y: 470 } as const;
 const PINCH_FROM = [
@@ -46,46 +44,6 @@ const TABLE_EDGE = { x: 940, z: 320 } as const;
 const TABLE_PULLED = { x: 1240, z: 320 } as const;
 const MOUSE_DRAG_STEPS = 12;
 
-interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-type TouchPhase = "touchStart" | "touchMove" | "touchEnd";
-
-function touch(cdp: CDPSession, type: TouchPhase, points: ReadonlyArray<Point>): Promise<unknown> {
-  return cdp.send("Input.dispatchTouchEvent", {
-    type,
-    touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id })),
-  });
-}
-
-function between(from: ReadonlyArray<Point>, to: ReadonlyArray<Point>, t: number): Point[] {
-  return from.map((start, i) => {
-    const end = to[i] ?? start;
-    return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
-  });
-}
-
-async function slideFingers(
-  cdp: CDPSession,
-  from: ReadonlyArray<Point>,
-  to: ReadonlyArray<Point>,
-  midway: () => Promise<string | null>,
-): Promise<string | null> {
-  for (let down = 1; down <= from.length; down++)
-    await touch(cdp, "touchStart", from.slice(0, down));
-  for (let step = 1; step <= TOUCH_STEPS / 2; step++) {
-    await touch(cdp, "touchMove", between(from, to, step / TOUCH_STEPS));
-  }
-  const seen = await midway();
-  for (let step = TOUCH_STEPS / 2 + 1; step <= TOUCH_STEPS; step++) {
-    await touch(cdp, "touchMove", between(from, to, step / TOUCH_STEPS));
-  }
-  await touch(cdp, "touchEnd", []);
-  return seen;
-}
-
 interface PictureFile {
   readonly name: string;
   readonly bytes: Buffer;
@@ -97,25 +55,9 @@ interface PictureLook {
   readonly selectionPixels: number;
 }
 
-async function openTrainLoop(page: Page): Promise<void> {
-  await page.goto("/?api=webgl2&state=1");
-  const editor = page.locator(".editor");
-  await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
-  await page.locator('.welcome [data-starter="train-loop"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
-  await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
-  await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
-}
-
-async function settled(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
-
 async function resting(page: Page, camera: Locator): Promise<boolean> {
   const before = await camera.textContent();
-  await settled(page);
+  await twoFrames(page);
   return (await camera.textContent()) === before;
 }
 
@@ -199,7 +141,7 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   const camera = page.locator("#camera-state");
   const selected = await editor.getAttribute("data-selection-count");
   const placements = await page.locator("#edit-state").getAttribute("data-placements");
-  await settled(page);
+  await twoFrames(page);
   const editingLook = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
   const view = await camera.textContent();
 
@@ -210,7 +152,7 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await expect(page.locator("footer.editor-footer")).toBeVisible();
   await page.keyboard.press("Delete");
   await page.keyboard.press("t");
-  await settled(page);
+  await twoFrames(page);
   const showcaseLook = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
   const showcase = {
     camera: await camera.textContent(),
@@ -249,7 +191,7 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
   const built = await EditorPage.openStarter(page, "train-loop");
   expect(await built.select(LOOP_MIDDLE)).toBe(BASEPLATE);
   const canvas = await canvasSize(page);
-  await settled(page);
+  await twoFrames(page);
   const orbitView = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
   const orbit = await savedPicture(page, "save-picture");
   await expect(page.locator('.world-title [data-picture="saved"]')).toContainText(orbit.name);
@@ -259,7 +201,7 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
   const camera = page.locator("#camera-state");
   await expect.poll(async () => resting(page, camera)).toBe(true);
   await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled");
-  await settled(page);
+  await twoFrames(page);
   const planView = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
   const plan = await savedPicture(page, "save-picture-2x");
 
@@ -297,7 +239,7 @@ test("Save picture leaves out of the 3D view a selection the editor drew in the 
     page,
     '.menu-list [data-action="save-picture-2x"]',
   );
-  await settled(page);
+  await twoFrames(page);
   const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
 
   expect(onScreen.selectionPixels).toBeGreaterThan(0);
@@ -318,7 +260,7 @@ test("Save picture leaves out of the 3D view a selection the editor drew in the 
 test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({
   page,
 }) => {
-  await openTrainLoop(page);
+  await EditorPage.openStarter(page, "train-loop");
   const editor = page.locator(".editor");
   await chooseShellMode(page, "play");
   const cab = page.locator("section.play-panel");
@@ -335,7 +277,7 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
 
   await page.keyboard.press(" ");
   await expect(cab).toHaveAttribute("data-speed", "0.0");
-  await settled(page);
+  await twoFrames(page);
 
   expect({ pictures, showcase: await editor.getAttribute("data-showcase") }).toEqual({
     pictures: ["Train-loop.3d.png"],
@@ -346,7 +288,7 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
 test("the showcase and Play are left one at a time: Esc in the showcase leaves only the showcase, and Shift+P in the showcase leaves only Play", async ({
   page,
 }) => {
-  await openTrainLoop(page);
+  await EditorPage.openStarter(page, "train-loop");
   const editor = page.locator(".editor");
   const cab = page.locator("section.play-panel");
   await chooseShellMode(page, "play");
@@ -371,7 +313,7 @@ test("the showcase and Play are left one at a time: Esc in the showcase leaves o
 test("Layers, which only Ctrl+K offers and which reveals the right column, leaves the showcase so its panel shows", async ({
   page,
 }) => {
-  await openTrainLoop(page);
+  await EditorPage.openStarter(page, "train-loop");
   const editor = page.locator(".editor");
   await page.keyboard.press("h");
   await expect(editor).toHaveAttribute("data-showcase", "on");
@@ -406,7 +348,7 @@ test("the showcase puts the table tool down, so a drag from the edge of a drawn 
   await expect(editor).toHaveAttribute("data-showcase", "on");
   await page.mouse.move(pulled.sx, pulled.sy);
   await page.mouse.move(edge.sx, edge.sy);
-  await settled(page);
+  await twoFrames(page);
   const showcaseCursor = await canvas.getAttribute("data-table-cursor");
   await page.mouse.down();
   for (let step = 1; step <= MOUSE_DRAG_STEPS; step++) {
@@ -414,7 +356,7 @@ test("the showcase puts the table tool down, so a drag from the edge of a drawn 
     await page.mouse.move(edge.sx + (pulled.sx - edge.sx) * t, edge.sy + (pulled.sy - edge.sy) * t);
   }
   await page.mouse.up();
-  await settled(page);
+  await twoFrames(page);
   const showcase = {
     mode: await editor.getAttribute("data-mode"),
     selection: await editor.getAttribute("data-selection-count"),
@@ -443,29 +385,29 @@ test.describe("on a touchscreen", () => {
   test("the showcase view turns a finger drag into an orbit and a two-finger spread into a zoom, and a tap selects nothing", async ({
     page,
   }) => {
-    await openTrainLoop(page);
+    await EditorPage.openStarter(page, "train-loop");
     const editor = page.locator(".editor");
     const camera = page.locator("#camera-state");
     const canvas = page.locator("canvas.scene");
     const placements = await page.locator("#edit-state").getAttribute("data-placements");
-    const cdp = await page.context().newCDPSession(page);
+    const fingers = await Fingers.of(page);
     await page.keyboard.press("h");
     await expect(editor).toHaveAttribute("data-showcase", "on");
     await expect.poll(async () => resting(page, camera)).toBe(true);
     const start = await camera.textContent();
 
-    const fingerDrag = await slideFingers(cdp, [FINGER_FROM], [FINGER_TO], () =>
+    const fingerDrag = await fingers.slide([FINGER_FROM], [FINGER_TO], () =>
       canvas.getAttribute("data-drag"),
     );
     await expect.poll(async () => resting(page, camera)).toBe(true);
     const orbited = await camera.textContent();
-    const spread = await slideFingers(cdp, PINCH_FROM, PINCH_TO, () =>
+    const spread = await fingers.slide(PINCH_FROM, PINCH_TO, () =>
       canvas.getAttribute("data-drag"),
     );
     await expect.poll(async () => resting(page, camera)).toBe(true);
     const zoomed = await camera.textContent();
     await page.touchscreen.tap(FINGER_FROM.x, FINGER_FROM.y);
-    await settled(page);
+    await twoFrames(page);
 
     expect({
       fingerDrag,

@@ -8,6 +8,9 @@ import {
   routeMiddle,
   shiftedPosition,
   type PlanRow,
+  TABLE_GRID_LDU,
+  gridDown,
+  gridUp,
 } from "./editor-page.ts";
 
 const SCENES = new URL("../../../docs/verified-facts/scenes/", import.meta.url);
@@ -35,7 +38,6 @@ const TERRAIN_MODULE_FILE = fileURLToPath(
 );
 const RAISED_OFFSET_LDU = 1600;
 const WEST = 8;
-const TABLE_GRID_LDU = 8 * STUD;
 const LOOP_SPAN_LDU = 2 * 40 * STUD + TABLE_GRID_LDU;
 const DRAWN_PAST_TABLE_LDU = 64 * STUD;
 const PLASTIC_OVAL_OFFSET_LDU = 640;
@@ -176,115 +178,94 @@ async function importAndPlace(page: Page, file: string): Promise<EditorPage> {
   return editor;
 }
 
-test("the verified R40 circle imported as a file identifies all 16 curves and closes", async ({
-  page,
-}) => {
-  const { text, pieces } = await layout("r40-circle", [
-    { scene: "r40-circle-9v", turns: 0, offset: [0, 0] },
-  ]);
-  const file = test.info().outputPath("r40-circle.ldr");
-  await writeFile(file, text);
+interface ImportedLayout {
+  readonly title: string;
+  readonly name: string;
+  readonly arrangements: ReadonlyArray<Arrangement>;
+  readonly adjust?: (references: Reference[]) => void;
+  readonly decimals?: number;
+  readonly count?: number;
+  readonly mentions?: string;
+  readonly inRunFrames?: true;
+}
 
-  const editor = await importAndPlace(page, file);
+const TURNED_LAYOUTS: ReadonlyArray<Arrangement> = [
+  { scene: "r40-circle-9v", turns: 3, offset: [FAR_LDU, 0] },
+  { scene: "figure-eight", turns: 1, offset: [-FAR_LDU, 0] },
+  { scene: "passing-loop", turns: 5, offset: [2 * FAR_LDU, 0] },
+  { scene: "passing-loop", turns: 10, offset: [-2 * FAR_LDU, 0] },
+];
 
-  expect(pieces).toBe(16);
-  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
-  expect(await editor.trackEnds()).toEqual([]);
-});
-
-test("a layout of circles, a figure-eight and switches turned in 22.5° steps far from the origin joins every end", async ({
-  page,
-}) => {
-  const { text, pieces } = await layout("turned-layouts", [
-    { scene: "r40-circle-9v", turns: 3, offset: [FAR_LDU, 0] },
-    { scene: "figure-eight", turns: 1, offset: [-FAR_LDU, 0] },
-    { scene: "passing-loop", turns: 5, offset: [2 * FAR_LDU, 0] },
-    { scene: "passing-loop", turns: 10, offset: [-2 * FAR_LDU, 0] },
-  ]);
-  const file = test.info().outputPath("turned-layouts.ldr");
-  await writeFile(file, text);
-
-  const editor = await importAndPlace(page, file);
-
-  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
-  expect(await editor.trackEnds()).toEqual([]);
-});
-
-test("a user's passing loop that places its 9V straights as 2865, the number LDraw moved to 74746, identifies every piece and joins every end", async ({
-  page,
-}) => {
-  const { text, pieces } = await layout(
-    "passing-loop-as-2865",
-    [{ scene: "passing-loop", turns: 0, offset: [0, 0] }],
-    (references) => {
+const IMPORTED_LAYOUTS: ReadonlyArray<ImportedLayout> = [
+  {
+    title: "the verified R40 circle imported as a file identifies all 16 curves and closes",
+    name: "r40-circle",
+    arrangements: [{ scene: "r40-circle-9v", turns: 0, offset: [0, 0] }],
+    count: 16,
+  },
+  {
+    title:
+      "a layout of circles, a figure-eight and switches turned in 22.5° steps far from the origin joins every end",
+    name: "turned-layouts",
+    arrangements: TURNED_LAYOUTS,
+  },
+  {
+    title:
+      "a user's passing loop that places its 9V straights as 2865, the number LDraw moved to 74746, identifies every piece and joins every end",
+    name: "passing-loop-as-2865",
+    arrangements: [{ scene: "passing-loop", turns: 0, offset: [0, 0] }],
+    adjust: (references) => {
       references.forEach((reference, i) => {
         if (reference.file === STRAIGHT_FILE) {
           references[i] = { ...reference, file: RENUMBERED_STRAIGHT_FILE };
         }
       });
     },
-    EDITOR_DECIMALS,
-  );
-  expect(text).toContain(RENUMBERED_STRAIGHT_FILE);
-  const file = test.info().outputPath("passing-loop-as-2865.ldr");
-  await writeFile(file, text);
-
-  const editor = await importAndPlace(page, file);
-
-  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
-  expect(await editor.trackEnds()).toEqual([]);
-});
-
-test("the layouts turned in quarter turns and written with three decimals, as LDraw editors print them, identify every piece and join every end", async ({
-  page,
-}) => {
-  const { text, pieces } = await layout(
-    "quarter-turned-three-decimals",
-    [
+    decimals: EDITOR_DECIMALS,
+    mentions: RENUMBERED_STRAIGHT_FILE,
+  },
+  {
+    title:
+      "the layouts turned in quarter turns and written with three decimals, as LDraw editors print them, identify every piece and join every end",
+    name: "quarter-turned-three-decimals",
+    arrangements: [
       { scene: "r40-circle-9v", turns: 4, offset: [FAR_LDU, 0] },
       { scene: "figure-eight", turns: 8, offset: [-FAR_LDU, 0] },
       { scene: "passing-loop", turns: 12, offset: [2 * FAR_LDU, 0] },
       { scene: "passing-loop", turns: 0, offset: [-2 * FAR_LDU, 0] },
     ],
-    () => {},
-    EDITOR_DECIMALS,
-  );
-  const file = test.info().outputPath("quarter-turned-three-decimals.ldr");
-  await writeFile(file, text);
+    decimals: EDITOR_DECIMALS,
+  },
+  {
+    title:
+      "layouts turned off the quarter turns and written with three decimals are identified in run frames, joined only inside them",
+    name: "turned-three-decimals",
+    arrangements: TURNED_LAYOUTS,
+    decimals: EDITOR_DECIMALS,
+    inRunFrames: true,
+  },
+];
 
-  const editor = await importAndPlace(page, file);
+for (const imported of IMPORTED_LAYOUTS) {
+  test(imported.title, async ({ page }) => {
+    const { name, arrangements, adjust, decimals } = imported;
+    const { text, pieces } = await layout(name, arrangements, adjust, decimals);
+    if (imported.mentions !== undefined) expect(text).toContain(imported.mentions);
+    const file = test.info().outputPath(`${name}.ldr`);
+    await writeFile(file, text);
 
-  expect(await editor.modelTrack()).toEqual({ pieces, runFrame: 0, offField: 0, unanchored: 0 });
-  expect(await editor.trackEnds()).toEqual([]);
-});
+    const editor = await importAndPlace(page, file);
 
-test("layouts turned off the quarter turns and written with three decimals are identified in run frames, joined only inside them", async ({
-  page,
-}) => {
-  const { text, pieces } = await layout(
-    "turned-three-decimals",
-    [
-      { scene: "r40-circle-9v", turns: 3, offset: [FAR_LDU, 0] },
-      { scene: "figure-eight", turns: 1, offset: [-FAR_LDU, 0] },
-      { scene: "passing-loop", turns: 5, offset: [2 * FAR_LDU, 0] },
-      { scene: "passing-loop", turns: 10, offset: [-2 * FAR_LDU, 0] },
-    ],
-    () => {},
-    EDITOR_DECIMALS,
-  );
-  const file = test.info().outputPath("turned-three-decimals.ldr");
-  await writeFile(file, text);
-
-  const editor = await importAndPlace(page, file);
-
-  expect(await editor.modelTrack()).toEqual({
-    pieces: 0,
-    runFrame: pieces,
-    offField: 0,
-    unanchored: 0,
+    if (imported.count !== undefined) expect(pieces).toBe(imported.count);
+    expect(await editor.modelTrack()).toEqual({
+      pieces: imported.inRunFrames ? 0 : pieces,
+      runFrame: imported.inRunFrames ? pieces : 0,
+      offField: 0,
+      unanchored: 0,
+    });
+    expect(await editor.trackEnds()).toEqual([]);
   });
-  expect(await editor.trackEnds()).toEqual([]);
-});
+}
 
 test("a train runs a full lap on an imported loop turned 22.5° and written with three decimals", async ({
   page,
@@ -334,7 +315,8 @@ test("a train runs a full lap on an imported loop turned 22.5° and written with
   expect(sweptTurns(path)).toBeGreaterThanOrEqual(1);
 });
 
-async function undersideBelowOriginLdu(part: string): Promise<number> {
+async function straightUndersideLdu(): Promise<number> {
+  const part = STRAIGHT_FILE.replace(".dat", "");
   const geometry: Geometry = JSON.parse(await readFile(GEOMETRY, "utf8"));
   const rail = geometry.rails.find((entry) => entry.part === part);
   if (!rail) throw new Error(`geometry.json measures no rail for ${part}`);
@@ -400,9 +382,7 @@ test("drawn track joined to an imported model's own 9V run is lifted by undo and
 test("an imported model's open end is extended from the keyboard into a loop that closes on its other end, and undone one step at a time", async ({
   page,
 }) => {
-  const { file, pieces } = await nineVoltRun(
-    await undersideBelowOriginLdu(STRAIGHT_FILE.replace(".dat", "")),
-  );
+  const { file, pieces } = await nineVoltRun(await straightUndersideLdu());
   const editor = await importAndPlace(page, file);
   const modelEnds = await editor.trackEnds();
   const east = modelEnds.find((end) => end.heading === EAST);
@@ -479,7 +459,7 @@ test("the gap in a user's own 9V file is offered as a one-click close that names
 }) => {
   const editor = await importAndPlace(
     page,
-    await nineVoltRunWithAGap(await undersideBelowOriginLdu(STRAIGHT_FILE.replace(".dat", ""))),
+    await nineVoltRunWithAGap(await straightUndersideLdu()),
   );
   const modelEnds = await editor.trackEnds();
   const offers = await editor.loopOffers();
@@ -609,14 +589,6 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });
 
-function gridDown(ldu: number): number {
-  return Math.floor(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
-}
-
-function gridUp(ldu: number): number {
-  return Math.ceil(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
-}
-
 function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<string> {
   return rows.filter((row) => row.rule === rule).map((row) => row.message);
 }
@@ -628,9 +600,7 @@ async function planShot(page: Page, name: string): Promise<void> {
 test("a plan lists an imported 9V run's open ends, clears them when the loop closes from the keyboard while the curves past the table edge stay listed, and undo and redo bring the open ends back and clear them again", async ({
   page,
 }) => {
-  const { file, pieces } = await nineVoltRun(
-    await undersideBelowOriginLdu(STRAIGHT_FILE.replace(".dat", "")),
-  );
+  const { file, pieces } = await nineVoltRun(await straightUndersideLdu());
   const editor = await importAndPlace(page, file);
   const ends = await editor.trackEnds();
   const east = ends.find((end) => end.heading === EAST);

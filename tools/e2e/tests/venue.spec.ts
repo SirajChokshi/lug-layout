@@ -1,26 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, type LatticePoint, type PlanRect } from "./editor-page.ts";
+import type { EditorPage, LatticePoint, PlanRect } from "./editor-page.ts";
 import { readZip } from "@brr/storage/zip";
+import { boothOnTable, rowsOf } from "./booth-venue.ts";
 
-const BOOTH_FILE = "my-ticket-booth.ldr";
-const USER_BOOTH = [
-  `0 ${BOOTH_FILE}, a user's own model of official parts`,
-  `0 Name: ${BOOTH_FILE}`,
-  "0 Author: lug-layout e2e",
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  "1 1 -20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 1 20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 14 0 -32 0 1 0 0 0 1 0 0 0 1 3031.dat",
-  "",
-].join("\n");
-
-const PLAN_MIDDLE: LatticePoint = { x: 7560, z: 5660 };
-const TABLE: readonly [LatticePoint, LatticePoint] = [
-  { x: 4160, z: 3840 },
-  { x: 8960, z: 5760 },
-];
-const BOOTH_ON_THE_FRONT_EDGE: LatticePoint = { x: 6560, z: 5440 };
 const AISLE_BEHIND: readonly [LatticePoint, LatticePoint] = [
   { x: 4160, z: 1920 },
   { x: 8960, z: 3840 },
@@ -49,10 +32,6 @@ async function venueOf(editor: EditorPage) {
     obstacles: footprint?.obstacles.map(withoutId),
     aisles: footprint?.aisles.map(withoutId),
   };
-}
-
-async function rowsOf(editor: EditorPage) {
-  return (await editor.planRows()).map(({ rule, message }) => ({ rule, message }));
 }
 
 async function tablePlanSheet(
@@ -96,21 +75,7 @@ async function shot(editor: EditorPage, page: Page, name: string): Promise<void>
 test("a venue's room rectangles, pillar, door, power point and the aisles drawn on the plan canvas flush behind and in front of the table are drawn on the plan and on its printed table plan by kind and side, saved with the plan, and a user's own model is reached from the crew aisles alone", async ({
   page,
 }) => {
-  const boothFile = test.info().outputPath(BOOTH_FILE);
-  await writeFile(boothFile, USER_BOOTH);
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  const booth = await editor.importModel(boothFile);
-  expect(booth.status, booth.text).toBe("placeable");
-  await editor.escape();
-  await editor.goTo(PLAN_MIDDLE);
-  await editor.chooseMode("plan");
-  await page.locator('[data-action="new-plan"]').click();
-  await editor.drawTable(...TABLE);
-  await editor.placeAt(booth.item, BOOTH_ON_THE_FRONT_EDGE);
-  await editor.escape();
-  await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  const editor = await boothOnTable(page);
   const beforeVenue = await rowsOf(editor);
 
   await editor.addVenueItem("rooms", {});

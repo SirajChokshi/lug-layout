@@ -7,6 +7,7 @@ import {
   closeDrawers,
   showDrawer,
   startEmpty,
+  twoFrames,
 } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -236,15 +237,9 @@ function offScreen(boxes: ReadonlyArray<OverlayBox>, viewport: Viewport): string
     .map((box) => `${box.name} leaves the screen`);
 }
 
-async function settle(page: Page): Promise<void> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
-
 async function expectLibraryListInView(page: Page, viewport: Viewport): Promise<void> {
   await showDrawer(page, "toggle-library");
-  await settle(page);
+  await twoFrames(page);
   const list = await page.locator(".library .palette-list").boundingBox();
   expect(list, "the library list is laid out").not.toBeNull();
   if (!list) return;
@@ -363,7 +358,7 @@ function scrollTopAtRest({
 }
 
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
-  await settle(page);
+  await twoFrames(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
 }
 
@@ -383,7 +378,7 @@ function barControlsOffScreen(): string[] {
 }
 
 async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void> {
-  await settle(page);
+  await twoFrames(page);
   const boxes = await page.evaluate(measureOverlays, CLICK_SAMPLE_STEP_PX);
   expect(boxes.length).toBeGreaterThan(1);
   expect(intersections(boxes)).toEqual([]);
@@ -569,7 +564,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       const unreachable: Record<string, ReadonlyArray<string>> = {};
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
-        await settle(page);
+        await twoFrames(page);
         unreachable[mode] = [
           ...(await page.evaluate(unreachableToolstripControls)),
           ...(await toolstripStopsClippedByTab(page)),
@@ -603,6 +598,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       page,
     }) => {
       await openEditor(page, "station-street");
+      await expect(page.locator(".canvas-key")).toBeVisible();
       const notices = page.getByRole("region", { name: "Notices" });
       await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
       await expect(notices).toHaveCount(0);
@@ -612,10 +608,10 @@ for (const viewport of PHONE_VIEWPORTS) {
         ["toggle-side-drawer", ".side-panel"],
       ] as const) {
         await showDrawer(page, toggle);
-        await settle(page);
+        await twoFrames(page);
         await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
         await expect(notice).toContainText(UNDRAWN_FILE.name);
-        await settle(page);
+        await twoFrames(page);
         const placed = await page.evaluate(noticeOverDrawer, drawer);
         expect({
           painted: placed.painted,
@@ -627,18 +623,6 @@ for (const viewport of PHONE_VIEWPORTS) {
         await expectOverlaysApart(page, viewport);
         await notice.getByRole("button", { name: "Dismiss" }).click();
         await expect(notices).toHaveCount(0);
-        await closeDrawers(page);
-      }
-    });
-
-    test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
-      page,
-    }) => {
-      await openEditor(page, "station-street");
-      await expect(page.locator(".canvas-key")).toBeVisible();
-      for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
-        await showDrawer(page, toggle);
-        await expectOverlaysApart(page, viewport);
         await closeDrawers(page);
       }
     });
@@ -662,7 +646,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       for (const { name, open } of COLUMN_STATES) {
         await closeDrawers(page);
         for (const toggle of open) await showDrawer(page, toggle);
-        await settle(page);
+        await twoFrames(page);
         spills[name] = await page.evaluate(centreSpills);
       }
       expect(spills).toEqual(Object.fromEntries(COLUMN_STATES.map(({ name }) => [name, []])));
@@ -904,7 +888,7 @@ for (const pointer of POINTERS) {
         const seen: Array<Awaited<ReturnType<typeof placed>>> = [];
         for (const mode of ["select", "place", "track"] as const) {
           await enterMode(page, mode);
-          await settle(page);
+          await twoFrames(page);
           seen.push(await placed());
           await page.keyboard.press("Escape");
           await page.keyboard.press("Escape");

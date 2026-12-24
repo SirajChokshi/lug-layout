@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EditorPage } from "./editor-page.ts";
+import { channels, contrast } from "./contrast.ts";
 
 const AA_TEXT = 4.5;
-const WEIGHTS = [0.2126, 0.7152, 0.0722] as const;
 
 interface TabMark {
   readonly tab: string;
@@ -14,25 +14,12 @@ interface TabMark {
 
 const AA_NON_TEXT = 3;
 
-function channels(color: string): number[] {
-  return (color.match(/\d+(\.\d+)?/gu) ?? []).slice(0, 3).map(Number);
-}
-
-function luminance(rgb: ReadonlyArray<number>): number {
-  return rgb.reduce((sum, channel, i) => {
-    const s = channel / 255;
-    const linear = s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    return sum + linear * (WEIGHTS[i] ?? 0);
-  }, 0);
-}
-
 function shownContrast({ color, opacity, background }: TabMark): number {
   const behind = channels(background);
   const shown = channels(color).map(
     (channel, i) => channel * opacity + (behind[i] ?? 0) * (1 - opacity),
   );
-  const [light, dark] = [luminance(shown), luminance(behind)].toSorted((a, b) => b - a);
-  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+  return contrast(shown, behind);
 }
 
 async function tabMarks(page: Page): Promise<ReadonlyArray<TabMark>> {

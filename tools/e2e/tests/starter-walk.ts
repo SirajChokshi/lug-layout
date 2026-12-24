@@ -3,7 +3,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseFromFileMenu, chooseShellMode, editStateText } from "./editor-page.ts";
+import { chooseFromFileMenu, chooseShellMode, editStateText, restingView } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -72,30 +72,6 @@ async function openedWorld(page: Page): Promise<StarterContents> {
         : Number(await trackPanel.getAttribute("data-track-pieces")),
     trainsOnRails: Number(await page.locator("section.play-panel").getAttribute("data-trains")),
   };
-}
-
-async function restingView(page: Page): Promise<string> {
-  let view = "";
-  await expect
-    .poll(
-      async () => {
-        const before = view;
-        view = await page.evaluate(
-          () =>
-            new Promise<string>((resolve) => {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() =>
-                  resolve(document.getElementById("camera-state")?.textContent ?? ""),
-                ),
-              );
-            }),
-        );
-        return before !== "" && view === before;
-      },
-      { message: "the camera's view holds still across consecutive frames" },
-    )
-    .toBe(true);
-  return view;
 }
 
 async function framedAsFitAll(page: Page): Promise<boolean> {

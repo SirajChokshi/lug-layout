@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, type LatticePoint, STUD } from "./editor-page.ts";
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const KIOSK_FILE = "my-kiosk.ldr";
@@ -14,7 +14,6 @@ const USER_KIOSK = [
   "",
 ].join("\n");
 const NUDGES = 5;
-const STUD_LDU = 20;
 
 interface NoteRow {
   readonly id: string;
@@ -122,7 +121,7 @@ test("zone, label and ruler tools draw notes through the UI in 3D and the 2D pla
     { kind: "ruler", from: "model", span: { ax: 0, az: 0, bx: 400, bz: 0 } },
   ]);
   expect(after && before && Math.abs(after.x - before.x) + Math.abs(after.z - before.z)).toBe(
-    NUDGES * STUD_LDU,
+    NUDGES * STUD,
   );
   expect(followed?.span).toMatchObject({
     ax: (after?.x ?? 0) - (before?.x ?? 0),

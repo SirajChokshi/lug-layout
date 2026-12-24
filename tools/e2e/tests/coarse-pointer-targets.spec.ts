@@ -1,21 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
   chooseShellMode,
   closeDrawers,
   curveFarthestFrom,
-  isCurve,
   nearestLattice,
-  routeMiddle,
   showDrawer,
   type DrawerToggle,
+  straightNearest,
+  twoFrames,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
@@ -119,9 +116,7 @@ async function openLayersPanel(page: Page): Promise<void> {
 }
 
 async function smallTargetsShown(page: Page, where: string): Promise<string[]> {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await twoFrames(page);
   const { total, small } = await page.evaluate(countTargets, {
     selector: TARGETS,
     minPx: MIN_TARGET_PX,
@@ -200,11 +195,7 @@ for (const pointer of POINTERS) {
       if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
       expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
       await editor.escape();
-      const middle = (await editor.trackRoutes())
-        .filter((route) => !isCurve(route))
-        .map(routeMiddle)
-        .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-      if (!middle) throw new Error("the oval has no straight");
+      const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
       await editor.placeAt(RIGHT_SWITCH, middle);
       await editor.escape();
       const wagons = await editor.importModel(MY_WAGONS);
@@ -284,9 +275,7 @@ async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
   await page.keyboard.insertText(LAYER_NAME);
   await page.keyboard.press("Enter");
   await expect(page.locator(".layer-list .layer-name", { hasText: LAYER_NAME })).toHaveCount(1);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await twoFrames(page);
   return page.evaluate(layerNameColumn, { minPx: MIN_TARGET_PX, name: LAYER_NAME });
 }
 

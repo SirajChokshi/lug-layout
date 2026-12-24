@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition, type LatticePoint, type Pose } from "./editor-page.ts";
+import { EditorPage, type LatticePoint, byPositionThenItem } from "./editor-page.ts";
+import { FLAT_ROOFED_SIGNAL_BOX, SIGNAL_BOX_FILE } from "./user-models.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const USER_FILE = "my-signal-box.ldr";
 const MODEL_AT: LatticePoint = { x: -480, z: 0 };
 const NEXT_PLATE_AT: LatticePoint = { x: -480, z: 640 };
 const NEXT_MODEL_AT: LatticePoint = { x: 800, z: 0 };
@@ -12,21 +12,6 @@ const TABLE: readonly [LatticePoint, LatticePoint] = [
   { x: 160, z: 640 },
 ];
 const READER_ZOOM = 300;
-
-const USER_SIGNAL_BOX = [
-  `0 ${USER_FILE}, a user's own model of official parts`,
-  `0 Name: ${USER_FILE}`,
-  "0 Author: lug-layout e2e",
-  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
-  "1 4 -20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 4 20 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
-  "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3031.dat",
-  "",
-].join("\n");
-
-function byPositionThenItem(a: Pose, b: Pose): number {
-  return byPosition(a, b) || a.item.localeCompare(b.item);
-}
 
 async function worldAndVerdict(editor: EditorPage) {
   return {
@@ -54,8 +39,8 @@ async function worldPartsList(page: Page): Promise<string> {
 test("a read-only second tab on a world holding a user's own model shows each edit the first tab saves, with its plan verdict and parts list, and keeps its own camera and selection", async ({
   page,
 }) => {
-  const userFile = test.info().outputPath(USER_FILE);
-  await writeFile(userFile, USER_SIGNAL_BOX);
+  const userFile = test.info().outputPath(SIGNAL_BOX_FILE);
+  await writeFile(userFile, FLAT_ROOFED_SIGNAL_BOX);
   const owner = await EditorPage.open(page);
   await owner.serveLdrawLibrary();
   const signalBox = await owner.importModel(userFile);

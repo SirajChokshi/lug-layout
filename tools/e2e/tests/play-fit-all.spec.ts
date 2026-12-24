@@ -1,16 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, isCurve, routeMiddle } from "./editor-page.ts";
-import { showStarters } from "./starter-walk.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
 const MY_TWIN_LINE_YARD = fileURLToPath(
   new URL("../../../packages/import/test-data/my-twin-line-yard.ldr", import.meta.url),
 );
 const MY_LOG_TRAIN = fileURLToPath(
   new URL("../../../packages/import/test-data/my-log-train.ldr", import.meta.url),
-);
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
 );
 const LINE_BESIDE_YARD_Z = -1800;
 const LINE_HALF_LENGTH = 800;
@@ -76,10 +73,7 @@ async function usersYardWithTheirTrain(editor: EditorPage): Promise<void> {
 test("Fit all in Play, with the library folded away, frames every placement of the Train loop starter on the open canvas clear of the panels, as Fit all in Build does", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  await showStarters(page);
-  await page.locator('.welcome [data-starter="train-loop"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  const editor = await EditorPage.openStarter(page, "train-loop");
 
   expect(await offCanvasInBuildThenPlay(editor)).toEqual({ build: [], play: [] });
 });

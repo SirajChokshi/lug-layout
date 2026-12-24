@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   STUD,
@@ -8,17 +7,14 @@ import {
   nearestLattice,
   type LatticePoint,
   type ScreenPoint,
+  OVERLAY_HIDDEN,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const WEBGL_ERROR = /GL_INVALID|GL_OUT_OF_MEMORY/u;
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
-const OVERLAY_HIDDEN =
-  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 const SCALE_SPAN_LDU = 8 * STUD;
 const LEAST_PX_PER_LDU = 0.12;

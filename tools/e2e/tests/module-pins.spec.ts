@@ -1,37 +1,28 @@
 import type { PlacementMode } from "@brr/client";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Assembly } from "../src/held-out/assembly.ts";
-import { openBundleParts } from "../src/held-out/bundle.ts";
 import {
   fromLdrawFrame,
-  hitIsReal,
   pinHoleJoints,
   pinsOf,
   placementVerdict,
-  posed,
   sameDistance,
+  realHit,
 } from "../src/held-out/editor-pairs.ts";
-import { blockPools, modulePair, type ModulePair } from "../src/held-out/generator.ts";
-import { poolCandidates } from "../src/held-out/pool-candidates.ts";
+import type { ModulePair } from "../src/held-out/generator.ts";
 import {
   byPosition,
   EditorPage,
-  pinnedLdrawFetch,
   STUD,
   type DumpedPlacementHover,
   type HoverState,
   type Pose,
   type ScreenPoint,
 } from "./editor-page.ts";
+import { seedFrom } from "../src/held-out/harness-setup.ts";
+import { generatedPair } from "./generated-pair.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const BUNDLE_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const SEED_RANGE = 2 ** 31;
 const DEFAULT_SEED = 7;
-const GENERATOR_ATTEMPTS = 8;
 const TOGGLE_KEY = "a";
 const ASSIST_FLOOR_LDU = STUD;
 const ASSIST_CAP_LDU = 3 * STUD;
@@ -65,56 +56,16 @@ const PINNED_MODULE = {
 
 type Vec3 = readonly [number, number, number];
 
-interface Placed {
-  readonly item: string;
-  readonly x: number;
-  readonly z: number;
-  readonly yPlates: number;
-  readonly rot: number;
-}
-
-interface LatticePose {
-  readonly x: number;
-  readonly z: number;
-  readonly yPlates: number;
-  readonly rot: number;
-}
-
 interface Seam {
+  readonly placed: Pose;
   readonly placedShift: Vec3;
   readonly heldShift: Vec3;
-  readonly flush: LatticePose;
+  readonly flush: Omit<Pose, "item">;
   cursorAt(along: number, across: number): { readonly x: number; readonly z: number };
 }
 
-function seed(): number {
-  const given = process.env["HELD_OUT_SEED"];
-  if (given === undefined || given === "") return DEFAULT_SEED;
-  const value = Number(given);
-  if (!Number.isInteger(value) || value < 0)
-    throw new Error(`HELD_OUT_SEED ${given} is not a seed`);
-  return value;
-}
-
-async function generatedPair(from: number): Promise<ModulePair> {
-  const bundle = await openBundleParts(BUNDLE_ROOT);
-  const pools = blockPools(
-    await poolCandidates(bundle, pinnedLdrawFetch()),
-    bundle.colors,
-    bundle.producedColors,
-  );
-  for (let next = from; next < from + GENERATOR_ATTEMPTS; next++) {
-    try {
-      return modulePair(pools, next % SEED_RANGE);
-    } catch {
-      continue;
-    }
-  }
-  throw new Error(`no module pair from seeds ${from} to ${from + GENERATOR_ATTEMPTS - 1}`);
-}
-
 async function freshPair(): Promise<ModulePair> {
-  const base = seed();
+  const base = seedFrom("HELD_OUT_SEED", DEFAULT_SEED);
   const pair = await generatedPair(base);
   test.info().annotations.push({
     type: "seed",
@@ -141,7 +92,7 @@ async function importModels(
   return { editor, items };
 }
 
-async function placedAtOrigin(editor: EditorPage, item: string): Promise<Placed> {
+async function placedAtOrigin(editor: EditorPage, item: string): Promise<Pose> {
   await editor.placeAt(item, { x: 0, z: 0 });
   const [placed] = await editor.poses();
   if (!placed) throw new Error(`${item} wasn't placed`);
@@ -150,7 +101,7 @@ async function placedAtOrigin(editor: EditorPage, item: string): Promise<Placed>
 
 async function seamBeside(
   editor: EditorPage,
-  placed: Placed,
+  placed: Pose,
   heldItem: string,
   fileOffset: Vec3,
   fileAlong: Vec3,
@@ -167,6 +118,7 @@ async function seamBeside(
     rot: 0,
   };
   return {
+    placed,
     placedShift,
     heldShift,
     flush,
@@ -196,27 +148,6 @@ async function expectMode(
   await editor.hoverIn(effective);
 }
 
-function realHit(
-  hover: HoverState,
-  placedItem: string,
-  named: Assembly,
-  held: Assembly,
-  placed: Placed,
-  seam: Seam,
-): boolean {
-  const placement = hover.placement;
-  return (
-    placement !== null &&
-    !placement.accepted &&
-    hitIsReal(
-      placement.hit,
-      placedItem,
-      posed(named, placed, seam.placedShift),
-      posed(held, placement.pose, seam.heldShift),
-    )
-  );
-}
-
 function atCursor(hover: HoverState): boolean {
   const placement = hover.placement;
   return (
@@ -239,7 +170,7 @@ test("a generated holed module snaps flush onto a pinned one in assist mode and 
   await editor.goTo(seam.flush);
   const short = seam.cursorAt(0, -1);
   const hit = (hover: HoverState): boolean =>
-    realHit(hover, subject, pair.subject.assembly, pair.partner.assembly, placed, seam);
+    realHit(hover.placement, subject, pair.subject.assembly, pair.partner.assembly, seam);
 
   await editor.hoverPlacementAt(partner, short);
   await expectMode(editor, "assist", "assist", false);
@@ -389,11 +320,10 @@ test("a generated pinned module held against solid bricks is refused in both mod
     expect(atCursor(flush), `seed ${pair.seed}: ${mode} flush stays at the cursor`).toBe(true);
     expect(
       realHit(
-        flush,
+        flush.placement,
         solid,
         pair.solidPartner.assembly,
         pinsOf(pair.subject.assembly),
-        placed,
         seam,
       ),
       `seed ${pair.seed}: ${mode} flush is refused, naming a part of the solid module and the pin cell it hits (${JSON.stringify(flush.placement?.hit)})`,

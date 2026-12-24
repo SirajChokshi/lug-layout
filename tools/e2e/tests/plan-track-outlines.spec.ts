@@ -1,18 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, type PlanRow } from "./editor-page.ts";
+import { EditorPage } from "./editor-page.ts";
+import { SEAM_LDU, drawTablesMeetingAtTheSeam, outlineRows } from "./plan-checks.ts";
 
-const SEAM_LDU = 320;
-const TABLE_HALF_DEPTH_LDU = 640;
 const STRAIGHT_LDU = 320;
 const BEYOND_EDGE_Z_LDU = 600;
 const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 1" or 8 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.`;
-const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
-
-function outlineRows(rows: ReadonlyArray<PlanRow>): ReadonlyArray<string> {
-  return rows
-    .filter((row) => OUTLINE_RULES.has(row.rule))
-    .map((row) => `${row.rule}: ${row.message}`);
-}
 
 async function planShot(page: Page, name: string): Promise<void> {
   await page.locator(".plan-panel").screenshot({ path: test.info().outputPath(`${name}.png`) });
@@ -23,14 +15,7 @@ test("a plan lists drawn track whose body spans the seam between two abutting ta
 }) => {
   const editor = await EditorPage.open(page);
   await editor.zoom(400);
-  await editor.drawTable(
-    { x: -4 * SEAM_LDU, z: -TABLE_HALF_DEPTH_LDU },
-    { x: SEAM_LDU, z: TABLE_HALF_DEPTH_LDU },
-  );
-  await editor.drawTable(
-    { x: 5 * SEAM_LDU, z: TABLE_HALF_DEPTH_LDU },
-    { x: SEAM_LDU, z: -TABLE_HALF_DEPTH_LDU },
-  );
+  await drawTablesMeetingAtTheSeam(editor);
   await editor.press("t");
   await editor.dragTrack({ x: 0, z: 0 }, { x: 2 * STRAIGHT_LDU, z: 0 });
   const joined = await editor.planRows();

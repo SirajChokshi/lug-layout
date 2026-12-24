@@ -1,14 +1,13 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { readWorldArchive, worldArchiveFiles } from "@brr/schema/world";
-import { readZip, writeStoredZip } from "@brr/storage/zip";
 import {
   EditorPage,
   TRACK_ITEM,
-  chooseFromFileMenu,
   type LatticePoint,
   type PlanRow,
+  twoFrames,
 } from "./editor-page.ts";
+import { exportedWorld, openWorldFile, rewrittenWorld } from "./world-file.ts";
 
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
 const STRAIGHT_LDU = 320;
@@ -167,7 +166,6 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
   expect(openEndRow).toEqual({ item: STRAIGHT_PIECE, count: 1, framed: true });
 });
 
-const IMPORTS = "imports/";
 const TRACK_Z = 320;
 const SHED_BESIDE: LatticePoint = { x: 640, z: 80 };
 const TRACK_FROM: LatticePoint = { x: 1120, z: TRACK_Z };
@@ -175,56 +173,17 @@ const TRACK_TO: LatticePoint = { x: 160, z: TRACK_Z };
 const YARD_FROM: LatticePoint = { x: 0, z: 0 };
 const YARD_TO: LatticePoint = { x: 1280, z: 640 };
 
-async function exportedWorld(page: Page): Promise<ReadonlyMap<string, Uint8Array>> {
-  const download = page.waitForEvent("download");
-  await chooseFromFileMenu(page, "export-world");
-  const exported = test.info().outputPath("exported.brr.zip");
-  await (await download).saveAs(exported);
-  const zip = await readZip(new Uint8Array(await readFile(exported)));
-  if (!zip.ok) throw new Error("the exported world isn't a zip");
-  return zip.value;
-}
-
 function shedMovedBy(
-  files: ReadonlyMap<string, Uint8Array>,
+  files: Parameters<typeof rewrittenWorld>[0],
   shedRef: string,
   dz: number,
-): ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }> {
-  const texts = new Map(
-    [...files]
-      .filter(([name]) => !name.startsWith(IMPORTS))
-      .map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]),
-  );
-  const archive = readWorldArchive(texts);
-  if (!archive.ok) throw new Error("the exported world doesn't read back");
-  const shards = archive.value.shards.map((shard) => ({
+): Uint8Array {
+  return rewrittenWorld(files, (shard) => ({
     ...shard,
     placements: shard.placements.map((placement) =>
       placement.ref === shedRef ? { ...placement, z: placement.z + dz } : placement,
     ),
   }));
-  return [
-    ...worldArchiveFiles({ ...archive.value, shards }).map(({ name, text }) => ({
-      name,
-      bytes: new TextEncoder().encode(text),
-    })),
-    ...[...files]
-      .filter(([name]) => name.startsWith(IMPORTS))
-      .map(([name, bytes]) => ({ name, bytes })),
-  ];
-}
-
-async function openWorldFile(
-  page: Page,
-  name: string,
-  files: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>,
-): Promise<void> {
-  const path = test.info().outputPath(name);
-  await writeFile(path, writeStoredZip(files));
-  const root = page.locator(".editor");
-  const open = (await root.getAttribute("data-world")) ?? "";
-  await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(path);
-  await expect(root).not.toHaveAttribute("data-world", open);
 }
 
 function shedRows(rows: ReadonlyArray<PlanRow>): ReadonlyArray<PlanRow> {
@@ -247,7 +206,7 @@ test("a world file in which a user's own shed stands on laid track lists it unde
   await editor.dragTrack(TRACK_FROM, TRACK_TO);
   await editor.escape();
   await editor.escape();
-  const files = await exportedWorld(page);
+  const { files } = await exportedWorld(page);
 
   await openWorldFile(
     page,
@@ -280,15 +239,6 @@ test("a world file in which a user's own shed stands on laid track lists it unde
   expect(shedRows(beside)).toEqual([]);
 });
 
-async function nextFrames(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
-}
-
 test("the issue row naming the selection is marked current, and keeps the keyboard focus while nudges move what it names", async ({
   page,
 }) => {
@@ -314,7 +264,7 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
   const nudged = [];
   for (let press = 0; press < 3; press += 1) {
     await page.keyboard.press("ArrowUp");
-    await nextFrames(page);
+    await twoFrames(page);
     nudged.push(await heldBy());
   }
   const held = { focusedCurrent: "true", namesShed: true, current: 1 };

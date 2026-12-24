@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { copyFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
@@ -9,10 +8,8 @@ import {
   nearestLattice,
   routeMiddle,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
@@ -148,31 +145,32 @@ async function refusedCallout(page: Page, trainFile: string) {
   };
 }
 
+async function expectPairedOverTextOnly(
+  page: Page,
+  { lever, button, headY, textEnd }: Awaited<ReturnType<typeof refusedCallout>>,
+): Promise<void> {
+  await page.mouse.move(textEnd - INSIDE_TEXT_PX, headY);
+  await expect(lever).toHaveAttribute("data-paired", "true");
+  await expect(button).toHaveAttribute("data-paired", "true");
+
+  await page.mouse.move(textEnd + PAST_TEXT_PX, headY);
+  await expect(lever).toHaveAttribute("data-paired", "false");
+  await expect(button).toHaveAttribute("data-paired", "false");
+}
+
 test("a short lock callout pairs its lever over its drawn text and not over the canvas just past the text", async ({
   page,
 }) => {
   const shortTrain = test.info().outputPath("van.ldr");
   await copyFile(MY_WAGONS, shortTrain);
-  const { lever, button, headY, textEnd } = await refusedCallout(page, shortTrain);
+  const callout = await refusedCallout(page, shortTrain);
 
-  await page.mouse.move(textEnd - INSIDE_TEXT_PX, headY);
-  await expect(lever).toHaveAttribute("data-paired", "true");
-  await expect(button).toHaveAttribute("data-paired", "true");
-
-  await page.mouse.move(textEnd + PAST_TEXT_PX, headY);
-  await expect(lever).toHaveAttribute("data-paired", "false");
-  await expect(button).toHaveAttribute("data-paired", "false");
+  await expectPairedOverTextOnly(page, callout);
 });
 
 test("a long lock callout pairs its lever over the end of its drawn text", async ({ page }) => {
-  const { lever, button, headY, textEnd, oldBoxEnd } = await refusedCallout(page, MY_WAGONS);
-  expect(textEnd - INSIDE_TEXT_PX).toBeGreaterThan(oldBoxEnd);
+  const callout = await refusedCallout(page, MY_WAGONS);
+  expect(callout.textEnd - INSIDE_TEXT_PX).toBeGreaterThan(callout.oldBoxEnd);
 
-  await page.mouse.move(textEnd - INSIDE_TEXT_PX, headY);
-  await expect(lever).toHaveAttribute("data-paired", "true");
-  await expect(button).toHaveAttribute("data-paired", "true");
-
-  await page.mouse.move(textEnd + PAST_TEXT_PX, headY);
-  await expect(lever).toHaveAttribute("data-paired", "false");
-  await expect(button).toHaveAttribute("data-paired", "false");
+  await expectPairedOverTextOnly(page, callout);
 });

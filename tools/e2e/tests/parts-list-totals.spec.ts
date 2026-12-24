@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
+import { EditorPage, newWorldFromFileMenu, type LatticePoint } from "./editor-page.ts";
+import { downloadedList } from "./parts-list-files.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
@@ -46,9 +47,11 @@ function cellsOf(rows: Locator): Promise<ReadonlyArray<string>> {
   );
 }
 
-async function downloaded(page: Page, button: Locator): Promise<string> {
-  const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
-  return readFile((await file.path()) ?? "", "utf8");
+async function importedAt(editor: EditorPage, file: string, at: LatticePoint): Promise<void> {
+  const model = await editor.importModel(file);
+  expect(model.status, model.text).toBe("placeable");
+  await editor.placeAt(model.item, at);
+  await editor.escape();
 }
 
 function csvRows(csv: string): ReadonlyArray<string> {
@@ -79,14 +82,8 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const shopBooth = await editor.importModel(BOOTH);
-  expect(shopBooth.status, shopBooth.text).toBe("placeable");
-  await editor.placeAt(shopBooth.item, { x: 0, z: 0 });
-  await editor.escape();
-  const shopSign = await editor.importModel(SIGN);
-  expect(shopSign.status, shopSign.text).toBe("placeable");
-  await editor.placeAt(shopSign.item, { x: 400, z: 0 });
-  await editor.escape();
+  await importedAt(editor, BOOTH, { x: 0, z: 0 });
+  await importedAt(editor, SIGN, { x: 400, z: 0 });
   await editor.chooseTrackSystem(FX_BRICKS);
   await page.getByRole("checkbox", { name: /Third-party track/u }).check();
   const curve = (await page.locator(FX_CURVE).first().getAttribute("data-item")) ?? "";
@@ -110,19 +107,9 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   await expect(note).toHaveCount(1, { timeout: LIST_TIMEOUT_MS });
   const summary = await ownVsBuy.getByText(/^Own \d/u).innerText();
   const customNote = await ownVsBuy.getByText(/custom parts? from your own files/u).innerText();
-  const toBuy = page.getByRole("group", { name: "To buy" });
-  const rebrickableCsv = await downloaded(
-    page,
-    toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" }),
-  );
-  const wantedList = await downloaded(
-    page,
-    toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
-  );
-  const plainCsv = await downloaded(
-    page,
-    toBuy.getByRole("button", { name: "Spreadsheet (.csv)" }),
-  );
+  const rebrickableCsv = await downloadedList(page, "To buy", "Rebrickable part list (.csv)");
+  const wantedList = await downloadedList(page, "To buy", "BrickLink wanted list (.xml)");
+  const plainCsv = await downloadedList(page, "To buy", "Spreadsheet (.csv)");
   const noteText = await note.innerText();
 
   const [toGet = 0, placed = 0, fewer = 0, stickers = 0, sheets = 0] = numbers(totals.toGet);
@@ -199,10 +186,7 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const bed = await editor.importModel(FLOWER_BED);
-  expect(bed.status, bed.text).toBe("placeable");
-  await editor.placeAt(bed.item, { x: 0, z: 0 });
-  await editor.escape();
+  await importedAt(editor, FLOWER_BED, { x: 0, z: 0 });
   await editor.escape();
   await editor.chooseMode("plan");
   await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
@@ -214,19 +198,9 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
     rebrickable: await row(page, "Rebrickable file").innerText(),
     bricklink: await row(page, "BrickLink file").innerText(),
   };
-  const wholeList = page.getByRole("group", { name: "Whole list" });
-  const rebrickableCsv = await downloaded(
-    page,
-    wholeList.getByRole("button", { name: "Rebrickable part list (.csv)" }),
-  );
-  const wantedList = await downloaded(
-    page,
-    wholeList.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
-  );
-  const plainCsv = await downloaded(
-    page,
-    wholeList.getByRole("button", { name: "Spreadsheet (.csv)" }),
-  );
+  const rebrickableCsv = await downloadedList(page, "Whole list", "Rebrickable part list (.csv)");
+  const wantedList = await downloadedList(page, "Whole list", "BrickLink wanted list (.xml)");
+  const plainCsv = await downloadedList(page, "Whole list", "Spreadsheet (.csv)");
   const owned = test.info().outputPath(OWNED);
   await writeFile(owned, "Part,Color,Quantity\n3741,2,3\n");
   const ownVsBuy = page.locator(".own-vs-buy");
@@ -240,10 +214,7 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
   const everyLine = await cellsOf(lines);
   await perLine.getByRole("checkbox", { name: "Only parts to buy" }).check();
   const linesToBuy = await cellsOf(lines);
-  const toBuyCsv = await downloaded(
-    page,
-    page.getByRole("group", { name: "To buy" }).getByRole("button", { name: "Spreadsheet (.csv)" }),
-  );
+  const toBuyCsv = await downloadedList(page, "To buy", "Spreadsheet (.csv)");
 
   const [toGet = 0, placed = 0, more = 0] = numbers(totals.toGet);
   const [rbHeld = 0] = numbers(totals.rebrickable);
@@ -290,18 +261,9 @@ test("the parts list splits a user's own models by builder, and each builder get
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const booth = await editor.importModel(BOOTH);
-  expect(booth.status, booth.text).toBe("placeable");
-  await editor.placeAt(booth.item, { x: 0, z: 0 });
-  await editor.escape();
-  const sign = await editor.importModel(SIGN);
-  expect(sign.status, sign.text).toBe("placeable");
-  await editor.placeAt(sign.item, { x: 400, z: 0 });
-  await editor.escape();
-  const bed = await editor.importModel(FLOWER_BED);
-  expect(bed.status, bed.text).toBe("placeable");
-  await editor.placeAt(bed.item, { x: 0, z: 300 });
-  await editor.escape();
+  await importedAt(editor, BOOTH, { x: 0, z: 0 });
+  await importedAt(editor, SIGN, { x: 400, z: 0 });
+  await importedAt(editor, FLOWER_BED, { x: 0, z: 300 });
   await editor.escape();
 
   await page.locator(".builders-panel > summary").click();
@@ -340,15 +302,8 @@ test("the parts list splits a user's own models by builder, and each builder get
     1,
     { timeout: LIST_TIMEOUT_MS },
   );
-  const graces = page.getByRole("group", { name: "Grace's list" });
-  const wanted = await downloaded(
-    page,
-    graces.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
-  );
-  const spreadsheet = await downloaded(
-    page,
-    graces.getByRole("button", { name: "Spreadsheet (.csv)" }),
-  );
+  const wanted = await downloadedList(page, "Grace's list", "BrickLink wanted list (.xml)");
+  const spreadsheet = await downloadedList(page, "Grace's list", "Spreadsheet (.csv)");
   expect(csvRows(spreadsheet).every((line) => !line.includes("my-booth"))).toBe(true);
   expect(wantedQuantity(wanted)).toBeGreaterThan(0);
   expect(numbers(await page.locator(".bom-glance").innerText())[0]).toBe(byMember[1]?.[1]);

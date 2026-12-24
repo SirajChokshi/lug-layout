@@ -1,9 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, type LatticePoint, type PlanRow } from "./editor-page.ts";
+import { EditorPage, type LatticePoint, type PlanRow, STUD } from "./editor-page.ts";
 
-const STUD = 20;
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 const PASSING_SIDING = new URL(
   "../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",

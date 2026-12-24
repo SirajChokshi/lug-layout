@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { CHUNK_LDU } from "@brr/math";
-import { readZip } from "@brr/storage/zip";
-import { EditorPage, chooseFromFileMenu, startEmpty } from "./editor-page.ts";
+import { EditorPage, startEmpty } from "./editor-page.ts";
+import { exportedWorld } from "./world-file.ts";
 
 const PLAN_FILE = "hall-plan.png";
 const PLAN_WIDTH_PX = 800;
@@ -47,15 +47,6 @@ async function openPlanPanel(editor: EditorPage, page: Page): Promise<void> {
   await editor.chooseMode("plan");
   const panel = page.locator(".plan-panel");
   if ((await panel.getAttribute("open")) === null) await panel.locator(":scope > summary").click();
-}
-
-async function exportedWorld(page: Page): Promise<string> {
-  const download = page.waitForEvent("download");
-  await chooseFromFileMenu(page, "export-world");
-  const file = await download;
-  const path = test.info().outputPath(file.suggestedFilename());
-  await file.saveAs(path);
-  return path;
 }
 
 test("a floor plan scaled by its 10 m scale bar stays with the world through a reload, an export and an import, and its lock holds it", async ({
@@ -116,14 +107,12 @@ test("a floor plan scaled by its 10 m scale bar stays with the world through a r
 
   await editor.saved();
   const exported = await exportedWorld(page);
-  const zip = await readZip(new Uint8Array(await readFile(exported)));
-  if (!zip.ok) throw new Error("the exported world isn't a ZIP");
-  const manifest = JSON.parse(new TextDecoder().decode(zip.value.get("manifest.json")));
+  const manifest = JSON.parse(new TextDecoder().decode(exported.files.get("manifest.json")));
   const { x, z } = manifest.underlay;
   expect({
     underlay: manifest.underlay,
     corner: [Math.abs(x % CHUNK_LDU), Math.abs(z % CHUNK_LDU)],
-    image: zip.value.get(`imports/${sha256}/${PLAN_FILE}`),
+    image: exported.files.get(`imports/${sha256}/${PLAN_FILE}`),
   }).toEqual({
     underlay: {
       image: sha256,
@@ -149,7 +138,7 @@ test("a floor plan scaled by its 10 m scale bar stays with the world through a r
   await section.locator('input[name="underlay-locked"]').uncheck();
   await section.locator('[data-action="remove-underlay"]').click();
   await expect(section).toHaveAttribute("data-underlay", "");
-  await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(exported);
+  await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(exported.path);
   await expect(section).toHaveAttribute("data-underlay", sha256);
   await expect(section.locator('input[name="underlay-locked"]')).toBeChecked();
 });

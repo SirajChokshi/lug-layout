@@ -1,18 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
   chooseShellMode,
   curveFarthestFrom,
-  isCurve,
   nearestLattice,
-  routeMiddle,
+  straightNearest,
+  straightFarthest,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
@@ -33,11 +30,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
   expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
   await editor.escape();
-  const middle = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-  if (!middle) throw new Error("the oval has no straight");
+  const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
   await editor.placeAt(RIGHT_SWITCH, middle);
   await editor.escape();
   expect((await editor.laidTrack()).filter((piece) => piece.ref.includes("75541"))).toHaveLength(1);
@@ -166,14 +159,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await expect(panel).toHaveAttribute("data-switches", flipped === "true" ? "d" : "s");
 
   await chooseShellMode(page, "build");
-  const other = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted(
-      (a, b) =>
-        Math.hypot(b.x - middle.x, b.z - middle.z) - Math.hypot(a.x - middle.x, a.z - middle.z),
-    )[0];
-  if (!other) throw new Error("the oval has no second straight");
+  const other = straightFarthest(await editor.trackRoutes(), middle);
   await editor.placeAt(RIGHT_SWITCH, other);
   await editor.escape();
   await chooseShellMode(page, "play");

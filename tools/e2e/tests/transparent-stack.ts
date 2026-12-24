@@ -18,7 +18,7 @@ const PROBE_FRAMES = 30;
 const PROBE_SETTLE_MS = 500;
 const BYTES_PER_ROW_ALIGNMENT = 256;
 
-interface Rgb {
+export interface Rgb {
   readonly r: number;
   readonly g: number;
   readonly b: number;
@@ -79,7 +79,7 @@ async function medianColour(page: Page, png: Buffer): Promise<Rgb> {
   }, Array.from(png));
 }
 
-async function colourAt(page: Page, point: ScreenPoint): Promise<Rgb> {
+export async function colourAt(page: Page, point: ScreenPoint): Promise<Rgb> {
   const clip = {
     x: point.sx - SAMPLE_RADIUS_PX,
     y: point.sy - SAMPLE_RADIUS_PX,

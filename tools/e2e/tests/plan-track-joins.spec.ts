@@ -10,6 +10,8 @@ import {
   type LatticePoint,
   type ScreenPoint,
   type TrackEnd,
+  twoFrames,
+  OVERLAY_HIDDEN,
 } from "./editor-page.ts";
 
 const MODEL_FILE = "my-bend.ldr";
@@ -35,12 +37,6 @@ const LEAST_JOIN_PX = 2;
 const ACROSS_LDU = [-3 * STUD, 3 * STUD];
 const HEADING_RADIANS = (2 * Math.PI) / 16;
 const STRAIGHT_JOIN_LDU = 16 * STUD;
-const OVERLAY_HIDDEN =
-  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
-
-interface Join {
-  readonly at: TrackEnd;
-}
 
 function ahead(end: TrackEnd, distance: number): LatticePoint {
   const heading = end.heading * HEADING_RADIANS;
@@ -63,26 +59,19 @@ function samePoint(a: TrackEnd, b: TrackEnd): boolean {
   return a.xLdu === b.xLdu && a.zLdu === b.zLdu;
 }
 
-async function joinsOf(editor: EditorPage): Promise<ReadonlyArray<Join>> {
+async function joinsOf(editor: EditorPage): Promise<ReadonlyArray<TrackEnd>> {
   const ends = (await editor.trackRoutes()).flatMap((route) => [route.from, route.to]);
   const open = await editor.trackEnds();
-  return ends
-    .filter(
-      (end, index) =>
-        ends.findIndex((other) => samePoint(other, end)) === index &&
-        !open.some((free) => samePoint(free, end)),
-    )
-    .map((at) => ({ at }));
+  return ends.filter(
+    (end, index) =>
+      ends.findIndex((other) => samePoint(other, end)) === index &&
+      !open.some((free) => samePoint(free, end)),
+  );
 }
 
 async function greenNear(page: Page, points: ReadonlyArray<ScreenPoint>): Promise<number[]> {
   const style = await page.addStyleTag({ content: OVERLAY_HIDDEN });
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
+  await twoFrames(page);
   const shot = await page.screenshot();
   await style.evaluate((node) => node.parentNode?.removeChild(node));
   const viewport = page.viewportSize();
@@ -199,7 +188,7 @@ test("in the 2D plan every join of a user's own curving track file with a switch
   await editor.escape();
 
   const routes = await editor.trackRoutes();
-  const joins = await joinsOf(editor);
+  const joinEnds = await joinsOf(editor);
   const open = await editor.trackEnds();
   const inside = routes
     .filter(
@@ -213,7 +202,6 @@ test("in the 2D plan every join of a user's own curving track file with a switch
       zLdu: (route.from.zLdu + route.to.zLdu) / 2,
       heading: route.from.heading,
     }));
-  const joinEnds = joins.map((join) => join.at);
   const [targeted, ...untargeted] = open;
   if (!targeted) throw new Error("the layout has no open end");
   const targetAt = await editor.screenOfPoint(targeted.xLdu, 0, targeted.zLdu);

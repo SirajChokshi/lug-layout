@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
+import { userFile } from "./catalog-track-file.ts";
 
 const MODULE = "my-module-with-holes-along-its-edges.ldr";
 const HOLED_MODULE = "my-module-with-holes-facing-out.ldr";
@@ -16,17 +17,6 @@ const RIGHT_TABLE: readonly [LatticePoint, LatticePoint] = [
 const LEFT_MODULE: LatticePoint = { x: -320, z: 0 };
 const RIGHT_MODULE: LatticePoint = { x: 320, z: 0 };
 const ACROSS_THE_SEAM: LatticePoint = { x: 0, z: -120 };
-
-function userFile(name: string, lines: ReadonlyArray<string>): string {
-  return [
-    `0 ${name}`,
-    `0 Name: ${name}`,
-    "0 Author: lug-layout e2e (a user's model written at test time from official parts)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    ...lines,
-    "",
-  ].join("\n");
-}
 
 const MODULE_LINES = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",

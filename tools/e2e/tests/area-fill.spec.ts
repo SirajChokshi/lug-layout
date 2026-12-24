@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, type LatticePoint, type Pose } from "./editor-page.ts";
+import { EditorPage, type LatticePoint, type Pose, twoFrames } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const DRAG_STEPS = 8;
@@ -20,15 +20,6 @@ function customShed(): string {
   ].join("\n");
 }
 
-async function frames(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
-}
-
 async function screenshot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   await testInfo.attach(name, { body: await page.screenshot(), contentType: "image/png" });
 }
@@ -44,17 +35,17 @@ async function dragFill(
   const a = await editor.screenOf(from);
   const b = await editor.screenOf(to);
   await page.mouse.move(a.sx, a.sy);
-  await frames(page);
+  await twoFrames(page);
   await page.mouse.down();
   for (let step = 1; step <= DRAG_STEPS; step++) {
     const t = step / DRAG_STEPS;
     await page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
   }
-  await frames(page);
+  await twoFrames(page);
   const preview = await editor.toolHint();
   await screenshot(page, testInfo, `${name}-preview`);
   await page.mouse.up();
-  await frames(page);
+  await twoFrames(page);
   await screenshot(page, testInfo, `${name}-placed`);
   return preview;
 }
@@ -119,7 +110,7 @@ test("fills a dragged area and the plan's table with a user's own model, at its 
   await page.locator('[data-action="new-plan"]').click();
   await page.locator('[data-action="add-table"]').click();
   await page.locator('[data-action="fill-tables"]').click();
-  await frames(page);
+  await twoFrames(page);
   await screenshot(page, testInfo, "tables-filled");
   const total = heldPoses(await editor.poses(), shed.item).length;
 

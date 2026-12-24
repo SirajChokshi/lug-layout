@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, chooseFromFileMenu, startEmpty } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseFromFileMenu,
+  startEmpty,
+  newWorldFromFileMenu,
+} from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const TAN_BASEPLATE = "ldraw:3811@19";
@@ -173,11 +179,7 @@ test("an imported model left out of a new world's catalog leaves the hotbar ther
   await editor.saved();
   const worldOne = await page.locator(".world-title").getAttribute("data-world-id");
 
-  await chooseFromFileMenu(page, "new-world");
-  const worlds = page.getByRole("dialog", { name: "Worlds" });
-  await worlds.getByLabel("New world").fill("Elsewhere");
-  await worlds.getByRole("button", { name: "Create" }).click();
-  await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
+  await newWorldFromFileMenu(page, "Elsewhere");
   await startEmpty(page);
   await editor.saved();
   await editor.reload();

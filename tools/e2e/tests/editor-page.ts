@@ -1,8 +1,8 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
 import type { GraphicsApi } from "@brr/render";
-import { expect, type Locator, type Page } from "@playwright/test";
-import { access, readFile } from "node:fs/promises";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
@@ -12,6 +12,9 @@ import { UsersOwnParts } from "./users-own-parts.ts";
 export const STUD = 20;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
+export const TABLE_GRID_LDU = 8 * STUD;
+export const OVERLAY_HIDDEN =
+  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
@@ -24,6 +27,7 @@ const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
 const QUARTER_TURNS = 4;
+const TILT_STEP_PX = 52;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+(?:\.\d+)?) ?× ?(\d+(?:\.\d+)?)/u;
 const PIECE_LENGTH_META = /(\d+) studs? long/u;
@@ -160,12 +164,6 @@ export interface TrackCounts {
   readonly lastCommit: string;
 }
 
-export interface ModelBake {
-  readonly id: string;
-  readonly lattice: unknown;
-  readonly cells: unknown;
-}
-
 export interface ModelImport {
   readonly status: string;
   readonly item: string;
@@ -250,7 +248,6 @@ interface EditState {
     readonly placements: PlacementColumns;
     readonly laidTrack: ReadonlyArray<LaidTrackPiece>;
     readonly trackEnds: ReadonlyArray<TrackEnd>;
-    readonly bakes: ReadonlyArray<ModelBake>;
     readonly studChecks: number;
     readonly rampPreviewParts: number;
     readonly crossings: ReadonlyArray<LevelCrossing>;
@@ -324,6 +321,18 @@ export function byPosition(a: Pose, b: Pose): number {
   return a.x - b.x || a.z - b.z || a.yPlates - b.yPlates;
 }
 
+export function byPositionThenItem(a: Pose, b: Pose): number {
+  return byPosition(a, b) || a.item.localeCompare(b.item);
+}
+
+export function gridDown(ldu: number): number {
+  return Math.floor(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
+}
+
+export function gridUp(ldu: number): number {
+  return Math.ceil(ldu / TABLE_GRID_LDU) * TABLE_GRID_LDU;
+}
+
 export async function startEmpty(page: Page): Promise<void> {
   const welcome = page.locator(".welcome");
   if ((await welcome.count()) === 0) return;
@@ -362,6 +371,62 @@ export async function openMinimap(page: Page): Promise<void> {
   await expect(minimap).toHaveAttribute("open", "");
 }
 
+export async function twoFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+export async function restingView(page: Page): Promise<string> {
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
+  let resting = "";
+  await expect
+    .poll(
+      async () => {
+        resting = await page.evaluate(
+          () =>
+            new Promise<string>((resolve) => {
+              const dump = document.getElementById("camera-state");
+              const before = dump?.textContent ?? "";
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve(dump?.textContent === before ? before : "")),
+                ),
+              );
+            }),
+        );
+        return resting !== "";
+      },
+      { message: "the camera's view holds still across consecutive frames" },
+    )
+    .toBe(true);
+  return resting;
+}
+
+export async function heldRequests(
+  page: Page,
+  match: Parameters<BrowserContext["route"]>[0],
+): Promise<() => void> {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  await page.context().route(match, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
+export async function tiltTowardTopDown(page: Page, tilts: number): Promise<void> {
+  if (tilts === 0) return;
+  const box = await page.locator("canvas.scene").boundingBox();
+  if (!box) throw new Error("the scene canvas has no box to drag the view from");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(x, y + tilts * TILT_STEP_PX, { steps: tilts });
+  await page.mouse.up({ button: "right" });
+}
+
 export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
 
 export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
@@ -391,23 +456,11 @@ function libraryReference(path: string): string {
   return folder === undefined ? path : path.slice(folder.length);
 }
 
-async function pinned(path: string): Promise<boolean> {
-  const held = await Promise.all(
-    PINNED_LDRAW.map((root) =>
-      access(new URL(path, root)).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  );
-  return held.includes(true);
-}
-
 async function unpinnedReference(path: string): Promise<string | null> {
   const reference = libraryReference(path);
   const places = [reference, ...LIBRARY_FOLDERS.map((folder) => `${folder}${reference}`)];
-  const held = await Promise.all(places.map(pinned));
-  return held.includes(true) ? null : reference;
+  const held = await Promise.all(places.map(pinnedFile));
+  return held.some((file) => file !== null) ? null : reference;
 }
 
 export class EditorPage {
@@ -468,13 +521,8 @@ export class EditorPage {
     await expect(this.root).toHaveAttribute("data-opening", "", { timeout: READY_TIMEOUT_MS });
   }
 
-  private async settle(): Promise<void> {
-    await this.page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-    );
+  private settle(): Promise<void> {
+    return twoFrames(this.page);
   }
 
   async saved(): Promise<void> {
@@ -616,7 +664,7 @@ export class EditorPage {
   }
 
   private async groundMap(): Promise<GroundMap> {
-    const view = await this.viewAtRest();
+    const view = await this.restingView();
     const plane = await this.readoutPlane();
     if (this.map && view === this.mappedView && plane === this.mappedPlane) return this.map;
     this.samples.length = 0;
@@ -629,7 +677,7 @@ export class EditorPage {
       }
       if (samplesSpanRows(this.samples)) break;
     }
-    if ((await this.viewAtRest()) !== view) {
+    if ((await this.restingView()) !== view) {
       throw new Error("the camera moved while the harness sampled the ground under the cursor");
     }
     const map = fitGroundMap(this.samples);
@@ -678,34 +726,6 @@ export class EditorPage {
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
   }
 
-  private async viewAtRest(): Promise<string> {
-    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
-    let resting = "";
-    await expect
-      .poll(
-        async () => {
-          resting = await this.page.evaluate(
-            () =>
-              new Promise<string>((resolve) => {
-                const dump = document.getElementById("camera-state");
-                const before = dump?.textContent ?? "";
-                requestAnimationFrame(() =>
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() =>
-                      resolve(dump?.textContent === before ? before : ""),
-                    ),
-                  ),
-                );
-              }),
-          );
-          return resting !== "";
-        },
-        { message: "the camera's view holds still across consecutive frames" },
-      )
-      .toBe(true);
-    return resting;
-  }
-
   async openStats(): Promise<Locator> {
     await showDrawer(this.page, "toggle-side-drawer");
     const stats = this.page.locator(".editor-hud");
@@ -716,7 +736,7 @@ export class EditorPage {
 
   async chooseMode(mode: ShellMode): Promise<void> {
     await chooseShellMode(this.page, mode);
-    await this.viewAtRest();
+    await this.restingView();
   }
 
   async goTo(target: LatticePoint): Promise<void> {
@@ -732,14 +752,14 @@ export class EditorPage {
     const point = await this.screenOf(target);
     await this.page.mouse.move(point.sx, point.sy);
     await this.page.mouse.wheel(0, wheelDelta);
-    await this.viewAtRest();
+    await this.restingView();
   }
 
   async zoom(wheelDelta: number): Promise<void> {
     const centre = await this.canvasCentre();
     await this.page.mouse.move(centre.sx, centre.sy);
     await this.page.mouse.wheel(0, wheelDelta);
-    await this.viewAtRest();
+    await this.restingView();
   }
 
   async catalog(): Promise<ReadonlyArray<CatalogEntry>> {
@@ -827,16 +847,8 @@ export class EditorPage {
     );
   }
 
-  async holdModelRecords(): Promise<() => void> {
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    await this.page.route(
-      (url) => BUNDLE_MODEL_RECORD.test(url.pathname),
-      async (route) => {
-        await released;
-        await route.continue();
-      },
-    );
-    return release;
+  holdModelRecords(): Promise<() => void> {
+    return heldRequests(this.page, (url) => BUNDLE_MODEL_RECORD.test(url.pathname));
   }
 
   async escape(): Promise<void> {
@@ -973,10 +985,7 @@ export class EditorPage {
     await this.page.mouse.move(a.sx, a.sy);
     await this.settle();
     await this.page.mouse.down();
-    for (let step = 1; step <= DRAG_STEPS; step++) {
-      const t = step / DRAG_STEPS;
-      await this.page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
-    }
+    await this.page.mouse.move(b.sx, b.sy, { steps: DRAG_STEPS });
     await this.page.mouse.up();
     await this.settle();
     return this.trackCounts();
@@ -1009,21 +1018,13 @@ export class EditorPage {
   }
 
   async dragFrom(from: LatticePoint, ...through: ReadonlyArray<LatticePoint>): Promise<void> {
-    const points = [await this.screenOf(from)];
-    for (const target of through) points.push(await this.screenOf(target));
-    const [start] = points;
-    if (!start) throw new Error("a drag needs a start");
+    const start = await this.screenOf(from);
+    const legs: ScreenPoint[] = [];
+    for (const target of through) legs.push(await this.screenOf(target));
     await this.page.mouse.move(start.sx, start.sy);
     await this.settle();
     await this.page.mouse.down();
-    for (let leg = 1; leg < points.length; leg++) {
-      const a = points[leg - 1] ?? start;
-      const b = points[leg] ?? start;
-      for (let step = 1; step <= DRAG_STEPS; step++) {
-        const t = step / DRAG_STEPS;
-        await this.page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
-      }
-    }
+    for (const { sx, sy } of legs) await this.page.mouse.move(sx, sy, { steps: DRAG_STEPS });
     await this.settle();
     await this.page.mouse.up();
     await this.settle();
@@ -1048,15 +1049,15 @@ export class EditorPage {
     await this.page.mouse.dblclick(point.sx, point.sy);
     if (modifier) await this.page.keyboard.up(modifier);
     await this.settle();
-    await this.viewAtRest();
+    await this.restingView();
   }
 
   async cameraView(): Promise<string> {
     return (await this.page.locator("#camera-state").textContent()) ?? "";
   }
 
-  async restingView(): Promise<string> {
-    return this.viewAtRest();
+  restingView(): Promise<string> {
+    return restingView(this.page);
   }
 
   async restingCameraView(): Promise<CameraView> {
@@ -1276,32 +1277,7 @@ export class EditorPage {
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
-  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
-    const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
-    const refused = this.page.locator(
-      `.palette-ranked [data-library-refused="${number}@${color}"]`,
-    );
-    await swatch.click();
-    await expect
-      .poll(
-        async () =>
-          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
-        { timeout: MODEL_IMPORT_TIMEOUT_MS },
-      )
-      .toBe(true);
-    if ((await refused.count()) > 0) {
-      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
-    }
-    this.bake.expectIndexServed();
-    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
-    return { status: PLACEABLE, item: held ?? "", text: partInColor };
-  }
-
-  async pickAssembly(item: string): Promise<ModelImport> {
-    const row = this.page.locator(`.palette-ranked [data-assembly-item="${item}"]`);
-    const refused = this.page.locator(`.palette-ranked [data-assembly-refused="${item}"]`);
+  private async pickRow(row: Locator, refused: Locator): Promise<ModelImport | null> {
     await row.click();
     await expect
       .poll(
@@ -1310,9 +1286,29 @@ export class EditorPage {
         { timeout: MODEL_IMPORT_TIMEOUT_MS },
       )
       .toBe(true);
-    if ((await refused.count()) > 0) {
-      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
-    }
+    if ((await refused.count()) === 0) return null;
+    return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
+  }
+
+  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
+    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
+    const partInColor = await swatch.getAttribute("aria-label");
+    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const refused = this.page.locator(
+      `.palette-ranked [data-library-refused="${number}@${color}"]`,
+    );
+    const refusal = await this.pickRow(swatch, refused);
+    if (refusal !== null) return refusal;
+    this.bake.expectIndexServed();
+    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
+    return { status: PLACEABLE, item: held ?? "", text: partInColor };
+  }
+
+  async pickAssembly(item: string): Promise<ModelImport> {
+    const row = this.page.locator(`.palette-ranked [data-assembly-item="${item}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-assembly-refused="${item}"]`);
+    const refusal = await this.pickRow(row, refused);
+    if (refusal !== null) return refusal;
     const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
     return { status: PLACEABLE, item: held ?? "", text: (await row.textContent()) ?? "" };
   }
@@ -1414,10 +1410,6 @@ export class EditorPage {
     return shift;
   }
 
-  async bakes(): Promise<ReadonlyArray<ModelBake>> {
-    return (await this.editState()).world.bakes;
-  }
-
   async poses(): Promise<ReadonlyArray<Pose>> {
     const { world } = await this.editState();
     const { placements, refs } = world;
@@ -1481,6 +1473,15 @@ export class EditorPage {
     return (await this.planState()).plans;
   }
 
+  async plansWithoutIds() {
+    return (await this.plans()).map(({ id: _plan, footprint, ...plan }) => ({
+      ...plan,
+      room: [footprint.roomWidthMm, footprint.roomDepthMm],
+      tables: footprint.tables.map(({ id: _table, ...table }) => table),
+      obstacles: footprint.obstacles.map(({ id: _obstacle, ...obstacle }) => obstacle),
+    }));
+  }
+
   async planRows(): Promise<ReadonlyArray<PlanRow>> {
     const [check] = (await this.planState()).checks;
     return (check?.issues ?? []).map(({ rule, severity, message }) => ({
@@ -1496,7 +1497,7 @@ export class EditorPage {
       .filter({ hasText: text })
       .click();
     await this.settle();
-    await this.viewAtRest();
+    await this.restingView();
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
@@ -1578,6 +1579,34 @@ export function curveFarthestFrom(
     .toSorted((a, b) => clearance(b) - clearance(a))[0];
   if (!farthest) throw new Error("the track has no curve");
   return farthest;
+}
+
+function firstStraight(
+  routes: ReadonlyArray<TrackRoute>,
+  from: LatticePoint,
+  order: 1 | -1,
+): LatticePoint {
+  const distance = (point: LatticePoint) => Math.hypot(point.x - from.x, point.z - from.z);
+  const [first] = routes
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted((a, b) => order * (distance(a) - distance(b)));
+  if (!first) throw new Error("the track has no straight");
+  return first;
+}
+
+export function straightNearest(
+  routes: ReadonlyArray<TrackRoute>,
+  point: LatticePoint,
+): LatticePoint {
+  return firstStraight(routes, point, 1);
+}
+
+export function straightFarthest(
+  routes: ReadonlyArray<TrackRoute>,
+  point: LatticePoint,
+): LatticePoint {
+  return firstStraight(routes, point, -1);
 }
 
 export function nearestLattice(end: TrackEnd): LatticePoint {

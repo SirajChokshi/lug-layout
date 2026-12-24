@@ -3,29 +3,25 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openBundleParts } from "../src/held-out/bundle.ts";
 import { fromLdrawFrame, pinHoleJoints } from "../src/held-out/editor-pairs.ts";
-import { blockPools, modulePair, type ModulePair } from "../src/held-out/generator.ts";
-import { poolCandidates } from "../src/held-out/pool-candidates.ts";
+import type { ModulePair } from "../src/held-out/generator.ts";
 import {
   EditorPage,
   chooseFromFileMenu,
   newWorldFromFileMenu,
   TRACK_ITEM,
   nearestLattice,
-  pinnedLdrawFetch,
   startEmpty,
   type LatticePoint,
   type Pose,
 } from "./editor-page.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
+import { generatedPair } from "./generated-pair.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const BUNDLE_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
 const PINNED_LIBRARY = join(REPO_ROOT, ".cache/ldraw");
 const PAIR_SEED = 7;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
-const GENERATOR_ATTEMPTS = 8;
 const GEOMETRY_LINE = /^(?:[1-5] |0 BFC (?!CERTIFY))/u;
 const CC_BY_4 = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const GENERATED_AUTHOR = "0 Author: lug-layout held-out generator";
@@ -47,23 +43,6 @@ const ADD_INPUT =
   'input[aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"]';
 
 type Vec3 = readonly [number, number, number];
-
-async function generatedPair(): Promise<ModulePair> {
-  const bundle = await openBundleParts(BUNDLE_ROOT);
-  const pools = blockPools(
-    await poolCandidates(bundle, pinnedLdrawFetch()),
-    bundle.colors,
-    bundle.producedColors,
-  );
-  for (let seed = PAIR_SEED; seed < PAIR_SEED + GENERATOR_ATTEMPTS; seed++) {
-    try {
-      return modulePair(pools, seed);
-    } catch {
-      continue;
-    }
-  }
-  throw new Error(`no module pair from seed ${PAIR_SEED}`);
-}
 
 async function geometry(part: string): Promise<ReadonlyArray<string>> {
   const text = await readFile(join(PINNED_LIBRARY, part), "utf8");
@@ -190,7 +169,7 @@ test("a show assembler adds Alice's, Bob's and Carol's worlds to the show at cho
 }) => {
   test.setTimeout(1_500_000);
   const options = contextOptions(baseURL, viewport, deviceScaleFactor);
-  const pair = await generatedPair();
+  const pair = await generatedPair(PAIR_SEED);
   const files = await memberFiles(pair);
   let carolPieces = 0;
 

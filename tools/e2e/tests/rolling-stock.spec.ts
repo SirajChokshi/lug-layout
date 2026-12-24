@@ -1,14 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, curveFarthestFrom, nearestLattice } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
 const LOCOMOTIVE = "omr:10133-1";
 const OFFICIAL_CABOOSE = new URL("../../../.cache/omr/10014-1.mpd", import.meta.url);
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;

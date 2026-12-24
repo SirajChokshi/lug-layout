@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { EditorPage } from "./editor-page.ts";
 
-const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
 const THROTTLE_PRESSES = 3;
 const SAMPLE_MS = 100;
@@ -22,13 +22,9 @@ async function cameraView(page: Page): Promise<CameraView> {
   return JSON.parse((await page.locator("#camera-state").textContent()) ?? "{}");
 }
 
-async function glideSettledView(page: Page): Promise<CameraView> {
-  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
-  return cameraView(page);
-}
-
 async function glideSettledDistance(page: Page): Promise<number> {
-  return (await glideSettledView(page)).distance;
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
+  return (await cameraView(page)).distance;
 }
 
 async function distanceStill(page: Page): Promise<number> {
@@ -94,13 +90,7 @@ async function zoomInThenFitAll(
 test("Fit all in Play zooms out to the distance that frames the layout, with Follow on as with it off, and the camera keeps following the train", async ({
   page,
 }) => {
-  await page.goto("/?api=webgl2&state=1&dev=1");
-  await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
-    timeout: READY_TIMEOUT_MS,
-  });
-  const welcome = page.locator(".welcome");
-  await welcome.locator('[data-starter="train-loop"]').click();
-  await expect(welcome).toHaveCount(0);
+  await EditorPage.openStarter(page, "train-loop");
   await page.keyboard.press("Shift+P");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running");

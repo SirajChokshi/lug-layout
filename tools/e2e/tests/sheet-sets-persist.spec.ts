@@ -1,18 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, chooseShellMode } from "./editor-page.ts";
+import { SIGNAL_BOX } from "./user-models.ts";
 
-const SIGNAL_BOX = [
-  "0 my-signal-box.ldr",
-  "0 Name: my-signal-box.ldr",
-  "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
-  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-  "1 4 -20 0 -40 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 4 -20 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-  "1 72 -20 -32 0 1 0 0 0 1 0 0 0 1 3035.dat",
-  "",
-].join("\n");
 const YARD_SHEET = "Yard sheet";
 
 interface ShownSheet {
@@ -304,6 +294,26 @@ async function addAndNameASheetSetWhileTheStorageIsFull(
   await sheets.locator('input[name="sheet-name"]').fill(YARD_SHEET);
 }
 
+async function retryStoresTheYardSheet(editor: EditorPage, page: Page): Promise<void> {
+  const world = page.locator("details.world-menu");
+  await expect(world).toHaveJSProperty("open", true);
+  const retry = page.locator(".menubar .world-retry");
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await editor.saved();
+  await expect(world.locator(".world-outcome strong")).toHaveText(
+    `Saved "${await page.locator(".world-title-name").textContent()}" in this browser`,
+  );
+  await editor.reload();
+
+  expect((await yardSheet(page)).sets).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+    YARD_SHEET,
+  ]);
+}
+
 test("a sheet set added and named while the browser's storage is full says it wasn't saved and keeps the world unsaved, and once every write of it has been refused, Retry stores it when there is room, so a reload shows it", async ({
   page,
 }) => {
@@ -317,22 +327,7 @@ test("a sheet set added and named while the browser's storage is full says it wa
   await expect.poll(() => refusedRenames(page)).toBe(TRIES_OF_A_REFUSED_WRITE);
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
-  await expect(world).toHaveJSProperty("open", true);
-  const retry = page.locator(".menubar .world-retry");
-  await expect(retry).toBeVisible();
-  await retry.click();
-  await editor.saved();
-  await expect(world.locator(".world-outcome strong")).toHaveText(
-    `Saved "${await page.locator(".world-title-name").textContent()}" in this browser`,
-  );
-  await editor.reload();
-
-  expect((await yardSheet(page)).sets).toEqual([
-    "Main plan",
-    "Table setup sheets",
-    "Table plan",
-    YARD_SHEET,
-  ]);
+  await retryStoresTheYardSheet(editor, page);
 });
 
 test("a sheet set renamed while the browser's storage is full keeps its newest name after a reload when Retry is pressed while the rename is still making room, so Retry doesn't store the refused add over it", async ({
@@ -346,20 +341,5 @@ test("a sheet set renamed while the browser's storage is full keeps its newest n
   const world = page.locator("details.world-menu");
   await expect(world.locator(".world-outcome span")).toHaveText(STORAGE_FULL_ERROR);
   await expect.poll(() => refusedRenames(page)).toBe(1);
-  await expect(world).toHaveJSProperty("open", true);
-  const retry = page.locator(".menubar .world-retry");
-  await expect(retry).toBeVisible();
-  await retry.click();
-  await editor.saved();
-  await expect(world.locator(".world-outcome strong")).toHaveText(
-    `Saved "${await page.locator(".world-title-name").textContent()}" in this browser`,
-  );
-  await editor.reload();
-
-  expect((await yardSheet(page)).sets).toEqual([
-    "Main plan",
-    "Table setup sheets",
-    "Table plan",
-    YARD_SHEET,
-  ]);
+  await retryStoresTheYardSheet(editor, page);
 });

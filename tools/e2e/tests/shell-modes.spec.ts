@@ -1,10 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, nearestLattice } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;

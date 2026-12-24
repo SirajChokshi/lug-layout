@@ -67,60 +67,12 @@ function myMast(): string {
   ].join("\n");
 }
 
-async function holdMyMastOverTheStand(
+async function tippedOverTheStand(
   editor: EditorPage,
   page: Page,
   mast: string,
   atStand: { readonly sx: number; readonly sy: number },
 ): Promise<string | null> {
-  await editor.choose(mast);
-  await page.mouse.move(atStand.sx, atStand.sy);
-  await expect
-    .poll(
-      async () => {
-        const placement = await editor.hoverPlacement();
-        return placement?.accepted === true && placement.joints > 0;
-      },
-      { message: "my held mast tips upright and seats on the stand's side studs" },
-    )
-    .toBe(true);
-  const held = await page.locator("#edit-state").getAttribute("data-held-item");
-  expect(held).toMatch(IMPORT_REF);
-  expect(held).not.toBe(mast);
-  return held;
-}
-
-function byItem(a: Pose, b: Pose): number {
-  return a.item < b.item ? -1 : a.item > b.item ? 1 : byPosition(a, b);
-}
-
-test("a train signal mast from the library, which lies along its length, tips upright onto the side studs of a stand in a custom signal base, and stays standing there after a reload", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  await editor.zoom(300);
-  const baseFile = test.info().outputPath("custom-signal-base.ldr");
-  await writeFile(baseFile, customSignalBase());
-  await editor.placeAt(BASEPLATE, BASE_AT);
-  await editor.escape();
-  const base = await editor.importModel(baseFile);
-  expect(base.status, base.text).toBe("placeable");
-  await editor.clickAt(BASE_AT);
-  await editor.escape();
-  const box = (await editor.footprints()).find((footprint) => footprint.ref === base.item)?.box;
-  if (!box) throw new Error("the placed signal base has no footprint");
-
-  await editor.searchPalette(SIGNAL_MAST.number);
-  const mast = await editor.pickLibraryPart(SIGNAL_MAST, LIGHT_GREY);
-  expect(mast.status, mast.text).toBe("placeable");
-  const centreX = (box.minX + box.maxX) / 2;
-  const centreZ = (box.minZ + box.maxZ) / 2;
-  const atStand = await editor.screenOfPoint(
-    centreX,
-    box.minY + STAND_TOP_STUD_Y,
-    centreZ + STAND_FACE_Z,
-  );
   await page.mouse.move(atStand.sx, atStand.sy);
   await expect
     .poll(
@@ -131,9 +83,34 @@ test("a train signal mast from the library, which lies along its length, tips up
       { message: "the held mast tips upright and seats on the stand's side studs" },
     )
     .toBe(true);
-  const tipped = await page.locator("#edit-state").getAttribute("data-held-item");
-  expect(tipped).toMatch(IMPORT_REF);
-  expect(tipped).not.toBe(mast.item);
+  const held = await page.locator("#edit-state").getAttribute("data-held-item");
+  expect(held).toMatch(IMPORT_REF);
+  expect(held).not.toBe(mast);
+  return held;
+}
+
+async function holdMyMastOverTheStand(
+  editor: EditorPage,
+  page: Page,
+  mast: string,
+  atStand: { readonly sx: number; readonly sy: number },
+): Promise<string | null> {
+  await editor.choose(mast);
+  return tippedOverTheStand(editor, page, mast, atStand);
+}
+
+function byItem(a: Pose, b: Pose): number {
+  return a.item < b.item ? -1 : a.item > b.item ? 1 : byPosition(a, b);
+}
+
+test("a train signal mast from the library, which lies along its length, tips upright onto the side studs of a stand in a custom signal base, and stays standing there after a reload", async ({
+  page,
+}) => {
+  const { editor, base, atStand } = await standOnABaseplate(page);
+  await editor.searchPalette(SIGNAL_MAST.number);
+  const mast = await editor.pickLibraryPart(SIGNAL_MAST, LIGHT_GREY);
+  expect(mast.status, mast.text).toBe("placeable");
+  const tipped = await tippedOverTheStand(editor, page, mast.item, atStand);
   expect(await editor.toolHud()).toContain("of custom-signal-base.ldr holds it");
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();

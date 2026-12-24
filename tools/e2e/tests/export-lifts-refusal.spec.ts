@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { readZip } from "@brr/storage/zip";
 import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
+import { IMPORTS, exportedWorld } from "./world-file.ts";
 
 const CUSTOM_PILE = fileURLToPath(
   new URL("../../../packages/import/test-data/custom-pile.ldr", import.meta.url),
@@ -11,7 +10,6 @@ const CUSTOM_PILE = fileURLToPath(
 const REFUSED = `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`;
 const UNSTORED = "custom-pile.ldr was added, but it couldn't be stored on this device";
 const HAND_OFF_FAILED = "the download of World-1.brr.zip failed: Array buffer allocation failed";
-const IMPORTS = "imports/";
 
 async function pressNew(page: Page): Promise<void> {
   await chooseFromFileMenu(page, "new-world");
@@ -28,13 +26,7 @@ async function closeWorlds(page: Page): Promise<void> {
 }
 
 async function exportedModels(page: Page): Promise<ReadonlyArray<string>> {
-  const download = page.waitForEvent("download");
-  await chooseFromFileMenu(page, "export-world");
-  const saved = test.info().outputPath("exported.brr.zip");
-  await (await download).saveAs(saved);
-  const zip = await readZip(new Uint8Array(await readFile(saved)));
-  if (!zip.ok) throw new Error("the export isn't a zip");
-  return [...zip.value.keys()].filter((name) => name.startsWith(IMPORTS));
+  return [...(await exportedWorld(page)).files.keys()].filter((name) => name.startsWith(IMPORTS));
 }
 
 test("keeps refusing to leave a world whose model file the browser can't store when handing its export to the download fails, says the download failed, and lets it go once a download holds the file", async ({

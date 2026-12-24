@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, STUD, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, STUD, TRACK_ITEM, type LatticePoint, twoFrames } from "./editor-page.ts";
+import { userFile } from "./catalog-track-file.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const PLATE_XS = [-1600, -960, -320, 320, 960, 1600];
@@ -23,12 +24,7 @@ interface LabelBox {
 }
 
 async function labelBoxes(page: Page): Promise<ReadonlyArray<LabelBox>> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
+  await twoFrames(page);
   return page.locator("svg.scene-labels g.scene-label").evaluateAll((groups) =>
     groups.map((group) => {
       const pill = group.querySelector("rect")?.getBoundingClientRect();
@@ -100,33 +96,12 @@ const BRIDGE_Z = -240;
 const BESIDE: LatticePoint = { x: 0, z: 160 };
 const STATION = "my-station.ldr";
 
-function usersModel(name: string, lines: ReadonlyArray<string>): string {
-  return [
-    `0 ${name}, a user's own model`,
-    `0 Name: ${name}`,
-    "0 Author: lug-layout e2e (a user's model written at test time from official parts)",
-    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    ...lines,
-    "",
-  ].join("\n");
-}
-
-async function heightLabels(page: Page, skipPreview = false): Promise<ReadonlyArray<string>> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
+async function heightLabels(page: Page): Promise<ReadonlyArray<string>> {
+  await twoFrames(page);
   return page
     .locator('svg.scene-labels g.scene-label[data-kind="height"][visibility="visible"]')
-    .evaluateAll(
-      (groups, skip) =>
-        groups
-          .filter((group) => group.checkVisibility())
-          .filter((group) => !skip || group.getAttribute("data-label") !== "height:preview")
-          .map((group) => group.textContent ?? ""),
-      skipPreview,
+    .evaluateAll((groups) =>
+      groups.filter((group) => group.checkVisibility()).map((group) => group.textContent ?? ""),
     );
 }
 
@@ -147,7 +122,7 @@ test("a user's own raised bridge keeps one height label outside the track tool, 
   const bridgeFile = test.info().outputPath(BRIDGE);
   await writeFile(
     bridgeFile,
-    usersModel(BRIDGE, [
+    userFile(BRIDGE, [
       ...[-300, -100, 100, 300].flatMap((x) => [
         `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
         `1 4 ${x} -24 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
@@ -162,7 +137,7 @@ test("a user's own raised bridge keeps one height label outside the track tool, 
   await editor.escape();
   const laidPlates = [...new Set((await editor.laidTrack()).map((piece) => piece.yPlates))];
   const stationFile = test.info().outputPath(STATION);
-  await writeFile(stationFile, usersModel(STATION, ["1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]));
+  await writeFile(stationFile, userFile(STATION, ["1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]));
   const station = await editor.importModel(stationFile);
   expect(station.status, station.text).toBe("placeable");
   await editor.aim(station.item, BESIDE);

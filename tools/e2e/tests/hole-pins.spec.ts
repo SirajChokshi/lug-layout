@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD } from "./editor-page.ts";
+import { EditorPage, STUD, heldRequests } from "./editor-page.ts";
 
 const MODULE_FILE = "pin-hole-module.ldr";
 const MODULE = [
@@ -24,15 +24,6 @@ const PIN_RECORDS = "**/library-bake/records/**";
 const LAYOUT_MODULE = "**/brick-layout*.wasm";
 const LAYOUT_MODULE_FILE = /\/brick-layout[^/]*\.wasm$/u;
 
-async function heldRequests(page: Page, url: string): Promise<() => void> {
-  const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  await page.context().route(url, async (route) => {
-    await released;
-    await route.fallback();
-  });
-  return release;
-}
-
 async function placedFirstCopy(page: Page): Promise<{ editor: EditorPage; module: string }> {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
@@ -49,16 +40,7 @@ async function placedFirstCopy(page: Page): Promise<{ editor: EditorPage; module
 test("a user's module with empty Technic holes held beside a placed copy snaps where the holes line up, and the click adds the top-ranked part that fits both holes in each pair, listed as loose parts and undone with it in one step", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  const file = test.info().outputPath(MODULE_FILE);
-  await writeFile(file, MODULE);
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  const module = imported.item;
-  await editor.zoom(500);
-  await editor.placeAt(module, { x: 0, z: 0 });
-  await editor.escape();
+  const { editor, module } = await placedFirstCopy(page);
 
   await editor.choose(module);
   const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
@@ -138,12 +120,7 @@ test("a group moved by a brick without holes beside a placed module gets the pin
   const to = await editor.screenOf({ x: MODULE_LDU + STUD, z: GRIP_Z });
   await page.mouse.move(from.sx, from.sy);
   await page.mouse.down();
-  for (let step = 1; step <= 12; step++) {
-    await page.mouse.move(
-      from.sx + ((to.sx - from.sx) * step) / 12,
-      from.sy + ((to.sy - from.sy) * step) / 12,
-    );
-  }
+  await page.mouse.move(to.sx, to.sy, { steps: 12 });
   await expect.poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS }).toMatch(ADDS_PINS);
   await page.screenshot({ path: test.info().outputPath("hole-pins-group-move.png") });
   await page.mouse.up();
@@ -200,7 +177,6 @@ test("a reload while the layout module is still loading waits for it without sto
   await page.reload();
   await moduleAsked;
   await expect(editor.root).toHaveAttribute("data-status", "loading");
-  const whileLoading = await editor.root.getAttribute("data-status");
   await page.screenshot({ path: test.info().outputPath("hole-pins-reload-waits-for-layout.png") });
   release();
   await editor.reopened();
@@ -217,14 +193,12 @@ test("a reload while the layout module is still loading waits for it without sto
   const placed = await editor.poses();
 
   expect({
-    whileLoading,
     modules: placed.filter((pose) => pose.item === module).map(({ x, z }) => [x, z]),
     pins: placed
       .filter((pose) => pose.item !== module)
       .map(({ x, z }) => [x, z])
       .toSorted((a, b) => (a[1] ?? 0) - (b[1] ?? 0)),
   }).toEqual({
-    whileLoading: "loading",
     modules: [
       [0, 0],
       [MODULE_LDU, 0],

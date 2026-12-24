@@ -1,18 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import {
   EditorPage,
   TRACK_ITEM,
   chooseShellMode,
   curveFarthestFrom,
-  isCurve,
   nearestLattice,
-  routeMiddle,
+  straightNearest,
 } from "./editor-page.ts";
+import { MY_WAGONS } from "./user-models.ts";
 
-const MY_WAGONS = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
-);
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
@@ -32,11 +28,7 @@ test("Play pairs a builder's switch lever already under a resting cursor when Pl
   if (!east || !west) throw new Error("a straight run has two ends");
   await editor.dragTrack(nearestLattice(east), nearestLattice(west));
   await editor.escape();
-  const middle = (await editor.trackRoutes())
-    .filter((route) => !isCurve(route))
-    .map(routeMiddle)
-    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
-  if (!middle) throw new Error("the oval has no straight");
+  const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
   await editor.placeAt(RIGHT_SWITCH, middle);
   await editor.escape();
   const wagons = await editor.importModel(MY_WAGONS);
