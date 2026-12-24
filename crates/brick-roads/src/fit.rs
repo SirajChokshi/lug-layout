@@ -1,5 +1,4 @@
 const MEMO_SLOTS: usize = 1 << 12;
-const FIRST_MEMO_SLOTS: usize = 1 << 6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoadFit {
@@ -37,7 +36,6 @@ struct Entry {
 pub(crate) struct FitMemo {
     generation: u32,
     entries: Vec<Option<Entry>>,
-    remembered: usize,
 }
 
 fn slot_of(key: &FitKey, slots: usize) -> usize {
@@ -54,8 +52,7 @@ impl FitMemo {
     pub fn new() -> FitMemo {
         FitMemo {
             generation: 1,
-            entries: vec![None; FIRST_MEMO_SLOTS],
-            remembered: 0,
+            entries: vec![None; MEMO_SLOTS],
         }
     }
 
@@ -65,7 +62,6 @@ impl FitMemo {
             self.generation = 1;
             self.entries.fill(None);
         }
-        self.remembered = 0;
     }
 
     pub fn recall(&self, key: &FitKey) -> Option<(Known, RoadFit)> {
@@ -75,17 +71,6 @@ impl FitMemo {
     }
 
     pub fn remember(&mut self, key: FitKey, known: Known, fit: RoadFit) {
-        self.remembered += 1;
-        if self.remembered > self.entries.len() && self.entries.len() < MEMO_SLOTS {
-            let grown = (self.entries.len() * 2).min(MEMO_SLOTS);
-            let old = std::mem::replace(&mut self.entries, vec![None; grown]);
-            for entry in old.into_iter().flatten() {
-                if entry.generation == self.generation {
-                    let slot = slot_of(&entry.key, grown);
-                    self.entries[slot] = Some(entry);
-                }
-            }
-        }
         let slot = slot_of(&key, self.entries.len());
         self.entries[slot] = Some(Entry {
             generation: self.generation,

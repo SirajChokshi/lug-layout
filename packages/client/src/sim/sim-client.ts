@@ -8,7 +8,8 @@ import type {
   SimRequest,
 } from "@brr/sim";
 import { inject, injectable } from "inversify";
-import { SIM_WORKER_PORT } from "../tokens.ts";
+import { ENGINE_MODULES, SIM_WORKER_PORT } from "../tokens.ts";
+import type { IEngineModules } from "../engine/engine-modules.ts";
 
 export interface ISimClient {
   load(load: SimLoad): Promise<SimLoaded>;
@@ -29,7 +30,10 @@ export class SimWorkerProxy implements ISimClient {
   private latest: SimFrameMessage | null = null;
   private readonly frameWaiters: Array<(frame: SimFrameMessage) => void> = [];
 
-  constructor(@inject(SIM_WORKER_PORT) port: RpcPort) {
+  constructor(
+    @inject(SIM_WORKER_PORT) port: RpcPort,
+    @inject(ENGINE_MODULES) private readonly engine: IEngineModules,
+  ) {
     this.endpoint = new RpcEndpoint(port, SIM_PROTOCOL);
     this.endpoint.listen((reply) => {
       if (reply.kind !== "frame") return;
@@ -44,7 +48,8 @@ export class SimWorkerProxy implements ISimClient {
 
   async load(load: SimLoad): Promise<SimLoaded> {
     this.latest = null;
-    const reply = await this.endpoint.request({ kind: "load", load });
+    const engine = await this.engine.module("sim");
+    const reply = await this.endpoint.request({ kind: "load", load, engine });
     if (reply.kind !== "loaded") throw unexpected(reply, "loaded");
     return reply.loaded;
   }
