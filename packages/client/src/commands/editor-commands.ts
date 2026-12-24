@@ -114,6 +114,7 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "world-versions",
   "export-ldraw",
 ] as const;
 
@@ -343,6 +344,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",
+  },
+  {
+    id: "world-versions",
+    title: "Versions…",
+    group: "File",
+    keys: [],
+    keywords: "version snapshot compare diff changes history backup revision",
   },
   {
     id: "export-ldraw",
@@ -1073,6 +1081,7 @@ function worldBlocker(
   switch (id) {
     case "new-world":
     case "open-world":
+    case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;

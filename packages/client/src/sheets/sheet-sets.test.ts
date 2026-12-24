@@ -1,6 +1,7 @@
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { planEditOutcome } from "../outcomes/plan-outcome.ts";
 import { BASE_LAYER } from "@brr/schema/world";
 import { NO_PLANS, planStateOf, tableIdOf, withPlanState } from "../plan/plan-document.ts";
@@ -8,6 +9,8 @@ import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
 import type { StoredSheetSets } from "./sheet-sets.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function container(): Container {
   const services = new Container();
@@ -18,6 +21,7 @@ function container(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(services);
   return services;
 }
 

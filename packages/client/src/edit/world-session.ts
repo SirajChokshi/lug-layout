@@ -58,6 +58,7 @@ import {
   type LeftOutPieceV2,
   type NoteRecordV2,
   type KitIndexEntry,
+  type WorldVersionEntry,
   type KitLibrary,
   type NoteShardV2,
   type PlacementRecordV1,
@@ -75,6 +76,7 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  MOST_VERSIONS,
   ASSET_CACHE,
   BAKE_CACHE,
   PERSISTENCE_REQUESTS,
@@ -358,6 +360,14 @@ export function readOnlyReason(
   return view.opening === null ? REASON.readOnly : REASON.stillOpening;
 }
 
+export interface VersionComparison {
+  readonly version: number;
+  readonly name: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly moved: number;
+}
+
 export interface WorldSessionView {
   readonly world: WorldFileView | null;
   readonly opening: WorldOpeningView | null;
@@ -494,10 +504,19 @@ export interface IEditedWorld extends IPlanSheetSource {
     imports: ReadonlyArray<ImportedFile>,
   ): ReadonlyArray<string>;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
+  compareWith(
+    compared: {
+      readonly version: number;
+      readonly name: string;
+      readonly stored: StoredContents;
+    } | null,
+  ): Promise<void>;
 }
 
 export interface IWorldFiles {
   readonly worldNameMaxLength: number;
+  readonly versionsLimit: number;
+  readonly versions: ReadonlyArray<WorldVersionEntry>;
   worldNameIssue(name: string): string | null;
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
@@ -506,6 +525,9 @@ export interface IWorldFiles {
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
+  saveVersion(name: string): Promise<boolean>;
+  compareWithVersion(version: number | null): Promise<boolean>;
+  removeVersion(version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
@@ -686,6 +708,9 @@ const FILE_ACTIONS = {
     name: "Discard the unsaved edits",
     done: "Went back to the last save of",
   },
+  "saving the version": { name: "Save the version", done: "Saved version" },
+  "comparing versions": { name: "Compare versions", done: "Compared" },
+  "deleting the version": { name: "Delete the version", done: "Deleted version" },
   "opening the starter": { name: "Open the starter world", done: "Opened starter world" },
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
 
@@ -1134,6 +1159,12 @@ class ViewRecord implements SavedViewV1 {
 @injectable()
 export class WorldSession implements IWorldSession {
   readonly worldNameMaxLength = WORLD_NAME_MAX_LENGTH;
+  readonly versionsLimit = MOST_VERSIONS;
+  private savedVersions: ReadonlyArray<WorldVersionEntry> = [];
+
+  get versions(): ReadonlyArray<WorldVersionEntry> {
+    return this.savedVersions;
+  }
   private readonly listeners = new Set<() => void>();
   private state: WorldSessionView = {
     world: null,
@@ -1200,6 +1231,7 @@ export class WorldSession implements IWorldSession {
   private readonly refusedFiles = new Map<string, LibraryImport>();
   private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
+  private comparedVersion: number | null = null;
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
@@ -2031,7 +2063,11 @@ export class WorldSession implements IWorldSession {
 
   private async refreshWorlds(): Promise<void> {
     if (this.state.storageError !== null) return;
-    this.update({ worlds: await this.repository.list(), kits: await this.repository.kits() });
+    const id = this.current?.id ?? null;
+    const worlds = await this.repository.list();
+    const kits = await this.repository.kits();
+    this.savedVersions = id === null ? [] : await this.repository.versions(id);
+    this.update({ worlds, kits });
   }
 
   private async openFirstWorld(): Promise<void> {
@@ -2250,7 +2286,11 @@ export class WorldSession implements IWorldSession {
     this.copyLost = false;
     this.openingModels = null;
     this.openedWhenIn = null;
+    this.savedVersions = [];
     this.update({ fileError: null, opening: null, storageWarnings: [] });
+    this.comparedVersion = null;
+    void this.editedWorld().compareWith(null);
+    if (current.id !== null) void this.listVersions(current.id);
     this.syncUnsaved();
     this.watchStoredCopy();
   }
@@ -3012,6 +3052,87 @@ export class WorldSession implements IWorldSession {
     } finally {
       lease.release();
     }
+  }
+
+  private async listVersions(id: string): Promise<void> {
+    if (this.state.storageError !== null) return;
+    const versions = await this.repository.versions(id);
+    if (this.current?.id !== id) return;
+    this.savedVersions = versions;
+    this.update({});
+  }
+
+  saveVersion(name: string): Promise<boolean> {
+    return this.fileAction("saving the version", async () => {
+      const id = this.current?.id ?? null;
+      if (id === null || this.state.storageError !== null) {
+        throw new Error("storage is unavailable");
+      }
+      if (worldReadOnly(this.state)) {
+        throw new Error("this world is read-only here");
+      }
+      const issue = this.worldNameIssue(name);
+      if (issue !== null) throw new Error(`the name ${issue}`);
+      const trimmed = name.trim();
+      const taken = new Set(this.savedVersions.map((saved) => saved.name));
+      let number = this.savedVersions.length + 1;
+      while (taken.has(`Version ${number}`)) number++;
+      await this.repository.saveVersion(id, trimmed === "" ? `Version ${number}` : trimmed);
+      await this.listVersions(id);
+    });
+  }
+
+  removeVersion(version: number): Promise<boolean> {
+    return this.fileAction(
+      "deleting the version",
+      async () => {
+        const id = this.current?.id ?? null;
+        if (id === null || this.state.storageError !== null) {
+          throw new Error("storage is unavailable");
+        }
+        if (worldReadOnly(this.state)) throw new Error("this world is read-only here");
+        await this.repository.removeVersion(id, version);
+        if (this.comparedVersion === version) {
+          this.comparedVersion = null;
+          await this.editedWorld().compareWith(null);
+        }
+        await this.listVersions(id);
+      },
+      true,
+      false,
+    );
+  }
+
+  compareWithVersion(version: number | null): Promise<boolean> {
+    return this.fileAction(
+      "comparing versions",
+      async () => {
+        if (version === null) {
+          this.comparedVersion = null;
+          await this.editedWorld().compareWith(null);
+          return;
+        }
+        const id = this.current?.id ?? null;
+        const entry = this.savedVersions.find((saved) => saved.version === version);
+        if (id === null || !entry) throw new Error(`version ${version} isn't saved`);
+        const read = await this.repository.readVersion(id, entry.version);
+        if (!read.ok) throw new Error(issueText(read.issues));
+        const stored = storedContents(read.value.manifest, read.value.shards, read.value.notes);
+        if (!stored.ok) throw new Error(issueText(stored.issues));
+        await this.ensureImports(
+          stored.value,
+          (sha256) => this.repository.importedFile(sha256),
+          null,
+        );
+        await this.editedWorld().compareWith({
+          version: entry.version,
+          name: entry.name,
+          stored: stored.value,
+        });
+        this.comparedVersion = entry.version;
+      },
+      true,
+    );
   }
 
   async exportWorld(): Promise<ReportedWorldExport> {

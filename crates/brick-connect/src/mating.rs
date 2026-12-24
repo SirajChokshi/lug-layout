@@ -1,11 +1,12 @@
 use crate::faces::{
     FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 use crate::model::Gender;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const DIMENSIONS: usize = 3;
+const DIRECTIONLESS_AXES: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -27,6 +28,16 @@ struct SnapSection {
     size: f64,
     male: Reading,
     female: Reading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TwinProfile {
+    pub directionless: bool,
+    pub role: Option<u8>,
+    pub span_lead: f64,
+    pub span_reach: f64,
+    pub family: u64,
+    pub axes: [u8; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +152,45 @@ impl SnapShape {
         self.length
     }
 
+    pub fn sphere(&self) -> bool {
+        matches!(self.sections.as_slice(), [only] if only.code == SPHERE)
+    }
+
+    pub fn ball(&self) -> bool {
+        self.sphere() && self.caps & crate::faces::CAP_DIRECTED == 0
+    }
+
+    pub fn group_only(&self) -> bool {
+        self.caps & crate::faces::CAP_GROUP_ONLY != 0
+    }
+
+    pub fn twin_profile(&self) -> TwinProfile {
+        let radius = self.widest_male().max(self.widest_female());
+        let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
+        let sections: Vec<FaceSection> = self.sections().collect();
+        if let (Some(male), Some(female)) = (
+            crate::faces::ball_direction(&sections, self.caps, Gender::Male),
+            crate::faces::ball_direction(&sections, self.caps, Gender::Female),
+        ) {
+            return TwinProfile {
+                directionless: true,
+                role: Some(ROUND),
+                span_lead: radius * sixteenths,
+                span_reach: 2.0 * radius * sixteenths,
+                family: radius.to_bits(),
+                axes: [male + DIRECTIONLESS_AXES, female + DIRECTIONLESS_AXES],
+            };
+        }
+        TwinProfile {
+            directionless: false,
+            role: None,
+            span_lead: 0.0,
+            span_reach: self.length * sixteenths,
+            family: 0,
+            axes: [0, 0],
+        }
+    }
+
     pub fn caps(&self) -> u8 {
         self.caps
     }
@@ -223,6 +273,13 @@ fn inside(inner: f64, outer: f64) -> Fit {
 }
 
 fn containment(male: Reading, female: Reading) -> Fit {
+    if male.code == SPHERE || female.code == SPHERE {
+        return if male.code == SPHERE && female.code == SPHERE && male.size == female.size {
+            Fit::Touching
+        } else {
+            Fit::Misfit
+        };
+    }
     let symmetric = has_reading(male.code);
     match female.code {
         AXLE if male.code == AXLE => inside(male.size, female.size),
@@ -293,7 +350,11 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
         (Gender::Female, Gender::Male) => (b, a),
         _ => return None,
     };
-    let offset = axial_offset(male.pose, female.pose)?;
+    let offset = if male.shape.ball() && female.shape.ball() {
+        (male.pose.sixteenths == female.pose.sixteenths).then_some(0)?
+    } else {
+        axial_offset(male.pose, female.pose)?
+    };
     let engaged = i32::try_from(offset)
         .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
     engaged.then_some(offset)
@@ -312,6 +373,12 @@ impl<'s> Mate<'s> {
     pub fn offsets(&self) -> EngagedOffsets {
         let mut engaged = EngagedOffsets::default();
         if self.male.group != self.female.group {
+            return engaged;
+        }
+        if self.male.sphere() || self.female.sphere() {
+            if self.spheres_meet() {
+                engaged.add(0, 0);
+            }
             return engaged;
         }
         let travel = (self.male.length - self.female.length) * f64::from(SIXTEENTHS_PER_LDU);
@@ -340,6 +407,18 @@ impl<'s> Mate<'s> {
             }
         }
         engaged
+    }
+
+    fn spheres_meet(&self) -> bool {
+        let (Some(male), Some(female)) = (self.male.sections.first(), self.female.sections.first())
+        else {
+            return false;
+        };
+        self.male.sphere()
+            && self.female.sphere()
+            && self.male.ball() == self.female.ball()
+            && (male.male.size == female.female.size
+                || (self.male.group_only() && self.female.group_only()))
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {

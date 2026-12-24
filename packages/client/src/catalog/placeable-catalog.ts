@@ -747,6 +747,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     undrawnParts: [],
   };
   private slots: CatalogSlot[] = [];
+  private refsOf: CatalogSlot[] | null = null;
+  private refList: ReadonlyArray<string> = [];
   private realSetInputs: Promise<RealSetInputs | null> | null = null;
   private movedRefs: ReadonlyMap<string, string> = new Map();
   private trackPieceParts: ReadonlyMap<string, ItemPart> = new Map();
@@ -965,7 +967,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   refs(): ReadonlyArray<string> {
-    return this.slots.map((slot) => slot.group);
+    const slots = this.slots;
+    if (this.refsOf !== slots || this.refList.length !== slots.length) {
+      this.refsOf = slots;
+      this.refList = slots.map((slot) => slot.group);
+    }
+    return this.refList;
   }
 
   resolveRef(ref: string, color: number): PlacementTarget | null {

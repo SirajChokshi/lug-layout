@@ -190,6 +190,7 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 |---|---|---|---|
 | Compiler | `brick-compile-wasm`, `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import |
 | Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `brick-layout.wasm` | the main thread, loaded at editor start (later the layout worker) |
+| Sim | `brick-sim-wasm`, `wasm32-unknown-unknown` | `brick-sim.wasm` | the sim worker, from when Play loads |
 
 - **Host interface.** Both modules target `wasm32-unknown-unknown`, so no host randomness, environment or file reaches either, and `@brr/engine-wasm`'s `build` is one cargo invocation.
   - The layout module imports nothing.
