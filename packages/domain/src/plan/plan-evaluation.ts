@@ -1,3 +1,4 @@
+import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
@@ -307,7 +308,10 @@ class RegionState {
         continue;
       }
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
+      const placement = placementOf(rows, row, runOf(row), connections, describe);
+      runScene(this.ctx);
+      placementIssues(this.ctx, placement, issues);
+      addRunIssues(this.ctx, placement, issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -356,7 +360,10 @@ class RegionState {
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
+    const placement = placementOf(rows, row, null, connections, describe);
+    runScene(this.ctx);
+    placementIssues(this.ctx, placement, issues);
+    addRunIssues(this.ctx, placement, issues);
     return { issues, written };
   }
 }
@@ -1453,8 +1460,41 @@ export class PlanEvaluation {
     if (regionsIn === 0) this.sandboxCount++;
   }
 
+  recountRuns(): boolean {
+    let changed = false;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      if ((this.rows.carried[row] ?? null)?.runs == null) continue;
+      const wasUnreadable = this.beginRewrite(row);
+      this.endRewrite(row, wasUnreadable);
+      changed = true;
+    }
+    if (changed) this.version++;
+    return changed;
+  }
+
+  pendingRuns(): number {
+    let pending = 0;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      const runs = (this.rows.carried[row] ?? null)?.runs as CarriedRuns | null | undefined;
+      if (!runs) continue;
+      for (const state of this.regions) {
+        if (state.inside[row] !== 1) continue;
+        if (runs.lookup === null || runs.lookup.verdict(runScene(state.ctx), []) === null)
+          pending++;
+      }
+    }
+    return pending;
+  }
+
   private issueCountOf(state: RegionState, row: number): number {
-    return placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    const count = placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    if ((this.rows.carried[row] ?? null)?.runs == null) return count;
+    const placement = placementOf(this.rows, row, null, null, null);
+    const issues: PlanIssue[] = [];
+    placementIssues(state.ctx, placement, issues);
+    const exact = issues.length;
+    addRunIssues(state.ctx, placement, issues);
+    return count + issues.length - exact;
   }
 
   private withdraw(row: number): void {

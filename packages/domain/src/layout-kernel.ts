@@ -10,9 +10,9 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 31;
+export const LAYOUT_PROTOCOL = 37;
 const UNDECIDED_COVER = -1;
-export const UNKNOWN_COVER_SET = -160;
+export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -327,6 +327,41 @@ function writeNetworkCoefficients(
   }
 }
 
+export interface TrackEndsOfModel {
+  readonly trackEndCount: number;
+  readonly trackHeading: ArrayLike<number>;
+  readonly trackPosition: ArrayLike<number>;
+  readonly trackYPlates: ArrayLike<number>;
+  readonly trackInstance: ArrayLike<number>;
+}
+
+const EDIT_HELD_END_WORDS = NETWORK_POSE_WORDS + 2;
+
+export function ownedEndsWords(model: TrackEndsOfModel): number {
+  return 2 + model.trackEndCount * EDIT_HELD_END_WORDS;
+}
+
+export function writeOwnedEnds(
+  words: Uint32Array,
+  at: number,
+  owner: number,
+  model: TrackEndsOfModel,
+): number {
+  words[at++] = owner;
+  words[at++] = model.trackEndCount;
+  for (let e = 0; e < model.trackEndCount; e++) {
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const coefficient = model.trackPosition[e * ZETA_COEFFICIENTS + k] ?? 0;
+      words[at++] = coefficient >>> 0;
+      words[at++] = coefficient < 0 ? UINT32_MAX : 0;
+    }
+    words[at++] = model.trackHeading[e] ?? 0;
+    words[at++] = checkNetworkWord(model.trackYPlates[e] ?? 0, "height") >>> 0;
+    words[at++] = checkNetworkId((model.trackInstance[e] ?? -1) >>> 0, "instance");
+  }
+  return at;
+}
+
 export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
   writeNetworkCoefficients(words, at, pose.position);
   words[at + NETWORK_POSITION_WORDS] = pose.heading;
@@ -336,6 +371,14 @@ const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
+const UNMEASURED_RAIL = "-";
+export const RAILS_MIXED = 2;
+export const RAILS_BAND_ONLY = 3;
+export interface KernelEndRail {
+  readonly inner: string | null;
+  readonly outer: string | null;
+  readonly riders: ReadonlyArray<string> | null;
+}
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
@@ -371,12 +414,34 @@ export interface KernelLaidPiece {
 
 const LADDER_PIECE_WORDS = 2 + ZETA_COEFFICIENTS;
 
+export interface KernelLaidAt {
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
+export interface KernelSwap {
+  readonly freshEnds: ReadonlyArray<Pose16>;
+  readonly laidEnds: ReadonlyArray<Pose16>;
+  readonly laid: ReadonlyArray<KernelLaidAt>;
+}
+
+export interface KernelSwapped {
+  readonly pose: KernelZetaPose;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
+const SWAP_WORDS = 1 + NETWORK_POSE_WORDS + 2;
+const SWAPPED = 1;
+
 export interface KernelFitMiss {
   readonly aside: number;
   readonly along: number;
   readonly nearer: boolean;
 }
 const WORD_SHIFT = 2;
+const FLOAT_BYTES = 8;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -439,7 +504,10 @@ export interface LayoutExports {
   readonly brr_layout_track_kit_drop: Call;
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
+  readonly brr_layout_track_rail_meetings: Call;
   readonly brr_layout_track_ladder: Call;
+  readonly brr_layout_track_swap: Call;
+  readonly brr_layout_track_run_frame: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -487,6 +555,7 @@ export interface LayoutExports {
   readonly brr_layout_support_clear: Call;
   readonly brr_layout_support_holdees: Call;
   readonly brr_layout_support_settle: Call;
+  readonly brr_layout_edits: Call;
   readonly brr_layout_cover: Call;
   readonly brr_layout_volumes_new: Call;
   readonly brr_layout_volumes_drop: Call;
@@ -521,6 +590,10 @@ export interface LayoutExports {
   readonly brr_layout_place: Call;
   readonly brr_layout_unplace: Call;
   readonly brr_layout_clear: Call;
+  readonly brr_layout_changes_hold: Call;
+  readonly brr_layout_changes_release: Call;
+  readonly brr_layout_changes_compare: Call;
+  readonly brr_layout_changes_out: Call;
   readonly brr_layout_hold: Call;
   readonly brr_layout_release: Call;
   readonly brr_layout_snap: Call;
@@ -595,7 +668,10 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_kit_drop",
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
+  "brr_layout_track_rail_meetings",
   "brr_layout_track_ladder",
+  "brr_layout_track_swap",
+  "brr_layout_track_run_frame",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -643,6 +719,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_support_clear",
   "brr_layout_support_holdees",
   "brr_layout_support_settle",
+  "brr_layout_edits",
   "brr_layout_cover",
   "brr_layout_volumes_new",
   "brr_layout_volumes_drop",
@@ -677,6 +754,10 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_place",
   "brr_layout_unplace",
   "brr_layout_clear",
+  "brr_layout_changes_hold",
+  "brr_layout_changes_release",
+  "brr_layout_changes_compare",
+  "brr_layout_changes_out",
   "brr_layout_hold",
   "brr_layout_release",
   "brr_layout_snap",
@@ -775,7 +856,10 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
+    brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
+    brr_layout_track_swap: take("brr_layout_track_swap"),
+    brr_layout_track_run_frame: take("brr_layout_track_run_frame"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -836,6 +920,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_support_clear: take("brr_layout_support_clear"),
     brr_layout_support_holdees: take("brr_layout_support_holdees"),
     brr_layout_support_settle: take("brr_layout_support_settle"),
+    brr_layout_edits: take("brr_layout_edits"),
     brr_layout_cover: take("brr_layout_cover"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
@@ -857,6 +942,10 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_place: take("brr_layout_place"),
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_changes_hold: take("brr_layout_changes_hold"),
+    brr_layout_changes_release: take("brr_layout_changes_release"),
+    brr_layout_changes_compare: take("brr_layout_changes_compare"),
+    brr_layout_changes_out: take("brr_layout_changes_out"),
     brr_layout_hold: take("brr_layout_hold"),
     brr_layout_release: take("brr_layout_release"),
     brr_layout_snap: take("brr_layout_snap"),
@@ -1259,6 +1348,21 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   overlap: 2,
 };
 
+export type EditCheckOp = "strand" | "support" | "keeps" | "holders" | "partners";
+
+const EDIT_CHECK_OP: Readonly<Record<EditCheckOp, number>> = {
+  strand: 0,
+  support: 1,
+  keeps: 2,
+  holders: 3,
+  partners: 4,
+};
+
+export interface EditsStaging {
+  words: Uint32Array;
+  at: number;
+}
+
 export const CHECK_ANSWER = {
   votes: 0,
   accepted: 1,
@@ -1413,6 +1517,179 @@ function checkWindow(window: KernelSnapWindow): void {
   }
 }
 
+const FOOTPRINT_LATTICE = 0;
+const FOOTPRINT_FIELD = 1;
+const FOOTPRINT_HEADER_WORDS = 26;
+const FIELD_Z_WORD = 2 + 4 * 2;
+const CHANGE_SEGMENT_FLOATS = 7;
+const BAD_CHANGES_STAGING = -200;
+const FOOTPRINT_GROWTH = 1024;
+const LONG_SPAN = 2 ** 32;
+const UINT32_MASK = 0xffffffffn;
+const WORD_BITS = 32n;
+
+export const FOOTPRINT_SEGMENT_FLOATS = CHANGE_SEGMENT_FLOATS;
+
+export class KernelChanges {
+  added = 0;
+  removed = 0;
+  moved = 0;
+  segments = new Float64Array(FOOTPRINT_SEGMENT_FLOATS * 16);
+  segmentCount = 0;
+}
+
+export class FootprintColumns {
+  words = new Uint32Array(FOOTPRINT_GROWTH);
+  floats = new Float64Array(FOOTPRINT_GROWTH);
+  wordCount = 0;
+  floatCount = 0;
+  private ringsAt = 0;
+
+  reset(): void {
+    this.wordCount = 1;
+    this.floatCount = 0;
+    this.words[0] = 0;
+  }
+
+  private room(words: number, floats: number): void {
+    if (this.wordCount + words > this.words.length) {
+      const grown = new Uint32Array(Math.max(this.words.length * 2, this.wordCount + words));
+      grown.set(this.words.subarray(0, this.wordCount));
+      this.words = grown;
+    }
+    if (this.floatCount + floats > this.floats.length) {
+      const grown = new Float64Array(Math.max(this.floats.length * 2, this.floatCount + floats));
+      grown.set(this.floats.subarray(0, this.floatCount));
+      this.floats = grown;
+    }
+  }
+
+  private header(
+    item: number,
+    frame: number,
+    turn: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+  ): number {
+    this.room(FOOTPRINT_HEADER_WORDS, 0);
+    const at = this.wordCount;
+    const words = this.words;
+    words.fill(0, at, at + FOOTPRINT_HEADER_WORDS);
+    words[at] = item;
+    words[at + 1] = frame;
+    words[at + 18] = turn;
+    words[at + 19] = yPlates;
+    words[at + 20] = risePlates;
+    words[at + 21] = unitsPerLdu;
+    this.ringsAt = at + 25;
+    this.wordCount = at + FOOTPRINT_HEADER_WORDS;
+    words[0] = (words[0] ?? 0) + 1;
+    return at;
+  }
+
+  private coefficient(at: number, value: bigint): void {
+    const bits = BigInt.asUintN(64, value);
+    this.words[at] = Number(bits & UINT32_MASK);
+    this.words[at + 1] = Number(bits >> WORD_BITS);
+  }
+
+  lattice(
+    item: number,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+  ): void {
+    const at = this.header(item, FOOTPRINT_LATTICE, rot, yPlates, 0, 1);
+    this.writeLong(at + 2, x);
+    this.writeLong(at + FIELD_Z_WORD, z);
+    this.localBox(minX, minZ, maxX, maxZ);
+  }
+
+  private writeLong(at: number, value: number): void {
+    const high = Math.floor(value / LONG_SPAN);
+    this.words[at] = value - high * LONG_SPAN;
+    this.words[at + 1] = high;
+  }
+
+  seat(offsetLdu: number, seat: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 22] = offsetLdu;
+    this.words[at + 23] = seat;
+  }
+
+  localBox(minX: number, minZ: number, maxX: number, maxZ: number): void {
+    if (!(minX <= maxX && minZ <= maxZ)) return;
+    this.room(1, 8);
+    const words = this.words;
+    words[this.ringsAt] = 1;
+    words[this.wordCount++] = 4;
+    const floats = this.floats;
+    let f = this.floatCount;
+    floats[f++] = minX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = maxZ;
+    floats[f++] = minX;
+    floats[f++] = maxZ;
+    this.floatCount = f;
+  }
+
+  placed(outlines: Float64Array, stride: number, count: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 21] = 1;
+    this.words[at + 24] = 1;
+    this.room(count, count * stride);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = count;
+    for (let r = 0; r < count; r++) {
+      words[this.wordCount++] = stride / 2;
+      for (let k = 0; k < stride; k++) floats[this.floatCount++] = outlines[r * stride + k] ?? 0;
+    }
+  }
+
+  field(
+    item: number,
+    position: ReadonlyArray<bigint>,
+    heading: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+    rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  ): void {
+    const at = this.header(item, FOOTPRINT_FIELD, heading, yPlates, risePlates, unitsPerLdu);
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const value = position[k] ?? 0n;
+      const exact = Number(value);
+      if (Number.isSafeInteger(exact)) this.writeLong(at + 2 + 2 * k, exact);
+      else this.coefficient(at + 2 + 2 * k, value);
+    }
+    let points = 0;
+    for (let r = 0; r < rings.length; r++) points += rings[r]?.length ?? 0;
+    this.room(rings.length, 2 * points);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = rings.length;
+    for (let r = 0; r < rings.length; r++) {
+      const ring = rings[r] ?? [];
+      words[this.wordCount++] = ring.length;
+      for (let v = 0; v < ring.length; v++) {
+        const point = ring[v];
+        floats[this.floatCount++] = point?.[0] ?? 0;
+        floats[this.floatCount++] = point?.[1] ?? 0;
+      }
+    }
+  }
+}
+
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
   private words: Uint32Array;
@@ -1431,6 +1708,7 @@ export class LayoutKernel {
   private candidateBuffer: ArrayBuffer | null = null;
   private floatView = new Float64Array(0);
   private wordView = new Uint32Array(0);
+  private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
   private mirrored: KernelShapes | null = null;
   private shapesSent = 0;
@@ -1658,6 +1936,13 @@ export class LayoutKernel {
     return joins;
   }
 
+  settleMemory(): void {
+    this.memoryWords();
+    this.memoryInts();
+    this.memoryFloats();
+    this.viewMemory();
+  }
+
   private memoryWords(): Uint32Array {
     const { buffer } = this.exports.memory;
     if (this.words.buffer !== buffer) this.words = new Uint32Array(buffer);
@@ -1800,6 +2085,20 @@ export class LayoutKernel {
     this.exports.brr_layout_track_kit_drop(handle);
   }
 
+  trackRailMeetings(rails: ReadonlyArray<KernelEndRail>): Uint8Array {
+    const text = rails
+      .map(
+        (rail) =>
+          `${rail.inner ?? UNMEASURED_RAIL} ${rail.outer ?? UNMEASURED_RAIL} ${rail.riders === null ? UNMEASURED_RAIL : rail.riders.join(",")}`,
+      )
+      .join("\n");
+    const count = this.exports.brr_layout_track_rail_meetings(rails.length, this.stageText(text));
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    return Uint8Array.from({ length: count * count }, (_, i) => words[at + i] ?? 0);
+  }
+
   trackEndMiss(
     held: KernelZetaPose,
     heldPlates: number,
@@ -1835,6 +2134,19 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  runFrame(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_track_run_frame(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {
@@ -1873,6 +2185,54 @@ export class LayoutKernel {
       return {
         piece: ints[first] ?? 0,
         placement: { position, heading: ints[first + 1 + ZETA_COEFFICIENTS] ?? 0 },
+      };
+    });
+  }
+
+  trackSwap({ freshEnds, laidEnds, laid }: KernelSwap): ReadonlyArray<KernelSwapped | null> {
+    const words = new Uint32Array(
+      3 +
+        (freshEnds.length + laidEnds.length) * NETWORK_POSE_WORDS +
+        laid.length * (NETWORK_POSE_WORDS + 2),
+    );
+    let at = 0;
+    const putEnds = (ends: ReadonlyArray<Pose16>): void => {
+      words[at++] = ends.length;
+      for (const end of ends) {
+        writeNetworkPose(words, at, end);
+        at += NETWORK_POSE_WORDS;
+      }
+    };
+    putEnds(freshEnds);
+    putEnds(laidEnds);
+    words[at++] = laid.length;
+    for (const { pose, yPlates, rise } of laid) {
+      writeNetworkPose(words, at, pose);
+      at += NETWORK_POSE_WORDS;
+      words[at++] = yPlates;
+      words[at++] = rise;
+    }
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_swap(words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const unsigned = this.memoryWords();
+    return Array.from({ length: count }, (_, k) => {
+      const first = out + k * SWAP_WORDS;
+      if ((unsigned[first] ?? 0) !== SWAPPED) return null;
+      const position = Array.from({ length: ZETA_COEFFICIENTS }, (_unused, c) => {
+        const low = first + 1 + NETWORK_COEFFICIENT_WORDS * c;
+        return BigInt.asIntN(
+          NETWORK_COEFFICIENT_BITS,
+          (BigInt(unsigned[low + 1] ?? 0) << NETWORK_WORD_BITS) | BigInt(unsigned[low] ?? 0),
+        );
+      });
+      const headingAt = first + NETWORK_POSE_WORDS;
+      return {
+        pose: { position, heading: ints[headingAt] ?? 0 },
+        yPlates: ints[headingAt + 1] ?? 0,
+        rise: ints[headingAt + 2] ?? 0,
       };
     });
   }
@@ -2999,6 +3359,19 @@ export class LayoutKernel {
     if (status < 0) throw this.failure(status);
   }
 
+  editsStaging(length: number): EditsStaging {
+    const staging = this.editsStaged;
+    staging.at = this.reserveWords(length);
+    staging.words = this.wordView;
+    return staging;
+  }
+
+  edits(op: EditCheckOp, length: number): number {
+    const status = this.exports.brr_layout_edits(EDIT_CHECK_OP[op], length);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
   supportRemove(node: number): void {
     this.exports.brr_layout_support_remove(node);
   }
@@ -3083,6 +3456,46 @@ export class LayoutKernel {
       point[e] = rows[NETWORK_AMONG_WORDS * e + 1] ?? e;
     }
     return { partner, point };
+  }
+
+  holdFootprints(columns: FootprintColumns): void {
+    this.stageFootprints(columns);
+    const held = this.exports.brr_layout_changes_hold(columns.wordCount, columns.floatCount);
+    if (held < 0) throw this.failure(held);
+  }
+
+  releaseFootprints(): void {
+    this.exports.brr_layout_changes_release();
+  }
+
+  compareFootprints(columns: FootprintColumns, guideY: number, changes: KernelChanges): void {
+    this.stageFootprints(columns);
+    const count = this.exports.brr_layout_changes_compare(
+      columns.wordCount,
+      columns.floatCount,
+      guideY,
+    );
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    changes.added = ints[at] ?? 0;
+    changes.removed = ints[at + 1] ?? 0;
+    changes.moved = ints[at + 2] ?? 0;
+    const length = count * CHANGE_SEGMENT_FLOATS;
+    if (changes.segments.length < length) changes.segments = new Float64Array(length * 2);
+    const memory = this.memoryFloats();
+    const from = (this.exports.brr_layout_changes_out() >>> 0) / FLOAT_BYTES;
+    const segments = changes.segments;
+    for (let k = 0; k < length; k++) segments[k] = memory[from + k] ?? 0;
+    changes.segmentCount = count;
+  }
+
+  private stageFootprints(columns: FootprintColumns): void {
+    const from = (this.exports.brr_layout_floats(columns.floatCount) >>> 0) / FLOAT_BYTES;
+    const memory = this.memoryFloats();
+    const floats = columns.floats;
+    for (let k = 0; k < columns.floatCount; k++) memory[from + k] = floats[k] ?? 0;
+    this.stageLeadingWords(columns.words, columns.wordCount);
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {
@@ -3761,6 +4174,8 @@ export class LayoutKernel {
         return new Error("the layout module has no guideway with that handle");
       case UNKNOWN_ENVELOPE:
         return new Error("the layout module has no envelope with that handle");
+      case BAD_CHANGES_STAGING:
+        return new RangeError("the layout module could not read the staged footprints");
       case BAD_ENVELOPE_STAGING:
         return new RangeError("the layout module could not read the staged guideway or envelope");
       case WORK_PENDING:

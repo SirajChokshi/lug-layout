@@ -25,7 +25,7 @@ pub const COVER_EACH: u32 = 8;
 pub const COVER_BOXES: u32 = 9;
 const BOX_FLOATS: usize = 6;
 
-pub const COVER_UNKNOWN_SET: i32 = -160;
+pub const COVER_UNKNOWN_SET: i32 = -186;
 const HELD_KEPT: i32 = 0;
 const HELD_UNSETTLED: i32 = 1;
 const HELD_OFF: i32 = 2;

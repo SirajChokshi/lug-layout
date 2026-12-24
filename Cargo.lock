@@ -188,7 +188,17 @@ dependencies = [
 name = "brick-rolling"
 version = "0.1.0"
 dependencies = [
+ "brick-layout",
+ "brick-math",
  "libm",
+]
+
+[[package]]
+name = "brick-sim-wasm"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+ "lug-engine",
 ]
 
 [[package]]
