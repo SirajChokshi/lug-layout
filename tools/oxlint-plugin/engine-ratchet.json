@@ -8,7 +8,6 @@
   "files": {
     "packages/client/src/catalog/part-solids.ts": 204,
     "packages/client/src/connect/body-index.ts": 142,
-    "packages/client/src/connect/connector-boxes.ts": 276,
     "packages/client/src/connect/connector-lines.ts": 106,
     "packages/client/src/connect/connector-snap.ts": 271,
     "packages/client/src/connect/connector-tables.ts": 142,
@@ -20,7 +19,7 @@
     "packages/client/src/connect/part-boxes.ts": 42,
     "packages/client/src/connect/placeable-volumes.ts": 146,
     "packages/client/src/connect/placement-order.ts": 14,
-    "packages/client/src/connect/placement-search.ts": 879,
+    "packages/client/src/connect/placement-search.ts": 768,
     "packages/client/src/connect/posed-cells.ts": 88,
     "packages/client/src/connect/rest-faces.ts": 47,
     "packages/client/src/connect/stud-solids.ts": 268,
@@ -70,7 +69,7 @@
     "packages/domain/src/connect/track-end-finder.ts": 380,
     "packages/domain/src/level-crossings.ts": 952,
     "packages/domain/src/plan/placed-outline.ts": 421,
-    "packages/domain/src/plan/plan-rules.ts": 2202,
+    "packages/domain/src/plan/plan-rules.ts": 2171,
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 751,
     "packages/domain/src/road-fit.ts": 18,
@@ -801,11 +800,7 @@
     "packages/sim/src/train-clearance.ts": [
       "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
       "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
-      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS",
-      "packages/domain/src/solid-contact.ts#boxesCross",
-      "packages/domain/src/solid-contact.ts#composeAffine",
-      "packages/domain/src/solid-contact.ts#posedBoxBounds",
-      "packages/domain/src/solid-contact.ts#solidsCross"
+      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS"
     ],
     "packages/ui/src/editor-panels.tsx": ["packages/math/src/zeta16.ts#ZETA16_ORDER"],
     "packages/ui/src/plan-panel.tsx": ["packages/domain/src/plan/plan-rules.ts#placementKeyText"],

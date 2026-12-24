@@ -4,6 +4,11 @@ import type { RoutePlanner } from "../routing/route-planner.ts";
 import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
 export const NO_TRAIN = -1;
+export const SWITCH_FREE = 0;
+export const SWITCH_ON = 1;
+export const SWITCH_AHEAD = 2;
+export const SWITCH_BEHIND = 3;
+export type SwitchHold = 0 | 1 | 2 | 3;
 export const BLOCK_CLEARANCE_LDU = STUD_LDU;
 const ARRIVAL_WINDOW_LDU = STUD_LDU;
 
@@ -39,6 +44,8 @@ const SPAN_HI = 1;
 const SPAN_EDGE = 2;
 
 export class BlockKeeper {
+  chain = new Int32Array(3 * 64);
+  chainLength = 0;
   readonly placementOwner: Int32Array;
   readonly blockHeldPieces: Int32Array;
   readonly arrivals: Uint32Array;
@@ -176,23 +183,66 @@ export class BlockKeeper {
     return MODE_NAMES[this.mode[train] ?? MODE_MANUAL] ?? "manual";
   }
 
-  heldSuccessor(train: number, edge: number, switchStates: Uint8Array): number {
-    let seq = this.frontSeq[train] ?? 0;
+  heldChain(train: number, edge: number): void {
     const next = this.ringNext[train] ?? 0;
-    while (seq < next && this.ringEdge[this.slot(train, seq)] !== edge) seq++;
-    if (seq + 1 >= next) return NO_EDGE;
-    const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
-    const switchId = this.blocks.edgeSwitchSetting(following);
-    if (switchId !== NO_SWITCH) {
-      switchStates[switchId] = this.blocks.graph.edgeRoute[following] ?? 0;
+    const limit = next - (this.frontSeq[train] ?? 0);
+    this.chainLength = 0;
+    let current = edge;
+    while (this.chainLength < limit) {
+      let seq = this.frontSeq[train] ?? 0;
+      while (seq < next && this.ringEdge[this.slot(train, seq)] !== current) seq++;
+      if (seq + 1 >= next) break;
+      const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
+      if (following === NO_EDGE) break;
+      const switchId = this.blocks.edgeSwitchSetting(following);
+      const at = this.chainLength * 3;
+      if (at + 2 >= this.chain.length) {
+        const grown = new Int32Array(this.chain.length * 2);
+        grown.set(this.chain);
+        this.chain = grown;
+      }
+      this.chain[at] = following;
+      this.chain[at + 1] = switchId;
+      this.chain[at + 2] =
+        switchId === NO_SWITCH ? 0 : (this.blocks.graph.edgeRoute[following] ?? 0);
+      this.chainLength++;
+      current = following;
     }
-    return following;
   }
 
   switchHolder(switchId: number): number {
     const end = this.blocks.graph.switchEnd[switchId] ?? 0;
     const placement = this.blocks.graph.endPlacement[end] ?? 0;
     return this.placementOwner[placement] ?? NO_TRAIN;
+  }
+
+  switchHold(switchId: number, trains: KeeperTrainBodies): SwitchHold {
+    const holder = this.switchHolder(switchId);
+    if (holder === NO_TRAIN) return SWITCH_FREE;
+    const { graph, edgeLengthLdu } = this.blocks;
+    const placement = graph.endPlacement[graph.switchEnd[switchId] ?? 0] ?? 0;
+    const next = this.ringNext[holder] ?? 0;
+    const frontEdge = trains.trainEdge[holder] ?? 0;
+    let front = this.frontSeq[holder] ?? 0;
+    while (front + 1 < next && this.ringEdge[this.slot(holder, front)] !== frontEdge) front++;
+    const sFront =
+      (this.ringStartS[this.slot(holder, front)] ?? 0) + (trains.trainOffset[holder] ?? 0);
+    trains.solveBody(holder);
+    const sTail = sFront - (trains.trainBodyLength[holder] ?? 0);
+    let hold: SwitchHold = SWITCH_AHEAD;
+    for (let seq = this.ringHead[holder] ?? 0; seq < next; seq++) {
+      const at = this.slot(holder, seq);
+      const edge = this.ringEdge[at] ?? 0;
+      if (this.placementOf(edge) !== placement) continue;
+      const start = this.ringStartS[at] ?? 0;
+      const end = start + (edgeLengthLdu[edge] ?? 0);
+      if (end <= sTail) {
+        if (hold === SWITCH_AHEAD) hold = SWITCH_BEHIND;
+        continue;
+      }
+      if (start <= sFront) return SWITCH_ON;
+    }
+    return hold;
   }
 
   canThrow(switchId: number): boolean {

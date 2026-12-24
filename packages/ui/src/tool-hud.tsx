@@ -6,6 +6,7 @@ import {
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
+  type IEditor,
   type IHotbar,
   type IOutcomes,
   type PlaySnapshot,
@@ -21,6 +22,7 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
+import { VersionLegend } from "./version-legend.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
@@ -31,6 +33,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
+  readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
@@ -302,7 +305,14 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
   );
 }
 
-export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
+export function HotbarDock({
+  editor,
+  snapshot,
+  hotbar,
+  outcomes,
+  shellMode,
+  driving,
+}: HotbarDockProps) {
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
@@ -310,6 +320,9 @@ export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: H
   );
   return (
     <section aria-label="Tool">
+      {editor.comparison !== null && shellMode !== "play" && (
+        <VersionLegend editor={editor} comparison={editor.comparison} />
+      )}
       <OutcomeLine outcomes={outcomes} />
       <div className="hotbar-dock" hidden={shellMode === "play" ? !driving : slots.length === 0}>
         {shellMode === "play" ? (

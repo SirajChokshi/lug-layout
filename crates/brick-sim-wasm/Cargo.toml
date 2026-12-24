@@ -1,0 +1,19 @@
+[package]
+name = "brick-sim-wasm"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+brick-layout.workspace = true
+lug-engine = { workspace = true, features = ["rolling"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
