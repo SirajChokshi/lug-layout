@@ -39,6 +39,11 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
   fireEvent(details, new Event("toggle"));
 
   expect(screen.getByText("Nothing placed")).toBeTruthy();
+  const quiet = {
+    form: screen.queryByRole("form", { name: "Event details" }),
+    glance: details.querySelector(".event-glance")?.textContent,
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Add event details…" }));
   fireEvent.change(field("Title"), { target: { value: "Brickworld 2027" } });
   fireEvent.change(field("Start date"), { target: { value: "2027-06-20" } });
   fireEvent.change(field("End date"), { target: { value: "2027-06-18" } });
@@ -53,11 +58,14 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
     event: events.event(),
     undo: editor.snapshot().history.undo,
     glance: details.querySelector(".event-glance")?.textContent,
-    applyDisabled: apply().disabled,
+    form: screen.queryByRole("form", { name: "Event details" }),
+    shown: details.querySelector('[data-detail="endDate"] dd')?.textContent,
   };
+  fireEvent.click(screen.getByRole("button", { name: "Edit event details…" }));
   act(() => editor.undo(0));
 
-  expect({ blocked, applied, title: field("Title").value, event: events.event() }).toEqual({
+  expect({ quiet, blocked, applied, title: field("Title").value, event: events.event() }).toEqual({
+    quiet: { form: null, glance: "" },
     blocked: {
       issue: "End date comes before the start date.",
       applyDisabled: true,
@@ -67,7 +75,8 @@ it("applies typed details as one undo step, holds Apply while a field has an iss
       event: { title: "Brickworld 2027", startDate: "2027-06-20", endDate: "2027-06-22" },
       undo: "event",
       glance: "Brickworld 2027",
-      applyDisabled: true,
+      form: null,
+      shown: "2027-06-22",
     },
     title: "",
     event: null,
