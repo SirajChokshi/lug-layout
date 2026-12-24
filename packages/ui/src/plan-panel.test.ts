@@ -12,6 +12,7 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
+  type PlanIssue,
   type IPlanService,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -70,7 +71,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -84,7 +89,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -273,6 +278,61 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     applying: 0,
   });
 });
+
+const MY_SPUR = { chunkKey: 7, slot: 0 };
+const MY_LOOP_PIECES = [[0, 0, 0, 320, 8, 160]] as const;
+
+function trackIssue(found: Pick<PlanIssue, "rule" | "end" | "loop">): PlanIssue {
+  return {
+    severity: "error",
+    placements: [MY_SPUR],
+    message: `my yard has a ${found.rule}`,
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+    ...found,
+  };
+}
+
+function withTrackFound(plans: IPlanService): IPlanService {
+  const found = [
+    trackIssue({ rule: "trackOpenEnd", end: { x: 640, z: 320 } }),
+    trackIssue({ rule: "trackReversing", loop: { pieces: MY_LOOP_PIECES, isolated: false } }),
+  ];
+  return new Proxy(plans, {
+    get: (target, key) => (key === "issues" ? () => found : Reflect.get(target, key, target)),
+  });
+}
+
+it.each([
+  { readOnly: true, marked: 0, selectable: 2 },
+  { readOnly: false, marked: 6, selectable: 2 },
+])(
+  "changes track-end and loop marks from the plan's rows only in a world it can edit, and selects a row's placements in either (read-only: $readOnly)",
+  ({ readOnly, marked, selectable }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 160, z: 160 }, "continues");
+    plans.markLoopIsolated(planId, [[640, 0, 0, 960, 8, 160]], true);
+    container.rebind(PLAN_SERVICE).toConstantValue(withTrackFound(plans));
+    renderPanel(container, null, readOnly);
+    const rows = screen.getByRole("region", { name: "Plan issues" });
+    const buttons = [...rows.querySelectorAll<HTMLButtonElement>(".plan-end-actions button")];
+    const usable = buttons.filter((button) => !button.disabled);
+    const frames = within(rows)
+      .getAllByRole<HTMLButtonElement>("button", { name: /my yard/u })
+      .filter((button) => !button.disabled);
+
+    expect({ offered: buttons.length, usable: usable.length, frames: frames.length }).toEqual({
+      offered: 6,
+      usable: marked,
+      frames: selectable,
+    });
+  },
+);
 
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
   const container = clientContainer();

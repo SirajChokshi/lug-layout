@@ -1124,9 +1124,11 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
 function LoopActions({
   issue,
   onMarkLoop,
+  readOnly,
 }: {
   readonly issue: PlanIssue;
   readonly onMarkLoop: MarkLoop;
+  readonly readOnly: boolean;
 }) {
   const isolated = issue.loop?.isolated === true;
   return (
@@ -1135,6 +1137,7 @@ function LoopActions({
       <button
         type="button"
         data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
+        disabled={readOnly}
         onClick={() => onMarkLoop(issue, !isolated)}
       >
         {isolated ? "Unmark" : MARK_LOOP_ISOLATED}
@@ -1150,6 +1153,7 @@ function IssueRow({
   onShow,
   onMarkEnd,
   onMarkLoop,
+  marksReadOnly = false,
 }: {
   readonly issue: PlanIssue;
   readonly selected: ReadonlySet<string>;
@@ -1157,6 +1161,7 @@ function IssueRow({
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
+  readonly marksReadOnly?: boolean;
 }) {
   const { item } = issue;
   const current = coversExactly(selected, issue.placements);
@@ -1196,6 +1201,7 @@ function IssueRow({
               key={kind}
               type="button"
               data-action={`mark-end-${kind}`}
+              disabled={marksReadOnly}
               onClick={() => onMarkEnd(issue, kind)}
             >
               {label}
@@ -1203,7 +1209,9 @@ function IssueRow({
           ))}
         </span>
       )}
-      {issue.loop && onMarkLoop && <LoopActions issue={issue} onMarkLoop={onMarkLoop} />}
+      {issue.loop && onMarkLoop && (
+        <LoopActions issue={issue} onMarkLoop={onMarkLoop} readOnly={marksReadOnly} />
+      )}
     </li>
   );
 }
@@ -1281,6 +1289,7 @@ export function IssueRows({
   onShow,
   onMarkEnd,
   onMarkLoop,
+  marksReadOnly = false,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selection: ReadonlyArray<PlacementKey>;
@@ -1288,6 +1297,7 @@ export function IssueRows({
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
+  readonly marksReadOnly?: boolean;
 }) {
   if (issues.length === 0) return null;
   const selected = new Set(selection.map(placementKeyText));
@@ -1303,6 +1313,7 @@ export function IssueRows({
             onShow={onShow}
             onMarkEnd={onMarkEnd}
             onMarkLoop={onMarkLoop}
+            marksReadOnly={marksReadOnly}
           />
         ) : (
           <IssueGroupRow
@@ -1347,7 +1358,15 @@ function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly
   );
 }
 
-function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+function StaleLoops({
+  plan,
+  plans,
+  readOnly,
+}: {
+  readonly plan: PlanRegion;
+  readonly plans: IPlanService;
+  readonly readOnly: boolean;
+}) {
   const stale = plans.isolatedLoops(plan.id).filter((loop) => loop.stale);
   if (stale.length === 0) return null;
   return (
@@ -1362,6 +1381,7 @@ function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans
             <button
               type="button"
               data-action="unmark-loop"
+              disabled={readOnly}
               onClick={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
             >
               Unmark
@@ -1373,7 +1393,15 @@ function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans
   );
 }
 
-function MarkedEnds({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+function MarkedEnds({
+  plan,
+  plans,
+  readOnly,
+}: {
+  readonly plan: PlanRegion;
+  readonly plans: IPlanService;
+  readonly readOnly: boolean;
+}) {
   const marks = plans.markedEnds(plan.id);
   if (marks.length === 0) return null;
   const { continues, deadEnds } = plans.markedEndCounts(plan.id);
@@ -1385,7 +1413,13 @@ function MarkedEnds({ plan, plans }: { readonly plan: PlanRegion; readonly plans
       </p>
       <ul className="plan-marked-list">
         {marks.map((mark) => (
-          <MarkedEndRow key={`${mark.x}:${mark.z}`} plan={plan} plans={plans} mark={mark} />
+          <MarkedEndRow
+            key={`${mark.x}:${mark.z}`}
+            plan={plan}
+            plans={plans}
+            mark={mark}
+            readOnly={readOnly}
+          />
         ))}
       </ul>
     </div>
@@ -1396,10 +1430,12 @@ function MarkedEndRow({
   plan,
   plans,
   mark,
+  readOnly,
 }: {
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
   readonly mark: MarkedEndView;
+  readonly readOnly: boolean;
 }) {
   const other: EndMark = mark.kind === "continues" ? "dead-end" : "continues";
   const what = mark.kind === "continues" ? "Continues to the next module" : "Dead end by design";
@@ -1413,6 +1449,7 @@ function MarkedEndRow({
         <button
           type="button"
           data-action={`mark-end-${other}`}
+          disabled={readOnly}
           onClick={() => plans.markEnd(plan.id, mark, other)}
         >
           {endMarkAction(other)}
@@ -1420,6 +1457,7 @@ function MarkedEndRow({
         <button
           type="button"
           data-action="unmark-end"
+          disabled={readOnly}
           onClick={() => plans.markEnd(plan.id, mark, null)}
         >
           Unmark
@@ -1560,6 +1598,7 @@ function RuleRow({
   onShow,
   onMarkEnd,
   onMarkLoop,
+  readOnly,
 }: {
   readonly row: PlanRuleRow;
   readonly seams: SeamTally;
@@ -1570,6 +1609,7 @@ function RuleRow({
   readonly onShow: ShowPlacements;
   readonly onMarkEnd: MarkEnd;
   readonly onMarkLoop: MarkLoop;
+  readonly readOnly: boolean;
 }) {
   const { coverage } = row;
   const counts = coverageTally(coverage);
@@ -1586,13 +1626,16 @@ function RuleRow({
       {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
       {row.rule === "seam" && <SeamsMet tally={seams} />}
       {row.rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
-      {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
-      {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
+      {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} readOnly={readOnly} />}
+      {row.rule === "trackReversing" && (
+        <StaleLoops plan={plan} plans={plans} readOnly={readOnly} />
+      )}
       <IssueRows
         issues={row.issues}
         selection={selection}
         currentRow={currentRow}
         onShow={onShow}
+        marksReadOnly={readOnly}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
         {...(row.rule === "trackReversing" ? { onMarkLoop } : {})}
       />
@@ -1665,11 +1708,13 @@ function PlanChecks({
   editor,
   plans,
   plan,
+  readOnly,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly plan: PlanRegion;
+  readonly readOnly: boolean;
 }) {
   const planId = plan.id;
   const coverage = planCoverage(plans, planId);
@@ -1735,6 +1780,7 @@ function PlanChecks({
             plans={plans}
             onMarkEnd={markEnd}
             onMarkLoop={markLoop}
+            readOnly={readOnly}
             selection={selected}
             currentRow={currentRow}
             onShow={show}
@@ -1882,7 +1928,7 @@ function ActivePlan({
           </span>
         )}
       </p>
-      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
