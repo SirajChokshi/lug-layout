@@ -96,6 +96,7 @@ export type EditorActionId =
   | "zoom-in"
   | "zoom-out"
   | "toggle-joins"
+  | "toggle-builder-colours"
   | "toggle-grid"
   | "toggle-shadows"
   | "toggle-placement-mode"
@@ -833,6 +834,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle edges open mismatch",
   },
   {
+    id: "toggle-builder-colours",
+    title: "Colour by builder",
+    group: "View",
+    keys: [],
+    keywords: "toggle builder contributor owner colour color",
+  },
+  {
     id: "toggle-grid",
     title: "Show stud grid",
     group: "View",
@@ -1113,6 +1121,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "legend-tool") return snapshot.mode === "legend";
   if (id === "toggle-joins") return snapshot.showJoins;
+  if (id === "toggle-builder-colours") return snapshot.colourByBuilder;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-shadows") return snapshot.shadows;
@@ -1142,6 +1151,7 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zoom-in",
   "zoom-out",
   "toggle-joins",
+  "toggle-builder-colours",
   "toggle-grid",
   "toggle-shadows",
 ]);
@@ -1603,6 +1613,7 @@ export function commandBlocker(
     case "ruler-tool":
     case "legend-tool":
     case "toggle-joins":
+    case "toggle-builder-colours":
     case "toggle-grid":
     case "toggle-shadows":
     case "cycle-tier":
@@ -1935,6 +1946,9 @@ export function runEditorAction(
       return;
     case "toggle-joins":
       editor.setShowJoins(!editor.snapshot().showJoins);
+      return;
+    case "toggle-builder-colours":
+      editor.setColourByBuilder(!editor.snapshot().colourByBuilder);
       return;
     case "toggle-grid":
       editor.setShowGrid(!editor.snapshot().showGrid);

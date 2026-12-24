@@ -125,6 +125,7 @@ export interface SelectionLabels {
   readonly unnamed: string;
   readonly owner: number | null;
   readonly mixedOwners: boolean;
+  readonly fromGroup?: true;
 }
 
 export interface SelectionLabelPatch {

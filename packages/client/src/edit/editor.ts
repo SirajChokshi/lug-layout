@@ -224,7 +224,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
+import type { ContributorRecordV2, EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -650,6 +650,7 @@ import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
+import { BuilderPaint } from "../contributors/builder-paint.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
@@ -1115,6 +1116,7 @@ export interface EditorSnapshot
   readonly credits: EditorCredits | null;
   readonly roads: RoadJoinView;
   readonly showJoins: boolean;
+  readonly colourByBuilder: boolean;
   readonly shadows: boolean;
   readonly snapRoads: boolean;
   readonly allowThirdParty: boolean;
@@ -1311,6 +1313,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
   setShadows(on: boolean): void;
+  setColourByBuilder(on: boolean): void;
+  builderHoldings(): ReadonlyMap<number, BuilderHoldings>;
+  selectBuilder(builder: number): void;
+  moveBuilderToOwnLayer(builder: number, eventTimeMs: number): void;
   setSmartTrack(on: boolean): void;
   setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
@@ -1375,6 +1381,18 @@ const CUT_GUIDE_LIFT_LDU = 1;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
+const NO_BUILDERS: ReadonlyArray<ContributorRecordV2> = [];
+
+function onlyBuilderNamed(builders: ReadonlyArray<ContributorRecordV2>): Map<string, number> {
+  const only = new Map<string, number>();
+  const shared = new Set<string>();
+  for (const builder of builders) {
+    if (only.has(builder.name)) shared.add(builder.name);
+    only.set(builder.name, builder.id);
+  }
+  for (const name of shared) only.delete(name);
+  return only;
+}
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
 
@@ -1940,6 +1958,7 @@ interface PieceMember {
   readonly layer: number;
   readonly group: number | null;
   readonly color: number | null;
+  readonly owner?: number;
 }
 
 interface GroupTargets {
@@ -3387,6 +3406,36 @@ function groupName(id: number): string {
   return `Group ${id + 1}`;
 }
 
+function owningGroups(
+  table: GroupTable,
+  chosen: ReadonlySet<number>,
+  owner: number | null,
+): Decoded<GroupTableChange | null> {
+  let after = table;
+  const changed: number[] = [];
+  for (const group of table.groups) {
+    if (table.outermost(group.id) !== group.id || !chosen.has(group.id)) continue;
+    if ((group.owner ?? null) === owner) continue;
+    const next = after.relabelled(group.id, { name: group.name, owner });
+    if (!next.ok) return next;
+    after = next.value;
+    changed.push(group.id);
+  }
+  if (changed.length === 0) return { ok: true, value: null };
+  return { ok: true, value: { action: "label", groups: changed, before: table, after } };
+}
+
+export interface BuilderHoldings {
+  readonly models: number;
+  readonly track: number;
+}
+
+const HEX_RADIX_OF_SWATCH = 16;
+
+function swatchSrgb(hex: string): number {
+  return Number.parseInt(hex.slice(1), HEX_RADIX_OF_SWATCH);
+}
+
 function patchedLabels(labels: PlacementLabels, patch: SelectionLabelPatch): PlacementLabels {
   const name = patch.name === undefined ? labels.name : patch.name.trim() || undefined;
   const owner = patch.owner === undefined ? labels.owner : (patch.owner ?? undefined);
@@ -3709,6 +3758,7 @@ export class Editor implements IEditor, IEditedWorld {
     credits: null,
     roads: EMPTY_ROADS,
     showJoins: true,
+    colourByBuilder: false,
     shadows: false,
     allowThirdParty: false,
     thirdPartyVendors: [],
@@ -3778,6 +3828,10 @@ export class Editor implements IEditor, IEditedWorld {
   private partsRevision = 0;
   private selectionRevision = 0;
   private worldsForgotten = 0;
+  private holdingsCache: {
+    readonly revision: number;
+    readonly holdings: ReadonlyMap<number, BuilderHoldings>;
+  } | null = null;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -4451,10 +4505,11 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
-    private readonly roster: Pick<IContributorRoster, "contributor">,
+    private readonly roster: IContributorRoster,
     @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
   ) {
     this.heldSeam = new HeldSeam(solver, trackEnds);
+    roster.subscribe(this.buildersChanged);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -11954,11 +12009,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private regroupShown(change: AppliedGroupChange): void {
     this.groupTable = change.after;
+    this.paint.follow(this.groupTable.groups);
     if (change.pieces.length > 0) {
       const track = this.trackWorld.drawing();
       if (!track) throw new Error("a group edit retags track pieces with no track drawing");
       track.regroupPieces(change.pieces);
     }
+    if (this.paint.enabled) this.repaintBuilders();
     this.session.groupsEdited(change);
   }
 
@@ -12843,6 +12900,143 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   }
 
+  private readonly paint = new BuilderPaint();
+
+  private readonly buildersChanged = (): void => {
+    if (this.paint.enabled) this.repaintBuilders();
+  };
+
+  setColourByBuilder(on: boolean): void {
+    if (on === this.state.colourByBuilder) return;
+    this.repaintBuilders(on);
+    this.update({ colourByBuilder: on });
+  }
+
+  private repaintBuilders(on: boolean = this.paint.enabled): void {
+    this.paint.follow(this.groupTable.groups);
+    this.paint.set(on, this.roster.contributors(), (builders) =>
+      this.catalog.drawColors(builders.map((builder) => swatchSrgb(builder.color))),
+    );
+    this.trackWorld.usePaint(this.paint);
+    this.placed.usePaint(this.paint);
+  }
+
+  builderHoldings(): ReadonlyMap<number, BuilderHoldings> {
+    const cached = this.holdingsCache;
+    if (cached !== null && cached.revision === this.partsRevision) return cached.holdings;
+    this.paint.follow(this.groupTable.groups);
+    const holdings = new Map<number, { models: number; track: number }>();
+    const entry = (builder: number) => {
+      const known = holdings.get(builder);
+      if (known) return known;
+      const fresh = { models: 0, track: 0 };
+      holdings.set(builder, fresh);
+      return fresh;
+    };
+    for (const model of this.placed.models()) {
+      const holder = this.paint.holder(model.handle.owner, model.handle.group);
+      if (holder !== null) entry(holder).models++;
+    }
+    const drawing = this.trackWorld.drawing();
+    if (drawing) {
+      for (let piece = 0; piece < drawing.pieceCount; piece++) {
+        const holder = this.paint.holder(drawing.pieceOwner(piece), drawing.pieceGroup(piece));
+        if (holder !== null) entry(holder).track++;
+      }
+    }
+    this.holdingsCache = { revision: this.partsRevision, holdings };
+    return holdings;
+  }
+
+  selectBuilder(builder: number): void {
+    if (this.state.mode !== "select" || this.gesture) return;
+    const { models, pieces } = this.holdingsOf(builder);
+    const chosen: ReadonlyArray<SelectionMember> = [
+      ...models.map((model): SelectionMember => ({ kind: "model", model })),
+      ...pieces.map((placement): SelectionMember => ({ kind: "track", placement })),
+    ];
+    this.selection.replace(
+      chosen.filter((member) => this.selectable(member)),
+      null,
+    );
+    this.showSelection();
+  }
+
+  moveBuilderToOwnLayer(builder: number, eventTimeMs: number): void {
+    if (this.state.readOnly || this.gesture) return;
+    const held = this.roster.contributor(builder);
+    if (!held) return;
+    const { models, pieces } = this.holdingsOf(builder);
+    if (models.length + pieces.length === 0) return;
+    const before = this.layers.table();
+    const existing = before.layers.find(
+      (layer) => layer.kind === "parts" && layer.name === held.name,
+    );
+    const created = existing ? null : before.created(held.name, "parts");
+    if (created && !created.ok) {
+      this.update({ selectionRefusal: issueText(created.issues) });
+      return;
+    }
+    const layer = existing?.id ?? created?.value.id ?? BASE_LAYER_ID;
+    const after = created?.ok ? created.value.table : before;
+    const requests = models
+      .filter((model) => model.handle.layer !== layer)
+      .map((model) => ({ placement: model.placement, to: { ...poseOf(model), layer } }));
+    const drawing = this.trackWorld.drawing();
+    const lift = drawing
+      ? pieces
+          .filter((piece) => drawing.pieceLayer(piece) !== layer)
+          .map((piece) => drawing.laidPiece(piece))
+      : [];
+    const track = { lift, lay: lift.map((at) => ({ ...at, layer })) };
+    if (requests.length === 0 && lift.length === 0 && before === after) return;
+    if (after.layer(layer)?.locked) {
+      this.update({
+        selectionRefusal: `Layer "${held.name}" is locked, so nothing can be moved onto it.`,
+      });
+      return;
+    }
+    const lockedFrom =
+      models.find((model) => this.layerLocks.isLocked(model.handle.layer))?.handle.layer ??
+      (drawing ? pieces.map((piece) => drawing.pieceLayer(piece)) : []).find((from) =>
+        this.layerLocks.isLocked(from),
+      );
+    if (lockedFrom !== undefined) {
+      const lockedName = before.layer(lockedFrom)?.name ?? "";
+      this.update({
+        selectionRefusal: `Some of ${held.name}'s parts are on locked layer "${lockedName}". Unlock it first.`,
+      });
+      return;
+    }
+    const edit = this.history.commit("layer", requests, track, null, null, null, [], {
+      notes: null,
+      layers: before === after ? null : { action: "create", layer, before, after },
+      event: null,
+    });
+    this.show(edit, eventTimeMs);
+    this.selectBuilder(builder);
+  }
+
+  private holdingsOf(builder: number): {
+    readonly models: ReadonlyArray<PlacedModel>;
+    readonly pieces: ReadonlyArray<number>;
+  } {
+    this.paint.follow(this.groupTable.groups);
+    const models = this.placed
+      .models()
+      .filter((model) => this.paint.holder(model.handle.owner, model.handle.group) === builder);
+    const drawing = this.trackWorld.drawing();
+    return {
+      models,
+      pieces: drawing
+        ? Array.from({ length: drawing.pieceCount }, (_, piece) => piece).filter(
+            (piece) =>
+              this.paint.holder(drawing.pieceOwner(piece), drawing.pieceGroup(piece)) === builder,
+          )
+        : [],
+    };
+  }
+
   setShadows(on: boolean): void {
     if (on === this.state.shadows) return;
     this.backend.setShadows(on);
@@ -13345,11 +13539,17 @@ export class Editor implements IEditor, IEditedWorld {
         brought.set(key, { name, model, quantity: sofar + 1 });
       }
     }
+    const drawing = this.trackWorld.drawing();
+    for (const piece of drawing?.piecesIn(null) ?? []) {
+      if (
+        !drawing ||
+        builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !== builder
+      )
+        continue;
+      contents.addPiece(piece);
+      placements++;
+    }
     if (builder === null) {
-      for (const piece of this.trackWorld.drawing()?.piecesIn(null) ?? []) {
-        contents.addPiece(piece);
-        placements++;
-      }
       for (const handle of this.consists.consists()) {
         placements += this.countTrain(handle, counter, contents);
       }
@@ -14100,20 +14300,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
-    const stored = await this.storedMembers(shards);
+    const stored = await this.storedMembers(shards, builders);
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+  async holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
       this.catalog.resolveRef(ref, color),
     );
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
-    const stored = await this.storedMembers(laid);
+    const stored = await this.storedMembers(laid, builders);
     return {
       issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
       unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
@@ -14219,17 +14427,61 @@ export class Editor implements IEditor, IEditedWorld {
       this.relabelGroup(groupId, patch, eventTimeMs);
       return;
     }
+    const owner = patch.owner;
+    const whole =
+      owner === undefined
+        ? new Set<number>()
+        : this.grouping.whollySelected(this.selection.members);
+    const groups = owner === undefined ? null : owningGroups(this.groupTable, whole, owner);
+    if (groups !== null && !groups.ok) {
+      this.update({ selectionRefusal: issueText(groups.issues) });
+      return;
+    }
+    const groupChange = groups?.value ?? null;
+    const table = this.groupTable;
+    const inWholeGroup = (group: number | null): boolean => {
+      const root = group === null ? undefined : table.outermost(group);
+      return root !== undefined && whole.has(root);
+    };
+    const ownPatch: SelectionLabelPatch = patch.name === undefined ? {} : { name: patch.name };
     const requests = this.selection.models.flatMap((model) => {
       const before = labelsOf(model.handle);
-      const after = patchedLabels(before, patch);
+      const after = patchedLabels(before, inWholeGroup(model.handle.group) ? ownPatch : patch);
       return before.name === after.name && before.owner === after.owner
         ? []
         : [{ placement: model.placement, labels: after }];
     });
-    if (requests.length === 0) return;
+    const drawing = this.trackWorld.drawing();
+    const track =
+      owner === undefined || !drawing
+        ? NO_TRACK_CHANGE
+        : this.ownedTrack(
+            this.selection.pieces.filter((piece) => !inWholeGroup(drawing.pieceGroup(piece))),
+            owner,
+          );
+    if (requests.length === 0 && track.lay.length === 0 && groupChange === null) return;
     const pivot = this.selection.rememberedPivot;
-    const { added } = this.show(this.history.relabel(requests), eventTimeMs);
-    this.select(restoredMembers(added, NO_TRACK_CHANGE), pivot);
+    const unchanged = this.selection.models
+      .filter((model) => !requests.some((request) => request.placement === model.placement))
+      .map((model): SelectionMember => ({ kind: "model", model }));
+    const keptTrack = this.selection.pieces
+      .filter((piece) => !track.lay.some((at) => at.index === piece))
+      .map((placement): SelectionMember => ({ kind: "track", placement }));
+    const { added } = this.show(this.history.relabel(requests, track, groupChange), eventTimeMs);
+    this.select([...restoredMembers(added, track), ...unchanged, ...keptTrack], pivot);
+  }
+
+  private ownedTrack(pieces: ReadonlyArray<number>, owner: number | null): TrackChange {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing) return NO_TRACK_CHANGE;
+    const lift = [...pieces]
+      .toSorted((a, b) => a - b)
+      .filter((piece) => drawing.pieceOwner(piece) !== owner)
+      .map((piece) => drawing.laidPiece(piece));
+    return {
+      lift,
+      lay: lift.map(({ owner: _owner, ...at }) => (owner === null ? at : { ...at, owner })),
+    };
   }
 
   private relabelGroup(id: number, patch: SelectionLabelPatch, eventTimeMs: number): void {
@@ -14252,7 +14504,12 @@ export class Editor implements IEditor, IEditedWorld {
   ): SelectionLabels | null {
     if (members.some((member) => member.kind === "train")) return null;
     const [groupId, otherGroup] = grouping.groupIds;
-    if (groupId !== undefined && otherGroup === undefined && grouping.loose === 0) {
+    if (
+      groupId !== undefined &&
+      otherGroup === undefined &&
+      grouping.loose === 0 &&
+      this.grouping.whollySelected(members).has(groupId)
+    ) {
       const group = this.groupTable.group(groupId);
       if (!group) return null;
       return {
@@ -14263,19 +14520,45 @@ export class Editor implements IEditor, IEditedWorld {
         mixedOwners: false,
       };
     }
-    if (groupId !== undefined) return null;
     const models = members.flatMap((member) => (member.kind === "model" ? [member.model] : []));
+    const drawing = this.trackWorld.drawing();
+    const pieces = members.flatMap((member) =>
+      member.kind === "track" && drawing ? [member.placement] : [],
+    );
     const [only] = models;
-    if (!only || models.length !== members.length) return null;
-    const owners = new Set(models.map((model) => model.handle.owner));
+    if (members.length === 0 || models.length + pieces.length !== members.length) return null;
+    this.paint.follow(this.groupTable.groups);
+    const owners = new Set([
+      ...models.map((model) => this.paint.holder(model.handle.owner, model.handle.group)),
+      ...pieces.map((piece) =>
+        drawing ? this.paint.holder(drawing.pieceOwner(piece), drawing.pieceGroup(piece)) : null,
+      ),
+    ]);
     const [owner = null] = owners;
-    if (models.length === 1) {
+    const inherited: { readonly fromGroup?: true } =
+      owner !== null &&
+      models.every((model) => model.handle.owner === null) &&
+      pieces.every((piece) => drawing?.pieceOwner(piece) === null)
+        ? { fromGroup: true }
+        : {};
+    if (!only) {
+      return {
+        target: "models",
+        name: null,
+        unnamed: "",
+        owner: owners.size === 1 ? owner : null,
+        mixedOwners: owners.size > 1,
+        ...inherited,
+      };
+    }
+    if (members.length === 1) {
       return {
         target: "model",
         name: only.handle.name,
         unnamed: only.placeable.label,
         owner,
         mixedOwners: false,
+        ...inherited,
       };
     }
     return {
@@ -14284,6 +14567,7 @@ export class Editor implements IEditor, IEditedWorld {
       unnamed: "",
       owner: owners.size === 1 ? owner : null,
       mixedOwners: owners.size > 1,
+      ...inherited,
     };
   }
 
@@ -15905,8 +16189,18 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return NO_PIECES;
     return indices.map((index) => {
-      const { piece, pose, yPlates, rise, layer, group, color } = track.laidPiece(index);
-      return { index, piece, pose, yPlates, rise, layer, group, color };
+      const { piece, pose, yPlates, rise, layer, group, color, owner } = track.laidPiece(index);
+      return {
+        index,
+        piece,
+        pose,
+        yPlates,
+        rise,
+        layer,
+        group,
+        color,
+        ...(owner === undefined ? {} : { owner }),
+      };
     });
   }
 
@@ -15922,13 +16216,22 @@ export class Editor implements IEditor, IEditedWorld {
     const lay: TrackPieceAt[] = [];
     let appended = track.pieceCount;
     const active = this.layers.activeLayer();
-    pieces.forEach(({ index, piece, yPlates, rise, layer, group, color }, member) => {
+    pieces.forEach(({ index, piece, yPlates, rise, layer, group, color, owner }, member) => {
       if (index !== null) lift.push(track.laidPiece(index));
       const pose = targets?.[member];
       if (!pose) return;
       const newLayer = newLayers?.[member] ?? active;
       const tags = index === null ? { layer: newLayer, group: newGroup } : { layer, group };
-      lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, color, ...tags });
+      lay.push({
+        index: index ?? appended++,
+        piece,
+        pose,
+        yPlates,
+        rise,
+        color,
+        ...tags,
+        ...(owner === undefined ? {} : { owner }),
+      });
     });
     return { lift: lift.toSorted(byIndex), lay: lay.toSorted(byIndex) };
   }
@@ -16923,9 +17226,36 @@ export class Editor implements IEditor, IEditedWorld {
     return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
   }
 
-  private async storedMembers(
+  private onThisRoster(
     shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): ReadonlyArray<WorldShardV2> {
+    const here = onlyBuilderNamed(this.roster.contributors());
+    const there = onlyBuilderNamed(builders);
+    const mapped = new Map<number, number>();
+    for (const [name, from] of there) {
+      const id = here.get(name);
+      if (id !== undefined) mapped.set(from, id);
+    }
+    const remapped = <T extends { readonly owner?: number }>(
+      record: T,
+    ): Omit<T, "owner"> & { readonly owner?: number } => {
+      const { owner, ...untagged } = record;
+      const id = owner === undefined ? undefined : mapped.get(owner);
+      return id === undefined ? untagged : { ...untagged, owner: id };
+    };
+    return shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map(remapped),
+      track: shard.track.map(remapped),
+    }));
+  }
+
+  private async storedMembers(
+    source: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2> = NO_BUILDERS,
   ): Promise<Decoded<Omit<Copied, "pivot">>> {
+    const shards = this.onThisRoster(source, builders);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
     if (!poses.ok) return poses;
@@ -16949,16 +17279,20 @@ export class Editor implements IEditor, IEditedWorld {
       pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group, color }) => ({
-      index: null,
-      piece,
-      pose,
-      yPlates,
-      rise,
-      layer,
-      group,
-      color,
-    }));
+    const pieces = laid.value.map((at): PieceMember => {
+      const { piece, pose, yPlates, rise, layer, group, color, owner } = at;
+      return {
+        index: null,
+        piece,
+        pose,
+        yPlates,
+        rise,
+        layer,
+        group,
+        color,
+        ...(owner === undefined ? {} : { owner }),
+      };
+    });
     return { ok: true, value: { models, pieces } };
   }
 
@@ -17410,6 +17744,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.setUnloaded(this.unloadedPoints());
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.groupTable = stored.groups;
+    this.paint.follow(this.groupTable.groups);
+    if (this.paint.enabled) this.repaintBuilders();
     const noteIssues = this.annotations.load({
       notes: stored.notes,
       document: stored.document,

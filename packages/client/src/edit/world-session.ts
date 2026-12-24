@@ -43,7 +43,6 @@ import {
   referencedImports,
   shardEntry,
   rollingStockCount,
-  shardName,
   worldDocument,
   worldHeader,
   worldManifest,
@@ -60,6 +59,7 @@ import {
   type KitIndexEntry,
   type KitLibrary,
   type NoteShardV2,
+  type ContributorRecordV2,
   type PlacementRecordV1,
   type PlacementRecordV2,
   type PlanSheetsV2,
@@ -476,8 +476,16 @@ export interface IEditedWorld extends IPlanSheetSource {
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
-  holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
-  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
+  holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -769,7 +777,6 @@ const NOTHING_STORED: StoredContents = {
   plans: NO_PLANS,
   groups: GroupTable.empty,
 };
-const UNKEPT_TAGS = "is laid track owned by a contributor, which this editor can't keep yet";
 const NO_STORED_NUMBERS: ReadonlyMap<string, ReadonlyArray<number>> = new Map();
 const MODELS_GRACE_MS = 2000;
 
@@ -908,24 +915,11 @@ function openable(
   return stored.value;
 }
 
-function owned(record: { readonly owner?: number }): boolean {
-  return record.owner !== undefined;
-}
-
 function openedLayers(document: WorldDocument): LayerTable {
   const table = LayerTable.of(document.layers, "layers");
   if (!table.ok)
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
   return table.value.withDefaultLayers();
-}
-
-function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
-  return shards.flatMap((shard) => {
-    const path = `shard ${shardName(shard.superChunk)}`;
-    return shard.track.flatMap((piece, i) =>
-      owned(piece) ? [{ path: `${path}.track.${i}`, message: UNKEPT_TAGS }] : [],
-    );
-  });
 }
 
 interface CarriedPlan {
@@ -940,6 +934,7 @@ interface MemberFile {
   readonly imports: ReadonlyArray<ImportedFile>;
   readonly vehicleFiles: ReadonlyArray<ImportedFile>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
+  readonly builders: ReadonlyArray<ContributorRecordV2>;
   readonly notes: number;
   readonly plans: ReadonlyArray<CarriedPlan>;
 }
@@ -996,8 +991,6 @@ function leftBehindText(
 }
 
 function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
-  const unkept = unkeptTagIssues(shards);
-  if (unkept.length > 0) throw new Error(issueText(unkept));
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
   const placed = referencedImports(shards, []);
@@ -1010,6 +1003,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
       (file) => !placed.has(file.sha256) && file.sha256 !== manifest.underlay?.image,
     ),
     trains: manifest.consists ?? [],
+    builders: manifest.contributors ?? [],
     notes: worldNotes(notes).length,
     plans: plans.value.regions.map(({ name, footprint }) => ({
       name,
@@ -2358,8 +2352,6 @@ export class WorldSession implements IWorldSession {
     stored: StoredContents,
     opening: WorldOpening,
   ): Promise<void> {
-    const unkept = unkeptTagIssues(stored.shards);
-    if (unkept.length > 0) throw new Error(`world "${name}" can't be opened: ${issueText(unkept)}`);
     const edited = this.editedWorld();
     const issues = await (opening === "opened" ? edited.load(stored, name) : edited.reload(stored));
     if (issues.length > 0) {
@@ -3322,6 +3314,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member.shards,
+              member.builders,
             );
             unloaded = left;
             return issues;
@@ -3364,6 +3357,7 @@ export class WorldSession implements IWorldSession {
         imports,
         vehicleFiles: [],
         trains: [],
+        builders: [],
         notes: 0,
         plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
       };
@@ -3449,7 +3443,14 @@ export class WorldSession implements IWorldSession {
         if (!read.ok) throw new Error(issueText(read.issues));
         const { placements, track, placed, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
-        const manifest = worldManifest(this.freshHeader(kitName.value), shards.map(shardEntry));
+        const builders = this.roster.contributors();
+        const manifest = worldManifest(
+          {
+            ...this.freshHeader(kitName.value),
+            ...(builders.length > 0 ? { contributors: [...builders] } : {}),
+          },
+          shards.map(shardEntry),
+        );
         const credits = this.credits.exportText(
           creditsForExport(await this.loadCredits(), placed, this.importedModelCredits(imported)),
         );
@@ -3504,7 +3505,7 @@ export class WorldSession implements IWorldSession {
           (file) => file.sha256 !== manifest.underlay?.image || placed.has(file.sha256),
         );
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(manifest.name, shards, manifest.contributors ?? []),
         );
       },
       true,
@@ -3665,8 +3666,6 @@ export class WorldSession implements IWorldSession {
     const decoded = storedContents(manifest, shards, notes);
     if (!decoded.ok) throw issuesError(decoded.issues);
     const stored = decoded.value;
-    const unkept = unkeptTagIssues(shards);
-    if (unkept.length > 0) throw new Error(issueText(unkept));
     const carried = new Map(imports.map((file) => [file.sha256, file]));
     const underlay = await underlayOf(manifest, async (sha256) => carried.get(sha256));
     if (this.state.storageError !== null) this.keptModels = new Set();

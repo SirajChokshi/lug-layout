@@ -1,4 +1,6 @@
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
+import type { PlacementHandle } from "@brr/domain";
+import { BuilderPaint } from "../contributors/builder-paint.ts";
 import {
   PLAN_POSE_FLOATS,
   PLAN_POSE_ROT,
@@ -20,6 +22,7 @@ export interface PlanPlacement {
   readonly z: number;
   readonly yLdu: number;
   readonly rot: number;
+  readonly handle?: Pick<PlacementHandle, "owner" | "group">;
   readonly id: number;
 }
 
@@ -58,8 +61,16 @@ export class PlanChunks {
   private readonly byKey = new Map<number, Set<PlanPlacement>>();
   private readonly dirty = new Set<number>();
   private readonly sprites = new Map<string, PlanSpriteRef>();
+  private readonly paintedSprites = new Map<Placeable, Map<number, PlanSpriteRef>>();
+  private paintedCount = 0;
+  private paint = new BuilderPaint();
 
   constructor(private readonly plan: IPlanSceneBackend) {}
+
+  usePaint(paint: BuilderPaint): void {
+    this.paint = paint;
+    for (const key of this.byKey.keys()) this.dirty.add(key);
+  }
 
   add(placement: PlanPlacement): void {
     const key = keyOf(placement);
@@ -96,7 +107,7 @@ export class PlanChunks {
     let originX = 0;
     let originZ = 0;
     for (const placement of placements) {
-      if (!this.spriteOf(placement.placeable)) continue;
+      if (!this.drawnSprite(placement)) continue;
       originX = chunkOf(placement.x) * CHUNK_LDU;
       originZ = chunkOf(placement.z) * CHUNK_LDU;
       count++;
@@ -113,7 +124,7 @@ export class PlanChunks {
     const partList: number[] = [];
     let i = 0;
     for (const placement of placements) {
-      const ref = this.spriteOf(placement.placeable);
+      const ref = this.drawnSprite(placement);
       if (!ref) continue;
       const p = i * PLAN_POSE_FLOATS;
       sprite[i] = ref.id;
@@ -144,6 +155,34 @@ export class PlanChunks {
     return this.spriteOf(placeable)?.id ?? null;
   }
 
+  private drawnSprite(placement: PlanPlacement): PlanSpriteRef | null {
+    const { handle, placeable } = placement;
+    const swatch = handle ? this.paint.swatchOf(handle.owner, handle.group) : null;
+    if (swatch === null) return this.spriteOf(placeable);
+    const own = this.spriteOf(placeable);
+    if (!own || !placeable.glyph) return own;
+    let bySwatch = this.paintedSprites.get(placeable);
+    const known = bySwatch?.get(swatch.code);
+    if (known) return known;
+    const decoded = decodePlanGlyph(placeable.glyph);
+    if (!decoded.ok) return own;
+    if (!bySwatch) {
+      bySwatch = new Map();
+      this.paintedSprites.set(placeable, bySwatch);
+    }
+    const colors = new Uint32Array(decoded.value.colors.length).fill(swatch.code);
+    const ref = { id: this.sprites.size + this.paintedCount, topLdu: own.topLdu };
+    this.plan.setSprite(ref.id, {
+      glyph: { ...decoded.value, colors },
+      inheritedColor: swatch.code,
+      shiftX: placeable.frameShift[0],
+      shiftZ: placeable.frameShift[2],
+    });
+    bySwatch.set(swatch.code, ref);
+    this.paintedCount++;
+    return ref;
+  }
+
   ownerOf(placeable: Placeable, id: number): number {
     return this.spriteOf(placeable) ? standInOwner(id) : 0;
   }
@@ -157,7 +196,10 @@ export class PlanChunks {
       const reasons = decoded.issues.map((issue) => issue.message).join("; ");
       throw new Error(`${placeable.label}'s plan glyph doesn't decode: ${reasons}`);
     }
-    const ref = { id: this.sprites.size, topLdu: bodyTop(placeable) };
+    const ref = {
+      id: this.sprites.size + this.paintedCount,
+      topLdu: bodyTop(placeable),
+    };
     this.plan.setSprite(ref.id, {
       glyph: recoloredGlyph(decoded.value, placeable.fileColorCodes),
       inheritedColor: inheritedColorOf(placeable),

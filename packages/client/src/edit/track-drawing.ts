@@ -296,6 +296,8 @@ import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { ItemSize } from "./size-labels.ts";
+import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
+import { sharedGroup, sharedOwner, TrackOwners } from "./track-owners.ts";
 
 export type {
   ClosureState,
@@ -1748,6 +1750,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly railHeadWidths: ReadonlyMap<string, string>;
   private readonly systemNames = new Map<string, string>();
   private readonly layout: TrackLayout;
+  private readonly owners = new TrackOwners();
+  private paint = new BuilderPaint();
   private pieces: ReadonlyArray<TrackPiece>;
   private pieceSpecs: ReadonlyArray<TrackPieceSpec>;
   private held: ReadonlyArray<FramedTrackPiece> = [];
@@ -5608,9 +5612,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         pose: entry.placement,
         yPlates: entry.yPlates,
         rise: entry.rise,
-        layer: BASE_LAYER_ID,
-        group: null,
         color: this.drawnColor(entry.part),
+        layer: BASE_LAYER_ID,
+        group: sharedGroup(lift),
+        ...sharedOwner(lift),
       })),
     };
   }
@@ -5628,10 +5633,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         this.layout.layer(at.index) === at.layer &&
         this.layout.group(at.index) === at.group &&
         this.layout.color(at.index) === at.color &&
+        this.owners.owner(at.index) === (at.owner ?? null) &&
         pose16Equals(laid.placement, at.pose);
       if (!same) throw new Error(`laid track piece ${at.index} is not the piece the edit lifts`);
       touched.add(this.chunkOfPlaced(laid));
       this.layout.remove(at.index);
+      this.owners.remove(at.index);
       this.placements.lifted(at.index);
     }
     for (const at of change.lay) {
@@ -5647,6 +5654,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         at.group,
         at.color,
       );
+      this.owners.insert(at.index, at.owner);
       this.placements.laid(at.index, contentOf(this.layout, at.index));
       touched.add(this.chunkOfPlaced({ part, placement: at.pose, yPlates: at.yPlates, rise: 0 }));
     }
@@ -6686,8 +6694,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates,
         rise: 0,
         layer: BASE_LAYER_ID,
-        group: null,
+        group: sharedGroup(lift),
         color: this.drawnColor(this.pieceByIndex(piece)),
+        ...sharedOwner(lift),
       })),
     };
   }
@@ -6736,7 +6745,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       layer: this.layout.layer(placement),
       group: this.layout.group(placement),
       color: this.layout.color(placement),
+      ...this.ownerTag(placement),
     };
+  }
+
+  pieceOwner(placement: number): number | null {
+    return this.owners.owner(placement);
+  }
+
+  usePaint(paint: BuilderPaint): void {
+    this.paint = paint;
+  }
+
+  private ownerTag(placement: number): { readonly owner?: number } {
+    const owner = this.owners.owner(placement);
+    return owner === null ? {} : { owner };
   }
 
   pieceLayer(placement: number): number {
@@ -7782,6 +7805,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         ...(layer === BASE_LAYER_ID ? {} : { layer }),
         ...(group === null ? {} : { group }),
         ...(color === null ? {} : { color }),
+        ...this.ownerTag(index),
       });
     }
     return records;
@@ -7854,6 +7878,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           layer,
           group,
           color,
+          ...(record.owner === undefined ? {} : { owner: record.owner }),
         },
       ];
     });
@@ -7927,7 +7952,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     members.forEach((member, i) => {
       const piece = this.placedAt(member);
       partIndex[i] = piece.part.partIndex;
-      colorIndex[i] = this.colorIndexOf(piece.part, this.layout.color(member));
+      const painted = this.paint.indexOf(this.owners.owner(member), this.layout.group(member));
+      colorIndex[i] =
+        painted === UNPAINTED_INDEX
+          ? this.colorIndexOf(piece.part, this.layout.color(member))
+          : painted;
       writeMatrix(
         matrices,
         i,
