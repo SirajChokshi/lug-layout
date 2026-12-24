@@ -18,6 +18,7 @@ export {
   isPlacementLdu,
   isPlacementPose,
   isStudLatticeLdu,
+  isWithinReachLdu,
   offStudLatticeLdu,
 } from "./lattice.ts";
 export { zeta16FloorStuds } from "./zeta16-floor.ts";

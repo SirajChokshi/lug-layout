@@ -9,16 +9,20 @@ import type {
 import { STUD_LDU } from "@brr/math";
 import type { BlueBrickBrickRef, BlueBrickRelayIssue } from "@brr/schema/bluebrick";
 import type { Decoded } from "@brr/schema/decode";
+import type { LeftOutPieceV2 } from "@brr/schema/world";
+import { BLANK_LEFT_OUT_NAME, leftOutRecord } from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const studs = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
-export type BlueBrickLeftOut =
+export type BlueBrickOmission =
   | { readonly kind: "unmapped"; readonly entry: number }
   | { readonly kind: "colorNotOffered"; readonly entry: number; readonly colorName: string }
   | { readonly kind: "refused"; readonly entry: number; readonly reason: string }
   | { readonly kind: "notQuarterTurn"; readonly entry: number };
+
+export type BlueBrickLeftOut = BlueBrickOmission & { readonly brick: BlueBrickBrickRef };
 
 export interface BlueBrickLayers {
   readonly table: LayerTable;
@@ -81,6 +85,10 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+export function blueBrickTooFar(drawnAs: string): string {
+  return `${drawnAs} is drawn too far out to place`;
+}
+
 function unmappedReason(entry: BlueBrickIdMapping): string | null {
   const { outcome } = entry;
   switch (outcome.kind) {
@@ -108,7 +116,7 @@ function unmappedReason(entry: BlueBrickIdMapping): string | null {
   }
 }
 
-function leftOutReason(item: BlueBrickLeftOut, entry: BlueBrickIdMapping): string | null {
+function leftOutReason(item: BlueBrickOmission, entry: BlueBrickIdMapping): string | null {
   switch (item.kind) {
     case "unmapped":
       return unmappedReason(entry);
@@ -125,6 +133,10 @@ function leftOutReason(item: BlueBrickLeftOut, entry: BlueBrickIdMapping): strin
   }
 }
 
+function entryName(entry: BlueBrickIdMapping): string {
+  return entry.id.trim() === "" ? BLANK_LEFT_OUT_NAME : entry.id;
+}
+
 function leftOutText(
   mapping: ReadonlyArray<BlueBrickIdMapping>,
   leftOut: ReadonlyArray<BlueBrickLeftOut>,
@@ -134,8 +146,8 @@ function leftOutText(
     const entry = mapping[item.entry];
     const reason = entry ? leftOutReason(item, entry) : null;
     if (!entry || reason === null) continue;
-    const key = `${entry.id}\u0000${reason}`;
-    counted.set(key, (counted.get(key) ?? 0) + (item.kind === "unmapped" ? entry.bricks : 1));
+    const key = `${entryName(entry)}\u0000${reason}`;
+    counted.set(key, (counted.get(key) ?? 0) + 1);
   }
   if (counted.size === 0) return null;
   const items = [...counted].map(([key, count]) => {
@@ -183,6 +195,22 @@ function notesText(
         ]
       : []),
   ];
+}
+
+export function blueBrickLeftOutPieces(
+  fileName: string,
+  { mapping, sites }: Pick<BlueBrickLayout, "mapping" | "sites">,
+  leftOut: ReadonlyArray<BlueBrickLeftOut>,
+): ReadonlyArray<LeftOutPieceV2> {
+  const siteOf = new Map(sites.map((site) => [brickKey(site.brick), site]));
+  return leftOut.flatMap((item): LeftOutPieceV2[] => {
+    const entry = mapping[item.entry];
+    const reason = entry ? leftOutReason(item, entry) : null;
+    if (!entry || reason === null) return [];
+    const site = siteOf.get(brickKey(item.brick));
+    if (!site) throw new Error(`BlueBrick brick ${brickKey(item.brick)} has no site`);
+    return [leftOutRecord(fileName, entryName(entry), reason, site)];
+  });
 }
 
 export function blueBrickReport(

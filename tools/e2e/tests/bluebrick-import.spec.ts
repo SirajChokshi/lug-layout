@@ -7,6 +7,7 @@ const fixture = (name: string): string =>
 const CLUB_SQUARE = fixture("club-square.bbm");
 const CLUB_9V_YARD = fixture("club-9v-yard.bbm");
 const IMPORT_REF = /^import:/u;
+const PARTS_LIST_TIMEOUT_MS = 120_000;
 
 interface NoteRow {
   readonly note: { readonly kind: string; readonly from?: { readonly on: string } };
@@ -77,4 +78,22 @@ test("a custom 9V yard map dropped on the canvas opens as a new world with its t
     "ldraw:74747",
     "ldraw:75541-f1",
   ]);
+
+  const leftOut = page.locator(".bom .bom-left-out li");
+  const keptLeftOut = ["1× 32087.8 from club-9v-yard.bbm: colour not offered (Dark Grey)"];
+  await chooseShellMode(page, "plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: PARTS_LIST_TIMEOUT_MS,
+  });
+  await expect(leftOut).toHaveText(keptLeftOut);
+  await expect(page.locator(".bom dt:text-is('Parts placed') + dd")).toHaveAttribute(
+    "data-parts",
+    "45",
+  );
+  await editor.reload();
+  await chooseShellMode(page, "plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: PARTS_LIST_TIMEOUT_MS,
+  });
+  await expect(leftOut).toHaveText(keptLeftOut);
 });

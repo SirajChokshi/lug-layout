@@ -735,6 +735,7 @@ export type {
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { leftOutKey } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";

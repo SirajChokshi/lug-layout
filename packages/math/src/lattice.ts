@@ -1,5 +1,5 @@
 import { isRot90 } from "./rot90.ts";
-import { STUD_LDU } from "./units.ts";
+import { REACH_LDU, STUD_LDU } from "./units.ts";
 
 const INT32_MIN = -(2 ** 31);
 const INT32_MAX = 2 ** 31 - 1;
@@ -20,6 +20,10 @@ export function isLatticePose(x: number, z: number, yPlates: number): boolean {
 
 export function isPlacementLdu(ldu: number): boolean {
   return isIntegerIn(ldu, INT32_MIN, INT32_MAX);
+}
+
+export function isWithinReachLdu(ldu: number): boolean {
+  return Math.abs(ldu) <= REACH_LDU;
 }
 
 export function isStudLatticeLdu(ldu: number): boolean {
