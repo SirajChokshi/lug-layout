@@ -69,7 +69,7 @@
     "packages/domain/src/connect/track-end-finder.ts": 380,
     "packages/domain/src/level-crossings.ts": 952,
     "packages/domain/src/plan/placed-outline.ts": 421,
-    "packages/domain/src/plan/plan-rules.ts": 2202,
+    "packages/domain/src/plan/plan-rules.ts": 2201,
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 751,
     "packages/domain/src/road-fit.ts": 18,
@@ -800,11 +800,7 @@
     "packages/sim/src/train-clearance.ts": [
       "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
       "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
-      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS",
-      "packages/domain/src/solid-contact.ts#boxesCross",
-      "packages/domain/src/solid-contact.ts#composeAffine",
-      "packages/domain/src/solid-contact.ts#posedBoxBounds",
-      "packages/domain/src/solid-contact.ts#solidsCross"
+      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS"
     ],
     "packages/ui/src/editor-panels.tsx": ["packages/math/src/zeta16.ts#ZETA16_ORDER"],
     "packages/ui/src/plan-panel.tsx": ["packages/domain/src/plan/plan-rules.ts#placementKeyText"],

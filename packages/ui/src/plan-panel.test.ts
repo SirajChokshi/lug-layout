@@ -21,6 +21,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
+
 afterEach(cleanup);
 
 function field(label: string): HTMLInputElement {
@@ -233,7 +235,7 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
   }).toEqual({
-    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    verdict: `Nothing to fix · ${CHECKS_NOT_MADE}`,
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
     listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
@@ -269,7 +271,7 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
 });
@@ -558,7 +560,7 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
-  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
+  const notMade = CHECKS_NOT_MADE;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
     opened: `Plan rules: Nothing to fix · ${notMade}`,
     shown: `Plan rules: 1 error · ${notMade}`,
@@ -604,7 +606,7 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
 
   const verdict = document.querySelector("[data-plan-verdict]");
   expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
-    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    text: `2 placements not measured yet \u00b7 ${CHECKS_NOT_MADE}`,
     tone: "plan-warnings",
   });
 });
@@ -857,8 +859,8 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
     switched: {
-      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      shown: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
+      heard: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
