@@ -946,7 +946,7 @@ export class PlanDrawing implements IPlanDrawing {
     const keptClear = [
       ...this.badgeBoxes(sheet, frame, layers, markers),
       ...this.legendBoxes(sheet, frame, layers),
-      ...(layers.has("notes") ? this.boxesOf(this.noteTexts(sheet.notes, frame)) : []),
+      ...this.boxesOf(this.sheetLabels(sheet, frame, layers, markers).notes),
     ];
     return (window) => {
       const near = keptClear.filter((box) => boxesOverlap(box, window));
@@ -1159,10 +1159,6 @@ export class PlanDrawing implements IPlanDrawing {
         ? []
         : [{ note, wording, lines: this.fittedText(lines, frame), reason: "too-big" }];
     });
-  }
-
-  private noteTexts(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): TextItem[] {
-    return this.fittedNotes(notes, frame).flatMap((note) => note.lines ?? []);
   }
 
   private sheetLabels(

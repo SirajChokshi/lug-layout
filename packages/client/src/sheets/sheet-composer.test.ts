@@ -506,6 +506,33 @@ describe("tiled sheets", () => {
     expect(carrying.map((page) => page.name)).toEqual(reached.map((page) => page.name));
   });
 
+  it("print no label over a user's note, wherever on the plan the note is", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const covered: string[] = [];
+    for (let x = 1350; x <= 1550; x += 25) {
+      for (let z = 550; z <= 800; z += 10) {
+        const note = noteLabel("Crew access only", lduFromMm(x), lduFromMm(z), 40);
+        const pages = tilePages({ ...TILED, denominator: 5 }, { ...SHEET, notes: [note] });
+        for (const page of pages) {
+          const frame = frameOf(page);
+          const texts = walk(page.items).flatMap(({ item, transform }) => {
+            if (item.kind !== "text") return [];
+            const box = bounds.boxOf(item, transform);
+            return box !== null && boxesOverlap(box, frame) ? [{ item, box }] : [];
+          });
+          const notes = texts.filter(({ item }) => item.role === "note label");
+          for (const { item, box } of texts) {
+            if (item.role !== "label" || !notes.some((other) => boxesOverlap(other.box, box))) {
+              continue;
+            }
+            covered.push(`${x}, ${z} on ${page.name}: ${item.text}`);
+          }
+        }
+      }
+    }
+    expect(covered).toEqual([]);
+  });
+
   it("shrink the plan by the chosen ISO 5455 scale and need fewer pages at 1:5", () => {
     const life = tilePages(TILED);
     const fifth = tilePages({ ...TILED, denominator: 5 });
