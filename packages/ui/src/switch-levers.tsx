@@ -17,7 +17,7 @@ import {
   switchPointer,
   usePointedSwitch,
 } from "./pointed-switch.ts";
-import { switchWay } from "./play-panel.tsx";
+import { switchWay } from "./switch-way.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 

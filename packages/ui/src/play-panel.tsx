@@ -20,6 +20,7 @@ import { TrainRename } from "./train-rename.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
+import { switchWay } from "./switch-way.ts";
 
 const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
   track: "There's no track yet. Lay some in Build, then set a train on it.",
@@ -110,12 +111,6 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
   if (snapshot.status === "loading") return "Setting the trains on the rails…";
   return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
-}
-
-export function switchWay(view: PlaySwitchView): string {
-  if (view.branch === null) return "Straight";
-  if (view.branches === 1) return "Branching";
-  return view.branch === "left" ? "Left" : "Right";
 }
 
 function switchState(view: PlaySwitchView): string {
