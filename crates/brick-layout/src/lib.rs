@@ -17,6 +17,7 @@ pub mod pose;
 pub mod probes;
 pub mod rest;
 pub mod shapes;
+pub mod side_flush;
 pub mod snap;
 pub mod solid_contact;
 pub mod solver;
