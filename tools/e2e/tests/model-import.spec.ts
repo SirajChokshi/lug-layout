@@ -1,6 +1,7 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   EditorPage,
   byPosition,
@@ -8,6 +9,7 @@ import {
   openWorldSection,
   type LatticePoint,
 } from "./editor-page.ts";
+import { fetchOrAbort } from "./served-bake.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -302,7 +304,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await dropFiles(page, files, ["dragover"]);
   await expect(page.locator(".file-drop-hint")).toHaveText(
-    "Drop to import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files",
   );
   await dropFiles(page, files, ["drop"]);
   const outcome = page.locator('.toast[data-tone="note"]');
@@ -313,6 +315,50 @@ test("two model files dropped on the table both come in, neither is dropped wher
   );
   await expect(page.locator(".file-drop-hint")).toHaveCount(0);
   expect(await editor.poses()).toEqual([]);
+});
+
+async function dropFromDesktop(page: Page, target: Locator, path: string): Promise<void> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("the drop target isn't on screen");
+  const session = await page.context().newCDPSession(page);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const data = { items: [], files: [path], dragOperationsMask: 1 };
+  for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+    await session.send("Input.dispatchDragEvent", { type, x, y, data });
+  }
+  await session.detach();
+}
+
+test("a model file dropped on the library or the side panel is imported and held, and a dropped folder says to drop the files inside it", async ({
+  page,
+}, info) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const wall = info.outputPath("my-garden-wall.ldr");
+  await mkdir(info.outputPath("My maps.bbm"), { recursive: true });
+  await writeFile(wall, smallWall("my-garden-wall.ldr", 2));
+  await writeFile(join(info.outputPath("My maps.bbm"), "my-shed.ldr"), smallWall("shed", 1));
+
+  await dropFromDesktop(page, page.locator(".library"), wall);
+  const added = page.locator('.toast[data-tone="note"]');
+  await expect(added).toHaveText(/^my-garden-wall\.ldr added/u, { timeout: 120_000 });
+  await expect(page.locator(".tool-hud")).toContainText("Placing my-garden-wall.ldr");
+  expect(await editor.poses()).toEqual([]);
+
+  await dropFromDesktop(page, page.locator("canvas.scene"), info.outputPath("My maps.bbm"));
+  await expect(page.locator(".toast").last()).toContainText(
+    "Import My maps.bbm: folders can't be imported",
+    { timeout: 60_000 },
+  );
+
+  const shed = info.outputPath("my-shed-wall.ldr");
+  await writeFile(shed, smallWall("my-shed-wall.ldr", 6));
+  await dropFromDesktop(page, page.locator(".side-panel"), shed);
+  await expect(page.locator('.toast[data-tone="note"]').last()).toHaveText(
+    /^my-shed-wall\.ldr added/u,
+    { timeout: 120_000 },
+  );
 });
 
 test("a builder who doesn't know where import lives finds it on the welcome card and in Find, and each opens the file picker", async ({
@@ -369,7 +415,7 @@ test("a custom model imports with the compiler built into the app, and no wasm c
     else await route.continue();
   });
   await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchOrAbort(route);
     const manifest: { readonly compiler: object } = await response.json();
     await route.fulfill({
       response,

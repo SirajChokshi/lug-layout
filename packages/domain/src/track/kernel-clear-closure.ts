@@ -1,18 +1,8 @@
+import { HALF_TURN_16, normalizeHeading16, subtractZeta16, type Pose16 } from "@brr/math";
 import {
-  HALF_TURN_16,
-  addZeta16,
-  normalizeHeading16,
-  pose16,
-  subtractZeta16,
-  zeta16,
-  type Pose16,
-} from "@brr/math";
-import {
+  CLEAR_QUERY_WORDS,
   MAX_CLOSURE_WORK,
-  SUPPORT_QUERY_COEFFICIENTS,
   SUPPORT_QUERY_FRAME,
-  SUPPORT_QUERY_HEADING,
-  SUPPORT_QUERY_WORDS,
   SUPPORT_QUERY_WORK_LEFT,
   type KernelClosureBegin,
   type LayoutKernel,
@@ -22,13 +12,8 @@ import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
 import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
-import { poseLdu, type TrackClearance } from "./track-clearance.ts";
-import type { TrackMove } from "./track-pose.ts";
+import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
-
-function framesOf(outlines: KitOutlines, moves: ReadonlyArray<TrackMove>): number[] {
-  return moves.map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
-}
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
 
@@ -79,35 +64,33 @@ class KernelClosureJob implements ClearClosureJob {
   private dropped = false;
 
   constructor(
-    private readonly kernel: LayoutKernel,
-    private readonly mirrors: ClearanceMirrors,
-    private readonly clearance: MirrorTarget,
-    private readonly studlessTops: MirrorTarget,
+    private readonly owner: KernelClearClosure,
+    private readonly targets: readonly [MirrorTarget, MirrorTarget],
     private readonly begin: KernelClosureBegin,
     private readonly kit: DrawingKit,
     private readonly start: Pose16,
     private readonly site: ClosureSite,
-    private readonly query: Int32Array,
   ) {}
 
   advance(work: number): ClearClosureResult | null {
-    const { mirrors, clearance, studlessTops } = this;
+    const { mirrors } = this.owner;
+    const [clearance, studlessTops] = this.targets;
     const budget = mirrors.copy(studlessTops, mirrors.copy(clearance, work));
     if (!mirrors.complete(clearance) || !mirrors.complete(studlessTops)) return null;
-    this.handle ??= this.kernel.closureBegin(this.begin);
-    if (budget <= 0) return null;
-    return this.search(this.handle, budget);
+    this.handle ??= this.owner.kernel.closureBegin(this.begin);
+    return budget <= 0 ? null : this.search(this.handle, budget);
   }
 
   private search(handle: number, work: number): ClearClosureResult | null {
-    const { kernel, query } = this;
+    const { kernel, query } = this.owner;
     let left = work;
     for (;;) {
       const call = left < MAX_CLOSURE_WORK ? left : MAX_CLOSURE_WORK;
       const status = kernel.closureAdvance(handle, call, query);
       switch (status) {
         case "support":
-          kernel.closureAnswer(handle, this.supported());
+        case "clearing":
+          kernel.closureAnswer(handle, this.answered(status === "clearing"), this.owner.skips);
           left -= call - (query[SUPPORT_QUERY_WORK_LEFT] ?? 0);
           if (left <= 0) return null;
           break;
@@ -115,8 +98,12 @@ class KernelClosureJob implements ClearClosureJob {
           left -= call;
           if (left <= 0) return null;
           break;
-        case "exact":
-          return this.exact();
+        case "exact": {
+          const kit = this.kit;
+          const { frames } = this.site.outlines;
+          const moves = kernel.closureRun().map((i) => frames[i]?.move ?? kit.straight);
+          return { kind: "exact", run: runOfMoves(kit, moves) };
+        }
         case "blocked":
           return { kind: "blocked", blocker: kernel.closureBlocker() };
         case "limit":
@@ -129,42 +116,40 @@ class KernelClosureJob implements ClearClosureJob {
     }
   }
 
-  private exact(): ClearClosureResult {
-    const { kernel, kit } = this;
-    const { frames } = this.site.outlines;
-    return {
-      kind: "exact",
-      run: runOfMoves(
-        kit,
-        kernel.closureRun().map((index) => frames[index]?.move ?? kit.straight),
-      ),
-    };
-  }
-
-  private supported(): boolean {
-    const { query, start, site } = this;
-    const index = query[SUPPORT_QUERY_FRAME] ?? 0;
-    const frame = site.outlines.frames[index];
-    if (!frame) throw new RangeError(`the layout module asked about frame ${index}`);
-    const coefficients = query.subarray(SUPPORT_QUERY_COEFFICIENTS, SUPPORT_QUERY_WORK_LEFT);
-    const offset = zeta16(Array.from(coefficients, (c) => BigInt(c)));
-    const pose = pose16(addZeta16(start.position, offset), query[SUPPORT_QUERY_HEADING] ?? 0);
-    return site.support.supported(frame, pose);
+  private answered(clearingAsked: boolean): boolean {
+    const { query, skips } = this.owner;
+    const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
+    if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
+    skips.clear();
+    if (!clearingAsked)
+      return this.site.support.supported(frame, this.owner.kernel.closureEnd(this.start, query));
+    const clearing = this.owner.kernel.closureClearing(query);
+    const clears = this.site.support.clears;
+    return (
+      clears?.(
+        clearing[0] ?? -1,
+        frame,
+        clearing[1] ?? 0,
+        clearing[2] ?? 0,
+        clearing[3] ?? 0,
+        skips,
+      ) ?? false
+    );
   }
 
   drop(): void {
-    if (this.dropped) return;
+    if (!this.dropped && this.handle !== null) this.owner.kernel.closureDrop(this.handle);
     this.dropped = true;
-    if (this.handle !== null) this.kernel.closureDrop(this.handle);
   }
 }
 
 export class KernelClearClosure implements ResumableClearClosure {
   readonly engine: TrackDrag;
-  private readonly mirrors: ClearanceMirrors;
-  private readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
+  readonly mirrors: ClearanceMirrors;
+  readonly query = new Int32Array(CLEAR_QUERY_WORDS);
+  readonly skips = new ObstacleSkips();
 
-  constructor(private readonly kernel: LayoutKernel) {
+  constructor(readonly kernel: LayoutKernel) {
     this.engine = trackDragOf(kernel);
     this.mirrors = new ClearanceMirrors(this.engine);
   }
@@ -190,7 +175,8 @@ export class KernelClearClosure implements ResumableClearClosure {
     algebraic: AlgebraicClosure,
   ): ClearClosureJob {
     const { outlines } = site;
-    const runFrames = (run: TrackRun): number[] => framesOf(outlines, runMoves(kit, run));
+    const runFrames = (run: TrackRun) =>
+      runMoves(kit, run).map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
     const origin = poseLdu(start);
     const clearance = this.mirrors.target(site.clearance);
     const studlessTops = this.mirrors.target(site.support.studlessTops);
@@ -208,21 +194,12 @@ export class KernelClearClosure implements ResumableClearClosure {
       run: algebraic.run ? runFrames(algebraic.run) : null,
       fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
+      asksClearing: Boolean(site.support.clears),
     };
-    return new KernelClosureJob(
-      this.kernel,
-      this.mirrors,
-      clearance,
-      studlessTops,
-      begin,
-      kit,
-      start,
-      site,
-      this.query,
-    );
+    return new KernelClosureJob(this, [clearance, studlessTops], begin, kit, start, site);
   }
 
-  private kitHandle(outlines: KitOutlines): number {
+  kitHandle(outlines: KitOutlines): number {
     return this.engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z }));
   }
 }

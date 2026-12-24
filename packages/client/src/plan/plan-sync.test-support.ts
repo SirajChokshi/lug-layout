@@ -17,8 +17,9 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
   floorRects,
-  freeTableName,
   isMarker,
+  numberedByName,
+  tableName,
   reachBands,
   regionContext,
   LABEL_NUMBERED,
@@ -85,6 +86,7 @@ import {
   type PlanModelSource,
   type PlanTrackSource,
 } from "./plan-producer.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
@@ -269,6 +271,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
     this.boxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -334,7 +337,7 @@ function todaysEvaluate(
   try {
     const domain = placed.map((placement, i) => todaysToDomain(placement, extras[i]));
     return {
-      checks: plans.map((plan) => checkPlan(plan, domain, trainGap)),
+      checks: plans.map((plan) => checkPlan(plan, domain, trainGap, coverageOn)),
       sandboxPlacements: domain
         .filter((placement) => regionOf(plans, placement.box) === null)
         .map((placement) => placement.key),
@@ -424,7 +427,9 @@ class TodaysPlanService {
 
   private replacePlan(planId: string, next: (plan: PlanRegion) => PlanRegion): void {
     this.commit({
-      plans: this.state.plans.map((plan) => (plan.id === planId ? next(plan) : plan)),
+      plans: this.state.plans.map((plan) =>
+        plan.id === planId ? numberedByName(next(plan)) : plan,
+      ),
     });
   }
 
@@ -486,25 +491,31 @@ class TodaysPlanService {
 
   addTable(planId: string, table: TableInput): string {
     const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
-    const id = tableIdOf(planId, number);
-    this.replacePlan(planId, (plan) => ({
-      ...plan,
-      footprint: {
-        ...plan.footprint,
-        tables: [...plan.footprint.tables, { ...table, id, number }],
-      },
-    }));
+    let id = tableIdOf(planId, number);
+    this.replacePlan(planId, (plan) => {
+      const numbered = numberedByName({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: [...plan.footprint.tables, { ...table, id, number }],
+        },
+      });
+      id = numbered.footprint.tables.at(-1)?.id ?? id;
+      return numbered;
+    });
     return id;
   }
 
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
-    this.replacePlan(planId, (plan) => ({
-      ...plan,
-      footprint: {
-        ...plan.footprint,
-        tables: plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t)),
-      },
-    }));
+    this.replacePlan(planId, (plan) =>
+      numberedByName({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t)),
+        },
+      }),
+    );
   }
 
   removeTable(planId: string, tableId: string): void {
@@ -527,7 +538,7 @@ class TodaysPlanService {
       const table = {
         id: tableId,
         number,
-        name: freeTableName(tables),
+        name: tableName(number),
         rect: mmRectFromWorld(grown, rect),
         heightMm: tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
       };
@@ -746,7 +757,7 @@ class TodaysPlanService {
     const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
       const known = this.reachBandsByPlan.get(plan);
       if (known !== undefined) return known;
-      const { reach, coverage } = regionContext(plan);
+      const { reach, coverage } = regionContext(plan, coverageOn);
       const bands = reach ? reachBands(reach, coverage.surfaces) : null;
       this.reachBandsByPlan.set(plan, bands);
       return bands;
@@ -1000,11 +1011,14 @@ function fiveFields(snapshot: PlanSnapshot): unknown {
   };
 }
 
+const coverageKernel = await layoutKernelForTests();
+export const coverageOn = { kernel: coverageKernel };
+
 export class Pair {
   readonly next: () => number;
   readonly sutBackend = new RecordingBackend();
   readonly todayBackend = new RecordingBackend();
-  readonly sut = new PlanService(this.sutBackend);
+  readonly sut = new PlanService(this.sutBackend, { kernel: coverageKernel });
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
   readonly track = new TestTrack();

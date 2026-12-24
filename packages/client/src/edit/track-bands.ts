@@ -49,6 +49,8 @@ interface LayerOutlines {
   readonly outlines: Array<Float64Array | null>;
 }
 
+export type FieldClearing = (field: DragField, yPlates: number) => void;
+
 export interface LayingBand {
   readonly field: DragField;
   readonly obstacles: TrackObstacles;
@@ -177,6 +179,8 @@ export class TrackBands {
     return this.range[1] + highPlates * PLATE_LDU;
   }
 
+  clearing: FieldClearing | null = null;
+
   laying(lowPlates: number, highPlates: number): LayingBand {
     const slots = this.layingBands.get(lowPlates, highPlates);
     if (slots && slots.last.cachedAt === this.changes) return slots.last.band;
@@ -187,7 +191,7 @@ export class TrackBands {
       if (kept) return kept.band;
     }
     const built: BuiltBand = {
-      band: this.bandOf(support, outlines),
+      band: this.clearedBand(support, outlines, lowPlates),
       support,
       outlines,
       cachedAt: this.changes,
@@ -219,9 +223,10 @@ export class TrackBands {
     const known = this.reachedBands.get(lowPlates, highPlates);
     if (known?.reach.covers(planBoxes)) return known.band;
     const reach = known ? known.reach.with(planBoxes) : PlanReach.of(planBoxes);
-    const band = this.bandOf(
+    const band = this.clearedBand(
       this.source(lowPlates, highPlates, reach),
       this.sharingHeight(lowPlates, highPlates),
+      lowPlates,
     );
     this.reachedBands.set(lowPlates, highPlates, { reach, band });
     return band;
@@ -229,6 +234,16 @@ export class TrackBands {
 
   detached(support: SupportBand): LayingBand {
     return this.bandOf(support, NO_SHARED_OUTLINES);
+  }
+
+  private clearedBand(
+    support: SupportBand,
+    outlines: SharingOutlines,
+    yPlates: number,
+  ): LayingBand {
+    const band = this.bandOf(support, outlines);
+    this.clearing?.(band.field, yPlates);
+    return band;
   }
 
   private bandOf({ obstacles, pending }: SupportBand, outlines: SharingOutlines): LayingBand {

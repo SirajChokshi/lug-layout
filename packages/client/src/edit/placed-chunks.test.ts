@@ -1,6 +1,8 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE, type PlacementHandle } from "@brr/domain";
 import {
   PLAN_POSE_FLOATS,
+  STUD_OF_UNOWNED_PART,
   type BufferMemory,
   type ChunkInstances,
   type ISceneBackend,
@@ -34,6 +36,7 @@ const BASEPLATE_ROW = "baseplate-row";
 
 class ChunkRecorder implements ISceneBackend {
   readonly chunks = new Map<number, ChunkInstances>();
+  readonly studOwners = new Map<number, Uint32Array>();
   async init(): Promise<never> {
     throw new Error("not used");
   }
@@ -45,6 +48,7 @@ class ChunkRecorder implements ISceneBackend {
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, copiedChunk(chunk));
+    this.studOwners.set(key, chunk.studOwners?.slice(0, chunk.studs.count) ?? new Uint32Array(0));
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);
@@ -65,6 +69,7 @@ class ChunkRecorder implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -98,6 +103,7 @@ function seeded(seed: number): () => number {
 async function fixtureModelPlaceable(name: string): Promise<Placeable> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   return modelPlaceable(
+    testRoads,
     `${entry.origin}:${name}`,
     name,
     name,
@@ -119,6 +125,7 @@ async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
     partPlaceable(
+      testRoads,
       baseplate,
       0,
       baseplate.producedColors?.colors[0]?.ldraw ?? 0,
@@ -457,3 +464,47 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
     shown: freshBuild([...placed, placedWhileHidden]),
   });
 }, 120_000);
+
+it("ties each stud of a placement without a model glyph to the part that carries it", async () => {
+  const [baseplate] = await baseplateAndCovers();
+  if (!baseplate) throw new Error("no baseplate");
+  const glyphless = { ...baseplate, glyph: null };
+  const recorder = new ChunkRecorder();
+  const chunks = new PlacedChunks(recorder, new RecordingPlanScene());
+  const handle = placementHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0);
+  chunks.apply(
+    {
+      kind: "place",
+      step: "do",
+      changes: [
+        {
+          placement: { handle: null },
+          from: null,
+          to: {
+            refId: 0,
+            colorId: 0,
+            x: HALF_TILE_LDU,
+            z: HALF_TILE_LDU,
+            yPlates: 0,
+            rot: 0,
+            layer: 0,
+            group: null,
+          },
+          removed: null,
+          added: handle,
+        },
+      ],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+    },
+    () => glyphless,
+  );
+  const studOwners = [...recorder.studOwners.values()].flatMap((owners) => [...owners]);
+  expect(studOwners.length).toBeGreaterThan(0);
+  expect(new Set(studOwners)).toEqual(new Set([(STUD_OF_UNOWNED_PART | 0) >>> 0]));
+});

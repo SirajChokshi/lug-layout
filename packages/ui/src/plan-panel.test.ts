@@ -8,17 +8,21 @@ import {
   PLAN_SHEET_SERVICE,
   roomOriginCentredOn,
   SHEET_SETS,
+  UNDERLAY_SERVICE,
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
   type IPlanService,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
+
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
 
 afterEach(cleanup);
 
@@ -27,6 +31,8 @@ function field(label: string): HTMLInputElement {
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return input;
 }
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -37,6 +43,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -81,6 +88,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       plans: container.get(PLAN_SERVICE),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
+      underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
       readOnly: false,
       armedType: null,
@@ -231,7 +239,7 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
   }).toEqual({
-    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    verdict: `Nothing to fix · ${CHECKS_NOT_MADE}`,
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
     listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
@@ -267,7 +275,7 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
 });
@@ -556,7 +564,7 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
-  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
+  const notMade = CHECKS_NOT_MADE;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
     opened: `Plan rules: Nothing to fix · ${notMade}`,
     shown: `Plan rules: 1 error · ${notMade}`,
@@ -589,6 +597,7 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Print sheets",
     "Save plan file",
     "Open plan file",
+    "Floor plan underlay",
   ]);
 });
 
@@ -601,7 +610,7 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
 
   const verdict = document.querySelector("[data-plan-verdict]");
   expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
-    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    text: `2 placements not measured yet \u00b7 ${CHECKS_NOT_MADE}`,
     tone: "plan-warnings",
   });
 });
@@ -650,6 +659,7 @@ it.each([
           plans: container.get(PLAN_SERVICE),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
+          underlay: container.get(UNDERLAY_SERVICE),
           ready: true,
           readOnly: false,
           armedType: null,
@@ -724,6 +734,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         plans: container.get(PLAN_SERVICE),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
+        underlay: container.get(UNDERLAY_SERVICE),
         ready: true,
         readOnly: false,
         armedType: null,
@@ -746,6 +757,50 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
     scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
     focused: document.activeElement?.getAttribute("name"),
   }).toEqual({ folded: false, open: true, scrolled: ["Print sheets"], focused: "sheet-set" });
+});
+
+it("drops a Print sheets request from an empty layout, so a table drawn later leaves the builder where they are", () => {
+  const container = clientContainer();
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      FindsPrintSheets,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        underlay: container.get(UNDERLAY_SERVICE),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const find = screen.getByRole("button", { name: "Find: Print sheets" });
+  find.focus();
+  fireEvent.click(find);
+  act(() => {
+    container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  });
+  scrollIntoView.mockRestore();
+
+  expect(screen.getByRole("region", { name: "Print sheets" })).toBeTruthy();
+  expect({
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement,
+  }).toEqual({ scrolled: [], focused: find });
 });
 
 function tablesOwnedRow(): Element | null {
@@ -808,8 +863,8 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
     switched: {
-      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      shown: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
+      heard: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);

@@ -402,6 +402,24 @@
               "file": "p/stud15.dat",
               "stud": true,
               "title": "Stud Truncated Laterally Straight 40D for Round  2 x  2 Parts"
+            },
+            {
+              "derivation": "8-8sphe of radius 8 centred on the origin, on a radius-4 bar; the ball's centre is the origin",
+              "file": "p/joint8ball.dat",
+              "snaps": ["SNAP_GEN [gender=M] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Ball with Straight Bar"
+            },
+            {
+              "derivation": "socket lips mirrored about y = 0 and x = 0 around the origin; the shadow of 98263 and 63082 centres its sph 8 socket on this primitive's origin",
+              "file": "p/joint8socket2.dat",
+              "snaps": ["SNAP_GEN [gender=F] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Socket Free Square"
+            },
+            {
+              "derivation": "socket lips above and below the origin; its HELP places joint8ball.dat at the origin, and joint8socket1.dat is only this primitive",
+              "file": "p/joint8socket3.dat",
+              "snaps": ["SNAP_GEN [gender=F] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Socket with Friction without Backside"
             }
           ],
           "source": {
@@ -1217,6 +1235,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "3b5a88b8362c5474",
+                  "frames": [[0.0,-1.0,0.0,48.0,0.0,0.0,-1.0,9.7,-1.0,0.0,0.0,39.54]],
+                  "shape": "1658:1.4626153832230315622,1.4635296420948854440,1.4635847971165718970"
+                },
                 "receptors": [
                   {
                     "clearance": 5.8954,
@@ -1243,6 +1266,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "0ca3a384432f3364",
+                  "frames": [[0.0,-1.0,0.0,0.0,1.0,0.0,0.0,15.037,0.0,0.0,1.0,19.073]],
+                  "shape": "1464:1.4629158296131725165,1.4632076065740307824,1.4632923305420206899"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9681,
@@ -1284,6 +1312,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "be026fe00c493df2",
+                  "frames": [[0.0,-1.0,0.0,0.0,1.0,0.0,0.0,15.037,0.0,0.0,1.0,19.073]],
+                  "shape": "2406:1.4629158296131725165,1.4632076065740307824,1.4632923305420206899"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9681,
@@ -1325,6 +1358,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "8d15f3e2d28cbebd",
+                  "frames": [[0.0,-1.0,0.0,0.0,-1.0,0.0,0.0,13.251,0.0,0.0,1.0,29.007]],
+                  "shape": "1020:1.4629897449420567347,1.4632134190322998576,1.4632170219120017539"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9733,
@@ -1347,6 +1385,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "6e4a9bd11e9df07b",
+                  "frames": [[0.0,-1.0,0.0,0.0,-1.0,0.0,0.0,13.251,0.0,0.0,1.0,29.007]],
+                  "shape": "1444:1.4629897449420567347,1.4632134190322998576,1.4632170219120017539"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9733,
@@ -1369,6 +1412,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "5dbc40ff0d0744a3",
+                  "frames": [[0.0,-1.0,0.0,0.0,-1.0,0.0,0.0,13.251,0.0,0.0,1.0,29.007]],
+                  "shape": "1630:1.4629897449420567347,1.4632134190322998576,1.4632170219120017539"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9733,
@@ -1391,6 +1439,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "5243eff919fc7ac6",
+                  "frames": [[-1.0,0.0,0.0,40.0,0.0,-1.0,0.0,64.0004,0.0,0.0,-1.0,80.0]],
+                  "shape": "6142:0.1088,0.1280,0.2880"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9486,
@@ -1421,6 +1474,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "3501c8e611ba3c7b",
+                  "frames": [[1.0,0.0,0.0,40.0,0.0,-1.0,0.0,88.0,0.0,0.0,-1.0,79.5]],
+                  "shape": "5876:0.1280,0.1472,0.2864"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9486,
@@ -1451,6 +1509,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "cef068f5fc2f00a8",
+                  "frames": [[0.0,-1.0,0.0,0.0,1.0,0.0,0.0,13.0,0.0,0.0,-1.0,13.305]],
+                  "shape": "1206:1.4628097416944502702,1.4628183266812399452,1.4629644121941527757"
+                },
                 "receptors": [
                   {
                     "clearance": 5.9486,
@@ -1477,6 +1540,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "c181c6158b71f058",
+                  "frames": [[0.0,0.0,-1.0,20.0,-1.0,0.0,0.0,20.0,0.0,-1.0,0.0,240.0]],
+                  "shape": "2040:0.640,0.640,0.3904"
+                },
                 "receptors": [
                   {
                     "clearance": 5.8856,
@@ -1503,6 +1571,11 @@
               "added": "2026-12-04",
               "feature": "drawnReceptors",
               "measured": {
+                "geometry": {
+                  "digest": "af71be6726ee02fb",
+                  "frames": [[0.0,0.0,1.0,140.0,-1.0,0.0,0.0,10.0,0.0,-1.0,0.0,48.0]],
+                  "shape": "701:0.832,0.960,0.2560"
+                },
                 "receptors": [
                   {
                     "clearance": 5.8848,
@@ -1649,6 +1722,110 @@
                   "root": ""
                 }
               }
+            },
+            {
+              "added": "2026-12-22",
+              "feature": "measuredSpheres",
+              "measured": {
+                "reported": [],
+                "spheres": [
+                  {
+                    "area": 592.4109,
+                    "centre": [0.0,0.0,0.0],
+                    "declared": {
+                      "part": "parts/77590.dat",
+                      "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+                    },
+                    "gender": "F",
+                    "inner": 9.8199,
+                    "outer": 10.2003,
+                    "outward": 0.0,
+                    "size": 10.0,
+                    "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+                  }
+                ],
+                "title": "Technic Steering Constant Velocity 8mm Joint Female with 2L Axle"
+              },
+              "part": "4192",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-22",
+              "feature": "measuredSpheres",
+              "measured": {
+                "reported": [],
+                "spheres": [
+                  {
+                    "area": 592.4109,
+                    "centre": [0.0,0.0,0.0],
+                    "declared": {
+                      "part": "parts/77590.dat",
+                      "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+                    },
+                    "gender": "F",
+                    "inner": 9.8199,
+                    "outer": 10.2003,
+                    "outward": 0.0,
+                    "size": 10.0,
+                    "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+                  }
+                ],
+                "title": "Technic Steering Constant Velocity 8mm Joint Female with 3L Axle"
+              },
+              "part": "52730",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-22",
+              "feature": "measuredSpheres",
+              "measured": {
+                "reported": [],
+                "spheres": [
+                  {
+                    "area": 689.1169,
+                    "centre": [0.0,0.0,0.0],
+                    "declared": {
+                      "part": "parts/77590.dat",
+                      "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+                    },
+                    "gender": "M",
+                    "inner": 10.0,
+                    "outer": 10.0,
+                    "outward": 1.0,
+                    "size": 10.0,
+                    "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+                  }
+                ],
+                "title": "Technic Steering Constant Velocity 8mm Joint Male"
+              },
+              "part": "52731",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-22",
+              "feature": "measuredSpheres",
+              "measured": {
+                "reported": [],
+                "spheres": [
+                  {
+                    "area": 608.9426,
+                    "centre": [0.0,0.0,0.0],
+                    "declared": {
+                      "part": "parts/77590.dat",
+                      "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+                    },
+                    "gender": "F",
+                    "inner": 9.8199,
+                    "outer": 10.2003,
+                    "outward": 0.0,
+                    "size": 10.0,
+                    "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+                  }
+                ],
+                "title": "Technic Steering Wheel Bearing with Planetary Gear Reduction Driving Shaft"
+              },
+              "part": "u9477",
+              "status": "unverified"
             }
           ],
           "refusals": [

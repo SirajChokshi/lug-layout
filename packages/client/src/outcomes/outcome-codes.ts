@@ -77,7 +77,6 @@ export const REASON = {
   notDerailed: "lug:not-derailed",
   noTrack: "lug:no-track",
   noTrain: "lug:no-train",
-  trainStopped: "lug:train-stopped",
   topSpeed: "lug:top-speed",
   nothingSelected: "lug:nothing-selected",
   mixedSelection: "lug:mixed-selection",
@@ -115,13 +114,12 @@ export const REASON = {
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
-  replaceOtherAuthor: "lug:replace-other-author",
-  replaceOtherName: "lug:replace-other-name",
   studioLineNotRead: "lug:studio-line-not-read",
   layerLocked: "lug:layer-locked",
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
+  replaceLocked: "lug:replace-on-locked-layer",
   studioLayout: "lug:studio-layout",
   libraryUnanswered: "lug:library-unanswered",
   libraryUnserved: "lug:library-unserved",
@@ -147,6 +145,7 @@ export const REMEDY = {
   tryInAMinute: "lug:try-in-a-minute",
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
+  unlockLayer: "lug:unlock-layer",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

@@ -328,6 +328,12 @@ export const PlacedCatalogTrack = v.pipe(
 );
 export type PlacedCatalogTrack = v.InferOutput<typeof PlacedCatalogTrack>;
 
+export const RailRides = v.strictObject({
+  railPart: v.string(),
+  ends: v.array(v.array(v.string())),
+});
+export type RailRides = v.InferOutput<typeof RailRides>;
+
 export const TrackCatalog = v.pipe(
   v.object({
     n: v.literal(ZETA16_ORDER),
@@ -339,6 +345,14 @@ export const TrackCatalog = v.pipe(
         v.array(Integer),
         v.description(
           "the LDraw colours the pinned LDConfig.ldr names electric contacts; a rail drawn in one carries power",
+        ),
+      ),
+    ),
+    railRides: v.optional(
+      v.pipe(
+        v.array(RailRides),
+        v.description(
+          "the pinned library's railway wheelsets that ride each rail's heads, from the track gate; a connector's railPart names its rail",
         ),
       ),
     ),
@@ -448,6 +462,12 @@ export const LibraryMoves = v.strictObject({
   moves: v.array(v.strictObject({ part: v.string(), movedTo: v.string() })),
 });
 export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
+
+export const LibrarySeats = v.strictObject({
+  rule: v.string(),
+  unplaceable: v.array(v.string()),
+});
+export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
 
 const modelSectionEntries = {
   name: v.string(),
@@ -1255,7 +1275,6 @@ export const LibraryFilesFile = v.strictObject({
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
 export const BundleCompiler = v.object({
-  file: v.optional(v.string()),
   unofficialAllowlist: v.array(v.string()),
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
@@ -1701,6 +1720,7 @@ export const LibraryPartsFile = v.pipe(
     categories: v.array(v.string()),
     groups: v.array(v.string()),
     parts: LibraryPartColumns,
+    unplaceable: v.exactOptional(v.array(v.string())),
   }),
   v.check(({ categories, groups, parts }) => {
     const count = parts.id.length;

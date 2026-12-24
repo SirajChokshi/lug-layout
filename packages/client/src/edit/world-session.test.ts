@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ASSET_FETCHER, LINK_PROGRESS_SHARE } from "@brr/catalog";
 import {
   EditHistory,
@@ -14,6 +15,7 @@ import {
 import {
   SCENE_BACKEND,
   type BufferMemory,
+  type GroundSettings,
   type ISceneBackend,
   type RebaseEvent,
 } from "@brr/render";
@@ -78,8 +80,11 @@ import {
   LAYER_SERVICE,
   OUTCOMES,
   SHEET_SETS,
+  TABLE_GROUND,
+  UNDERLAY_SERVICE,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
@@ -110,6 +115,7 @@ const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
 
 class StubSceneBackend implements ISceneBackend {
+  ground: GroundSettings | null = null;
   async init(): Promise<never> {
     throw new Error("not used");
   }
@@ -131,12 +137,15 @@ class StubSceneBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-  setGround(): void {}
+  setGround(ground: GroundSettings | null): void {
+    this.ground = ground;
+  }
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -305,11 +314,17 @@ class BaseplateWorld implements IEditedWorld {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
+  async compareWith(): Promise<void> {}
+
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
   }
 
-  bomRevision(): number {
+  bomRevision(): string {
+    return "0";
+  }
+
+  bomWorld(): number {
     return 0;
   }
 
@@ -2201,7 +2216,7 @@ describe("a world the user deleted", () => {
     });
   });
 
-  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, and the world doesn't come back after either tab's reload", async () => {
+  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, says that happened and drops the world from the list, and the world doesn't come back after either tab's reload", async () => {
     vi.stubGlobal("navigator", {});
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
@@ -2214,11 +2229,20 @@ describe("a world the user deleted", () => {
       .mockRejectedValue(new Error("the disk is full"));
     deleting.session.placementsEdited(deleting.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    vi.spyOn(deleting.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+    const show = await deleting.repository.create(SHOW, [], []);
+    const read = vi
+      .spyOn(deleting.repository, "read")
+      .mockRejectedValue(new Error("the disk failed"));
 
     await deleting.session.deleteWorld(id);
+    read.mockRestore();
     const stillOnTheDeletedWorld = deleting.session.view().world?.id === id;
     const unsavedAfterDelete = deleting.session.view().unsavedEdits;
+    const told = deleting.session.view().fileError;
+    const listedInTab = deleting.session.view().worlds.map((world) => world.id);
+    await deleting.session.deleteWorld(id);
+    const leftAfterDeletingAgain = deleting.session.view().world?.id !== id;
+    const toldOnDeletingAgain = deleting.session.view().fileError;
     save.mockRestore();
     const left = await deleting.session.newWorld("Elsewhere");
     const afterTheDeletingTabsReload = (
@@ -2238,6 +2262,10 @@ describe("a world the user deleted", () => {
     expect({
       stillOnTheDeletedWorld,
       unsavedAfterDelete,
+      told,
+      listedInTab,
+      leftAfterDeletingAgain,
+      toldOnDeletingAgain,
       left,
       on: deleting.session.view().world?.name,
       afterTheDeletingTabsReload,
@@ -2245,10 +2273,67 @@ describe("a world the user deleted", () => {
     }).toEqual({
       stillOnTheDeletedWorld: true,
       unsavedAfterDelete: false,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listedInTab: [show.id],
+      leftAfterDeletingAgain: true,
+      toldOnDeletingAgain: null,
       left: true,
       on: "Elsewhere",
       afterTheDeletingTabsReload: false,
       afterTheHoldingTabsReload: false,
+    });
+  });
+
+  it("tells a tab that was following a world another tab deleted that it was deleted but the next world couldn't open, and drops it from that tab's list", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = follower.session.view().readOnly;
+    vi.spyOn(follower.repository, "read").mockRejectedValue(new Error("the disk failed"));
+    vi.spyOn(follower.repository, "create").mockRejectedValue(new Error("the disk failed"));
+
+    await holder.session.deleteWorld(id);
+    await vi.waitFor(() => expect(follower.session.view().fileError).not.toBeNull());
+    const view = follower.session.view();
+
+    expect({
+      readOnlyBefore,
+      told: view.fileError,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      readOnlyBefore: true,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listed: false,
+    });
+  });
+
+  it("says a world that's still stored is open in another tab when a following tab tries to delete it, even if a leftover tombstone names it", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    await holder.repository.tombstone(id);
+
+    const deleted = await follower.session.deleteWorld(id);
+    const view = follower.session.view();
+
+    expect({
+      deleted,
+      told: view.fileError,
+      readOnly: view.readOnly,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: this world is open in another tab",
+      listed: true,
+      readOnly: true,
     });
   });
 
@@ -2421,20 +2506,66 @@ describe("a world the user deleted", () => {
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
 
     const deleted = await deleting.session.deleteWorld(id);
+    const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
     await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const fresh = await sessionOnIndexedDb({ origin });
 
     expect({
       deleted,
+      freshTabOpens: fresh.session.view().world?.id !== id,
+      freshTabLists: fresh.session.view().worlds.some((world) => world.id === id),
+      deletingTabAtDelete: {
+        told: deletingTabAtDelete.fileError,
+        listed: deletingTabAtDelete.worlds.some((world) => world.id === id),
+      },
       deletingTabTold: deleting.session.view().fileError,
       holdingTabTold: holding.session.view().fileError,
+      holdingTabLists: holding.session.view().worlds.some((world) => world.id === id),
     }).toEqual({
       deleted: false,
+      freshTabOpens: true,
+      freshTabLists: false,
+      deletingTabAtDelete: {
+        told: "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+        listed: false,
+      },
       deletingTabTold:
         "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
       holdingTabTold: DELETED_WORLD_TOLD,
+      holdingTabLists: false,
+    });
+  });
+
+  it("drops a world that isn't open from the list and says it was deleted when its delete removed the world's database but not its list entry", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    const open = tab.session.view().world?.id ?? "";
+    await tab.session.newWorld(SHOW.name);
+    const other = { id: tab.session.view().world?.id ?? "" };
+    await tab.session.openWorld(open);
+
+    const deleted = await tab.session.deleteWorld(other.id);
+    const view = tab.session.view();
+    const opened = await tab.session.openWorld(other.id);
+
+    expect({
+      deleted,
+      told: view.fileError,
+      listed: view.worlds.map((world) => world.id),
+      opened,
+      toldOnOpen: tab.session.view().fileError,
+      open: tab.session.view().world?.id,
+    }).toEqual({
+      deleted: false,
+      told: "Show was deleted.",
+      listed: [open],
+      opened: false,
+      toldOnOpen:
+        "That world is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).",
+      open,
     });
   });
 
@@ -2982,6 +3113,58 @@ describe("camera saving", () => {
     });
   });
 
+  it("saves a world opened and moved in the 2D plan with the 3D angle and height it was stored with", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    let now = 0;
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 10; i++) {
+        now += 100;
+        camera.frame(now);
+        session.pollCamera();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+    };
+    camera.setMode("plan");
+    await settle();
+    const stored = { targetX: 640, targetY: 96, targetZ: 640, distance: 2600, yaw: 1, pitch: 0.75 };
+    const other = repository.seed({
+      name: "Other",
+      bundleVersion: "test",
+      view: stored,
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    });
+    expect(await session.openWorld(other.id)).toBe(true);
+    await settle();
+    const before = repository.savedViews.length;
+    camera.zoomBy(1.5);
+    await settle();
+    const saved = repository.savedViews.at(-1);
+
+    expect({
+      mode: camera.snapshot().mode,
+      saved: repository.savedViews.length > before,
+      yaw: saved?.yaw,
+      pitch: saved?.pitch,
+      targetY: saved?.targetY,
+    }).toEqual({
+      mode: "plan",
+      saved: true,
+      yaw: stored.yaw,
+      pitch: stored.pitch,
+      targetY: stored.targetY,
+    });
+  });
+
   it("never saves a camera the pointer still holds, though a frame takes longer than the 500 ms save delay, and saves it 500 ms after it's let go", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const container = new Container();
@@ -3183,6 +3366,12 @@ interface IndexedDbTab {
   readonly edited?: BaseplateWorld;
 }
 
+function stubOf(container: Container): StubSceneBackend {
+  const backend = container.get(SCENE_BACKEND);
+  if (!(backend instanceof StubSceneBackend)) throw new Error("no stub scene backend");
+  return backend;
+}
+
 async function sessionOnIndexedDb({
   origin = new IDBFactory(),
   storage,
@@ -3203,7 +3392,9 @@ async function sessionOnIndexedDb({
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
   await session.start(edited, "test");
-  return { session, repository, layers, edited, container };
+  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: 8 });
+  const underlay = container.get(UNDERLAY_SERVICE);
+  return { session, repository, layers, edited, container, underlay, backend: stubOf(container) };
 }
 
 class CountingIndexedDb extends IDBFactory {
@@ -4310,5 +4501,207 @@ describe("kits", () => {
         reasons: ["lug:file-damaged"],
       },
     });
+  });
+});
+
+describe("floor-plan underlay", () => {
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const HALL = { name: "hall.png", bytes: new Uint8Array([...PNG, 1, 2, 3]) };
+  const ANNEX = { name: "annex.jpg", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 4]) };
+  const HALL_SHA256 = createHash("sha256").update(HALL.bytes).digest("hex");
+  const SCALED = {
+    from: [100, 50],
+    to: [600, 50],
+    distanceMm: 4000,
+    x: 640,
+    z: 0,
+  } satisfies UnderlayPatch;
+  const RECORD = { ...SCALED, image: HALL_SHA256, opacity: 50, locked: false };
+  const LOCKED = "is locked: unlock it to move, rescale, replace or remove it";
+
+  function hallArchive(repository: IWorldRepository, imports: ReadonlyArray<ImportedFile>) {
+    const header: WorldHeader = {
+      name: "Hall",
+      bundleVersion: "test",
+      view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+      underlay: RECORD,
+    };
+    return repository.packArchive({
+      manifest: worldManifest(header, []),
+      shards: [],
+      notes: [],
+      credits: "credits",
+      imports,
+    });
+  }
+
+  it("keeps the image and its scale with the world through saves, reopening and an export reopened elsewhere", async () => {
+    const { session, repository, underlay, backend } = await sessionOnIndexedDb();
+    const id = session.view().world?.id ?? "";
+    expect(await underlay.edit(SCALED, HALL)).toEqual([]);
+    await session.saveWorld();
+    const stored = await repository.read(id);
+    const drawn = backend.ground?.underlay;
+    expect({
+      manifest: stored.ok && stored.value.manifest.underlay,
+      file: (await repository.importedFile(HALL_SHA256))?.bytes,
+      drawn: drawn && { ...drawn, image: drawn.image.type, undrawn: typeof drawn.undrawn },
+    }).toEqual({
+      manifest: RECORD,
+      file: HALL.bytes,
+      drawn: {
+        image: "image/png",
+        cornerX: -1360,
+        cornerZ: -1000,
+        lduPerPixel: 20,
+        opacity: 0.5,
+        undrawn: "function",
+      },
+    });
+
+    expect(await session.newWorld("Other")).toBe(true);
+    expect({ view: underlay.view(), drawn: "underlay" in (backend.ground ?? {}) }).toEqual({
+      view: null,
+      drawn: false,
+    });
+    expect(await session.openWorld(id)).toBe(true);
+    expect({ name: underlay.view()?.name, record: underlay.view()?.record }).toEqual({
+      name: HALL.name,
+      record: RECORD,
+    });
+
+    const exported = await session.exportWorld();
+    const elsewhere = await sessionOnIndexedDb();
+    expect(await elsewhere.session.importWorld(exported.bytes)).toBe(true);
+    expect(elsewhere.underlay.view()?.record).toEqual(RECORD);
+    expect(elsewhere.backend.ground?.underlay?.image.type).toBe("image/png");
+  });
+
+  it("applies edits issued back to back in turn; locked, it refuses moving, rescaling, replacing and removing but takes opacity and unlocking", async () => {
+    const { underlay } = await sessionOnIndexedDb();
+    const backToBack = await Promise.all([
+      underlay.edit(SCALED, HALL),
+      underlay.edit({ opacity: 70 }),
+      underlay.edit({ locked: true }),
+    ]);
+    expect({ backToBack, record: underlay.view()?.record }).toMatchObject({
+      backToBack: [[], [], []],
+      record: { opacity: 70, locked: true },
+    });
+    const refusals = [
+      await underlay.edit({ x: 1280 }),
+      await underlay.edit({ distanceMm: 8000 }),
+      await underlay.edit({}, ANNEX),
+      await underlay.remove(),
+    ];
+    expect(refusals).toEqual(refusals.map(() => [{ path: "underlay", message: LOCKED }]));
+    expect(await underlay.edit({ opacity: 80 })).toEqual([]);
+    expect(await underlay.edit({ locked: false })).toEqual([]);
+    expect(await underlay.edit({ x: 1280 }, ANNEX)).toEqual([]);
+    expect({ name: underlay.view()?.name, record: underlay.view()?.record }).toMatchObject({
+      name: ANNEX.name,
+      record: { x: 1280, opacity: 80, locked: false, distanceMm: 4000 },
+    });
+  });
+
+  it("places a kit file that also carries a floor-plan underlay, leaving the open world's underlay alone", async () => {
+    const { session, repository, underlay } = await sessionOnIndexedDb();
+    const shards = worldShards([PLATE], []);
+    const kit = repository.packArchive({
+      manifest: worldManifest(
+        { ...SHOW, name: "Hall kit", underlay: RECORD },
+        shards.map(shardEntry),
+      ),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [{ ...HALL, sha256: HALL_SHA256 }],
+    });
+    expect(await session.addKitFile(kit)).toBe(true);
+    const [added] = session.view().kits;
+    if (!added) throw new Error("the kit wasn't added");
+    expect(await session.placeKit(added.id)).toBe(true);
+    expect({ error: session.view().fileError, underlay: underlay.view() }).toEqual({
+      error: null,
+      underlay: null,
+    });
+  });
+
+  it("warns that a world holding only a floor plan is unsaved when this browser can't store it", async () => {
+    const source = await sessionOnIndexedDb();
+    const archive = hallArchive(source.repository, [{ ...HALL, sha256: HALL_SHA256 }]);
+    const { session, underlay } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        new Proxy(stored, {
+          get(target, key, receiver) {
+            if (key === "list") {
+              return async () => {
+                throw new Error("storage is off");
+              };
+            }
+            const value: unknown = Reflect.get(target, key, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+    expect(session.view().storageError).not.toBeNull();
+    expect(await session.importWorld(archive)).toBe(true);
+    expect({ image: underlay.view()?.record.image, unsaved: session.view().unsavedEdits }).toEqual({
+      image: HALL_SHA256,
+      unsaved: true,
+    });
+  });
+
+  it("refuses an image that isn't PNG or JPEG, and an archive whose underlay image is missing", async () => {
+    const { session, repository, underlay } = await sessionOnIndexedDb();
+    const gif = { name: "plan.gif", bytes: new TextEncoder().encode("GIF89a") };
+    expect(await underlay.edit(SCALED, gif)).toEqual([
+      { path: "underlay.image", message: "plan.gif is not a PNG or JPEG image" },
+    ]);
+    expect(underlay.view()).toBeNull();
+
+    expect(await session.importWorld(hallArchive(repository, []))).toBe(false);
+    expect(session.view().fileError).toBe(
+      `import failed: imports/${HALL_SHA256}: is the floor-plan underlay but missing`,
+    );
+  });
+});
+
+describe("an underlay image the browser can't decode", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is refused when picked, and a world that already holds one reports it couldn't be drawn", async () => {
+    const { session, underlay, backend } = await sessionOnIndexedDb();
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
+    const truncated = { name: "truncated-hall.png", bytes: PNG };
+    const reason = "truncated-hall.png couldn't be drawn: this browser can't decode it";
+    const scaled = {
+      from: [0, 0],
+      to: [400, 0],
+      distanceMm: 8000,
+      x: 0,
+      z: 0,
+    } satisfies UnderlayPatch;
+    expect(await underlay.edit(scaled, truncated)).toEqual([]);
+
+    vi.stubGlobal("createImageBitmap", () =>
+      Promise.reject(new DOMException("the image could not be decoded", "InvalidStateError")),
+    );
+    backend.ground?.underlay?.undrawn();
+    expect(underlay.view()?.undrawn).toBe(reason);
+    await underlay.edit({ opacity: 70 });
+    expect(underlay.view()?.undrawn).toBe(reason);
+
+    expect(await underlay.imageIssue(truncated)).toBe(reason);
+    expect(await underlay.edit({ ...scaled, x: 640 }, truncated)).toEqual([
+      { path: "underlay.image", message: reason },
+    ]);
+    expect(underlay.view()?.record.x).toBe(0);
+    await session.newWorld("Other");
+    expect(underlay.view()).toBeNull();
   });
 });

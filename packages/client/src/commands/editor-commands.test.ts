@@ -176,7 +176,7 @@ describe("play commands", () => {
   it.each<[string, PlaySnapshot, ReadonlyArray<PlayCommandId>]>([
     ["idle", play({ status: "idle" }), ["play"]],
     ["loading the train", play({ status: "loading" }), []],
-    ["running, stopped", play({}), ["play", "throttle-up", "throttle-down"]],
+    ["running, stopped", play({}), ["play", "throttle-up", "throttle-down", "stop-train"]],
     [
       "running forward",
       play({ targetLduPerS: 200, speedLduPerS: 150 }),
@@ -270,6 +270,7 @@ describe("file commands", () => {
     "add-to-world",
     "import-world",
     "export-world",
+    "world-versions",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -296,7 +297,9 @@ describe("file commands", () => {
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
-      FILE_COMMANDS.filter((id) => id !== "new-world" && id !== "open-world"),
+      FILE_COMMANDS.filter(
+        (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
+      ),
       FILE_COMMANDS.filter(
         (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
       ),

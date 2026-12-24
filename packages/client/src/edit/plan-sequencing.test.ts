@@ -32,7 +32,7 @@ import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -75,6 +75,7 @@ beforeAll(async () => {
     const color = part?.producedColor;
     if (!part || color === undefined) throw new Error(`${id} has no produced colour`);
     return partPlaceable(
+      testRoads,
       part,
       index,
       color,
@@ -114,7 +115,7 @@ class Sequence {
   readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
   readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   readonly plansBackend = new RecordingBackend();
-  readonly plans = withRegions(new PlanService(this.plansBackend));
+  readonly plans = withRegions(new PlanService(this.plansBackend, { kernel }));
   readonly delta = new PlanDelta();
   readonly refs: PlacementRef[] = [];
   readonly mismatches: unknown[] = [];
@@ -261,7 +262,7 @@ class Sequence {
 
   check(step: number): void {
     const rebuiltBackend = new RecordingBackend();
-    const rebuilt = withRegions(new PlanService(rebuiltBackend));
+    const rebuilt = withRegions(new PlanService(rebuiltBackend, { kernel }));
     const delta = new PlanDelta();
     writeFullRebuild(delta, this.placed.models(), this.drawing);
     rebuilt.apply(delta);

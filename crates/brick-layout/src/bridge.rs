@@ -125,12 +125,60 @@ impl Support for Unchecked {
     }
 }
 
+pub const GROUP_HELD: PlacementId = PlacementId(u32::MAX);
+pub const GROUP_FRAME: PlacementId = PlacementId(u32::MAX - 1);
+const GROUP_MEMBERS_TOP: u32 = u32::MAX - 2;
+const GROUP_MEMBERS: u32 = 1 << 16;
+
+pub const fn group_member(index: u32) -> PlacementId {
+    PlacementId(GROUP_MEMBERS_TOP - index)
+}
+
+pub const fn is_carried(placement: PlacementId) -> bool {
+    placement.0 <= GROUP_MEMBERS_TOP && placement.0 > GROUP_MEMBERS_TOP - GROUP_MEMBERS
+}
+
+pub const fn is_grouped(placement: PlacementId) -> bool {
+    placement.0 == GROUP_FRAME.0 || is_carried(placement)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CarriedView<'a> {
+    pub placement: PlacementId,
+    pub part: PartKey,
+    pub faces: &'a [Face],
+    pub relative: LatticePose,
+}
+
+impl CarriedView<'_> {
+    pub fn at(&self, held: LatticePose) -> Option<LatticePose> {
+        let (x, z) = held.turn.rotate(self.relative.x, self.relative.z);
+        Some(LatticePose::new(
+            held.x.checked_add(x)?,
+            held.z.checked_add(z)?,
+            held.y_plates.checked_add(self.relative.y_plates)?,
+            self.relative.turn.then(held.turn),
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct HeldView<'a> {
     pub placement: PlacementId,
     pub part: PartKey,
     pub faces: &'a [Face],
     pub pose: LatticePose,
+    pub carried: &'a [CarriedView<'a>],
+}
+
+impl HeldView<'_> {
+    pub fn holds(&self, placement: PlacementId) -> bool {
+        placement == self.placement
+            || self
+                .carried
+                .iter()
+                .any(|member| member.placement == placement)
+    }
 }
 
 impl HeldView<'_> {

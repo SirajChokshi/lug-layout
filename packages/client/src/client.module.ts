@@ -1,3 +1,4 @@
+import { runJudge } from "./edit/run-frame-judge.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -21,7 +22,7 @@ import {
   SnapShapes,
   TrackEndFinder,
 } from "@brr/domain";
-import { renderModule } from "@brr/render";
+import { renderModule, SCENE_BACKEND } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
@@ -49,7 +50,7 @@ import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
-import { HotbarService } from "./commands/hotbar.ts";
+import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
@@ -67,6 +68,7 @@ import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
+import { UnderlayService } from "./underlay/underlay-service.ts";
 import { ContributorRoster } from "./contributors/contributor-roster.ts";
 import { LayoutSizeMeter } from "./event/layout-size.ts";
 import { TableGround } from "./ground/table-ground.ts";
@@ -160,6 +162,7 @@ import {
   PALETTE_CATALOG,
   PALETTE_DRAG,
   HOTBAR,
+  HOTBAR_STORE,
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
@@ -198,6 +201,7 @@ import {
   NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   LAYOUT_SIZE,
   CONTRIBUTOR_ROSTER,
   TRADEMARK_DISCLAIMER,
@@ -240,7 +244,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
-  bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
   bind(NOTE_EDIT_SESSION).to(NoteEditSession).inSingletonScope();
   bind(LAYER_SERVICE).to(LayerService).inSingletonScope();
@@ -255,6 +258,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
+  bind(UNDERLAY_SERVICE).to(UnderlayService).inSingletonScope();
   bind(CONTRIBUTOR_ROSTER).to(ContributorRoster).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
   bind(RUNNING_GEAR_OVERRIDES).to(IndexedDbRunningGearOverrideStore).inSingletonScope();
@@ -315,6 +319,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
   bind(TRACK_BRUSH_STORE).to(LocalStorageTrackBrushStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
+  bind(HOTBAR_STORE).to(LocalStorageHotbarStore).inSingletonScope();
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
@@ -353,6 +358,7 @@ export interface MainThreadConfig {
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
+  readonly startPlanWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -379,6 +385,15 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
+    const startPlan = config.startPlanWorker;
+    bind(PLAN_SERVICE)
+      .toDynamicValue((context) => {
+        const modules = context.get(ENGINE_MODULES);
+        if (startPlan)
+          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
+        return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_KERNEL_INSTALLER));
+      })
+      .inSingletonScope();
     bind(SIM_WORKER_PORT)
       .toDynamicValue(() => {
         if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");

@@ -1,9 +1,17 @@
 use brick_math::zeta16::Pose16;
+use lug_engine::track::branch_side::{
+    same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
+};
+use lug_engine::track::plan_track::{
+    laid_findings, laid_reach, laid_seams, Axis as PlanAxis, Edge as PlanEdge, LaidPiece,
+    Outline as PlanOutline, OutlineEdge as PlanOutlineEdge, PlanRegion, Reach as PlanReach,
+    Rect as PlanRect,
+};
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
-    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
-    HEADINGS,
+    end_miss, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
+    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Entry, Exchange, Frame, KitFrames, LaidAt,
+    Outcome, PieceMove, Placed, Step, SupportQuery, Turnout, WidePose, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -22,6 +30,8 @@ pub const CLOSURE_BLOCKED: i32 = 1;
 pub const CLOSURE_LIMIT: i32 = 2;
 pub const CLOSURE_NEEDS_SUPPORT: i32 = 3;
 pub const CLOSURE_PENDING: i32 = 4;
+pub const CLOSURE_NEEDS_CLEARING: i32 = 5;
+const CLEARING_ASKED: u32 = 1;
 pub const UNKNOWN_CLEARANCE: i32 = -40;
 pub const UNKNOWN_KIT: i32 = -41;
 pub const UNKNOWN_CLOSURE: i32 = -42;
@@ -33,6 +43,7 @@ pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
+pub(crate) const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
 pub(crate) const NO_RUN: u32 = u32::MAX;
@@ -146,6 +157,16 @@ fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
         }
         built.push(Frame::new(delta, turn, length_ldu, boxes, outlines));
     }
+    let entries = &floats[at..];
+    if entries.len() != frames * ENTRY_FLOATS {
+        return None;
+    }
+    for (frame, staged) in built.iter_mut().zip(entries.as_chunks::<ENTRY_FLOATS>().0) {
+        frame.entry = Entry {
+            coefficients: coefficients(staged)?,
+            heading: staged[COEFFICIENTS] as i32,
+        };
+    }
     Some(KitFrames {
         frames: built,
         max_step_ldu: header[0],
@@ -167,22 +188,23 @@ fn run_of(words: &[u32], at: &mut usize) -> Option<Vec<u8>> {
     Some(moves)
 }
 
-fn algebraic_of(words: &[u32], fewest_pieces: f64) -> Option<Algebraic> {
-    let mut at = 0;
+fn algebraic_of(words: &[u32], fewest_pieces: f64, consumed: &mut usize) -> Option<Algebraic> {
+    let at = consumed;
+    *at = 0;
     let run = if *words.first()? == NO_RUN {
-        at = 1;
+        *at = 1;
         None
     } else {
-        Some(run_of(words, &mut at)?)
+        Some(run_of(words, at)?)
     };
-    let count = *words.get(at)? as usize;
-    at += 1;
-    if count > (words.len() - at) / RUN_MIN_WORDS {
+    let count = *words.get(*at)? as usize;
+    *at += 1;
+    if count > (words.len() - *at) / RUN_MIN_WORDS {
         return None;
     }
     let mut within_turns = Vec::with_capacity(count);
     for _ in 0..count {
-        within_turns.push(run_of(words, &mut at)?);
+        within_turns.push(run_of(words, at)?);
     }
     Some(Algebraic {
         run,
@@ -246,7 +268,386 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
     Some((pieces, turnout, moves))
 }
 
+const STROKE_SIDE_FLOATS: usize = 5;
+const BRANCH_CHOICE_FLOATS: usize = 12;
+
+fn point_at(floats: &[f64], at: usize) -> Point {
+    [floats[at], floats[at + 1]]
+}
+
+fn branch_side_input(floats: &[f64]) -> Option<(StrokeSide, Vec<BranchChoice>)> {
+    let header = floats.get(..STROKE_SIDE_FLOATS)?;
+    let rest = &floats[STROKE_SIDE_FLOATS..];
+    if !rest.len().is_multiple_of(BRANCH_CHOICE_FLOATS) {
+        return None;
+    }
+    let stroke = StrokeSide {
+        side: point_at(header, 0),
+        travel: point_at(header, 2),
+    };
+    let merges = header[4] != 0.0;
+    let mut choices = Vec::with_capacity(rest.len() / BRANCH_CHOICE_FLOATS);
+    for at in (0..rest.len()).step_by(BRANCH_CHOICE_FLOATS) {
+        let c = &rest[at..at + BRANCH_CHOICE_FLOATS];
+        let (entry, exit) = (point_at(c, 6), point_at(c, 8));
+        choices.push(BranchChoice {
+            line_from: point_at(c, 0),
+            line_to: point_at(c, 2),
+            free: point_at(c, 4),
+            entry: if merges { exit } else { entry },
+            exit: if merges { entry } else { exit },
+            cost: c[10],
+            clear: c[11] != 0.0,
+        });
+    }
+    Some((stroke, choices))
+}
+
+const RUN_HEADER_WORDS: usize = 3;
+const RUN_PLACEMENT_HEADER: usize = 2;
+
+fn straight_run_of(words: &[u32]) -> Option<Vec<u32>> {
+    let &[start, placements, ends] = words.get(..RUN_HEADER_WORDS)? else {
+        return None;
+    };
+    let (placements, ends) = (placements as usize, ends as usize);
+    if start as usize >= placements || placements > words.len() {
+        return None;
+    }
+    let mut end_start = Vec::with_capacity(placements + 1);
+    let mut straight = Vec::with_capacity(placements);
+    let mut at = RUN_HEADER_WORDS;
+    for _ in 0..placements {
+        let header = words.get(at..at.checked_add(RUN_PLACEMENT_HEADER)?)?;
+        end_start.push(header[0]);
+        let routes = header[1] as usize;
+        at += RUN_PLACEMENT_HEADER;
+        let block = words.get(at..at.checked_add(routes.checked_mul(POSE_WORDS)?)?)?;
+        straight.push(
+            block
+                .as_chunks::<POSE_WORDS>()
+                .0
+                .iter()
+                .map(|pose| pose_of(pose))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        at += block.len();
+    }
+    end_start.push(*words.get(at)?);
+    let partner_at = at + 1;
+    let owner_at = partner_at.checked_add(ends)?;
+    if words.len() != owner_at.checked_add(ends)? {
+        return None;
+    }
+    let end_partner = &words[partner_at..owner_at];
+    let end_placement = &words[owner_at..];
+    let ordered = end_start.windows(2).all(|pair| pair[0] <= pair[1])
+        && end_start[placements] as usize == ends;
+    let joined = end_partner
+        .iter()
+        .all(|&partner| partner == NO_PARTNER || (partner as usize) < ends);
+    if !ordered || !joined {
+        return None;
+    }
+    Some(straight_run(
+        &LaidRuns {
+            end_start: &end_start,
+            end_partner,
+            end_placement,
+            straight: &straight,
+        },
+        start,
+    ))
+}
+
+const UNMATCHED: u32 = 0;
+const SWAPPED: u32 = 1;
+const SWAP_WORDS: usize = 1 + POSE_WORDS + 2;
+
+struct SwapInput {
+    fresh_ends: Vec<WidePose>,
+    laid_ends: Vec<WidePose>,
+    laid: Vec<LaidAt>,
+}
+
+impl Staged<'_> {
+    fn signed(&mut self) -> Option<i32> {
+        let word = *self.words.get(self.at)?;
+        self.at += 1;
+        Some(i32::from_ne_bytes(word.to_ne_bytes()))
+    }
+
+    fn wide(&mut self) -> Option<WidePose> {
+        self.pose().map(|pose| WidePose::of(&pose))
+    }
+
+    fn ends(&mut self) -> Option<Vec<WidePose>> {
+        let count = self.word()?;
+        if count > (self.words.len() - self.at) / POSE_WORDS {
+            return None;
+        }
+        (0..count).map(|_| self.wide()).collect()
+    }
+
+    fn laid_at(&mut self) -> Option<LaidAt> {
+        Some(LaidAt {
+            placement: self.wide()?,
+            y_plates: self.signed()?,
+            rise: self.signed()?,
+        })
+    }
+}
+
+fn swap_input(words: &[u32]) -> Option<SwapInput> {
+    let mut staged = Staged { words, at: 0 };
+    let fresh_ends = staged.ends()?;
+    let laid_ends = staged.ends()?;
+    let count = staged.word()?;
+    if count > (words.len() - staged.at) / (POSE_WORDS + 2) {
+        return None;
+    }
+    let laid = (0..count)
+        .map(|_| staged.laid_at())
+        .collect::<Option<Vec<LaidAt>>>()?;
+    (staged.at == words.len()).then_some(SwapInput {
+        fresh_ends,
+        laid_ends,
+        laid,
+    })
+}
+
+fn push_laid(out: &mut Vec<u32>, laid: &LaidAt) -> Option<()> {
+    out.push(SWAPPED);
+    for &coefficient in &laid.placement.position {
+        let bits = u64::from_ne_bytes(i64::try_from(coefficient).ok()?.to_ne_bytes());
+        out.push(bits as u32);
+        out.push((bits >> 32) as u32);
+    }
+    out.push(u32::from_ne_bytes(
+        i32::try_from(laid.placement.heading).ok()?.to_ne_bytes(),
+    ));
+    out.push(u32::from_ne_bytes(laid.y_plates.to_ne_bytes()));
+    out.push(u32::from_ne_bytes(laid.rise.to_ne_bytes()));
+    Some(())
+}
+
+fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
+    let mut tokens = text.split_ascii_whitespace();
+    let mut rails = Vec::new();
+    for _ in 0..count {
+        let inner = tokens.next()?;
+        let outer = tokens.next()?;
+        let riders = tokens.next()?;
+        rails.push(EndRail::read(inner, outer, riders)?);
+    }
+    tokens.next().is_none().then_some(rails)
+}
+
 impl State {
+    pub fn track_swap(&mut self, words: usize) -> i32 {
+        let Some(input) = self.words.get(..words).and_then(swap_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let exchange = Exchange {
+            laid_ends: &input.laid_ends,
+            fresh_ends: &input.fresh_ends,
+        };
+        self.out.clear();
+        for laid in &input.laid {
+            match exchange.swap(laid) {
+                Some(swapped) => {
+                    if push_laid(&mut self.out, &swapped).is_none() {
+                        return BAD_TRACK_STAGING;
+                    }
+                }
+                None => self.out.resize(self.out.len() + SWAP_WORDS, UNMATCHED),
+            }
+        }
+        i32::try_from(input.laid.len()).unwrap_or(BAD_TRACK_STAGING)
+    }
+
+    pub fn track_rail_meetings(&mut self, rails: usize, text: usize) -> i32 {
+        let Some(ends) = self
+            .staged_text(text)
+            .and_then(|staged| end_rails(staged, rails))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        rail_meetings(&ends, &mut self.out);
+        i32::try_from(ends.len()).unwrap_or(i32::MAX)
+    }
+}
+
+struct Floats<'a> {
+    floats: &'a [f64],
+    at: usize,
+}
+
+impl Floats<'_> {
+    fn float(&mut self) -> Option<f64> {
+        let value = *self.floats.get(self.at)?;
+        self.at += 1;
+        Some(value)
+    }
+
+    fn rect(&mut self) -> Option<PlanRect> {
+        Some(PlanRect {
+            min_x: self.float()?,
+            min_z: self.float()?,
+            max_x: self.float()?,
+            max_z: self.float()?,
+        })
+    }
+
+    fn edge(&mut self) -> Option<PlanEdge> {
+        let along = match self.float()? {
+            0.0 => PlanAxis::X,
+            1.0 => PlanAxis::Z,
+            _ => return None,
+        };
+        Some(PlanEdge {
+            along,
+            line: self.float()?,
+            from: self.float()?,
+            to: self.float()?,
+        })
+    }
+
+    fn whole(&mut self) -> Option<i64> {
+        let value = self.float()?;
+        (value.fract() == 0.0 && value.abs() <= MOST_WHOLE_FLOAT).then_some(value as i64)
+    }
+}
+
+const MOST_WHOLE_FLOAT: f64 = 9_007_199_254_740_991.0;
+
+fn repeated<T>(count: usize, mut read: impl FnMut() -> Option<T>) -> Option<Vec<T>> {
+    (0..count).map(|_| read()).collect()
+}
+
+const PLAN_FINDINGS: usize = 0;
+const PLAN_SEAMS: usize = 1;
+const PLAN_REACH: usize = 2;
+
+struct PlanInput {
+    asks: usize,
+    regions: Vec<PlanRegion>,
+    outlines: Vec<PlanOutline>,
+    pieces: Vec<LaidPiece>,
+}
+
+fn plan_outline(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanOutline> {
+    let points = words.word()?;
+    let edges = words.word()?;
+    let ends = words.word()?;
+    let outline = PlanOutline {
+        units_per_ldu: floats.whole()?,
+        points: repeated(points, || Some([floats.whole()?, floats.whole()?]))?,
+        edges: repeated(edges, || {
+            Some(PlanOutlineEdge {
+                from: words.word()?,
+                to: words.word()?,
+                weight: u32::try_from(words.word()?).ok()? as i32,
+            })
+        })?,
+        ends: repeated(ends, || words.pose())?,
+    };
+    outline.coherent().then_some(outline)
+}
+
+fn plan_region(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanRegion> {
+    let tables = words.word()?;
+    let obstacles = words.word()?;
+    let seams = words.word()?;
+    let free = words.word()?;
+    let reaches = words.word()? != 0;
+    let room = floats.rect()?;
+    let overhang_ldu = floats.float()?;
+    let limit_ldu = floats.float()?;
+    let reach_free = repeated(free, || floats.edge())?;
+    Some(PlanRegion {
+        room,
+        tables: repeated(tables, || floats.rect())?,
+        obstacles: repeated(obstacles, || floats.rect())?,
+        seams: repeated(seams, || floats.edge())?,
+        overhang_ldu,
+        reach: reaches.then_some(PlanReach {
+            limit_ldu,
+            free: reach_free,
+        }),
+    })
+}
+
+fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
+    let mut words = Staged { words, at: 0 };
+    let mut floats = Floats { floats, at: 0 };
+    let outline_count = words.word()?;
+    let piece_count = words.word()?;
+    let region_count = words.word()?;
+    let asks = words.word()?;
+    let outlines = repeated(outline_count, || plan_outline(&mut words, &mut floats))?;
+    let pieces = repeated(piece_count, || {
+        Some(LaidPiece {
+            outline: words.word()?,
+            pose: words.pose()?,
+            bounds: floats.rect()?,
+        })
+    })?;
+    let regions = repeated(region_count, || plan_region(&mut words, &mut floats))?;
+    Some(PlanInput {
+        regions,
+        outlines,
+        pieces,
+        asks,
+    })
+}
+
+impl State {
+    pub fn track_straight_run(&mut self, words: usize) -> i32 {
+        let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.extend(found);
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
+    pub fn track_branch_side(&mut self, floats: usize) -> i32 {
+        let Some((stroke, choices)) = self.floats.get(..floats).and_then(branch_side_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for at in same_side_branches(&choices, &stroke) {
+            let Ok(index) = u32::try_from(at) else {
+                return CELL_OUT_OF_RANGE;
+            };
+            self.out.push(index);
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
+    pub fn track_plan(&mut self, words: usize, floats: usize) -> i32 {
+        let (Some(words), Some(floats)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(words, floats) else {
+            return BAD_TRACK_STAGING;
+        };
+        let found = match input.asks {
+            PLAN_FINDINGS => laid_findings(&input.regions, &input.outlines, &input.pieces),
+            PLAN_SEAMS => laid_seams(&input.regions, &input.outlines, &input.pieces),
+            PLAN_REACH => Some(laid_reach(&input.regions, &input.pieces)),
+            _ => None,
+        };
+        let Some(found) = found else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.extend(found);
+        self.out.len() as i32
+    }
+
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
         let Some((pieces, turnout, moves)) = self.words.get(..words).and_then(ladder_input) else {
             return BAD_TRACK_STAGING;
@@ -481,9 +882,10 @@ impl State {
         ) else {
             return BAD_TRACK_STAGING;
         };
+        let mut consumed = 0;
         let (Some(final_coefficients), Some(algebraic)) = (
             coefficients(&floats[2..]),
-            algebraic_of(words, floats[2 + COEFFICIENTS]),
+            algebraic_of(words, floats[2 + COEFFICIENTS], &mut consumed),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -502,11 +904,17 @@ impl State {
             start_owner: begin.start_owner,
             goal_owner: begin.goal_owner,
         };
+        let mut closure = ClearClosure::new(ends, algebraic);
+        match &words[consumed..] {
+            [] => {}
+            [CLEARING_ASKED] => closure.ask_clearing(),
+            _ => return BAD_TRACK_STAGING,
+        }
         let job = Job {
             kit: begin.kit,
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
-            work: Work::Closure(ClearClosure::new(ends, algebraic)),
+            work: Work::Closure(closure),
         };
         slot(&mut self.tracks.jobs, job)
     }
@@ -534,9 +942,9 @@ impl State {
     }
 
     pub fn closure_answer(&mut self, handle: u32, supported: bool, skips: usize) -> i32 {
-        if self.words.get(..skips).is_none() {
+        let Some(staged) = self.words.get(..skips) else {
             return BAD_TRACK_STAGING;
-        }
+        };
         match self
             .tracks
             .jobs
@@ -552,13 +960,21 @@ impl State {
                 work: Work::Closure(closure),
                 ..
             }) => {
-                if closure.answer(supported) {
+                if closure.answer(supported, staged) {
                     0
                 } else {
                     NOTHING_ASKED
                 }
             }
         }
+    }
+
+    fn stage_query(&mut self, query: SupportQuery, left: u32) {
+        self.out
+            .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
+        self.out
+            .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
+        self.out.push(left);
     }
 
     pub fn closure_advance(&mut self, handle: u32, budget: u32) -> i32 {
@@ -589,12 +1005,20 @@ impl State {
         match step {
             Step::Pending => CLOSURE_PENDING,
             Step::NeedSupport(query) => {
-                self.out
-                    .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
-                self.out
-                    .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
-                self.out.push(left);
+                self.stage_query(query, left);
                 CLOSURE_NEEDS_SUPPORT
+            }
+            Step::NeedClearing(query) => {
+                let placement = closure.placement(kit, &query);
+                self.stage_query(query.piece, left);
+                self.out.push(query.blocker as u32);
+                self.out.push(placement.heading as u32);
+                for studs in [placement.x_studs, placement.z_studs] {
+                    let bits = studs.to_bits();
+                    self.out.push(bits as u32);
+                    self.out.push((bits >> 32) as u32);
+                }
+                CLOSURE_NEEDS_CLEARING
             }
             Step::Done(Outcome::Exact(moves)) => {
                 self.out.push(moves.len() as u32);
@@ -613,8 +1037,32 @@ impl State {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_plan(words: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_plan(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_straight_run(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_straight_run(words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_branch_side(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_branch_side(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_ladder(sidings, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_swap(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_swap(words))
 }
 
 #[allow(unsafe_code)]
@@ -667,6 +1115,12 @@ pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_rail_meetings(rails: usize, text: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_rail_meetings(rails, text))
 }
 
 #[allow(unsafe_code)]

@@ -532,7 +532,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::track::{FRAME_FLOATS, KIT_HEADER_FLOATS};
+    use crate::track::{ENTRY_FLOATS, FRAME_FLOATS, KIT_HEADER_FLOATS};
 
     const LENGTH: f64 = 160.0;
     const NONE: i32 = -1;
@@ -567,6 +567,7 @@ mod tests {
         for _ in 0..HEADINGS {
             floats.extend(&outline);
         }
+        floats.extend([0.0; ENTRY_FLOATS]);
         state.floats = floats;
         state.words = vec![outline.len() as u32; HEADINGS];
         let kit = state.track_kit_new(1, state.floats.len()) as u32;

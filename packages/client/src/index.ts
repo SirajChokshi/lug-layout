@@ -76,15 +76,14 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
-  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ModuleUpdateView,
   ReplacedCopiesView,
-  ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
   UnloadedPlace,
@@ -138,12 +137,14 @@ export {
   type ModelFileInput,
   type SaveState,
   type ReportedWorldExport,
+  type VersionComparison,
   type WorldExport,
   type WorldFileOpeningView,
   type WorldFileView,
   type WorldRetryView,
 } from "./edit/world-session.ts";
 export {
+  BLUEBRICK_MAP_FILE,
   chosenFileKind,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
@@ -178,11 +179,11 @@ export type {
 export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
-export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
+export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
-  freeTableName,
   loopKey,
   lowestFreePlanName,
   lowestFreeTableNumber,
@@ -216,11 +217,13 @@ export {
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,
+  NOTE_COVER_FLOATS,
   TEXT_ALONG_OFFSET,
   TEXT_PROJECTION_FLOATS,
   TEXT_UP_OFFSET,
   type INoteEditSession,
   type NoteEditView,
+  type NoteLegendView,
   type NoteTextView,
   type NoteToolView,
   type RulerEndView,
@@ -233,6 +236,16 @@ export {
   type NoteToolKind,
 } from "./notes/note-tool.ts";
 export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
+export {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
+  legendBox,
+  type LegendEntry,
+} from "./notes/legend-frame.ts";
+
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
@@ -383,6 +396,7 @@ export {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   LAYOUT_SIZE,
   LAYER_SERVICE,
   CONTRIBUTOR_ROSTER,
@@ -538,7 +552,7 @@ export {
 export {
   modelImportText,
   modelImportWarns,
-  replaceOfferText,
+  moduleUpdateText,
   type INotices,
   type Notice,
   type NoticeAction,
@@ -589,6 +603,7 @@ export {
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
+  checksHeldWarning,
   tallyText,
   toolHints,
   unjoinedText,
@@ -655,7 +670,14 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export {
+  MM_PER_CM,
+  cmText,
+  heightText,
+  sizeText,
+  studsText,
+  tableDepthText,
+} from "./edit/size-labels.ts";
 export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
@@ -700,6 +722,7 @@ export type { Lever } from "./edit/track-pieces.ts";
 export type {
   BillOfMaterials,
   BomFiles,
+  BroughtModel,
   BomInput,
   BomScope,
   BomTotals,
@@ -715,6 +738,7 @@ export type {
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
+export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
@@ -731,7 +755,7 @@ export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
 export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
 export type { CatalogRow } from "./catalog/catalog-results.ts";
-export { libraryPartItem } from "./catalog/library-part-placer.ts";
+export { libraryPartItem, UNSEATED_REASON } from "./catalog/library-part-placer.ts";
 export type {
   LibraryPartHit,
   LibraryPartShelf,

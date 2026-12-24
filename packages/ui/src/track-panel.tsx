@@ -11,7 +11,6 @@ import {
   reasonText,
   studsText,
   noFitText,
-  type CrossingView,
   type IEditor,
   type LoopClosureView,
   type TrackBlock,
@@ -27,6 +26,7 @@ import {
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { useId } from "react";
+import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -88,7 +88,10 @@ function closureText(drag: TrackDragView): string {
       if (drag.blocked && drag.pieces === 0) {
         return `the first piece ${reasonText(drag.blocked)}: release lays nothing`;
       }
-      if (drag.blocked) return `stops short: the next piece ${reasonText(drag.blocked)}`;
+      if (drag.blocked) {
+        const stops = `stops short: the next piece ${reasonText(drag.blocked)}`;
+        return drag.noFit === null ? stops : `${stops}; ${noFitText(drag.noFit)}`;
+      }
       return drag.pieces === 0
         ? "drag away from the start"
         : `ends ${drag.missStuds.toFixed(1)} studs from the cursor`;
@@ -153,9 +156,9 @@ function laidText(track: TrackView): string {
   const withheld = withheldText(track);
   if (withheld) return withheld;
   if (track.lastCommit === "joined") return "laid and joined exactly";
-  return track.lastBlock
-    ? `laid, stopped short: the next piece ${reasonText(track.lastBlock)}`
-    : "laid with an open end";
+  if (!track.lastBlock) return "laid with an open end";
+  const stopped = `laid, stopped short: the next piece ${reasonText(track.lastBlock)}`;
+  return track.lastNoFit === null ? stopped : `${stopped}; ${noFitText(track.lastNoFit)}`;
 }
 
 function unsupportedText(track: TrackView): string {
@@ -182,20 +185,6 @@ function lowBridgesText(track: TrackView): string {
   const last = track.lastLowClearance;
   const lastLaid = last ? ` (last laid: ${lowClearanceText(last)})` : "";
   return `${integer.format(track.lowClearance)} too low for the tallest train${lastLaid}`;
-}
-
-function crossingText(crossing: CrossingView, index: number): string {
-  const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
-  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
-  if (crossing.ramps.length === 0) {
-    return crossing.placed > 0
-      ? `${where}.${placed}`
-      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
-  }
-  const ramps = crossing.ramps
-    .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
-    .join(", ");
-  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {
@@ -308,7 +297,9 @@ export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
       {track.crossings.length > 0 && (
         <ul className="track-crossings" aria-label="Level crossings">
           {track.crossings.map((crossing, index) => (
-            <li key={`${index}-${crossing.roadwayCells}`}>{crossingText(crossing, index)}</li>
+            <li key={`${index}-${crossing.roadwayCells}`}>
+              <CrossingSummary crossing={crossing} index={index} />
+            </li>
           ))}
         </ul>
       )}
@@ -643,9 +634,15 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
-                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
+                title={
+                  closure.mixedRails === null
+                    ? `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`
+                    : `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart · ${closure.mixedRails}`
+                }
               >
-                {`Close with ${piecesText(closure.pieces)}`}
+                {closure.mixedRails === null
+                  ? `Close with ${piecesText(closure.pieces)}`
+                  : `Close with ${piecesText(closure.pieces)} · ${closure.mixedRails}`}
               </button>
             </li>
           ))}

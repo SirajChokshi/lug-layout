@@ -1,4 +1,12 @@
-import { BOM_SERVICE, EDITOR, mainThreadModules, OWNED_PARTS, PLAN_SERVICE } from "@brr/client";
+import {
+  BOM_SERVICE,
+  CONTRIBUTOR_ROSTER,
+  EDITOR,
+  mainThreadModules,
+  OWNED_PARTS,
+  PLAN_SERVICE,
+} from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -6,6 +14,8 @@ import { afterEach, expect, it } from "vitest";
 import { BomPanel } from "./bom-panel.tsx";
 
 afterEach(cleanup);
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -16,6 +26,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -28,6 +39,7 @@ it("groups the parts list's scope choices under one name", () => {
       service: container.get(BOM_SERVICE),
       ownedParts: container.get(OWNED_PARTS),
       source: container.get(EDITOR),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       selectionLabel: null,
       plans,
       thumbnails: null,

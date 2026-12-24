@@ -13,6 +13,7 @@ pub use connectors::StudConnectors;
 pub use phases::StudPhases;
 use phases::{centred_cell, partner_phase};
 
+use crate::axis::Axis;
 use crate::ids::{PartKey, PlacementId};
 use crate::model_cache::{Counted, ModelCache};
 use crate::pose::LatticePose;
@@ -37,6 +38,10 @@ pub struct StudMate {
     pub partner_class: u32,
     pub provenance: u8,
     pub partner: PlacementId,
+    pub offset: i32,
+    pub axis: Axis,
+    pub at: [i32; 3],
+    pub partner_at: [i32; 3],
 }
 
 const KEPT_ENGAGEMENT_LISTS: usize = 256;
@@ -66,6 +71,7 @@ struct Level {
 struct Engagement {
     group: u32,
     plane: u32,
+    partner_y: i32,
     partner_class: u32,
     provenance: u8,
 }
@@ -82,6 +88,7 @@ struct Stamp {
     cell_x: i32,
     cell_z: i32,
     provenance: u8,
+    pushed: u32,
 }
 
 struct Located {
@@ -349,11 +356,22 @@ impl StudLatticeFinder {
                     let z = at.cell_z + member.cell_z;
                     for engagement in run {
                         let plane = &finder.planes[engagement.plane as usize];
+                        let held_y = group.y + at.base_y;
+                        let centre_x = x * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
+                        let centre_z = z * STUD_SIXTEENTHS + STUD_SIXTEENTHS / 2;
                         let row = |partner: i32| StudMate {
                             connector: member.connector,
                             partner_class: engagement.partner_class,
                             provenance: engagement.provenance,
                             partner: PlacementId(partner as u32),
+                            offset: (engagement.partner_y - held_y) * group.axis_sign,
+                            axis: if group.axis_sign < 0 {
+                                Axis::NegY
+                            } else {
+                                Axis::PosY
+                            },
+                            at: [centre_x, held_y, centre_z],
+                            partner_at: [centre_x, engagement.partner_y, centre_z],
                         };
                         match plane.owner_at(x, z) {
                             CellOwner::Nobody => {}
@@ -469,6 +487,7 @@ impl StudLatticeFinder {
                             lists.engagements.push(Engagement {
                                 group: g as u32,
                                 plane: level.plane,
+                                partner_y: level.y,
                                 partner_class: partner,
                                 provenance,
                             });
@@ -519,9 +538,16 @@ impl StudLatticeFinder {
                 cell_x: stud_cell(reached.x) + centred_cell(tx),
                 cell_z: stud_cell(reached.z) + centred_cell(tz),
                 provenance,
+                pushed: stamps.len() as u32,
             });
         }
-        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
+        stamps.sort_unstable_by_key(|stamp| {
+            (
+                stamp.bucket - u32::from(stamp.provenance),
+                stamp.y,
+                stamp.pushed,
+            )
+        });
         let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied

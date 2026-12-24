@@ -1,3 +1,4 @@
+export const PLAN_TABLE_RIM_SRGB = 0xf3e6cc;
 export const ACCENT_SRGB = 0x1d63c9;
 export const CUE_HOVER_SRGB = 0x7aa8ea;
 export const CUE_JOINED_SRGB = 0x1fbf4a;
@@ -15,3 +16,7 @@ export const CUE_INK_SRGB = 0x1e1e1e;
 export const CUE_FITS_SRGB = 0x2e7d32;
 export const CUE_REFUSED_SRGB = 0xc42b2b;
 export const CUE_WARNS_SRGB = 0x9a5b00;
+export const PLAN_GROUND_SRGB = 0xe6e9ee;
+export const VERSION_ADDED_SRGB = 0x00a8cc;
+export const VERSION_REMOVED_SRGB = 0xd93025;
+export const VERSION_MOVED_SRGB = 0xe37400;

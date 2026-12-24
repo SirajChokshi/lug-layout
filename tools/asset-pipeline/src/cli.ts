@@ -8,6 +8,7 @@ import {
   SectionVocabularyFile,
   TablePlane,
   TrackCatalog,
+  type RailRides,
   type PlanOutline,
   type TrackStudSurface,
   type CatalogSourceUse,
@@ -23,7 +24,6 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,7 @@ import {
 } from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
+  bundleOutputs,
   forgetBundleBuild,
   isBundleBuiltFrom,
   recordBundleBuild,
@@ -81,7 +82,11 @@ import {
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveRealSetInputs } from "./catalog/real-set-inputs.ts";
 import { SetInventories } from "./catalog/set-inventory.ts";
-import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
+import {
+  deriveLibraryParts,
+  readLibrarySeats,
+  type DerivedLibraryParts,
+} from "./catalog/library-parts.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
@@ -272,7 +277,6 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
   return v.parse(InferredConnectors, JSON.parse(await readFile(inferredConnectorsPath, "utf8")));
 }
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
-const FIXTURE_LOD: BundleLod = "standard";
 const coverCachePrefix = join(toolRoot, "dist", "cover-cache-");
 
 async function readLock(): Promise<InputLock> {
@@ -859,6 +863,18 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
   );
 }
 
+const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
+
+async function rideLibraryRoot(lock: InputLock): Promise<string> {
+  const { extractLibrary, pinnedArchive } = await import("./library/ldraw-library.ts");
+  const archive = pinnedArchive(lock);
+  const directory = catalogSourceDirectory(catalogRoot, archive.name);
+  await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, directory);
+  const extracted = await extractLibrary(join(directory, archive.file), lock, ldrawLibraryRoot);
+  if (extracted.problems.length > 0) throw new Error(extracted.problems.join("; "));
+  return ldrawLibraryRoot;
+}
+
 async function factsCommand(check: boolean): Promise<void> {
   const lock = await readLock();
   const palette = await readPalette(palettePath);
@@ -892,6 +908,7 @@ async function factsCommand(check: boolean): Promise<void> {
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
     ldraw: ldrawRoot,
+    rideLibrary: await rideLibraryRoot(lock),
     palette: palettePath,
     primitives: primitiveTablePath,
   });
@@ -1156,29 +1173,11 @@ async function trackBrushesCommand(
   }
 }
 
-const COMPILER_TARGET = "wasm32-wasip1";
-const compilerWasm = join(
-  repoRoot,
-  "target",
-  COMPILER_TARGET,
-  "release",
-  "brick_compile_wasm.wasm",
-);
-
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
-}
-
-async function refuseMachinePaths(module: string): Promise<void> {
-  const cargoHome = (process.env["CARGO_HOME"] ?? join(homedir(), ".cargo")).replace(/\/+$/u, "");
-  if ((await readFile(module)).includes(`${cargoHome}/`)) {
-    throw new Error(
-      `${module} names this machine's cargo home ${cargoHome}, so it would differ between machines; build it through tools/cargo-reproducible.sh`,
-    );
-  }
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1223,18 +1222,19 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
     endFacesPath,
   );
+  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
+  const gate = decodedOrThrow(
+    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
+    gatePath,
+  );
   const bundledCatalog = {
     n: catalog["n"],
     pieces: catalog["pieces"],
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
+    railRides: railRidesOf(gate),
   };
-  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
-  const gate = decodedOrThrow(
-    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
-    gatePath,
-  );
   const trackGate = {
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
@@ -1255,7 +1255,23 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
   );
 }
 
-const TrackGateReport = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
+const TrackGateReport = v.object({
+  pool: v.object({ railway: v.array(v.string()) }),
+  parts: v.array(
+    v.object({
+      part: v.string(),
+      ends: v.array(v.object({ libraryRiders: v.array(v.string()) })),
+    }),
+  ),
+});
+
+function railRidesOf(gate: v.InferOutput<typeof TrackGateReport>): RailRides[] {
+  return gate.parts.flatMap(({ part, ends }) =>
+    ends.some((end) => end.libraryRiders.length > 0)
+      ? [{ railPart: part, ends: ends.map((end) => end.libraryRiders.toSorted()) }]
+      : [],
+  );
+}
 const WHEELSET_MARK = "#";
 
 function railwayWheelset(entry: string): { readonly part: string; readonly wheelset: number } {
@@ -1427,8 +1443,6 @@ async function buildLod(
     out,
     "--lod",
     lod,
-    "--compiler",
-    compilerWasm,
     "--cover-cache",
     shared.coverCache,
     "--third-party",
@@ -1511,20 +1525,12 @@ async function bundleCommand(): Promise<void> {
   if (process.exitCode) return;
   const buildKey = await bundleBuildKey(repoRoot);
   const fixturePalette = join(fixtureBundleRoot, "palette.json");
-  const builds: ReadonlyArray<LodBuild> = [
-    ...BundleLod.options.map((lod) => ({
-      palette: palettePath,
-      out: join(bundleRoot, lod),
-      lod,
-      offersSearchFiles: lod === SEARCH_FILES_LOD,
-    })),
-    {
-      palette: fixturePalette,
-      out: join(fixtureBundleRoot, FIXTURE_LOD),
-      lod: FIXTURE_LOD,
-      offersSearchFiles: false,
-    },
-  ];
+  const builds: ReadonlyArray<LodBuild> = bundleOutputs(toolRoot).map(({ lod, out, fixture }) => ({
+    palette: fixture ? fixturePalette : palettePath,
+    out,
+    lod,
+    offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
+  }));
   const outputs = builds.map((build) => build.out);
   if (await isBundleBuiltFrom(repoRoot, bundleRoot, BundleLod.options, outputs, buildKey)) {
     await reportReusedBundle(buildKey);
@@ -1557,16 +1563,6 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
-  runCargo([
-    "build",
-    "--release",
-    "--quiet",
-    "--target",
-    COMPILER_TARGET,
-    "-p",
-    "brick-compile-wasm",
-  ]);
-  await refuseMachinePaths(compilerWasm);
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1583,6 +1579,7 @@ async function bundleCommand(): Promise<void> {
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
       partGroups: await readPartGroups(catalog, catalogRoot),
+      unseated: await readLibrarySeats(join(repoRoot, BUNDLE_DATA_FILES.librarySeats)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );

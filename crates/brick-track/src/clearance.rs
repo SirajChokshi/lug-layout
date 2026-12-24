@@ -382,6 +382,34 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_outline_lets_the_next_one_block() {
+        let mut clearance = Clearance::default();
+        clearance.add(&square(0.0, 0.0)).unwrap();
+        clearance.add(&square(5.0, 5.0)).unwrap();
+        let outline = square(0.0, 0.0);
+        let mut normals = Vec::new();
+        edge_normals(&outline, &mut normals);
+        let bounds = outline_box(&outline);
+        let placed = Placed {
+            outline: Polygon {
+                points: &outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 2.0,
+            z: 2.0,
+        };
+        let joined = [NO_OBSTACLE; 2];
+        assert_eq!(clearance.blocker_except(placed, &joined, &[]), Ok(0));
+        assert_eq!(clearance.blocker_except(placed, &joined, &[0]), Ok(1));
+        assert_eq!(
+            clearance.blocker_except(placed, &joined, &[0, 1]),
+            Ok(NO_OBSTACLE)
+        );
+        assert_eq!(clearance.blocker_except(placed, &joined, &[1]), Ok(0));
+    }
+
+    #[test]
     fn truncating_forgets_the_outlines_added_since() {
         let mut clearance = Clearance::default();
         clearance.add(&square(0.0, 0.0)).unwrap();

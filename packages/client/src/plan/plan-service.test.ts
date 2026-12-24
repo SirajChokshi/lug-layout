@@ -19,6 +19,7 @@ import {
   type PieceBox,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { planCoverage } from "./plan-coverage.ts";
@@ -58,6 +59,7 @@ class IssueBoxBackend implements ISceneBackend {
     this.issueBoxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -80,9 +82,12 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   return { plans: container.get(PLAN_SERVICE), backend };
@@ -165,6 +170,7 @@ function carrier(id: number, x: number, minY: number) {
 it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -212,6 +218,7 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
 it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const drawn = [0, 1, 2].map((i) => {
@@ -556,9 +563,10 @@ function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
 
-it("a table drawn in a reopened plan file whose tables skip a number takes a name no table there has", () => {
+it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));
@@ -571,17 +579,68 @@ it("a table drawn in a reopened plan file whose tables skip a number takes a nam
   plans.restore(plans.addition(planRecord(hall)).after);
   const opened = plans.activePlanId();
   plans.drawTable(tableRectAt(3840));
-  const names = plans
+  const tables = plans
     .plans()
     .find((plan) => plan.id === opened)
-    ?.footprint.tables.map((table) => table.name);
+    ?.footprint.tables.map((table) => [table.number, table.name]);
 
-  expect(names).toEqual(["Table 1", "Table 3", "Table 2"]);
+  expect(tables).toEqual([
+    [1, "Table 1"],
+    [3, "Table 3"],
+    [2, "Table 2"],
+  ]);
+});
+
+it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId, tableId } = plans.drawTable(tableRectAt(0));
+
+  plans.updateTable(planId, tableId, { name: "Table 5" });
+  plans.drawTable(tableRectAt(1280));
+
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  expect(tables.map((table) => [table.id, table.number, table.name])).toEqual([
+    [`${planId}-table-5`, 5, "Table 5"],
+    [`${planId}-table-1`, 1, "Table 1"],
+  ]);
+});
+
+it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId, tableId: first } = plans.drawTable(tableRectAt(0));
+  plans.drawTable(tableRectAt(640));
+  const { tableId: third } = plans.drawTable(tableRectAt(1280));
+  plans.joinTables(planId, 1, 2, true);
+
+  plans.updateTable(planId, first, { name: "Show table" });
+  plans.updateTable(planId, third, { name: "table 1" });
+
+  const region = plans.plans().find((plan) => plan.id === planId);
+  expect({
+    tables: region?.footprint.tables.map((table) => [table.number, table.name]),
+    joined: region?.footprint.joinedTables,
+  }).toEqual({
+    tables: [
+      [3, "Show table"],
+      [2, "Table 2"],
+      [1, "table 1"],
+    ],
+    joined: [[2, 3]],
+  });
 });
 
 it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));

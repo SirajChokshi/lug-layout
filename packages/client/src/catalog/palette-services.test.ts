@@ -257,6 +257,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -729,6 +730,56 @@ describe("palette search over the editor's catalog", () => {
 
     search.setQuery("  ");
     expect(search.snapshot().hits).toEqual([]);
+  }, 120_000);
+
+  it("lists the other tabs' matches under the open tab's when the open tab has few matches, and keeps a tab with many matches to its own", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+    const roadElsewhere = () =>
+      search
+        .snapshot()
+        .elsewhereRows.find((group) => group.tab === "road")
+        ?.rows.map((row) => (row.kind === "item" ? row.row.entry.category : row.kind)) ?? [];
+
+    search.setTab("sets");
+    search.setQuery("road");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    const onSets = {
+      road: roadElsewhere(),
+      roadCount: search.snapshot().counts.get("road") ?? 0,
+    };
+
+    search.setTab("road");
+    search.setQuery("road");
+    const onRoad = { many: (search.snapshot().counts.get("road") ?? 0) > 5, tabs: elsewhereTabs() };
+
+    search.setTab("all");
+    const onAll = elsewhereTabs();
+
+    expect(onSets.road.length).toBe(onSets.roadCount);
+    expect(onSets.road.length).toBeGreaterThan(0);
+    expect(new Set(onSets.road)).toEqual(new Set(["road"]));
+    expect(onRoad).toEqual({ many: true, tabs: [] });
+    expect(onAll).toEqual([]);
+  }, 120_000);
+
+  it("lists no other tab's matches on the Parts tab while its library search is loading, while the settled Sets tab still lists the Road tab's plates", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+
+    search.setTab("parts");
+    search.setQuery("road");
+    const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+
+    search.setTab("sets");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    const settledSets = elsewhereTabs();
+
+    expect(whileLoading).toEqual({ library: "loading", tabs: [] });
+    expect(settledSets).toContain("road");
   }, 120_000);
 
   it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
@@ -1695,23 +1746,38 @@ describe("palette drag", () => {
 });
 
 describe("hotbar", () => {
-  it("gives each part the editor picks its own slot, keeps it through a deselect, and picks it again by slot", async () => {
-    const { container, editor } = await startEditor();
+  it("gives a part a slot only once it is placed, keeps it through a deselect, and picks it again by slot", async () => {
+    const { container, editor, backend } = await startEditor();
     const hotbar = container.get(HOTBAR);
+    const drag = container.get(PALETTE_DRAG);
     const slots = (): ReadonlyArray<string> => hotbar.snapshot().slots.map((slot) => slot.item);
+    const drop = async (item: string, x: number): Promise<void> => {
+      await chosen(editor, item);
+      backend.aim(x, 0);
+      drag.start(item);
+      drag.drop(0, 0, 0);
+      drag.end();
+      await vi.waitFor(() => expect(slots()).toContain(item));
+    };
 
     editor.chooseItem(GREEN_BASEPLATE);
     editor.chooseItem(SET);
     editor.chooseItem(TRACK_ITEM_ID);
     editor.chooseItem(null);
+    expect(slots()).toEqual([]);
+
+    await drop(GREEN_BASEPLATE, 0);
+    await drop(SET, 1280);
+    await drop(CROSSROADS, 2560);
+    editor.chooseItem(null);
     editor.chooseItem(GREEN_BASEPLATE);
-    expect(slots()).toEqual([GREEN_BASEPLATE, SET, TRACK_ITEM_ID]);
+    expect(slots()).toEqual([GREEN_BASEPLATE, SET, CROSSROADS]);
 
     hotbar.pick(1);
     expect(editor.snapshot().activeItem).toBe(SET);
     hotbar.pick(5);
     expect(editor.snapshot().activeItem).toBe(SET);
-    expect(slots()).toEqual([GREEN_BASEPLATE, SET, TRACK_ITEM_ID]);
+    expect(slots()).toEqual([GREEN_BASEPLATE, SET, CROSSROADS]);
   }, 120_000);
 });
 
@@ -1750,10 +1816,13 @@ describe("parts library", () => {
       expect(search.snapshot().library?.status).toBe("ready");
       expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      const placeable = ranked.filter(
+        (row) => row.kind !== "unplaceable" && (row.kind !== "set" || row.set.models.length > 0),
+      );
       return {
         first: ranked[0],
-        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
-        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        firstNearMiss: placeable.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: placeable.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
           hits.length +
@@ -1972,8 +2041,8 @@ describe("parts library", () => {
     });
   }, 120_000);
 
-  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is picked", async () => {
-    const { container, editor } = await startEditor((loading) =>
+  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is placed", async () => {
+    const { container, editor, backend } = await startEditor((loading) =>
       loading
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
@@ -1981,6 +2050,17 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     const hotbar = container.get(HOTBAR);
+    const drag = container.get(PALETTE_DRAG);
+    const drop = async (item: string, x: number): Promise<void> => {
+      await chosen(editor, item);
+      backend.aim(x, 0);
+      drag.start(item);
+      drag.drop(0, 0, 0);
+      drag.end();
+      await vi.waitFor(() =>
+        expect(hotbar.snapshot().slots.some((slot) => slot.pick === item)).toBe(true),
+      );
+    };
     search.setQuery("brick 2 x 4");
     await untilNotified(search, () => search.snapshot().library?.status !== "loading");
     expect(search.snapshot().library?.status).toBe("ready");
@@ -1990,8 +2070,11 @@ describe("parts library", () => {
 
     expect(await placer.place(hit.part, red)).toBe(true);
     const held = editor.snapshot().activeItem;
-    editor.chooseItem(GREEN_BASEPLATE);
+    if (held === null) throw new Error("the library pick holds nothing");
+    await drop(held, 0);
+    await drop(GREEN_BASEPLATE, 1280);
     expect(await placer.place(hit.part, red)).toBe(true);
+    await drop(held, 2560);
     const searched = shownItems(search);
     search.setQuery("");
     search.setTab("sets");

@@ -23,7 +23,6 @@ import {
   type PartPalette,
   type PlanOverlay,
   type RebaseEvent,
-  type TrackEndMarker,
   type WorldBox,
 } from "@brr/render";
 import type { PartAsset, PartMesh, StudPrimitiveAsset } from "@brr/catalog";
@@ -334,8 +333,8 @@ class WindowlessBackend implements ISceneBackend {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    this.scene.setTrackEnds(markers);
+  setTrackEnds(...args: Parameters<ISceneBackend["setTrackEnds"]>): void {
+    this.scene.setTrackEnds(...args);
   }
   setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
@@ -347,6 +346,10 @@ class WindowlessBackend implements ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setIssueBoxes(boxes);
   }
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.scene.setVersionGuides(segments, count);
+  }
+
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.scene.setGuides(segments);
   }
@@ -549,9 +552,7 @@ class LayoutBuilder {
     editor.click(0, 0, 0);
     this.times.push(performance.now() - started);
     if (editor.snapshot().placements !== before + 1) {
-      throw new Error(
-        `${item} at ${x}, ${z} was refused: ${editor.snapshot().lastRefusal?.reason}`,
-      );
+      throw new Error(`${item} at ${x}, ${z} was refused: ${editor.lastRefusal?.reason}`);
     }
   }
 
@@ -569,7 +570,7 @@ class LayoutBuilder {
     editor.dragEnd(0, 0, 0);
     if ((editor.snapshot().track?.pieces ?? 0) <= before) {
       throw new Error(
-        `track from ${fromX} to ${toX} at ${z} laid nothing: ${editor.snapshot().lastRefusal?.reason}`,
+        `track from ${fromX} to ${toX} at ${z} laid nothing: ${editor.lastRefusal?.reason}`,
       );
     }
   }

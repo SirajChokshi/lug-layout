@@ -35,6 +35,7 @@ import {
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IUnderlayService,
   type EndMark,
   type IssueSeverity,
   type IssueTally,
@@ -57,6 +58,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
+import { UnderlaySection } from "./underlay-section.tsx";
 import {
   memo,
   useEffect,
@@ -1804,6 +1806,17 @@ function ActivePlan({
   const printRequest = usePrintRequest();
   return (
     <>
+      <div className="plan-actions">
+        <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
+          View from above
+        </button>
+        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
+          Print sheets
+        </button>
+        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
+          Delete plan
+        </button>
+      </div>
       <PlanEdits readOnly={readOnly}>
         <CommitInput
           key={plan.id}
@@ -1869,17 +1882,6 @@ function ActivePlan({
           </span>
         )}
       </p>
-      <div className="plan-actions">
-        <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
-          View from above
-        </button>
-        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
-          Print sheets
-        </button>
-        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
-          Delete plan
-        </button>
-      </div>
       <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
@@ -1977,6 +1979,7 @@ export function PlanPanel({
   plans,
   sheets,
   sheetSets,
+  underlay,
   ready,
   readOnly,
   armedType,
@@ -1991,6 +1994,7 @@ export function PlanPanel({
   readonly plans: IPlanService;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
+  readonly underlay: IUnderlayService;
   readonly ready: boolean;
   readonly readOnly: boolean;
   readonly armedType: number | null;
@@ -2013,12 +2017,28 @@ export function PlanPanel({
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
   }
-  const printRequests = usePrintRequest().count;
+  const printRequest = usePrintRequest();
+  const printRequests = printRequest.count;
   const [openedForPrint, setOpenedForPrint] = useState(printRequests);
   if (printRequests !== openedForPrint) {
     setOpenedForPrint(printRequests);
     setOpen(true);
   }
+  const canPlan = ready && !readOnly && plans.placementCount() > 0;
+  const revealedPrint = useRef(0);
+  useEffect(() => {
+    if (printRequests === revealedPrint.current) return;
+    if (activeId === null) {
+      if (canPlan) editor.checkLayout();
+      else revealedPrint.current = printRequests;
+      return;
+    }
+    const printing = heading.current?.closest(".plan-panel")?.querySelector(".print-sheets");
+    if (!printing) return;
+    revealedPrint.current = printRequests;
+    printing.scrollIntoView({ block: "start" });
+    printing.querySelector<HTMLElement>("select, button")?.focus({ preventScroll: true });
+  }, [activeId, canPlan, editor, printRequests]);
   return (
     <details
       className="plan-panel"
@@ -2062,18 +2082,28 @@ export function PlanPanel({
       ) : (
         <>
           <p className="plan-stage-note">
-            The slate under the layout is a display stage, not a planned table. Table under layout
+            The ground under the layout is a display stage, not a planned table. Table under layout
             or Draw a table plans real ones, and they stand on the stage.
           </p>
           <PlanEdits readOnly={readOnly}>
-            <button
-              type="button"
-              data-action="check-layout"
-              disabled={!ready || plans.placementCount() === 0}
-              onClick={() => editor.checkLayout()}
-            >
-              Check this layout
-            </button>
+            <div className="plan-actions">
+              <button
+                type="button"
+                data-action="check-layout"
+                disabled={!ready || plans.placementCount() === 0}
+                onClick={() => editor.checkLayout()}
+              >
+                Check this layout
+              </button>
+              <button
+                type="button"
+                data-action="print-sheets"
+                disabled={!canPlan}
+                onClick={printRequest.request}
+              >
+                Print sheets
+              </button>
+            </div>
             <p className="plan-note">
               Draws a table under everything you've laid and checks it against the plan rules.
             </p>
@@ -2083,6 +2113,7 @@ export function PlanPanel({
         </>
       )}
       <PlanFiles editor={editor} plan={active} ready={ready} readOnly={readOnly} />
+      <UnderlaySection underlay={underlay} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <NewPlanForm
           camera={camera}

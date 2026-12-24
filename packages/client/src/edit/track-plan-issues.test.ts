@@ -32,6 +32,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import {
   heldPieces,
   latticeFrame,
@@ -51,6 +52,8 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing, type TrackCarrier } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -90,6 +93,7 @@ let bundle: PartBundle;
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   bundle = await container
     .get(PART_BUNDLE_LOADER)
@@ -116,6 +120,7 @@ interface Room {
 function room(widthMm = 4000): Room {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new RecordingBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const plans = container.get(PLAN_SERVICE);
@@ -218,6 +223,7 @@ function userModel(
     model,
     carrier: {
       model,
+      layer: 0,
       held: held.length,
       unverified: track.unverified,
       unidentified: track.unidentified,

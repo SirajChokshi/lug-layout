@@ -85,12 +85,17 @@ function trainChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[])
     for (const subject of taken) out.push({ kind: "removed", subject });
     return;
   }
-  for (const { from, to, added, removed } of edit.consists) {
+  for (const { consist, from, to, added, removed } of edit.consists) {
     const subject = (handle: ConsistHandle, pose: ConsistPose): Subject => ({
       kind: SUBJECT.train,
       id: names.trainId(handle),
       name: names.train(pose),
     });
+    const kept = removed === null && added === null ? consist.handle : null;
+    if (from && to && kept) {
+      out.push(keptPlacementChange("label", subject(kept, to)));
+      continue;
+    }
     const before = from && removed ? subject(removed, from) : null;
     const after = to && added ? subject(added, to) : null;
     if (before && after) out.push({ kind: "moved", subject: after });
@@ -190,7 +195,10 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return {
         name: "Replace",
         done: "Replaced",
-        object: counted(summary.placements, "placed copy", "placed copies"),
+        object:
+          summary.pieces > 0
+            ? counted(summary.pieces, "track piece", "track pieces")
+            : counted(summary.placements, "placed copy", "placed copies"),
       };
     case "rotate":
       return { name: "Rotate", done: "Rotated" };
@@ -215,7 +223,9 @@ export function editAction(summary: EditSummary): OutcomeAction {
     case "event":
       return { name: "Edit event details", done: "Edited event details", object: "" };
     case "label":
-      return { name: "Set the name and owner of", done: "Set the name and owner of" };
+      return summary.trainRename
+        ? { name: "Rename", done: "Renamed" }
+        : { name: "Set the name and owner of", done: "Set the name and owner of" };
     case "open-plan":
       return {
         name: "Open a plan with",

@@ -2,8 +2,10 @@ import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@
 import type { FetchFunction } from "@brr/import";
 import type { GraphicsApi } from "@brr/render";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { access, readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { spawnSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
@@ -32,6 +34,7 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW: ReadonlyArray<URL> = [
   new URL("../../../.cache/ldraw/", import.meta.url),
   new URL("../../../.cache/ldraw-audit/", import.meta.url),
+  new URL("../../../.cache/ldraw-library/", import.meta.url),
 ];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
@@ -46,12 +49,38 @@ function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
 }
 
+const CATALOG = fileURLToPath(new URL("../../../.cache/catalog/ldraw-library/", import.meta.url));
+const FULL_LIBRARY = join(CATALOG, "..", "..", "e2e-ldraw-library");
+let fullLibrary: Promise<URL> | undefined;
+
+async function extractFullLibrary(): Promise<URL> {
+  const present = await access(join(FULL_LIBRARY, "parts")).then(
+    () => true,
+    () => false,
+  );
+  if (!present) {
+    await mkdir(join(FULL_LIBRARY, ".."), { recursive: true });
+    const scratch = await mkdtemp(`${FULL_LIBRARY}-`);
+    const unpacked = spawnSync(
+      "tar",
+      ["-xzf", join(CATALOG, "ldraw-parts.tar.gz"), "-C", scratch, "--strip-components=2"],
+      { encoding: "utf8" },
+    );
+    if (unpacked.status !== 0)
+      throw new Error(`the pinned LDraw library didn't unpack: ${unpacked.stderr}`);
+    await rename(scratch, FULL_LIBRARY).catch(() => rm(scratch, { recursive: true, force: true }));
+  }
+  return pathToFileURL(`${FULL_LIBRARY}/`);
+}
+
 async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
   for (const root of PINNED_LDRAW) {
     const bytes = await readFile(new URL(path, root)).catch(() => null);
     if (bytes !== null) return bytes;
   }
-  return null;
+  fullLibrary ??= extractFullLibrary();
+  const root = await fullLibrary.catch(() => null);
+  return root === null ? null : readFile(new URL(path, root)).catch(() => null);
 }
 
 interface EditStateElement extends HTMLElement {
@@ -252,6 +281,7 @@ interface EditState {
     readonly trackEnds: ReadonlyArray<TrackEnd>;
     readonly bakes: ReadonlyArray<ModelBake>;
     readonly studChecks: number;
+    readonly rampPreviewParts: number;
     readonly crossings: ReadonlyArray<LevelCrossing>;
   };
   readonly routes: ReadonlyArray<TrackRoute>;
@@ -351,6 +381,14 @@ export async function openWorldSection(page: Page): Promise<Locator> {
 export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void> {
   await page.locator(`.mode-switch [data-action="${mode}-mode"]`).click();
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
+}
+
+export async function openMinimap(page: Page): Promise<void> {
+  const minimap = page.locator(".minimap");
+  if ((await minimap.getAttribute("open")) === null) {
+    await minimap.locator(":scope > summary").click();
+  }
+  await expect(minimap).toHaveAttribute("open", "");
 }
 
 export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
@@ -887,6 +925,39 @@ export class EditorPage {
     return (await this.root.getAttribute("data-selection")) ?? "";
   }
 
+  async selectReady(target: LatticePoint, item: string): Promise<string> {
+    await this.escape();
+    await expect(this.root).toHaveAttribute("data-meshes", "settled", {
+      timeout: READY_TIMEOUT_MS,
+    });
+    await expect(this.root).toHaveAttribute("data-gesture", "");
+    const point = await this.screenOf(target);
+    await expect
+      .poll(
+        async () => {
+          await this.page.mouse.move(point.sx + 1, point.sy);
+          await this.page.mouse.move(point.sx, point.sy);
+          return (await this.root.getAttribute("data-hover-pick")) ?? "";
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(item);
+    await this.page.mouse.click(point.sx, point.sy);
+    let selected = "";
+    await expect
+      .poll(
+        async () => {
+          selected = (await this.root.getAttribute("data-selection")) ?? "";
+          await this.settle();
+          const again = (await this.root.getAttribute("data-selection")) ?? "";
+          return selected !== "" && selected === again;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(true);
+    return selected;
+  }
+
   async undo(): Promise<void> {
     await this.press("Control+z");
   }
@@ -988,7 +1059,7 @@ export class EditorPage {
   }
 
   async throwSelectedSwitch(): Promise<void> {
-    await this.page.locator('section.selection-panel [data-action="throw-switch"]').click();
+    await this.page.locator('.selection-panel [data-action="throw-switch"]').click();
     await this.settle();
   }
 
@@ -1392,6 +1463,10 @@ export class EditorPage {
 
   async crossings(): Promise<ReadonlyArray<LevelCrossing>> {
     return (await this.editState()).world.crossings;
+  }
+
+  async rampPreviewParts(): Promise<number> {
+    return (await this.editState()).world.rampPreviewParts;
   }
 
   async unsupportedTrack(): Promise<number> {

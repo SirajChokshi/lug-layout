@@ -7,6 +7,7 @@ import {
   WorldDocumentIndex,
   WorldHeader,
   WorldIndexEntry,
+  WorldVersionEntry,
   WorldShardV2,
   canonicalJson,
   compareSuperChunks,
@@ -76,6 +77,10 @@ const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: SHEET_SET_STORE },
 ];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
+const VERSIONS_KEY = "versions";
+const VERSIONS_STORE = "versions";
+const VERSIONS_DATABASE_PREFIX = "brr-versions-";
+const VERSIONS_STORES: ReadonlyArray<StoreSpec> = [{ name: VERSIONS_STORE }];
 
 export interface ShardFile {
   readonly name: string;
@@ -136,6 +141,10 @@ export interface IWorldRepository {
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry>;
+  saveVersion(id: string, name: string): Promise<WorldVersionEntry>;
+  versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>>;
+  readVersion(id: string, version: number): Promise<Decoded<StoredWorld>>;
+  removeVersion(id: string, version: number): Promise<void>;
   remove(id: string): Promise<void>;
   tombstone(id: string): Promise<void>;
   tombstoned(id: string): Promise<boolean>;
@@ -148,7 +157,7 @@ export interface IWorldRepository {
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
   sheetSets(id: string): Promise<unknown>;
   putSheetSets(id: string, sets: unknown): Promise<void>;
-  putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
+  putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
@@ -208,10 +217,10 @@ function storedNumber(value: object): number | null {
 }
 
 function transactionBatches(
-  files: ReadonlyArray<LibraryImport>,
-): ReadonlyArray<ReadonlyArray<LibraryImport>> {
-  const batches: LibraryImport[][] = [];
-  let batch: LibraryImport[] = [];
+  files: ReadonlyArray<StoredImport>,
+): ReadonlyArray<ReadonlyArray<StoredImport>> {
+  const batches: StoredImport[][] = [];
+  let batch: StoredImport[] = [];
   let bytes = 0;
   for (const file of files) {
     if (batch.length > 0 && bytes + file.bytes.byteLength > IMPORT_TRANSACTION_BYTES) {
@@ -279,6 +288,8 @@ function entriesBySuperChunk<Entry extends { readonly superChunk: SuperChunk }>(
 }
 
 const NOT_SAVED = "the world wasn't saved";
+const VERSION_NOT_SAVED = "the version wasn't saved";
+export const MOST_VERSIONS = 20;
 
 function decodeNoteShard(value: unknown, path: string): Decoded<NoteShardV2> {
   return decode(NoteShardV2, value, path);
@@ -314,6 +325,7 @@ interface ArchiveTexts {
     readonly shards: ReadonlyArray<ShardEntryV1>;
     readonly consists?: ReadonlyArray<ConsistRecordV1>;
     readonly models?: ReadonlyArray<string>;
+    readonly underlay?: { readonly image: string };
   };
   readonly shards: ReadonlyArray<PlacedRefs>;
 }
@@ -332,6 +344,70 @@ function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[
   const issues = references(value);
   if (issues.length > 0) decodedOrThrow({ ok: false, issues }, NOT_SAVED);
   return value;
+}
+
+interface StoredTexts {
+  readonly manifest: unknown;
+  readonly shards: ReadonlyMap<string, unknown>;
+}
+
+function versionKey(version: number): string {
+  return `${VERSIONS_KEY}/${version}`;
+}
+
+function versionEntries(text: unknown): WorldVersionEntry[] {
+  if (typeof text !== "string") return [];
+  const json = parseJsonText(text, VERSIONS_KEY);
+  if (!json.ok || !Array.isArray(json.value)) return [];
+  return json.value.flatMap((value: unknown) => {
+    const entry = decode(WorldVersionEntry, value);
+    return entry.ok ? [entry.value] : [];
+  });
+}
+
+function versionTexts(value: unknown): StoredTexts | null {
+  if (typeof value !== "object" || value === null) return null;
+  if (!("manifest" in value) || !("shards" in value)) return null;
+  const { manifest, shards } = value;
+  if (typeof shards !== "object" || shards === null) return null;
+  return { manifest, shards: new Map(Object.entries(shards)) };
+}
+
+function storedWorld(id: string, texts: StoredTexts): Decoded<StoredWorld> {
+  if (typeof texts.manifest !== "string") {
+    return { ok: false, issues: [{ path: `world ${id}`, message: "has no manifest" }] };
+  }
+  const manifestJson = parseJsonText(texts.manifest, "manifest");
+  const manifest = manifestJson.ok
+    ? decodeWorldManifest(manifestJson.value, "manifest")
+    : manifestJson;
+  if (!manifest.ok) return manifest;
+  const index = new WorldDocumentIndex(manifest.value);
+  const issues: Issue[] = [];
+  const shards: WorldShardV2[] = [];
+  for (const entry of manifest.value.shards) {
+    const path = `shard ${shardName(entry.superChunk)}`;
+    const shard = storedText(texts.shards, shardName(entry.superChunk), path, decodeWorldShard);
+    if (shard.ok) {
+      shards.push(shard.value);
+      issues.push(...shardReferenceIssues(index, shard.value, path));
+    } else {
+      issues.push(...shard.issues);
+    }
+  }
+  const notes: NoteShardV2[] = [];
+  for (const entry of manifest.value.noteShards) {
+    const path = `note shard ${shardName(entry.superChunk)}`;
+    const shard = storedText(texts.shards, noteShardKey(entry.superChunk), path, decodeNoteShard);
+    if (shard.ok) {
+      notes.push(shard.value);
+      issues.push(...noteShardReferenceIssues(index, shard.value, path));
+    } else {
+      issues.push(...shard.issues);
+    }
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, value: { id, manifest: manifest.value, shards, notes } };
 }
 
 @injectable()
@@ -435,19 +511,50 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const values = await this.withIndex((db) =>
       requestResult(db.transaction(WORLD_INDEX_STORE).objectStore(WORLD_INDEX_STORE).getAll()),
     );
-    return indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const listed = indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const tombstoned = await this.tombstonedIds().catch(() => new Set<string>());
+    const leftovers = new Set<string>();
+    for (const world of listed) {
+      if (tombstoned.has(world.id) && !(await this.copyStored(world.id).catch(() => true))) {
+        leftovers.add(world.id);
+      }
+    }
+    return leftovers.size === 0 ? listed : listed.filter((world) => !leftovers.has(world.id));
   }
 
-  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
-    const listed = await this.listed(id);
-    const manifest =
+  private async tombstonedIds(): Promise<Set<string>> {
+    const db = await openExistingDatabase(
+      this.factory,
+      DELETED_WORLDS_DATABASE,
+      [{ name: DELETED_WORLDS_STORE, keyPath: "id" }],
+      1,
+    );
+    if (db === null) return new Set();
+    try {
+      const keys = await requestResult(
+        db.transaction(DELETED_WORLDS_STORE).objectStore(DELETED_WORLDS_STORE).getAllKeys(),
+      );
+      return new Set(keys.map(String));
+    } finally {
+      db.close();
+    }
+  }
+
+  private async copyStored(id: string): Promise<boolean> {
+    return (
       (await this.withExistingWorld(
         id,
         async (db) =>
           (await requestResult(
             db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(MANIFEST_KEY),
           )) > 0,
-      )) ?? false;
+      )) ?? false
+    );
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const listed = await this.listed(id);
+    const manifest = await this.copyStored(id);
     const wanted = [...new Set(imports)];
     const missingImports =
       wanted.length === 0
@@ -613,9 +720,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return this.writeSummary(id, manifest);
   }
 
-  private async readTexts(
-    id: string,
-  ): Promise<{ manifest: unknown; shards: ReadonlyMap<string, unknown> }> {
+  private async readTexts(id: string): Promise<StoredTexts> {
     return this.withWorld(id, async (db) => {
       const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE]);
       const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
@@ -644,44 +749,86 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         issues: [{ path: "world list", message: "no longer has this world" }],
       };
     }
+    return storedWorld(id, await this.readTexts(id));
+  }
+
+  private async withVersions<T>(
+    id: string,
+    create: boolean,
+    use: (store: IDBObjectStore, transaction: IDBTransaction) => Promise<T>,
+  ): Promise<T | undefined> {
+    const name = `${VERSIONS_DATABASE_PREFIX}${id}`;
+    const db = create
+      ? await openDatabase(this.factory, name, VERSIONS_STORES)
+      : await openExistingDatabase(this.factory, name, VERSIONS_STORES, 1);
+    if (db === null) return undefined;
+    try {
+      const transaction = db.transaction(VERSIONS_STORE, create ? "readwrite" : "readonly");
+      const result = await use(transaction.objectStore(VERSIONS_STORE), transaction);
+      return result;
+    } finally {
+      db.close();
+    }
+  }
+
+  async saveVersion(id: string, name: string): Promise<WorldVersionEntry> {
     const texts = await this.readTexts(id);
-    if (typeof texts.manifest !== "string") {
-      return { ok: false, issues: [{ path: `world ${id}`, message: "has no manifest" }] };
-    }
-    const manifestJson = parseJsonText(texts.manifest, "manifest");
-    const manifest = manifestJson.ok
-      ? decodeWorldManifest(manifestJson.value, "manifest")
-      : manifestJson;
-    if (!manifest.ok) return manifest;
-    const index = new WorldDocumentIndex(manifest.value);
-    const issues: Issue[] = [];
-    const shards: WorldShardV2[] = [];
-    for (const entry of manifest.value.shards) {
-      const path = `shard ${shardName(entry.superChunk)}`;
-      const shard = storedText(texts.shards, shardName(entry.superChunk), path, decodeWorldShard);
-      if (shard.ok) {
-        shards.push(shard.value);
-        issues.push(...shardReferenceIssues(index, shard.value, path));
-      } else {
-        issues.push(...shard.issues);
+    decodedOrThrow(storedWorld(id, texts), VERSION_NOT_SAVED);
+    const entry = await this.withVersions(id, true, async (store, transaction) => {
+      const done = transactionDone(transaction);
+      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      if (versions.length >= MOST_VERSIONS) {
+        done.catch(() => undefined);
+        transaction.abort();
+        throw new Error(`this world keeps ${MOST_VERSIONS} versions; delete one to save another`);
       }
+      const newest = versions.reduce((most, saved) => Math.max(most, saved.version), 0);
+      const saved = decodedOrThrow(
+        decode(WorldVersionEntry, { version: newest + 1, name, savedAt: Date.now() }, "version"),
+        VERSION_NOT_SAVED,
+      );
+      store.put(
+        { manifest: texts.manifest, shards: Object.fromEntries(texts.shards) },
+        versionKey(saved.version),
+      );
+      store.put(canonicalJson([...versions, saved]), VERSIONS_KEY);
+      await done;
+      return saved;
+    });
+    if (entry === undefined) throw new WorldNotStored(id);
+    return entry;
+  }
+
+  async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
+    const list: unknown = await this.withVersions(id, false, (store) =>
+      requestResult(store.get(VERSIONS_KEY)),
+    );
+    return versionEntries(list);
+  }
+
+  async readVersion(id: string, version: number): Promise<Decoded<StoredWorld>> {
+    const stored: unknown = await this.withVersions(id, false, (store) =>
+      requestResult(store.get(versionKey(version))),
+    );
+    const texts = versionTexts(stored);
+    if (texts === null) {
+      return { ok: false, issues: [{ path: `version ${version}`, message: "is not stored" }] };
     }
-    const notes: NoteShardV2[] = [];
-    for (const entry of manifest.value.noteShards) {
-      const path = `note shard ${shardName(entry.superChunk)}`;
-      const shard = storedText(texts.shards, noteShardKey(entry.superChunk), path, decodeNoteShard);
-      if (shard.ok) {
-        notes.push(shard.value);
-        issues.push(...noteShardReferenceIssues(index, shard.value, path));
-      } else {
-        issues.push(...shard.issues);
-      }
-    }
-    if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { id, manifest: manifest.value, shards, notes } };
+    return storedWorld(id, texts);
+  }
+
+  async removeVersion(id: string, version: number): Promise<void> {
+    await this.withVersions(id, true, async (store, transaction) => {
+      const done = transactionDone(transaction);
+      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      store.delete(versionKey(version));
+      store.put(canonicalJson(versions.filter((saved) => saved.version !== version)), VERSIONS_KEY);
+      await done;
+    });
   }
 
   async remove(id: string): Promise<void> {
+    await deleteDatabase(this.factory, `${VERSIONS_DATABASE_PREFIX}${id}`);
     await deleteDatabase(this.factory, worldDatabaseName(id));
     await this.withIndex(async (db) => {
       const transaction = db.transaction(WORLD_INDEX_STORE, "readwrite");
@@ -818,8 +965,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         });
       }
     }
+    const underlay = manifest.underlay?.image;
+    if (underlay !== undefined && !carried.has(underlay)) {
+      issues.push({
+        path: `${IMPORT_DIRECTORY}${underlay}`,
+        message: "is the floor-plan underlay but missing",
+      });
+    }
     for (const file of imports) {
-      if (!referenced.has(file.sha256)) {
+      if (!referenced.has(file.sha256) && file.sha256 !== underlay) {
         issues.push({ path: importPath(file), message: "is not used by any placement" });
       }
     }
@@ -831,7 +985,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return withImportDatabase(this.factory, use);
   }
 
-  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+  async putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void> {
     if (files.length === 0) return;
     await this.withImports(async (db) => {
       for (const batch of transactionBatches(files)) {

@@ -83,7 +83,10 @@ export interface RailMismatch {
   readonly run: string;
   readonly pieceRailsLdu: string | null;
   readonly runRailsLdu: string | null;
+  readonly mixedSystems: boolean;
 }
+
+export const NO_RAIL_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 
 export interface SmartPieces {
   readonly inserted: ReadonlyArray<NamedPieceCount>;
@@ -126,6 +129,7 @@ export interface TrackDragView {
   readonly straights: number;
   readonly curves: number;
   readonly smart: SmartPieces | null;
+  readonly mixedJoins: ReadonlyArray<RailMismatch>;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlock | null;
@@ -136,6 +140,34 @@ export interface TrackDragView {
   readonly replaces: number;
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
+}
+
+const SOLVE_MS = 0;
+const MISS_STUDS = 1;
+const READOUT_SLOTS = 2;
+type DragShape = Omit<TrackDragView, "missStuds" | "solveMs">;
+
+const READOUTS = new WeakMap<TrackDragView, Float64Array>();
+
+interface WritableReadout {
+  solveMs: number;
+  missStuds: number;
+}
+
+function liveView(shape: DragShape, readout: Float64Array): TrackDragView {
+  const view: DragShape & WritableReadout = { ...shape, solveMs: 0, missStuds: 0 };
+  Object.defineProperties(view, {
+    solveMs: { enumerable: true, get: () => readout[SOLVE_MS] ?? 0 },
+    missStuds: { enumerable: true, get: () => readout[MISS_STUDS] ?? 0 },
+  });
+  READOUTS.set(view, readout);
+  return view;
+}
+
+export function derivedDragView(view: TrackDragView, change: Partial<DragShape>): TrackDragView {
+  const readout = READOUTS.get(view);
+  const shape = { ...view, ...change };
+  return readout ? liveView(shape, readout) : shape;
 }
 
 export interface DragTargetView {
@@ -191,7 +223,6 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_CLEARING = (_field: DragField): SupportSite["clears"] => undefined;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -224,6 +255,7 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
+      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
@@ -382,7 +414,8 @@ export class TrackDrag {
   private withheld: JoinWithheld | null = null;
   private target: number | null = null;
   private goal: Pose16 | null = null;
-  private missStuds = 0;
+  private readout = new Float64Array(READOUT_SLOTS);
+  private viewRoute: DragRoute | null = null;
   private searchingJoin = false;
   private hitX: number;
   private hitZ: number;
@@ -417,7 +450,6 @@ export class TrackDrag {
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
     private readonly skipOf: SmartSkipOf | null = null,
-    private readonly clearedIn: (field: DragField) => SupportSite["clears"] = NO_CLEARING,
     private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
@@ -441,18 +473,7 @@ export class TrackDrag {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
     const { clearance, support } = field;
     const startOwner = field.pieceOwner(start);
-    const clears = this.clearedIn(field);
-    return clears
-      ? {
-          clearance,
-          support: {
-            studlessTops: support.studlessTops,
-            clears,
-            supported: (frame, pose) => support.supported(frame, pose),
-          },
-          startOwner,
-        }
-      : { clearance, support, startOwner };
+    return { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
@@ -510,7 +531,10 @@ export class TrackDrag {
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
     const end = this.runEnd(this.runStart, this.moves);
-    this.missStuds = planeHypot(end.endXStuds - hitX / STUD_LDU, end.endZStuds - hitZ / STUD_LDU);
+    this.readout[MISS_STUDS] = planeHypot(
+      end.endXStuds - hitX / STUD_LDU,
+      end.endZStuds - hitZ / STUD_LDU,
+    );
   }
 
   private skipAt(blocker: number): SmartSkip | null {
@@ -761,34 +785,46 @@ export class TrackDrag {
   }
 
   view(solveMs: number): TrackDragView {
+    this.readout[SOLVE_MS] = solveMs;
     const last = this.lastView;
-    if (last !== null && this.viewRevision === this.revised && last.solveMs === solveMs)
+    if (last !== null && this.viewRevision === this.revised) return last;
+    const route = this.route();
+    if (last !== null && route === this.viewRoute) {
+      this.viewRevision = this.revised;
       return last;
+    }
     const { moves } = this;
     let straights = 0;
     for (let i = 0; i < moves.length; i++) {
       if (moves[i]?.turn === 0) straights++;
     }
-    const route = this.route();
-    const view: TrackDragView = {
-      pieces: moves.length,
-      straights,
-      curves: moves.length - straights,
-      smart: null,
-      missStuds: this.missStuds,
-      closure: this.closure,
-      blocked: route.blocked,
-      withheld: this.withheld,
-      fromOpenEnd: this.fromEnd !== null,
-      smartSkip: this.smartSkip,
-      solveMs,
-      replaces: route.replaces.pieces.length,
-      noFit: route.noFit,
-      fitMiss: route.fitMiss,
-    };
+    const view = liveView(
+      {
+        pieces: moves.length,
+        straights,
+        curves: moves.length - straights,
+        smart: null,
+        mixedJoins: NO_RAIL_MISMATCHES,
+        closure: this.closure,
+        blocked: route.blocked,
+        withheld: this.withheld,
+        fromOpenEnd: this.fromEnd !== null,
+        smartSkip: this.smartSkip,
+        replaces: route.replaces.pieces.length,
+        noFit: route.noFit,
+        fitMiss: route.fitMiss,
+      },
+      this.readout,
+    );
     this.lastView = view;
     this.viewRevision = this.revised;
+    this.viewRoute = route;
     return view;
+  }
+
+  keepReadout(): void {
+    this.readout = this.readout.slice();
+    this.viewRevision = -1;
   }
 
   targetView(): DragTargetView | null {

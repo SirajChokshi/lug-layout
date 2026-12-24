@@ -19,11 +19,15 @@ import {
   type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
+  type SeamShortfall,
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
 import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
+import { mixedRailText } from "./mixed-rails.ts";
+import type { RailMismatch } from "./track-drag.ts";
 import { studsText } from "./size-labels.ts";
+import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
@@ -49,7 +53,9 @@ type PlacementLineKind =
   | "lifts"
   | "track"
   | "track-miss"
+  | "seam"
   | "turn"
+  | "street"
   | "rails"
   | "plan"
   | "leaves"
@@ -73,6 +79,7 @@ interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly streetFacing?: StreetFacing | null;
   readonly plan?: ReadonlyArray<HeldPlanHint>;
   readonly pastStage?: boolean;
 }
@@ -85,6 +92,7 @@ type PlacementGestureView =
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
+      readonly mixedRails?: RailMismatch | null;
     }
   | { readonly kind: "train"; readonly refusal: string | null };
 
@@ -135,7 +143,6 @@ export interface SettleView extends PlacementModeView {
   readonly mode: string;
   readonly hover: { readonly x: number; readonly z: number } | null;
   readonly placements: number;
-  readonly refusedClicks: number;
   readonly ghostRot: number;
   readonly activeItem: string | null;
   readonly ghostSettled: boolean;
@@ -182,24 +189,38 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
   const mode = chosenMode(view);
   const plan = groupPlan(group);
   const placement = groupPlacement(group);
+  const mixed = group.kind === "train" ? null : (group.mixedRails ?? null);
   if (placement) {
     const hover = { refusal: group.refusal, placement };
     const placed = placementTone(hover);
-    if (placed === "pending")
-      return { tone: placed, mode: placement.mode, lines: [line("pending", FINDING_A_FIT)] };
+    if (placed === "pending") {
+      const pinLines = bridgeLines(placement.bridges.filter((bridge) => bridge.waiting));
+      return {
+        tone: placed,
+        mode: placement.mode,
+        lines: [...pinLines, line("pending", FINDING_A_FIT)],
+      };
+    }
     const lines = placementLines(hover, placement);
+    if (mixed !== null) lines.push(line("rails", mixedRailText(mixed)));
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = warnedTone(placed, plan.length > 0);
-    if (tone === "warns") lines.push(line("plan", heldPlanText(plan)));
+    const tone = warnedTone(
+      placed,
+      plan.length > 0 || seamShort(placement) || mixed?.mixedSystems === true,
+    );
+    if (tone === "warns" && plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
     return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  const tone = warnedTone("fits", plan.length > 0);
-  return { tone, mode, lines: tone === "warns" ? [line("plan", heldPlanText(plan))] : NO_LINES };
+  const tone = warnedTone("fits", plan.length > 0 || mixed?.mixedSystems === true);
+  if (tone !== "warns" && mixed === null) return { tone, mode, lines: NO_LINES };
+  const lines = mixed === null ? [] : [line("rails", mixedRailText(mixed))];
+  if (plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
+  return { tone, mode, lines };
 }
 
 export interface LeftJoins {
@@ -237,8 +258,7 @@ function sameHeldCell(before: SettleView, after: SettleView): boolean {
 function sameAsk(before: SettleView, after: SettleView): boolean {
   return (
     before.placementMode === after.placementMode &&
-    before.placementModeOverride === after.placementModeOverride &&
-    before.refusedClicks === after.refusedClicks
+    before.placementModeOverride === after.placementModeOverride
   );
 }
 
@@ -266,10 +286,13 @@ const PIN_HOLE = noun("pin hole");
 const AXLE = noun("axle");
 const AXLE_HOLE = noun("axle hole");
 const HINGE_FINGER = noun("hinge finger");
+const BALL = noun("ball");
+const BALL_SOCKET = noun("ball socket");
 const SQUARE_PEG = noun("square peg");
 const SQUARE_SOCKET = noun("square socket");
 const ROUND_PEG = noun("round peg");
 const ROUND_SOCKET = noun("round socket");
+const DEGREES_PER_QUARTER_TURN = 90;
 const NO_BADGES: ReadonlyArray<BadgeCount> = [];
 const NO_LINES: ReadonlyArray<PlacementLine> = [];
 const UNPLACEABLE = "Can't place here";
@@ -293,6 +316,7 @@ function connectorNoun(kind: ConnectorKindView): ConnectorNoun {
   const male = kind.gender === "male";
   if (hasProfile(kind, "axle")) return male ? AXLE : AXLE_HOLE;
   if (hasProfile(kind, "finger")) return HINGE_FINGER;
+  if (hasProfile(kind, "sphere")) return male ? BALL : BALL_SOCKET;
   if (male && hasProfile(kind, "flare")) return PIN;
   const allRound = kind.sections.every((section) => section.profile === "round");
   if (!male && kind.slides && allRound && counterbored(kind.sections)) return PIN_HOLE;
@@ -407,10 +431,53 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
-function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
-  if (trackEnds === 0) return [];
-  const joins = line("track", trackJoinsText(trackJoins, trackEnds));
-  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+function trackLines({
+  trackEnds,
+  trackJoins,
+  trackMiss,
+  mixedRails,
+  seam,
+}: PlacementHover): PlacementLine[] {
+  const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
+  const rails = mixedRails === undefined ? [] : [line("rails", mixedRailText(mixedRails))];
+  if (trackMiss !== undefined) {
+    return [...joins, ...rails, line("track-miss", reasonText(trackMiss))];
+  }
+  const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
+  return [...joins, ...rails, ...misses.map((row) => line("track-miss", seamMissText(row)))];
+}
+
+const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
+
+function studsApart(ldu: number): string {
+  const studs = studsText(Math.abs(ldu));
+  return `${studs} ${studs === "1" ? "stud" : "studs"}`;
+}
+
+function seamMissText(row: SeamShortfall): string {
+  const apart: string[] = [];
+  if (row.missAlongLdu !== 0) apart.push(`${studsApart(row.missAlongLdu)} along`);
+  if (row.missAsideLdu !== 0) apart.push(`${studsApart(row.missAsideLdu)} aside`);
+  if (row.missPlates !== 0) {
+    apart.push(`${plates(Math.abs(row.missPlates))} ${row.missPlates > 0 ? "lower" : "higher"}`);
+  }
+  const whose = row.partner ? `${row.partner.label || row.partner.item}'s track` : "the laid track";
+  return `its track misses ${whose} by ${apart.join(" and ")}`;
+}
+
+function seamLines({ seam }: PlacementHover): PlacementLine[] {
+  const lines: PlacementLine[] = [];
+  for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
+    if (pinsMet >= pinPlaces) continue;
+    const along = partner ? ` along ${partner.label || partner.item}` : "";
+    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} places${along}`));
+  }
+  return lines;
+}
+
+function seamShort(placement: PlacementHover | null): boolean {
+  if (placement?.accepted !== true) return false;
+  return (placement.seam ?? NO_SEAM).length > 0 || placement.trackMiss !== undefined;
 }
 
 function jointsText(joints: number): string {
@@ -437,9 +504,31 @@ function looseText(placement: PlacementHover): string | null {
   return on ? `Stands loose on ${on}, not clipped` : null;
 }
 
-function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
+function turnText(turnMates: ReadonlyArray<HoverMateCount>, turnRot: number): string {
   const met = sharedNoun(turnMates.flatMap((mate) => mate.partnerKinds));
-  return met ? `Turn it to meet the ${met.many}` : "Turn it to snap here";
+  const to = `Turn it to ${turnRot * DEGREES_PER_QUARTER_TURN}°`;
+  return met ? `${to} to meet the ${met.many}` : `${to} to snap here`;
+}
+
+const SCREEN_WORDS: Readonly<Record<ScreenSide, string>> = {
+  near: "you",
+  far: "away from you",
+  left: "left",
+  right: "right",
+};
+const PLAN_WORDS: Readonly<Record<ScreenSide, string>> = {
+  near: "down",
+  far: "up",
+  left: "left",
+  right: "right",
+};
+
+export function streetText({ sides, plan }: StreetFacing): string {
+  const words = plan ? PLAN_WORDS : SCREEN_WORDS;
+  const named = sides.map((side) => words[side]);
+  const listed =
+    named.length < 2 ? (named[0] ?? "") : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+  return sides.length < 2 ? `Street side faces ${listed}` : `Street sides face ${listed}`;
 }
 
 function badgesOf(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<BadgeCount> {
@@ -564,7 +653,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     }
     const move = magnetMove(placement);
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
-    lines.push(...kindLines, ...pinLines);
+    lines.push(...kindLines, ...pinLines, ...seamLines(placement));
     lines.push(...trackLines(placement));
     if (mates.length + pinned === 0 && placement.lifts.length === 0) {
       const loose = looseText(placement);
@@ -577,8 +666,8 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     }
   }
   if (turnToSnap(placement)) {
-    const { turnMates } = placement;
-    lines.push({ kind: "turn", text: turnText(turnMates), badges: badgesOf(turnMates) });
+    const { turnMates, turnRot } = placement;
+    lines.push({ kind: "turn", text: turnText(turnMates, turnRot), badges: badgesOf(turnMates) });
   }
   return lines;
 }
@@ -629,7 +718,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
 
 function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
   const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
-  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
+  return (
+    planWarns ||
+    hover.placement?.mixedRails?.mixedSystems === true ||
+    seamShort(hover.placement) ||
+    roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+  );
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -760,6 +854,7 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
   const lines = heldLines(hover, tone);
   if (lands) lines.push(...roadLines(view));
+  if (hover.streetFacing) lines.push(line("street", streetText(hover.streetFacing)));
   const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
   if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
     lines.push(line("plan", heldPlanText(plan)));
@@ -818,7 +913,7 @@ export function ghostVerdict(
         return { tone: null, hit: null, blockers: shownBlockers, precise };
       }
       return {
-        tone: warnedTone(placed, groupPlan(group).length > 0),
+        tone: warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement)),
         hit: null,
         blockers: shownBlockers,
         precise,
