@@ -61,7 +61,9 @@ import {
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
 import {
+  createContext,
   memo,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -1135,6 +1137,24 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
   return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
 }
 
+const MarksLocked = createContext(false);
+
+function MarkButton({
+  action,
+  onMark,
+  children,
+}: {
+  readonly action: string;
+  readonly onMark: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button type="button" data-action={action} disabled={useContext(MarksLocked)} onClick={onMark}>
+      {children}
+    </button>
+  );
+}
+
 function LoopActions({
   issue,
   onMarkLoop,
@@ -1146,13 +1166,12 @@ function LoopActions({
   return (
     <span className="plan-end-actions">
       {isolated && <span className="plan-note">Marked as isolated</span>}
-      <button
-        type="button"
-        data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
-        onClick={() => onMarkLoop(issue, !isolated)}
+      <MarkButton
+        action={isolated ? "unmark-loop" : "mark-loop-isolated"}
+        onMark={() => onMarkLoop(issue, !isolated)}
       >
         {isolated ? "Unmark" : MARK_LOOP_ISOLATED}
-      </button>
+      </MarkButton>
     </span>
   );
 }
@@ -1206,14 +1225,13 @@ function IssueRow({
       {issue.end && onMarkEnd && (
         <span className="plan-end-actions">
           {END_MARK_ACTIONS.map(([kind, label]) => (
-            <button
+            <MarkButton
               key={kind}
-              type="button"
-              data-action={`mark-end-${kind}`}
-              onClick={() => onMarkEnd(issue, kind)}
+              action={`mark-end-${kind}`}
+              onMark={() => onMarkEnd(issue, kind)}
             >
               {label}
-            </button>
+            </MarkButton>
           ))}
         </span>
       )}
@@ -1373,13 +1391,12 @@ function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans
             no reversing loop is made of those placements now, so the mark doesn&apos;t apply
           </span>
           <span className="plan-end-actions">
-            <button
-              type="button"
-              data-action="unmark-loop"
-              onClick={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
+            <MarkButton
+              action="unmark-loop"
+              onMark={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
             >
               Unmark
-            </button>
+            </MarkButton>
           </span>
         </li>
       ))}
@@ -1424,20 +1441,12 @@ function MarkedEndRow({
         {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
       </span>
       <span className="plan-end-actions">
-        <button
-          type="button"
-          data-action={`mark-end-${other}`}
-          onClick={() => plans.markEnd(plan.id, mark, other)}
-        >
+        <MarkButton action={`mark-end-${other}`} onMark={() => plans.markEnd(plan.id, mark, other)}>
           {endMarkAction(other)}
-        </button>
-        <button
-          type="button"
-          data-action="unmark-end"
-          onClick={() => plans.markEnd(plan.id, mark, null)}
-        >
+        </MarkButton>
+        <MarkButton action="unmark-end" onMark={() => plans.markEnd(plan.id, mark, null)}>
           Unmark
-        </button>
+        </MarkButton>
       </span>
     </li>
   );
@@ -1898,7 +1907,9 @@ function ActivePlan({
           </span>
         )}
       </p>
-      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      <MarksLocked value={readOnly}>
+        <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      </MarksLocked>
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor

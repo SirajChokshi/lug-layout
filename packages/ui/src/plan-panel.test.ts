@@ -71,7 +71,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -86,7 +90,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -102,6 +106,21 @@ it("opens the Plan section in a world with no plan yet, so New plan here and the
     newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
     tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
   }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
+it("keeps a read-only world's marked track ends as they are, with every mark button disabled", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.markEnd(planId, { x: 137, z: 211 }, "continues");
+  const before = plans.markedEnds(planId);
+  renderPanel(container, null, true);
+
+  const marks = [...document.querySelectorAll<HTMLButtonElement>("[data-marked-end] button")];
+  marks.forEach((button) => fireEvent.click(button));
+
+  expect(marks.map((button) => button.matches(":disabled"))).toEqual([true, true]);
+  expect(plans.markedEnds(planId)).toEqual(before);
 });
 
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
