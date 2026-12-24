@@ -25,6 +25,8 @@ export interface MainOnlyCheck {
 const E2E_SPEC = /^tools\/e2e\/tests\/([\w.-]+\.spec\.ts)$/;
 const E2E_SUPPORT = /^tools\/e2e\/(?!held-out|library-bake-tests)/;
 const E2E_WORKERS = 3;
+const PROVEN =
+  /^(?:crates\/brick-(?:math|connect|layout)\/.*|Cargo\.(?:lock|toml)|rust-toolchain\.toml|tools\/prove\.sh)$/;
 const LAVAPIPE_SPECS = ["webgpu-plan-ghosts.spec.ts", "transparent-order-webgpu.spec.ts"];
 const SMOKE_SPECS = [
   "engine-modules.spec.ts",
@@ -42,6 +44,7 @@ const SMOKE_SPECS = [
 const verify = ({ scope }: Change): boolean => scope.verify;
 const code = ({ scope }: Change): boolean => scope.code;
 const rust = ({ scope }: Change): boolean => scope.rust;
+const proven = ({ files }: Change): boolean => files.some((file) => PROVEN.test(file));
 const pipeline = ({ scope }: Change): boolean => scope.pipeline;
 const pipelineOrRust = ({ scope }: Change): boolean => scope.pipeline || scope.rust;
 const pipelineOrCode = ({ scope }: Change): boolean => scope.pipeline || scope.code;
@@ -99,6 +102,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   { id: "wire-corpus", command: "pnpm wire-corpus:check", when: rust },
   { id: "vehicle-schema", command: "pnpm vehicle-schema:check", when: rust },
   { id: "rust", command: "pnpm check:rust", when: rust },
+  { id: "prove", command: "pnpm prove", when: proven },
   { id: "wasm", command: "pnpm test:wasm", when: rust },
   { id: "pins-parity", command: "pnpm pins-parity", when: pipelineOrRust },
   {

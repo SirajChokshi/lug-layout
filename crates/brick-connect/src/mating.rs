@@ -3,9 +3,10 @@ use crate::faces::{
     FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use crate::model::Gender;
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::{REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 
 const DIMENSIONS: usize = 3;
+const REACH_LDU: f64 = (REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU) as f64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -83,13 +84,16 @@ impl SnapShape {
         if sections.is_empty() {
             return Err(ShapeError::NoSections);
         }
-        if let Some((section, span)) = sections
-            .iter()
-            .map(|section| section.length)
-            .enumerate()
-            .find(|(_, span)| !(span.is_finite() && *span >= 0.0))
-        {
-            return Err(ShapeError::Span { section, span });
+        let mut length = 0.0;
+        for (index, section) in sections.iter().enumerate() {
+            let span = section.length;
+            length += span;
+            if !(span >= 0.0 && length <= REACH_LDU) {
+                return Err(ShapeError::Span {
+                    section: index,
+                    span,
+                });
+            }
         }
         let read = |index: usize, section: &FaceSection| {
             let own = Reading {
@@ -127,9 +131,7 @@ impl SnapShape {
                 .enumerate()
                 .map(|(index, section)| read(index, section))
                 .collect(),
-            length: sections
-                .iter()
-                .fold(0.0, |length, section| length + section.length),
+            length,
         })
     }
 
@@ -202,7 +204,7 @@ impl EngagedOffsets {
     fn add(&mut self, from: i64, to: i64) {
         let [from, to] = [from, to].map(|bound| bound as i32);
         match self.ranges.last_mut() {
-            Some(last) if last[1] + 1 >= from => last[1] = last[1].max(to),
+            Some(last) if i64::from(last[1]) + 1 >= i64::from(from) => last[1] = last[1].max(to),
             _ => self.ranges.push([from, to]),
         }
     }
@@ -505,3 +507,6 @@ impl<'s> Mate<'s> {
         true
     }
 }
+
+#[cfg(kani)]
+mod proofs;

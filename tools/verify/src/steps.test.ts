@@ -26,6 +26,12 @@ function clientCommand(scope: Scope): string | undefined {
     ?.command;
 }
 
+function proves(file: string): boolean {
+  return stepsFor({ base: "base", files: [file], scope: EVERYTHING }).some(
+    ({ id }) => id === "prove",
+  );
+}
+
 describe("the steps a change needs", () => {
   it("hold every command CI's verify job runs on main", () => {
     const base = "HEAD^1";
@@ -59,6 +65,13 @@ describe("the steps a change needs", () => {
     expect(clientCommand({ ...EVERYTHING, rust: false, pipeline: false })).toContain(
       "--changed base",
     );
+  });
+
+  it("prove the engine when a crate with proofs, or how they run, changes", () => {
+    expect(proves("crates/brick-layout/src/pose.rs")).toBe(true);
+    expect(proves("tools/prove.sh")).toBe(true);
+    expect(proves("crates/brick-layout-wasm/src/lib.rs")).toBe(false);
+    expect(proves("apps/client/package.json")).toBe(false);
   });
 
   it("run browser specs that exist, and every spec the change touches", () => {
