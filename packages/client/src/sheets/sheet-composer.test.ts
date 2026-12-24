@@ -1175,6 +1175,21 @@ describe("print notes on the room's sheet", () => {
     ).toEqual([true]);
   });
 
+  it("writes the name of a zone reaching past the wall on the part of it inside the room", () => {
+    const zones: ReadonlyArray<readonly [string, number, number]> = [
+      ["Dock", room.maxX - 1600, room.maxX + 6000],
+      ["Yard", room.minX - 6000, room.minX + 1600],
+    ];
+    const outside = zones.filter(([name, minX, maxX]) => {
+      const zone = noteZone(name, { minX, minZ: room.minZ + 400, maxX, maxZ: room.minZ + 1600 });
+      const wall = drawings.draw(SHEET, 10, new Set(["notes"])).extent;
+      const inside = insetBox(wall, -wall.x);
+      return !boxWithin(inside, drawnBox([zone], name));
+    });
+
+    expect(outside.map(([name]) => name)).toEqual([]);
+  });
+
   it("moves a zone's name off a label written at the zone's middle, keeping the label on its stud and the name in its zone", () => {
     const [left, back] = [room.minX + 3000, room.minZ + 1000];
     const zone: LduRect = { minX: left, minZ: back, maxX: left + 2400, maxZ: back + 1200 };

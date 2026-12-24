@@ -211,14 +211,6 @@ function swatchPaint(color: string): Paint {
   return { ...notePaint(color, true), fillOpacity: 1 };
 }
 
-function outlineMiddle(
-  outline: ReadonlyArray<readonly [number, number]>,
-): readonly [number, number] {
-  const xs = outline.map(([x]) => x);
-  const zs = outline.map(([, z]) => z);
-  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
-}
-
 function isFiniteRect(rect: LduRect): boolean {
   return (
     Number.isFinite(rect.minX) &&
@@ -394,13 +386,13 @@ function noteLines(note: SheetNote, frame: DrawingFrame, bounds: DrawBounds): Te
   switch (note.kind) {
     case "zone": {
       if (note.textElsewhere) return [];
-      const [x, z] = outlineMiddle(note.outline);
+      const shown = frame.shownPart(ringsBounds([note.outline]));
       return [
         {
           kind: "text",
           role: "note zone-name",
           style: frame.type.style(SMALL_MM, { anchor: "middle", halo: true }),
-          at: [frame.x(x), frame.z(z)],
+          at: [frame.x((shown.minX + shown.maxX) / 2), frame.z((shown.minZ + shown.maxZ) / 2)],
           text: note.owner === null ? note.name : `${note.name} · ${note.owner}`,
           turn: "none",
         },
@@ -557,8 +549,23 @@ class DrawingFrame {
   }
 
   get noteShapeClip(): Box {
+    return this.localBox(this.noteArea);
+  }
+
+  shownPart(rect: LduRect): LduRect {
+    const area = this.noteArea;
+    const part = {
+      minX: Math.max(rect.minX, area.minX),
+      minZ: Math.max(rect.minZ, area.minZ),
+      maxX: Math.min(rect.maxX, area.maxX),
+      maxZ: Math.min(rect.maxZ, area.maxZ),
+    };
+    return part.minX < part.maxX && part.minZ < part.maxZ ? part : rect;
+  }
+
+  private get noteArea(): LduRect {
     const { room } = this.sheet;
-    return this.localBox(this.crop ?? (isFiniteRect(room) ? room : this.bounds));
+    return this.crop ?? (isFiniteRect(room) ? room : this.bounds);
   }
 
   get lduTransform(): Similarity {
