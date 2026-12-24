@@ -189,7 +189,7 @@ export class ShowWorldBuilder {
       await this.path.settled();
     }
     throw new Error(
-      `the road plates along table row ${run.row + 1} joined at neither turn: ${editor.snapshot().lastRefusal?.reason ?? "no refusal"}`,
+      `the road plates along table row ${run.row + 1} joined at neither turn: ${editor.lastRefusal?.reason ?? "no refusal"}`,
     );
   }
 

@@ -42,6 +42,7 @@ import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
 import type { IWorldSession } from "./edit/world-session.ts";
 import type { IEventDetails } from "./event/event-details.ts";
+import type { IUnderlayService } from "./underlay/underlay-service.ts";
 import type { ILayoutSize } from "./event/layout-size.ts";
 import type { ITableGround } from "./ground/table-ground.ts";
 import type { IImportWorkerPool, ImportWorkerFactory } from "./import/import-worker-pool.ts";
@@ -230,6 +231,9 @@ export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.Nex
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");
+export const UNDERLAY_SERVICE: ServiceIdentifier<IUnderlayService> = Symbol.for(
+  "brr.client.UnderlayService",
+);
 export const LAYOUT_SIZE: ServiceIdentifier<ILayoutSize> = Symbol.for("brr.client.LayoutSize");
 export const CONTRIBUTOR_ROSTER: ServiceIdentifier<IContributorRoster> = Symbol.for(
   "brr.client.ContributorRoster",

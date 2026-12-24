@@ -351,6 +351,7 @@ export class EditorPath {
   async step(x: number, z: number, commit: boolean): Promise<Step> {
     const { hover, text, cursor, firstFrame, settleReads, handlerMs } = await this.hoverAt(x, z);
     const before = this.editor.snapshot();
+    const refusedBefore = this.editor.refusedClicks;
     const aim: Pose = { x, z, yPlates: 0, rot: before.ghostRot };
     if (!commit)
       return {
@@ -368,7 +369,7 @@ export class EditorPath {
     this.editor.click(0, 0, NO_TIME);
     await this.clickSettled(x, z);
     const after = this.editor.snapshot();
-    const refused = after.refusedClicks > before.refusedClicks;
+    const refused = this.editor.refusedClicks > refusedBefore;
     const committed = after.placements > before.placements ? this.lastPlacement() : null;
     return {
       aim,
@@ -380,7 +381,7 @@ export class EditorPath {
       hoverText: text,
       committed,
       refused,
-      refusal: refused ? (after.lastRefusal?.reason ?? null) : null,
+      refusal: refused ? (this.editor.lastRefusal?.reason ?? null) : null,
     };
   }
 

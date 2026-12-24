@@ -6,6 +6,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   HOTBAR,
   INPUT_CONTROLLER,
   LAYER_SERVICE,
@@ -149,6 +150,7 @@ function root(): ReactNode {
       sheets={container.get(PLAN_SHEET_SERVICE)}
       sheetSets={container.get(SHEET_SETS)}
       events={container.get(EVENT_DETAILS)}
+      underlay={container.get(UNDERLAY_SERVICE)}
       layoutSize={container.get(LAYOUT_SIZE)}
       bomService={container.get(BOM_SERVICE)}
       ownedParts={container.get(OWNED_PARTS)}
