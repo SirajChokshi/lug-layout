@@ -641,7 +641,7 @@ impl AxleLine {
     fn onto(&self, point: Vec3) -> Vec3 {
         let mut projected = point;
         for (k, &axis) in across(self.axis).iter().enumerate() {
-            let at = f64::from(self.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            let at = ldu(self.at[k]);
             if projected[axis] != at {
                 projected[axis] = at;
             }
@@ -821,6 +821,10 @@ pub fn wheelset_rides_on_rails_json(
     let heads: Vec<Vec<(ExactRational, ExactRational)>> =
         rails.iter().map(|rail| vec![rail.head.clone()]).collect();
     Ok(rides_reply(&read_surfaces(&request.surfaces)?, &heads))
+}
+
+fn ldu(steps: i32) -> f64 {
+    f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)
 }
 
 fn sixteenths_to_ldu(contact: &ExactRational) -> f64 {
@@ -1158,7 +1162,7 @@ fn axle_heights<'l>(
     lines.iter().map(|line| {
         let mut point = [0.0; 3];
         for (k, &axis) in across(line.axis).iter().enumerate() {
-            point[axis] = f64::from(line.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            point[axis] = ldu(line.at[k]);
         }
         (placed.matrix.apply(point)[UP], line.reach)
     })
@@ -1346,13 +1350,7 @@ fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
             top
         }
     })?;
-    Some(
-        placed.matrix.apply(
-            top.face
-                .origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        ),
-    )
+    Some(placed.matrix.apply(top.face.origin.map(ldu)))
 }
 
 struct Framed {
@@ -1581,7 +1579,14 @@ fn coupling_slots<'a>(placed: &'a ModelInstance, faces: &'a [PlacedFace<'a>]) ->
                         && female.face.touches_only()
                         && female.face.origin == male.face.origin
                         && female.face.direction == male.face.direction
-                        && matches!((male.face.shape(), female.face.shape()), (Some(m), Some(f)) if Mate::new(&m, &f).offsets().contains(SEATED_SIXTEENTHS))
+                        && match (male.face.shape(), female.face.shape()) {
+                            (Some(male_shape), Some(female_shape)) => {
+                                Mate::new(&male_shape, &female_shape)
+                                    .offsets()
+                                    .contains(SEATED_SIXTEENTHS)
+                            }
+                            _ => false,
+                        }
                 })
         })
         .map(|male| male.face)
@@ -1725,7 +1730,6 @@ fn coupler_face(
     frame: &PlanFrame,
     front: bool,
 ) -> Vec3 {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     coupling_slots(placed, faces)
         .into_iter()
         .map(|face| frame.local(placed.matrix.apply(face.origin.map(ldu))))
@@ -2162,7 +2166,9 @@ fn lost_parts(
                     trimmed_ldu(miss.along),
                     miss.other
                 ),
-                None => format!("a coupler in it is lost: {part} is not joined to the car it belongs on"),
+                None => format!(
+                    "a coupler in it is lost: {part} is not joined to the car it belongs on"
+                ),
             }
         }));
     }
@@ -2206,7 +2212,6 @@ fn explained(
 }
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let own = (a.face.origin.map(ldu), a.face.direction);
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
@@ -3181,10 +3186,7 @@ impl PartFace {
     }
 
     fn seen(&self, pose: &Affine) -> Option<FacePose> {
-        let origin = pose.apply(
-            self.origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        );
+        let origin = pose.apply(self.origin.map(ldu));
         let [x, y, z] =
             origin.map(|ldu| sixteenths(ldu).and_then(|steps| i32::try_from(steps).ok()));
         Some(FacePose {
@@ -3291,7 +3293,6 @@ fn face_lines<'f>(
     part: usize,
     placed: &[PlacedFace<'f>],
 ) -> Vec<FaceLine<'f>> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let mut lines = Vec::new();
     for placed_face in placed {
         let face = placed_face.face;
