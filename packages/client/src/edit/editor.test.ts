@@ -39888,8 +39888,8 @@ it("frees the guideway and says the trains weren't checked when the layout modul
   const refused = -82;
   const kernel = new LayoutKernel({
     ...real,
-    brr_layout_guideway_new: (...args: number[]) => {
-      const handle = real.brr_layout_guideway_new(...args);
+    brr_layout_guideway_new: (routes: number, successors: number) => {
+      const handle = real.brr_layout_guideway_new(routes, successors);
       if (handle >= 0) live.add(handle);
       return handle;
     },
