@@ -58,6 +58,7 @@ import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
+import { usePlacedModels } from "./use-editor.ts";
 
 const PALETTE_LIST_ID = "palette-list";
 
@@ -73,7 +74,6 @@ const PALETTE_FIELDS = [
   "trackTools",
   "readOnly",
   "pendingItem",
-  "placedModels",
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
@@ -84,6 +84,7 @@ type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
 interface PaletteProps {
   readonly editor: IEditor;
   readonly snapshot: PaletteSnapshot;
+  readonly placedModels: ReadonlyMap<string, number>;
   readonly drag: IPaletteDrag;
   readonly prefetch: IPalettePrefetch;
 }
@@ -331,12 +332,13 @@ function CustomBadge({ item }: { readonly item: CatalogItemView }) {
 
 function placedUnder(
   item: CatalogItemView,
-  snapshot: Pick<PaletteSnapshot, "catalog" | "placedModels">,
+  catalog: PaletteSnapshot["catalog"],
+  placedModels: ReadonlyMap<string, number>,
 ): number {
-  let placed = snapshot.placedModels.get(item.id) ?? 0;
-  for (const entry of snapshot.catalog) {
+  let placed = placedModels.get(item.id) ?? 0;
+  for (const entry of catalog) {
     if (entry.id === item.id || catalogItemOf(entry) !== item.id) continue;
-    placed += snapshot.placedModels.get(entry.id) ?? 0;
+    placed += placedModels.get(entry.id) ?? 0;
   }
   return placed;
 }
@@ -345,10 +347,11 @@ function ItemButton({
   item,
   editor,
   snapshot,
+  placedModels,
   drag,
   prefetch,
 }: PaletteProps & { readonly item: CatalogItemView }) {
-  const placed = placedUnder(item, snapshot);
+  const placed = placedUnder(item, snapshot.catalog, placedModels);
   const meta = itemMeta(item);
   return (
     <li className="palette-item-row">
@@ -1011,9 +1014,11 @@ export const PalettePanel = memo(function PalettePanel({
   palette,
 }: PalettePanelProps) {
   const { search, memory, thumbnails, libraryPlacer } = palette;
+  const placedModels = usePlacedModels(editor);
   const props: PaletteProps = {
     editor,
     snapshot,
+    placedModels,
     drag: palette.drag,
     prefetch: palette.prefetch,
   };

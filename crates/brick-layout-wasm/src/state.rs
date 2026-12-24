@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 31;
+pub const PROTOCOL: u32 = 35;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -54,6 +54,8 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) changes: Vec<f64>,
+    pub(crate) held_changes: Vec<brick_layout::changes::Footprint>,
     pub(crate) solvers: crate::solver::Solvers,
     pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
@@ -198,6 +200,8 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            changes: Vec::new(),
+            held_changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
@@ -741,7 +745,7 @@ impl State {
         self.candidates.as_mut_ptr() as usize
     }
 
-    fn staged_text(&self, length: usize) -> Option<&str> {
+    pub(crate) fn staged_text(&self, length: usize) -> Option<&str> {
         self.text
             .get(..length)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -1700,6 +1704,47 @@ pub(crate) mod tests {
         let [withdrawn_afresh, voted, mated, proposed] = answers;
         assert!(voted > 0 && mated > 0 && proposed > 0, "{answers:?}");
         assert_eq!((withdrawn_afresh, bytes), (0, 0));
+    }
+
+    #[test]
+    fn withdraws_and_restores_the_same_overlapping_group_again_and_again_without_allocating_once_warm(
+    ) {
+        let mut state = State::new(None);
+        let solver = new_solver(&mut state, &[0, 1]);
+        stage_pin_and_holes(&mut state);
+        let plate = part_key(4, 0);
+        let studs = (0..16).flat_map(|i| {
+            (0..16).map(move |j| connector(160 + i * 320, 160 + j * 320, POS_Y, PIN, 0))
+        });
+        let holes = (0..4).map(|k| connector(0, 160 + k * 320, NEG_X, HOLE, 0));
+        let connectors: Vec<[u32; 9]> = studs.chain(holes).collect();
+        load(
+            &mut state,
+            solver,
+            plate,
+            &connectors,
+            &[0, connectors.len() as u32],
+            false,
+        );
+        let owners_and_offsets = [(1, 0), (2, 40)];
+        for (owner, x) in owners_and_offsets {
+            assert_eq!(state.solver_place(solver, aim(plate, x, 0), owner, true), 0);
+        }
+        let group: Vec<u32> = owners_and_offsets
+            .iter()
+            .flat_map(|&(owner, x)| [owner as u32, plate.0 as u32, 0, x as u32, 0, 0, 0])
+            .collect();
+        let cycle = |state: &mut State| {
+            staged(state, &group);
+            let withdrawal = state.solver_withdraw(solver, owners_and_offsets.len());
+            assert_eq!(state.solver_withdrawn(solver), 0);
+            [withdrawal, state.solver_restore(solver)]
+        };
+        assert_eq!(cycle(&mut state), [crate::solver::AFRESH, 0]);
+        let (every_cycle_withdrew_afresh, bytes) = bytes_allocated_by(|| {
+            (0..REPEATED_COUNTS).all(|_| cycle(&mut state) == [crate::solver::AFRESH, 0])
+        });
+        assert_eq!((every_cycle_withdrew_afresh, bytes), (true, 0));
     }
 
     #[test]

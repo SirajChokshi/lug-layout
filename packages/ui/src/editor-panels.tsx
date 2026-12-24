@@ -622,7 +622,7 @@ function ReplaceWith({
   return (
     <form
       className="selection-actions selection-replace"
-      aria-label="Replace with another model"
+      aria-label="Replace with another"
       onSubmit={onReplace}
     >
       <select
@@ -950,7 +950,7 @@ export function SelectionPanel({
           )}
         </div>
       )}
-      {single && primary.kind === "model" && (
+      {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {placed && (

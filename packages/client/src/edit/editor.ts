@@ -148,6 +148,15 @@ import {
   NO_REFILL,
   RefillTiles,
 } from "@brr/domain";
+import { FootprintColumns, KernelChanges } from "@brr/domain";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
+import {
+  NO_RINGS,
+  TRACK_OUTLINE_UNITS,
+  VersionItems,
+  writeRecordFootprints,
+  writeWorldFootprints,
+} from "./version-marks.ts";
 import {
   BRICK_LDU,
   CHUNK_LDU,
@@ -224,7 +233,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, NoteRecordV2, WorldVersionEntry } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -393,6 +402,7 @@ import {
   type SeamShortfall,
   type PlacementMode,
   type TrackMissed,
+  type TrackMixed,
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
@@ -460,11 +470,14 @@ import {
   type SolidRects,
   type StudTakeProbe,
   type SupportAfter,
+  type CarriedRails,
+  type MixedRailPiece,
   type TrackBlock,
   type TrackDrawing,
   type TrackPieceHit,
   type TrackRouteView,
 } from "./track-drawing.ts";
+import type { RailMismatch } from "./track-drag.ts";
 import { takesStudAt } from "./track-studs.ts";
 import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
@@ -645,7 +658,7 @@ import {
   type IOutcomes,
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
@@ -734,6 +747,7 @@ import type {
   ReportedWorldExport,
   StoredContents,
   StoredPlan,
+  VersionComparison,
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
@@ -811,6 +825,7 @@ export type GestureView =
       readonly cause: Reason | null;
       readonly opensJoins: number;
       readonly trackJoins: number;
+      readonly mixedRails: RailMismatch | null;
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan: ReadonlyArray<HeldPlanHint>;
@@ -1125,8 +1140,6 @@ export interface EditorSnapshot
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
   readonly snap: RoadSnapView | null;
-  readonly refusedClicks: number;
-  readonly lastRefusal: RefusedClick | null;
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
@@ -1134,8 +1147,6 @@ export interface EditorSnapshot
   readonly unloadedParts: Reason | null;
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly modelImport: ModelImportView | null;
-  readonly moduleUpdate: ModuleUpdateView | null;
-  readonly placedModels: ReadonlyMap<string, number>;
   readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -1240,6 +1251,7 @@ export interface EditorOptions {
 }
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
+  readonly comparison: VersionComparison | null;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
@@ -1352,6 +1364,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   clearRulers(): void;
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
+  readonly moduleUpdate: ModuleUpdateView | null;
+  readonly placedModels: ReadonlyMap<string, number>;
+  readonly refusedClicks: number;
+  readonly lastRefusal: RefusedClick | null;
   replacePlacedCopies(item: string, eventTimeMs: number): void;
   dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
@@ -1505,8 +1521,6 @@ function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): Ta
     yPlates: handle.yPlates + yPlates,
   };
 }
-
-const NO_PLACED_PATCH: Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> = {};
 
 function wholeImport(id: string): boolean {
   return importedSha256(id) !== null && pieceOfRef(id) === null;
@@ -2257,16 +2271,6 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
-const SHOWN_HELD = new WeakMap<
-  Editor,
-  {
-    held: HeldGroup;
-    placement: GroupPlacement;
-    cursor: { readonly dx: number; readonly dz: number };
-    trackJoins: number;
-    gesture: BoxDrag | HeldGroup | HeldTrain | null;
-  }
->();
 const NO_JOINTS_TO_KEEP = 0;
 const CURSOR_LIFT_STEP = 0;
 const NO_ROAD_SNAP = -1;
@@ -3343,7 +3347,9 @@ function editLabel(edit: EditSummary | null): string | null {
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "replace":
-      return `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
+      return edit.pieces > 0
+        ? `replace ${counted(edit.pieces, "piece", "pieces")}`
+        : `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
     case "lay-track": {
       const laid = `lay ${counted(edit.pieces, "piece", "pieces")}`;
       return edit.lifted === 0 ? laid : `${laid} in place of ${edit.lifted}`;
@@ -3639,6 +3645,26 @@ function isImportLineOf(result: ImportedFileResult, line: ModelImportView): bool
   return (result.kind === "added" || result.kind === "already") && result.item === line.item;
 }
 
+interface ShownMixedRails {
+  readonly drawing: TrackDrawing;
+  readonly version: number;
+  readonly carried: ModelTrackEnds["pieces"];
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: LatticePose["rot"];
+  readonly mixed: TrackMixed | null;
+}
+
+interface ShownGroupRails {
+  readonly held: HeldGroup;
+  readonly drawing: TrackDrawing;
+  readonly rails: CarriedRails | null;
+  placement: GroupPlacement;
+  version: number;
+  mixed: RailMismatch | null;
+}
+
 interface HeldTrackMiss {
   track: ModelTrackEnds | null;
   drawing: TrackDrawing | null;
@@ -3732,8 +3758,6 @@ export class Editor implements IEditor, IEditedWorld {
     placementMode: "assist",
     placementModeOverride: false,
     snap: null,
-    refusedClicks: 0,
-    lastRefusal: null,
     track: null,
     bundleVersion: null,
     world: null,
@@ -3755,8 +3779,6 @@ export class Editor implements IEditor, IEditedWorld {
     unloaded: [],
     coldStartMs: null,
     modelImport: null,
-    moduleUpdate: null,
-    placedModels: new Map(),
     importReports: new Map(),
     studChecks: 0,
     engine: { layout: { state: "loading" } },
@@ -3843,6 +3865,8 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private shownHeld: (() => GestureView) | null = null;
+  private shownHeldOf: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
@@ -4142,6 +4166,8 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private shownMixedRails: ShownMixedRails | null = null;
+  private shownGroupRails: ShownGroupRails | null = null;
   private readonly heldTrackMiss: HeldTrackMiss = {
     track: null,
     drawing: null,
@@ -4298,6 +4324,18 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
+  private guideY = 0;
+  private compared: {
+    readonly version: number;
+    readonly name: string;
+    readonly items: VersionItems;
+    readonly columns: FootprintColumns;
+  } | null = null;
+  private readonly versionChanges = new KernelChanges();
+  private shownComparison: VersionComparison | null = null;
+  private shownVersions: ReadonlyArray<WorldVersionEntry> | null = null;
+  private versionGuidesHidden = false;
+  private versionStale = false;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
   private readonly heldSeam: HeldSeam;
@@ -4574,7 +4612,15 @@ export class Editor implements IEditor, IEditedWorld {
   private sessionChanged(): void {
     const view = this.session.view();
     const refusedBefore = this.refusedWhy();
+    const versions = this.session.versions;
+    const versionsChanged = versions !== this.shownVersions;
+    this.shownVersions = versions;
+    const before = this.state;
     this.update({ ...view, readOnly: worldReadOnly(view) });
+    if (versionsChanged && this.state === before) {
+      this.state = { ...this.state };
+      for (const listener of this.listeners) listener();
+    }
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
@@ -4608,15 +4654,17 @@ export class Editor implements IEditor, IEditedWorld {
     return this.frames.subscribeStats(listener);
   }
 
-  private update(patch: Partial<EditorSnapshot>): void {
+  private update(patch: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
     if (
       !changesAny(before, patch) &&
+      (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
       ghostSettles(before, before, this.dropping) === before.ghostSettled
     ) {
       return;
     }
-    const merged = { ...before, ...patch, ...this.placedModelState(before, patch) };
+    this.countPlacedModels(before, patch, moduleUpdate);
+    const merged = { ...before, ...patch };
     const ghostSettled = ghostSettles(before, merged, this.dropping);
     const next = merged.ghostSettled === ghostSettled ? merged : { ...merged, ghostSettled };
     this.state =
@@ -4635,11 +4683,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private static runsJudged(editor: Editor): void {
     if (editor.active && editor.hovering) editor.update({ hover: editor.hoverView() });
-    const shown = SHOWN_HELD.get(editor);
-    if (shown !== undefined && editor.gesture === shown.gesture)
-      editor.update({
-        gesture: editor.heldGroupView(shown.held, shown.placement, shown.cursor, shown.trackJoins),
-      });
+    if (
+      editor.shownHeld !== null &&
+      editor.gesture !== null &&
+      editor.gesture === editor.shownHeldOf
+    )
+      editor.update({ gesture: editor.shownHeld() });
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
@@ -4863,7 +4912,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
-      this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
+      this.guideY = -index.tablePlane.depthBelowTopLdu;
+      this.measure = new MeasureTool(this.guideY);
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
@@ -5069,7 +5119,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (reportedByOwner) return;
     const moduleUpdate = this.moduleUpdateOffer(item);
-    if (moduleUpdate) this.update({ moduleUpdate });
+    if (moduleUpdate) this.update({}, moduleUpdate);
   }
 
   private showAlreadyImported(file: LibraryImport, item: string): void {
@@ -5222,35 +5272,54 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private placedModelState(
+  private countPlacedModels(
     before: EditorSnapshot,
     patch: Partial<EditorSnapshot>,
-  ): Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> {
-    if (patch.placements === undefined && patch.moduleUpdate === undefined) return NO_PLACED_PATCH;
+    moduleUpdate: ModuleUpdateView | null | undefined,
+  ): void {
+    if (patch.placements === undefined && moduleUpdate === undefined) return;
     if (
-      patch.moduleUpdate === undefined &&
+      moduleUpdate === undefined &&
       patch.catalog === undefined &&
       this.placed === this.countedPlaced &&
       this.placed.version === this.countedVersion
     ) {
-      return NO_PLACED_PATCH;
+      return;
     }
     this.countedPlaced = this.placed;
     this.countedVersion = this.placed.version;
     const catalog = patch.catalog ?? before.catalog;
-    const placedModels = placedModelCounts(this.placed.models(), before.placedModels);
-    const standing = patch.moduleUpdate === undefined ? before.moduleUpdate : patch.moduleUpdate;
+    this.shownPlacedModels = placedModelCounts(this.placed.models(), this.shownPlacedModels);
+    const standing = moduleUpdate === undefined ? this.shownModuleUpdate : moduleUpdate;
     const freshRef = standing === null ? null : this.catalog.itemRefId(standing.item);
     const fresh = freshRef === null ? null : (this.catalog.placeables()[freshRef] ?? null);
-    const moduleUpdate = moduleUpdateNow(
+    this.shownModuleUpdate = moduleUpdateNow(
       standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog, fresh),
-      placedModels,
+      this.shownPlacedModels,
     );
-    return {
-      ...(placedModels === before.placedModels ? {} : { placedModels }),
-      ...(moduleUpdate === before.moduleUpdate ? {} : { moduleUpdate }),
-    };
   }
+
+  get moduleUpdate(): ModuleUpdateView | null {
+    return this.shownModuleUpdate;
+  }
+
+  get placedModels(): ReadonlyMap<string, number> {
+    return this.shownPlacedModels;
+  }
+
+  get refusedClicks(): number {
+    return this.refusals;
+  }
+
+  get lastRefusal(): RefusedClick | null {
+    return this.lastRefused;
+  }
+
+  private refusals = 0;
+  private lastRefused: RefusedClick | null = null;
+
+  private shownModuleUpdate: ModuleUpdateView | null = null;
+  private shownPlacedModels: ReadonlyMap<string, number> = new Map();
 
   private countedPlaced: PlacedChunks | null = null;
   private countedVersion = -1;
@@ -5268,16 +5337,16 @@ export class Editor implements IEditor, IEditedWorld {
   dismissModuleUpdate(): void {
     const manual = this.replacingWaits.filter((wait) => wait.from === "manual");
     this.replacingWaits.splice(0, this.replacingWaits.length, ...manual);
-    const standing = this.state.moduleUpdate;
+    const standing = this.shownModuleUpdate;
     if (standing !== null && !standing.dismissed) {
-      this.update({ moduleUpdate: { ...standing, dismissed: true } });
+      this.update({}, { ...standing, dismissed: true });
     }
   }
 
   replacePlacedCopies(item: string, eventTimeMs: number): void {
     const fresh = this.importedPlaceable(item);
     if (fresh === null || fresh.credit === null) return;
-    const standing = this.state.moduleUpdate;
+    const standing = this.shownModuleUpdate;
     const earlier =
       standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
     const copies = this.olderCopies(earlier);
@@ -5285,7 +5354,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.replacingWaits.push({
         from: "offer",
         retry: () => {
-          const now = this.state.moduleUpdate;
+          const now = this.shownModuleUpdate;
           if (now?.item !== item || now.dismissed) return;
           this.replacePlacedCopies(item, eventTimeMs);
         },
@@ -5296,14 +5365,18 @@ export class Editor implements IEditor, IEditedWorld {
     if (done === null) return;
     const name = standing?.item === item ? standing.earlierName : fresh.credit.name;
     const replaced = { name, ...done };
-    const after = this.state.moduleUpdate;
-    if (after?.item === item) this.update({ moduleUpdate: { ...after, replaced } });
+    const after = this.shownModuleUpdate;
+    if (after?.item === item) this.update({}, { ...after, replaced });
     const current = this.state.modelImport;
     if (current?.item !== item) return;
     this.update({ modelImport: { ...current, replaced } });
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
+    if (from.startsWith(TRACK_PIECE_PREFIX)) {
+      this.replaceTrack(from, to, eventTimeMs);
+      return;
+    }
     const fresh = this.importedPlaceable(to);
     if (fresh === null || from === to || importedSha256(from) === null) return;
     const copies = this.placed
@@ -5318,6 +5391,25 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.replaceCopies(copies, fresh, eventTimeMs);
+  }
+
+  private replaceTrack(from: string, to: string, eventTimeMs: number): void {
+    if (this.state.readOnly || this.gesture || this.tracks.piering()) return;
+    const replaced = this.tracks.replacePieces(from, to);
+    if (replaced === null) return;
+    const extra = keptSkips(replaced.kept);
+    if (replaced.change.lay.length > 0) {
+      this.show(
+        this.history.commit("replace", [], replaced.change),
+        eventTimeMs,
+        undefined,
+        undefined,
+        extra,
+      );
+    } else if (replaced.kept.length > 0) {
+      this.outcomes.report(REPLACE, settleOutcome(extra.changes, extra.reasons, "refused"));
+    }
+    this.update(this.tracks.view());
   }
 
   private importedPlaceable(item: string): Placeable | null {
@@ -5580,13 +5672,15 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const credits = this.state.credits;
     const moduleUpdate = modelImport ? this.moduleUpdateOffer(item.id) : null;
-    this.update({
-      catalog: [...this.state.catalog, item],
-      ...(modelImport ? { modelImport } : {}),
-      ...(moduleUpdate ? { moduleUpdate } : {}),
-      studChecks: this.studChecks.size,
-      ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
-    });
+    this.update(
+      {
+        catalog: [...this.state.catalog, item],
+        ...(modelImport ? { modelImport } : {}),
+        studChecks: this.studChecks.size,
+        ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
+      },
+      moduleUpdate ?? undefined,
+    );
   }
 
   private studsChecked(pending: Placeable, checked: CheckedStuds): void {
@@ -6970,6 +7064,215 @@ export class Editor implements IEditor, IEditedWorld {
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
   }
 
+  async compareWith(
+    compared: {
+      readonly version: number;
+      readonly name: string;
+      readonly stored: StoredContents;
+    } | null,
+  ): Promise<void> {
+    if (compared === null) {
+      if (this.compared !== null)
+        (this.layoutKernel.kernel ?? layoutEngineMissing()).releaseFootprints();
+      this.compared = null;
+      this.versionChanges.segmentCount = 0;
+      this.sendVersionGuides();
+      this.versionStale = false;
+      this.showComparison(null);
+      this.showGuides();
+      return;
+    }
+    const { stored } = compared;
+    await this.ensureStoredPlaceables(stored);
+    const items = new VersionItems(
+      (ref, color) => {
+        const target = this.catalog.resolveRef(ref, color);
+        const box = target ? this.catalog.placeables()[target.refId]?.box : undefined;
+        return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
+      },
+      (ref) => this.trackWorld.drawing()?.pieceOutline(ref) ?? null,
+      (ref) => this.currentRef(ref),
+    );
+    const held = new FootprintColumns();
+    held.reset();
+    for (const shard of stored.shards)
+      writeRecordFootprints(held, items, shard.placements, shard.track);
+    const trains = this.restoredConsists(stored.consists);
+    if (trains.ok) this.writeTrainFootprints(held, items, trains.value.poses);
+    (this.layoutKernel.kernel ?? layoutEngineMissing()).holdFootprints(held);
+    this.compared = {
+      version: compared.version,
+      name: compared.name,
+      items,
+      columns: new FootprintColumns(),
+    };
+    this.versionStale = true;
+    this.showGuides();
+  }
+
+  private writeTrainFootprints(
+    columns: FootprintColumns,
+    items: VersionItems,
+    poses: ReadonlyArray<ConsistPose>,
+  ): void {
+    const refs = this.catalog.refs();
+    for (let i = 0; i < poses.length; i++) {
+      const pose = poses[i];
+      if (pose) this.writeTrainFootprint(columns, items, refs, pose, null);
+    }
+  }
+
+  private writeTrainFootprint(
+    columns: FootprintColumns,
+    items: VersionItems,
+    refs: ReadonlyArray<string>,
+    pose: ConsistPose,
+    standing: RailSeat | null,
+  ): void {
+    let item = items.knownTrain(pose);
+    if (item < 0) {
+      items.beginTrain();
+      items.vehicle(refs[pose.refId] ?? "", pose.colorId, pose.leadReversed);
+      const coupled = pose.coupled;
+      for (let c = 0; c < coupled.length; c++) {
+        const member = coupled[c];
+        if (member) items.vehicle(refs[member.refId] ?? "", member.colorId, member.reversed);
+      }
+      item = items.endTrain();
+      items.rememberTrain(pose, item);
+    }
+    const { anchor } = pose;
+    const track = anchor.track;
+    let seat = standing;
+    if (seat === null) {
+      const members = this.trainMembers(pose);
+      if (members) seat = this.railYard.seatOnRails(members, anchor);
+    }
+    let count = 0;
+    if (seat) {
+      for (let v = 0; v < seat.consist.vehicles.length; v++) {
+        if ((count + 1) * FOOTPRINT_OUTLINE_FLOATS > this.trainOutlines.length) {
+          const grown = new Float64Array(this.trainOutlines.length * 2);
+          grown.set(this.trainOutlines);
+          this.trainOutlines = grown;
+        }
+        this.railYard.planOutlineInto(
+          seat,
+          v,
+          this.trainOutlines,
+          count * FOOTPRINT_OUTLINE_FLOATS,
+        );
+        count++;
+      }
+    }
+    switch (track.kind) {
+      case "laid":
+        columns.field(
+          item,
+          track.placement.position,
+          track.placement.heading,
+          track.yPlates,
+          0,
+          1,
+          NO_RINGS,
+        );
+        if (count === 0) {
+          columns.localBox(
+            items.box(item, 0),
+            items.box(item, 1),
+            items.box(item, 2),
+            items.box(item, 3),
+          );
+        }
+        break;
+      case "carried": {
+        const { carrier } = track;
+        const lead = count > 0;
+        columns.lattice(
+          item,
+          carrier.x,
+          carrier.z,
+          carrier.yPlates,
+          carrier.rot,
+          lead ? 0 : items.box(item, 0),
+          lead ? 0 : items.box(item, 1),
+          lead ? -1 : items.box(item, 2),
+          lead ? -1 : items.box(item, 3),
+        );
+        break;
+      }
+      default: {
+        const unknown: never = track;
+        throw new Error(`unknown train anchor ${String(unknown)}`);
+      }
+    }
+    const bits = (anchor.route << 2) | (anchor.reversed ? 1 : 0) | (pose.leadReversed ? 2 : 0);
+    columns.seat(anchor.offsetLdu, bits | (track.kind === "carried" ? track.piece << 16 : 0));
+    if (count > 0) columns.placed(this.trainOutlines, FOOTPRINT_OUTLINE_FLOATS, count);
+  }
+
+  private trainOutlines = new Float64Array(FOOTPRINT_OUTLINE_FLOATS * 16);
+
+  private markVersionStale(): void {
+    if (this.compared === null || this.versionStale) return;
+    this.versionStale = true;
+    queueMicrotask(() => {
+      if (this.versionStale) this.showGuides();
+    });
+  }
+
+  private refreshVersionMarks(): void {
+    this.versionStale = false;
+    const compared = this.compared;
+    if (compared === null) return;
+    const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
+    const { items, columns } = compared;
+    columns.reset();
+    const refs = this.catalog.refs();
+    writeWorldFootprints(columns, items, this.world, refs);
+    writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
+    this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
+    const handles = this.consists.consists();
+    for (let i = 0; i < handles.length; i++) {
+      const handle = handles[i];
+      if (handle)
+        this.writeTrainFootprint(columns, items, refs, handle.pose, this.railYard.seatOf(handle));
+    }
+    const changes = this.versionChanges;
+    kernel.compareFootprints(columns, this.guideY, changes);
+    this.sendVersionGuides();
+    const shown = this.shownComparison;
+    if (
+      shown !== null &&
+      shown.version === compared.version &&
+      shown.added === changes.added &&
+      shown.removed === changes.removed &&
+      shown.moved === changes.moved
+    ) {
+      return;
+    }
+    this.showComparison({
+      version: compared.version,
+      name: compared.name,
+      added: changes.added,
+      removed: changes.removed,
+      moved: changes.moved,
+    });
+  }
+
+  private showComparison(comparison: VersionComparison | null): void {
+    if (this.shownComparison === comparison) return;
+    this.shownComparison = comparison;
+    this.state = { ...this.state };
+    for (const listener of this.listeners) listener();
+  }
+
+  private sendVersionGuides(): void {
+    const changes = this.versionChanges;
+    const shown = this.compared !== null && !this.versionGuidesHidden;
+    this.backend.setVersionGuides(changes.segments, shown ? changes.segmentCount : 0);
+  }
+
   cycleTier(): void {
     this.frames.cycleTier();
   }
@@ -8251,6 +8554,7 @@ export class Editor implements IEditor, IEditedWorld {
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
       seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
+      mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -11091,11 +11395,16 @@ export class Editor implements IEditor, IEditedWorld {
     selectionRefusal: string | null,
     action: OutcomeAction,
   ): void {
-    this.update({
-      refusedClicks: this.state.refusedClicks + 1,
-      lastRefusal: refusal,
-      selectionRefusal,
-    });
+    this.refusals++;
+    this.lastRefused = refusal;
+    const before = this.state;
+    this.update({ selectionRefusal });
+    const unsettled = this.state.ghostSettled;
+    if (unsettled) {
+      this.state = { ...this.state, ghostSettled: false };
+      this.showGhostVerdict();
+    }
+    if (unsettled || this.state === before) for (const listener of this.listeners) listener();
     reportRefused(this.outcomes, action, refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
   }
 
@@ -11155,6 +11464,149 @@ export class Editor implements IEditor, IEditedWorld {
     missed.rot = pose.rot;
     missed.miss = miss ? { trackMiss: miss } : null;
     return missed.miss;
+  }
+
+  private carriedMixedRails(placeable: Placeable, pose: LatticePose): TrackMixed | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried) return null;
+    const known = this.shownMixedRails;
+    if (
+      known &&
+      known.drawing === drawing &&
+      known.version === drawing.version &&
+      known.carried === carried.pieces &&
+      known.x === pose.x &&
+      known.z === pose.z &&
+      known.yPlates === pose.yPlates &&
+      known.rot === pose.rot
+    ) {
+      return known.mixed;
+    }
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (!frame) return null;
+    const mixedRails = drawing.mixedRailsMeeting(
+      drawing.mixedRailsOf(carried.pieces),
+      frame,
+      pose.yPlates,
+    );
+    const mixed = mixedRails ? { mixedRails } : null;
+    this.shownMixedRails = {
+      drawing,
+      version: drawing.version,
+      carried: carried.pieces,
+      x: pose.x,
+      z: pose.z,
+      yPlates: pose.yPlates,
+      rot: pose.rot,
+      mixed,
+    };
+    return mixed;
+  }
+
+  private groupMixedRails(held: HeldGroup, placement: GroupPlacement): RailMismatch | null {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing || placement.refusal !== null) return null;
+    let known = this.shownGroupRails;
+    if (known && known.placement === placement && known.version === drawing.version) {
+      return known.mixed;
+    }
+    if (
+      !known ||
+      known.held.models !== held.models ||
+      known.held.pieces !== held.pieces ||
+      known.held.trackSkip !== held.trackSkip ||
+      known.drawing !== drawing
+    ) {
+      known = {
+        held,
+        drawing,
+        rails: this.groupRails(drawing, held),
+        placement,
+        version: -1,
+        mixed: null,
+      };
+      this.shownGroupRails = known;
+    }
+    const { rails } = known;
+    known.placement = placement;
+    known.version = drawing.version;
+    if (rails === null) return null;
+    const frame = this.groupMotion(held, placement);
+    known.mixed = frame
+      ? drawing.mixedRailsMeeting(rails, frame, groupRise(held, placement), held.trackSkip.moving)
+      : this.regroupedMixedRails(drawing, held, placement);
+    return known.mixed;
+  }
+
+  private groupRails(drawing: TrackDrawing, held: HeldGroup): CarriedRails | null {
+    const rails = this.groupRailPieces(held, null);
+    return rails.length === 0 ? null : drawing.carriedRailsOf(rails);
+  }
+
+  private groupMotion(held: HeldGroup, placement: GroupPlacement): Pose16 | null {
+    const shift = groupShift(held, placement);
+    if (!shift) return null;
+    const rise = groupRise(held, placement);
+    for (let member = 0; member < held.models.length; member++) {
+      const from = held.models[member]?.pose;
+      const to = placement.modelPoses[member];
+      if (!from || !to) return null;
+      if (to.rot !== from.rot || to.x - from.x !== shift.dx || to.z - from.z !== shift.dz) {
+        return null;
+      }
+      if (to.yPlates - from.yPlates !== rise) return null;
+    }
+    const motion = latticeFrame(shift.dx, shift.dz, 0);
+    if (!motion) return null;
+    for (let member = 0; member < held.pieces.length; member++) {
+      const from = held.pieces[member]?.pose;
+      const to = placement.piecePoses[member];
+      if (!from || !to || to.heading !== from.heading) return null;
+    }
+    return motion;
+  }
+
+  private regroupedMixedRails(
+    drawing: TrackDrawing,
+    held: HeldGroup,
+    placement: GroupPlacement,
+  ): RailMismatch | null {
+    const rails = drawing.carriedRailsOf(this.groupRailPieces(held, placement));
+    const frame = latticeFrame(0, 0, 0);
+    return frame ? drawing.mixedRailsMeeting(rails, frame, 0, held.trackSkip.moving) : null;
+  }
+
+  private groupRailPieces(held: HeldGroup, targets: GroupTargets | null): MixedRailPiece[] {
+    const moved: MixedRailPiece[] = [];
+    const rise = targets ? groupRise(held, targets) : 0;
+    for (let member = 0; member < held.models.length; member++) {
+      const carrier = held.models[member];
+      const pose = targets ? targets.modelPoses[member] : carrier?.pose;
+      const track = carrier ? this.trackWorld.modelTrack(carrier.placeable) : null;
+      const frame = pose ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (!pose || !track || !frame) continue;
+      for (const piece of track.pieces) {
+        moved.push({
+          catalogIndex: piece.catalogIndex,
+          placement: composePose16(frame, piece.placement),
+          plates: pose.yPlates + piece.yPlates,
+          rise: 0,
+        });
+      }
+    }
+    for (let member = 0; member < held.pieces.length; member++) {
+      const piece = held.pieces[member];
+      const pose = targets ? targets.piecePoses[member] : piece?.pose;
+      if (!piece || !pose) continue;
+      moved.push({
+        catalogIndex: piece.piece,
+        placement: pose,
+        plates: piece.yPlates + rise,
+        rise: piece.rise,
+      });
+    }
+    return moved;
   }
 
   private trackPlacementReason(
@@ -11806,7 +12258,14 @@ export class Editor implements IEditor, IEditedWorld {
     const layer = this.memberLayer(member);
     if (layer === null) return null;
     const record = this.layers.table().layer(layer);
-    return record?.locked ? `Layer "${record.name}" is locked` : null;
+    return record?.locked
+      ? reasonText({
+          code: REASON.layerLocked,
+          subjects: [],
+          detail: `Layer "${record.name}" is locked`,
+          remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+        })
+      : null;
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
@@ -11934,6 +12393,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    this.markVersionStale();
     this.update({
       ...NO_SELECTION_NOTES,
       placements: this.world.size,
@@ -12817,6 +13277,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
+    if (this.versionGuidesHidden) {
+      this.versionGuidesHidden = false;
+      this.sendVersionGuides();
+    }
+    if (this.versionStale) this.refreshVersionMarks();
     const guides = [
       ...(this.measure?.guides() ?? []),
       ...(tables?.guides() ?? []),
@@ -14784,26 +15249,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     const trackJoins = this.groupTrackJoins(held, shift, groupRise(held, placement));
-    let carriesRuns = false;
-    for (let k = 0; k < held.models.length && !carriesRuns; k++) {
-      const model = held.models[k];
-      carriesRuns =
-        model !== undefined &&
-        (this.trackWorld.carriedTrackAt(model.placeable, held.frame)?.runs ?? null) !== null;
-    }
-    if (carriesRuns) {
-      const shown = SHOWN_HELD.get(this);
-      if (shown === undefined) {
-        SHOWN_HELD.set(this, { held, placement, cursor, trackJoins, gesture: this.gesture });
-      } else {
-        shown.held = held;
-        shown.placement = placement;
-        shown.cursor = cursor;
-        shown.trackJoins = trackJoins;
-        shown.gesture = this.gesture;
-      }
-    } else if (SHOWN_HELD.has(this)) SHOWN_HELD.delete(this);
-    this.update({ gesture: this.heldGroupView(held, placement, cursor, trackJoins) });
+    const shown = this.gesture;
+    this.shownHeld = () => this.heldGroupView(held, placement, cursor, trackJoins);
+    this.shownHeldOf = shown;
+    this.update({ gesture: this.shownHeld() });
   }
 
   private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
@@ -15381,6 +15830,7 @@ export class Editor implements IEditor, IEditedWorld {
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
+      mixedRails: placement === null ? null : this.groupMixedRails(held, placement),
       placement: queried ? this.query.placement : null,
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
@@ -15565,6 +16015,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showCut(cut: CutSide | null): void {
+    this.versionGuidesHidden = true;
+    this.sendVersionGuides();
     if (cut === null) {
       this.backend.setGuides([]);
       return;
@@ -17416,6 +17868,7 @@ export class Editor implements IEditor, IEditedWorld {
     opening: "opened" | "reloaded",
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.markVersionStale();
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
@@ -17612,6 +18065,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(delta);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
+    this.markVersionStale();
     const noteIssues =
       notes === null
         ? []
@@ -17869,20 +18323,34 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.trackWorld.setRoads([]);
     this.forgetLayout();
-    this.update({
-      placements: world.size,
-      moduleUpdate: null,
-      history: this.historyView(),
-      ...this.tracks.view(),
-      studs: this.placed.studTotals(),
-      catalogError: null,
-      lastFill: null,
-    });
+    this.update(
+      {
+        placements: world.size,
+        history: this.historyView(),
+        ...this.tracks.view(),
+        studs: this.placed.studTotals(),
+        catalogError: null,
+        lastFill: null,
+      },
+      null,
+    );
     this.repaintTrackPreview();
   }
 
   get worldNameMaxLength(): number {
     return this.session.worldNameMaxLength;
+  }
+
+  get versionsLimit(): number {
+    return this.session.versionsLimit;
+  }
+
+  get versions(): ReadonlyArray<WorldVersionEntry> {
+    return this.session.versions;
+  }
+
+  get comparison(): VersionComparison | null {
+    return this.shownComparison;
   }
 
   worldNameIssue(name: string): string | null {
@@ -17955,6 +18423,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   removeKit(id: string): Promise<boolean> {
     return this.session.removeKit(id);
+  }
+
+  saveVersion(name: string): Promise<boolean> {
+    return this.session.saveVersion(name);
+  }
+
+  compareWithVersion(version: number | null): Promise<boolean> {
+    return this.session.compareWithVersion(version);
+  }
+
+  removeVersion(version: number): Promise<boolean> {
+    return this.session.removeVersion(version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {

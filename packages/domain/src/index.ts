@@ -642,6 +642,9 @@ export {
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
+  KernelChanges,
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
   type KernelClearance,
   type KernelGuide,
   type KernelGuideway,
@@ -708,6 +711,9 @@ export {
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  RAILS_MIXED,
+  RAILS_BAND_ONLY,
+  type KernelEndRail,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";

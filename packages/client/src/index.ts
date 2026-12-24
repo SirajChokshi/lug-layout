@@ -137,6 +137,7 @@ export {
   type ModelFileInput,
   type SaveState,
   type ReportedWorldExport,
+  type VersionComparison,
   type WorldExport,
   type WorldFileOpeningView,
   type WorldFileView,
