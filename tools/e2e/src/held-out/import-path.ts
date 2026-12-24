@@ -7,6 +7,7 @@ import {
   type IBakeHelper,
   type ImportResult,
 } from "@brr/import";
+import { ldrawFileText } from "@brr/import/ldraw-file-bytes";
 import type { StudioRejection } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -104,7 +105,7 @@ export async function importThroughWorkerPath(
           compilerStartMs,
           result: await engine.importText({
             ...job,
-            text: new TextDecoder().decode(input.bytes),
+            text: ldrawFileText(input.bytes),
           }),
         };
       case "studio":

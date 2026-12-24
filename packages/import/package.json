@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./ldraw-file-bytes": "./src/ldraw-file-bytes.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

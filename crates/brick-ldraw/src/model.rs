@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
+use crate::buffer_exchange::shown_at_the_end;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
@@ -622,7 +623,15 @@ fn file_meta_name(line: &str) -> Option<String> {
         return None;
     }
     let name = tokens.collect::<Vec<_>>().join(" ");
-    (!name.is_empty()).then(|| ldraw::normalize_reference(&name))
+    (!name.is_empty()).then(|| ldraw::normalize_file_name(&name))
+}
+
+fn ends_file(line: &str) -> bool {
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("0")
+        && tokens
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("NOFILE"))
 }
 
 struct SplitSections {
@@ -635,11 +644,13 @@ fn split_sections(source: &str) -> SplitSections {
     let mut names = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     let mut first_lines = Vec::new();
+    let mut in_file = true;
     for (index, line) in source.lines().enumerate() {
         if let Some(name) = file_meta_name(line) {
             names.push(name);
             bodies.push(String::new());
             first_lines.push(index + 1);
+            in_file = true;
             continue;
         }
         if bodies.is_empty() {
@@ -648,13 +659,16 @@ fn split_sections(source: &str) -> SplitSections {
             first_lines.push(index);
         }
         if let Some(body) = bodies.last_mut() {
-            body.push_str(line);
+            if in_file {
+                body.push_str(line);
+            }
             body.push('\n');
         }
+        in_file &= !ends_file(line);
     }
     SplitSections {
         names,
-        bodies,
+        bodies: bodies.into_iter().map(shown_at_the_end).collect(),
         first_lines,
     }
 }
@@ -1468,6 +1482,45 @@ mod tests {
                 ("mycustom.dat", Some("mycustom.dat")),
                 ("mycustom2.dat", Some("mycustom2.dat")),
                 ("3001.dat", Some("9999-1 - 3001.dat")),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_after_the_end_of_a_file_is_not_part_of_it() {
+        let source = "0 FILE hall.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 porch.ldr
+0 NOFILE
+-- 
+1 4 900 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE porch.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat
+";
+        let baked = bake_model(source).unwrap();
+        let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
+        assert_eq!(parts, ["3003.dat"]);
+        assert_eq!(model_part_uses(source).unwrap()[0].lines, [7]);
+    }
+
+    #[test]
+    fn a_reference_through_the_parts_directory_names_the_same_part_or_section() {
+        let source = "0 FILE hall.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 Parts\\3001.DAT
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 parts/mine.dat
+0 FILE mine.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat
+";
+        let parts: Vec<(String, Option<String>)> = bake_model(source)
+            .unwrap()
+            .instances
+            .into_iter()
+            .map(|i| (i.part, i.inline))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("3001.dat".to_string(), None),
+                ("mine.dat".to_string(), Some("mine.dat".to_string())),
             ]
         );
     }

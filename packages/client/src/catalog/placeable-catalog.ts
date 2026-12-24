@@ -42,6 +42,7 @@ import type {
   RefusedConnectorRecord,
   StudioReport,
 } from "@brr/import";
+import { ldrawFileText } from "@brr/import/ldraw-file-bytes";
 import { STUD_LDU } from "@brr/math";
 import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
@@ -1097,7 +1098,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         onProgress,
       );
     }
-    const text = new TextDecoder().decode(file.bytes);
+    const text = ldrawFileText(file.bytes);
     return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
   }
 
@@ -1146,7 +1147,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const pinned = this.importSources.get(pinnedSha256);
     const copy = this.importSources.get(sha256);
     if (!pinned || !copy) return null;
-    const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
+    const offsetSixteenths = frameVariantOffsetSixteenths(ldrawFileText(copy.bytes));
     if (offsetSixteenths === null) return null;
     const framed = { pinned, offsetSixteenths };
     const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
@@ -1158,7 +1159,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+    return this.importer.layoutParts(name, ldrawFileText(bytes));
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1184,11 +1185,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource> {
     if (copyOf !== null) {
       const corrections = await this.recordedCorrections(copyOf, file.sha256);
-      const text = correctedCopyText(new TextDecoder().decode(file.bytes), corrections);
+      const text = correctedCopyText(ldrawFileText(file.bytes), corrections);
       return { text, customFiles: [] };
     }
     if (!STUDIO_FILE.test(file.name)) {
-      return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
+      return { text: ldrawFileText(file.bytes), customFiles: [] };
     }
     const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
     return { text: studio.ldraw, customFiles: studio.customFiles };
@@ -1511,7 +1512,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const id = importRef(file.sha256);
     const variantOffset = STUDIO_FILE.test(file.name)
       ? null
-      : originFramedOffsetLdu(new TextDecoder().decode(file.bytes));
+      : originFramedOffsetLdu(ldrawFileText(file.bytes));
     if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
@@ -1581,7 +1582,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const titles = new Map(set.parts.map((part) => [part.id, part.title]));
     const facts = importListing({
-      text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
+      text: STUDIO_FILE.test(file.name) ? null : ldrawFileText(file.bytes),
       partIds: parts.partIds,
       instanceCount: parts.fileInstanceCount,
       ldrawColor: model.ldrawColor,
@@ -1920,7 +1921,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       recorded === null
         ? source.bytes.slice()
         : new TextEncoder().encode(
-            correctedCopyText(new TextDecoder().decode(source.bytes), recorded),
+            correctedCopyText(ldrawFileText(source.bytes), recorded),
           );
     const result = await this.importer.importPiece(
       source.name,
