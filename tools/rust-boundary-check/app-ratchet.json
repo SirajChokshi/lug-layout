@@ -1,6 +1,6 @@
 {
   "appLines": {
-    "brick-compile": 14870
+    "brick-compile": 14864
   },
   "frozen": [
     "crates/brick-compile/src/bluebrick/document.rs",

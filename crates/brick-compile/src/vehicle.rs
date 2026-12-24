@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
+use crate::kept_joints::{faces_box, overlaps, reaches};
 
 use crate::rolling::{read_rolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
@@ -1110,20 +1112,6 @@ impl PartBoxes<'_> {
     }
 }
 
-fn contact_graph(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<Vec<usize>> {
-    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
-    let mut neighbours = vec![Vec::new(); instances.len()];
-    for i in 0..instances.len() {
-        for j in (i + 1)..instances.len() {
-            if parts_join(&instances[i], face(i), &instances[j], face(j)) {
-                neighbours[i].push(j);
-                neighbours[j].push(i);
-            }
-        }
-    }
-    neighbours
-}
-
 fn coupler_assemblies(couplers: &[usize], boxes: &PartBoxes) -> Vec<Option<usize>> {
     let mut assembly = vec![None; boxes.model.len()];
     for &coupler in couplers {
@@ -1414,37 +1402,39 @@ fn sorted_parts<'v>(faces: impl Iterator<Item = &'v FaceLine<'v>>) -> Vec<usize>
     parts
 }
 
-fn rigidly_engaged(poses: &Poses, part: usize, other: usize, lines: &[&FaceLine]) -> bool {
-    let of = |which: usize| -> Vec<FaceLine> {
-        lines
-            .iter()
-            .filter(|line| line.part == which)
-            .map(|&&line| line)
-            .collect()
-    };
-    rigidly_joined(poses, &of(part), &of(other))
-}
-
 fn joint_of<L: Library>(
     geometry: &mut Geometry<L>,
-    poses: &Poses,
+    joins: &Joins,
     part: usize,
     own: &[PlacedFace],
-    vertical: &[&FaceLine],
 ) -> Result<Option<Joint>, VehicleError> {
-    let upward: Vec<&FaceLine> = vertical
+    let vertical_of = |which: usize| joins.lines[&which].iter().filter(|line| line.axis == UP);
+    let lines_of = |which: usize| -> Vec<FaceLine> { vertical_of(which).copied().collect() };
+    let upward: Vec<&FaceLine> = vertical_of(part).filter(|face| face.upward).collect();
+    let mates: Vec<(&FaceLine, &FaceLine)> = joins
+        .members
         .iter()
-        .copied()
-        .filter(|face| face.part == part && face.upward)
+        .filter(|&&other| other != part && reaches(joins.reach, part, other))
+        .flat_map(|&other| vertical_of(other))
+        .flat_map(|other| upward.iter().map(move |&line| (line, other)))
+        .filter(|&(line, other)| engages(&joins.poses, line, other))
+        .collect();
+    let own_lines = lines_of(part);
+    let rigidly: HashMap<usize, bool> = sorted_parts(mates.iter().map(|&(_, other)| other))
+        .into_iter()
+        .map(|other| {
+            (
+                other,
+                rigidly_joined(&joins.poses, &own_lines, &lines_of(other)),
+            )
+        })
         .collect();
     let engaged_with = |line: &FaceLine, rigid: bool| {
-        vertical.iter().any(|other| {
-            other.part != part
-                && engages(poses, line, other)
-                && rigidly_engaged(poses, part, other.part, vertical) == rigid
-        })
+        mates
+            .iter()
+            .any(|&(mate, other)| std::ptr::eq(mate, line) && rigidly[&other.part] == rigid)
     };
-    let pivot = pivot_of(&poses.instances[part], own).or_else(|| {
+    let pivot = pivot_of(&joins.poses.instances[part], own).or_else(|| {
         if !upward.iter().any(|line| engaged_with(line, true)) {
             return None;
         }
@@ -1458,7 +1448,7 @@ fn joint_of<L: Library>(
             })
             .copied()
             .collect();
-        pivot_of(&poses.instances[part], &turning_upward)
+        pivot_of(&joins.poses.instances[part], &turning_upward)
     });
     if let Some(pivot) = pivot {
         let [p, q] = across(UP);
@@ -1466,11 +1456,14 @@ fn joint_of<L: Library>(
             .iter()
             .filter(|face| face.face.spins_freely() && face.at == [pivot[p], pivot[q]])
             .collect();
-        let receivers = sorted_parts(vertical.iter().copied().filter(|other| {
-            other.part != part && turning.iter().any(|face| engages(poses, face, other))
-        }));
+        let receivers = sorted_parts(
+            mates
+                .iter()
+                .filter(|&&(mate, _)| turning.iter().any(|face| std::ptr::eq(**face, mate)))
+                .map(|&(_, other)| other),
+        );
         if !receivers.is_empty() {
-            let cut = plate_top(geometry.surfaces[part], &poses.instances[part], pivot);
+            let cut = plate_top(geometry.surfaces[part], &joins.poses.instances[part], pivot);
             return Ok(Some(Joint {
                 pivot,
                 cut,
@@ -1478,7 +1471,7 @@ fn joint_of<L: Library>(
             }));
         }
     }
-    Ok(held_joint(poses, part, &upward, vertical))
+    Ok(held_joint(&upward, &mates))
 }
 
 fn internal_joint(poses: &Poses, lines: &[FaceLine]) -> Option<(Joint, u16)> {
@@ -1511,12 +1504,19 @@ fn internal_joint(poses: &Poses, lines: &[FaceLine]) -> Option<(Joint, u16)> {
     ))
 }
 
-fn held_joint(
-    poses: &Poses,
-    part: usize,
-    upward: &[&FaceLine],
-    vertical: &[&FaceLine],
-) -> Option<Joint> {
+fn placed_members<'f>(
+    instances: &[ModelInstance],
+    faces: &[&'f [PartFace]],
+    members: &[usize],
+) -> HashMap<usize, Vec<PlacedFace<'f>>> {
+    let own = |i: usize| faces.get(i).copied().unwrap_or_default();
+    members
+        .iter()
+        .map(|&i| (i, placed_faces(&instances[i], own(i))))
+        .collect()
+}
+
+fn held_joint(upward: &[&FaceLine], mates: &[(&FaceLine, &FaceLine)]) -> Option<Joint> {
     let first = upward.first()?;
     if upward
         .iter()
@@ -1528,11 +1528,7 @@ fn held_joint(
     let mut grip_top = f64::NEG_INFINITY;
     let mut turning: Vec<&FaceLine> = Vec::new();
     for held in upward.iter().filter(|face| !face.face.spins_freely()) {
-        for other in vertical
-            .iter()
-            .copied()
-            .filter(|other| other.part != part && engages(poses, held, other))
-        {
+        for &(_, other) in mates.iter().filter(|&&(mate, _)| std::ptr::eq(mate, *held)) {
             if other.face.spins_freely() {
                 turning.push(other);
             } else {
@@ -1737,10 +1733,13 @@ fn coupler_face(
         .unwrap_or_default()
 }
 
+#[derive(Default)]
 struct Running {
     bounds: Vec<Bounds>,
     lines: Vec<Vec<AxleLine>>,
     assemblies: Vec<Option<Assembly>>,
+    reach: Vec<Option<Bounds>>,
+    joined: Vec<Vec<usize>>,
     vehicles: Vec<Vec<usize>>,
 }
 
@@ -1845,7 +1844,7 @@ fn running<L: Library>(
             bounds,
             lines,
             assemblies,
-            vehicles: Vec::new(),
+            ..Running::default()
         });
     }
     let surfaces: Vec<Option<f64>> = instances
@@ -1859,9 +1858,31 @@ fn running<L: Library>(
         model: &bounds,
     };
     let couplers = coupler_instances(instances, faces);
-    let mut neighbours = contact_graph(instances, faces);
+    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    let reach: Vec<Option<Bounds>> = (0..instances.len())
+        .map(|i| faces_box(&instances[i], face(i)))
+        .collect();
+    let mut joined = vec![Vec::new(); instances.len()];
+    for i in 0..instances.len() {
+        for j in (i + 1)..instances.len() {
+            if reaches(&reach, i, j) && parts_join(&instances[i], face(i), &instances[j], face(j)) {
+                joined[i].push(j);
+                joined[j].push(i);
+            }
+        }
+    }
+    let mut neighbours = joined.clone();
     uncouple(&mut neighbours, &couplers, &boxes);
-    link_assemblies(&mut neighbours, &assemblies);
+    for (i, assembly) in assemblies.iter().enumerate() {
+        for pair in assembly
+            .iter()
+            .filter(|a| a.owner == i)
+            .flat_map(|a| a.members.windows(2))
+        {
+            neighbours[pair[0].instance].push(pair[1].instance);
+            neighbours[pair[1].instance].push(pair[0].instance);
+        }
+    }
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
     for members in components(&neighbours, vec![false; instances.len()]) {
@@ -1895,6 +1916,8 @@ fn running<L: Library>(
         bounds,
         lines,
         assemblies,
+        reach,
+        joined,
         vehicles,
     })
 }
@@ -1983,32 +2006,14 @@ pub fn measured_members<L: Library>(
         let local = geometry.bounds(&placed.part)?;
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    let assemblies = assemble(&mut geometry, instances, &mut lines)?;
+    assemble(&mut geometry, instances, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Vec::new());
     }
-    let mut neighbours = contact_graph(instances, faces);
-    link_assemblies(&mut neighbours, &assemblies);
     let couplers = coupler_instances(instances, faces);
-    Ok(components(&neighbours, vec![false; instances.len()])
-        .into_iter()
-        .filter(|group| group.iter().any(|&i| !lines[i].is_empty()))
-        .flatten()
+    Ok((0..instances.len())
         .filter(|i| !lines[*i].is_empty() || couplers.contains(i))
         .collect())
-}
-
-fn link_assemblies(neighbours: &mut [Vec<usize>], assemblies: &[Option<Assembly>]) {
-    for (i, assembly) in assemblies.iter().enumerate() {
-        for pair in assembly
-            .iter()
-            .filter(|a| a.owner == i)
-            .flat_map(|a| a.members.windows(2))
-        {
-            neighbours[pair[0].instance].push(pair[1].instance);
-            neighbours[pair[1].instance].push(pair[0].instance);
-        }
-    }
 }
 
 pub fn detect_vehicles<L: Library>(
@@ -2077,7 +2082,6 @@ fn lost_parts(
     carried: &mut [bool],
 ) -> Vec<String> {
     let bounds = &running.bounds;
-    let neighbours = contact_graph(instances, faces);
     let couplers = coupler_instances(instances, faces);
     let coupler = |i: usize| couplers.contains(&i);
     let rails_of = |members: &mut dyn Iterator<Item = usize>| {
@@ -2085,7 +2089,7 @@ fn lost_parts(
             .filter_map(|m| running_surface(&instances[m], &running.lines[m]))
             .reduce(f64::min)
     };
-    let mut loose: Vec<Vec<usize>> = components(&neighbours, carried.to_vec())
+    let mut loose: Vec<Vec<usize>> = components(&running.joined, carried.to_vec())
         .into_iter()
         .filter(|group| {
             group
@@ -2110,7 +2114,7 @@ fn lost_parts(
                     vehicle_parts(vehicle).any(|m| {
                         let within = shared_box(&bounds[part], &bounds[m]);
                         shares_axle(part, m)
-                            || ((0..3).all(|axis| within[0][axis] <= within[1][axis])
+                            || (overlaps(&bounds[part], &bounds[m])
                                 && surfaces[part].within(&instances[part].matrix, within)
                                 && surfaces[m].within(&instances[m].matrix, within))
                     })
@@ -2129,14 +2133,12 @@ fn lost_parts(
         }
     }
     let mut issues = Vec::new();
-    for group in components(&neighbours, carried.to_vec()) {
+    for group in components(&running.joined, carried.to_vec()) {
         let group_box = enclosing(&group, bounds);
         if !running.vehicles.iter().any(|members| {
             let car = enclosing(members, bounds);
             let rails = rails_of(&mut members.iter().copied());
-            (0..3).all(|axis| {
-                group_box[0][axis] <= car[1][axis] && car[0][axis] <= group_box[1][axis]
-            }) && rails.is_none_or(|rails| group_box[0][UP] > rails)
+            overlaps(&group_box, &car) && rails.is_none_or(|rails| group_box[0][UP] > rails)
         }) {
             continue;
         }
@@ -2199,9 +2201,6 @@ fn explained(
     running: &Running,
     members: &[usize],
 ) -> VehicleError {
-    if !refuses_running_gear(&reason) {
-        return reason;
-    }
     match near_miss(instances, faces, running, members) {
         Some(miss) => VehicleError::Misjoined {
             reason: Box::new(reason),
@@ -2256,14 +2255,8 @@ fn near_miss(
     vehicle: &[usize],
 ) -> Option<NearMiss> {
     let members: &[usize] = &(0..instances.len()).collect::<Vec<_>>();
-    let placed: HashMap<usize, Vec<PlacedFace>> = members
-        .iter()
-        .map(|&i| {
-            let own = faces.get(i).copied().unwrap_or_default();
-            (i, placed_faces(&instances[i], own))
-        })
-        .collect();
-    let joins = Joins::new(instances, members, &placed);
+    let placed = placed_members(instances, faces, members);
+    let joins = Joins::new(instances, members, &placed, running);
     let mut linked = vec![Vec::new(); instances.len()];
     let receivers = joins.turning.iter().map(|(i, joint)| (i, &joint.receivers));
     for (&i, others) in joins.engaged.iter().chain(receivers) {
@@ -2352,6 +2345,7 @@ fn carried_by_group(group: &[usize], axles: &[Axle]) -> usize {
 
 struct Joins<'f> {
     members: &'f [usize],
+    reach: &'f [Option<Bounds>],
     poses: Poses<'f>,
     lines: HashMap<usize, Vec<FaceLine<'f>>>,
     rigid: HashMap<usize, Vec<usize>>,
@@ -2364,6 +2358,7 @@ impl<'f> Joins<'f> {
         instances: &'f [ModelInstance],
         members: &'f [usize],
         placed: &HashMap<usize, Vec<PlacedFace<'f>>>,
+        running: &'f Running,
     ) -> Joins<'f> {
         let poses = Poses::new(instances);
         let lines: HashMap<usize, Vec<FaceLine>> = members
@@ -2391,8 +2386,11 @@ impl<'f> Joins<'f> {
             .collect();
         let mut rigid: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut engaged: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, &a) in members.iter().enumerate() {
-            for &b in &members[k + 1..] {
+        for &a in members {
+            let later = running.joined[a]
+                .iter()
+                .filter(|&&b| b > a && members.binary_search(&b).is_ok());
+            for &b in later {
                 let pose = poses.seen_from(a, b);
                 let mates: Vec<(&FaceLine, &FaceLine)> = held[&a]
                     .iter()
@@ -2428,21 +2426,13 @@ impl<'f> Joins<'f> {
             .collect();
         Joins {
             members,
+            reach: &running.reach,
             poses,
             lines,
             rigid,
             engaged,
             turning,
         }
-    }
-
-    fn vertical(&self, members: &[usize]) -> Vec<&FaceLine<'f>> {
-        members
-            .iter()
-            .filter_map(|i| self.lines.get(i))
-            .flatten()
-            .filter(|line| line.axis == UP)
-            .collect()
     }
 
     fn engaged(&self, part: usize) -> &[usize] {
@@ -2482,11 +2472,10 @@ fn trucks<L: Library>(
     joins: &Joins,
 ) -> Result<Vec<Truck>, VehicleError> {
     let members = joins.members;
-    let vertical = joins.vertical(members);
     let mut candidates: Vec<(Joint, Vec<usize>)> = Vec::new();
     for (position, &i) in members.iter().enumerate() {
         let own = placed.get(&i).map(Vec::as_slice).unwrap_or_default();
-        let joint = match joint_of(geometry, &joins.poses, i, own, &vertical)? {
+        let joint = match joint_of(geometry, joins, i, own)? {
             Some(joint) => joint,
             None => match joins.turning.get(&i) {
                 Some(turning) => turning.clone(),
@@ -2939,19 +2928,13 @@ fn analyse<L: Library>(
             });
         }
     }
-    let placed: HashMap<usize, Vec<PlacedFace>> = members
-        .iter()
-        .map(|&i| {
-            let own = faces.get(i).copied().unwrap_or_default();
-            (i, placed_faces(&instances[i], own))
-        })
-        .collect();
+    let placed = placed_members(instances, faces, members);
     let local = members
         .iter()
         .map(|&i| geometry.bounds(&instances[i].part))
         .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
-    let joins = Joins::new(instances, members, &placed);
+    let joins = Joins::new(instances, members, &placed, running);
     let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
     let bodies = split_bodies(&mut trucks, &axles, &joins);
     let (bodies, trucks) = ride_trucks(bodies, trucks, &axles, &running.bounds);
@@ -3223,6 +3206,7 @@ struct FaceLine<'f> {
 struct Poses<'a> {
     instances: &'a [ModelInstance],
     inverses: Vec<Option<Affine>>,
+    seen: RefCell<HashMap<(usize, usize), Option<Affine>>>,
 }
 
 impl Poses<'_> {
@@ -3233,12 +3217,19 @@ impl Poses<'_> {
                 .iter()
                 .map(|placed| inverse(&placed.matrix))
                 .collect(),
+            seen: RefCell::default(),
         }
     }
 
     fn seen_from(&self, frame: usize, other: usize) -> Option<Affine> {
-        let inverse = self.inverses[frame]?;
-        Some(identified_pose(inverse.then(&self.instances[other].matrix)))
+        *self
+            .seen
+            .borrow_mut()
+            .entry((frame, other))
+            .or_insert_with(|| {
+                let inverse = self.inverses[frame]?;
+                Some(identified_pose(inverse.then(&self.instances[other].matrix)))
+            })
     }
 }
 
