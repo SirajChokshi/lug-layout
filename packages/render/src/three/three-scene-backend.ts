@@ -94,6 +94,7 @@ import {
   type TrackEndMarker,
   type TrackJoinMarker,
   type WorldBox,
+  isCrossingRampPreviewChunk,
 } from "../scene-backend.ts";
 import {
   DIRECT_COLOR_ALPHA,
@@ -713,6 +714,14 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
   return typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext
     ? gl
     : undefined;
+}
+
+function gpuTextureLimit(renderer: WebGPURenderer): number {
+  const device = webGpuDevice(renderer.backend);
+  if (device) return device.limits.maxTextureDimension2D;
+  const gl = webGl2Context(renderer.backend);
+  const limit: unknown = gl?.getParameter(gl.MAX_TEXTURE_SIZE);
+  return typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
 }
 
 function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
@@ -1562,7 +1571,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly blockerGroup = addContainerGroup(this.overlayRoot);
-  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU, () => {
+    this.changed = true;
+  });
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
@@ -2088,6 +2099,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
+    this.ground.limitUnderlay(gpuTextureLimit(renderer));
+    config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
+      if (!event.persisted) this.ground.releaseUnderlay();
+    });
     this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
@@ -2369,6 +2384,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private fail(reason: string): void {
     this.failure ??= reason;
+    this.ground.releaseUnderlay();
   }
 
   private throwIfFailed(): void {
@@ -2727,7 +2743,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const page = storage.write(chunk, this.linearColors, this.colorLookSlot, this.studBases);
     this.uploadStudBases();
     this.placeChunk(key, page);
-    this.plan.setPartPage(key, page);
+    if (isCrossingRampPreviewChunk(key)) {
+      record.group.visible = this.overlaysShown;
+      this.plan.setPartPage(key, this.overlaysShown ? page : null);
+    } else this.plan.setPartPage(key, page);
   }
 
   private addChunkRecord(key: number, chunk: ChunkInstances): ChunkRecord {
@@ -2739,7 +2758,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         NO_NEEDS,
       );
     record.key = key;
-    record.edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    record.edgeSlot = isCrossingRampPreviewChunk(key) ? GHOST_EDGE_SLOT : edgeSlot;
     record.tier = TIER_UNSET;
     record.needsRebuild = false;
     this.chunks.set(key, record);
@@ -2998,6 +3018,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.chunkList.copyWithin(at, at + 1);
       this.chunkList.length--;
     }
+    existing.group.visible = true;
     if (this.spareRecords.length < SPARE_CHUNK_RECORDS) this.spareRecords.push(existing);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -3598,6 +3619,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.overlaysShown = shown;
     this.overlayRoot.visible = shown;
+    for (const [key, preview] of this.chunks) {
+      if (!isCrossingRampPreviewChunk(key)) continue;
+      preview.group.visible = shown;
+      this.plan.setPartPage(key, shown ? preview.page : null);
+      this.staleShadows();
+    }
     this.plan.showOverlays(shown);
     this.configureGround();
     this.showStageExtent();
@@ -3733,11 +3760,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const group = new Group();
     group.matrixAutoUpdate = false;
     const floorMaterial = new MeshStandardNodeMaterial({
-      color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
       depthTest: false,
       depthWrite: false,
     });
+    floorMaterial.colorNode = this.ground.underlaidTop(
+      overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
+    );
     for (const floor of overlay.floors) {
       const slab = boxMesh(
         { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
