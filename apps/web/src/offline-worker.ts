@@ -137,8 +137,11 @@ async function claimDataWrite(url: string): Promise<DataClaim> {
   }
 }
 
+let opened = false;
+
 async function writesSettled(): Promise<void> {
   while (dataWrites.size > 0) await Promise.all(dataWrites.values());
+  if (opened) await picturePrefetch;
   await ledgerWrites;
 }
 
@@ -223,9 +226,8 @@ async function keepData(urls: readonly string[]): Promise<void> {
       try {
         const response = sameOrigin ? await fetch(url) : await keptRead(url);
         if (!response.ok) return;
-        const listed = keepListedPictures(url, response.clone());
+        keepListedPictures(url, response.clone());
         await cache.put(url, response);
-        await listed;
       } catch {
         return;
       } finally {
@@ -242,7 +244,29 @@ function keepSeen(urls: readonly string[]): Promise<void> {
 }
 
 const BUNDLE_MANIFEST = /\/manifest\.[0-9a-f]+\.json$/u;
+const PICTURE_PREFETCHES = 2;
 const picturesKept = new Set<string>();
+const editorOpened = Promise.withResolvers<void>();
+let picturePrefetch: Promise<void> = Promise.resolve();
+
+function openEditor(): void {
+  opened = true;
+  editorOpened.resolve();
+}
+
+function isOpenedMessage(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "opened" in data && data.opened === true;
+}
+
+async function prefetchPictures(urls: readonly string[]): Promise<void> {
+  const pending = [...urls];
+  const lane = async (): Promise<void> => {
+    for (let url = pending.shift(); url !== undefined; url = pending.shift()) {
+      await keepData([url]);
+    }
+  };
+  await Promise.all(Array.from({ length: PICTURE_PREFETCHES }, lane));
+}
 
 function listedPictures(manifestUrl: string, manifest: unknown): readonly string[] {
   if (typeof manifest !== "object" || manifest === null || !("thumbnails" in manifest)) return [];
@@ -263,13 +287,15 @@ function keepListedPictures(manifestUrl: string, manifest: Response): Promise<vo
     return Promise.resolve();
   }
   picturesKept.add(manifestUrl);
-  const keeping = manifest
-    .json()
-    .then((parsed: unknown) => keepData(listedPictures(manifestUrl, parsed).filter(isData)))
+  const keeping = Promise.all([manifest.json(), editorOpened.promise])
+    .then(([parsed]: [unknown, void]) =>
+      prefetchPictures(listedPictures(manifestUrl, parsed).filter(isData)),
+    )
     .catch(() => {
       picturesKept.delete(manifestUrl);
     });
-  return trackDataWrite(`${manifestUrl}#pictures`, keeping);
+  picturePrefetch = picturePrefetch.then(() => keeping);
+  return keeping;
 }
 
 async function boundData(previous: string | undefined): Promise<void> {
@@ -339,6 +365,10 @@ addEventListener("fetch", (raw) => {
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
   const [reply] = event.ports;
+  if (isOpenedMessage(event.data)) {
+    openEditor();
+    return;
+  }
   const kept = keepSeen(seenList(event.data));
   event.waitUntil(
     reply === undefined ? kept : kept.then(writesSettled).then(() => reply.postMessage(true, [])),

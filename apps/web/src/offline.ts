@@ -17,8 +17,50 @@ function fetchedBeforeWorker(entries: readonly PerformanceEntry[]): readonly str
     .map((entry) => entry.name);
 }
 
+let editorHasOpened = false;
+
+function tellEditorOpened(): void {
+  if (!editorHasOpened) return;
+  navigator.serviceWorker.controller?.postMessage({ opened: true }, []);
+}
+
+function editorOpened(editor: Element): boolean {
+  return (
+    editor.getAttribute("data-status") === "ready" &&
+    editor.getAttribute("data-opening") === "" &&
+    (editor.getAttribute("data-world") ?? "") !== "" &&
+    editor.querySelector(".welcome") === null
+  );
+}
+
+function whenEditorOpens(): void {
+  const watch = (): void => {
+    const editor = document.querySelector(".editor");
+    if (editor === null) {
+      requestAnimationFrame(watch);
+      return;
+    }
+    const check = (): void => {
+      if (editorHasOpened || !editorOpened(editor)) return;
+      editorHasOpened = true;
+      observer.disconnect();
+      requestAnimationFrame(() => requestAnimationFrame(tellEditorOpened));
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(editor, {
+      attributes: true,
+      attributeFilter: ["data-status", "data-opening", "data-world"],
+      childList: true,
+      subtree: true,
+    });
+    check();
+  };
+  watch();
+}
+
 function keepSeenResources(): void {
   keepResources(fetchedBeforeWorker(performance.getEntriesByType("resource")));
+  tellEditorOpened();
 }
 
 function keepLaterResources(): void {
@@ -45,6 +87,7 @@ function startOffline(): void {
 export function keepEditorOffline(): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   keepLaterResources();
+  whenEditorOpens();
   if (document.readyState === "complete") startOffline();
   else addEventListener("load", startOffline, { once: true });
 }

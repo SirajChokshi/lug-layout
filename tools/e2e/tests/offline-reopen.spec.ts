@@ -102,6 +102,50 @@ test("a saved world with a custom model reopens, shows its library pictures and 
   await expect.poll(() => editor.poses(), { timeout: 180_000 }).toEqual(edited);
 });
 
+async function prefetchedPictures(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const data = await caches.open("brr-offline-data");
+    const keys = (await data.keys()).map((key) => key.url);
+    const manifestKey = keys.find((url) => /\/manifest\.[0-9a-f]{16}\.json$/u.test(url));
+    if (manifestKey === undefined) return -1;
+    const manifest: unknown = await (await data.match(manifestKey))?.json();
+    const listed =
+      typeof manifest === "object" &&
+      manifest !== null &&
+      "thumbnails" in manifest &&
+      Array.isArray(manifest.thumbnails)
+        ? manifest.thumbnails.flatMap((thumbnail: unknown) =>
+            typeof thumbnail === "object" &&
+            thumbnail !== null &&
+            "file" in thumbnail &&
+            typeof thumbnail.file === "string"
+              ? [new URL(thumbnail.file, manifestKey).href]
+              : [],
+          )
+        : [];
+    const pageLoaded = new Set(performance.getEntriesByType("resource").map((entry) => entry.name));
+    const kept = new Set(keys);
+    return listed.filter((url) => kept.has(url) && !pageLoaded.has(url)).length;
+  });
+}
+
+test("library pictures are kept for offline only after the editor has opened", async ({ page }) => {
+  await page.goto("/?api=webgl2&state=1&dev=1");
+  await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
+    timeout: 180_000,
+  });
+  await expect(page.locator(".welcome")).toHaveCount(1);
+  await keptForOffline(page);
+  await page.waitForTimeout(3_000);
+  await expect(page.locator(".welcome")).toHaveCount(1);
+  expect(await prefetchedPictures(page)).toBe(0);
+
+  await page.locator('.welcome [data-starter="train-loop"]').click();
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: 180_000 });
+  await keptSettled(page);
+  expect(await prefetchedPictures(page)).toBeGreaterThan(0);
+});
+
 test("every library picture shows once the network is gone, also those never scrolled into view while online", async ({
   page,
   context,
