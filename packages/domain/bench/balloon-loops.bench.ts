@@ -1,15 +1,18 @@
 import { readFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { PerformanceObserver, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { POSE16_IDENTITY, composePose16, pose16, zeta16, type Pose16 } from "@brr/math";
 import { drawingKit } from "../src/track/drawing-kit.ts";
 import { solveClosure } from "../src/track/closure.ts";
 import { ReversingSectionFinder } from "../src/track/reversing-sections.ts";
+import { MixedPowerLoopFinder } from "../src/track/mixed-power-loops.ts";
+import { RAILS_POWERED, RAILS_UNPOWERED } from "../src/track/track-power.ts";
 import { TrackGraph } from "../src/track/track-graph.ts";
 import { TrackLayout, type TrackPieceSpec } from "../src/track/track-layout.ts";
 import { layMoves, type TrackPieceDef } from "../src/track/track-pose.ts";
 import { runMoves } from "../src/track/track-solver.ts";
 import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.ts";
 
 const kernel = freshLayoutKernel();
 
@@ -32,6 +35,7 @@ const RUN_STRAIGHTS = 18;
 const BALLOON_PITCH_STUDS = 400n;
 const FINDS = 2_000;
 const WARMUP_FINDS = 200;
+const UNPOWERED_EVERY = 5;
 
 const pieces = (
   JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
@@ -78,44 +82,42 @@ for (let b = 0; b < BALLOONS; b++) {
   }
 }
 const graph = TrackGraph.of(layout, kernel);
-const finder = new ReversingSectionFinder();
-const found = finder.find(graph);
-if (found.count !== BALLOONS) throw new Error(`${BALLOONS} balloons gave ${found.count} sections`);
+const rails = Uint8Array.from({ length: layout.count }, (_, p) =>
+  p % UNPOWERED_EVERY === 0 ? RAILS_UNPOWERED : RAILS_POWERED,
+);
+const mixedPower = new MixedPowerLoopFinder();
+const reversing = new ReversingSectionFinder();
 
-function find(count: number): number {
-  let sections = 0;
-  for (let k = 0; k < count; k++) sections += finder.find(graph).count;
-  return sections;
+async function row(name: string, findOnce: () => number): Promise<string> {
+  const found = findOnce();
+  if (found !== BALLOONS) throw new Error(`${BALLOONS} balloons gave ${found} ${name}`);
+  for (let k = 0; k < WARMUP_FINDS; k++) findOnce();
+  await settle();
+  const gcBefore = collectionsSoFar();
+  const heapBefore = process.memoryUsage().heapUsed;
+  const start = performance.now();
+  for (let k = 0; k < FINDS; k++) findOnce();
+  const ms = performance.now() - start;
+  const heapGrowth = process.memoryUsage().heapUsed - heapBefore;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const gcs = collectionsSoFar() - gcBefore;
+  return `| ${name} | ${FINDS.toLocaleString("en-US")} | ${found} | ${ms.toFixed(1)} | ${((ms * 1e3) / FINDS).toFixed(1)} | ${gcs} | ${heapGrowth} | ${Math.round(heapGrowth / FINDS)} |`;
 }
 
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-const collectGarbage = (globalThis as { gc?: () => void }).gc;
-
-find(WARMUP_FINDS);
-collectGarbage?.();
-await new Promise((resolve) => setTimeout(resolve, 50));
-const gcBefore = collections;
-const heapBefore = process.memoryUsage().heapUsed;
-const start = performance.now();
-find(FINDS);
-const ms = performance.now() - start;
-const heapGrowth = process.memoryUsage().heapUsed - heapBefore;
-await new Promise((resolve) => setTimeout(resolve, 50));
-const gcs = collections - gcBefore;
-observer.disconnect();
+const rows = [
+  await row("reversing sections", () => reversing.find(graph).count),
+  await row("mixed-power loops", () => mixedPower.find(graph, rails).count),
+];
+stopCounting();
 
 process.stdout.write(
   [
     `node ${process.version}, ${cpus()[0]?.model ?? "unknown CPU"} (${cpus().length} threads)`,
-    `${BALLOONS} balloon loops of real 9V pieces closed by the exact closure solver, each on a stem of ${RUN_STRAIGHTS} straights: ${layout.count} pieces, ${graph.endCount} ends, ${graph.switchCount} switch ends, ${graph.joinCount} joins; each find lists every reversing section of the whole graph`,
+    `${BALLOONS} balloon loops of real 9V pieces closed by the exact closure solver, each on a stem of ${RUN_STRAIGHTS} straights, with every ${UNPOWERED_EVERY}th piece's rails unpowered: ${layout.count} pieces, ${graph.endCount} ends, ${graph.switchCount} switch ends, ${graph.joinCount} joins; each find lists every reversing section or mixed-power loop of the whole graph`,
     "",
-    "| Finds | Sections each | ms | µs each | GCs | Heap growth (bytes) | bytes each |",
-    "|---|---|---|---|---|---|---|",
-    `| ${FINDS.toLocaleString("en-US")} | ${found.count} | ${ms.toFixed(1)} | ${((ms * 1e3) / FINDS).toFixed(1)} | ${gcs} | ${heapGrowth} | ${Math.round(heapGrowth / FINDS)} |`,
+    "| Finder | Finds | Found each | ms | µs each | GCs | Heap growth (bytes) | bytes each |",
+    "|---|---|---|---|---|---|---|---|",
+    ...rows,
     "",
   ].join("\n"),
 );
