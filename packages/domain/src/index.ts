@@ -541,6 +541,7 @@ export {
 export {
   ownVsBuy,
   readOwnedPartsCsv,
+  summedOwnedParts,
   type OwnBuyLine,
   type OwnedParts,
   type UnknownOwnedPart,
