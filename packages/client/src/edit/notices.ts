@@ -419,7 +419,7 @@ export class NoticeService implements INotices {
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     this.refreshOffer(snapshot);
-    this.refreshModuleUpdate(snapshot.moduleUpdate, snapshot.readOnly);
+    this.refreshModuleUpdate(this.editor.moduleUpdate, snapshot.readOnly);
     if (this.shown !== before) this.changed();
   }
 
