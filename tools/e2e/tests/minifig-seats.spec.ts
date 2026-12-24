@@ -238,6 +238,6 @@ test("a user's own torso and leg files are sized by the studs their anti-studs t
     await expect(
       page.locator(`.palette [data-item="${model.item}"] .catalog-meta`),
       name,
-    ).toHaveText(new RegExp(`${size}$`, "u"));
+    ).toHaveText(new RegExp(`· ${size}(?: ·|$)`, "u"));
   }
 });
