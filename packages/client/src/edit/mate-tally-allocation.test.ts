@@ -206,7 +206,7 @@ function settledPlacer(editor: IEditor, backend: AimedBackend) {
     editor.pointerMove(0, 0);
     editor.click(0, 0, 0);
     await queueSettled(editor);
-    return { reason: editor.snapshot().lastRefusal?.reason ?? null };
+    return { reason: editor.lastRefusal?.reason ?? null };
   };
 }
 
