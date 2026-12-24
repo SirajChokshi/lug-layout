@@ -62,6 +62,7 @@ const createImportWorker = (): Worker =>
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
+  sim: { url: new URL("@brr/engine-wasm/brick-sim.wasm", import.meta.url).href },
 };
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;

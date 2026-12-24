@@ -195,8 +195,8 @@ function observed(editor: IEditor): unknown {
     snap: state.snap,
     ghostRot: state.ghostRot,
     placements: state.placements,
-    lastRefusal: state.lastRefusal,
-    refusedClicks: state.refusedClicks,
+    lastRefusal: editor.lastRefusal,
+    refusedClicks: editor.refusedClicks,
     selection: state.selection,
     roads: { ...state.roads, checkMs: 0 },
     studs: state.studs,
@@ -301,7 +301,7 @@ async function startEditor(): Promise<{
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -354,9 +354,7 @@ function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
     editor.click(0, 0, 0);
     clickMs.push(performance.now() - start);
     if (editor.snapshot().placements !== before + 1) {
-      throw new Error(
-        `${item} at ${x}, ${z} was refused: ${editor.snapshot().lastRefusal?.reason}`,
-      );
+      throw new Error(`${item} at ${x}, ${z} was refused: ${editor.lastRefusal?.reason}`);
     }
   };
 }

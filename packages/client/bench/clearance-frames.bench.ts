@@ -239,6 +239,7 @@ container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
     ),
   },
   compiler: null,
+  sim: null,
 });
 const editor: IEditor = container.get(EDITOR);
 await editor.start(
@@ -279,9 +280,7 @@ async function tryPlacing(item: string, x: number, z: number): Promise<boolean> 
 
 async function placeAt(item: string, x: number, z: number): Promise<void> {
   if (!(await tryPlacing(item, x, z))) {
-    throw new Error(
-      `${item} wasn't placed: ${editor.snapshot().lastRefusal?.reason ?? "no reason"}`,
-    );
+    throw new Error(`${item} wasn't placed: ${editor.lastRefusal?.reason ?? "no reason"}`);
   }
 }
 

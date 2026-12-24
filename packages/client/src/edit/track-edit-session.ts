@@ -58,9 +58,9 @@ import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
-import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
-import { REASON } from "../outcomes/outcome-codes.ts";
+import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -1667,13 +1667,21 @@ export class TrackEditSession implements ITrackEditSession {
     const id = track.pieceLayer(piece);
     const layer = this.layers.table().layer(id);
     if (!layer?.locked) return null;
-    return { code: REASON.trackLocked, subjects: [layerSubject(id, layer.name)] };
+    return {
+      code: REASON.trackLocked,
+      subjects: [layerSubject(id, layer.name)],
+      remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+    };
   }
 
   private trainBlock(piece: number): TrackBlock | null {
     const train = this.trainOn(piece);
     if (train === null) return null;
-    return { code: TRACK_REASON.trainOnPiece, subjects: [trainSubject(train)] };
+    return {
+      code: TRACK_REASON.trainOnPiece,
+      subjects: [trainSubject(train)],
+      remedies: [{ code: TRACK_REMEDY.moveTrainOff, subjects: [] }],
+    };
   }
 
   finishLay(lay: TrackLayRequest, change: TrackChange): void {
