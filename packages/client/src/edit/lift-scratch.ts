@@ -57,8 +57,6 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   readonly owners: ReadonlySet<number> = new LiftedOwners(this);
   private readonly ownerList: number[] = [];
   private readonly modelList: PlacedModel[] = [];
-  private readonly ownerIndex = new Map<number, number>();
-  private readonly modelIndex = new Set<PlacedModel>();
   private count = 0;
 
   get size(): number {
@@ -70,22 +68,13 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   }
 
   truncate(count: number): void {
-    const next = Math.min(this.count, count);
-    for (let i = next; i < this.count; i++) {
-      const model = this.modelList[i];
-      this.ownerIndex.delete(this.ownerList[i] ?? -1);
-      if (model) this.modelIndex.delete(model);
-    }
-    this.count = next;
+    this.count = Math.min(this.count, count);
   }
 
   set(owner: number, model: PlacedModel): void {
-    const at = this.ownerIndex.get(owner);
-    if (at !== undefined) {
-      const was = this.modelList[at];
-      if (was) this.modelIndex.delete(was);
-      this.modelList[at] = model;
-      this.modelIndex.add(model);
+    for (let i = 0; i < this.count; i++) {
+      if (this.ownerList[i] !== owner) continue;
+      this.modelList[i] = model;
       return;
     }
     this.add(owner, model);
@@ -94,8 +83,6 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   add(owner: number, model: PlacedModel): void {
     this.ownerList[this.count] = owner;
     this.modelList[this.count] = model;
-    this.ownerIndex.set(owner, this.count);
-    this.modelIndex.add(model);
     this.count++;
   }
 
@@ -108,11 +95,13 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   }
 
   hasOwner(owner: number): boolean {
-    return this.ownerIndex.has(owner);
+    for (let i = 0; i < this.count; i++) if (this.ownerList[i] === owner) return true;
+    return false;
   }
 
   has(model: PlacedModel): boolean {
-    return this.modelIndex.has(model);
+    for (let i = 0; i < this.count; i++) if (this.modelList[i] === model) return true;
+    return false;
   }
 
   copyFrom(other: LiftedModels): void {
