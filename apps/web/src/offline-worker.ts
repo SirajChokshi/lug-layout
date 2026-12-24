@@ -159,12 +159,14 @@ async function cacheFirst(
   const claim = await claimDataWrite(request.url);
   if ("kept" in claim) {
     event.waitUntil(noteReads([request.url]));
+    event.waitUntil(keepListedPictures(request.url, claim.kept.clone()));
     return claim.kept;
   }
   const fetching = readable(request);
   try {
     const response = await fetching;
     if (response.ok) {
+      event.waitUntil(keepListedPictures(request.url, response.clone()));
       event.waitUntil(
         cache
           .put(request.url, response.clone())
@@ -211,17 +213,19 @@ async function shellFirstOffline(request: Request): Promise<Response> {
   }
 }
 
-async function keepSeen(urls: readonly string[]): Promise<void> {
-  const data = urls.filter(isData);
+async function keepData(urls: readonly string[]): Promise<void> {
   const cache = await caches.open(DATA_CACHE);
   await Promise.all(
-    data.map(async (url) => {
+    urls.map(async (url) => {
       const claim = await claimDataWrite(url);
       if ("kept" in claim) return;
       const sameOrigin = new URL(url).origin === origin;
       try {
         const response = sameOrigin ? await fetch(url) : await keptRead(url);
-        if (response.ok) await cache.put(url, response);
+        if (!response.ok) return;
+        const listed = keepListedPictures(url, response.clone());
+        await cache.put(url, response);
+        await listed;
       } catch {
         return;
       } finally {
@@ -229,8 +233,43 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
       }
     }),
   )
-    .then(() => noteReads(data))
+    .then(() => noteReads(urls))
     .catch(() => undefined);
+}
+
+function keepSeen(urls: readonly string[]): Promise<void> {
+  return keepData(urls.filter(isData));
+}
+
+const BUNDLE_MANIFEST = /\/manifest\.[0-9a-f]+\.json$/u;
+const picturesKept = new Set<string>();
+
+function listedPictures(manifestUrl: string, manifest: unknown): readonly string[] {
+  if (typeof manifest !== "object" || manifest === null || !("thumbnails" in manifest)) return [];
+  const { thumbnails } = manifest;
+  if (!Array.isArray(thumbnails)) return [];
+  return thumbnails.flatMap((thumbnail: unknown) =>
+    typeof thumbnail === "object" &&
+    thumbnail !== null &&
+    "file" in thumbnail &&
+    typeof thumbnail.file === "string"
+      ? [new URL(thumbnail.file, manifestUrl).href]
+      : [],
+  );
+}
+
+function keepListedPictures(manifestUrl: string, manifest: Response): Promise<void> {
+  if (!BUNDLE_MANIFEST.test(new URL(manifestUrl).pathname) || picturesKept.has(manifestUrl)) {
+    return Promise.resolve();
+  }
+  picturesKept.add(manifestUrl);
+  const keeping = manifest
+    .json()
+    .then((parsed: unknown) => keepData(listedPictures(manifestUrl, parsed).filter(isData)))
+    .catch(() => {
+      picturesKept.delete(manifestUrl);
+    });
+  return trackDataWrite(`${manifestUrl}#pictures`, keeping);
 }
 
 async function boundData(previous: string | undefined): Promise<void> {

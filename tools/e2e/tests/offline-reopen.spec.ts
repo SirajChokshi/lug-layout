@@ -74,7 +74,6 @@ test("a saved world with a custom model reopens, shows its library pictures and 
   await editor.saved();
   const saved = await editor.poses();
   expect(saved.some((pose) => pose.item === imported.item)).toBe(true);
-  await page.setViewportSize({ width: 1024, height: 600 });
   await keptForOffline(page);
   await keptSettled(page);
 
@@ -88,7 +87,6 @@ test("a saved world with a custom model reopens, shows its library pictures and 
     .poll(() => page.locator(".palette img").count(), { timeout: 30_000 })
     .toBeGreaterThan(0);
   await expect.poll(() => brokenThumbnails(page)).toBe(0);
-  await page.setViewportSize({ width: 1600, height: 900 });
 
   await editor.select({ x: 0, z: 0 });
   await editor.press("Delete");
@@ -102,4 +100,25 @@ test("a saved world with a custom model reopens, shows its library pictures and 
 
   await editor.reload();
   await expect.poll(() => editor.poses(), { timeout: 180_000 }).toEqual(edited);
+});
+
+test("every library picture shows once the network is gone, also those never scrolled into view while online", async ({
+  page,
+  context,
+}) => {
+  const editor = await EditorPage.openStarter(page, "train-loop");
+  await editor.serveLdrawLibrary();
+  await editor.saved();
+  await keptForOffline(page);
+  await keptSettled(page);
+
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  await context.setOffline(true);
+
+  await editor.reload();
+  await expect(page.locator(".world-title-name")).toHaveText("Train loop");
+  await expect
+    .poll(() => page.locator(".palette img").count(), { timeout: 30_000 })
+    .toBeGreaterThan(0);
+  await expect.poll(() => brokenThumbnails(page)).toBe(0);
 });
