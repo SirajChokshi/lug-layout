@@ -4,11 +4,12 @@ use rustc_hash::FxHashMap;
 
 use crate::fit::{FitKey, FitMemo, Known, RoadFit};
 use crate::grid::{CellGrid, Cursor};
-use crate::meeting::{RoadMeeting, Surroundings};
+use crate::meeting::RoadMeeting;
 use crate::placed::RoadPlacement;
 use crate::surface::{
     across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
 };
+use crate::tops::PlacedTops;
 
 const NO_PARTNER: i32 = -1;
 const OWN_ROAD: u8 = 1;
@@ -434,12 +435,6 @@ impl Slots {
         self.store(slot, None);
     }
 
-    fn forget_segments(&mut self) {
-        for segments in &mut self.segments {
-            segments.clear();
-        }
-    }
-
     fn store(&mut self, slot: usize, tally: Option<SlotTally>) {
         let tally = tally.unwrap_or(SlotTally {
             joined: 0,
@@ -483,10 +478,6 @@ impl RoadNetwork {
         if let Some(memo) = &mut self.memo {
             memo.forget();
         }
-    }
-
-    pub fn live(&self) -> usize {
-        self.live.len()
     }
 
     pub fn touch(&mut self, min_cell_x: i32, min_cell_z: i32, max_cell_x: i32, max_cell_z: i32) {
@@ -568,7 +559,6 @@ impl RoadNetwork {
     pub fn clear(&mut self) {
         self.forget();
         self.poses.clear();
-        self.slots.forget_segments();
         self.live.clear();
         self.id_counts.clear();
         self.shared_ids = 0;
@@ -589,7 +579,7 @@ impl RoadNetwork {
         }
     }
 
-    pub fn report(&mut self, surroundings: Option<&dyn Surroundings>) -> RoadReport {
+    pub fn report(&mut self, surroundings: Option<&PlacedTops>) -> RoadReport {
         if self.shared_ids > 0 {
             return self.whole_report(surroundings);
         }
@@ -615,7 +605,7 @@ impl RoadNetwork {
         report
     }
 
-    fn whole_report(&mut self, surroundings: Option<&dyn Surroundings>) -> RoadReport {
+    fn whole_report(&mut self, surroundings: Option<&PlacedTops>) -> RoadReport {
         let mut tally = EdgeTally::new(self.live.len());
         for rank in 0..self.live.len() {
             let owner = self.live[rank] as usize;
@@ -633,7 +623,7 @@ impl RoadNetwork {
         }
     }
 
-    fn tally_slot(&mut self, owner: usize, surroundings: Option<&dyn Surroundings>) {
+    fn tally_slot(&mut self, owner: usize, surroundings: Option<&PlacedTops>) {
         let mut tally = EdgeTally::new(1);
         self.tally_placement(owner, 0, &mut tally, surroundings);
         let segments = merge_segments(&tally.edge_cells);
@@ -732,7 +722,7 @@ impl RoadNetwork {
         owner: usize,
         rank: usize,
         tally: &mut EdgeTally,
-        surroundings: Option<&dyn Surroundings>,
+        surroundings: Option<&PlacedTops>,
     ) {
         let Some(pose) = self.poses[owner].clone() else {
             return;
@@ -812,7 +802,7 @@ impl RoadNetwork {
     pub fn describe(
         &mut self,
         candidate: &RoadPlacement,
-        surroundings: Option<&dyn Surroundings>,
+        surroundings: Option<&PlacedTops>,
         into: &mut RoadMeeting,
     ) -> Result<(), PoseError> {
         into.reset();
@@ -858,7 +848,7 @@ impl RoadNetwork {
     fn describe_beside(
         &mut self,
         pose: &PlacedStamp,
-        surroundings: Option<&dyn Surroundings>,
+        surroundings: Option<&PlacedTops>,
         into: &mut RoadMeeting,
     ) {
         let stamp = pose.stamp();
@@ -888,7 +878,7 @@ impl RoadNetwork {
                 continue;
             }
             let Some((outside, beside_top)) =
-                surroundings.and_then(|surroundings| surroundings.beside_at(x, z, own_x, own_z))
+                surroundings.and_then(|tops| tops.beside_at(x, z, own_x, own_z))
             else {
                 continue;
             };
@@ -908,7 +898,7 @@ impl RoadNetwork {
         &self,
         pose: &PlacedStamp,
         edge: usize,
-        surroundings: Option<&dyn Surroundings>,
+        surroundings: Option<&PlacedTops>,
     ) -> bool {
         let stamp = pose.stamp();
         let cell = stamp.seam_cell[edge] as usize;
@@ -928,8 +918,7 @@ impl RoadNetwork {
         {
             return true;
         }
-        surroundings
-            .is_some_and(|surroundings| surroundings.beside_at(x, z, own_x, own_z).is_some())
+        surroundings.is_some_and(|tops| tops.beside_at(x, z, own_x, own_z).is_some())
     }
 
     pub fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {

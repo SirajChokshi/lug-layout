@@ -1,10 +1,11 @@
+use brick_math::trig::plane_hypot;
 use rustc_hash::FxHashMap;
 
 use crate::clearance::{
     studless_top_blocker, Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING,
 };
 use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
-use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap};
+use crate::polygon::{boxes_overlap, polygons_overlap};
 
 const TABLE_DEPTH: u32 = 7;
 const SEARCH_NODES: u32 = 4096;
@@ -717,7 +718,6 @@ pub struct ClearClosure {
     answers: FxHashMap<SupportQuery, bool>,
     asked: Option<SupportQuery>,
     phase: Phase,
-    expanded: u32,
 }
 
 impl ClearClosure {
@@ -735,14 +735,6 @@ impl ClearClosure {
                 next: 0,
                 incumbent: None,
             })),
-            expanded: 0,
-        }
-    }
-
-    pub fn expanded(&self) -> u32 {
-        match &self.phase {
-            Phase::Searching(_, search) => search.expanded,
-            _ => self.expanded,
         }
     }
 
@@ -801,13 +793,11 @@ impl ClearClosure {
                             .map_or(f64::INFINITY, |incumbent| incumbent.cost);
                         let search =
                             Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
-                        search_step(&site, prepared, search, budget, &mut self.expanded)
+                        search_step(&site, prepared, search, budget)
                     }
                 }
             }
-            Phase::Searching(prepared, search) => {
-                search_step(&site, prepared, search, budget, &mut self.expanded)
-            }
+            Phase::Searching(prepared, search) => search_step(&site, prepared, search, budget),
         };
         if let Step::NeedSupport(query) = step {
             self.asked = Some(query);
@@ -823,11 +813,8 @@ fn search_step(
     prepared: Prepared,
     mut search: Box<Search>,
     budget: &mut u32,
-    expanded: &mut u32,
 ) -> (Phase, Step) {
-    let advanced = search.advance(site, budget);
-    *expanded = search.expanded;
-    match advanced {
+    match search.advance(site, budget) {
         Err(Halt::Need(query)) => (Phase::Searching(prepared, search), Step::NeedSupport(query)),
         Err(Halt::Refused(error)) => {
             let outcome = Outcome::Refused(error);
