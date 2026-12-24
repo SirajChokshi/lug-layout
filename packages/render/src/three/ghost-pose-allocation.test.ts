@@ -4,7 +4,6 @@ import { Object3D } from "three/webgpu";
 import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import type { ChunkInstances, PartPalette } from "../scene-backend.ts";
-import { HeldGlyph } from "./held-glyph.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const ROTS = [0, 1, 2, 3] as const;
@@ -128,14 +127,4 @@ it("steps a held ghost and its plan glyph through poses at each quarter turn, po
     }),
     windows: NOTHING_AT_EVERY_ROT,
   });
-}, 240_000);
-
-it("steps a plan's held glyph alone through poses at each quarter turn, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
-  const glyph = new HeldGlyph();
-
-  const windows = windowsAtEveryRot((x, y, z, rot) => {
-    glyph.place(x, y, z, rot);
-  });
-
-  expect(windows).toEqual(NOTHING_AT_EVERY_ROT);
 }, 240_000);

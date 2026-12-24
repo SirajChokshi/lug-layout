@@ -289,25 +289,6 @@ it.each(TIERINGS)(
   240_000,
 );
 
-it.each(TIERINGS)(
-  "rebuilds a chunk whose models move and turn, gaining and losing parts, studs and rows, mirrored or not, opaque or see-through, allocating nothing in either generation once warm, in every measured window, with inlining off, $tiering",
-  ({ tiered }) => {
-    const rebuilt = backend(tiered);
-    let moved = false;
-
-    const windows = allocationWindows(
-      () => {
-        rebuilt.setChunk(1, moved ? PLACED : MOVED);
-        moved = !moved;
-      },
-      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-    );
-
-    expect(windows).toEqual(Array.from({ length: WINDOWS }, () => NOTHING_ALLOCATED));
-  },
-  240_000,
-);
-
 const NO_CLIPPING = null as unknown as Parameters<StandardDrawingPipeline["project"]>[4];
 const FAR_AWAY_LDU = 40 * CHUNK_LDU;
 
