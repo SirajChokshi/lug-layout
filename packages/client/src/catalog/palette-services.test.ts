@@ -76,6 +76,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -257,6 +258,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -499,6 +501,14 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async layoutFrames(): Promise<never> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
+  }
+
   async blueBrickLayout(): Promise<BlueBrickLayout> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -541,6 +551,14 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
+    return this.importer.layoutFrames(pieces);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.importer.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

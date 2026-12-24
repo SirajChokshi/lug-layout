@@ -24,6 +24,7 @@ import {
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   type BundleCredit,
   type BundleLod,
@@ -253,6 +254,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly sectionVocabularies = new Map<
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
+  >();
+  private readonly flexibleDonorTables = new Map<
+    BundleLod,
+    Promise<CompilerFlexibleDonors | null>
   >();
   private readonly pool: FetchPool;
 
@@ -503,6 +508,28 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return pinned;
   }
 
+  private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
+    let pinned = this.flexibleDonorTables.get(lod);
+    if (pinned === undefined) {
+      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
+        if (!compiler?.flexibleDonors) return null;
+        const { file, sha256 } = compiler.flexibleDonors;
+        const path = `${lod}/${file}`;
+        const bytes = await this.bytes(path, "structural");
+        const digest = await sha256Hex(bytes);
+        if (digest !== sha256) {
+          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+        }
+        return decodedOrThrow(
+          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+          path,
+        );
+      });
+      this.flexibleDonorTables.set(lod, pinned);
+    }
+    return pinned;
+  }
+
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
     const pinned = await this.sectionVocabularyFile(lod);
     return pinned && { licenses: [pinned.file.license], attribution: pinned.file.attribution };
@@ -519,6 +546,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
     const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
@@ -527,6 +555,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
       primitives: manifest.compiler.primitives ?? null,
       sectionVocabulary,
+      flexibleDonors,
       cavityProbe: manifest.compiler.cavityProbe,
       partIds: manifest.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
@@ -882,6 +911,7 @@ function partModel(file: ModelFile): PartModel {
       })),
     })),
     ...(file.vehicleIssue === undefined ? {} : { vehicleIssue: file.vehicleIssue }),
+    ...(file.lsynth === undefined ? {} : { lsynth: file.lsynth }),
   };
 }
 

@@ -60,6 +60,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -133,6 +134,8 @@ import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
+const useTestEngine = await preloadedLayoutEngine();
+
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 const settledSearch = settledClosures(kernel);
@@ -185,6 +188,7 @@ class PlanOnlyBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -421,6 +425,7 @@ function handDrawnOval(layout: TrackDrawing, at: StudPoint): ReadonlyArray<Drawn
 
 beforeAll(async () => {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new PlanOnlyBackend());
   const bundle = await container
@@ -4396,4 +4401,73 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   });
   expect(callsAfterFrame).toBe(callsAtCancel);
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
+});
+
+const PLASTIC_CURVE = "ldraw:53400";
+const SWAP_OFF_GRID = pose16(zeta16([3n, 1n, 0n, -2n, 5n, 0n, 1n, 0n]), 3);
+const SWAP_RAISED_PLATES = 2;
+const NO_HOLD = () => null;
+
+function swapEndKeys(layout: TrackDrawing): ReadonlyArray<string> {
+  return layout
+    .openEnds()
+    .map((end) => `${end.xLdu},${end.zLdu},${end.yPlates},${end.heading}`)
+    .toSorted();
+}
+
+it.each([
+  { from: NINE_VOLT_STRAIGHT, to: PLASTIC_STRAIGHT, rise: 0 },
+  { from: PLASTIC_STRAIGHT, to: NINE_VOLT_STRAIGHT, rise: 1 },
+  { from: NINE_VOLT_CURVE, to: PLASTIC_CURVE, rise: -1 },
+  { from: RIGHT_SWITCH, to: "ldraw:75541-f2", rise: 0 },
+])(
+  "swaps a laid $from rising $rise plates off the stud grid for $to, leaving every end where it was",
+  async ({ from, to, rise }) => {
+    const bundle = await trackAndRoadBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const laid = placeableIndex(layout, from);
+    layout.applyTrack({
+      lift: [],
+      lay: [
+        {
+          index: 0,
+          piece: laid,
+          pose: SWAP_OFF_GRID,
+          yPlates: SWAP_RAISED_PLATES,
+          rise,
+          layer: 0,
+          group: null,
+          color: null,
+        },
+      ],
+    });
+    const ends = swapEndKeys(layout);
+    const [swap] = layout.swaps(laid, placeableIndex(layout, to), NO_HOLD);
+    if (swap?.kind === "swap") layout.applyTrack({ lift: [swap.before], lay: [swap.after] });
+
+    expect({
+      kind: swap?.kind,
+      piece: layout.laidPieceView(0).piece,
+      ends: swapEndKeys(layout),
+    }).toEqual({ kind: "swap", piece: to, ends });
+  },
+);
+
+it("never swaps a piece into an overlap, judging the swapped pieces against each other and against the pieces that stay", async () => {
+  const bundle = await trackAndRoadBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
+  layPiece(layout, straight, studPose(0, 0, 0));
+  layPiece(layout, straight, studPose(8, -8, QUARTER_TURN_STEPS));
+  layPiece(layout, straight, studPose(64, 0, 0));
+  const before = [0, 1, 2].map((p) => layout.laidPiece(p));
+
+  const swaps = layout.swaps(straight, placeableIndex(layout, PLASTIC_STRAIGHT), NO_HOLD);
+
+  expect(swaps.map((swap) => (swap.kind === "kept" ? swap.block.code : swap.kind))).toEqual([
+    TRACK_REASON.crossesPiece,
+    TRACK_REASON.crossesPiece,
+    "swap",
+  ]);
+  expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
 });

@@ -24,6 +24,7 @@
         "!src/publication/**",
         "!src/library-connectors/**",
         "!src/input-key-cli.ts",
+        "!src/flexible-donors.ts",
         "!src/run-scope/**",
         "!src/shadow-library/**",
         "!src/starter-inputs/**",

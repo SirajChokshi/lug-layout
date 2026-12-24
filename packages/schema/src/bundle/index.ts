@@ -330,6 +330,12 @@ export const PlacedCatalogTrack = v.pipe(
 );
 export type PlacedCatalogTrack = v.InferOutput<typeof PlacedCatalogTrack>;
 
+export const RailRides = v.strictObject({
+  railPart: v.string(),
+  ends: v.array(v.array(v.string())),
+});
+export type RailRides = v.InferOutput<typeof RailRides>;
+
 export const TrackCatalog = v.pipe(
   v.object({
     n: v.literal(ZETA16_ORDER),
@@ -341,6 +347,14 @@ export const TrackCatalog = v.pipe(
         v.array(Integer),
         v.description(
           "the LDraw colours the pinned LDConfig.ldr names electric contacts; a rail drawn in one carries power",
+        ),
+      ),
+    ),
+    railRides: v.optional(
+      v.pipe(
+        v.array(RailRides),
+        v.description(
+          "the pinned library's railway wheelsets that ride each rail's heads, from the track gate; a connector's railPart names its rail",
         ),
       ),
     ),
@@ -834,6 +848,7 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  flexiblePath: v.optional(v.literal(true)),
   movedFrom: v.optional(
     v.pipe(
       v.array(v.string()),
@@ -1305,6 +1320,7 @@ export const BundleCompiler = v.object({
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
   sectionVocabulary: SectionVocabularyRef,
+  flexibleDonors: v.optional(SectionVocabularyRef),
   cavityProbe: v.string(),
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
@@ -2271,6 +2287,63 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+const FrameOffset = v.pipe(Vec3, v.readonly());
+const OriginFrame = v.strictObject({
+  offset: v.pipe(
+    FrameOffset,
+    v.description(
+      "the x, y and z offset in LDU of the one line a model framed by its origin places, as the compiler read it; zero when the framed file places more than one line",
+    ),
+  ),
+  wrapper: v.exactOptional(v.literal(true)),
+});
+const OffGrid = v.pipe(v.tuple([Finite, Finite]), v.readonly());
+
+const LayoutFrame = v.strictObject({
+  parts: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  shift: FrameOffset,
+});
+
+export const LayoutFramePiece = v.strictObject({
+  name: v.string(),
+  text: v.string(),
+  plain: v.nullable(LayoutFrame),
+  plainOffLattice: v.boolean(),
+  framed: v.nullable(v.strictObject({ frame: LayoutFrame, offset: FrameOffset })),
+});
+export type LayoutFramePiece = v.InferOutput<typeof LayoutFramePiece>;
+
+const LayoutFramePose = v.pipe(
+  v.tuple([
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+  ]),
+  v.readonly(),
+);
+export const LayoutFrameMember = v.variant("kind", [
+  v.strictObject({ kind: v.literal("plain"), pose: LayoutFramePose, offGrid: OffGrid }),
+  v.strictObject({
+    kind: v.literal("frame"),
+    offset: FrameOffset,
+    text: v.string(),
+    pose: v.nullable(LayoutFramePose),
+    offGrid: OffGrid,
+  }),
+  v.strictObject({ kind: v.literal("out") }),
+]);
+export type LayoutFrameMember = v.InferOutput<typeof LayoutFrameMember>;
+
+export const CompilerLayoutFrames = v.strictObject({
+  status: v.literal("framed"),
+  layout: v.strictObject({
+    anchor: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    members: v.pipe(v.array(LayoutFrameMember), v.readonly()),
+    originFrames: v.pipe(v.array(v.nullable(OriginFrame)), v.readonly()),
+  }),
+});
+export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2281,7 +2354,13 @@ export const CompilerRequest = v.variant("op", [
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("writeLayout") }),
+  v.strictObject({ op: v.literal("liftLayoutFrames") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
+  v.strictObject({
+    op: v.literal("layoutFrames"),
+    pieces: v.pipe(v.array(LayoutFramePiece), v.readonly()),
+  }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,
@@ -2347,11 +2426,33 @@ export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
 
 export const COMPILER_PROTOCOL = COMPILER_WIRE.protocol.version;
 
+export const CompilerFlexibleDonors = v.strictObject({
+  donors: v.array(
+    v.strictObject({
+      donor: v.string(),
+      pieces: v.array(
+        v.strictObject({
+          part: v.string(),
+          placement: v.pipe(v.array(Finite), v.length(MATRIX_FLOATS)),
+          inverted: v.boolean(),
+        }),
+      ),
+      donorY: v.pipe(v.array(Finite), v.length(2)),
+      provenance: v.string(),
+      status: v.picklist(["unverified", "verified"]),
+    }),
+  ),
+  fallbackPrimitives: v.array(v.string()),
+  privateDonorPrefixes: v.array(v.string()),
+});
+export type CompilerFlexibleDonors = v.InferOutput<typeof CompilerFlexibleDonors>;
+
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
   segments: v.record(v.string(), ByteRange),
   library: v.exactOptional(CompilerLibraryDelta),
   records: v.exactOptional(CompilerRecordDelta),
+  flexibleDonors: v.exactOptional(CompilerFlexibleDonors),
 });
 export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 
@@ -2398,7 +2499,14 @@ export const CompilerModelRead = v.strictObject({
   ),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
-  lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),
+  lsynth: v.array(
+    v.strictObject({
+      label: v.string(),
+      color: Count,
+      unverified: v.optional(v.boolean()),
+      provenance: v.optional(v.array(v.string())),
+    }),
+  ),
   authoredIdentification: v.optional(CompilerAuthoredIdentification),
   blobs: CompilerBlobs,
 });
@@ -2514,6 +2622,7 @@ export const CompilerBaked = v.strictObject({
   recordedParts: Count,
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
+  originFrame: v.exactOptional(OriginFrame),
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
@@ -2652,6 +2761,12 @@ export type ImportedTrackPart = v.InferOutput<typeof ImportedTrackPart>;
 
 export const ImportedTrackParts = v.array(ImportedTrackPart);
 
+export const CompilerLayoutWritten = v.strictObject({
+  status: v.literal("written"),
+  text: v.string(),
+});
+export type CompilerLayoutWritten = v.InferOutput<typeof CompilerLayoutWritten>;
+
 export const CompilerWheelsetRides = v.strictObject({
   status: v.literal("rides"),
   wheelsets: v.array(
@@ -2747,6 +2862,17 @@ export const ModelFile = v.pipe(
     vehicleIssue: v.optional(v.string()),
     cover: ModelFileCover,
     notDrawn: v.optional(v.array(NotDrawnSection)),
+    lsynth: v.optional(
+      v.array(
+        v.strictObject({
+          label: v.string(),
+          color: Count,
+          unverified: v.boolean(),
+          provenance: v.array(v.string()),
+          instances: v.array(Count),
+        }),
+      ),
+    ),
     instances: v.object({
       part: v.array(Count),
       color: v.array(Integer),
