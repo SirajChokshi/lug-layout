@@ -25,7 +25,6 @@ import {
   NoColorSpace,
   Object3D,
   OrthographicCamera,
-  PlaneGeometry,
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
@@ -71,6 +70,7 @@ import {
   type GeometrySet,
   type GhostGlyphs,
   type GhostSideMarks,
+  type GhostStreetSide,
   type GhostTone,
   type GhostVerdict,
   type FrameStats,
@@ -80,6 +80,7 @@ import {
   type LdrawColor,
   type LookSettings,
   type NeededMeshListener,
+  STUD_OF_UNOWNED_PART,
   type PaletteLevel,
   type PartMeshUpdate,
   type PaletteColors,
@@ -91,7 +92,9 @@ import {
   type SceneBackendConfig,
   type IShowcaseRenderer,
   type TrackEndMarker,
+  type TrackJoinMarker,
   type WorldBox,
+  isCrossingRampPreviewChunk,
 } from "../scene-backend.ts";
 import {
   DIRECT_COLOR_ALPHA,
@@ -102,8 +105,8 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, chunkOfAt } from "@brr/math";
-import { CUE_HOVER_SRGB } from "../design-tokens.ts";
+import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
+import { CUE_HOVER_SRGB, PLAN_TABLE_RIM_SRGB } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
@@ -134,6 +137,7 @@ import {
   PooledInstancePage,
   preservesLookSlotSharing,
   regroupedPage,
+  STUD_BASIS_INDEX_MASK,
   TRANSLATION_FLOATS,
   usesAnyShape,
   writeMatrix4,
@@ -150,6 +154,8 @@ import {
   ISSUE_RENDER_ORDER,
   NOTE_FILL_RENDER_ORDER,
   PART_RENDER_ORDER,
+  PLAN_TABLE_BODY_RENDER_ORDER,
+  PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
@@ -157,6 +163,7 @@ import {
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { streetArrowMaterial, streetArrowMesh } from "./ghost-street-arrows.ts";
 import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
@@ -279,6 +286,7 @@ const SUN_ACROSS = new Vector3().crossVectors(SHADOW_UP, SUN_TOWARD).normalize()
 const SUN_UP = new Vector3().crossVectors(SUN_TOWARD, SUN_ACROSS);
 const NEAR_MIN_STUD_PITCH_PX = 12;
 const MID_MIN_STUD_PITCH_PX = 2.3;
+const TIER_LEAVE_SHARE = 0.9;
 const TIER_NEAR = 0;
 const TIER_MID = 1;
 const TIER_FAR = 2;
@@ -313,6 +321,7 @@ const EMPTY_PAGE: InstancePage = {
   studTranslations: new Float32Array(0),
   studBasisAndColorIndex: new Uint32Array(0),
   studMirrored: new Uint8Array(0),
+  owners: new Uint32Array(0),
   partRuns: NO_RUNS,
   studRuns: NO_RUNS,
 };
@@ -367,8 +376,13 @@ const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
-const PLAN_TABLE_EDGE_LIGHT = new Color(0xffffff);
-const PLAN_TABLE_EDGE_LIGHTEN = 0.35;
+const PLAN_TABLE_RIM_LIGHT = new Color(PLAN_TABLE_RIM_SRGB);
+const PLAN_TABLE_RIM_LIGHTEN = 0.55;
+const PLAN_TABLE_BODY_SHADE = 0.55;
+const PLAN_TABLE_EDGE_SHADE = 0.35;
+const PLAN_TABLE_RIM_LDU = 2 * STUD_LDU;
+const PLAN_TABLE_BODY_LDU = 5 * PLATE_LDU;
+const PLAN_TABLE_SHADOW_LDU = 1.5 * STUD_LDU;
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -491,66 +505,186 @@ function flatRects(
   return mesh;
 }
 
-function planTableTop(
-  table: WorldBox,
-  anchorX: number,
-  anchorZ: number,
-  material: MeshBasicNodeMaterial,
-): Mesh {
-  const geometry = new PlaneGeometry(table.maxX - table.minX, table.maxZ - table.minZ);
-  geometry.rotateX(-Math.PI / 2);
-  const mesh = new Mesh(geometry, material);
-  mesh.position.set(
-    (table.minX + table.maxX) / 2 - anchorX,
-    table.maxY,
-    (table.minZ + table.maxZ) / 2 - anchorZ,
-  );
-  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
-  return mesh;
+class PlanQuads {
+  private readonly positions: number[] = [];
+  private readonly colors: number[] = [];
+  private readonly indices: number[] = [];
+
+  get empty(): boolean {
+    return this.indices.length === 0;
+  }
+
+  quad(corners: ReadonlyArray<number>, color: Color | null): void {
+    const base = this.positions.length / 3;
+    this.positions.push(...corners);
+    if (color) for (let c = 0; c < 4; c++) this.colors.push(color.r, color.g, color.b);
+    this.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  flat(x0: number, z0: number, x1: number, z1: number, y: number, color: Color | null): void {
+    if (x1 <= x0 || z1 <= z0) return;
+    this.quad([x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1], color);
+  }
+
+  geometry(): LineGeometry {
+    const geometry = new LineGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
+    if (this.colors.length > 0)
+      geometry.setAttribute("color", new Float32BufferAttribute(this.colors, 3));
+    geometry.setIndex(this.indices);
+    return geometry;
+  }
+
+  mesh(material: MeshBasicNodeMaterial, renderOrder: number): Mesh {
+    const mesh = new Mesh(this.geometry(), material);
+    mesh.renderOrder = renderOrder;
+    return mesh;
+  }
 }
 
-function planTableEdge(
+interface FlatRect {
+  readonly x0: number;
+  readonly z0: number;
+  readonly x1: number;
+  readonly z1: number;
+}
+
+function outsideTable(rect: FlatRect, table: WorldBox): FlatRect[] {
+  const x0 = Math.max(rect.x0, table.minX);
+  const x1 = Math.min(rect.x1, table.maxX);
+  const z0 = Math.max(rect.z0, table.minZ);
+  const z1 = Math.min(rect.z1, table.maxZ);
+  if (x0 >= x1 || z0 >= z1) return [rect];
+  return [
+    { x0: rect.x0, z0: rect.z0, x1: x0, z1: rect.z1 },
+    { x0: x1, z0: rect.z0, x1: rect.x1, z1: rect.z1 },
+    { x0, z0: rect.z0, x1, z1: z0 },
+    { x0, z0: z1, x1, z1: rect.z1 },
+  ].filter((part) => part.x1 > part.x0 && part.z1 > part.z0);
+}
+
+function planTableShadowRects(table: WorldBox, tables: ReadonlyArray<WorldBox>): FlatRect[] {
+  const grow = PLAN_TABLE_SHADOW_LDU;
+  let rects: FlatRect[] = [
+    { x0: table.maxX, z0: table.minZ, x1: table.maxX + grow, z1: table.maxZ + grow },
+    { x0: table.minX, z0: table.maxZ, x1: table.maxX, z1: table.maxZ + grow },
+  ];
+  for (const other of tables) rects = rects.flatMap((rect) => outsideTable(rect, other));
+  return rects;
+}
+
+interface TableEdge {
+  readonly alongX: boolean;
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+  readonly inward: 1 | -1;
+}
+
+function coveredAlong(edge: TableEdge, other: WorldBox): [number, number] | null {
+  const [acrossMin, acrossMax, alongMin, alongMax] = edge.alongX
+    ? [other.minZ, other.maxZ, other.minX, other.maxX]
+    : [other.minX, other.maxX, other.minZ, other.maxZ];
+  const across =
+    edge.inward === 1
+      ? acrossMin < edge.at && acrossMax >= edge.at
+      : acrossMax > edge.at && acrossMin <= edge.at;
+  if (!across) return null;
+  const from = Math.max(edge.from, alongMin);
+  const to = Math.min(edge.to, alongMax);
+  return from < to ? [from, to] : null;
+}
+
+function openTableEdges(table: WorldBox, tables: ReadonlyArray<WorldBox>): TableEdge[] {
+  const sides: TableEdge[] = [
+    { alongX: true, at: table.minZ, from: table.minX, to: table.maxX, inward: 1 },
+    { alongX: true, at: table.maxZ, from: table.minX, to: table.maxX, inward: -1 },
+    { alongX: false, at: table.minX, from: table.minZ, to: table.maxZ, inward: 1 },
+    { alongX: false, at: table.maxX, from: table.minZ, to: table.maxZ, inward: -1 },
+  ];
+  return sides.flatMap((side) => {
+    let open = [side];
+    for (const other of tables) {
+      if (other === table) continue;
+      open = open.flatMap((edge) => {
+        const covered = coveredAlong(edge, other);
+        if (!covered) return [edge];
+        return [
+          { ...edge, to: covered[0] },
+          { ...edge, from: covered[1] },
+        ].filter((part) => part.from < part.to);
+      });
+    }
+    return open;
+  });
+}
+
+function edgePoint(edge: TableEdge, along: number, inset: number): [number, number] {
+  const across = edge.at + inset * edge.inward;
+  return edge.alongX ? [along, across] : [across, along];
+}
+
+function planTableBodyAndRim(
+  bodies: PlanQuads,
+  rims: PlanQuads,
   table: WorldBox,
-  anchorX: number,
-  anchorZ: number,
+  open: ReadonlyArray<TableEdge>,
+  x: number,
+  z: number,
   srgb: number,
-): LineSegments {
-  const minX = table.minX - anchorX;
-  const minZ = table.minZ - anchorZ;
-  const maxX = table.maxX - anchorX;
-  const maxZ = table.maxZ - anchorZ;
-  const y = table.maxY + GRID_LIFT_LDU;
-  const edge = lineSegments(
-    [
-      minX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      maxZ,
-      maxX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      minZ,
-    ],
-    new Color(srgb).lerp(PLAN_TABLE_EDGE_LIGHT, PLAN_TABLE_EDGE_LIGHTEN).getHex(),
+): void {
+  const top = table.maxY;
+  const bottom = top - Math.min(PLAN_TABLE_BODY_LDU, top - table.minY);
+  const rim = Math.min(
+    PLAN_TABLE_RIM_LDU,
+    (table.maxX - table.minX) / 4,
+    (table.maxZ - table.minZ) / 4,
   );
-  edge.renderOrder = STAGE_EXTENT_RENDER_ORDER;
-  return edge;
+  const bodyColor = new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE);
+  const rimColor = new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN);
+  for (const edge of open) {
+    const [ax, az] = edgePoint(edge, edge.from, 0);
+    const [bx, bz] = edgePoint(edge, edge.to, 0);
+    bodies.quad(
+      [ax - x, top, az - z, bx - x, top, bz - z, bx - x, bottom, bz - z, ax - x, bottom, az - z],
+      bodyColor,
+    );
+    const [cx, cz] = edgePoint(edge, edge.to, rim);
+    rims.flat(
+      Math.min(ax, cx) - x,
+      Math.min(az, cz) - z,
+      Math.max(ax, cx) - x,
+      Math.max(az, cz) - z,
+      top,
+      rimColor,
+    );
+  }
+}
+
+function planTableEdges(
+  overlay: PlanOverlay,
+  tables: ReadonlyArray<WorldBox>,
+  x: number,
+  z: number,
+): LineSegments {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  for (const table of overlay.tables) {
+    const y = table.maxY + GRID_LIFT_LDU;
+    const color = new Color(table.srgb ?? TABLE_COLOR).multiplyScalar(PLAN_TABLE_EDGE_SHADE);
+    for (const edge of openTableEdges(table, tables)) {
+      const [ax, az] = edgePoint(edge, edge.from, 0);
+      const [bx, bz] = edgePoint(edge, edge.to, 0);
+      positions.push(ax - x, y, az - z, bx - x, y, bz - z);
+      colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
+  }
+  const geometry = new LineGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  const edges = new LineSegments(geometry, new LineBasicNodeMaterial({ vertexColors: true }));
+  edges.renderOrder = STAGE_EXTENT_RENDER_ORDER;
+  return edges;
 }
 
 function disposeTree(root: Anchored["object"]): void {
@@ -580,6 +714,14 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
   return typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext
     ? gl
     : undefined;
+}
+
+function gpuTextureLimit(renderer: WebGPURenderer): number {
+  const device = webGpuDevice(renderer.backend);
+  if (device) return device.limits.maxTextureDimension2D;
+  const gl = webGl2Context(renderer.backend);
+  const limit: unknown = gl?.getParameter(gl.MAX_TEXTURE_SIZE);
+  return typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
 }
 
 function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
@@ -1147,6 +1289,9 @@ class ChunkRecord {
   minZ = 0;
   maxZ = 0;
   swaps: SwapColumns | undefined = undefined;
+  owners: ReadonlyArray<number> = [];
+  ownedParts: ReadonlyArray<number> = [];
+  maskedMatrices: Float32Array | null = null;
   readonly group = new ChunkGroup();
   readonly rows = new PooledMeshRows();
   readonly meshes: Array<ColorIndexedMesh | StudMesh> = [];
@@ -1229,7 +1374,32 @@ class ChunkRecord {
   }
 }
 
+const NO_KEYS: ReadonlySet<number> = new Set();
+const NO_HIDDEN_BASIS = -1;
+const HIDDEN_STUD_BASIS = new Float32Array(MATRIX4_FLOATS);
+
+function holdsOwners(page: InstancePage): boolean {
+  const owners = page.owners;
+  for (let n = 0; n < page.partCount; n++) if ((owners[n] ?? 0) !== 0) return true;
+  return false;
+}
+
+function addToSet(index: Map<number, Set<number>>, key: number, value: number): void {
+  let set = index.get(key);
+  if (!set) {
+    set = new Set();
+    index.set(key, set);
+  }
+  set.add(value);
+}
+
+function collapseMatrix(matrices: Float32Array, n: number): void {
+  const o = n * MATRIX4_FLOATS;
+  for (let f = 0; f < 12; f++) matrices[o + f] = 0;
+}
+
 const VEHICLE_EULER_ORDER = "YZX";
+const NO_TRACK_JOINS: ReadonlyArray<TrackJoinMarker> = [];
 
 class VehicleRecord {
   x = 0;
@@ -1401,7 +1571,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly blockerGroup = addContainerGroup(this.overlayRoot);
-  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU, () => {
+    this.changed = true;
+  });
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
@@ -1510,6 +1682,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.measureTrackEndScale(marker, out),
   );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
+  private trackJoins: ReadonlyArray<TrackJoinMarker> = NO_TRACK_JOINS;
   private planObjects: Anchored[] = [];
   private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
@@ -1541,6 +1714,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private neededMeshListener: NeededMeshListener | null = null;
   private readonly rebuildKeys: number[] = [];
   private ghostModel: ChunkInstances | null = null;
+  private ghostStreets: Mesh | null = null;
+  private readonly ghostStreetMaterial = streetArrowMaterial();
   private readonly ghostPose = new Float64Array(4);
   private ghostPosed = false;
   private forcedTier: number | null = null;
@@ -1587,10 +1762,318 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
+    ownerWaits: (owner, parts, from, to) => this.ownerWaits(owner, parts, from, to),
+    laidWaits: (key, page, n) => this.laidWaits(key, page, n),
     changed: () => {
       this.changed = true;
     },
   });
+
+  private readonly detailedPending = new Set<number>();
+  private readonly farPending = new Set<number>();
+  private readonly waitingOwners = new Set<number>();
+  private readonly dirtyOwners = new Set<number>();
+  private readonly ownerChunks = new Map<number, Set<number>>();
+  private readonly partOwners = new Map<number, Set<number>>();
+  private readonly missingFarModels = new Set<number>();
+  private readonly retieredRecords: ChunkRecord[] = [];
+
+  private pending(part: number, level: PaletteLevel): boolean {
+    return (level === "far" ? this.farPending : this.detailedPending).has(part);
+  }
+
+  expectMesh(index: number, level: PaletteLevel): void {
+    (level === "far" ? this.farPending : this.detailedPending).add(index);
+    this.partStandInChanged(index);
+  }
+
+  settleMissingMesh(index: number, level: PaletteLevel): void {
+    if ((level === "far" ? this.farPending : this.detailedPending).delete(index)) {
+      this.partStandInChanged(index);
+    }
+  }
+
+  settleMissingFarModel(modelIndex: number): void {
+    this.missingFarModels.add(modelIndex);
+    this.farModelStandInChanged(modelIndex);
+  }
+
+  private farModelStandInChanged(modelIndex: number): void {
+    for (const [id, placement] of this.farModelPlacements) {
+      if (placement.modelIndex === modelIndex) this.dirtyOwners.add(id + 1);
+    }
+    this.settleOwners();
+  }
+
+  private farModelPending(owner: number): boolean {
+    const placement = this.farModelPlacements.get(owner - 1);
+    if (!placement || this.missingFarModels.has(placement.modelIndex)) return false;
+    return (this.farModelGeometries[placement.modelIndex]?.length ?? 0) === 0;
+  }
+
+  private instancePending(record: ChunkRecord, run: number, owner: number): boolean {
+    const runs = record.page.partRuns;
+    const part = runs.shape[run] ?? 0;
+    const tier = record.tier;
+    if (!record.tiered || tier === TIER_NEAR || tier === TIER_UNSET) {
+      return this.pending(part, "detailed");
+    }
+    const instanceClass = runs.instanceClass[run] ?? 0;
+    if (tier === TIER_FAR && isVoxelized(instanceClass)) return this.farModelPending(owner);
+    if (isNotUpright(instanceClass)) return this.pending(part, "detailed");
+    if (this.pending(part, "far")) return true;
+    const far = this.farLevel.parts[part]?.source;
+    if (far !== undefined && far.mesh.positions.length > 0) return false;
+    return this.pending(part, "detailed");
+  }
+
+  private computeOwnerWaits(owner: number): boolean {
+    const keys = this.ownerChunks.get(owner);
+    if (!keys) return false;
+    for (const key of keys) {
+      const record = this.chunks.get(key);
+      if (!record) continue;
+      const page = record.page;
+      const runs = page.partRuns;
+      for (let run = 0; run < runs.shape.length; run++) {
+        for (let n = runs.start[run] ?? 0; n < (runs.end[run] ?? 0); n++) {
+          if (page.owners[n] === owner && this.instancePending(record, run, owner)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private ownerWaits(owner: number, parts: Uint32Array, from: number, to: number): boolean {
+    if (owner !== 0 && this.ownerChunks.has(owner)) return this.waitingOwners.has(owner);
+    for (let k = from; k < to; k++) {
+      if (this.pending(parts[k] ?? 0, "detailed")) return true;
+    }
+    return false;
+  }
+
+  private laidWaits(key: number, page: InstancePage, n: number): boolean {
+    const record = this.chunks.get(key);
+    if (!record || record.page !== page) return false;
+    const owner = page.owners[n] ?? 0;
+    if (owner !== 0) return this.waitingOwners.has(owner);
+    const runs = page.partRuns;
+    let low = 0;
+    let high = runs.shape.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >>> 1;
+      if ((runs.start[mid] ?? 0) <= n) low = mid;
+      else high = mid - 1;
+    }
+    return this.instancePending(record, low, 0);
+  }
+
+  private partStandInChanged(part: number): void {
+    for (const owner of this.partOwners.get(part) ?? NO_KEYS) this.dirtyOwners.add(owner);
+    this.plan.partChanged(part);
+    this.settleOwners();
+    this.remaskUnownedStuds(part);
+    this.changed = true;
+  }
+
+  private remaskUnownedStuds(part: number): void {
+    if (this.renderer === undefined) return;
+    const wanted = (STUD_OF_UNOWNED_PART | part) >>> 0;
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (!record) continue;
+      const owners = record.page.owners;
+      for (let n = record.page.partCount; n < record.page.instanceCount; n++) {
+        if (owners[n] === wanted) {
+          this.maskStandIns(record);
+          break;
+        }
+      }
+    }
+  }
+
+  private settleOwners(): void {
+    if (this.dirtyOwners.size === 0) return;
+    const flipped = new Set<number>();
+    for (const owner of this.dirtyOwners) {
+      const waits = this.computeOwnerWaits(owner);
+      if (waits === this.waitingOwners.has(owner)) continue;
+      if (waits) this.waitingOwners.add(owner);
+      else this.waitingOwners.delete(owner);
+      this.plan.ownerChanged(owner);
+      for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) {
+        flipped.add(key);
+        this.plan.chunkStandInsChanged(key);
+      }
+    }
+    this.dirtyOwners.clear();
+    for (const key of flipped) {
+      const record = this.chunks.get(key);
+      if (record) this.maskStandIns(record);
+    }
+  }
+
+  private indexOwners(record: ChunkRecord): void {
+    if (record.owners.length === 0 && !holdsOwners(record.page)) return;
+    this.unindexOwners(record);
+    const page = record.page;
+    const owners = new Set<number>();
+    const parts = new Set<number>();
+    for (let n = 0; n < page.partCount; n++) {
+      const owner = page.owners[n] ?? 0;
+      if (owner === 0) continue;
+      const part = page.shape[n] ?? 0;
+      owners.add(owner);
+      parts.add(part);
+      addToSet(this.partOwners, part, owner);
+    }
+    for (const owner of owners) {
+      addToSet(this.ownerChunks, owner, record.key);
+      this.dirtyOwners.add(owner);
+    }
+    record.owners = [...owners];
+    record.ownedParts = [...parts];
+  }
+
+  private unindexOwners(record: ChunkRecord): void {
+    for (const owner of record.owners) {
+      const keys = this.ownerChunks.get(owner);
+      keys?.delete(record.key);
+      if (keys?.size === 0) this.ownerChunks.delete(owner);
+      this.dirtyOwners.add(owner);
+    }
+    for (const part of record.ownedParts) {
+      const owners = this.partOwners.get(part);
+      if (!owners) continue;
+      for (const owner of record.owners) {
+        if (!this.ownerUsesPart(owner, part)) owners.delete(owner);
+      }
+      if (owners.size === 0) this.partOwners.delete(part);
+    }
+    record.owners = [];
+    record.ownedParts = [];
+  }
+
+  private ownerUsesPart(owner: number, part: number): boolean {
+    for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) {
+      const page = this.chunks.get(key)?.page;
+      if (!page) continue;
+      for (let n = 0; n < page.partCount; n++) {
+        if (page.owners[n] === owner && page.shape[n] === part) return true;
+      }
+    }
+    return false;
+  }
+
+  private chunkTiersChanged(record: ChunkRecord): void {
+    for (const owner of record.owners) this.dirtyOwners.add(owner);
+    if (record.owners.length > 0 || this.laidPending()) this.plan.chunkStandInsChanged(record.key);
+  }
+
+  private laidPending(): boolean {
+    return this.detailedPending.size > 0 || this.farPending.size > 0;
+  }
+
+  private chunkWaits(record: ChunkRecord): boolean {
+    if (this.waitingOwners.size === 0 && !this.laidPending()) return false;
+    const owners = record.page.owners;
+    for (let n = 0; n < record.page.instanceCount; n++) {
+      const owner = owners[n] ?? 0;
+      if (owner !== 0 && this.studWaits(record, owner)) return true;
+    }
+    return false;
+  }
+
+  private maskStandIns(record: ChunkRecord): void {
+    if (this.renderer === undefined || record.storage === null || this.meshesWait()) return;
+    const page = record.page;
+    const waiting = this.waitingOwners;
+    const rows = record.rows.meshes;
+    let anyHidden = false;
+    for (let n = 0; n < page.instanceCount && !anyHidden; n++) {
+      const owner = page.owners[n] ?? 0;
+      anyHidden = owner !== 0 && this.studWaits(record, owner);
+    }
+    if (anyHidden) {
+      if (record.maskedMatrices?.length !== page.matrices.length) {
+        record.maskedMatrices = new Float32Array(page.matrices.length);
+      }
+      record.maskedMatrices.set(page.matrices.subarray(0, page.partCount * MATRIX4_FLOATS));
+      for (let n = 0; n < page.partCount; n++) {
+        const owner = page.owners[n] ?? 0;
+        if (owner !== 0 && owner < STUD_OF_UNOWNED_PART && waiting.has(owner)) {
+          collapseMatrix(record.maskedMatrices, n);
+        }
+      }
+    } else {
+      record.maskedMatrices = null;
+    }
+    for (let row = 0; row < record.meshCount; row++) {
+      const mesh = record.meshes[row];
+      if (!mesh) continue;
+      const start = rows.start[row] ?? 0;
+      if (rows.kind[row] === MESH_KIND_STUD) {
+        if (mesh instanceof StudMesh)
+          this.maskStuds(record, mesh, start - page.partCount, rows.nearCount[row] ?? 0);
+        continue;
+      }
+      if (!(mesh instanceof ColorIndexedMesh)) continue;
+      const count = Math.max(rows.nearCount[row] ?? 0, rows.shellCount[row] ?? 0);
+      const order = mesh.transparentOrder;
+      if (order) {
+        order.bind(
+          record.maskedMatrices ?? page.matrices,
+          order.colors ? page.linearColors : undefined,
+          page.colorIndex,
+          start,
+          count,
+        );
+        continue;
+      }
+      const matrices = mesh.instanceMatrix.array;
+      for (let i = 0; i < count; i++) {
+        const source = anyHidden ? (record.maskedMatrices ?? page.matrices) : page.matrices;
+        for (let f = 0; f < MATRIX4_FLOATS; f++) {
+          matrices[i * MATRIX4_FLOATS + f] = source[(start + i) * MATRIX4_FLOATS + f] ?? 0;
+        }
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private studWaits(record: ChunkRecord, owner: number): boolean {
+    if (owner < STUD_OF_UNOWNED_PART) return this.waitingOwners.has(owner);
+    const part = owner - STUD_OF_UNOWNED_PART;
+    const tier = record.tier;
+    if (!record.tiered || tier === TIER_NEAR || tier === TIER_UNSET) {
+      return this.pending(part, "detailed");
+    }
+    if (this.pending(part, "far")) return true;
+    const far = this.farLevel.parts[part]?.source;
+    if (far !== undefined && far.mesh.positions.length > 0) return false;
+    return this.pending(part, "detailed");
+  }
+
+  private maskStuds(record: ChunkRecord, mesh: StudMesh, from: number, count: number): void {
+    const page = record.page;
+    const basis = mesh.studBasisAndColorIndex.array;
+    let hiddenBasis = NO_HIDDEN_BASIS;
+    for (let i = 0; i < count; i++) {
+      const stud = from + i;
+      const original = page.studBasisAndColorIndex[stud] ?? 0;
+      const owner = page.owners[page.partCount + stud] ?? 0;
+      if (owner === 0 || !this.studWaits(record, owner)) {
+        basis[i] = original;
+        continue;
+      }
+      if (hiddenBasis === NO_HIDDEN_BASIS) {
+        hiddenBasis = this.studBases.indexOf(HIDDEN_STUD_BASIS, 0);
+        this.uploadStudBases();
+      }
+      basis[i] = ((original & ~STUD_BASIS_INDEX_MASK) | hiddenBasis) >>> 0;
+    }
+    mesh.studBasisAndColorIndex.needsUpdate = true;
+  }
 
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
@@ -1616,6 +2099,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
+    this.ground.limitUnderlay(gpuTextureLimit(renderer));
+    config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
+      if (!event.persisted) this.ground.releaseUnderlay();
+    });
     this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
@@ -1897,6 +2384,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private fail(reason: string): void {
     this.failure ??= reason;
+    this.ground.releaseUnderlay();
   }
 
   private throwIfFailed(): void {
@@ -2126,9 +2614,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const changed = new Set<number>();
     const detailedChanged = new Set<number>();
     const farChanged = new Set<number>();
+    const arrived = new Set<number>();
     for (const { index, level, part } of updates) {
       if (index >= this.detailedLevel.parts.length) {
         throw new RangeError(`part ${index} is not in the palette`);
+      }
+      if ((level === "far" ? this.farPending : this.detailedPending).delete(index)) {
+        arrived.add(index);
       }
       const geometries = level === "far" ? this.farLevel : this.detailedLevel;
       disposePart(geometries.parts[index]);
@@ -2143,7 +2635,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         changed.add(index);
       }
     }
+    if (arrived.size > 0) {
+      for (const index of arrived) {
+        for (const owner of this.partOwners.get(index) ?? NO_KEYS) this.dirtyOwners.add(owner);
+        this.plan.partChanged(index);
+        this.remaskUnownedStuds(index);
+      }
+      this.settleOwners();
+      this.changed = true;
+    }
     if (changed.size === 0) return;
+    this.changed = true;
     for (const [key, record] of Array.from(this.chunks)) {
       if (!usesAnyShape(record.page.partRuns, changed)) continue;
       if (
@@ -2192,6 +2694,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const [id, placement] of Array.from(this.farModelPlacements)) {
       if (placement.modelIndex === modelIndex) this.setFarModel(id, placement);
     }
+    this.farModelStandInChanged(modelIndex);
   }
 
   private levelCounts(): PaletteCounts {
@@ -2240,7 +2743,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const page = storage.write(chunk, this.linearColors, this.colorLookSlot, this.studBases);
     this.uploadStudBases();
     this.placeChunk(key, page);
-    this.plan.setPartPage(key, page);
+    if (isCrossingRampPreviewChunk(key)) {
+      record.group.visible = this.overlaysShown;
+      this.plan.setPartPage(key, this.overlaysShown ? page : null);
+    } else this.plan.setPartPage(key, page);
   }
 
   private addChunkRecord(key: number, chunk: ChunkInstances): ChunkRecord {
@@ -2252,7 +2758,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         NO_NEEDS,
       );
     record.key = key;
-    record.edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    record.edgeSlot = isCrossingRampPreviewChunk(key) ? GHOST_EDGE_SLOT : edgeSlot;
     record.tier = TIER_UNSET;
     record.needsRebuild = false;
     this.chunks.set(key, record);
@@ -2275,19 +2782,32 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.page = page;
     record.tiered = this.tiered;
     record.needs = this.needsFor(record, page);
-    this.fillRecord(
-      record,
-      page,
-      this.tiered ? this.levelCounts().far : undefined,
-      this.materials,
-      this.shellMaterials,
-      this.retiredRows,
-    );
-    record.needsRebuild = false;
+    if (this.meshesWait()) {
+      record.showRows();
+      writePageExtent(record, page, this.partBounds);
+      record.boxRows();
+    } else {
+      this.fillRecord(
+        record,
+        page,
+        this.tiered ? this.levelCounts().far : undefined,
+        this.materials,
+        this.shellMaterials,
+        this.retiredRows,
+      );
+    }
+    const waiting = this.meshesWait();
+    record.needsRebuild = waiting;
     record.tier = TIER_UNSET;
-    this.measureStudPitch(record, this.camera === this.orthographic);
-    record.applyTier(this.tierOf(record), this.studsShownAt(record));
-    this.syncNeeds(record);
+    if (waiting) this.releaseHolds(record);
+    else {
+      this.measureStudPitch(record, false);
+      record.applyTier(this.tierOf(record), this.studsShownAt(record));
+      this.syncNeeds(record);
+    }
+    this.indexOwners(record);
+    this.settleOwners();
+    this.maskStandIns(record);
     this.placeGroup(record.group, page.originX, page.originZ);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -2415,6 +2935,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setNeededMeshListener(listener: NeededMeshListener | null): void {
     this.neededMeshListener = listener;
+    listener?.setWaiting?.(this.meshesWait());
   }
 
   private inheritHolds(record: ChunkRecord, replaced: ChunkRecord | undefined): void {
@@ -2425,6 +2946,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private syncNeeds(record: ChunkRecord): void {
     const held = record.heldNeeds;
+    if (record.storage && this.meshesWait()) {
+      this.releaseHolds(record);
+      return;
+    }
     if (held === record.needs && record.heldTier === record.tier) return;
     this.neededMeshListener?.hold(
       record.needs.detailedAt(record.tier),
@@ -2441,6 +2966,40 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.heldTier = TIER_UNSET;
   }
 
+  private meshesWait(): boolean {
+    return this.renderer !== undefined && this.camera === this.orthographic;
+  }
+
+  private resumeMeshes(): void {
+    this.neededMeshListener?.setWaiting?.(false);
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (!record) continue;
+      if (record.needsRebuild) this.placeChunk(record.key, record.page);
+      else this.syncNeeds(record);
+    }
+    const ghost = this.ghostPage;
+    if (ghost && this.ghostNeeds === null) {
+      this.ghostNeeds = pageNeeds(ghost, false);
+      this.neededMeshListener?.hold(
+        this.ghostNeeds.detailedAt(TIER_NEAR),
+        this.ghostNeeds.farAt(TIER_NEAR),
+      );
+    }
+  }
+
+  private pauseMeshes(): void {
+    this.neededMeshListener?.setWaiting?.(true);
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record) this.releaseHolds(record);
+    }
+    if (this.ghostNeeds) {
+      this.release(this.ghostNeeds, TIER_NEAR);
+      this.ghostNeeds = null;
+    }
+  }
+
   private release(needs: ChunkNeeds, tier: number): void {
     this.neededMeshListener?.release(needs.detailedAt(tier), needs.farAt(tier));
   }
@@ -2452,11 +3011,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     existing.retireRows(this.retiredRows);
     existing.detachRows();
     this.chunks.delete(key);
+    this.unindexOwners(existing);
+    this.settleOwners();
     const at = this.chunkList.indexOf(existing);
     if (at >= 0) {
       this.chunkList.copyWithin(at, at + 1);
       this.chunkList.length--;
     }
+    existing.group.visible = true;
     if (this.spareRecords.length < SPARE_CHUNK_RECORDS) this.spareRecords.push(existing);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -2472,6 +3034,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
+    this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
     this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
@@ -2487,6 +3050,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
     }
     return this.ghostMarks;
+  }
+
+  private holdStreets(streets: ReadonlyArray<GhostStreetSide> | null): void {
+    const shown = this.ghostStreets;
+    if (shown) {
+      shown.removeFromParent();
+      shown.geometry.dispose();
+    }
+    this.ghostStreets = streets ? streetArrowMesh(streets, this.ghostStreetMaterial) : null;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -2509,8 +3081,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.fillGhostRows(holder, page);
     this.ghostBodyShown = true;
     this.outlineGhost(holder, page);
+    if (this.ghostStreets) holder.add(this.ghostStreets);
     this.orderGhostChildren(holder);
     this.ghost = holder;
+    if (this.meshesWait()) {
+      if (held) this.release(held, TIER_NEAR);
+      return;
+    }
     if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
       this.ghostNeeds = held;
       return;
@@ -2558,6 +3135,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     if (this.ghostOutline.parent === holder) children[at++] = this.ghostOutline;
     if (this.ghostFootprint.parent === holder) children[at++] = this.ghostFootprint;
+    if (this.ghostStreets?.parent === holder) children[at++] = this.ghostStreets;
     if (at !== children.length) {
       throw new Error(`the ghost holds ${children.length} children but ordered ${at}`);
     }
@@ -2954,6 +3532,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const row = this.ghostStudRows[i];
       if (row) row.mesh.visible = shown && row.active;
     }
+    if (this.ghostStreets) this.ghostStreets.visible = shown;
     this.showGhostFootprint();
   }
 
@@ -2985,7 +3564,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.setMarkers(markers);
   }
 
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins: ReadonlyArray<TrackJoinMarker> = NO_TRACK_JOINS,
+  ): void {
+    if (joins !== this.trackJoins) {
+      this.changed = true;
+      this.trackJoins = joins;
+      this.plan.setTrackJoins(joins);
+    }
     if (markers === this.trackEnds) return;
     this.changed = true;
     this.trackEnds = markers;
@@ -3032,6 +3619,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.overlaysShown = shown;
     this.overlayRoot.visible = shown;
+    for (const [key, preview] of this.chunks) {
+      if (!isCrossingRampPreviewChunk(key)) continue;
+      preview.group.visible = shown;
+      this.plan.setPartPage(key, shown ? preview.page : null);
+      this.staleShadows();
+    }
     this.plan.showOverlays(shown);
     this.configureGround();
     this.showStageExtent();
@@ -3101,11 +3694,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.planOverlayGroup.clear();
     for (const anchored of this.planObjects) disposeTree(anchored.object);
     this.reachBands = [];
-    this.planObjects = overlays.map((overlay) => this.planGroup(overlay));
+    const tables = overlays.flatMap((overlay) => overlay.tables);
+    this.planObjects = overlays.map((overlay) => this.planGroup(overlay, tables));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);
     }
+    this.ground.carryPlanTables(overlays.some((overlay) => overlay.tables.length > 0));
   }
 
   private planTableMaterial(srgb: number): MeshBasicNodeMaterial {
@@ -3114,18 +3709,64 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return material;
   }
 
-  private planGroup(overlay: PlanOverlay): Anchored {
+  private planTables(
+    group: Group,
+    overlay: PlanOverlay,
+    tables: ReadonlyArray<WorldBox>,
+    x: number,
+    z: number,
+  ): void {
+    if (overlay.tables.length === 0) return;
+    const bodies = new PlanQuads();
+    const shadows = new PlanQuads();
+    const rims = new PlanQuads();
+    const tops = new Map<number, PlanQuads>();
+    const backdrop = { depthTest: false, depthWrite: false };
+    for (const table of overlay.tables) {
+      const srgb = table.srgb ?? TABLE_COLOR;
+      const top = tops.get(srgb) ?? new PlanQuads();
+      tops.set(srgb, top);
+      top.flat(table.minX - x, table.minZ - z, table.maxX - x, table.maxZ - z, table.maxY, null);
+      planTableBodyAndRim(bodies, rims, table, openTableEdges(table, tables), x, z, srgb);
+      for (const rect of planTableShadowRects(table, tables))
+        shadows.flat(rect.x0 - x, rect.z0 - z, rect.x1 - x, rect.z1 - z, table.maxY, null);
+    }
+    group.add(
+      bodies.mesh(
+        new MeshBasicNodeMaterial({ vertexColors: true, side: DoubleSide }),
+        PLAN_TABLE_BODY_RENDER_ORDER,
+      ),
+    );
+    if (!shadows.empty) {
+      const shadowMaterial = new MeshBasicNodeMaterial({ depthTest: true, depthWrite: false });
+      shadowMaterial.colorNode = this.ground.planTableShadow();
+      group.add(shadows.mesh(shadowMaterial, PLAN_TABLE_BODY_RENDER_ORDER));
+    }
+    for (const [srgb, top] of tops)
+      group.add(top.mesh(this.planTableMaterial(srgb), PLAN_TABLE_TOP_RENDER_ORDER));
+    group.add(
+      rims.mesh(
+        new MeshBasicNodeMaterial({ ...backdrop, vertexColors: true }),
+        PLAN_TABLE_RIM_RENDER_ORDER,
+      ),
+      planTableEdges(overlay, tables, x, z),
+    );
+  }
+
+  private planGroup(overlay: PlanOverlay, tables: ReadonlyArray<WorldBox>): Anchored {
     const { room } = overlay;
     const x = room.minX;
     const z = room.minZ;
     const group = new Group();
     group.matrixAutoUpdate = false;
     const floorMaterial = new MeshStandardNodeMaterial({
-      color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
       depthTest: false,
       depthWrite: false,
     });
+    floorMaterial.colorNode = this.ground.underlaidTop(
+      overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
+    );
     for (const floor of overlay.floors) {
       const slab = boxMesh(
         { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
@@ -3170,13 +3811,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         ROOM_OUTLINE_COLOR,
       ),
     );
-    const tableMaterials = new Map<number, MeshBasicNodeMaterial>();
-    for (const table of overlay.tables) {
-      const srgb = table.srgb ?? TABLE_COLOR;
-      const material = tableMaterials.get(srgb) ?? this.planTableMaterial(srgb);
-      tableMaterials.set(srgb, material);
-      group.add(planTableTop(table, x, z, material), planTableEdge(table, x, z, srgb));
-    }
+    this.planTables(group, overlay, tables, x, z);
     const obstacleMaterial = translucent(OBSTACLE_COLOR, OBSTACLE_OPACITY);
     for (const obstacle of overlay.obstacles) group.add(boxMesh(obstacle, x, z, obstacleMaterial));
     const markerMaterial = new MeshStandardNodeMaterial({ color: MARKER_COLOR, roughness: 0.6 });
@@ -3668,6 +4303,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.followEye();
     if (this.rebaseCount !== rebases) this.changed = true;
     this.camera = camera;
+    if (cameraChanged && this.renderer !== undefined) {
+      if (flat) this.pauseMeshes();
+      else this.resumeMeshes();
+    }
     if (halfHeightChanged) {
       view[VIEW_PLAN_HALF_HEIGHT] = halfHeight;
       this.fitOrthographic();
@@ -3826,7 +4465,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.farModelList = this.farModelList.filter((node) => node !== existing);
     }
     this.farModelPlacements.delete(id);
-    if (!placement) return;
+    if (!placement) {
+      this.dirtyOwners.add(id + 1);
+      this.settleOwners();
+      return;
+    }
     this.farModelPlacements.set(id, placement);
     const geometries = this.farModelGeometries[placement.modelIndex] ?? [];
     const group = new Group();
@@ -3854,18 +4497,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.farModelNodes.set(id, node);
     this.farModelList.push(node);
     this.farModelHolders.add(group, id);
+    this.dirtyOwners.add(id + 1);
+    this.settleOwners();
   }
 
   private showFarModels(): void {
-    for (let n = 0; n < this.farModelList.length; n++) {
-      const node = this.farModelList[n];
-      if (!node) continue;
+    for (const [id, node] of this.farModelNodes) {
       let anyFar = false;
       for (let k = 0; k < node.chunkKeys.length; k++) {
         const record = this.chunks.get(node.chunkKeys[k] ?? 0);
         if (record?.tier === TIER_FAR) anyFar = true;
       }
-      node.group.visible = this.tiered && anyFar;
+      node.group.visible = this.tiered && anyFar && !this.waitingOwners.has(id + 1);
     }
   }
 
@@ -3890,6 +4533,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.changed = true;
       if (tier !== record.tier) {
         this.staleShadows();
+        this.chunkTiersChanged(record);
+        this.retieredRecords.push(record);
         if (record.needsRebuild) {
           this.rebuildKeys.push(record.key);
           continue;
@@ -3904,6 +4549,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record) this.placeChunk(key, record.page);
     }
     this.rebuildKeys.length = 0;
+    for (const record of this.retieredRecords) {
+      if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
+    }
+    this.retieredRecords.length = 0;
+    this.settleOwners();
   }
 
   private measurePlanScale(): void {
@@ -3955,9 +4605,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (!this.tiered) return TIER_NEAR;
     if (this.forcedTier !== null) return this.forcedTier;
     const studPitchPx = record.studPitchPx;
-    if (studPitchPx >= NEAR_MIN_STUD_PITCH_PX) return TIER_NEAR;
-    if (studPitchPx >= MID_MIN_STUD_PITCH_PX) return TIER_MID;
-    return TIER_FAR;
+    const held = record.tier;
+    const nearFloor =
+      held === TIER_NEAR ? NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE : NEAR_MIN_STUD_PITCH_PX;
+    const midFloor =
+      held === TIER_MID || held === TIER_NEAR
+        ? MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE
+        : MID_MIN_STUD_PITCH_PX;
+    if (studPitchPx >= nearFloor) return TIER_NEAR;
+    return studPitchPx >= midFloor ? TIER_MID : TIER_FAR;
   }
 
   private readTierStats(out: FrameStats): void {
@@ -4030,6 +4686,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.envelope.ribbons,
     );
     this.scene.add(this.plan.root);
+    this.scene.add(this.plan.standIns);
   }
 
   private showLayersFor(flat: boolean): void {
@@ -4042,6 +4699,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.planSelection.show(flat);
     this.planBlockers.show(flat);
     this.plan.root.visible = flat;
+    this.plan.standIns.visible = !flat && this.plan.prepareStandIns();
     for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();

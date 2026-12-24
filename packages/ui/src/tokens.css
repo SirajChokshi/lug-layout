@@ -37,7 +37,9 @@
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
+  --ref-plan-table-rim: #f3e6cc;
   --ref-sky: #d9e6f2;
+  --ref-plan-ground: #e6e9ee;
 
   --surface-canvas: var(--ref-sky);
   --surface-chrome: var(--ref-gray-75);
@@ -117,6 +119,9 @@
   --cue-fits: var(--status-ok);
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
+  --plan-table-rim: var(--ref-plan-table-rim);
+
+  --plan-ground: var(--ref-plan-ground);
 
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -158,9 +163,12 @@
   --menubar-height: 28px;
   --toolstrip-height: 32px;
   --statusbar-height: 28px;
+  --inspector-head-height: 28px;
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-wide-max-width: 1100px;
+  --dialog-chrome-height: 260px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;

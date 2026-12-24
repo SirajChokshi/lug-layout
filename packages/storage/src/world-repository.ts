@@ -148,7 +148,7 @@ export interface IWorldRepository {
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
   sheetSets(id: string): Promise<unknown>;
   putSheetSets(id: string, sets: unknown): Promise<void>;
-  putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
+  putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
@@ -208,10 +208,10 @@ function storedNumber(value: object): number | null {
 }
 
 function transactionBatches(
-  files: ReadonlyArray<LibraryImport>,
-): ReadonlyArray<ReadonlyArray<LibraryImport>> {
-  const batches: LibraryImport[][] = [];
-  let batch: LibraryImport[] = [];
+  files: ReadonlyArray<StoredImport>,
+): ReadonlyArray<ReadonlyArray<StoredImport>> {
+  const batches: StoredImport[][] = [];
+  let batch: StoredImport[] = [];
   let bytes = 0;
   for (const file of files) {
     if (batch.length > 0 && bytes + file.bytes.byteLength > IMPORT_TRANSACTION_BYTES) {
@@ -314,6 +314,7 @@ interface ArchiveTexts {
     readonly shards: ReadonlyArray<ShardEntryV1>;
     readonly consists?: ReadonlyArray<ConsistRecordV1>;
     readonly models?: ReadonlyArray<string>;
+    readonly underlay?: { readonly image: string };
   };
   readonly shards: ReadonlyArray<PlacedRefs>;
 }
@@ -435,19 +436,50 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const values = await this.withIndex((db) =>
       requestResult(db.transaction(WORLD_INDEX_STORE).objectStore(WORLD_INDEX_STORE).getAll()),
     );
-    return indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const listed = indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const tombstoned = await this.tombstonedIds().catch(() => new Set<string>());
+    const leftovers = new Set<string>();
+    for (const world of listed) {
+      if (tombstoned.has(world.id) && !(await this.copyStored(world.id).catch(() => true))) {
+        leftovers.add(world.id);
+      }
+    }
+    return leftovers.size === 0 ? listed : listed.filter((world) => !leftovers.has(world.id));
   }
 
-  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
-    const listed = await this.listed(id);
-    const manifest =
+  private async tombstonedIds(): Promise<Set<string>> {
+    const db = await openExistingDatabase(
+      this.factory,
+      DELETED_WORLDS_DATABASE,
+      [{ name: DELETED_WORLDS_STORE, keyPath: "id" }],
+      1,
+    );
+    if (db === null) return new Set();
+    try {
+      const keys = await requestResult(
+        db.transaction(DELETED_WORLDS_STORE).objectStore(DELETED_WORLDS_STORE).getAllKeys(),
+      );
+      return new Set(keys.map(String));
+    } finally {
+      db.close();
+    }
+  }
+
+  private async copyStored(id: string): Promise<boolean> {
+    return (
       (await this.withExistingWorld(
         id,
         async (db) =>
           (await requestResult(
             db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(MANIFEST_KEY),
           )) > 0,
-      )) ?? false;
+      )) ?? false
+    );
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const listed = await this.listed(id);
+    const manifest = await this.copyStored(id);
     const wanted = [...new Set(imports)];
     const missingImports =
       wanted.length === 0
@@ -818,8 +850,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         });
       }
     }
+    const underlay = manifest.underlay?.image;
+    if (underlay !== undefined && !carried.has(underlay)) {
+      issues.push({
+        path: `${IMPORT_DIRECTORY}${underlay}`,
+        message: "is the floor-plan underlay but missing",
+      });
+    }
     for (const file of imports) {
-      if (!referenced.has(file.sha256)) {
+      if (!referenced.has(file.sha256) && file.sha256 !== underlay) {
         issues.push({ path: importPath(file), message: "is not used by any placement" });
       }
     }
@@ -831,7 +870,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return withImportDatabase(this.factory, use);
   }
 
-  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+  async putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void> {
     if (files.length === 0) return;
     await this.withImports(async (db) => {
       for (const batch of transactionBatches(files)) {

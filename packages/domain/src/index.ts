@@ -24,8 +24,16 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type StreetSide,
 } from "./kernel-roads.ts";
-export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
+export {
+  SLOT_LIVE,
+  World,
+  groupAt,
+  ownerAt,
+  type PlacementHandle,
+  type PlacementLabels,
+} from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -105,6 +113,7 @@ export {
   ConsistLayout,
   consistMembers,
   consistOf,
+  namedConsist,
   consistPoseProblem,
   memberTurned,
   membersSwapped,
@@ -272,13 +281,15 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
-  freeTableName,
   lowestFreePlanName,
   lowestFreeTableNumber,
+  numberedByName,
   placedTableCounts,
   retypedRegion,
   tableName,
   tableNeeds,
+  rememberTableEdit,
+  survivingTables,
   tableTypeRect,
   tableTypeSize,
   turnedTable,
@@ -374,6 +385,7 @@ export {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -695,6 +707,7 @@ export {
   type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
+  KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
