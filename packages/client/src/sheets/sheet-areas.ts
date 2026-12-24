@@ -247,6 +247,19 @@ function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   );
 }
 
+function venueOver(
+  sheet: PlanSheet,
+  crop: LduRect | null,
+): Pick<PlanSheet, "obstacles" | "aisles" | "roadway" | "ramps"> {
+  const over = (rect: LduRect): boolean => crop === null || overlapArea(rect, crop) > 0;
+  return {
+    obstacles: sheet.obstacles.filter(({ rect }) => over(rect)),
+    aisles: sheet.aisles.filter(({ rect }) => over(rect)),
+    roadway: sheet.roadway.filter(over),
+    ramps: sheet.ramps.filter((ramp) => over(ringsBounds(ramp))),
+  };
+}
+
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
@@ -255,6 +268,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
   return {
     sheet: {
       ...sheet,
+      ...venueOver(sheet, crop),
       placements,
       notes: notesOnTable(sheet, table, tables),
       verdict: {
@@ -272,7 +286,11 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
 function tablesView(sheet: PlanSheet): AreaView {
   const placed = placementsBox(sheet.placements);
   const crop = union([...sheet.tables.map((table) => table.surface), ...(placed ? [placed] : [])]);
-  return { sheet: { ...sheet, notes: notesOver(sheet, crop) }, crop, table: null };
+  return {
+    sheet: { ...sheet, ...venueOver(sheet, crop), notes: notesOver(sheet, crop) },
+    crop,
+    table: null,
+  };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {

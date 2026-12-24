@@ -164,7 +164,7 @@ export interface IPlanDrawing {
     layers: ReadonlySet<SheetLayerId>,
     options?: DrawingOptions,
   ): TileLabeller;
-  layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId>;
+  layersOf(sheet: PlanSheet, crop?: LduRect | null): ReadonlyArray<SheetLayerId>;
 }
 
 const DIMENSION_BAND_MM = 18;
@@ -314,6 +314,21 @@ function outerWalls(rooms: ReadonlyArray<LduRect>, cornerLdu: number): ReadonlyA
           [line, to],
         ];
   });
+}
+
+function drawnRooms(sheet: PlanSheet): ReadonlyArray<LduRect> {
+  const rooms = sheet.rooms.filter(isFiniteRect);
+  return (rooms.length > 0 ? rooms : [sheet.room]).filter(isFiniteRect);
+}
+
+function roomShown(sheet: PlanSheet, crop: LduRect | null): boolean {
+  const rooms = drawnRooms(sheet);
+  if (crop === null || !isFiniteRect(crop)) return rooms.length > 0;
+  return outerWalls(rooms, 0).some((wall) => rectsTouch(ringsBounds([wall]), crop));
+}
+
+function rectsTouch(a: LduRect, b: LduRect): boolean {
+  return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
 }
 
 function sheetBounds(sheet: PlanSheet): LduRect {
@@ -880,12 +895,12 @@ export class PlanDrawing implements IPlanDrawing {
     return (denominator) => new DrawingFrame(sheet, framing, denominator).extent;
   }
 
-  layersOf(sheet: PlanSheet): ReadonlyArray<SheetLayerId> {
+  layersOf(sheet: PlanSheet, crop: LduRect | null = null): ReadonlyArray<SheetLayerId> {
     const placed = sheet.placements.filter((placement) => drawableRings(placement.rings));
     const aisles = sheet.aisles.some((aisle) => isFiniteRect(aisle.rect));
     const obstacles = sheet.obstacles.some((obstacle) => isFiniteRect(obstacle.rect));
     const present: Readonly<Record<SheetLayerId, boolean>> = {
-      room: isFiniteRect(sheet.room),
+      room: roomShown(sheet, crop),
       aisles,
       tables: sheet.tables.some((table) => isFiniteRect(table.surface)),
       obstacles,
@@ -1023,8 +1038,8 @@ export class PlanDrawing implements IPlanDrawing {
   }
 
   private roomItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
-    const [first = sheet.room, ...more] = sheet.rooms.filter(isFiniteRect);
-    if (!isFiniteRect(first)) return [];
+    const [first, ...more] = drawnRooms(sheet);
+    if (first === undefined) return [];
     if (more.length === 0) return [rectItem("room", PAINTS.room, frame.localBox(first))];
     const walls = outerWalls([first, ...more], PAINTS.room.strokeMm / 2 / frame.mmPerLdu);
     return [

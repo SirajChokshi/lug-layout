@@ -1849,6 +1849,32 @@ describe("plan errors and warnings on a sheet", () => {
   });
 });
 
+describe("a sheet's legend", () => {
+  it("lists only what the sheet draws: no walls, aisle or pillar beyond the tables it's cropped to, and no placement number on a sheet with no placement", () => {
+    const sheet: PlanSheet = {
+      ...sheetWith([MY_COTTAGE]),
+      aisles: [{ name: "Front", rect: at(0, 900, 3000, 300), side: "public" }],
+      obstacles: [{ name: "Post", rect: at(2800, 1000, 100, 100), kind: "pillar" }],
+    };
+    const legend = (area: SheetSelection["area"], layers = MAIN_PLAN_LAYERS) =>
+      composer
+        .compose(
+          sheet,
+          { kind: "fit", paper: "a4", orientation: "auto" },
+          { ...selection(area), layers },
+        )
+        .pages.flatMap(legendLabels);
+    const beyondTheTables = ["Room walls", "Public aisle", "Pillar (keep clear)"];
+
+    expect({
+      room: beyondTheTables.filter((label) => legend(ROOM_AREA).includes(label)),
+      tables: beyondTheTables.filter((label) => legend(TABLES_AREA).includes(label)),
+      eachTable: beyondTheTables.filter((label) => legend(EACH_TABLE_AREA).includes(label)),
+      trackOnly: legend(ROOM_AREA, ["room", "track", "numbers"]),
+    }).toEqual({ room: beyondTheTables, tables: [], eachTable: [], trackOnly: ["Room walls"] });
+  });
+});
+
 describe("table numbers", () => {
   it("number each table on the table plan and in its schedule by the table's own number, the one its name carries, whatever its place in the list", () => {
     const sheet = { ...sheetWith([]), tables: tableTops(RENUMBERED) };

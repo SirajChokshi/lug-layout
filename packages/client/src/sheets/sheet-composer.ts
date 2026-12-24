@@ -1233,7 +1233,7 @@ export class SheetComposer implements ISheetComposer {
 
   private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, notes: DrawnNotes): Block {
     const layers = this.drawings
-      .layersOf(job.sheet)
+      .layersOf(job.keySheet, job.drawing.crop)
       .filter((layer) => job.layers.has(layer) && (layer !== "notes" || notes.drawn));
     const drawn = job.keySheet.placements.filter(({ rings }) => drawableRings(rings));
     const severities = new Set(drawn.map(({ issue }) => issue?.severity));
