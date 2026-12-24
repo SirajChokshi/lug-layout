@@ -1,3 +1,3 @@
-import { nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
+import { GENERATED_INPUTS_CHECK, nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
 
-export default nodeProjectsWithAllocation("domain");
+export default nodeProjectsWithAllocation("domain", [], [GENERATED_INPUTS_CHECK]);

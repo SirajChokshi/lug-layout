@@ -243,7 +243,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",
   [REASON.mixedSelection]: "the selection mixes different items: copy and paste instead",
@@ -286,10 +285,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.importRunning]: "an import is still running",
-  [REASON.replaceOtherAuthor]: ({ subjects, detail }) =>
-    `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
-  [REASON.replaceOtherName]: ({ subjects }) =>
-    `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
       ? "you cancelled the import"
@@ -306,6 +301,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
+  [REASON.replaceLocked]: ({ subjects }) =>
+    `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",

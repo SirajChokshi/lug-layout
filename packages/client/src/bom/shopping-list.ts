@@ -95,8 +95,10 @@ const MOVED_TO_TITLE = "~Moved to ";
 const LDRAW_UNLISTED_MARK = "~";
 const LDRAW_NAMESPACE = "ldraw:";
 
+const LABEL_ORDER = new Intl.Collator("en", { numeric: true });
+
 function byLabel(a: ShoppingLine, b: ShoppingLine): number {
-  return a.label.localeCompare(b.label, "en", { numeric: true });
+  return LABEL_ORDER.compare(a.label, b.label);
 }
 
 class LineTally {
