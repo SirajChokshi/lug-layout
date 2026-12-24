@@ -1,3 +1,4 @@
+import { magnitude } from "./exact-rational.ts";
 import type { Zeta16 } from "./zeta16.ts";
 
 export interface FloorStuds {
@@ -48,10 +49,6 @@ function basisAt(bits: bigint): FixedBasis {
     bases.set(bits, basis);
   }
   return basis;
-}
-
-function magnitude(value: bigint): bigint {
-  return value < 0n ? -value : value;
 }
 
 function floorOf(

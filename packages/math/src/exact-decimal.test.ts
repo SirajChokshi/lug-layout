@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  addExactDecimal,
-  exactDecimal,
   compareExactDecimal,
   formatExactDecimal,
   isCanonicalExactDecimalText,
-  multiplyExactDecimal,
   parseExactDecimal,
   subtractExactDecimal,
 } from "./exact-decimal.ts";
@@ -29,10 +26,7 @@ describe("exact decimals", () => {
   });
 
   it("refuse arithmetic that would write past the digit bound", () => {
-    const tiny = exactDecimal(1n, 600);
-    expect(() => multiplyExactDecimal(tiny, tiny)).toThrow("writes canonically with more than");
-    const huge = exactDecimal(10n ** 1099n, 0);
-    expect(() => addExactDecimal(huge, multiplyExactDecimal(huge, decimal("9")))).toThrow(
+    expect(() => subtractExactDecimal(decimal("9e1099"), decimal("-9e1099"))).toThrow(
       "writes canonically with more than",
     );
   });
@@ -40,17 +34,6 @@ describe("exact decimals", () => {
   it("compose LDraw literals exactly where Float64 rounds", () => {
     expect(53.1 - 46.9).toBe(6.200000000000003);
     expect(written(subtractExactDecimal(decimal("53.1"), decimal("46.9")))).toBe("6.2");
-    expect(written(addExactDecimal(decimal("0.1"), decimal("0.2")))).toBe("0.3");
-    expect(written(multiplyExactDecimal(decimal("3.1"), decimal("-15.2")))).toBe("-47.12");
-  });
-
-  it("normalize a coefficient and places into one value", () => {
-    expect(exactDecimal(4690n, 2)).toEqual(decimal("46.9"));
-    expect(exactDecimal(0n, 7)).toEqual(decimal("0"));
-    expect(() => exactDecimal(1n, -1)).toThrow("is not a count of decimal places");
-    expect(() => exactDecimal(1n, 1100)).toThrow("is not a count of decimal places");
-    expect(() => exactDecimal(10n ** 1100n, 0)).toThrow("writes canonically with more than");
-    expect(() => exactDecimal(10n ** 5000n, 1)).toThrow("writes canonically with more than");
   });
 
   it("compare by value, whatever the written places", () => {

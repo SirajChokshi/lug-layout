@@ -29,7 +29,7 @@ const INT32_MAX = 2 ** 31 - 1;
 
 const float64Bits = new DataView(new ArrayBuffer(8));
 
-function magnitude(value: bigint): bigint {
+export function magnitude(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
@@ -142,13 +142,6 @@ export function floorExactRational(value: ExactRational): bigint {
   const quotient = value.numerator / value.denominator;
   return value.numerator < 0n && quotient * value.denominator !== value.numerator
     ? quotient - 1n
-    : quotient;
-}
-
-export function ceilExactRational(value: ExactRational): bigint {
-  const quotient = value.numerator / value.denominator;
-  return value.numerator > 0n && quotient * value.denominator !== value.numerator
-    ? quotient + 1n
     : quotient;
 }
 

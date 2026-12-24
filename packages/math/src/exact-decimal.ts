@@ -17,17 +17,6 @@ const MAX_CANONICAL_LENGTH = MAX_DIGITS + "-.".length;
 
 export const EXACT_DECIMAL_ZERO: ExactDecimal = { coefficient: 0n, places: 0 };
 
-export function exactDecimal(coefficient: bigint, places: number): ExactDecimal {
-  if (!Number.isSafeInteger(places) || places < 0 || places >= MAX_DIGITS) {
-    throw new Error(`${places} is not a count of decimal places below ${MAX_DIGITS}`);
-  }
-  const magnitude = coefficient < 0n ? -coefficient : coefficient;
-  if (magnitude >= COEFFICIENT_LIMIT && magnitude >= COEFFICIENT_LIMIT * TEN ** BigInt(places)) {
-    throw new Error(`an exact decimal writes canonically with more than ${MAX_DIGITS} digits`);
-  }
-  return requireWithinDigitBound(normalized(coefficient, places));
-}
-
 function normalized(coefficient: bigint, places: number): ExactDecimal {
   let reduced = coefficient;
   let remaining = places;
@@ -122,18 +111,9 @@ export function isCanonicalExactDecimalText(text: unknown): text is ExactDecimal
   return digits <= MAX_DIGITS;
 }
 
-export function addExactDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
-  const places = Math.max(a.places, b.places);
-  return requireWithinDigitBound(normalized(scaledTo(a, places) + scaledTo(b, places), places));
-}
-
 export function subtractExactDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
   const places = Math.max(a.places, b.places);
   return requireWithinDigitBound(normalized(scaledTo(a, places) - scaledTo(b, places), places));
-}
-
-export function multiplyExactDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
-  return requireWithinDigitBound(normalized(a.coefficient * b.coefficient, a.places + b.places));
 }
 
 export function compareExactDecimal(a: ExactDecimal, b: ExactDecimal): -1 | 0 | 1 {

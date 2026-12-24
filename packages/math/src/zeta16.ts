@@ -100,26 +100,6 @@ export function zeta16ToStuds(value: Zeta16): PlaneStuds {
   };
 }
 
-export function coefficientStudsInto(
-  coefficients: ArrayLike<number>,
-  from: number,
-  out: Float64Array,
-  at: number,
-): void {
-  const c0 = coefficients[from] ?? 0;
-  const c1 = coefficients[from + 1] ?? 0;
-  const c2 = coefficients[from + 2] ?? 0;
-  const c3 = coefficients[from + 3] ?? 0;
-  const c4 = coefficients[from + 4] ?? 0;
-  const c5 = coefficients[from + 5] ?? 0;
-  const c6 = coefficients[from + 6] ?? 0;
-  const c7 = coefficients[from + 7] ?? 0;
-  out[at] =
-    c0 + (c1 - c7) * COS_EIGHTH_TURN + (c2 - c6) * Math.SQRT1_2 + (c3 - c5) * SIN_EIGHTH_TURN;
-  out[at + 1] =
-    c4 + (c3 + c5) * COS_EIGHTH_TURN + (c2 + c6) * Math.SQRT1_2 + (c1 + c7) * SIN_EIGHTH_TURN;
-}
-
 export const ZETA16_EXACT_NUMBER_BOUND = 2 ** 52;
 const EXACT_NUMBER_BOUND = BigInt(ZETA16_EXACT_NUMBER_BOUND);
 const NEGATIVE_EXACT_NUMBER_BOUND = -EXACT_NUMBER_BOUND;
@@ -158,7 +138,7 @@ export function zeta16StudsInto(
   out: Float64Array,
 ): void {
   if (writeZeta16Numbers(value, scratch, 0) && shiftedWithinBound(scratch, shift)) {
-    coefficientStudsInto(scratch, 0, out, 0);
+    writeZeta16NumberStuds(scratch, 0, 0, 0, out);
     return;
   }
   const exact = shift === null ? value : shiftedZeta16(value, shift);

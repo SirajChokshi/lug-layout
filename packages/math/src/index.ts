@@ -33,7 +33,6 @@ export {
 export { planeHypot, planeHypotInto } from "./plane-hypot.ts";
 export {
   addZeta16,
-  coefficientStudsInto,
   conjugateZeta16,
   multiplyZeta16,
   normalizeHeading16,

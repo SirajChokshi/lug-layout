@@ -9,7 +9,6 @@ export const UNROUNDED_TOLERANCE_LDU = 1e-6;
 export const IDENTIFICATION_REPRESENTATION_GUARD_LDU = 1e-9;
 export const IDENTIFICATION_ACCEPTED_DEVIATION_LDU =
   CERTIFIED_RESIDUAL_LIMIT_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU;
-const LDU_PER_STUD = STUD_LDU;
 
 interface PlanePoint {
   readonly x: number;
@@ -188,10 +187,10 @@ export function findZeta16Representation(
 }
 
 export function certifiedZeta16(point: PlanePoint, toleranceLdu: number): Zeta16 | null {
-  const field = findZeta16Representation(point, toleranceLdu / LDU_PER_STUD);
+  const field = findZeta16Representation(point, toleranceLdu / STUD_LDU);
   const certified =
     field !== undefined &&
     field.solutionCount === 1 &&
-    field.residual * LDU_PER_STUD <= CERTIFIED_RESIDUAL_LIMIT_LDU;
+    field.residual * STUD_LDU <= CERTIFIED_RESIDUAL_LIMIT_LDU;
   return certified ? field.coefficients : null;
 }
