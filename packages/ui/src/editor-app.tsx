@@ -98,7 +98,12 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
+import {
+  useEditorSnapshot,
+  useShellSnapshot,
+  useChromeSnapshot,
+  useRefusedClicks,
+} from "./use-editor.ts";
 import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -394,6 +399,7 @@ function EditorShell({
   devReadouts,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
+  const refusedClicks = useRefusedClicks(editor);
   const playSnapshot = usePlaySnapshot(play);
   const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
@@ -551,7 +557,7 @@ function EditorShell({
       data-selection-count={snapshot.selection?.members.length ?? 0}
       data-gesture={snapshot.gesture?.kind ?? ""}
       data-ghost-rot={snapshot.ghostRot}
-      data-refused={snapshot.refusedClicks}
+      data-refused={refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
       data-road-flush={snapshot.roads.flushCells}
