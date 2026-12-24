@@ -55,11 +55,16 @@ const LDRAW_PART_PREFIX = "ldraw:";
 const VECTOR_INTS = 3;
 const SMALL_INTEGER_LIMIT = 2 ** 30;
 const HELD_PLACEMENT = SMALL_INTEGER_LIMIT - 1;
+const GROUP_HELD = 0xffffffff;
+const GROUP_FRAME = GROUP_HELD - 1;
+const GROUP_MEMBERS_TOP = GROUP_FRAME - 1;
+const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
 const CORNERS = 8;
 const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const ORIGIN_BOX: LocalBox = { min: [0, 0, 0], max: [0, 0, 0] };
 
 export interface PinPart {
   readonly part: string;
@@ -99,6 +104,8 @@ const NO_PAIRS: ReadonlyArray<HolePair> = [];
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 
 export interface IHoleWorld {
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
+  uncarry(): void;
   insert(placement: number, model: FaceColumns, pose: LatticePose): void;
   remove(placement: number): void;
   clear(): void;
@@ -169,11 +176,26 @@ function byId(a: PinChoice, b: PinChoice): number {
   return a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0;
 }
 
+function heldSide(placement: number, held: number): boolean {
+  return (
+    placement === held ||
+    (held === GROUP_HELD &&
+      placement <= GROUP_MEMBERS_TOP &&
+      placement > GROUP_MEMBERS_TOP - GROUP_MEMBERS)
+  );
+}
+
 function joinedHeld(joins: readonly [KernelJoin, KernelJoin], held: number): number | null {
   const [first, second] = joins;
-  if (first[0] === held) return second[0];
-  if (second[0] === held) return first[0];
-  return null;
+  const firstHeld = heldSide(first[0], held);
+  const secondHeld = heldSide(second[0], held);
+  if (firstHeld === secondHeld) return null;
+  return firstHeld ? second[0] : first[0];
+}
+
+export interface CarriedModel {
+  readonly model: FaceColumns;
+  readonly pose: LatticePose;
 }
 
 interface MutablePair {
@@ -323,11 +345,18 @@ export class HolePins implements IHolePins {
   private liftingKernel: LayoutKernel | null = null;
   private liftingNear: KernelRegion = this.staleRegion;
   private readonly refs = new Map<string, number>();
+  private readonly pairsFound = new Map<string, MutablePair>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
   private readonly near = emptyRegion();
   private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
   private readonly pinsHeld = { placement: HELD_PLACEMENT, part: 0, near: this.near };
+  private group: {
+    readonly anchor: CarriedModel;
+    readonly members: ReadonlyArray<CarriedModel>;
+    staged: LayoutKernel | null;
+  } | null = null;
+  private carrying = false;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -350,6 +379,75 @@ export class HolePins implements IHolePins {
     return (this.loadingModule || this.measuringPool) && hasTechnicHole(technic);
   }
 
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void {
+    const known = this.group;
+    if (known?.anchor.model !== anchor.model || known.members !== members) {
+      this.unstage();
+      this.group = { anchor, members: members.slice(0, GROUP_MEMBERS), staged: null };
+    }
+    this.carrying = true;
+  }
+
+  uncarry(): void {
+    this.carrying = false;
+    this.unstage();
+  }
+
+  private groupFor(model: FaceColumns): boolean {
+    return this.carrying && this.group !== null && this.group.anchor.model === model;
+  }
+
+  private stage(kernel: LayoutKernel): boolean {
+    const group = this.group;
+    if (!group) return false;
+    if (group.staged === kernel) return true;
+    this.unstage();
+    const anchor = this.keyOf(kernel, group.anchor.model);
+    if (anchor === null) return false;
+    const keys = group.members.map(({ model }) => this.keyOf(kernel, model));
+    if (keys.some((key) => key === null)) return false;
+    group.staged = kernel;
+    kernel.placePart(GROUP_FRAME, anchor, group.anchor.pose);
+    group.members.forEach(({ pose }, index) => {
+      const key = keys[index];
+      if (key !== null && key !== undefined) kernel.placePart(GROUP_MEMBERS_TOP - index, key, pose);
+    });
+    return true;
+  }
+
+  private unstage(): void {
+    const group = this.group;
+    const kernel = group?.staged;
+    if (!group || !kernel) return;
+    kernel.unplacePart(GROUP_FRAME);
+    for (let index = 0; index < group.members.length; index++) {
+      kernel.unplacePart(GROUP_MEMBERS_TOP - index);
+    }
+    group.staged = null;
+  }
+
+  private widenForGroup(near: WidenedRegion, pose: LatticePose): void {
+    const group = this.group;
+    if (!group) return;
+    const back = ((TURNS - group.anchor.pose.rot) % TURNS) as Rot90;
+    const ahead = pose.rot;
+    const turn = ((ahead + back) % TURNS) as Rot90;
+    for (const { model, pose: member } of group.members) {
+      const box = this.boxOf(model);
+      if (!box) continue;
+      const dx = member.x - group.anchor.pose.x;
+      const dz = member.z - group.anchor.pose.z;
+      widenAround(
+        near,
+        box,
+        pose.x + rot90Cos(turn) * dx + rot90Sin(turn) * dz,
+        pose.z - rot90Sin(turn) * dx + rot90Cos(turn) * dz,
+        pose.yPlates + member.yPlates - group.anchor.pose.yPlates,
+        (member.rot + turn) % TURNS,
+      );
+    }
+  }
+
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {
     if (!Number.isInteger(placement) || placement < 0 || placement >= HELD_PLACEMENT) {
       throw new RangeError(
@@ -368,6 +466,9 @@ export class HolePins implements IHolePins {
   }
 
   clear(): void {
+    this.unstage();
+    this.group = null;
+    this.carrying = false;
     for (const placement of this.placed.keys()) this.markStale(placement);
     this.placed.clear();
     this.placedVersion++;
@@ -399,24 +500,29 @@ export class HolePins implements IHolePins {
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
     const kernel = this.kernel;
-    const box = this.boxOf(model);
+    const box = kernel ? this.heldBox(kernel, model) : null;
     if (!kernel || box === null) return 0;
-    const near = this.nearAround(box, pose);
+    const grouped = this.groupFor(model) && this.stage(kernel);
+    const near = this.nearAround(box, pose, grouped);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return 0;
-    const count = kernel.countHeld(this.heldQuery(moving ?? HELD_PLACEMENT, part, pose), near);
+    const count = kernel.countHeld(
+      this.heldQuery(grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT), part, pose),
+      near,
+    );
     return count === "unknown-part" ? 0 : count;
   }
 
   heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null {
     const kernel = this.kernel;
-    const box = this.boxOf(model);
+    const box = kernel ? this.heldBox(kernel, model) : null;
     if (!kernel || box === null) return null;
-    this.flush(kernel, this.nearAround(box, pose));
+    const grouped = this.groupFor(model) && this.stage(kernel);
+    this.flush(kernel, this.nearAround(box, pose, grouped));
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.placement = grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT);
     this.pinsHeld.part = part;
     return this.pinsHeld;
   }
@@ -427,36 +533,43 @@ export class HolePins implements IHolePins {
     moving: number | null,
   ): KernelHeldPins | null {
     const kernel = this.kernel;
-    const box = this.boxOf(model);
+    const box = kernel ? this.heldBox(kernel, model) : null;
     if (!kernel || box === null) return null;
+    const grouped = this.groupFor(model) && this.stage(kernel);
     const near = this.near;
     clearRegion(near);
     const reach = window.cells * STUD_LDU;
+    const across = { x: 0, z: 0, yPlates: 0, rot: 0 };
     for (let turn = 0; turn < window.turns; turn++) {
       const rot = (window.rot + turn) % TURNS;
       for (let corner = 0; corner < CORNERS; corner++) {
-        widenAround(
-          near,
-          box,
-          window.x + (corner & 1 ? reach : -reach),
-          window.z + (corner & 2 ? reach : -reach),
-          window.yPlates + (corner & 4 ? window.plates : -window.plates),
-          rot,
-        );
+        across.x = window.x + (corner & 1 ? reach : -reach);
+        across.z = window.z + (corner & 2 ? reach : -reach);
+        across.yPlates = window.yPlates + (corner & 4 ? window.plates : -window.plates);
+        across.rot = rot;
+        widenAround(near, box, across.x, across.z, across.yPlates, rot);
+        if (grouped) this.widenForGroup(near, across);
       }
     }
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.placement = grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT);
     this.pinsHeld.part = part;
     return this.pinsHeld;
   }
 
-  private nearAround(box: LocalBox, pose: LatticePose): KernelRegion {
+  private heldBox(kernel: LayoutKernel, model: FaceColumns): LocalBox | null {
+    const box = this.boxOf(model);
+    if (box !== null || !this.groupFor(model)) return box;
+    return this.stage(kernel) ? ORIGIN_BOX : null;
+  }
+
+  private nearAround(box: LocalBox, pose: LatticePose, grouped: boolean): KernelRegion {
     const near = this.near;
     clearRegion(near);
     widenAround(near, box, pose.x, pose.z, pose.yPlates, pose.rot);
+    if (grouped) this.widenForGroup(near, pose);
     return near;
   }
 
@@ -530,9 +643,11 @@ export class HolePins implements IHolePins {
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
     const proposals = this.proposalsFor(model, pose, HELD_PLACEMENT);
     if (!proposals) return NO_PAIRS;
-    const pairs = new Map<string, MutablePair>();
+    const held = this.held.placement;
+    const pairs = this.pairsFound;
+    pairs.clear();
     const pairOf = (joins: readonly [KernelJoin, KernelJoin]): MutablePair | null => {
-      const partner = joinedHeld(joins, HELD_PLACEMENT);
+      const partner = joinedHeld(joins, held);
       if (partner === null) return null;
       const found = pairs.get(pairKey(joins)) ?? { partner, joins, choices: [] };
       pairs.set(pairKey(joins), found);
@@ -559,13 +674,17 @@ export class HolePins implements IHolePins {
     placement: number,
   ): KernelProposals | null {
     const kernel = this.kernel;
-    const box = this.boxOf(model);
+    const box = kernel ? this.heldBox(kernel, model) : null;
     if (!kernel || box === null) return null;
-    const near = this.nearAround(box, pose);
+    const grouped = this.groupFor(model) && this.stage(kernel);
+    const near = this.nearAround(box, pose, grouped);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    const proposals = kernel.proposeHeld(this.heldQuery(placement, part, pose), near);
+    const proposals = kernel.proposeHeld(
+      this.heldQuery(grouped ? GROUP_HELD : placement, part, pose),
+      near,
+    );
     return proposals === "unknown-part" ? null : proposals;
   }
 

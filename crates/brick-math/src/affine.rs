@@ -5,6 +5,9 @@ pub struct Affine {
 
 pub type Vec3 = [f64; 3];
 
+pub const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+pub const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
+
 impl Affine {
     pub const IDENTITY: Affine = Affine {
         m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],

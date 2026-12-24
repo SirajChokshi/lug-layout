@@ -935,7 +935,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
   { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
-  { id: "stop-train", title: "Stop the train", group: "Play", keys: [{ key: " " }] },
+  { id: "stop-train", title: "Stop or start the train", group: "Play", keys: [{ key: " " }] },
   { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
 
@@ -1267,10 +1267,7 @@ function playCommandBlocker(
       return play.targetLduPerS > -max ? null : nothingToDo(REASON.topSpeed);
     case "stop-train":
       if (!running) return refused(REASON.notPlaying);
-      if (derailed) return refused(REASON.derailed);
-      return play.targetLduPerS !== 0 || play.speedLduPerS !== 0
-        ? null
-        : nothingToDo(REASON.trainStopped);
+      return derailed ? refused(REASON.derailed) : null;
     case "rerail":
       if (!running) return refused(REASON.notPlaying);
       return derailed ? null : nothingToDo(REASON.notDerailed);
@@ -1983,7 +1980,7 @@ export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
       play.drive(targetLduPerS - PLAY_THROTTLE_STEP_LDU_PER_S);
       return;
     case "stop-train":
-      play.drive(0);
+      play.toggleRun();
       return;
     case "rerail":
       play.rerail();
