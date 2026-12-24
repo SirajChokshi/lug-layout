@@ -380,7 +380,45 @@
   font-size: var(--text-small);
 }
 
+.library > .tool-first-tip,
+.side-panel > .tool-first-tip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--layer-hud);
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-chrome);
+  box-shadow: var(--elevation-2);
+}
+
+.editor > .editor-footer > .tool-first-tip,
+.side-panel > .tool-first-tip {
+  display: none;
+}
+
+.editor:not(:has(> .library[data-open="true"]:not([hidden]))) > .side-panel > .tool-first-tip {
+  display: flex;
+}
+
+.editor:not(
+    :has(> .side-panel[data-open="true"]:not([hidden]), > .library[data-open="true"]:not([hidden]))
+  )
+  > .editor-footer
+  > .tool-first-tip {
+  display: flex;
+}
+
+.side-panel[data-open="false"] > .tool-first-tip,
+.side-panel[hidden] > .tool-first-tip,
+.library[data-open="false"] > .tool-first-tip,
+.library[hidden] > .tool-first-tip {
+  display: none;
+}
+
 .tool-first-tip-text {
+  display: block;
   flex: 0 1 auto;
   min-width: 0;
 }

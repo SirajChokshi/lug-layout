@@ -312,16 +312,6 @@ export function ToolStatus({
   );
   return (
     <>
-      {tip !== null && (
-        <div className="tool-first-tip" data-tool-tip="">
-          <span className="tool-first-tip-text" aria-hidden="true">
-            {tip}
-          </span>
-          <button type="button" className="tool-first-tip-done" onClick={() => toolTips.dismiss()}>
-            Got it
-          </button>
-        </div>
-      )}
       <div className="tool-hud" data-tone={view.tone}>
         <div
           className="tool-status"
@@ -355,6 +345,36 @@ export function ToolStatus({
       </span>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
     </>
+  );
+}
+
+export function ToolTip({
+  snapshot,
+  shellMode,
+  toolTips,
+  welcomeOpen,
+}: Pick<ToolStatusProps, "snapshot" | "shellMode" | "toolTips" | "welcomeOpen">) {
+  const tip = useToolTip(
+    toolTips,
+    snapshot.mode,
+    shellMode,
+    snapshot.status === "ready" && !welcomeOpen,
+  );
+  if (tip === null) return null;
+  return (
+    <div className="tool-first-tip" data-tool-tip="">
+      <span className="tool-first-tip-text" aria-hidden="true">
+        {tip}
+      </span>
+      <button
+        type="button"
+        className="tool-first-tip-done"
+        tabIndex={-1}
+        onClick={() => toolTips.dismiss()}
+      >
+        Got it
+      </button>
+    </div>
   );
 }
 

@@ -5,14 +5,19 @@ test("each tool shows one short tip in the status bar the first time it is used,
   page,
 }) => {
   const editor = await EditorPage.open(page);
-  const tip = page.locator(".editor-footer [data-tool-tip]");
+  const tip = page.locator("[data-tool-tip]:visible");
   await expect(tip).toContainText("Click a piece, or drag to box several.");
 
   await editor.choose(TRACK_ITEM);
   await expect(tip).toContainText("Drag to lay a run of track.");
   const tipBox = await tip.boundingBox();
-  const footerBox = await page.locator(".editor-footer").boundingBox();
-  expect(tipBox && footerBox && tipBox.y >= footerBox.y).toBe(true);
+  const libraryBox = await page.locator(".library").boundingBox();
+  expect(
+    tipBox &&
+      libraryBox &&
+      tipBox.x >= libraryBox.x &&
+      tipBox.x + tipBox.width <= libraryBox.x + libraryBox.width,
+  ).toBe(true);
 
   await tip.getByRole("button", { name: "Got it" }).click();
   await expect(tip).toHaveCount(0);
@@ -39,25 +44,26 @@ test.describe("at 1024×768", () => {
   }) => {
     const editor = await EditorPage.open(page);
     await editor.choose(TRACK_ITEM);
-    await expect(page.locator(".editor-footer [data-tool-tip]")).toBeVisible();
+    await expect(page.locator("[data-tool-tip]:visible")).toBeVisible();
     const clipped = await page.evaluate(() => {
       const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
       const parts = [
         ...document.querySelectorAll<HTMLElement>(
-          ".tool-hud .tool-title, .tool-first-tip-text, .tool-hints li, .status-legal-text, .status-legal a",
+          ".tool-hud .tool-title, .library .tool-first-tip-text, .tool-hints li, .status-legal-text, .status-legal a",
         ),
       ];
       return parts
         .filter((part) => {
           const box = part.getBoundingClientRect();
           const parent = part.parentElement?.getBoundingClientRect();
+          const frame = part.closest(".editor-footer, .library")?.getBoundingClientRect() ?? footer;
           return (
-            footer === undefined ||
+            frame === undefined ||
             parent === undefined ||
             part.scrollWidth > part.clientWidth + 1 ||
-            box.top < footer.top ||
-            box.bottom > footer.bottom ||
-            box.right > footer.right ||
+            box.top < frame.top ||
+            box.bottom > frame.bottom ||
+            box.right > frame.right ||
             box.right > parent.right + 0.5
           );
         })

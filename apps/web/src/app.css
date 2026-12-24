@@ -462,7 +462,10 @@ button.world-flag {
   font-size: var(--text-caption);
 }
 
-.editor-footer:has(> .tool-first-tip) {
+.editor:not(
+    :has(> .side-panel[data-open="true"]:not([hidden]), > .library[data-open="true"]:not([hidden]))
+  )
+  > .editor-footer:has(> .tool-first-tip) {
   max-height: none;
 }
 
@@ -2284,7 +2287,7 @@ button.plan-issue:hover {
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
 .editor[data-showcase="on"] > .editor-footer > .tool-hud,
-.editor[data-showcase="on"] > .editor-footer > .tool-first-tip,
+.editor[data-showcase="on"] .tool-first-tip,
 .editor[data-showcase="on"] > section > .hotbar-dock,
 .editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;
