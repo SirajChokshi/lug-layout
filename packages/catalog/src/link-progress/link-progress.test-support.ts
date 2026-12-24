@@ -16,3 +16,24 @@ export class Peers implements ILinkProgressShare {
     for (const listener of this.listeners) listener();
   }
 }
+
+const encoder = new TextEncoder();
+
+export function pacedBody(
+  chunks: ReadonlyArray<string>,
+  everyMs: number,
+): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      chunks.forEach((chunk, i) => {
+        setTimeout(
+          () => {
+            controller.enqueue(encoder.encode(chunk));
+            if (i === chunks.length - 1) controller.close();
+          },
+          everyMs * (i + 1),
+        );
+      });
+    },
+  });
+}

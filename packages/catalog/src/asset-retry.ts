@@ -9,7 +9,7 @@ const SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1_000;
 const DELTA_SECONDS = /^\d+$/u;
 
-function throttleStatus(status: number): boolean {
+export function throttleStatus(status: number): boolean {
   return status === TOO_MANY_REQUESTS || status === SERVICE_UNAVAILABLE;
 }
 

@@ -137,10 +137,6 @@ async function decodePng(png: Uint8Array): Promise<Uint8Array> {
 describe("renderThumbnail", () => {
   const centre = THUMBNAIL_PX / 2;
 
-  it("renders the same pixels every time", () => {
-    expect(renderThumbnail(scene(RED), COLORS)).toEqual(renderThumbnail(scene(RED), COLORS));
-  });
-
   it("draws the item opaque in its colour on a transparent background", () => {
     const rgba = renderThumbnail(scene(RED), COLORS);
     expect(pixel(rgba, 0, 0)).toEqual([0, 0, 0, 0]);

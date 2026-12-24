@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { LinkProgress } from "./link-progress.ts";
-import { Peers } from "./link-progress.test-support.ts";
+import { pacedBody, Peers } from "./link-progress.test-support.ts";
 import { watchedFetch } from "./watched-fetch.ts";
 
 afterEach(() => {
@@ -9,7 +9,6 @@ afterEach(() => {
 
 const MIRROR_FILE = "https://mirror.test/ldraw/parts/3023b.dat";
 const STATUS_TEXT = "Not Found";
-const encoder = new TextEncoder();
 
 it("answers once the whole body is in, with the server's status, status text, headers and bytes, counting the headers and each chunk as progress and leaving no timer", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -17,26 +16,13 @@ it("answers once the whole body is in, with the server's status, status text, he
   const chunks = ["404: ", "Not ", "Found"];
   const headersAfterMs = 4_000;
   const chunkEveryMs = 1_000;
-  const pacedBody = new ReadableStream<Uint8Array>({
-    start(controller) {
-      chunks.forEach((chunk, i) =>
-        setTimeout(
-          () => {
-            controller.enqueue(encoder.encode(chunk));
-            if (i === chunks.length - 1) controller.close();
-          },
-          headersAfterMs + chunkEveryMs * (i + 1),
-        ),
-      );
-    },
-  });
   const read = watchedFetch(
     () =>
       new Promise((answer) =>
         setTimeout(
           () =>
             answer(
-              new Response(pacedBody, {
+              new Response(pacedBody(chunks, chunkEveryMs), {
                 status: 404,
                 statusText: STATUS_TEXT,
                 headers: { "x-mirror": "raw" },

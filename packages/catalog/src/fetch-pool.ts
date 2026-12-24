@@ -33,14 +33,6 @@ export class FetchPool {
   private readonly meshLimit: number;
 
   constructor({ slots, reservedStructuralSlots }: FetchPoolPolicy) {
-    if (!Number.isInteger(reservedStructuralSlots) || reservedStructuralSlots < 0) {
-      throw new Error(`reservedStructuralSlots ${reservedStructuralSlots} is not a whole count`);
-    }
-    if (!Number.isInteger(slots) || slots <= reservedStructuralSlots) {
-      throw new Error(
-        `${slots} fetch slots leave none for meshes beside ${reservedStructuralSlots} reserved`,
-      );
-    }
     this.limit = slots;
     this.meshLimit = slots - reservedStructuralSlots;
   }

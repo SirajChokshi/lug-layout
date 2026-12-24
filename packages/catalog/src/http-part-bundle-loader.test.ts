@@ -3,9 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AssetResponseError } from "./asset-response-error.ts";
 import { AssetStalledError } from "./asset-stalled-error.ts";
 import { catalogModule } from "./catalog.module.ts";
-import { Peers } from "./link-progress/link-progress.test-support.ts";
+import { pacedBody, Peers } from "./link-progress/link-progress.test-support.ts";
 import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-limit.ts";
-import type { IAssetFetcher } from "./part-bundle.ts";
+import { DEFAULT_FETCH_POOL_POLICY } from "./fetch-pool.ts";
+import type { IAssetFetcher, IPartBundleLoader } from "./part-bundle.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -80,33 +81,38 @@ const RESERVED_STRUCTURAL_SLOTS = 1;
 const MESH_SLOTS = POOL_SLOTS - RESERVED_STRUCTURAL_SLOTS;
 const PINNED = "manifest.3cd92e805bfe8274.json";
 
-it("reads only the manifest its build pins, even when the bucket serves a pointer naming a newer bundle, and names that file when it is unreachable", async () => {
+async function bundleLoader(
+  fetcher: IAssetFetcher,
+  manifestFile = "manifest.json",
+  policy = DEFAULT_FETCH_POOL_POLICY,
+): Promise<IPartBundleLoader> {
   const container = new Container();
   await container.load(catalogModule);
-  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue(PINNED);
+  container.rebind(FETCH_POOL_POLICY).toConstantValue(policy);
+  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue(manifestFile);
+  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
+  return container.get(PART_BUNDLE_LOADER);
+}
+
+it("reads only the manifest its build pins, even when the bucket serves a pointer naming a newer bundle, and names that file when it is unreachable", async () => {
   const fetcher = new BucketFetcher({
     "current/latest.json": '{"manifestFile":"manifest.bbbbbbbbbbbbbbbb.json"}',
     "standard/manifest.bbbbbbbbbbbbbbbb.json": "{}",
   });
-  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
+  const loader = await bundleLoader(fetcher, PINNED);
 
-  await expect(container.get(PART_BUNDLE_LOADER).loadManifest("standard")).rejects.toThrow(
+  await expect(loader.loadManifest("standard")).rejects.toThrow(
     `The part bundle is unreachable: standard/${PINNED} failed: GET standard/${PINNED} failed with 404`,
   );
   expect(fetcher.requested).toEqual([`standard/${PINNED}`]);
 });
 
 it("moves a waiting part mesh load to the end of the queue of its new priority", async () => {
-  const container = new Container();
-  await container.load(catalogModule);
-  container.rebind(FETCH_POOL_POLICY).toConstantValue({
+  const fetcher = new GatedFetcher();
+  const loader = await bundleLoader(fetcher, "manifest.json", {
     slots: POOL_SLOTS,
     reservedStructuralSlots: RESERVED_STRUCTURAL_SLOTS,
   });
-  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
-  const fetcher = new GatedFetcher();
-  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
-  const loader = container.get(PART_BUNDLE_LOADER);
   const load = (file: string, priority: "high" | "low"): Promise<unknown> =>
     loader.loadPartMesh("far", file, priority).catch(() => undefined);
   const inFlight = Array.from({ length: MESH_SLOTS }, (_, i) => `busy-${i}.glb`);
@@ -137,15 +143,9 @@ it("moves a waiting part mesh load to the end of the queue of its new priority",
 });
 
 it("starts a waiting JSON load before the part mesh loads waiting ahead of it", async () => {
-  const container = new Container();
-  await container.load(catalogModule);
-  container
-    .rebind(FETCH_POOL_POLICY)
-    .toConstantValue({ slots: POOL_SLOTS, reservedStructuralSlots: 0 });
-  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
   const fetcher = new GatedFetcher();
-  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
-  const loader = container.get(PART_BUNDLE_LOADER);
+  const policy = { slots: POOL_SLOTS, reservedStructuralSlots: 0 };
+  const loader = await bundleLoader(fetcher, "manifest.json", policy);
   const inFlight = Array.from({ length: POOL_SLOTS }, (_, i) => `busy-${i}.glb`);
   const loads = inFlight.map((file) => settled(loader.loadPartMesh("far", file, "high")));
   loads.push(
@@ -167,12 +167,8 @@ it("starts a waiting JSON load before the part mesh loads waiting ahead of it", 
 });
 
 it("after a failed load, asks for the manifest again instead of replaying the failure", async () => {
-  const container = new Container();
-  await container.load(catalogModule);
-  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
   const fetcher = new FailingFetcher();
-  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
-  const loader = container.get(PART_BUNDLE_LOADER);
+  const loader = await bundleLoader(fetcher);
 
   await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 1");
   await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 2");
@@ -239,22 +235,6 @@ function respondWith(parts: ReadonlyArray<Uint8Array>): void {
         }),
       ),
   );
-}
-
-function pacedBody(chunks: ReadonlyArray<string>, everyMs: number): ReadableStream<Uint8Array> {
-  return new ReadableStream({
-    start(controller) {
-      chunks.forEach((chunk, i) => {
-        setTimeout(
-          () => {
-            controller.enqueue(encoder.encode(chunk));
-            if (i === chunks.length - 1) controller.close();
-          },
-          everyMs * (i + 1),
-        );
-      });
-    },
-  });
 }
 
 it("fails a request that gets no answer for 55 s with an error naming the file, and not before", async () => {

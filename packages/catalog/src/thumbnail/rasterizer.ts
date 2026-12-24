@@ -493,11 +493,9 @@ function colorOf(palette: ReadonlyMap<number, LinearColor>, code: number): Linea
 export function renderThumbnail(
   scene: ThumbnailScene,
   colors: ReadonlyArray<ThumbnailColor>,
-  output = THUMBNAIL_PX,
-  factor = SUPERSAMPLE,
 ): Uint8Array {
   const palette = linearPalette(colors);
-  const size = output * factor;
+  const size = THUMBNAIL_PX * SUPERSAMPLE;
   const camera = frameBox(scene.box, size);
   const toEye: Vec3 = [-camera.forward[0], -camera.forward[1], -camera.forward[2]];
   const target = new Target(size, camera, new Lighting(toEye));
@@ -556,5 +554,5 @@ export function renderThumbnail(
     );
   }
   target.outlineTranslucent();
-  return target.resolve(output, factor);
+  return target.resolve(THUMBNAIL_PX, SUPERSAMPLE);
 }

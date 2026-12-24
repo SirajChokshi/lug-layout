@@ -1,3 +1,5 @@
+import { throttleStatus } from "./asset-retry.ts";
+
 function partFileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
@@ -12,10 +14,8 @@ export class PartLibraryUnanswered extends Error {
   }
 }
 
-const BUSY_STATUSES: ReadonlySet<number> = new Set([429, 503]);
-
 function isBusy(status: number | null): boolean {
-  return status !== null && BUSY_STATUSES.has(status);
+  return status !== null && throttleStatus(status);
 }
 
 export class PartLibraryUnserved extends Error {
