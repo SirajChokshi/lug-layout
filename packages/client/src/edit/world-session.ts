@@ -779,12 +779,16 @@ const MODELS_GRACE_MS = 2000;
 
 class OpeningModels {
   private readonly settled = new Set<string>();
+  private readonly refused = new Set<string>();
   readonly refusals: string[] = [];
 
   constructor(private readonly awaited: ReadonlySet<string>) {}
 
   settle(sha256: string, refusal: string | null): boolean {
-    if (refusal !== null) this.refusals.push(refusal);
+    if (refusal !== null) {
+      this.refusals.push(refusal);
+      this.refused.add(sha256);
+    }
     if (!this.awaited.has(sha256)) return false;
     this.settled.add(sha256);
     return true;
@@ -794,20 +798,22 @@ class OpeningModels {
     return { models: this.awaited.size, imported: this.settled.size };
   }
 
-  waiting(): ReadonlySet<string> {
-    return new Set([...this.awaited].filter((sha256) => !this.settled.has(sha256)));
+  notIn(): ReadonlySet<string> {
+    return new Set(
+      [...this.awaited].filter((sha256) => !this.settled.has(sha256) || this.refused.has(sha256)),
+    );
   }
 }
 
-function withoutRulersOn(stored: StoredContents, waiting: ReadonlySet<string>): StoredContents {
-  const onWaiting = (ref: string): boolean => {
+function withoutRulersOn(stored: StoredContents, notIn: ReadonlySet<string>): StoredContents {
+  const onOneNotIn = (ref: string): boolean => {
     const sha256 = importedSha256(ref);
-    return sha256 !== null && waiting.has(sha256);
+    return sha256 !== null && notIn.has(sha256);
   };
   const notes = stored.notes.filter(
     (note) =>
       note.kind !== "ruler" ||
-      ![note.from, note.to].some((end) => end.on === "model" && onWaiting(end.ref)),
+      ![note.from, note.to].some((end) => end.on === "model" && onOneNotIn(end.ref)),
   );
   return notes.length === stored.notes.length ? stored : { ...stored, notes };
 }
@@ -2509,7 +2515,7 @@ export class WorldSession implements IWorldSession {
     if (inTime) {
       await importing;
     }
-    const shown = inTime ? contents : withoutRulersOn(contents, opened.waiting());
+    const shown = withoutRulersOn(contents, opened.notIn());
     await this.loadShards(id, stored.value, shown, started, opening, held, underlay);
     if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
     this.keptModels = kept;
@@ -2551,7 +2557,10 @@ export class WorldSession implements IWorldSession {
     const numbered = await importing;
     if (this.openingModels !== opened) return;
     if (arrival !== null) {
-      const issues = await this.editedWorld().addArrived(manifest.name, arrival.notes);
+      const issues = await this.editedWorld().addArrived(
+        manifest.name,
+        arrival.notes && withoutRulersOn(arrival.notes, opened.notIn()),
+      );
       if (issues.length > 0) throw new Error(issueText(issues));
     }
     const keptNumbered = await importKept();
