@@ -5,9 +5,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
-import { bakedRolling } from "./library-bake-rolling.ts";
+import { bakedRolling, GeometryRails } from "./library-bake-rolling.ts";
+import { printMismatches, runShard } from "./parity-harness.ts";
 
 const LIBRARY_KEY = "track-geometry-parity";
 const PART_FOLDER = "parts/";
@@ -16,7 +17,6 @@ const PART_EXTENSION = ".dat";
 const BUNDLE_PART_PREFIX = "ldraw:";
 const NATIVE_BATCH_PARTS = 100;
 const WASM_BATCH_PARTS = 16;
-const MISMATCHES_SHOWN = 20;
 const PER_PART_OPS = ["ends", "gate-candidates", "rail-profiles", "library-survey"] as const;
 const WHEELSET_MARK = "#";
 
@@ -37,14 +37,6 @@ const CatalogReport = v.object({
   contactColors: v.array(v.number()),
 });
 const GatePool = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
-const GeometryRails = v.object({
-  rails: v.array(
-    v.object({
-      part: v.string(),
-      railHeads: v.array(v.object({ from: v.string(), to: v.string() })),
-    }),
-  ),
-});
 const SurveyRows = v.array(
   v.looseObject({
     part: v.string(),
@@ -305,20 +297,6 @@ async function measuredImports(
   return { identical, rows, measured, mismatches };
 }
 
-function runWorker(job: ShardJob): Promise<ShardResult> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: job,
-      execArgv: process.execArgv,
-    });
-    worker.once("message", (result: ShardResult) => resolve(result));
-    worker.once("error", reject);
-    worker.once("exit", (code) => {
-      if (code !== 0) reject(new Error(`parity worker exited with ${code}`));
-    });
-  });
-}
-
 function compared(
   what: string,
   expected: ReadonlyArray<PartRow>,
@@ -428,7 +406,7 @@ async function main(): Promise<void> {
   for (const [i, batch] of importBatches.entries()) shardBatches[i % workers]?.push(batch);
   const results = await Promise.all(
     shards.map((ops, shard) =>
-      runWorker({
+      runShard<ShardResult>(import.meta.url, {
         wasm: values.wasm,
         ldraw: values.ldraw,
         catalogParts,
@@ -469,10 +447,7 @@ async function main(): Promise<void> {
   process.stdout.write(
     `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, ${measured.identical} of ${measured.rows} third-party curves imported as a user's own part (${measured.measured} measured as curves), and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
   );
-  for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
-    process.stdout.write(`  ${mismatch}\n`);
-  if (mismatches.length > MISMATCHES_SHOWN)
-    process.stdout.write(`  and ${mismatches.length - MISMATCHES_SHOWN} more\n`);
+  printMismatches(mismatches);
   if (mismatches.length > 0 || imports.identical === 0) process.exitCode = 1;
 }
 

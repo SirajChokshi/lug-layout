@@ -21,7 +21,7 @@ export function testShardFrom(value: string | undefined): TestShard | null {
   return { index, count };
 }
 
-function median(values: ReadonlyArray<number>): number | undefined {
+export function median(values: ReadonlyArray<number>): number | undefined {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length === 0) return undefined;

@@ -1,16 +1,17 @@
 import { BrickCompiler, bakeFaces } from "@brr/import";
 import { decodePlanGlyph } from "@brr/schema/bundle";
-import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
-import { readdir, readFile } from "node:fs/promises";
+import { issueText } from "@brr/schema/decode";
+import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
+import { libraryPaths, printMismatches, runShard, sameBytes } from "./parity-harness.ts";
+import { decodedFile } from "./decoded-file.ts";
 
 const LISTING_FILE = "glyphs.json";
 const LIBRARY_KEY = "glyph-parity";
-const MISMATCHES_SHOWN = 20;
 const NO_FACE_PART = 0;
 
 const NativeOptions = v.strictObject({
@@ -48,24 +49,6 @@ interface ShardResult {
   decoded: number;
   glyphBytes: number;
   readonly mismatches: string[];
-}
-
-function json(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
-
-async function libraryPaths(root: string): Promise<Map<string, string>> {
-  const paths = new Map<string, string>();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const path = join(entry.parentPath, entry.name);
-    paths.set(relative(root, path).replaceAll("\\", "/").toLowerCase(), path);
-  }
-  return paths;
 }
 
 async function compareShard(job: ShardJob): Promise<ShardResult> {
@@ -120,20 +103,6 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
   return result;
 }
 
-function runWorker(job: ShardJob): Promise<ShardResult> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: job,
-      execArgv: process.execArgv,
-    });
-    worker.once("message", (result: ShardResult) => resolve(result));
-    worker.once("error", reject);
-    worker.once("exit", (code) => {
-      if (code !== 0) reject(new Error(`glyph parity worker exited with ${code}`));
-    });
-  });
-}
-
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -149,13 +118,10 @@ async function main(): Promise<void> {
   });
   const workers = Number(values.workers);
   const started = performance.now();
-  const listing = decodedOrThrow(
-    decode(NativeGlyphs, json(await readFile(join(values.native, LISTING_FILE)))),
-    LISTING_FILE,
-  );
+  const listing = await decodedFile(NativeGlyphs, join(values.native, LISTING_FILE));
   const results = await Promise.all(
     Array.from({ length: workers }, (_, worker) =>
-      runWorker({
+      runShard<ShardResult>(import.meta.url, {
         native: values.native,
         root: values.root,
         wasm: values.wasm,
@@ -172,11 +138,7 @@ async function main(): Promise<void> {
   process.stdout.write(
     `plan glyph parity: ${sum((r) => r.identical)} of ${listing.models.length} models identical between the native bake and the shipped WASM compiler (glyphs and glyph issues); ${sum((r) => r.decoded)} glyphs, ${sum((r) => r.glyphBytes)} bytes, decoded by @brr/schema; ${seconds} s on ${workers} workers\n`,
   );
-  for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
-    process.stdout.write(`  ${mismatch}\n`);
-  if (mismatches.length > MISMATCHES_SHOWN) {
-    process.stdout.write(`  and ${mismatches.length - MISMATCHES_SHOWN} more\n`);
-  }
+  printMismatches(mismatches);
   if (mismatches.length > 0) process.exitCode = 1;
 }
 

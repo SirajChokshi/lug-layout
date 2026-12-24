@@ -26,8 +26,8 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type * as v from "valibot";
 import { producedLdrawColors, type ProducedColorsOf } from "./produced-elements.ts";
+import { decodedFile } from "../decoded-file.ts";
 
 const LOD = "standard";
 const RECORDS_URL = "file:///library-bake/";
@@ -118,11 +118,32 @@ async function localLibraryConnectors(
   );
 }
 
-async function decodedFile<TSchema extends v.GenericSchema>(
-  schema: TSchema,
-  path: string,
-): Promise<v.InferOutput<TSchema>> {
-  return decodedOrThrow(decode(schema, JSON.parse(await readFile(path, "utf8"))), path);
+export type BundleParts = Pick<
+  Bundle,
+  "directory" | "source" | "parts" | "colors" | "elements" | "producedColors"
+>;
+
+async function readParts(root: string) {
+  const directory = join(root, LOD);
+  const index = await decodedFile(BundleIndex, join(directory, "manifest.json"));
+  const [table, crosswalk] = await Promise.all([
+    decodedFile(PartTableFile, join(directory, index.partTable.file)),
+    decodedFile(CrosswalkFile, join(directory, index.crosswalk.file)),
+  ]);
+  const elements = await elementTablesOf(directory, index, crosswalk);
+  const opened: BundleParts = {
+    directory,
+    source: index.source,
+    parts: new Map(table.parts.map((part) => [part.id, part])),
+    colors: index.colors,
+    elements,
+    producedColors: producedLdrawColors(elements.crosswalk, elements.existence, index.colors),
+  };
+  return { index, table, opened };
+}
+
+export async function openBundleParts(root: string): Promise<BundleParts> {
+  return (await readParts(root)).opened;
 }
 
 export async function openBundle(
@@ -130,16 +151,13 @@ export async function openBundle(
   recordsRoot: string,
   libraryConnectorsRoot: string,
 ): Promise<Bundle> {
-  const directory = join(root, LOD);
-  const index = await decodedFile(BundleIndex, join(directory, "manifest.json"));
+  const { index, table, opened } = await readParts(root);
+  const { directory } = opened;
   if (!index.compiler) throw new Error(`bundle ${index.bundleVersion} ships no compiler`);
-  const [table, crosswalk, wasm, vocabulary] = await Promise.all([
-    decodedFile(PartTableFile, join(directory, index.partTable.file)),
-    decodedFile(CrosswalkFile, join(directory, index.crosswalk.file)),
+  const [wasm, vocabulary] = await Promise.all([
     engineModuleBytes("compiler"),
     decodedFile(SectionVocabularyFile, join(directory, index.compiler.sectionVocabulary.file)),
   ]);
-  const elements = await elementTablesOf(directory, index, crosswalk);
   const records = await localRecords(recordsRoot, index.compiler.libraryBake);
   const libraryConnectors = await localLibraryConnectors(
     libraryConnectorsRoot,
@@ -151,12 +169,11 @@ export async function openBundle(
     index.compiler.sectionVocabulary.sha256,
   );
   return {
-    directory,
+    ...opened,
     records,
     libraryConnectors,
     recordsIndex: records === null ? null : (index.compiler.libraryBake?.sha256 ?? null),
     version: index.bundleVersion,
-    source: index.source,
     compiler: await WebAssembly.compile(wasm),
     connectors:
       libraryConnectors === null
@@ -168,11 +185,7 @@ export async function openBundle(
               sectionVocabulary: index.compiler.sectionVocabulary.sha256,
             }),
           ),
-    parts: new Map(table.parts.map((part) => [part.id, part])),
-    colors: index.colors,
-    elements,
-    producedColors: producedLdrawColors(elements.crosswalk, elements.existence, index.colors),
-    bricklinkParts: crosswalk.bricklinkParts,
+    bricklinkParts: opened.elements.crosswalk.bricklinkParts,
     job: {
       lod: LOD,
       source: index.source,
@@ -188,29 +201,6 @@ export async function openBundle(
       vehicles: index.compiler.vehicles ?? null,
       track: importTrackContext(index),
     },
-  };
-}
-
-export type BundleParts = Pick<
-  Bundle,
-  "directory" | "source" | "parts" | "colors" | "elements" | "producedColors"
->;
-
-export async function openBundleParts(root: string): Promise<BundleParts> {
-  const directory = join(root, LOD);
-  const index = await decodedFile(BundleIndex, join(directory, "manifest.json"));
-  const [table, crosswalk] = await Promise.all([
-    decodedFile(PartTableFile, join(directory, index.partTable.file)),
-    decodedFile(CrosswalkFile, join(directory, index.crosswalk.file)),
-  ]);
-  const elements = await elementTablesOf(directory, index, crosswalk);
-  return {
-    directory,
-    source: index.source,
-    parts: new Map(table.parts.map((part) => [part.id, part])),
-    colors: index.colors,
-    elements,
-    producedColors: producedLdrawColors(elements.crosswalk, elements.existence, index.colors),
   };
 }
 

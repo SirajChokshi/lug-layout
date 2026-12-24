@@ -1,8 +1,6 @@
 import { BrickCompiler } from "@brr/import";
 import {
   decodePlanGlyph,
-  LibraryBakeBucket,
-  LibraryBakeIndex,
   libraryBakeBucket,
   SectionVocabularyFile,
   type CompilerConnectorInputs,
@@ -10,20 +8,25 @@ import {
   type LibraryBakeOptions,
   type LibraryBakePart,
 } from "@brr/schema/bundle";
-import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
-import { readdir, readFile } from "node:fs/promises";
+import { issueText } from "@brr/schema/decode";
+import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
+import { libraryPaths, printMismatches, runShard, sameBytes } from "./parity-harness.ts";
+import { decodedFile } from "./decoded-file.ts";
+import {
+  LIBRARY_BAKE_INDEX_FILE,
+  libraryBakeBucket as libraryBakeBucketFile,
+  libraryBakeIndex,
+} from "./library-bake-rolling.ts";
 
-const INDEX_FILE = "library-bake.json";
 const PART_ID_PREFIX = "ldraw:";
 const PART_EXTENSION = ".dat";
 const LIBRARY_KEY = "library-bake-parity";
 const BATCH_PARTS = 64;
-const MISMATCHES_SHOWN = 20;
 
 const InferredConnectors = v.object({ cavityProbe: v.string() });
 
@@ -47,24 +50,6 @@ interface ShardResult {
   readonly identical: number;
   readonly glyphs: number;
   readonly mismatches: ReadonlyArray<string>;
-}
-
-function json(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
-
-async function libraryPaths(root: string): Promise<Map<string, string>> {
-  const paths = new Map<string, string>();
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const path = join(entry.parentPath, entry.name);
-    paths.set(relative(root, path).replaceAll("\\", "/").toLowerCase(), path);
-  }
-  return paths;
 }
 
 function reference(id: string): string {
@@ -164,16 +149,10 @@ async function expectedParts(records: string): Promise<{
   readonly options: LibraryBakeOptions;
   readonly expected: ReadonlyArray<Expected>;
 }> {
-  const index = decodedOrThrow(
-    decode(LibraryBakeIndex, json(await readFile(join(records, INDEX_FILE)))),
-    INDEX_FILE,
-  );
+  const index = await libraryBakeIndex(records);
   const expected: Expected[] = Object.entries(index.failed).map(([id, failed]) => ({ id, failed }));
   for (const [bucket, file] of index.buckets.entries()) {
-    const listed = decodedOrThrow(
-      decode(LibraryBakeBucket, json(await readFile(join(records, file)))),
-      file,
-    );
+    const listed = await libraryBakeBucketFile(records, file);
     if (listed.bucket !== bucket)
       throw new Error(`${file} holds bucket ${listed.bucket}, not ${bucket}`);
     for (const [id, part] of Object.entries(listed.parts)) {
@@ -191,32 +170,12 @@ async function inferenceInputs(
   vocabularyPath: string,
   inferredPath: string,
 ): Promise<InferenceInputs> {
-  const vocabulary = decodedOrThrow(
-    decode(SectionVocabularyFile, json(await readFile(vocabularyPath))),
-    vocabularyPath,
-  );
-  const inferred = decodedOrThrow(
-    decode(InferredConnectors, json(await readFile(inferredPath))),
-    inferredPath,
-  );
+  const vocabulary = await decodedFile(SectionVocabularyFile, vocabularyPath);
+  const inferred = await decodedFile(InferredConnectors, inferredPath);
   return {
     sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
     cavityProbe: inferred.cavityProbe,
   };
-}
-
-function runWorker(job: ShardJob): Promise<ShardResult> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: job,
-      execArgv: process.execArgv,
-    });
-    worker.once("message", (result: ShardResult) => resolve(result));
-    worker.once("error", reject);
-    worker.once("exit", (code) => {
-      if (code !== 0) reject(new Error(`parity worker exited with ${code}`));
-    });
-  });
 }
 
 async function main(): Promise<void> {
@@ -237,13 +196,13 @@ async function main(): Promise<void> {
   const started = performance.now();
   const { options, expected } = await expectedParts(values.records);
   const { colors } = options;
-  if (colors === undefined) throw new Error(`${INDEX_FILE} records no colours`);
+  if (colors === undefined) throw new Error(`${LIBRARY_BAKE_INDEX_FILE} records no colours`);
   const inference = await inferenceInputs(values.vocabulary, values.inferred);
   const shards = Array.from({ length: workers }, (): Expected[] => []);
   for (const [i, part] of expected.entries()) shards[i % workers]?.push(part);
   const results = await Promise.all(
     shards.map((shard) =>
-      runWorker({
+      runShard<ShardResult>(import.meta.url, {
         records: values.records,
         wasm: values.wasm,
         ldraw: values.ldraw,
@@ -261,11 +220,7 @@ async function main(): Promise<void> {
   process.stdout.write(
     `library bake parity: ${identical} of ${expected.length} parts identical between the native pipeline and the shipped WASM compiler (records, standard GLBs, plan glyphs and failures), ${glyphs} glyphs decoded by @brr/schema, in ${seconds} s on ${workers} workers\n`,
   );
-  for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
-    process.stdout.write(`  ${mismatch}\n`);
-  if (mismatches.length > MISMATCHES_SHOWN) {
-    process.stdout.write(`  and ${mismatches.length - MISMATCHES_SHOWN} more\n`);
-  }
+  printMismatches(mismatches);
   if (identical !== expected.length) process.exitCode = 1;
 }
 

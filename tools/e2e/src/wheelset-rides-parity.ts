@@ -12,19 +12,17 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import * as v from "valibot";
-import { libraryBakeBucket, libraryBakeIndex, servedRolling } from "./library-bake-rolling.ts";
+import {
+  libraryBakeBucket,
+  libraryBakeIndex,
+  servedRolling,
+  GeometryRails,
+} from "./library-bake-rolling.ts";
+import { decodedFile } from "./decoded-file.ts";
 
 const MISMATCHES_SHOWN = 20;
 
 const NativeReply = v.object({ wheelsets: CompilerWheelsetRides.entries.wheelsets });
-const GeometryRails = v.object({
-  rails: v.array(
-    v.object({
-      part: v.string(),
-      railHeads: v.array(v.object({ from: v.string(), to: v.string() })),
-    }),
-  ),
-});
 
 const CURVE_END_DENOMINATOR = "3849315274119504034253125";
 
@@ -49,10 +47,7 @@ function band(inner: ExactRationalText, outer: ExactRationalText): RidesHead["ba
 }
 
 async function railHeads(): Promise<ReadonlyArray<RidesHead>> {
-  const geometry = decodedOrThrow(
-    decode(GeometryRails, JSON.parse(await readFile(values.geometry, "utf8"))),
-    values.geometry,
-  );
+  const geometry = await decodedFile(GeometryRails, values.geometry);
   return geometry.rails.map((rail) => {
     const outward = rail.railHeads.find((head) => !head.from.startsWith("-"));
     if (outward === undefined) throw new Error(`rail ${rail.part} has no +side head`);

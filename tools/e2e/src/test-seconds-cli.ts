@@ -1,16 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { reportTests, type Report } from "./report-tests.ts";
+import { median } from "./test-shards.ts";
 
 const TEST_SECONDS_FILE = new URL("../test-seconds.json", import.meta.url);
 const MILLISECONDS_PER_SECOND = 1000;
-
-function median(values: ReadonlyArray<number>): number {
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1
-    ? (sorted[middle] ?? 0)
-    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
-}
 
 const reports = process.argv.slice(2);
 if (reports.length === 0) {
@@ -29,7 +22,7 @@ for (const path of reports) {
 const seconds = Object.fromEntries(
   [...runsOfTest]
     .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([test, runs]) => [test, Math.round(median(runs) / MILLISECONDS_PER_SECOND)]),
+    .map(([test, runs]) => [test, Math.round((median(runs) ?? 0) / MILLISECONDS_PER_SECOND)]),
 );
 writeFileSync(TEST_SECONDS_FILE, `${JSON.stringify(seconds, null, 2)}\n`);
 process.stdout.write(

@@ -1,14 +1,24 @@
 import { LibraryBakeBucket, LibraryBakeIndex, PartRolling } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { open, readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
+import { decodedFile } from "./decoded-file.ts";
 
-const LIBRARY_BAKE_INDEX_FILE = "library-bake.json";
+export const LIBRARY_BAKE_INDEX_FILE = "library-bake.json";
 const GLB_PREFIX_BYTES = 20;
 const GLB_JSON_LENGTH_OFFSET = 12;
 
 const GlbExtras = v.object({ extras: v.optional(v.object({ rolling: v.optional(PartRolling) })) });
+
+export const GeometryRails = v.object({
+  rails: v.array(
+    v.object({
+      part: v.string(),
+      railHeads: v.array(v.object({ from: v.string(), to: v.string() })),
+    }),
+  ),
+});
 
 export async function servedRolling(path: string): Promise<PartRolling | undefined> {
   const file = await open(path);
@@ -28,21 +38,12 @@ export async function servedRolling(path: string): Promise<PartRolling | undefin
   }
 }
 
-export async function libraryBakeIndex(bake: string): Promise<LibraryBakeIndex> {
-  return decodedOrThrow(
-    decode(
-      LibraryBakeIndex,
-      JSON.parse(await readFile(join(bake, LIBRARY_BAKE_INDEX_FILE), "utf8")),
-    ),
-    LIBRARY_BAKE_INDEX_FILE,
-  );
+export function libraryBakeIndex(bake: string): Promise<LibraryBakeIndex> {
+  return decodedFile(LibraryBakeIndex, join(bake, LIBRARY_BAKE_INDEX_FILE));
 }
 
-export async function libraryBakeBucket(bake: string, file: string): Promise<LibraryBakeBucket> {
-  return decodedOrThrow(
-    decode(LibraryBakeBucket, JSON.parse(await readFile(join(bake, file), "utf8"))),
-    file,
-  );
+export function libraryBakeBucket(bake: string, file: string): Promise<LibraryBakeBucket> {
+  return decodedFile(LibraryBakeBucket, join(bake, file));
 }
 
 export async function bakedRolling(
