@@ -2371,6 +2371,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-apron-halt.ldr` | `` | Brick Railroad tests, a user's own halt module with a one-stud apron on its right edge | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-articulated-turntable-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-bakery-modular.ldr` | `` | lug-layout revival proof | (no !LICENSE line) |  |
+| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-path.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-panel.dat` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2386,8 +2388,6 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-hose-yard.mpd` | `my-curved-hose.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-cable.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-band.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
-| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/import/test-data/my-cable-yard.mpd` | `my-cable-path.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
