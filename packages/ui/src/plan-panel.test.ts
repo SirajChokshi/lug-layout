@@ -8,6 +8,7 @@ import {
   PLAN_SHEET_SERVICE,
   roomOriginCentredOn,
   SHEET_SETS,
+  UNDERLAY_SERVICE,
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
@@ -85,6 +86,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       plans: container.get(PLAN_SERVICE),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
+      underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
       readOnly: false,
       armedType: null,
@@ -593,6 +595,7 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Print sheets",
     "Save plan file",
     "Open plan file",
+    "Floor plan underlay",
   ]);
 });
 
@@ -654,6 +657,7 @@ it.each([
           plans: container.get(PLAN_SERVICE),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
+          underlay: container.get(UNDERLAY_SERVICE),
           ready: true,
           readOnly: false,
           armedType: null,
@@ -728,6 +732,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         plans: container.get(PLAN_SERVICE),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
+        underlay: container.get(UNDERLAY_SERVICE),
         ready: true,
         readOnly: false,
         armedType: null,
@@ -774,6 +779,7 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
         plans: container.get(PLAN_SERVICE),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
+        underlay: container.get(UNDERLAY_SERVICE),
         ready: true,
         readOnly: false,
         armedType: null,
