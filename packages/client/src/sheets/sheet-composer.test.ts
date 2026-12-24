@@ -1793,6 +1793,27 @@ describe("plan errors and warnings on a sheet", () => {
       legend: ["Placement with a plan error (see key)", "Placement with a plan warning (see key)"],
     });
   });
+
+  it("leave a mark out of the legend when the only placement carrying it is on a layer the sheet leaves out", () => {
+    const sheet = sheetWith([
+      { ...MY_COTTAGE, issue: { severity: "error", rules: ["off the tables"] } },
+      MY_STRAIGHT,
+    ]);
+    const marked = (layers: SheetSelection["layers"]) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "whole" },
+        { ...selection(ROOM_AREA), layers },
+      ).pages;
+      if (!page) throw new Error("a whole sheet has a page");
+      return legendLabels(page).filter((label) => label.startsWith("Placement with"));
+    };
+
+    expect({
+      track: marked(["room", "track", "numbers"]),
+      models: marked(["room", "models", "numbers"]),
+    }).toEqual({ track: [], models: ["Placement with a plan error (see key)"] });
+  });
 });
 
 describe("table numbers", () => {

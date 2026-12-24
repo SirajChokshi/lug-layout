@@ -23,6 +23,7 @@ import {
 } from "./paper.ts";
 import {
   GEOMETRY_LAYERS,
+  drawableRings,
   drawsStudGrid,
   segmentLayer,
   type DrawingOptions,
@@ -1230,15 +1231,13 @@ export class SheetComposer implements ISheetComposer {
     };
   }
 
-  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, drawn: DrawnNotes): Block {
+  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, notes: DrawnNotes): Block {
     const layers = this.drawings
       .layersOf(job.sheet)
-      .filter((layer) => job.layers.has(layer) && (layer !== "notes" || drawn.drawn));
-    const drawsPlacements = layers.includes("models") || layers.includes("track");
-    const severities = new Set(job.sheet.placements.map(({ issue }) => issue?.severity));
-    const marks = (["error", "warning"] as const).filter(
-      (severity) => drawsPlacements && severities.has(severity),
-    );
+      .filter((layer) => job.layers.has(layer) && (layer !== "notes" || notes.drawn));
+    const drawn = job.keySheet.placements.filter(({ rings }) => drawableRings(rings));
+    const severities = new Set(drawn.map(({ issue }) => issue?.severity));
+    const marks = (["error", "warning"] as const).filter((severity) => severities.has(severity));
     const all: ReadonlyArray<LegendExtra> = [...marks, ...extras];
     const { heights } = job;
     if (!heights || !layers.includes("tables")) {
