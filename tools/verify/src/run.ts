@@ -21,7 +21,7 @@ function readPasses(file: string): ReadonlyArray<StepResult> {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StepResult[]) : [];
 }
 
-function runStep(step: Step, log: string): Promise<StepResult> {
+function runStep(step: Step, inputs: string, head: string, log: string): Promise<StepResult> {
   const started = performance.now();
   return new Promise((resolve, reject) => {
     const stream = createWriteStream(log);
@@ -40,6 +40,8 @@ function runStep(step: Step, log: string): Promise<StepResult> {
           command: step.command,
           exitCode: exitCode ?? 1,
           seconds: (performance.now() - started) / 1000,
+          inputs,
+          ranOn: head,
         }),
       );
     });
@@ -58,21 +60,25 @@ function batches(steps: ReadonlyArray<Step>): ReadonlyArray<ReadonlyArray<Step>>
 
 export async function runSteps(
   steps: ReadonlyArray<Step>,
-  key: string,
+  head: string,
+  inputsOf: (step: Step) => string,
 ): Promise<ReadonlyArray<StepResult>> {
-  const directory = join(REPO_ROOT, ".cache", "verify", key);
+  const directory = join(REPO_ROOT, ".cache", "verify");
   mkdirSync(directory, { recursive: true });
   const passesFile = join(directory, PASSES_FILE);
   const passes = [...readPasses(passesFile)];
   const passOf = (step: Step): StepResult | undefined =>
-    passes.find((pass) => pass.id === step.id && pass.command === step.command);
+    passes.find(
+      (pass) =>
+        pass.id === step.id && pass.command === step.command && pass.inputs === inputsOf(step),
+    );
   for (const batch of batches(steps)) {
     const pending = batch.filter((step) => passOf(step) === undefined);
     for (const step of batch) {
       stdout.write(`${pending.includes(step) ? "run   " : "passed"} ${step.id}: ${step.command}\n`);
     }
     const results = await Promise.all(
-      pending.map((step) => runStep(step, join(directory, `${step.id}.log`))),
+      pending.map((step) => runStep(step, inputsOf(step), head, join(directory, `${step.id}.log`))),
     );
     const failed = results.filter(({ exitCode }) => exitCode !== 0);
     passes.push(...results.filter(({ exitCode }) => exitCode === 0));

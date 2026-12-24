@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
 import { argv, env, exit, stderr, stdout } from "node:process";
 import { creditProblems } from "./attribution.ts";
-import { changeBetween, commitsBetween, git, isAncestor, succeeds, treeOf } from "./git.ts";
+import {
+  changeBetween,
+  commitsBetween,
+  git,
+  inputHashes,
+  isAncestor,
+  succeeds,
+  treeOf,
+} from "./git.ts";
 import {
   latestCheck,
   newestFinishedMainCheck,
@@ -57,11 +65,12 @@ async function run(post: boolean): Promise<void> {
   const change = changeBetween(base, head);
   const steps = stepsFor(change);
   const tree = treeOf(head);
-  const results = await runSteps(steps, `${tree}-${base}`);
+  const inputsOf = inputHashes(head);
+  const results = await runSteps(steps, head, inputsOf);
   refuseDirty("after the run");
   refuseUnless(git("rev-parse", "HEAD") === head, "HEAD moved during the run");
-  const report: Report = { version: 1, head, tree, base, steps: results };
-  const found = problems(report, { head, tree, base, steps });
+  const report: Report = { version: 2, head, tree, base, steps: results };
+  const found = problems(report, { head, tree, base, steps, inputsOf });
   refuseUnless(found.length === 0, found.join("\n"));
   stdout.write(`${head} passed ${results.length} steps\n`);
   if (!post || pull === undefined) return;
@@ -87,7 +96,13 @@ function check(eventFile: string): void {
   const base = git("merge-base", `origin/${pull.base.ref}`, head);
   refuseClaudeCredit(base, head);
   const change = changeBetween(base, head);
-  const expected = { head, base, tree: treeOf(head), steps: stepsFor(change) };
+  const expected = {
+    head,
+    base,
+    tree: treeOf(head),
+    steps: stepsFor(change),
+    inputsOf: inputHashes(head),
+  };
   const found = problems(report, expected);
   refuseUnless(found.length === 0, `${found.join("\n")}\nRun \`pnpm verify\` again.`);
   stdout.write(`${head} passed all ${expected.steps.length} steps its change needs\n`);

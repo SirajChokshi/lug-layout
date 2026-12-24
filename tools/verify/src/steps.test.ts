@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "./git.ts";
@@ -14,6 +14,9 @@ const EVERYTHING: Scope = {
   libraryConnectors: true,
   libraryBake: true,
 };
+const SPECS = readdirSync(join(REPO_ROOT, "tools/e2e/tests")).filter((file) =>
+  file.endsWith(".spec.ts"),
+);
 const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
 
 function verifyJobCommands(): ReadonlyArray<string> {
@@ -22,15 +25,16 @@ function verifyJobCommands(): ReadonlyArray<string> {
 }
 
 function clientCommand(scope: Scope): string | undefined {
-  return stepsFor({ base: "base", files: [], scope }).find(({ id }) => id === "client-tests")
-    ?.command;
+  return stepsFor({ base: "base", files: [], specs: [], scope }).find(
+    ({ id }) => id === "client-tests",
+  )?.command;
 }
 
 describe("the steps a change needs", () => {
   it("hold every command CI's verify job runs on main", () => {
     const base = "HEAD^1";
-    const local = stepsFor({ base, files: ["infra/main.tf"], scope: EVERYTHING }).map((step) =>
-      step.command.replace("--filter=!@brr/client", "--filter='!@brr/client'"),
+    const local = stepsFor({ base, files: ["infra/main.tf"], specs: [], scope: EVERYTHING }).map(
+      (step) => step.command.replace("--filter=!@brr/client", "--filter='!@brr/client'"),
     );
     const covered = new Map([
       ["pnpm --filter @brr/asset-pipeline starter-inputs verify", "verify-ldraw runs it"],
@@ -50,7 +54,7 @@ describe("the steps a change needs", () => {
     const nothing = parseScope(
       "verify=false\nverify-code=false\nverify-rust=false\nverify-pipeline=false\ne2e=false\nlibrary-connectors=false\nlibrary-bake=false\n",
     );
-    expect(stepsFor({ base: "base", files: ["README.md"], scope: nothing })).toEqual([]);
+    expect(stepsFor({ base: "base", files: ["README.md"], specs: [], scope: nothing })).toEqual([]);
     expect(leftToMain(nothing)).toEqual([]);
   });
 
@@ -61,13 +65,17 @@ describe("the steps a change needs", () => {
     );
   });
 
-  it("run browser specs that exist, and every spec the change touches", () => {
-    const touched = "tools/e2e/tests/touch-canvas.spec.ts";
-    const specs = e2eSpecs([touched]);
-    expect(specs).toContain("touch-canvas.spec.ts");
-    expect(specs.filter((spec) => !existsSync(join(REPO_ROOT, "tools/e2e/tests", spec)))).toEqual(
-      [],
+  it("run browser specs that exist, the ones the change edits and the ones for the areas it touches", () => {
+    const none = e2eSpecs([], SPECS);
+    expect(none.filter((spec) => !SPECS.includes(spec))).toEqual([]);
+    const specs = e2eSpecs(
+      ["tools/e2e/tests/touch-canvas.spec.ts", "packages/ui/src/minimap.tsx"],
+      SPECS,
     );
+    expect(specs.filter((spec) => !none.includes(spec))).toEqual([
+      "minimap-view.spec.ts",
+      "touch-canvas.spec.ts",
+    ]);
   });
 
   it("refuses a scope it can't read", () => {

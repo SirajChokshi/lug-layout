@@ -7,13 +7,26 @@ const STEPS: ReadonlyArray<Step> = [
   { id: "rust", command: "pnpm check:rust" },
 ];
 const REPORT: Report = {
-  version: 1,
+  version: 2,
   head: "head",
   tree: "tree",
   base: "base",
-  steps: STEPS.map(({ id, command }) => ({ id, command, exitCode: 0, seconds: 1 })),
+  steps: STEPS.map(({ id, command }) => ({
+    id,
+    command,
+    exitCode: 0,
+    seconds: 1,
+    inputs: "inputs",
+    ranOn: "head",
+  })),
 };
-const EXPECTED = { head: "head", tree: "tree", base: "base", steps: STEPS };
+const EXPECTED = {
+  head: "head",
+  tree: "tree",
+  base: "base",
+  steps: STEPS,
+  inputsOf: () => "inputs",
+};
 const [LINT, RUST] = REPORT.steps;
 if (LINT === undefined || RUST === undefined) throw new Error("the report has two steps");
 
@@ -40,6 +53,14 @@ describe("a verify report", () => {
     ["unknown", [LINT, RUST, { ...RUST, id: "extra" }]],
   ])("is refused when a step was %s", (_, steps) => {
     expect(problems({ ...REPORT, steps }, EXPECTED)).toHaveLength(1);
+  });
+
+  it("counts a result from an earlier commit only while the step's inputs are the same", () => {
+    const steps = [LINT, { ...RUST, ranOn: "earlier" }];
+    expect(problems({ ...REPORT, steps }, EXPECTED)).toEqual([]);
+    expect(problems({ ...REPORT, steps }, { ...EXPECTED, inputsOf: () => "changed" })).toHaveLength(
+      2,
+    );
   });
 
   it("is refused when missing, duplicated or malformed", () => {
