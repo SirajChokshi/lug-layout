@@ -156,3 +156,32 @@ it("keeps a question it has never been asked, and its answer, both longer than a
 
   expect({ state: status.state, constructed }).toEqual({ state: "loaded", constructed: 0 });
 });
+
+it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker.start,
+      layoutDrive: worker.drive,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const pins = link.openPins([]);
+  const owed = link.waiting;
+  const idle = await Promise.race([
+    link.idle().then(() => "idle"),
+    new Promise((resolve) => setTimeout(() => resolve("stalled"), 2_000)),
+  ]);
+  await pins;
+
+  expect({ owed, idle, waiting: link.waiting }).toEqual({
+    owed: true,
+    idle: "idle",
+    waiting: false,
+  });
+});

@@ -443,6 +443,7 @@ const PIN_LINE = /2780\.dat\s*$/u;
 const MODULE_LDU = 32 * STUD_LDU;
 const PIN_HOLES = 6;
 const SETTLE_ROUNDS = 400;
+const PIN_SETTLE_MS = 30_000;
 
 async function pumped<T>(wires: Wire[], pending: Promise<T>): Promise<T> {
   const done = { value: false };
@@ -472,10 +473,12 @@ function milsFixture(name: string): Promise<Uint8Array> {
 }
 
 async function settledHover(wires: Wire[], editor: IEditor) {
-  for (let k = 0; k < SETTLE_ROUNDS; k++) {
+  const deadline = performance.now() + PIN_SETTLE_MS;
+  while (performance.now() < deadline) {
     await settle(wires);
     const placement = editor.snapshot().hover?.placement;
     if (placement?.settled && !placement.bridges.some((bridge) => bridge.waiting)) return placement;
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   return editor.snapshot().hover?.placement;
 }

@@ -720,6 +720,7 @@ export class LayoutLink {
         const settle = this.settlePins;
         this.settlePins = null;
         settle?.(reply.keys);
+        this.arrive();
         return;
       }
       case "answer":

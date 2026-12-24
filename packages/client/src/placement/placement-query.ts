@@ -261,6 +261,7 @@ export class PlacementQuery<Group> {
   private revision = -1;
   private shown: PlacementHover | null = null;
   private shownGroup: Group | null = null;
+  private groupFinal = false;
   private shownReason: Reason | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
@@ -299,6 +300,10 @@ export class PlacementQuery<Group> {
     return this.phase === "aiming" || this.phase === "held" || this.phase === "held-due";
   }
 
+  get groupSettled(): boolean {
+    return this.shownGroup !== null && this.groupFinal;
+  }
+
   get awaitsFirstPublish(): boolean {
     return this.provisionalDue && this.awaitsPublish && this.shown !== null;
   }
@@ -327,6 +332,7 @@ export class PlacementQuery<Group> {
       return;
     }
     this.drop();
+    this.groupFinal = false;
     if (this.search.deferred()) {
       this.forgotten = true;
       this.shownReason = null;
@@ -392,6 +398,7 @@ export class PlacementQuery<Group> {
     this.drop();
     this.shown = null;
     this.shownGroup = null;
+    this.groupFinal = false;
     this.shownReason = null;
   }
 
@@ -413,6 +420,7 @@ export class PlacementQuery<Group> {
     this.cell.forget();
     this.shown = null;
     this.shownGroup = null;
+    this.groupFinal = false;
   }
 
   private idle(): boolean {
@@ -726,6 +734,7 @@ export class PlacementQuery<Group> {
     this.shownShapesWait = verdict.waits;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = verdict.group;
+    this.groupFinal = stage !== "provisional";
     this.forgotten = false;
     this.shown = {
       pose,

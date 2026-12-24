@@ -10612,7 +10612,8 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (noteToolOf(this.state.mode) !== null) this.notes.hover(null);
     this.keptRoadSnap = null;
-    this.query.leave();
+    const gesture = this.gesture;
+    if (gesture?.kind !== "move" && gesture?.kind !== "paste") this.query.leave();
     this.releaseHeldJoins();
     this.update({ hover: null });
     if (this.state.mode === "table" && this.tables?.unhover()) this.showGuides();
@@ -13711,7 +13712,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private rehover(): void {
     if (!this.active || !this.hovering) return;
-    this.unlessLayoutWaits(this.resettleAtCursor);
+    this.settleOr("aim", this.resettleAtCursor);
   }
 
   private readonly resettleAtCursor = (): void => {
@@ -15371,6 +15372,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
       return;
     }
+    this.deferredWork.delete(SELECT_DRAG_MOVE);
+    this.keptHeldAim.models = null;
     const aimed = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
     const placement = this.settledGroup(gesture, aimed);
     const pins =
@@ -15433,9 +15436,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private settledGroup(held: HeldGroup, aimed: GroupPlacement | null): GroupPlacement | null {
     if (this.queried === null) return aimed;
+    if (!this.query.searching && !this.query.groupSettled) {
+      this.keptHeldAim.models = null;
+      this.aimHeld(held);
+      if (this.queried === null)
+        return this.gesture?.kind === "move" ? this.gesture.placement : aimed;
+    }
     this.query.commit();
-    if (this.query.awaitsPublish) throw LAYOUT_PENDING;
-    const settled = this.query.group ?? aimed;
+    if (this.query.awaitsPublish || !this.query.groupSettled) throw LAYOUT_PENDING;
+    const settled = this.query.group;
     if (!settled) return settled;
     const cursor = this.cursorShift(held);
     return this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor);
