@@ -172,7 +172,10 @@ fn tread_of(
     }
     let width = |chain: &SideBand| chain.outer - chain.inner;
     let widest = chains.iter().map(width).max()?;
-    chains.into_iter().find(|chain| width(chain) == widest)
+    chains
+        .into_iter()
+        .filter(|chain| width(chain) == widest)
+        .min_by_key(|chain| chain.inner)
 }
 
 fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Option<SideWheel> {
@@ -245,12 +248,22 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
         .collect();
     match wheels[..] {
         [wheel] => Some(wheel),
-        [] if !runs.is_empty() => {
-            let start = runs[0][0];
-            wheel_on_run(&members, start, if start == 0 { axle_radius } else { 0 })
-        }
+        [] => wheel_across_unmeasured_gaps(&members, &runs, axle_radius),
         _ => None,
     }
+}
+
+fn wheel_across_unmeasured_gaps(
+    members: &[SideBand],
+    runs: &[[i64; 2]],
+    axle_radius: i32,
+) -> Option<SideWheel> {
+    let start = runs.first()?[0];
+    let wheel = wheel_on_run(members, start, if start == 0 { axle_radius } else { 0 })?;
+    members
+        .iter()
+        .all(|band| band.outer <= wheel.flange[1] || band.inner >= wheel.tread[0])
+        .then_some(wheel)
 }
 
 fn placed(wheel: SideWheel, centre: i64, side: Side) -> Option<Wheel> {
