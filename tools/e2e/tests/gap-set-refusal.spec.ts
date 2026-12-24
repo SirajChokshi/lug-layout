@@ -58,7 +58,7 @@ test("a builder's own track set held over a gap on baseplates says it would join
   expect(hover?.placement).toMatchObject({ accepted: false, trackJoins: 2, trackEnds: 2 });
   const shown = (await editor.toolHud()).replace(/\s+/gu, " ");
   expect(shown).toContain(
-    "Can't replace the 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+    "Can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   );
   expect(shown).toContain("track joins at 2 of 2 ends");
 });

@@ -306,7 +306,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.replaceStrands]: ({ subjects }) => {
     const [stranded, plate] = subjects;
     const track = stranded?.kind === SUBJECT.trackPiece;
-    const under = plate === undefined ? "the plates under it" : `the ${nameOf(plate)} under it`;
+    const under = plate === undefined ? "the plates under it" : `${nameOf(plate)} under it`;
     const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
     return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
   },

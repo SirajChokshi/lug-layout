@@ -58,7 +58,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.replaceStrands, [curve, garage]),
-    "Can't replace the 10264-1 Corner Garage under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
+    "Can't replace 10264-1 Corner Garage under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
   ],
   [
     reason(CORE_REASON.shapesPending, [train]),
