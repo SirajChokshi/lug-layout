@@ -179,9 +179,7 @@ impl HeldView<'_> {
                 .iter()
                 .any(|member| member.placement == placement)
     }
-}
 
-impl HeldView<'_> {
     pub fn posed(&self) -> impl Iterator<Item = PlacedFace> + '_ {
         self.faces
             .iter()

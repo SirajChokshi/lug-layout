@@ -28,13 +28,13 @@ pub struct Held {
 }
 
 impl Held {
-    fn view(self, faces: &[Face]) -> HeldView<'_> {
+    fn view<'a>(self, faces: &'a [Face], carried: &'a [CarriedView<'a>]) -> HeldView<'a> {
         HeldView {
             placement: self.placement,
             part: self.part,
             faces,
             pose: self.pose,
-            carried: &[],
+            carried,
         }
     }
 }
@@ -154,13 +154,10 @@ impl World {
         out: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
-        let faces = self.held_faces(held.part)?;
+        let faces = self.part_faces(held.part)?;
         within_reach(held.pose)?;
         let carried = self.carried(held.placement);
-        let view = HeldView {
-            carried: &carried,
-            ..held.view(faces)
-        };
+        let view = held.view(faces, &carried);
         self.run_bridges(plugins, Some(view), near, out, probes);
         Ok(())
     }
@@ -207,13 +204,10 @@ impl World {
         scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<u32, WorldError> {
-        let faces = self.held_faces(held.part)?;
+        let faces = self.part_faces(held.part)?;
         within_reach(held.pose)?;
         let carried = self.carried(held.placement);
-        let view = HeldView {
-            carried: &carried,
-            ..held.view(faces)
-        };
+        let view = held.view(faces, &carried);
         Ok(self.count_bridges(plugins, view, near, scratch, probes))
     }
 
@@ -228,25 +222,18 @@ impl World {
         scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
-        let faces = self.held_faces(held.part)?;
+        let faces = self.part_faces(held.part)?;
         poses.iter().try_for_each(|&pose| within_reach(pose))?;
         let carried = self.carried(held.placement);
         counts.clear();
         counts.extend(poses.iter().map(|&pose| {
-            let view = HeldView {
-                carried: &carried,
-                ..held.at(pose).view(faces)
-            };
+            let view = held.at(pose).view(faces, &carried);
             self.count_bridges(plugins, view, near, scratch, probes)
         }));
         Ok(())
     }
 
     pub(crate) fn part_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
-        self.held_faces(part)
-    }
-
-    fn held_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
         self.parts
             .get(&part)
             .map(AsRef::as_ref)

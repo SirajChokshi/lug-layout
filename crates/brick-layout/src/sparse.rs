@@ -794,10 +794,6 @@ impl SparseFinder {
         self.cache.pin(parts);
     }
 
-    pub fn revision(&self) -> u32 {
-        self.revision
-    }
-
     fn travel_of(&self, class: u32) -> i32 {
         let at = class as usize;
         let (Some(&low), Some(&high)) = (self.line_low.get(at), self.line_high.get(at)) else {

@@ -309,16 +309,7 @@ mod tests {
                 }
                 model.insert(node, (anchored, unique));
             }
-            let mut out = Vec::new();
-            chains.settle(&mut out);
-            for pair in out.chunks(2) {
-                let verdict = match pair[1] {
-                    0 => SupportVerdict::Held,
-                    1 => SupportVerdict::NotHeld,
-                    _ => SupportVerdict::HeldByUnheld,
-                };
-                kept.insert(pair[0], verdict);
-            }
+            kept.extend(settled(&mut chains));
             assert_eq!(kept, full(&model));
         }
     }

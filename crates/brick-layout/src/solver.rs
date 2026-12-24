@@ -347,7 +347,7 @@ fn sparse_window(window: &SnapWindow) -> SparseWindow {
     }
 }
 
-fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
+pub(crate) fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
     let turn =
         QuarterTurn::from_index(rot.rem_euclid(QUARTER_TURNS) as u8).unwrap_or(QuarterTurn::R0);
     LatticePose::new(x, z, y_plates, turn)
@@ -459,10 +459,6 @@ impl ConnectionSolver {
 
     pub fn revision(&self) -> u32 {
         self.revision
-    }
-
-    pub fn candidates(&self) -> &Candidates {
-        &self.candidates
     }
 
     pub fn reach(&self) -> i32 {

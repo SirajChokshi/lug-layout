@@ -81,10 +81,7 @@ impl Axis {
     pub fn turned(self, turn: QuarterTurn) -> Axis {
         let (x, y, z) = self.unit();
         let (tx, tz) = turn.rotate(x, z);
-        match Self::from_unit((tx, y, tz)) {
-            Some(axis) => axis,
-            None => self,
-        }
+        Self::from_unit((tx, y, tz)).unwrap_or(self)
     }
 }
 
