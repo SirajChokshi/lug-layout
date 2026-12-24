@@ -11,7 +11,7 @@ test("a cold start that can't reach the part library says so plainly, offers Try
 }) => {
   let reachable = false;
   let bundleRequests = 0;
-  await page.route(BUNDLE_REQUESTS, (route) => {
+  await page.context().route(BUNDLE_REQUESTS, (route) => {
     bundleRequests++;
     return reachable ? route.continue() : route.abort("internetdisconnected");
   });
@@ -47,7 +47,7 @@ test("a start whose part library requests hang says it is still waiting after 10
 }) => {
   const held: Route[] = [];
   let holding = true;
-  await page.route(BUNDLE_REQUESTS, (route) => {
+  await page.context().route(BUNDLE_REQUESTS, (route) => {
     if (holding) {
       held.push(route);
       return;

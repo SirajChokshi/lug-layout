@@ -6966,6 +6966,27 @@ export class Editor implements IEditor, IEditedWorld {
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
   }
 
+  private storedPlaceablesLoaded({
+    shards,
+    consists,
+  }: Pick<StoredContents, "shards" | "consists">): boolean {
+    const placeables = this.catalog.placeables();
+    const placed = [
+      ...shards.flatMap((shard) => shard.placements),
+      ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
+    ];
+    return placed.every(({ ref, color }) => {
+      const target = this.catalog.resolveRef(ref, color);
+      if (!target) return true;
+      const placeable = placeables[target.refId];
+      return (
+        placeable !== null &&
+        placeable !== undefined &&
+        this.connectorTables.loaded(placeable) !== null
+      );
+    });
+  }
+
   cycleTier(): void {
     this.frames.cycleTier();
   }
@@ -17399,6 +17420,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     await this.ensureStoredPlaceables(stored);
+    while (!this.storedPlaceablesLoaded(stored)) await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;

@@ -42,6 +42,7 @@ import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import { BUNDLE_CONNECTORS_KEY, keptFetch } from "./kept-library-fetch.ts";
 import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
@@ -110,7 +111,11 @@ export class ImportWorkerService implements IImportWorkerService {
       records = new ConnectorRecords(
         async (path) => {
           const url = new URL(path, base);
-          const response = await this.countedFetch(url.href);
+          const response = await keptFetch(
+            this.countedFetch,
+            this.assetCache,
+            BUNDLE_CONNECTORS_KEY,
+          )(url.href);
           if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
           return response.json();
         },

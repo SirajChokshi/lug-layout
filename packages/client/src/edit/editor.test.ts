@@ -49163,3 +49163,64 @@ function groundUnder(view: ViewCamera, ndcX: number, ndcY: number): readonly [nu
   const t = -(ray[1] ?? 0) / (ray[4] ?? -1);
   return [(ray[0] ?? 0) + (ray[3] ?? 0) * t, (ray[2] ?? 0) + (ray[5] ?? 0) * t];
 }
+
+function catalogHidingLateImport(real: IPlaceableCatalog, item: string) {
+  const late = { hiding: true, hidden: false };
+  const catalog = new Proxy(real, {
+    get(target, key) {
+      if (key === "resolveRef") {
+        return (ref: string, color: number) =>
+          late.hiding && ref === item ? null : target.resolveRef(ref, color);
+      }
+      if (key === "itemRefId") {
+        return (id: string) => (late.hiding && id === item ? null : target.itemRefId(id));
+      }
+      if (key === "load") {
+        return (refId: number) => {
+          if (late.hiding) {
+            late.hiding = false;
+            late.hidden = true;
+          }
+          return target.load(refId);
+        };
+      }
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { catalog, late };
+}
+
+it("reopens a saved world whose imported model resolves only after the world began loading its placeables, with the model placed and its connector tables loaded", async () => {
+  const repository = new MemoryRepository();
+  const saved = await startImportingEditor(() => repository);
+  const garden = await importUserFile(
+    saved.editor,
+    "my-late-garden.ldr",
+    usersBricks("my-late-garden.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(saved.editor, saved.backend);
+  await place(BASEPLATE, 0, 0);
+  await place(garden, 320, 0);
+  saved.editor.chooseItem(null);
+  const placedBefore = itemsOnLayers(saved.editor);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+
+  const hidden: { late: { hidden: boolean } | null } = { late: null };
+  const reopened = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const hiding = catalogHidingLateImport(bound.get(PLACEABLE_CATALOG), garden);
+    hidden.late = hiding.late;
+    bound.rebind(PLACEABLE_CATALOG).toConstantValue(hiding.catalog);
+  });
+  await snapshotWhen(reopened.editor, (snapshot) => snapshot.opening === null);
+
+  expect({
+    hidden: hidden.late?.hidden,
+    placed: itemsOnLayers(reopened.editor),
+    error: reopened.editor.snapshot().fileError,
+  }).toEqual({ hidden: true, placed: placedBefore, error: null });
+}, 240_000);
