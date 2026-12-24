@@ -16,6 +16,8 @@ use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, M
 use brick_ldraw::Library;
 use serde_json::Value;
 
+use crate::library_archive::{references, search_paths, Archive};
+
 pub struct Files(HashMap<String, String>);
 
 impl Library for Files {
@@ -83,6 +85,69 @@ fn measured_rails() -> Vec<RailHeadBand> {
         .collect()
 }
 
+fn section_names(text: &str) -> HashSet<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("0 FILE "))
+        .map(|name| name.trim().replace('\\', "/").to_lowercase())
+        .collect()
+}
+
+fn library_references(text: &str) -> Vec<String> {
+    let sections = section_names(text);
+    references(text)
+        .into_iter()
+        .filter(|name| !sections.contains(name))
+        .collect()
+}
+
+fn needs_missing(files: &HashMap<String, String>, missing: &HashSet<String>, name: &str) -> bool {
+    let mut stack = vec![name.to_string()];
+    let mut seen = HashSet::new();
+    while let Some(name) = stack.pop() {
+        if missing.contains(&name) {
+            return true;
+        }
+        if seen.insert(name.clone()) {
+            if let Some(text) = search_paths(&name).iter().find_map(|path| files.get(path)) {
+                stack.extend(references(text));
+            }
+        }
+    }
+    false
+}
+
+pub struct ArchiveParts {
+    library: HashMap<String, String>,
+    shadow: HashMap<String, String>,
+    missing: HashSet<String>,
+}
+
+impl ArchiveParts {
+    pub fn for_models<'t>(texts: impl IntoIterator<Item = &'t str>) -> ArchiveParts {
+        let pinned = Pipeline::new();
+        let names: Vec<String> = texts.into_iter().flat_map(library_references).collect();
+        let mut library = pinned.library.0.clone();
+        let missing = Archive::pinned("ldraw-library").add_closure(&mut library, &names);
+        library.retain(|path, _| !pinned.library.0.contains_key(path));
+        let added: Vec<String> = library
+            .keys()
+            .filter_map(|path| {
+                path.strip_prefix("parts/")
+                    .or_else(|| path.strip_prefix("p/"))
+                    .map(str::to_string)
+            })
+            .collect();
+        let mut shadow = pinned.shadow.0.clone();
+        Archive::pinned("ldcad-shadow-library").add_closure(&mut shadow, &added);
+        shadow.retain(|path, _| !pinned.shadow.0.contains_key(path));
+        ArchiveParts {
+            library,
+            shadow,
+            missing: missing.into_iter().collect(),
+        }
+    }
+}
+
 pub struct Pipeline {
     library: Files,
     shadow: Files,
@@ -124,6 +189,39 @@ impl Pipeline {
                 .expect("the table plane depth"),
             rails: measured_rails(),
         }
+    }
+
+    pub fn with_archive_parts(mut self, parts: &ArchiveParts) -> Pipeline {
+        for (path, text) in &parts.library {
+            self.library
+                .0
+                .entry(path.clone())
+                .or_insert_with(|| text.clone());
+        }
+        for (path, text) in &parts.shadow {
+            self.shadow
+                .0
+                .entry(path.clone())
+                .or_insert_with(|| text.clone());
+        }
+        self
+    }
+
+    pub fn without_missing(&self, text: &str, parts: &ArchiveParts) -> (String, Vec<String>) {
+        let mut skipped = Vec::new();
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|line| match references(line).first() {
+                Some(name) if needs_missing(&self.library.0, &parts.missing, name) => {
+                    skipped.push(name.clone());
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        skipped.sort();
+        skipped.dedup();
+        (kept.join("\n"), skipped)
     }
 
     pub fn with_part(mut self, path: &str, text: &str) -> Pipeline {

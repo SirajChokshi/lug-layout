@@ -1,13 +1,17 @@
+#[path = "support/library_archive.rs"]
+mod library_archive;
 #[path = "support/running_gear.rs"]
 mod running_gear;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use brick_compile::bake::VehiclesError;
 use brick_compile::vehicle::{face_reach, parts_join, Bogie, PartFace, Vehicle, VehicleError};
 use brick_ldraw::model::{bake_model, BakedModel};
-use running_gear::Pipeline;
+use running_gear::{ArchiveParts, Pipeline};
 
 const MY_WAGONS: &str =
     include_str!("../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
@@ -1297,10 +1301,61 @@ fn top_assembly(model: &BakedModel, mut submodel: Option<usize>) -> Option<usize
     submodel
 }
 
+struct OfficialTrain {
+    read_as: String,
+    left_off: Vec<String>,
+}
+
+fn official_train(file: &str, text: &str, archive: &ArchiveParts) -> Option<OfficialTrain> {
+    let mut pipeline = Pipeline::new().with_archive_parts(archive);
+    pipeline.add_inline_parts(text);
+    let (text, skipped) = pipeline.without_missing(text, archive);
+    let (vehicles, issue) = pipeline.reported(&text);
+    if vehicles.is_empty() && issue.is_none() {
+        return None;
+    }
+    assert!(!vehicles.is_empty(), "{file} has rolling stock: {issue:?}");
+    let mut left_off: Vec<String> = issue
+        .iter()
+        .map(|issue| format!("{file}: {issue}"))
+        .collect();
+    let model = pipeline.identified_model(&text);
+    let carried: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
+    let assemblies: Vec<Option<usize>> = carried
+        .iter()
+        .map(|&i| top_assembly(&model, model.instances[i].submodel))
+        .collect();
+    let loose: Vec<&str> = model
+        .instances
+        .iter()
+        .enumerate()
+        .filter(|(i, instance)| {
+            !carried.contains(i) && assemblies.contains(&top_assembly(&model, instance.submodel))
+        })
+        .map(|(_, instance)| instance.part.as_str())
+        .collect();
+    if !loose.is_empty() {
+        left_off.push(format!(
+            "{file}: {} parts left off the car: {}",
+            loose.len(),
+            loose.join(", ")
+        ));
+    }
+    Some(OfficialTrain {
+        read_as: if skipped.is_empty() {
+            file.to_string()
+        } else {
+            format!(
+                "{file} (skipping {}, which the pinned library lacks)",
+                skipped.join(", ")
+            )
+        },
+        left_off,
+    })
+}
+
 #[test]
 fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
-    let mut left_off = Vec::new();
-    let mut trains = 0;
     let mut files: Vec<String> = fs::read_dir(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache/omr"),
     )
@@ -1309,43 +1364,42 @@ fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
     .filter(|file| file.ends_with(".mpd"))
     .collect();
     files.sort();
-    for file in &files {
-        let text = corrected_omr(file);
-        let mut pipeline = Pipeline::new();
-        pipeline.add_inline_parts(&text);
-        let (vehicles, issue) = pipeline.reported(&text);
-        if vehicles.is_empty() && issue.is_none() {
-            continue;
+    let texts: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.clone(), corrected_omr(file)))
+        .collect();
+    let archive = ArchiveParts::for_models(texts.iter().map(|(_, text)| text.as_str()));
+    let next = AtomicUsize::new(0);
+    let read = || {
+        let mut trains = Vec::new();
+        while let Some((file, text)) = texts.get(next.fetch_add(1, Ordering::Relaxed)) {
+            trains.push((file.clone(), official_train(file, text, &archive)));
         }
-        trains += 1;
-        assert!(!vehicles.is_empty(), "{file} has rolling stock: {issue:?}");
-        if let Some(issue) = &issue {
-            left_off.push(format!("{file}: {issue}"));
-        }
-        let model = pipeline.identified_model(&text);
-        let carried: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
-        let assemblies: Vec<Option<usize>> = carried
-            .iter()
-            .map(|&i| top_assembly(&model, model.instances[i].submodel))
+        trains
+    };
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let mut trains: Vec<(String, Option<OfficialTrain>)> = thread::scope(|scope| {
+        let helpers: Vec<_> = (1..workers)
+            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, read).ok())
             .collect();
-        let loose: Vec<&str> = model
-            .instances
-            .iter()
-            .enumerate()
-            .filter(|(i, instance)| {
-                !carried.contains(i)
-                    && assemblies.contains(&top_assembly(&model, instance.submodel))
-            })
-            .map(|(_, instance)| instance.part.as_str())
-            .collect();
-        if !loose.is_empty() {
-            left_off.push(format!(
-                "{file}: {} parts left off the car: {}",
-                loose.len(),
-                loose.join(", ")
-            ));
+        let mut trains = read();
+        for helper in helpers {
+            trains.extend(helper.join().expect("an official train reads"));
         }
-    }
-    assert!(trains >= 10, "every pinned OMR train is read");
-    assert_eq!(left_off, Vec::<String>::new());
+        trains
+    });
+    trains.sort_by(|a, b| a.0.cmp(&b.0));
+    let trains: Vec<OfficialTrain> = trains.into_iter().filter_map(|(_, train)| train).collect();
+    eprintln!(
+        "{} pinned OMR trains read:\n{}",
+        trains.len(),
+        trains
+            .iter()
+            .map(|train| train.read_as.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(trains.len() >= 10, "every pinned OMR train is read");
+    let left_off: Vec<&String> = trains.iter().flat_map(|train| &train.left_off).collect();
+    assert_eq!(left_off, Vec::<&String>::new());
 }
