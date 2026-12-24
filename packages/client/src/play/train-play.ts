@@ -389,7 +389,7 @@ export class TrainPlay implements ITrainPlay {
     const loaded = await this.sim.load({
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
-      routeLifts: routeLifts(rails.graph, rails.play.layout),
+      routeLifts: routeLifts(rails.graph, rails.play.layout, rails.railLift),
       capacity: { trains: loads.length, vehicles: vehicleCount },
       trains: loads,
       autopilotSeed: null,

@@ -26,6 +26,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopAboveUndersideLdu": 24.0,
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -61,6 +62,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopAboveUndersideLdu": 24.0,
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -98,6 +100,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopAboveUndersideLdu": 24.0,
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -165,6 +168,7 @@
           ],
           "kind": "curve",
           "partFrame": {"headingHalfSteps":25.0,"xLdu":218.50052204752396,"zLdu":21.520507967660414},
+          "railTopAboveUndersideLdu": 23.25,
           "routes": [
             {
               "from": 0,

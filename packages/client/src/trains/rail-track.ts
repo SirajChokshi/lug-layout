@@ -72,6 +72,10 @@ function outerRailEdges(play: PlayTrack): ReadonlyMap<string, number> {
   return new Map(play.railHeads.map(({ railPart, outer }) => [railPart, Number(outer)]));
 }
 
+export function railTopOfPlacement(play: PlayTrack, placement: number): number {
+  return play.pieceRailTops[play.layout.piece(placement)] ?? play.railTopY;
+}
+
 export class RailTrack {
   readonly graph: TrackGraph;
   readonly network: RailNetwork;
@@ -84,6 +88,9 @@ export class RailTrack {
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly simTrack: SimTrack;
   private legs: SwitchLegs | null = null;
+
+  readonly railLift = (placement: number): number =>
+    railTopOfPlacement(this.play, placement) - this.play.railTopY;
 
   constructor(
     readonly play: PlayTrack,
@@ -129,7 +136,7 @@ export class RailTrack {
       sites.push({
         label: `Switch ${s + 1} (${piece?.title ?? "switch"})`,
         x: ends === 0 ? 0 : x / ends,
-        y: play.railTopY + layout.yPlates(placement) * PLATE_LDU,
+        y: play.railTopY + this.railLift(placement) + layout.yPlates(placement) * PLATE_LDU,
         z: ends === 0 ? 0 : z / ends,
       });
     }
@@ -137,7 +144,7 @@ export class RailTrack {
     const { track } = simTrackFromGraph(
       graph,
       routeSegments(graph, layout, pieces),
-      routeLifts(graph, layout),
+      routeLifts(graph, layout, this.railLift),
     );
     this.simTrack = track;
     this.network = new RailNetwork(track, this.switchStates);

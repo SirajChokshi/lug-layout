@@ -277,6 +277,14 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     size: TrackPieceSize,
     partFrame: TrackPartFrame,
+    railTopLdu: v.optional(
+      v.pipe(
+        Finite,
+        v.description(
+          "how far the top of the piece's own rails is above its underside, measured on the part; a catalog piece without it stands at its system's straight",
+        ),
+      ),
+    ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
   }),
@@ -2568,6 +2576,7 @@ const ImportedTrackPiece = v.strictObject({
   ),
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
+  railTopAboveUndersideLdu: Finite,
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 

@@ -12129,6 +12129,33 @@ const CABOOSE_HALF_LDU = 195;
 const ONE_LDU_INTO = 1;
 const MY_RUN_WEST_END_X = -640;
 
+async function myTallRun(centresX: ReadonlyArray<number>): Promise<Uint8Array> {
+  const official = await readFile(new URL("74746.dat", PINNED_LIBRARY_PARTS), "utf8");
+  return new TextEncoder().encode(
+    [
+      "0 FILE my-tall-run.ldr",
+      "0 My tall run",
+      "0 Name: my-tall-run.ldr",
+      "0 Author: me",
+      ...centresX.map((x) => `1 16 ${x} -16 0 1 0 0 0 1 0 0 0 1 my-tall-straight.dat`),
+      "",
+      "0 FILE my-tall-straight.dat",
+      "0 My tall straight",
+      "0 Name: my-tall-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      "1 16 0 0 0 1 0 0 0 2 0 0 0 1 my-tall-body.dat",
+      "",
+      "0 FILE my-tall-body.dat",
+      "0 ~My tall body",
+      "0 Name: my-tall-body.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Subpart",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+  );
+}
+
 async function startOnMyNineVoltRun() {
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
@@ -12156,6 +12183,25 @@ async function startOnMyNineVoltRun() {
   const caboose = editor.snapshot().modelImport?.item ?? "";
   return { ...started, caboose, place: placer(editor, backend) };
 }
+
+it("stands a caboose on a user's own taller track at the height that track's own rails are drawn, beside one on 9V", async () => {
+  const { editor, container, caboose, place } = await startOnMyNineVoltRun();
+  const plastic = await importUserFile(
+    editor,
+    "my-tall-run.mpd",
+    await myTallRun([-480, -160, 160, 480]),
+  );
+  await place(plastic, 0, 20 * STUD);
+  await place(caboose, 0, 0);
+  await place(caboose, 0, 20 * STUD);
+  const yard = container.get(RAIL_YARD);
+  const [low, tall] = yard
+    .trains()
+    .map(({ handle }) => yard.box(handle))
+    .toSorted((a, b) => (a?.minZ ?? 0) - (b?.minZ ?? 0));
+
+  expect((tall?.minY ?? 0) - (low?.minY ?? 0)).toBeCloseTo(24, 3);
+}, 120_000);
 
 it("uncouples a user's two cabooses where they stand against the end of a user's own 9V track file, leaving the rear one exactly its length of rails behind its head and nothing more", async () => {
   const { editor, backend, container, caboose, place } = await startOnMyNineVoltRun();

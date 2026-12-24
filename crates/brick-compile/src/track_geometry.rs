@@ -14,7 +14,7 @@ use crate::measured_piece::{
     MeasuredReason,
 };
 use crate::moves::moved_target;
-use crate::rail_profile::{measure_rail_profile, RailProfile};
+use crate::rail_profile::{measure_rail_profile, rail_top_above_underside, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::stud_surface::stud_surface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
@@ -22,7 +22,7 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{
     build_track_piece, help_rotation_centre, help_rotation_point, mirror_segment, BuiltPiece,
-    Derivation, PieceKind, RotationPoint,
+    Derivation, PartFrame, PieceKind, RotationPoint,
 };
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
@@ -77,6 +77,10 @@ fn relative_end(value: &RelativeEnd) -> Value {
         "fieldCertified": value.field_certified,
         "coefficients": value.coefficients,
     })
+}
+
+fn part_frame(value: &PartFrame) -> Value {
+    json!({ "xLdu": value.x_ldu, "zLdu": value.z_ldu, "headingHalfSteps": value.heading_half_steps })
 }
 
 fn rail_profile(value: &RailProfile) -> Value {
@@ -254,11 +258,7 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
         }).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
         "size": built_size(value),
-        "partFrame": {
-            "xLdu": value.part_frame.x_ldu,
-            "zLdu": value.part_frame.z_ldu,
-            "headingHalfSteps": value.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&value.part_frame),
         "railTopY": value.rail_top_y,
         "checks": value.checks.iter().map(|check| json!({
             "marker": check.marker,
@@ -313,11 +313,7 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
             "size": measured_size(piece),
-            "partFrame": {
-                "xLdu": piece.part_frame.x_ldu,
-                "zLdu": piece.part_frame.z_ldu,
-                "headingHalfSteps": piece.part_frame.heading_half_steps,
-            },
+            "partFrame": part_frame(&piece.part_frame),
             "railTopY": piece.rail_top_y,
         })),
     })
@@ -960,7 +956,7 @@ fn note_unmeasured_rail_color(value: &mut Value, key: &str, colors: &Option<Vec<
     }
 }
 
-fn wire_piece(piece: &BuiltPiece) -> Value {
+fn wire_piece(piece: &BuiltPiece, tree: &PlacementTree) -> Value {
     json!({
         "title": piece.title,
         "kind": piece.kind.name(),
@@ -984,11 +980,8 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
             "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "size": built_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
+        "railTopAboveUndersideLdu": rail_top_above_underside(tree, &piece.rail_top_y),
     })
 }
 
@@ -1016,7 +1009,7 @@ fn measured_connector(end: &MeasuredEndResult) -> Value {
     connector
 }
 
-fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
+fn measured_wire_piece(title: &str, piece: &MeasuredPiece, tree: &PlacementTree) -> Value {
     json!({
         "title": title,
         "kind": PieceKind::Curve.name(),
@@ -1029,11 +1022,8 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
             "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         }],
         "size": measured_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
+        "railTopAboveUndersideLdu": rail_top_above_underside(tree, &piece.rail_top_y),
     })
 }
 
@@ -1064,7 +1054,7 @@ fn measured_import<L: Library>(
         Ok(outcome) => {
             let piece = outcome.piece?;
             let source = part_source(geometry.library, part).unwrap_or("");
-            row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
+            row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece, tree);
             row["system"] = json!({ "own": part });
         }
     }
@@ -1127,7 +1117,7 @@ fn import_part<L: Library>(
             None
         }
         Ok(piece) => {
-            row["piece"] = wire_piece(&piece);
+            row["piece"] = wire_piece(&piece, &tree);
             ridden(&gate).then(|| {
                 let shapes = ends
                     .iter()
