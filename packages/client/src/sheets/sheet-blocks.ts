@@ -39,6 +39,7 @@ const LEGEND_SWATCH_MM = 8;
 const LEGEND_SWATCH_HEIGHT_MM = 4;
 const LEGEND_LABEL_GAP_MM = 3;
 const LEGEND_ROW_MM = 6;
+const LEGEND_COLUMN_GAP_MM = 6;
 const BLOCK_PADDING_MM = 4;
 
 export function text(at: Point, content: string, style: TextStyle, role = "label"): DrawItem {
@@ -366,20 +367,28 @@ export class SheetBlocks {
     };
   }
 
-  legend(entries: ReadonlyArray<LegendEntry>): Block {
+  legend(entries: ReadonlyArray<LegendEntry>, mostHeightMm = Number.POSITIVE_INFINITY): Block {
     const { type } = this;
     const swatchWidth = type.mm(LEGEND_SWATCH_MM);
     const swatchHeight = type.mm(LEGEND_SWATCH_HEIGHT_MM);
     const row = type.mm(LEGEND_ROW_MM);
-    const labelX = swatchWidth + type.mm(LEGEND_LABEL_GAP_MM);
+    const titleHeight = type.textMm * LINE_SPACING;
+    const padding = type.mm(BLOCK_PADDING_MM);
+    const rows = Math.min(
+      entries.length,
+      Math.max(1, Math.floor((mostHeightMm - titleHeight - padding) / row)),
+    );
     const items: DrawItem[] = [text([0, type.textMm], "Legend", this.textBold)];
     let width = this.typeface.widthMm("Legend", type.textMm);
+    let left = 0;
     entries.forEach((entry, i) => {
-      const top = type.textMm * LINE_SPACING + i * row + type.mm(1);
+      if (i > 0 && i % rows === 0) left = width + type.mm(LEGEND_COLUMN_GAP_MM);
+      const labelX = left + swatchWidth + type.mm(LEGEND_LABEL_GAP_MM);
+      const top = titleHeight + (i % rows) * row + type.mm(1);
       items.push(
         group(
           "legend-swatch",
-          entry.swatch({ x: 0, y: top, width: swatchWidth, height: swatchHeight }),
+          entry.swatch({ x: left, y: top, width: swatchWidth, height: swatchHeight }),
         ),
         text([labelX, top + swatchHeight - type.mm(0.5)], entry.label, this.small, "legend"),
       );
@@ -387,7 +396,7 @@ export class SheetBlocks {
     });
     return {
       width,
-      height: type.textMm * LINE_SPACING + entries.length * row + type.mm(BLOCK_PADDING_MM),
+      height: titleHeight + rows * row + padding,
       items,
     };
   }

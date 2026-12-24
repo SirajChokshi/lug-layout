@@ -262,6 +262,7 @@ interface BodyPage {
   readonly draft: PageDraft;
   readonly regions: ReadonlyArray<KeyRegion>;
   readonly keyWidthMm: number;
+  readonly legendApart: Block | null;
 }
 
 interface PaperPage {
@@ -362,9 +363,10 @@ interface DrawingView {
   readonly size: PageSize;
 }
 
-type Arrangement = "legend-beside" | "legend-below";
+type Arrangement = "legend-beside" | "legend-below" | "legend-apart";
 
-const ARRANGEMENTS: ReadonlyArray<Arrangement> = ["legend-beside", "legend-below"];
+const ON_THE_PLANS_PAGE: ReadonlyArray<Arrangement> = ["legend-beside", "legend-below"];
+const ON_A_PAGE_AFTER: ReadonlyArray<Arrangement> = ["legend-apart"];
 
 interface FitCandidate {
   readonly arrangement: Arrangement;
@@ -379,6 +381,7 @@ interface DrawnNotes {
 }
 
 const NO_NOTES: DrawnNotes = { drawn: false, leftOff: [] };
+const WITH_NOTES: DrawnNotes = { drawn: true, leftOff: [] };
 
 function drawnNotes(drawing: SheetDrawing): DrawnNotes {
   return {
@@ -591,12 +594,6 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private fitted(job: SheetJob, paper: PaperSize, choice: Orientation | "auto"): PageDraft[] {
-    const legends = {
-      withNotes: this.legend(job, [], { drawn: true, leftOff: [] }),
-      withoutNotes: this.legend(job, [], NO_NOTES),
-    };
-    const legendFor = (drawing: SheetDrawing): Block =>
-      drawnNotes(drawing).drawn ? legends.withNotes : legends.withoutNotes;
     const titleFor =
       (orientation: Orientation): TitleFor =>
       (denominator) =>
@@ -607,9 +604,18 @@ export class SheetComposer implements ISheetComposer {
           [],
         );
     const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
-    const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) =>
-      ARRANGEMENTS.flatMap((arrangement) => {
-        const page = paperPage(paper, orientation);
+    const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) => {
+      const page = paperPage(paper, orientation);
+      const longest = this.legend(job, [], WITH_NOTES);
+      const fitsBeside = this.fitsBeside(job, page, longest, titleFor(orientation));
+      const mostHeightMm = fitsBeside ? Number.POSITIVE_INFINITY : this.pageBodyMm(job, page);
+      const legends = {
+        withNotes: this.legend(job, [], WITH_NOTES, mostHeightMm),
+        withoutNotes: this.legend(job, [], NO_NOTES, mostHeightMm),
+      };
+      const legendFor = (drawing: SheetDrawing): Block =>
+        drawnNotes(drawing).drawn ? legends.withNotes : legends.withoutNotes;
+      return (fitsBeside ? ON_THE_PLANS_PAGE : ON_A_PAGE_AFTER).flatMap((arrangement) => {
         const areaOf = (legend: Block): Box =>
           this.bodyArea(job, page, legend, titleFor(orientation), arrangement);
         const largestWith = (legend: Block): FittedScale | null => {
@@ -655,8 +661,8 @@ export class SheetComposer implements ISheetComposer {
         return fits(drawing.extent, areaOf(legend))
           ? [atLargest, candidate({ denominator: smaller, drawing, legend })]
           : [atLargest];
-      }),
-    );
+      });
+    });
     const best = bestBy(candidates, (candidate) => candidate.denominator).denominator;
     const keptTogether = candidates.filter(
       (candidate) =>
@@ -696,7 +702,8 @@ export class SheetComposer implements ISheetComposer {
     const { grid, page, plan } = best;
     const single = grid.count === 1;
     const notes = drawnNotes(drawing);
-    const legend = this.legend(job, single ? [] : ["tile", "registration", "seam"], notes);
+    const extras: ReadonlyArray<LegendExtra> = single ? [] : ["tile", "registration", "seam"];
+    const oneColumn = this.legend(job, extras, notes);
     const titleFor: TitleFor = (indexDenominator) =>
       this.titleContent(
         job,
@@ -707,7 +714,12 @@ export class SheetComposer implements ISheetComposer {
         single ? [] : [{ text: TILE_INSTRUCTIONS, bold: false }],
         false,
       );
-    const area = this.bodyArea(job, page, legend, titleFor);
+    const fitsBeside = this.fitsBeside(job, page, oneColumn, titleFor);
+    const arrangement: Arrangement = fitsBeside ? "legend-beside" : "legend-apart";
+    const legend = fitsBeside
+      ? oneColumn
+      : this.legend(job, extras, notes, this.pageBodyMm(job, page));
+    const area = this.bodyArea(job, page, legend, titleFor, arrangement);
     const covered = grid.covered;
     const indexDenominator = largestFittingScale((n) =>
       fits(
@@ -722,11 +734,12 @@ export class SheetComposer implements ISheetComposer {
     );
     const factor = denominator / indexDenominator;
     const index = this.drawings.draw(job.sheet, indexDenominator, job.indexLayers, job.drawing);
-    const cover = this.bodyPage(job, "cover", page, legend, titleFor, index, {
+    const view: DrawingView = {
       overlay: this.tileIndex(job, grid, factor),
       origin: [covered.x * factor, covered.y * factor],
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
-    });
+    };
+    const cover = this.bodyPage(job, "cover", page, legend, titleFor, index, view, arrangement);
     const { pages } = this.withKey(job, page, cover, notes);
     const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
     for (let row = 0; row < grid.rows; row++) {
@@ -823,6 +836,10 @@ export class SheetComposer implements ISheetComposer {
     return barLeft - GAP_MM - this.besideLeftMm(job, name);
   }
 
+  private fitsBeside(job: SheetJob, page: PaperPage, legend: Block, title: TitleFor): boolean {
+    return legend.height <= this.bodyArea(job, page, legend, title).height + GAP_MM;
+  }
+
   private bodyArea(
     job: SheetJob,
     page: PaperPage,
@@ -837,20 +854,24 @@ export class SheetComposer implements ISheetComposer {
       ),
     );
     const { content } = page;
-    const height = content.height - titleHeight - job.footerMm - GAP_MM;
-    return arrangement === "legend-beside"
-      ? {
-          x: content.x,
-          y: content.y + titleHeight,
-          width: content.width - legend.width - GAP_MM,
-          height,
-        }
-      : {
-          x: content.x,
-          y: content.y + titleHeight,
-          width: content.width,
-          height: height - legend.height - GAP_MM,
-        };
+    const whole: Box = {
+      x: content.x,
+      y: content.y + titleHeight,
+      width: content.width,
+      height: content.height - titleHeight - job.footerMm - GAP_MM,
+    };
+    switch (arrangement) {
+      case "legend-beside":
+        return { ...whole, width: whole.width - legend.width - GAP_MM };
+      case "legend-below":
+        return { ...whole, height: whole.height - legend.height - GAP_MM };
+      case "legend-apart":
+        return whole;
+      default: {
+        const unhandled: never = arrangement;
+        throw new Error(`unhandled legend arrangement ${String(unhandled)}`);
+      }
+    }
   }
 
   private bodyPage(
@@ -875,6 +896,7 @@ export class SheetComposer implements ISheetComposer {
       footer: { kind: "page", label: name },
     };
     const beside = arrangement === "legend-beside";
+    const apart = arrangement === "legend-apart";
     const legendAt: Point = beside
       ? [content.x + content.width - legend.width, area.y]
       : [content.x, area.y + area.height + GAP_MM];
@@ -884,7 +906,7 @@ export class SheetComposer implements ISheetComposer {
         content.y,
       ]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
-      placed("legend", legend, legendAt),
+      ...(apart ? [] : [placed("legend", legend, legendAt)]),
     );
     const drawnWidth = view.size.widthMm;
     const drawnHeight = view.size.heightMm;
@@ -915,11 +937,15 @@ export class SheetComposer implements ISheetComposer {
           width: content.width - legend.width - GAP_MM,
           height: pageBottom - legendAt[1],
         };
-    const regions: KeyRegion[] = [besideDrawing, belowDrawing, byLegend].map((box) => ({
-      page: draft,
-      box,
-    }));
-    return { draft, regions, keyWidthMm: job.heights ? content.width : area.width };
+    const regions: KeyRegion[] = [besideDrawing, belowDrawing, ...(apart ? [] : [byLegend])].map(
+      (box) => ({ page: draft, box }),
+    );
+    return {
+      draft,
+      regions,
+      keyWidthMm: job.heights ? content.width : area.width,
+      legendApart: apart ? legend : null,
+    };
   }
 
   private keyTable(job: SheetJob, maxWidthMm: number): KeyTable {
@@ -932,10 +958,14 @@ export class SheetComposer implements ISheetComposer {
     return job.table === null ? PLAN_PROBLEMS : TABLE_PROBLEMS;
   }
 
-  private keyInOneRegion(job: SheetJob, first: BodyPage): KeyRegion[] | null {
+  private keyInOneRegion(
+    job: SheetJob,
+    first: BodyPage,
+    regions: ReadonlyArray<KeyRegion>,
+  ): KeyRegion[] | null {
     const natural = this.keyTable(job, first.keyWidthMm);
-    for (let at = 0; at < first.regions.length; at++) {
-      const region = first.regions[at];
+    for (let at = 0; at < regions.length; at++) {
+      const region = regions[at];
       if (!region) continue;
       const key = job.heights ? natural : this.keyTable(job, region.box.width);
       const block = key.column(0, key.rowCount, false);
@@ -947,7 +977,7 @@ export class SheetComposer implements ISheetComposer {
           page: region.page,
           box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
         },
-        ...first.regions.filter((_, other) => other !== at),
+        ...regions.filter((_, other) => other !== at),
       ];
     }
     return null;
@@ -970,7 +1000,8 @@ export class SheetComposer implements ISheetComposer {
 
   private withKey(job: SheetJob, page: PaperPage, first: BodyPage, drawn: DrawnNotes): KeyedPages {
     const pages: PageDraft[] = [first.draft];
-    const together = this.keyInOneRegion(job, first);
+    const byLegend = this.legendApart(job, page, pages, first);
+    const together = this.keyInOneRegion(job, first, [...first.regions, ...byLegend]);
     if (together !== null) {
       this.placeNotes(job, page, pages, together, drawn);
       return { pages, keyPages: 1 };
@@ -979,7 +1010,7 @@ export class SheetComposer implements ISheetComposer {
     const onFirst = this.flow(flowing, first.regions, 0, false);
     if (onFirst.next >= flowing.rowCount) {
       this.commit(onFirst.placements);
-      this.placeNotes(job, page, pages, onFirst.left, drawn);
+      this.placeNotes(job, page, pages, [...onFirst.left, ...byLegend], drawn);
       return { pages, keyPages: 1 };
     }
     const key = this.keyTable(job, page.content.width);
@@ -992,8 +1023,21 @@ export class SheetComposer implements ISheetComposer {
       next = flowed.next;
       left = flowed.left;
     }
-    this.placeNotes(job, page, pages, left, drawn);
+    this.placeNotes(job, page, pages, [...byLegend, ...left], drawn);
     return { pages, keyPages: pages.length };
+  }
+
+  private legendApart(
+    job: SheetJob,
+    page: PaperPage,
+    pages: PageDraft[],
+    { legendApart: legend }: BodyPage,
+  ): ReadonlyArray<KeyRegion> {
+    if (legend === null) return [];
+    const { page: draft, box } = this.keyPage(job, pages, page, "legend");
+    draft.items.push(placed("legend", legend, [box.x, box.y]));
+    const left = legend.width + GAP_MM;
+    return [{ page: draft, box: { ...box, x: box.x + left, width: box.width - left } }];
   }
 
   private commit(placements: ReadonlyArray<KeyPlacement>): void {
@@ -1137,9 +1181,13 @@ export class SheetComposer implements ISheetComposer {
         x: content.x,
         y: content.y,
         width: content.width,
-        height: content.height - job.footerMm - GAP_MM,
+        height: this.pageBodyMm(job, page),
       },
     };
+  }
+
+  private pageBodyMm(job: SheetJob, page: PaperPage): number {
+    return page.content.height - job.footerMm - GAP_MM;
   }
 
   private tileIndex(job: SheetJob, grid: TileGrid, factor: number): DrawItem[] {
@@ -1231,7 +1279,12 @@ export class SheetComposer implements ISheetComposer {
     };
   }
 
-  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, notes: DrawnNotes): Block {
+  private legend(
+    job: SheetJob,
+    extras: ReadonlyArray<LegendExtra>,
+    notes: DrawnNotes,
+    mostHeightMm = Number.POSITIVE_INFINITY,
+  ): Block {
     const layers = this.drawings
       .layersOf(job.keySheet, job.drawing.crop)
       .filter((layer) => job.layers.has(layer) && (layer !== "notes" || notes.drawn));
@@ -1241,17 +1294,20 @@ export class SheetComposer implements ISheetComposer {
     const all: ReadonlyArray<LegendExtra> = [...marks, ...extras];
     const { heights } = job;
     if (!heights || !layers.includes("tables")) {
-      return job.blocks.legend(legendEntries(job.sheet, layers, all));
+      return job.blocks.legend(legendEntries(job.sheet, layers, all), mostHeightMm);
     }
-    return job.blocks.legend([
-      ...legendEntries(
-        job.sheet,
-        layers.filter((layer) => layer !== "tables"),
-        [],
-      ),
-      ...heightEntries(heights),
-      ...legendEntries(job.sheet, [], all),
-    ]);
+    return job.blocks.legend(
+      [
+        ...legendEntries(
+          job.sheet,
+          layers.filter((layer) => layer !== "tables"),
+          [],
+        ),
+        ...heightEntries(heights),
+        ...legendEntries(job.sheet, [], all),
+      ],
+      mostHeightMm,
+    );
   }
 
   private titleContent(

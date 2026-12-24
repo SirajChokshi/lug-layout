@@ -1888,6 +1888,70 @@ describe("a sheet's legend", () => {
       trackOnly: legend(ROOM_AREA, ["room", "track", "numbers"]),
     }).toEqual({ room: beyondTheTables, tables: [], eachTable: [], trackOnly: ["Room walls"] });
   });
+
+  it("is printed whole above the footer in every layout, for a plan with every kind of venue item and tables of many heights", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const room = sheetWith([MY_COTTAGE, MY_STRAIGHT]);
+    const venue: PlanSheet = {
+      ...room,
+      event: {
+        title: "Spring show",
+        author: "Sam",
+        club: "Riverside LUG",
+        event: null,
+        venue: "Riverside Hall",
+        startDate: "2027-03-14",
+        endDate: "2027-03-15",
+        comment: "Doors open 8 am\nLoad in by dock B\nBring clamps\nLast crew locks up",
+      },
+      tables: Array.from({ length: 14 }, (_, i): TableTop => ({
+        id: `t${i}`,
+        name: `Table ${i + 1}`,
+        number: i + 1,
+        heightMm: 700 + 10 * i,
+        surface: at(200 * i, 200, 200, 600),
+        studs: { studsWide: 24, studsDeep: 74, rect: at(200 * i, 200, 200, 600) },
+      })),
+      aisles: [
+        { name: "Front", rect: at(0, 900, 3000, 300), side: "public" },
+        { name: "Back", rect: at(0, 0, 3000, 200), side: "crew" },
+      ],
+      obstacles: (["pillar", "door", "power"] as const).map((kind, i) => ({
+        name: kind,
+        rect: at(400 * i, 820, 60, 60),
+        kind,
+      })),
+    };
+    const short: string[] = [];
+    for (const content of ["placements", "tables"] as const) {
+      for (const paper of ["a4", "letter"] as const) {
+        for (const layout of [
+          { kind: "fit", paper, orientation: "landscape" },
+          { ...TILED, paper, orientation: "landscape", denominator: 5 },
+        ] as const) {
+          const layers = content === "tables" ? TABLE_PLAN_LAYERS : MAIN_PLAN_LAYERS;
+          const chosen = { ...selection(ROOM_AREA), content, layers };
+          for (const page of composer.compose(venue, layout, chosen).pages) {
+            const printed = walk(page.items).flatMap(({ item, transform, roles }) => {
+              const box = bounds.boxOf(item, transform);
+              return box === null ? [] : [{ item, box, roles }];
+            });
+            const footer = Math.min(
+              ...printed.filter(({ item }) => item.role === "footer").map(({ box }) => box.y),
+            );
+            for (const { item, box, roles } of printed) {
+              if (item.kind !== "text" || !roles.includes("legend")) continue;
+              if (box.y + box.height > footer) {
+                short.push(`${content} ${paper} ${layout.kind} ${page.name}: ${item.text}`);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(short).toEqual([]);
+  });
 });
 
 describe("table numbers", () => {
