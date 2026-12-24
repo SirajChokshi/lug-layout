@@ -178,12 +178,15 @@ function isLineOrder(value: string): value is LineOrder {
   return LINE_ORDERS.some((order) => order.id === value);
 }
 
+const PART_ORDER = new Intl.Collator("en", { numeric: true });
+const COLOUR_ORDER = new Intl.Collator("en");
+
 function byPart(a: NamedLine, b: NamedLine): number {
-  return a.part.localeCompare(b.part, "en", { numeric: true });
+  return PART_ORDER.compare(a.part, b.part);
 }
 
 function byColour(a: NamedLine, b: NamedLine): number {
-  return a.colour.localeCompare(b.colour, "en");
+  return COLOUR_ORDER.compare(a.colour, b.colour);
 }
 
 function compareLines(order: LineOrder): (a: NamedLine, b: NamedLine) => number {
