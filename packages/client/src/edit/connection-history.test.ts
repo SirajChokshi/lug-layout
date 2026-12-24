@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
+import { Seeded } from "../layout/track-network-scene.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { HolePins } from "./hole-pins.ts";
@@ -54,14 +55,6 @@ const MY_MODULE_BRICKS: ReadonlyArray<Brick> = [
   { part: "3700.dat", across: 2, deep: 1 },
 ];
 
-function seeded(seed: number): (below: number) => number {
-  let state = seed >>> 0;
-  return (below) => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state % below;
-  };
-}
-
 function displayBase(k: number): ReadonlyArray<string> {
   const lines: string[] = [];
   for (let i = 0; i < BASEPLATES_ACROSS; i++) {
@@ -79,18 +72,18 @@ function cell(layer: number, x: number, z: number): number {
 }
 
 function myModule(): ReadonlyArray<string> {
-  const random = seeded(MODULE_SEED);
+  const random = new Seeded(MODULE_SEED);
   const lines = ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"];
   const filled = new Set<number>();
   for (let attempt = 0; attempt < MODULE_ATTEMPTS; attempt++) {
-    const brick = MY_MODULE_BRICKS[random(MY_MODULE_BRICKS.length)];
+    const brick = MY_MODULE_BRICKS[random.below(MY_MODULE_BRICKS.length)];
     if (!brick) continue;
-    const turned = random(2) === 1;
+    const turned = random.below(2) === 1;
     const across = turned ? brick.deep : brick.across;
     const deep = turned ? brick.across : brick.deep;
-    const layer = random(MODULE_LAYERS);
-    const fromX = random(MODULE_STUDS - across + 1);
-    const fromZ = random(MODULE_STUDS - deep + 1);
+    const layer = random.below(MODULE_LAYERS);
+    const fromX = random.below(MODULE_STUDS - across + 1);
+    const fromZ = random.below(MODULE_STUDS - deep + 1);
     let fits = true;
     let carried = layer === 0;
     for (let x = fromX; x < fromX + across; x++) {
@@ -105,7 +98,7 @@ function myModule(): ReadonlyArray<string> {
     }
     const centreX = (fromX + across / 2) * STUD_LDU - (MODULE_STUDS * STUD_LDU) / 2;
     const centreZ = (fromZ + deep / 2) * STUD_LDU - (MODULE_STUDS * STUD_LDU) / 2;
-    const colour = MODULE_COLOURS[random(MODULE_COLOURS.length)] ?? 4;
+    const colour = MODULE_COLOURS[random.below(MODULE_COLOURS.length)] ?? 4;
     const matrix = turned ? "0 0 1 0 1 0 -1 0 0" : "1 0 0 0 1 0 0 0 1";
     lines.push(
       `1 ${colour} ${centreX} ${-(layer + 1) * BRICK_LDU} ${centreZ} ${matrix} ${brick.part}`,

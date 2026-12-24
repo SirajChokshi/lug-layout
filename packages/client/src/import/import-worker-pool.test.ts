@@ -258,6 +258,23 @@ it("cancelling stops a hung import and the one queued behind it, terminates the 
   await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
+function heldDownload() {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  return { download, asked };
+}
+
+function settledText(request: Promise<unknown>): Promise<string> {
+  return request.then(
+    () => "answered",
+    (error: unknown) => String(error),
+  );
+}
+
 it("settles the pool's other requests in flight when an import is cancelled, as a crash does, instead of leaving them waiting on the worker it stopped", async () => {
   const { pool, primary } = poolOfFakes();
   const hung = pool.run(run, []);
@@ -267,12 +284,7 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
     pool.thumbnail({ meshes: [] } as never, []),
-  ].map((request) =>
-    request.then(
-      () => "answered",
-      (error: unknown) => String(error),
-    ),
-  );
+  ].map(settledText);
 
   pool.cancelImports();
 
@@ -286,12 +298,7 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
 });
 
 it("never starts an import cancelled while the app's compiler is still downloading", async () => {
-  const download = Promise.withResolvers<Response>();
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
-    return download.promise;
-  });
+  const { download, asked } = heldDownload();
   const { pool, started } = poolOfFakes({ url: COMPILER_URL });
   const cancelled = pool.run(run, []);
   await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
@@ -304,22 +311,12 @@ it("never starts an import cancelled while the app's compiler is still downloadi
 });
 
 it("never sends a layout or Studio request cancelled while the app's compiler is still downloading", async () => {
-  const download = Promise.withResolvers<Response>();
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
-    return download.promise;
-  });
+  const { download, asked } = heldDownload();
   const { pool, started } = poolOfFakes({ url: COMPILER_URL });
   const cancelled = [
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
-  ].map((request) =>
-    request.then(
-      () => "answered",
-      (error: unknown) => String(error),
-    ),
-  );
+  ].map(settledText);
   await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
 
   pool.cancelImports();

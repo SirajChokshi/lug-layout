@@ -21,6 +21,7 @@ import {
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
@@ -112,14 +113,6 @@ class NoSceneBackend implements ISceneBackend {
   }
   forceTier(): void {}
   setFarModel(): void {}
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 0x1_0000_0000;
-  };
 }
 
 interface ModelPair {

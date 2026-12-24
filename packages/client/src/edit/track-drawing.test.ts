@@ -132,6 +132,7 @@ import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -1966,14 +1967,6 @@ it("judges a road plate inside a model by the same geometry as one placed alone"
 const RANDOM_STROKES = 40;
 const STROKE_SEED = 20261120;
 const QUARTER_TURN_DEGREES = 90;
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
 
 function curveRadiusStuds(layout: TrackDrawing): number {
   const chord = zeta16ToStuds(layout.kit.left.delta);

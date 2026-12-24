@@ -382,7 +382,6 @@ interface TodaysModel {
 }
 
 class TodaysPlanService {
-  private readonly listeners = new Set<() => void>();
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
@@ -407,11 +406,6 @@ class TodaysPlanService {
   };
 
   constructor(private readonly backend: Recorder) {}
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
 
   snapshot(): PlanSnapshot {
     return this.state;
@@ -748,7 +742,6 @@ class TodaysPlanService {
       ),
     };
     this.draw();
-    for (const listener of this.listeners) listener();
   }
 
   private draw(): void {

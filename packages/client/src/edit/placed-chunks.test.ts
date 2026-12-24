@@ -16,6 +16,7 @@ import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { copiedChunk } from "./copied-chunk.test-support.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
 const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
@@ -89,14 +90,6 @@ class ChunkRecorder implements ISceneBackend {
   }
   forceTier(): void {}
   setFarModel(): void {}
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 0x1_0000_0000;
-  };
 }
 
 async function fixtureModelPlaceable(name: string): Promise<Placeable> {
