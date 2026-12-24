@@ -34,6 +34,7 @@ import {
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type IUnderlayService,
   type EndMark,
   type IssueSeverity,
   type IssueTally,
@@ -55,6 +56,7 @@ import {
   type VenueItems,
   type VenueList,
 } from "@brr/client";
+import { UnderlaySection } from "./underlay-section.tsx";
 import {
   memo,
   useEffect,
@@ -2098,6 +2100,7 @@ export function PlanPanel({
   plans,
   sheets,
   sheetSets,
+  underlay,
   ready,
   readOnly,
   armedType,
@@ -2113,6 +2116,7 @@ export function PlanPanel({
   readonly plans: IPlanService;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
+  readonly underlay: IUnderlayService;
   readonly ready: boolean;
   readonly readOnly: boolean;
   readonly armedType: number | null;
@@ -2238,6 +2242,7 @@ export function PlanPanel({
           </PlanEdits>
         </>
       )}
+      <UnderlaySection underlay={underlay} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <NewPlanForm
           camera={camera}
