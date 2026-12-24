@@ -11748,6 +11748,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private planEdited(change: PlanChange): void {
+    if (this.state.readOnly) {
+      this.plans.restore(change.before);
+      return;
+    }
     this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
   }
 
