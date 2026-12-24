@@ -44981,6 +44981,38 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     expect(posesOf(editor)).toContain(`${platform} ${PLATFORM_X},${PLATFORM_Z} y0`);
   }, 180_000);
 
+  it("takes a user's own axle through the axle hole of a user's own liftarm that also has pin holes, and refuses it through solid liftarm", async () => {
+    const { editor, backend } = await restFacesEditor();
+    await layoutSettled(editor);
+    const liftarm = await importUserFile(
+      editor,
+      "my-pinned-liftarm.ldr",
+      userRoadFile("my-pinned-liftarm.ldr", LIFTARM_PINNED_TO_A_BRICK),
+    );
+    const axle = await importUserFile(
+      editor,
+      "my-axle-stand.ldr",
+      userRoadFile("my-axle-stand.ldr", AXLE_IN_A_BRICK),
+    );
+    const axleBetweenHoles = await importUserFile(
+      editor,
+      "my-one-stud-axle-stand.ldr",
+      userRoadFile("my-one-stud-axle-stand.ldr", AXLE_IN_A_ONE_STUD_BRICK),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(liftarm, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+
+    editor.setPlacementMode("precise");
+    const refused = await place(axleBetweenHoles, PLATFORM_X + 2 * STUD, PLATFORM_Z - 2 * STUD);
+    expect(refused.reason).toBe("Overlaps my-pinned-liftarm");
+    expect(posesOf(editor)).toEqual([`${liftarm} ${PLATFORM_X},${PLATFORM_Z} y0`]);
+
+    await place(axle, PLATFORM_X + 2 * STUD, PLATFORM_Z - 2 * STUD);
+    expect(posesOf(editor)).toContain(
+      `${axle} ${PLATFORM_X + 2 * STUD},${PLATFORM_Z - 2 * STUD} y0`,
+    );
+  }, 180_000);
+
   it("deletes one of two user's own platforms a user's own liftarm stands on, when its weight stays over the other", async () => {
     const { editor, backend, frame } = await restFacesEditor();
     await layoutSettled(editor);
@@ -45020,6 +45052,19 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
 });
 
 const LIFTARM_ON_ITS_EDGE = ["1 0 0 -9 0 0 -1 0 1 0 0 0 0 1 32449.dat"];
+const LIFTARM_PINNED_TO_A_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 0 -14 10 0 0 1 0 1 0 -1 0 0 2780.dat",
+  "1 7 10 -14 15 0 0 1 1 0 0 0 1 0 32449.dat",
+];
+const AXLE_IN_A_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 0 -14 -10 0 0 1 0 1 0 -1 0 0 32062.dat",
+];
+const AXLE_IN_A_ONE_STUD_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 6541.dat",
+  "1 0 0 -14 -10 0 0 1 0 1 0 -1 0 0 32062.dat",
+];
 const SECOND_PLATFORM_Z = PLATFORM_Z + 2 * STUD;
 
 it("names the selection by the keys the plan's issues use, and follows a placement moved into another chunk", async () => {
