@@ -19,6 +19,7 @@ mod facts {
 mod connectors;
 mod faces;
 mod frame;
+mod layout_file;
 mod reply;
 mod request;
 mod session;

@@ -666,6 +666,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(read.status(), "read", "{}", read.header);
     corpus.record("read-model", &compiler, &read);
+    flexible_paths(corpus, inputs);
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
@@ -681,6 +682,72 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
         "read-model-damaged",
         "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
     );
+}
+
+const FLEXIBLE_MODEL: &str = "0 FILE corpus-yard.ldr
+0 Corpus yard with LDCad paths
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 corpus-hose.ldr
+1 0 0 0 80 1 0 0 0 1 0 0 0 1 corpus-cable.ldr
+0 FILE corpus-hose.ldr
+0 Corpus hose
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRigid3mmHoseSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 FILE corpus-cable.ldr
+0 Corpus cable drawn by its builder
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcTechFlexSysCableSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD GENERATED [generator=LDCad 1.6c]
+4 16 0 -2 -2 0 -2 2 120 -2 2 120 -2 -2
+";
+
+fn flexible_paths(corpus: &mut Corpus, inputs: &Inputs) {
+    let donors = json_file("crates/brick-compile-cli/flexible-donors.json");
+    let hose = FLEXIBLE_MODEL
+        .split_once("0 FILE corpus-hose.ldr\n")
+        .and_then(|(_, rest)| rest.split_once("0 FILE corpus-cable.ldr\n"))
+        .map(|(hose, _)| hose)
+        .expect("the corpus hose section");
+    let mut compiler = inputs
+        .compiler()
+        .with_file("parts/corpus-hose.ldr", hose)
+        .with_flexible_donors(donors);
+    let read = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let lsynth = read.header["lsynth"]
+        .as_array()
+        .expect("the read model lists its lsynth elements");
+    assert_eq!(lsynth.len(), 2, "{}", read.header);
+    assert_eq!(lsynth[0]["unverified"], true, "{}", read.header);
+    corpus.record("read-model-flexible-donors", &compiler, &read);
+    let compiled = compiler.served(
+        &json!({
+            "op": "compile",
+            "lod": "standard",
+            "studPrimitives": stud_primitives(),
+            "unofficialAllowlist": ["parts/corpus-hose.ldr"],
+            "connectors": inputs.connectors(&[]),
+            "parts": ["corpus-hose.ldr"],
+            "inlineChecks": [],
+            "records": true,
+        }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
+    assert_eq!(
+        compiled.header["parts"][0]["status"], "compiled",
+        "{}",
+        compiled.header
+    );
+    corpus.record("compile-flexible-donors", &compiler, &compiled);
 }
 
 fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
@@ -715,6 +782,129 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     let refused = compiler.call(&read_studio, &[(wire::segment::IO, encrypted)], None);
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("read-studio-rejected", &compiler, &refused);
+}
+
+fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
+    let zero = ["0", "0", "0", "0", "0", "0", "0", "0"];
+    let layout = json!({
+        "name": "yard.ldr",
+        "title": "Yard",
+        "notes": ["Exported from Brick Railroad."],
+        "groups": [{
+            "name": "Ground.ldr",
+            "notes": [],
+            "placements": [
+                {
+                    "color": 4,
+                    "target": { "kind": "part", "path": "parts/3001.dat" },
+                    "pose": { "kind": "lattice", "x": 0, "z": 0, "yPlates": 0, "turn": 0, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "mine" },
+                    "pose": { "kind": "lattice", "x": 100, "z": 40, "yPlates": 3, "turn": 1, "shift": [0, 24, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "drawn" },
+                    "pose": { "kind": "lattice", "x": 200, "z": 0, "yPlates": 0, "turn": 2, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 8,
+                    "target": { "kind": "part", "path": "parts/74746.dat" },
+                    "pose": {
+                        "kind": "field",
+                        "pose": { "position": ["20", "1", "0", "0", "3", "0", "0", "0"], "heading": 1 },
+                        "frame": [0, 0],
+                        "frameHalfSteps": 0,
+                        "y": 8,
+                        "shear": {
+                            "low": { "position": zero, "heading": 0 },
+                            "high": { "position": ["16", "0", "0", "0", "0", "0", "0", "0"], "heading": 0 },
+                            "risePlates": 1,
+                        },
+                    },
+                },
+            ],
+        }],
+        "models": [
+            {
+                "kind": "original",
+                "key": "mine",
+                "name": "my-yard.ldr",
+                "text": "0 My yard\n0 Name: my-yard.ldr\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat\n",
+            },
+            {
+                "kind": "drawn",
+                "key": "drawn",
+                "name": "drawn.ldr",
+                "notes": ["Modified from LDraw."],
+                "parts": [
+                    {
+                        "color": 1,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 150994944,
+                        "reference": "ldraw:s-3001s01",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 24, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 33688074,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 48, 0, 0, 1, 0],
+                    },
+                ],
+                "source": null,
+                "inline": [],
+            },
+        ],
+        "colours": [{
+            "code": 150994944,
+            "name": "My Glass",
+            "rgb": [64, 160, 224],
+            "alpha": 96,
+            "edge": [32, 48, 64],
+            "finish": null,
+            "luminance": null,
+            "material": null,
+        }],
+    });
+    let mut compiler = inputs.compiler();
+    let written = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, layout.to_string().into_bytes())],
+        None,
+    );
+    assert_eq!(written.status(), "written", "{}", written.header);
+    corpus.record("write-layout", &compiler, &written);
+    let refused = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, b"{}".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("write-layout-error", &compiler, &refused);
+    let piece = [
+        "0 FILE yard.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+        "0 FILE Upper.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr",
+        "0 FILE my-frame.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+    ]
+    .join("\n");
+    let lifted = compiler.call(
+        &json!({ "op": "liftLayoutFrames" }),
+        &[(wire::segment::SOURCE, piece.into_bytes())],
+        None,
+    );
+    assert_eq!(lifted.status(), "written", "{}", lifted.header);
+    corpus.record("lift-layout-frames", &compiler, &lifted);
 }
 
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
@@ -1120,6 +1310,55 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("relay-bluebrick-rejected", &compiler, &refused);
+
+    let shed = "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+    let frame = |parts: u32, shift: [f64; 3]| json!({ "parts": parts, "shift": shift });
+    let layout = compiler.call(
+        &json!({
+            "op": "layoutFrames",
+            "pieces": [
+                {
+                    "name": "base.ldr",
+                    "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n",
+                    "plain": frame(3, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
+                    "name": "shed.ldr",
+                    "text": shed,
+                    "plain": frame(1, [-0.5, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": { "frame": frame(1, [0.0, 8.0, 0.0]), "offset": [0.0, 0.0, 0.0] },
+                },
+                {
+                    "name": "post.ldr",
+                    "text": shed,
+                    "plain": null,
+                    "plainOffLattice": true,
+                    "framed": null,
+                },
+                {
+                    "name": "lamp.ldr",
+                    "text": "0 FILE brr-frame-1a-4_0_0.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-1a-4_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+                    "plain": frame(1, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
+                    "name": "sign.ldr",
+                    "text": "0 FILE sign.ldr\n",
+                    "plain": null,
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+            ],
+        }),
+        &[],
+        None,
+    );
+    assert_eq!(layout.status(), "framed", "{}", layout.header);
+    corpus.record("layout-frames", &compiler, &layout);
 }
 
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
@@ -1259,6 +1498,18 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let baked = compiler.served(&baking, &segments, Some(&offered));
     assert_eq!(baked.status(), "baked", "{}", baked.header);
     corpus.record("bake", &compiler, &baked);
+
+    let framed_model = format!(
+        "0 FILE brr-frame-2b-8_0_0.ldr\n0 corpus.ldr, 0.5 0 0 LDU from its own origin\n0 Name: brr-frame-2b-8_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 corpus.ldr\n0 FILE corpus.ldr\n{BAKE_MODEL}"
+    );
+    let framed_faces = ModelFaces::of(inputs, &framed_model);
+    let framed = inputs.compiler().served(
+        &bake_request(inputs, false),
+        &with_faces(&framed_model, &framed_faces),
+        Some(&offered),
+    );
+    assert_eq!(framed.status(), "baked", "{}", framed.header);
+    corpus.record("bake-origin-frame", &compiler, &framed);
 
     let mut visibility = bake_request(inputs, false);
     visibility["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
@@ -1422,6 +1673,29 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(rides.status(), "rides", "{}", rides.header);
     corpus.record("wheelset-rides", &compiler, &rides);
+    let mut rounded = surfaces.clone();
+    let tread = rounded
+        .as_array()
+        .expect("the corpus wheelset has surfaces")
+        .iter()
+        .filter_map(|surface| surface["radii"][0].as_i64())
+        .max()
+        .expect("the corpus wheelset has a flange");
+    for surface in rounded.as_array_mut().expect("surfaces") {
+        let radius = surface["radii"][0].as_i64().expect("a grid radius");
+        if radius < tread && radius > tread / 2 {
+            let square = json!({ "root": { "numerator": (radius * radius + 1).to_string(), "denominator": "1" } });
+            surface["radii"] = json!([square.clone(), square]);
+        }
+    }
+    let mut compiler = inputs.compiler();
+    let rides = compiler.call(
+        &json!({ "op": "wheelsetRides", "surfaces": rounded, "heads": heads }),
+        &[],
+        None,
+    );
+    assert_eq!(rides.status(), "rides", "{}", rides.header);
+    corpus.record("wheelset-rides-rounded", &compiler, &rides);
 }
 
 fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
@@ -1936,6 +2210,7 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
+    write_layout(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
     relay_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);

@@ -13,12 +13,12 @@ facts = [
   "dep:brick-ldraw",
   "dep:brick-plugin",
   "dep:brick-solid",
-  "dep:num-bigint",
   "dep:serde_json",
 ]
 
 [dependencies]
 brick-rolling.workspace = true
+brick-geom.workspace = true
 libm.workspace = true
 brick-layout = { workspace = true, optional = true }
 brick-math.workspace = true
@@ -27,9 +27,9 @@ brick-connect = { workspace = true, optional = true }
 brick-extract = { workspace = true, optional = true }
 brick-ldraw = { workspace = true, optional = true }
 brick-solid = { workspace = true, optional = true }
-num-bigint = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 rustc-hash.workspace = true
+num-bigint.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

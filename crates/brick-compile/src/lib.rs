@@ -10,6 +10,7 @@ pub mod glyph;
 pub mod inline;
 pub mod interlock;
 pub mod kept_joints;
+pub mod layout_frames;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod moves;

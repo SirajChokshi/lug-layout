@@ -14,6 +14,9 @@ import type {
   ImportJob,
   ImportResult,
   ImportProgressListener,
+  LayoutFileInput,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
@@ -60,8 +63,10 @@ export interface IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  writeLayout(layout: LayoutFileInput): Promise<string>;
   blueBrickParts(
     bytes: Uint8Array,
     targets: ReadonlyArray<BlueBrickPartTarget>,
@@ -178,6 +183,10 @@ export class WorkerModelImporter implements IModelImporter {
     return this.workers.layoutParts({ fileName, text });
   }
 
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return this.workers.layoutFrames(pieces);
+  }
+
   async studioSource(
     fileName: string,
     bytes: Uint8Array,
@@ -193,6 +202,10 @@ export class WorkerModelImporter implements IModelImporter {
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.workers.writeLayout({ layout });
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -244,6 +257,7 @@ export class WorkerModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,

@@ -14,6 +14,16 @@ export const WorldIndexEntry = v.strictObject(
 );
 export type WorldIndexEntry = v.InferOutput<typeof WorldIndexEntry>;
 
+export const WorldVersionEntry = v.strictObject(
+  {
+    version: Count,
+    name: WorldName,
+    savedAt: FiniteNumber,
+  },
+  strictMessage,
+);
+export type WorldVersionEntry = v.InferOutput<typeof WorldVersionEntry>;
+
 const KIT_LIBRARIES = ["personal", "club"] as const;
 export type KitLibrary = (typeof KIT_LIBRARIES)[number];
 

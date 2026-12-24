@@ -9,6 +9,7 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  framedLayoutParts,
   ShadowMirror,
   layoutParts,
   PartFileCount,
@@ -22,6 +23,9 @@ import {
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -720,6 +724,7 @@ export class InThreadModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
@@ -746,7 +751,16 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+    const compiler = await this.compiler();
+    return framedLayoutParts(compiler, layoutParts(compiler, fileName, text));
+  }
+
+  async writeLayout(layout: LayoutFileInput): Promise<string> {
+    return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -836,6 +850,16 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     this.compiler = null;
     this.retired += 1;
     running(new ImportCancelled());
+  }
+
+  async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.layoutFrames(pieces);
   }
 
   private async alone(

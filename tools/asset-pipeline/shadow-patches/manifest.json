@@ -1458,6 +1458,126 @@
           "root": ""
         }
       }
+    },
+    {
+      "added": "2026-12-22",
+      "feature": "measuredSpheres",
+      "measured": {
+        "reported": [],
+        "spheres": [
+          {
+            "area": 592.4109,
+            "centre": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "declared": {
+              "part": "parts/77590.dat",
+              "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+            },
+            "gender": "F",
+            "inner": 9.8199,
+            "outer": 10.2003,
+            "outward": 0.0,
+            "size": 10.0,
+            "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+          }
+        ],
+        "title": "Technic Steering Constant Velocity 8mm Joint Female with 2L Axle"
+      },
+      "part": "4192",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-22",
+      "feature": "measuredSpheres",
+      "measured": {
+        "reported": [],
+        "spheres": [
+          {
+            "area": 592.4109,
+            "centre": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "declared": {
+              "part": "parts/77590.dat",
+              "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+            },
+            "gender": "F",
+            "inner": 9.8199,
+            "outer": 10.2003,
+            "outward": 0.0,
+            "size": 10.0,
+            "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+          }
+        ],
+        "title": "Technic Steering Constant Velocity 8mm Joint Female with 3L Axle"
+      },
+      "part": "52730",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-22",
+      "feature": "measuredSpheres",
+      "measured": {
+        "reported": [],
+        "spheres": [
+          {
+            "area": 689.1169,
+            "centre": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "declared": {
+              "part": "parts/77590.dat",
+              "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+            },
+            "gender": "M",
+            "inner": 10.0,
+            "outer": 10.0,
+            "outward": 1.0,
+            "size": 10.0,
+            "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+          }
+        ],
+        "title": "Technic Steering Constant Velocity 8mm Joint Male"
+      },
+      "part": "52731",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-22",
+      "feature": "measuredSpheres",
+      "measured": {
+        "reported": [],
+        "spheres": [
+          {
+            "area": 608.9426,
+            "centre": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "declared": {
+              "part": "parts/77590.dat",
+              "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=M] [bounding=sph 10]"
+            },
+            "gender": "F",
+            "inner": 9.8199,
+            "outer": 10.2003,
+            "outward": 0.0,
+            "size": 10.0,
+            "snap": "0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]"
+          }
+        ],
+        "title": "Technic Steering Wheel Bearing with Planetary Gear Reduction Driving Shaft"
+      },
+      "part": "u9477",
+      "status": "unverified"
     }
   ],
   "refusals": [

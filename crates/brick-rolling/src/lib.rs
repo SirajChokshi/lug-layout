@@ -3,8 +3,11 @@
 pub mod edges;
 pub mod element;
 pub mod envelope;
+pub mod gear;
 pub mod guideway;
+pub mod motion;
 pub mod path;
+pub mod play_clearance;
 pub mod real;
 pub mod section;
 pub mod sweep;

@@ -10,6 +10,7 @@ import {
   ModelFile as ModelFileSchema,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   ShadowLibraryPin,
   decodePlanGlyph,
@@ -66,6 +67,8 @@ const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const hoseYardFile = new URL("../test-data/my-hose-yard.mpd", import.meta.url);
+const cableYardFile = new URL("../test-data/my-cable-yard.mpd", import.meta.url);
 const myWagonInACraneYardFile = new URL(
   "../test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
@@ -130,6 +133,7 @@ interface Manifest {
     readonly vehicles?: CompilerVehicles;
     readonly primitives?: CompileRequest["connectors"]["primitives"];
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
+    readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
@@ -203,6 +207,16 @@ async function bundleVocabulary(manifest: Manifest): Promise<SectionVocabulary> 
     vocabularyFile.pathname,
   );
   return { sizes: vocabulary.sizes, lengths: vocabulary.lengths };
+}
+
+async function bundleDonors(manifest: Manifest): Promise<CompilerFlexibleDonors | null> {
+  const pin = manifest.compiler.flexibleDonors;
+  if (pin === undefined) return null;
+  const donorsFile = new URL(pin.file, bundleRoot);
+  return decodedOrThrow(
+    decode(CompilerFlexibleDonors, JSON.parse(await readFile(donorsFile, "utf8"))),
+    donorsFile.pathname,
+  );
 }
 
 function bundleConnectors(manifest: Manifest): ConnectorRecords {
@@ -290,6 +304,7 @@ async function importWith(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
   const sectionVocabulary = await bundleVocabulary(manifest);
+  const flexibleDonors = await bundleDonors(manifest);
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
@@ -310,6 +325,7 @@ async function importWith(
     unofficialAllowlist,
     primitives: withoutPrimitiveTable ? null : (manifest.compiler.primitives ?? null),
     sectionVocabulary,
+    flexibleDonors,
     cavityProbe: manifest.compiler.cavityProbe,
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
@@ -2394,6 +2410,75 @@ it.each([0, 2])(
           "the bundled model",
         ),
     );
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "imports a user's LDCad hose, cable and band as one element each, drawn along their paths",
+  async () => {
+    const text = await readFile(hoseYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-hose-yard.mpd", text);
+
+    expect(imported.instanceCount).toBe(8);
+    expect(imported.partIds.filter((id) => id.startsWith("custom:"))).toHaveLength(3);
+    expect(imported.partIds).not.toEqual(expect.arrayContaining(["ldraw:box4o8a"]));
+    expect(
+      imported.lsynth.map((line) => [line.label, line.count, line.unverified ?? false]),
+    ).toEqual([
+      ["Curved LDCad hose saved without fallback geometry", 1, true],
+      ["Curved LDCad cable whose fallback is a mesh", 1, false],
+      ["Looped LDCad rubber band saved without fallback geometry", 1, true],
+    ]);
+    expect(imported.report.flexiblePaths.map((path) => path.unverified)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(imported.report.looseGeometry).toEqual([]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "lists a path's end cap once as its own part beside one hose element",
+  async () => {
+    const text = await readFile(cableYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-cable-yard.mpd", text);
+    const caps = Array.from(imported.partIndex).filter(
+      (part) => imported.partIds[part] === "ldraw:3005",
+    );
+
+    expect(caps).toHaveLength(1);
+    expect(imported.lsynth.map((line) => [line.label, line.count])).toEqual([
+      ["Twisted yard cable", 1],
+    ]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "reports a flexible path's colour that neither the file nor LDConfig defines and draws it under no other code",
+  async () => {
+    const text = [
+      "0 FILE yard.ldr",
+      "0 Yard",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 -40 0 1 0 0 0 1 0 0 0 1 my-hose.ldr",
+      "0 FILE my-hose.ldr",
+      "0 My hose",
+      "0 !LDCAD CONTENT [type=path] [looped=false]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      `0 !LDCAD PATH_SKIN [donCol=${COLOR_NOT_IN_LDCONFIG}] [donPart=ldcRigid3mmHoseSeg.dat] [donPlace=deform]`,
+      "",
+    ].join("\n");
+    const imported = await importWith(pinnedMirror, "yard.ldr", text);
+
+    expect(imported.report.unknownColors).toEqual([{ code: COLOR_NOT_IN_LDCONFIG, instances: 1 }]);
+    expect(imported.partIds).toEqual(["ldraw:3001"]);
+    expect(imported.instanceCount).toBe(1);
+    expect(imported.lsynth).toEqual([]);
   },
   BAKE_TIMEOUT_MS,
 );

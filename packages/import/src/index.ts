@@ -1,8 +1,19 @@
 export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
+export type {
+  LayoutColourInput,
+  LayoutFieldPose,
+  LayoutFileInput,
+  LayoutGroupInput,
+  LayoutModelInput,
+  LayoutPlacementInput,
+  LayoutPoseInput,
+  LayoutTargetInput,
+} from "./layout-file.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
+  type OriginFrame,
   type BakeOutcome,
   type BakeInputs,
   type BakePhases,
@@ -68,6 +79,12 @@ export {
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
+export { framedLayoutParts } from "./layout-frame-lift.ts";
+export {
+  type LayoutFrameMember,
+  type LayoutFramePiece,
+  type LayoutFrames,
+} from "./layout-frames.ts";
 export {
   layoutParts,
   type AuthoredPlacement,
@@ -145,6 +162,7 @@ export {
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
+  type WriteLayoutRequest,
   type StudioSourceRequest,
   type PostedCompiler,
   type ThumbnailRequest,
