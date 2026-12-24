@@ -122,6 +122,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
+  builtStudsUp(model: FaceColumns): boolean;
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
@@ -320,6 +321,7 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
   private placedVersion = 0;
+  private readonly studsUp = new WeakMap<FaceColumns, boolean>();
   private tipKernel: LayoutKernel | null = null;
   private tipModel: FaceColumns | null = null;
   private tipOnto = -1;
@@ -579,6 +581,16 @@ export class HolePins implements IHolePins {
     held.part = part;
     held.pose = pose;
     return held;
+  }
+
+  builtStudsUp(model: FaceColumns): boolean {
+    const known = this.studsUp.get(model);
+    if (known !== undefined) return known;
+    const part = this.kernel ? this.keyOf(this.kernel, model) : null;
+    if (!this.kernel || part === null) return true;
+    const studsUp = this.kernel.builtStudsUp(part) !== false;
+    this.studsUp.set(model, studsUp);
+    return studsUp;
   }
 
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null {

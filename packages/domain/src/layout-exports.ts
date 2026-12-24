@@ -58,6 +58,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_propose: take("brr_layout_propose", 6),
     brr_layout_propose_held: take("brr_layout_propose_held", 13),
     brr_layout_count_held: take("brr_layout_count_held", 13),
+    brr_layout_built_studs_up: take("brr_layout_built_studs_up", 2),
     brr_layout_tip_held: take("brr_layout_tip_held", 9),
     brr_layout_clearance_new: take("brr_layout_clearance_new", 0),
     brr_layout_clearance_drop: take("brr_layout_clearance_drop", 1),

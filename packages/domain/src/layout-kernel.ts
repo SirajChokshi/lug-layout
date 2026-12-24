@@ -11,7 +11,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 31;
+export const LAYOUT_PROTOCOL = 32;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -1039,6 +1039,13 @@ export class LayoutKernel {
     if (completions === UNKNOWN_PART) return "unknown-part";
     if (completions < 0) throw this.failure(completions);
     return this.proposals(completions);
+  }
+
+  builtStudsUp(part: number): boolean | "unknown-part" {
+    const found = this.exports.brr_layout_built_studs_up(lowHalf(part), highHalf(part));
+    if (found === UNKNOWN_PART) return "unknown-part";
+    if (found < 0) throw this.failure(found);
+    return found === 1;
   }
 
   tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
