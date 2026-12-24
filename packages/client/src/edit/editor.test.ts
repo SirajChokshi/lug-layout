@@ -886,7 +886,10 @@ it("loads a set's record only once it is picked, places a click made while it lo
   await settledChoice(editor);
   expect(fetcher.paths).toContain(record);
 
-  expect({ whileLoading, loaded: editor.snapshot() }).toMatchObject({
+  expect({
+    whileLoading,
+    loaded: { ...editor.snapshot(), refusedClicks: editor.refusedClicks },
+  }).toMatchObject({
     whileLoading: { placements: 0, refusedClicks: 0, queuedPlacement: { item: set } },
     loaded: { placements: 1, refusedClicks: 0, queuedPlacement: null },
   });
@@ -2241,7 +2244,7 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
     editor.pointerMove(0, 0);
     const couples = editor.snapshot().hover?.couples ?? null;
     editor.click(0, 0, 0);
-    return { couples, refused: editor.snapshot().lastRefusal?.reason ?? null };
+    return { couples, refused: editor.lastRefusal?.reason ?? null };
   };
   await placer(editor, backend)(LOCOMOTIVE, 0, 0);
   const behindLoco = await hold(caboose, -500, 0, false);
@@ -2362,9 +2365,9 @@ it("sets a user's coach with a coupler at its rear only on the rails and runs it
     backend.aim(x, 0);
     editor.pointerMove(0, 0);
     const couples = editor.snapshot().hover?.couples ?? null;
-    const before = editor.snapshot().lastRefusal;
+    const before = editor.lastRefusal;
     editor.click(0, 0, 0);
-    const after = editor.snapshot().lastRefusal;
+    const after = editor.lastRefusal;
     return { couples, refused: after === before ? null : (after?.reason ?? null) };
   };
 
@@ -4267,7 +4270,7 @@ describe("layers", () => {
       editor.pointerMove(0, 0);
       editor.dragStart(0, 0);
       editor.dragEnd(0, 0, 0);
-      return { lever: lever(), reason: editor.snapshot().lastRefusal?.reason ?? null };
+      return { lever: lever(), reason: editor.lastRefusal?.reason ?? null };
     };
     const pickOrigin = () => ({
       picked: selectAt(editor, backend, 0, 0)?.kind ?? null,
@@ -9039,7 +9042,10 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     reason:
       "Left out: tower.ldr (2) · lug-layout test: sits 4 LDU (0.5 plates) above tower.ldr, between whole plates, at y = -4.",
   });
-  expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
+  expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
+    placements: 3,
+    refusedClicks: 0,
+  });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
   expect(placedPartFrames(editor, catalog)).toEqual([
     "1 0 0 0 1 0 0 0 1 at 0 0 0",
@@ -9097,7 +9103,9 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
       return decoded.ok ? [] : decoded.issues;
     }),
   ).toEqual([]);
-  expect(saving.editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
+  expect({ ...saving.editor.snapshot(), refusedClicks: saving.editor.refusedClicks }).toMatchObject(
+    { placements: 3, refusedClicks: 0 },
+  );
   expect(saving.editor.snapshot().world?.save).toBe("saved");
   expect(reopened.editor.snapshot().placements).toBe(3);
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SIGNAL_YARD_AS_AUTHORED);
@@ -9141,7 +9149,9 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
     reason:
       "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.375 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
   });
-  expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect({ ...saving.editor.snapshot(), refusedClicks: saving.editor.refusedClicks }).toMatchObject(
+    { placements: 2, refusedClicks: 0 },
+  );
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
@@ -9416,7 +9426,7 @@ function turnedPlacer(editor: IEditor, backend: AimedBackend, rot: number) {
     }
     now(item, x, z);
     await queueSettled(editor);
-    return editor.snapshot().lastRefusal?.reason ?? null;
+    return editor.lastRefusal?.reason ?? null;
   };
 }
 
@@ -12234,7 +12244,7 @@ it("sets a train on the track inside a placed set, refuses to delete the set whi
   };
   editor.undo(0);
   editor.undo(0);
-  const refusedBefore = editor.snapshot().refusedClicks;
+  const refusedBefore = editor.refusedClicks;
   const throughTheCrane = await place(MY_OWN_TRAIN, halfway(middle).x, halfway(middle).z);
 
   expect(train).toMatchObject({ placements: 1, refusedClicks: 0 });
@@ -13033,7 +13043,9 @@ function placerNow(editor: IEditor, backend: AimedBackend) {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
     editor.click(0, 0, 0);
-    const { placements, refusedClicks, lastRefusal } = editor.snapshot();
+    const { placements } = editor.snapshot();
+    const refusedClicks = editor.refusedClicks;
+    const lastRefusal = editor.lastRefusal;
     return { placements, refusedClicks, reason: lastRefusal?.reason ?? null };
   };
 }
@@ -13083,7 +13095,9 @@ function settledPlacer(editor: IEditor, backend: AimedBackend) {
     await chosen(editor, item);
     now(item, x, z);
     await queueSettled(editor);
-    const { placements, refusedClicks, lastRefusal } = editor.snapshot();
+    const { placements } = editor.snapshot();
+    const refusedClicks = editor.refusedClicks;
+    const lastRefusal = editor.lastRefusal;
     return { placements, refusedClicks, reason: lastRefusal?.reason ?? null };
   };
 }
@@ -13287,7 +13301,7 @@ it("a road-snapped plate whose pointer leaves the canvas and comes back to the s
     snap: "snapped",
   });
   editor.click(0, 0, 0);
-  expect({ placed: placedXs(editor), refused: editor.snapshot().refusedClicks }).toEqual({
+  expect({ placed: placedXs(editor), refused: editor.refusedClicks }).toEqual({
     placed: [320, 640],
     refused: 0,
   });
@@ -13542,7 +13556,8 @@ async function cornerOfAnL(oneFile: boolean) {
   const hover = await settledAt(editor, backend, frame, 980, 980);
   const { joinedCells, mismatchedCells } = editor.snapshot().snap ?? {};
   editor.click(0, 0, 0);
-  const { refusedClicks, roads } = editor.snapshot();
+  const { roads } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
   return {
     hover,
     joinedCells,
@@ -13640,7 +13655,7 @@ it("joins road plates to a user's street of a road plate, a grass baseplate and 
   await place(await importUserFile(editor, "my-street-with-grass.ldr", street), 640, 320);
   for (const z of [-320, -960, -1600]) await place("ldraw:44336p04@72", 320, z);
   await place("ldraw:44336p04@72", 1600, 320);
-  expect(editor.snapshot()).toMatchObject({
+  expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
     placements: 5,
     refusedClicks: 0,
     roads: { joinedCells: 3 * 32, mismatchedCells: 0, overlaps: 0 },
@@ -13930,7 +13945,8 @@ it("places a user's car with a tile roof on a road and a road under a user's car
     const place = placer(editor, backend);
     const steps = [() => place(item, 100, 100), () => place("ldraw:44336p04@72", 320, 320)];
     for (const step of carFirst ? steps : steps.toReversed()) await step();
-    const { placements, refusedClicks, roads } = editor.snapshot();
+    const { placements, roads } = editor.snapshot();
+    const refusedClicks = editor.refusedClicks;
     return { placements, refusedClicks, overlaps: roads.overlaps };
   };
   const roadFirst = await placedInOrder(false);
@@ -13977,7 +13993,7 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   editor.click(0, 0, 0);
   const clicked = {
     placed: posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD)),
-    refusedClicks: editor.snapshot().refusedClicks,
+    refusedClicks: editor.refusedClicks,
     roads: editor.snapshot().roads,
   };
   editor.undo(0);
@@ -14024,7 +14040,7 @@ it.each([-640, -400, -300])(
     });
     expect(editor.snapshot().snap).toMatchObject({ joinedCells: 29, mismatchedCells: 0 });
     editor.click(0, 0, 0);
-    expect(editor.snapshot()).toMatchObject({
+    expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
       placements: 2,
       refusedClicks: 0,
       roads: { joinedCells: 29, mismatchedCells: 0, overlaps: 0 },
@@ -14056,7 +14072,7 @@ it("reads a road plate held over a placed road plate of another thickness as ref
   editor.pointerMove(0, 0);
   expect(editor.snapshot().snap).toMatchObject({ state: "refused", overlappingCells: 256 });
   editor.click(0, 0, 0);
-  expect(editor.snapshot()).toMatchObject({
+  expect({ ...editor.snapshot(), lastRefusal: editor.lastRefusal }).toMatchObject({
     placements: 1,
     lastRefusal: { overlappingCells: 256 },
   });
@@ -14280,7 +14296,8 @@ it("selects a switch's run on a double-click in select mode without throwing it 
 
 function turnOutcome(editor: IEditor, direction: 1 | -1) {
   editor.rotate(0, direction);
-  const { selection, selectionRefusal, lastRefusal } = editor.snapshot();
+  const { selection, selectionRefusal } = editor.snapshot();
+  const lastRefusal = editor.lastRefusal;
   return {
     rot: selection?.primary.kind === "model" ? selection.primary.rot : null,
     yPlates: selection?.primary.kind === "model" ? selection.primary.yPlates : null,
@@ -15624,8 +15641,8 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
     lever: lever()?.lever,
     undoDepth: editor.snapshot().history.undoDepth,
     redoDepth: editor.snapshot().history.redoDepth,
-    refusal: editor.snapshot().lastRefusal?.reason ?? null,
-    refusals: editor.snapshot().refusedClicks,
+    refusal: editor.lastRefusal?.reason ?? null,
+    refusals: editor.refusedClicks,
   });
   const clickSwitch = () => {
     editor.chooseItem(TRACK_ITEM_ID);
@@ -18875,7 +18892,7 @@ it("commits a suitcase clicked before its rest copy is built as that rest copy, 
   expect({
     committedAtTheClick,
     underside,
-    refusedClicks: editor.snapshot().refusedClicks,
+    refusedClicks: editor.refusedClicks,
   }).toEqual({ committedAtTheClick: 0, underside: 0, refusedClicks: 0 });
 }, 180_000);
 
@@ -18937,7 +18954,11 @@ it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height i
   editor.click(0, 0, 0);
 
   expect(held).toBe(true);
-  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0, activeItem: null });
+  expect({ ...editor.snapshot(), refusedClicks: editor.refusedClicks }).toMatchObject({
+    placements: 2,
+    refusedClicks: 0,
+    activeItem: null,
+  });
   expect(placedPartFrames(editor, catalog)).toEqual([
     "1 0 0 0 1 0 0 0 1 at 0 0 0",
     "1 0 0 0 1 0 0 0 1 at 40 0 0",
@@ -20608,8 +20629,9 @@ it("resolves clicks queued while the held item's tables load, over an import who
       await placer(editor, backend)(SET, 0, 0);
     }
     await placer(editor, backend)(BASEPLATE, OPEN_TABLE_X, 0);
-    const { placements, refusedClicks, lastRefusal, studChecks, queuedPlacement } =
-      editor.snapshot();
+    const { placements, studChecks, queuedPlacement } = editor.snapshot();
+    const refusedClicks = editor.refusedClicks;
+    const lastRefusal = editor.lastRefusal;
     return {
       atClick,
       settled: {
@@ -22082,7 +22104,7 @@ it("my own module dragged onto the plates while a brick stands only on one of th
 
   expect({
     held,
-    refusal: editor.snapshot().lastRefusal?.reason,
+    refusal: editor.lastRefusal?.reason,
     after: layoutState(editor),
   }).toEqual({
     held: MODULE_STRANDS_THE_BRICK,
@@ -22814,7 +22836,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   editor.redo(0);
   selectAt(editor, backend, 0, 0);
   editor.deleteSelection(0);
-  const firstDeleted = { poses: groupedPoses(editor), refusal: editor.snapshot().lastRefusal };
+  const firstDeleted = { poses: groupedPoses(editor), refusal: editor.lastRefusal };
   selectAt(editor, backend, 640, 0);
   editor.deleteSelection(0);
 
@@ -23527,7 +23549,8 @@ async function afterQueuedClick(next: (editor: IEditor) => void) {
   next(editor);
   const heldMeanwhile = editor.snapshot().activeItem;
   await holeWorldLoaded();
-  const { activeItem, mode, placementModeOverride, refusedClicks } = editor.snapshot();
+  const { activeItem, mode, placementModeOverride } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
   return {
     module,
     queued,
@@ -23579,7 +23602,9 @@ it("runs clicks made on my own module while one waits for the hole world in orde
   clickAt(1280, 0);
   const shownQueued = editor.snapshot().queuedPlacement;
   await holeWorldLoaded();
-  const { refusedClicks, lastRefusal, queuedPlacement } = editor.snapshot();
+  const { queuedPlacement } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
+  const lastRefusal = editor.lastRefusal;
   const placed = posesOf(editor);
   editor.undo(0);
 
@@ -23836,7 +23861,8 @@ it("a click queued while the parts for my own module's lined-up empty holes are 
     timeout: 30_000,
   });
   const placed = groupedPoses(editor);
-  const { refusedClicks, catalogError } = editor.snapshot();
+  const { catalogError } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
   editor.undo(0);
   backend.aim(660, 0);
   editor.pointerMove(0, 0);
@@ -26154,7 +26180,7 @@ it("refuses to turn a 16 x 32 baseplate into the 3811 beside it", async () => {
   const before = posesOf(editor);
   editor.rotate(0);
 
-  expect({ flush, poses: posesOf(editor), reason: editor.snapshot().lastRefusal?.reason }).toEqual({
+  expect({ flush, poses: posesOf(editor), reason: editor.lastRefusal?.reason }).toEqual({
     flush: { placements: 2, refusedClicks: 0, reason: null },
     poses: before,
     reason: expect.stringContaining(OVERLAP),
@@ -27509,7 +27535,7 @@ function selectedItems(editor: IEditor): ReadonlyArray<string> {
 }
 
 function groupMoveOutcome(editor: IEditor) {
-  const { lastRefusal } = editor.snapshot();
+  const lastRefusal = editor.lastRefusal;
   return { ...editOutcome(editor), refusedAt: lastRefusal ? [lastRefusal.x, lastRefusal.z] : null };
 }
 
@@ -30586,7 +30612,9 @@ function holdAndClick(editor: IEditor, backend: AimedBackend, piece: string, at:
   backend.aim(at[0], at[1]);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  const { refusedClicks, lastRefusal, track } = editor.snapshot();
+  const { track } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
+  const lastRefusal = editor.lastRefusal;
   return { refusedClicks, reason: lastRefusal?.reason ?? null, pieces: track?.pieces ?? 0 };
 }
 
@@ -31083,7 +31111,8 @@ it("places a user's file held onto laid track whose straight's shape is still lo
   const clicked = { poses: posesOf(editor), queued: editor.snapshot().queuedPlacement !== null };
   gate.open();
   await vi.waitFor(() => expect(posesOf(editor)).not.toEqual([]), { timeout: SHAPE_ARRIVES_MS });
-  const { refusedClicks, queuedPlacement, track } = editor.snapshot();
+  const { queuedPlacement, track } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
 
   expect({ ...meanwhile, waiting }).toEqual({ accepted: false, waiting: WAITING_FOR_STRAIGHT });
   expect(clicked).toEqual({ poses: [], queued: true });
@@ -31111,7 +31140,8 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
   editor.click(0, 0, 0);
-  const { refusedClicks, lastRefusal } = editor.snapshot();
+  const refusedClicks = editor.refusedClicks;
+  const lastRefusal = editor.lastRefusal;
 
   expect({ accepted: hover?.placement?.accepted, refusal: hover?.refusal }).toEqual({
     accepted: false,
@@ -31208,7 +31238,7 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     }
     const state = () => {
       const { poses, joins, refusal, undoDepth } = groupOutcome(editor);
-      return { poses, joins, refusal, undoDepth, refusedClicks: editor.snapshot().refusedClicks };
+      return { poses, joins, refusal, undoDepth, refusedClicks: editor.refusedClicks };
     };
     const meanwhile = state();
     gate.open();
@@ -32693,7 +32723,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   const { editor, backend, catalog, at } = await runsOffUsersSwitch();
   const laid = editor.dump().laidTrack;
   const ends = editor.dump().trackEnds;
-  const refusedBefore = editor.snapshot().refusedClicks;
+  const refusedBefore = editor.refusedClicks;
 
   editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
   backend.aim(...at.west);
@@ -42915,7 +42945,7 @@ async function builtWorld(
 }
 
 function refusalShown(editor: IEditor) {
-  const { lastRefusal } = editor.snapshot();
+  const lastRefusal = editor.lastRefusal;
   return lastRefusal === null
     ? null
     : {
@@ -48416,7 +48446,7 @@ for (const seed of ROAD_PARITY_SEEDS) {
           hover,
           snap,
           did,
-          lastRefusal: editor.snapshot().lastRefusal?.reason ?? null,
+          lastRefusal: editor.lastRefusal?.reason ?? null,
           refs,
           placements,
           roads: editor.snapshot().roads,

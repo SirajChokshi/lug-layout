@@ -1124,8 +1124,6 @@ export interface EditorSnapshot
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
   readonly snap: RoadSnapView | null;
-  readonly refusedClicks: number;
-  readonly lastRefusal: RefusedClick | null;
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
@@ -1351,6 +1349,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
   readonly moduleUpdate: ModuleUpdateView | null;
   readonly placedModels: ReadonlyMap<string, number>;
+  readonly refusedClicks: number;
+  readonly lastRefusal: RefusedClick | null;
   replacePlacedCopies(item: string, eventTimeMs: number): void;
   dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
@@ -3719,8 +3719,6 @@ export class Editor implements IEditor, IEditedWorld {
     placementMode: "assist",
     placementModeOverride: false,
     snap: null,
-    refusedClicks: 0,
-    lastRefusal: null,
     track: null,
     bundleVersion: null,
     world: null,
@@ -5233,6 +5231,17 @@ export class Editor implements IEditor, IEditedWorld {
   get placedModels(): ReadonlyMap<string, number> {
     return this.shownPlacedModels;
   }
+
+  get refusedClicks(): number {
+    return this.refusals;
+  }
+
+  get lastRefusal(): RefusedClick | null {
+    return this.lastRefused;
+  }
+
+  private refusals = 0;
+  private lastRefused: RefusedClick | null = null;
 
   private shownModuleUpdate: ModuleUpdateView | null = null;
   private shownPlacedModels: ReadonlyMap<string, number> = new Map();
@@ -11078,11 +11087,16 @@ export class Editor implements IEditor, IEditedWorld {
     selectionRefusal: string | null,
     action: OutcomeAction,
   ): void {
-    this.update({
-      refusedClicks: this.state.refusedClicks + 1,
-      lastRefusal: refusal,
-      selectionRefusal,
-    });
+    this.refusals++;
+    this.lastRefused = refusal;
+    const before = this.state;
+    this.update({ selectionRefusal });
+    const unsettled = this.state.ghostSettled;
+    if (unsettled) {
+      this.state = { ...this.state, ghostSettled: false };
+      this.showGhostVerdict();
+    }
+    if (unsettled || this.state === before) for (const listener of this.listeners) listener();
     reportRefused(this.outcomes, action, refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
   }
 
