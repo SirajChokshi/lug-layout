@@ -2,6 +2,17 @@ pub const MATRIX_FLOATS: usize = 12;
 pub const BOX_FLOATS: usize = 6;
 pub const TRIANGLE_FLOATS: usize = 9;
 pub const PROBE_RAY_FLOATS: usize = 9;
+pub const PROBE_RAYS: [f64; PROBE_RAY_FLOATS] = [
+    0.2838293811,
+    0.9182612753,
+    0.2763519473,
+    -0.4213480125,
+    0.8137529414,
+    0.4002183071,
+    0.3518520962,
+    0.7253791128,
+    -0.5915720381,
+];
 
 const ROW: usize = 4;
 const AXES: usize = 3;

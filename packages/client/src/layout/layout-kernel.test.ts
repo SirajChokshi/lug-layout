@@ -145,7 +145,7 @@ describe("the brick-layout module through its driver", () => {
 
   it("instantiates the module the composition root passes, and none when it passes none", async () => {
     const bytes = await engineModuleBytes("layout");
-    expect(await installer({ layout: { bytes }, compiler: null }).install()).toEqual({
+    expect(await installer({ layout: { bytes }, compiler: null, sim: null }).install()).toEqual({
       state: "loaded",
       protocol: LAYOUT_PROTOCOL,
       plugins: [

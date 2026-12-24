@@ -1,11 +1,10 @@
-import { RunningGearPoser, type SimTrack } from "@brr/domain";
+import type { SimTrack } from "@brr/domain";
 import { Autopilot } from "./blocks/autopilot.ts";
 import { BlockKeeper } from "./blocks/block-keeper.ts";
 import { BlockMap, type BlockTopology } from "./blocks/block-map.ts";
 import { RoutePlanner } from "./routing/route-planner.ts";
 import { SimSession, type SimScenario } from "./sim-session.ts";
 import { SIM_TICK_HZ, Simulation, type SimCapacity } from "./simulation.ts";
-import { TrainClearance } from "./train-clearance.ts";
 
 const AUTOPILOT_DWELL_SECONDS = 3;
 const AUTOPILOT_RETRY_SECONDS = 2;
@@ -18,10 +17,9 @@ export function createSimSession(scenario: SimScenario): SimSession {
     track,
     capacity,
     scenario.openEnds ?? "brake",
-    new RunningGearPoser(),
     keeper,
     keeper && seed !== null ? autopilot(keeper, seed, capacity) : null,
-    scenario.obstacles ? new TrainClearance(scenario.obstacles) : null,
+    scenario.obstacles ?? null,
   );
   for (const train of scenario.trains) simulation.addTrain(train.spec, train.placement);
   return new SimSession(simulation);

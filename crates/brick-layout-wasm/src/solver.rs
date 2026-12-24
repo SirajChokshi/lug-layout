@@ -303,6 +303,7 @@ impl State {
             solvers, placed, ..
         } = &mut self.solvers;
         placed.clear();
+        placed.reserve(count);
         for staged in words.as_chunks::<PLACED_WORDS>().0 {
             let Some(at) = placed_of(staged) else {
                 return BAD_POSE;
