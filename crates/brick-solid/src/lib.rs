@@ -1,9 +1,11 @@
 #![doc = include_str!("../README.md")]
 
+pub mod coaxial;
 pub mod cover;
 pub mod lattice;
 pub mod mesh;
 pub mod occlusion;
+pub mod pose;
 pub mod seat;
 pub mod stud_fit;
 pub mod surface;

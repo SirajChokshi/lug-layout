@@ -15,6 +15,7 @@ const REMOTE_QUALITY: MatchQuality = "prefix";
 
 export interface PaletteResults {
   readonly hits: ReadonlyArray<PaletteHit>;
+  readonly allHits: ReadonlyArray<PaletteHit>;
   readonly counts: ReadonlyMap<PaletteFilter, number>;
   readonly remoteOnly: ReadonlyArray<BundleSearchHit>;
   readonly status: CatalogSearchStatus;
@@ -93,6 +94,7 @@ export function paletteResults(
   ]);
   return {
     hits: all.hits.filter((hit) => inFilter(hit.entry.category, filter)),
+    allHits: all.hits,
     counts,
     remoteOnly: all.remoteOnly.filter((hit) => inFilter(hit.section, filter)),
     status: workerHits !== null || remote.status === "off" ? remote.status : "idle",

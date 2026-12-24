@@ -1,6 +1,12 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, it } from "vitest";
-import { sizeText, sizedBoxLabel, turnedSize, type ItemSize } from "./size-labels.ts";
+import {
+  sizeText,
+  sizedBoxLabel,
+  tableDepthText,
+  turnedSize,
+  type ItemSize,
+} from "./size-labels.ts";
 
 const MILS_STRAIGHT: ItemSize = {
   kind: "field",
@@ -31,6 +37,15 @@ it.each<[string, ItemSize, string, string, string]>([
     full,
     short,
     compact,
+  ]);
+});
+
+it("names the table depth a field's reach needs, and none for a size with no depth", () => {
+  expect([GROUP, BRICK, MILS_STRAIGHT, CURVE].map(tableDepthText)).toEqual([
+    "needs 33.3-deep table",
+    "needs 2-deep table",
+    "needs 32-deep table",
+    "",
   ]);
 });
 
