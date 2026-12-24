@@ -1015,7 +1015,7 @@ Reviewers check these on every PR:
 - New logic lives in injected services behind interfaces with typed tokens (§14.3), pure packages stay pure, and hot-path data stays in typed arrays (§14.5).
 - Every rule and simulation module stays headless-testable, and asset builds stay reproducible from pinned inputs.
 - Benchmarks run on real Tier A hardware before each gate.
-- No code comments, evidence in the PR body, and the owner merges.
+- No code comments, evidence in the PR body, and only the owner, or an agent the owner has asked to merge, lands a PR.
 
 ### Show-scale reference world and gates
 The reference world is built by a seeded generator through `IEditor` (B0.2), never by hand: 120 tables, about 1,500 baseplates, about 2,500 track pieces with 60 switches, about 400 road plates, 250 imported custom models generated from official parts by the held-out generator (about 1,500 parts each, so about 375k parts in models), and 30 contributors. Its gates, on Tier A (Iris Xe, Apple M1 or Radeon 680M at 1080p):
