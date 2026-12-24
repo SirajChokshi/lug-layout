@@ -173,6 +173,8 @@
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-wide-max-width: 1100px;
+  --dialog-chrome-height: 260px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;
