@@ -2356,6 +2356,7 @@ export const CompilerModelRead = v.strictObject({
   looseGeometry: v.array(
     v.strictObject({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
+  damagedLines: v.array(LineNumber),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
   lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),

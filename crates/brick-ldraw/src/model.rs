@@ -361,6 +361,7 @@ pub struct BakedModel {
     pub submodels: Vec<SubmodelInstance>,
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
+    pub damaged_lines: Vec<usize>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -514,7 +515,7 @@ struct Section {
     header: Header,
     lines: Vec<Line>,
     foreign: usize,
-    damaged: usize,
+    damaged: Vec<usize>,
     source_lines: Vec<usize>,
     first_line: usize,
     colours: Vec<ColourDefinition>,
@@ -771,6 +772,19 @@ fn carry(
     Ok(())
 }
 
+fn damaged_lines(sections: &[Section], reached: &BTreeSet<usize>) -> Vec<usize> {
+    reached
+        .iter()
+        .flat_map(|&index| {
+            let section = &sections[index];
+            section
+                .damaged
+                .iter()
+                .map(|line| section.first_line + line + 1)
+        })
+        .collect()
+}
+
 fn bake_identified(
     source: &str,
     options: BakeOptions,
@@ -780,7 +794,7 @@ fn bake_identified(
         return Err(ModelError::Empty);
     }
     let draws_nothing = |sections: &[Section]| {
-        let damaged: usize = sections.iter().map(|section| section.damaged).sum();
+        let damaged: usize = sections.iter().map(|section| section.damaged.len()).sum();
         let foreign: usize = sections.iter().map(|section| section.foreign).sum();
         if damaged > 0 {
             ModelError::DamagedLines { count: damaged }
@@ -890,6 +904,7 @@ fn bake_identified(
             .into_iter()
             .map(|(inline, official)| InlinePart { inline, official })
             .collect(),
+        damaged_lines: damaged_lines(&sections, &reached),
         loose_geometry: loose
             .into_iter()
             .map(|(index, occurrences)| {
@@ -1728,6 +1743,23 @@ mod tests {
             (columns.excluded_line, columns.excluded_line_kind),
             (vec![1], vec!["instance"])
         );
+    }
+
+    #[test]
+    fn a_damaged_line_is_named_by_its_place_in_the_file_when_the_rest_still_draws() {
+        let source = "0 FILE main.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 40 0 0 1 0 0 0 1 0 0 0 1,0 3001.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 roof.ldr
+0 FILE roof.ldr
+1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 0 -48 0 1 0 0 0 1 0 0 3001.dat
+0 FILE unused.ldr
+1 4 0 -48 0 1 0 0 3001.dat
+";
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(baked.instances.len(), 2);
+        assert_eq!(baked.damaged_lines, [3, 7]);
     }
 
     #[test]

@@ -925,6 +925,7 @@ fn placed_catalog_parts(tree: &PlacementTree, catalog_files: &[String]) -> Vec<V
         .collect()
 }
 
+const CURVE_ENDS: usize = 2;
 const Y_UP_ROWS: [(usize, bool); 12] = [
     (0, false),
     (1, true),
@@ -1037,6 +1038,20 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
     })
 }
 
+fn measured_refusal(reason: &MeasuredReason) -> &'static str {
+    match reason {
+        MeasuredReason::NoCentre => "its rails share no centre",
+        MeasuredReason::RadiusNotWhole => "its radius isn't a whole number of studs",
+        MeasuredReason::UnsteppedTurn => "it doesn't turn a whole number of sixteenths of a circle",
+        MeasuredReason::NeedsThirtyTwo(_) => {
+            "it turns a half step of a sixteenth of a circle, and track joins only at whole ones"
+        }
+        MeasuredReason::NoRailPairAtEntry => "one end has no pair of rails",
+        MeasuredReason::NoRailPairAcrossEntry => "its other end has no pair of rails",
+        MeasuredReason::Offered => "it can't be placed as track",
+    }
+}
+
 struct ImportedPart {
     row: Value,
     offered: Option<(BuiltPiece, Vec<EndShape>)>,
@@ -1052,17 +1067,30 @@ fn measured_import<L: Library>(
     let flat = flat_polygons_of(tree);
     let faces = measured_curve_faces(&curve);
     let built = build_measured_curve(part, Some(&curve), &flat, &inputs.rails, &inputs.contacts);
+    let gate = gate_json(&flat, &faces, inputs);
+    let rides = ridden(&gate);
     let mut row = json!({
         "part": part,
         "faceEnds": 0,
         "measuredEnds": faces.len(),
-        "gate": gate_json(&flat, &faces, inputs),
+        "gate": gate,
         "placed": [],
     });
     match built {
         Err(refusal) => row["refusal"] = json!(refusal),
-        Ok(outcome) => {
-            let piece = outcome.piece?;
+        Ok(MeasuredOutcome {
+            piece: None,
+            reason,
+            ..
+        }) => {
+            if !rides {
+                return None;
+            }
+            row["refusal"] = json!(measured_refusal(&reason));
+        }
+        Ok(MeasuredOutcome {
+            piece: Some(piece), ..
+        }) => {
             let source = part_source(geometry.library, part).unwrap_or("");
             row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
             row["system"] = json!({ "own": part });
@@ -1095,7 +1123,7 @@ fn import_part<L: Library>(
     };
     let ends = end_faces_of(&tree);
     let placed = placed_catalog_parts(&tree, &inputs.catalog_files);
-    if ends.is_empty() && placed.is_empty() {
+    if ends.len() < CURVE_ENDS && placed.is_empty() {
         if let Some(measured) = measured_import(part, geometry, inputs, &tree) {
             return measured;
         }

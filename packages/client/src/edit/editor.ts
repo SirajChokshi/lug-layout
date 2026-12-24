@@ -6734,9 +6734,28 @@ export class Editor implements IEditor, IEditedWorld {
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
     const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
+    const left = this.state.world?.id ?? null;
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
     }
+    const made = this.state.world?.id ?? null;
+    try {
+      return await this.landedBlueBrick(file, layout);
+    } catch (error: unknown) {
+      if (this.state.world?.id === made) await this.backToWorld(left, made);
+      throw error;
+    }
+  }
+
+  private async backToWorld(left: string | null, made: string | null): Promise<void> {
+    if (left === null || made === null || left === made) return;
+    if (await this.openWorld(left)) await this.deleteWorld(made);
+  }
+
+  private async landedBlueBrick(
+    file: ModelFileInput,
+    layout: BlueBrickLayout,
+  ): Promise<{ readonly reason: string | null }> {
     const { group, reason } = await this.blueBrickGroup(file, layout);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
@@ -7451,7 +7470,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private retryUnreachedPins(): void {
+    if (!this.holePins.retryUnreached()) return;
+    this.pinOffersMemo.clear();
+    this.groupPinMemo = null;
+  }
+
   private holdItem(id: string | null): void {
+    this.retryUnreachedPins();
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
     if (this.state.mode === "table") this.setTableTool(false);
@@ -14572,6 +14598,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdGroup(held: HeldGroup): void {
+    this.retryUnreachedPins();
     this.dropQueuedGroup();
     this.keptHeldAim.models = null;
     this.gesture = held;

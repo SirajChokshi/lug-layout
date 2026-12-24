@@ -141,7 +141,12 @@ fn end_face(curve: &CurveMeasurement, end: &MeasuredEnd, radius_ldu: f64) -> End
 }
 
 pub fn measured_curve_faces(curve: &CurveMeasurement) -> Vec<EndFaceLine> {
-    let radius_ldu = js_round(curve.centreline_radius_ldu / LDU_PER_STUD) * LDU_PER_STUD;
+    let whole_studs = js_round(curve.centreline_radius_ldu / LDU_PER_STUD) * LDU_PER_STUD;
+    let radius_ldu = if (curve.centreline_radius_ldu - whole_studs).abs() <= IDENTIFY_ACCEPTED_LDU {
+        whole_studs
+    } else {
+        curve.centreline_radius_ldu
+    };
     curve
         .ends
         .iter()

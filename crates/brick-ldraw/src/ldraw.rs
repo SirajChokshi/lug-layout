@@ -172,7 +172,7 @@ pub struct LdrawFile {
     pub lines: Vec<Line>,
     pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
-    pub unparsed: usize,
+    pub unparsed: Vec<usize>,
     pub foreign: usize,
     pub synth: Vec<SynthMark>,
     pub lsynth: LsynthMeta,
@@ -401,7 +401,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut lines = Vec::new();
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
-    let mut unparsed = 0;
+    let mut unparsed = Vec::new();
     let mut foreign = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
@@ -447,7 +447,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
                 lines.push(line);
                 source_lines.push(index);
             }
-            None if GEOMETRY_KINDS.contains(kind) => unparsed += 1,
+            None if GEOMETRY_KINDS.contains(kind) => unparsed.push(index),
             None if !LINE_KINDS.contains(kind) => foreign += 1,
             None => {}
         }
