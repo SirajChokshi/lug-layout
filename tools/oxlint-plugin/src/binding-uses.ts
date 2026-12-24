@@ -18,6 +18,11 @@ export function propertyName(property: ESTree.Node, computed: boolean): string |
   return staticString(property);
 }
 
+export function calleeName(callee: ESTree.Node): string | null {
+  if (callee.type === "Identifier") return callee.name;
+  return callee.type === "MemberExpression" ? propertyName(callee.property, callee.computed) : null;
+}
+
 function destructured(pattern: ESTree.ObjectPattern): ReadonlyArray<BindingUse> {
   return pattern.properties.map((property): BindingUse => {
     const name =

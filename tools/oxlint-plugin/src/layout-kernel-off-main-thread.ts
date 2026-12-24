@@ -47,11 +47,7 @@ function globInstantiates(node: ESTree.CallExpression): boolean {
     patterns?.type === "ArrayExpression"
       ? patterns.elements.map((element) => (element === null ? null : staticString(element)))
       : [patterns === undefined ? null : staticString(patterns)];
-  if (
-    listed.some(
-      (pattern) => pattern === null || isWasmSpecifier(pattern) || pattern.includes(".wasm"),
-    )
-  ) {
+  if (listed.some((pattern) => pattern === null || pattern.includes(".wasm"))) {
     return true;
   }
   if (options === undefined) return false;

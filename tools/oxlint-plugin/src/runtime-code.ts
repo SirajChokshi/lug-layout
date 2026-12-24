@@ -1,5 +1,5 @@
 import type { ESTree, Scope, SourceCode } from "@oxlint/plugins";
-import { inTypePosition, propertyName, staticString, useOf } from "./binding-uses.ts";
+import { calleeName, inTypePosition, staticString, useOf } from "./binding-uses.ts";
 
 export const GLOBAL_OBJECTS: ReadonlySet<string> = new Set([
   "globalThis",
@@ -89,13 +89,7 @@ export function isProbe(node: ESTree.Node): boolean {
 export function runsString(node: ESTree.CallExpression | ESTree.NewExpression): boolean {
   const [first] = node.arguments;
   if (first === undefined) return false;
-  const { callee } = node;
-  const name =
-    callee.type === "Identifier"
-      ? callee.name
-      : callee.type === "MemberExpression"
-        ? propertyName(callee.property, callee.computed)
-        : null;
+  const name = calleeName(node.callee);
   if (name === FUNCTION_CONSTRUCTOR) return true;
   const literal = first.type === "TemplateLiteral" || staticString(first) !== null;
   return literal && name !== null && STRING_TIMERS.has(name);

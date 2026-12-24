@@ -1,5 +1,5 @@
 import type { ESTree, SourceCode } from "@oxlint/plugins";
-import { propertyName, staticString } from "./binding-uses.ts";
+import { calleeName, propertyName, staticString } from "./binding-uses.ts";
 import { CHILD_PROCESS_BUILTIN } from "./child-processes.ts";
 import { importedName } from "./repo-modules.ts";
 import { isProbe } from "./runtime-code.ts";
@@ -101,14 +101,7 @@ export function isCreateRequireRead(node: ESTree.MemberExpression): boolean {
 }
 
 export function reachesBuiltinLoader(node: ESTree.CallExpression): boolean {
-  const { callee } = node;
-  const name =
-    callee.type === "Identifier"
-      ? callee.name
-      : callee.type === "MemberExpression"
-        ? propertyName(callee.property, callee.computed)
-        : null;
-  if (name !== GET_BUILTIN_MODULE) return false;
+  if (calleeName(node.callee) !== GET_BUILTIN_MODULE) return false;
   const [first] = node.arguments;
   const specifier = first === undefined ? null : staticString(first);
   if (specifier === null || isNodeModule(specifier)) return true;

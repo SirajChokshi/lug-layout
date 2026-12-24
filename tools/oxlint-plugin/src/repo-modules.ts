@@ -270,10 +270,7 @@ function declaredScripts(root: string, path: string): ReadonlyArray<string> | nu
   if (declaration === undefined) return null;
   const [extension, scripts] = declaration;
   const stem = path.slice(0, -extension.length);
-  const found = scripts
-    .map((script) => `${stem}${script}`)
-    .filter((script) => isFile(root, script));
-  return found.length > 0 ? found : [];
+  return scripts.map((script) => `${stem}${script}`).filter((script) => isFile(root, script));
 }
 
 function resolveFile(root: string, path: string): ReadonlyArray<string> | null {

@@ -213,10 +213,7 @@ export const engineInRust = defineRule({
     const globImportsUnchecked = (pattern: string, onlyUrls: boolean): boolean => {
       if (!pattern.startsWith(".")) return !pattern.startsWith("!");
       if (!onlyUrls && globMayMatchExempt(pattern)) return true;
-      const fixed = pattern.slice(
-        0,
-        pattern.search(GLOB_CHARACTER) === -1 ? undefined : pattern.search(GLOB_CHARACTER),
-      );
+      const fixed = pattern.split(GLOB_CHARACTER, 1)[0] ?? "";
       const base = posix
         .normalize(
           posix.join(posix.dirname(file), fixed.endsWith("/") ? fixed : posix.dirname(fixed)),

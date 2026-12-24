@@ -235,10 +235,7 @@ export function engineRuleScope(config: unknown): ReadonlyArray<RegExp> {
     if (!("files" in override) || !("rules" in override)) return [];
     const { files, rules } = override;
     if (!Array.isArray(files) || typeof rules !== "object" || rules === null) return [];
-    const enables = ENGINE_RULES.some((rule) => {
-      const setting: unknown = Object.entries(rules).find(([name]) => name === rule)?.[1];
-      return setting !== undefined && setting !== "off" && setting !== 0;
-    });
+    const enables = ENGINE_RULES.some((rule) => isEnabled(settingOf(rules, rule)));
     return enables
       ? files.flatMap((file) => (typeof file === "string" ? [globRegExp(file)] : []))
       : [];

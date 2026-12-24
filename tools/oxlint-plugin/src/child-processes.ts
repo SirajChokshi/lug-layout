@@ -130,28 +130,20 @@ function importedFrom(variable: Variable | null, module: RegExp): ESTree.Node | 
   return definition.node;
 }
 
-function isPathJoin(sourceCode: SourceCode, callee: ESTree.Node): boolean {
+function calleeFrom(
+  sourceCode: SourceCode,
+  callee: ESTree.Node,
+  module: RegExp,
+  names: ReadonlySet<string>,
+): boolean {
   if (callee.type === "Identifier") {
-    const specifier = importedFrom(variableOf(sourceCode, callee), PATH_MODULE);
-    return (
-      specifier?.type === "ImportSpecifier" && PATH_JOINS.has(importedName(specifier.imported))
-    );
+    const specifier = importedFrom(variableOf(sourceCode, callee), module);
+    return specifier?.type === "ImportSpecifier" && names.has(importedName(specifier.imported));
   }
   if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier") return false;
   const name = propertyName(callee.property, callee.computed);
-  const specifier = importedFrom(variableOf(sourceCode, callee.object), PATH_MODULE);
-  return name !== null && PATH_JOINS.has(name) && specifier?.type === "ImportNamespaceSpecifier";
-}
-
-function isRunnerCallee(sourceCode: SourceCode, callee: ESTree.Node): boolean {
-  if (callee.type === "Identifier") {
-    const specifier = importedFrom(variableOf(sourceCode, callee), CHILD_PROCESS);
-    return specifier?.type === "ImportSpecifier" && RUNNERS.has(importedName(specifier.imported));
-  }
-  if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier") return false;
-  const name = propertyName(callee.property, callee.computed);
-  const specifier = importedFrom(variableOf(sourceCode, callee.object), CHILD_PROCESS);
-  return name !== null && RUNNERS.has(name) && specifier?.type === "ImportNamespaceSpecifier";
+  const specifier = importedFrom(variableOf(sourceCode, callee.object), module);
+  return name !== null && names.has(name) && specifier?.type === "ImportNamespaceSpecifier";
 }
 
 function passedUnmutated(
@@ -160,7 +152,7 @@ function passedUnmutated(
   node: ESTree.Node,
   depth: number,
 ): boolean {
-  if (isRunnerCallee(sourceCode, call.callee)) return true;
+  if (calleeFrom(sourceCode, call.callee, CHILD_PROCESS, RUNNERS)) return true;
   if (call.callee.type !== "Identifier" || depth > MAX_DEPTH) return false;
   const variable = variableOf(sourceCode, call.callee);
   const fn = variable === null ? null : localFunction(variable);
@@ -363,7 +355,7 @@ function evaluatedPath(
     const inner = evaluatedPath(context, first, bindings, depth + 1);
     return inner === null || inner === "." ? null : posix.dirname(inner);
   }
-  if (!isPathJoin(sourceCode, node.callee)) return null;
+  if (!calleeFrom(sourceCode, node.callee, PATH_MODULE, PATH_JOINS)) return null;
   const base = evaluatedPath(context, first, bindings, depth + 1);
   const segments: string[] = [];
   for (const segment of rest) {
@@ -378,7 +370,7 @@ function joinedProgram(
   call: ESTree.CallExpression,
   bindings: ReadonlyMap<Variable, ESTree.Node>,
 ): Program | null {
-  if (!isPathJoin(context.sourceCode, call.callee)) return null;
+  if (!calleeFrom(context.sourceCode, call.callee, PATH_MODULE, PATH_JOINS)) return null;
   const path = evaluatedPath(context, call, bindings, 0);
   if (path === null) return null;
   const binary = BUILT_BINARY.exec(path)?.[1];
