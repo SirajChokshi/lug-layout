@@ -11,12 +11,12 @@ test("each tool shows one short tip in the status bar the first time it is used,
   await editor.choose(TRACK_ITEM);
   await expect(tip).toContainText("Drag to lay a run of track.");
   const tipBox = await tip.boundingBox();
-  const libraryBox = await page.locator(".library").boundingBox();
+  const sideBox = await page.locator(".side-panel").boundingBox();
   expect(
     tipBox &&
-      libraryBox &&
-      tipBox.x >= libraryBox.x &&
-      tipBox.x + tipBox.width <= libraryBox.x + libraryBox.width,
+      sideBox &&
+      tipBox.x >= sideBox.x &&
+      tipBox.x + tipBox.width <= sideBox.x + sideBox.width,
   ).toBe(true);
 
   await tip.getByRole("button", { name: "Got it" }).click();
@@ -49,14 +49,15 @@ test.describe("at 1024×768", () => {
       const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
       const parts = [
         ...document.querySelectorAll<HTMLElement>(
-          ".tool-hud .tool-title, .library .tool-first-tip-text, .tool-hints li, .status-legal-text, .status-legal a",
+          ".tool-hud .tool-title, .side-panel .tool-first-tip-text, .tool-hints li, .status-legal-text, .status-legal a",
         ),
       ];
       return parts
         .filter((part) => {
           const box = part.getBoundingClientRect();
           const parent = part.parentElement?.getBoundingClientRect();
-          const frame = part.closest(".editor-footer, .library")?.getBoundingClientRect() ?? footer;
+          const frame =
+            part.closest(".editor-footer, .side-panel")?.getBoundingClientRect() ?? footer;
           return (
             frame === undefined ||
             parent === undefined ||

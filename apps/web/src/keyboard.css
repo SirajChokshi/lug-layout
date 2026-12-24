@@ -382,23 +382,19 @@
 
 .library > .tool-first-tip,
 .side-panel > .tool-first-tip {
-  position: absolute;
-  right: 0;
+  position: sticky;
   bottom: 0;
-  left: 0;
-  z-index: var(--layer-hud);
   flex: none;
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border-chrome);
-  box-shadow: var(--elevation-2);
 }
 
 .editor > .editor-footer > .tool-first-tip,
-.side-panel > .tool-first-tip {
+.library > .tool-first-tip {
   display: none;
 }
 
-.editor:not(:has(> .library[data-open="true"]:not([hidden]))) > .side-panel > .tool-first-tip {
+.editor:not(:has(> .side-panel[data-open="true"]:not([hidden]))) > .library > .tool-first-tip {
   display: flex;
 }
 
@@ -414,6 +410,41 @@
 .side-panel[hidden] > .tool-first-tip,
 .library[data-open="false"] > .tool-first-tip,
 .library[hidden] > .tool-first-tip {
+  display: none;
+}
+
+.tool-hud > .tool-first-tip {
+  display: none;
+  flex: 1 1 0;
+  min-block-size: 0;
+  border-radius: var(--radius-xs);
+}
+
+.editor[data-layout="narrow"] .tool-hud > .tool-first-tip {
+  display: flex;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.editor[data-layout="narrow"] .tool-hud:has(> .tool-first-tip) {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+
+.editor[data-layout="narrow"] .tool-hud:has(> .tool-first-tip) > .tool-status {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+.editor[data-layout="narrow"] .tool-hud > .tool-first-tip .tool-first-tip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor.editor.editor[data-layout="narrow"] > .editor-footer > .tool-first-tip,
+.editor.editor.editor[data-layout="narrow"] > :is(.library, .side-panel) > .tool-first-tip {
   display: none;
 }
 

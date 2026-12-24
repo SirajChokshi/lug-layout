@@ -462,13 +462,6 @@ button.world-flag {
   font-size: var(--text-caption);
 }
 
-.editor:not(
-    :has(> .side-panel[data-open="true"]:not([hidden]), > .library[data-open="true"]:not([hidden]))
-  )
-  > .editor-footer:has(> .tool-first-tip) {
-  max-height: none;
-}
-
 .status-legal {
   flex: 0 1 auto;
   margin: 0 0 0 auto;

@@ -329,6 +329,21 @@ export function ToolStatus({
             <MissingLayoutEngine error={snapshot.error} />
           )}
         </div>
+        {tip !== null && (
+          <span className="tool-first-tip" data-tool-tip="">
+            <span className="tool-first-tip-text" aria-hidden="true">
+              {tip}
+            </span>
+            <button
+              type="button"
+              className="tool-first-tip-done"
+              tabIndex={-1}
+              onClick={() => toolTips.dismiss()}
+            >
+              Got it
+            </button>
+          </span>
+        )}
         {view.hints.length > 0 && (
           <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
             {view.hints.map((hint) => (
