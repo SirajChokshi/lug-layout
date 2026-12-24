@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
+import { quantile, round } from "./statistics.ts";
 
 interface Sample {
   readonly endpoint: Endpoint;
@@ -263,17 +264,8 @@ function summarize(samples: ReadonlyArray<Sample>): ReadonlyArray<Record<string,
   });
 }
 
-function quantile(sorted: ReadonlyArray<number>, q: number): number {
-  if (sorted.length === 0) return 0;
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
-}
-
 function clientAddress(index: number): string {
   return `203.0.113.${index % 250}`;
-}
-
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 await main();

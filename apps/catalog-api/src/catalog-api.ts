@@ -31,12 +31,7 @@ import {
 } from "./http.ts";
 import { ReleaseDirectory } from "./releases.ts";
 import { canonicalUrl, parseRoute, releaseHref, sqliteHref, type Route } from "./routes.ts";
-import {
-  parseRange,
-  rangeNotSatisfiable,
-  sqliteCacheKey,
-  sqliteFromStorage,
-} from "./sqlite-download.ts";
+import { parseRange, rangeNotSatisfiable, sqliteFromStorage } from "./sqlite-download.ts";
 
 export interface CatalogEnv {
   readonly CATALOG_DB: D1Database;
@@ -180,7 +175,7 @@ async function respondSqlite(
   const fresh = await sqliteFromStorage(env.CATALOG_RELEASES, release, request, range);
   if (fresh.status !== 200 || fresh.body === null) return tagged(fresh, "MISS");
   const [client, stored] = fresh.body.tee();
-  context.waitUntil(edgeCache.put(sqliteCacheKey(cacheUrl), new Response(stored, fresh)));
+  context.waitUntil(edgeCache.put(new Request(cacheUrl), new Response(stored, fresh)));
   return tagged(new Response(client, fresh), "MISS");
 }
 

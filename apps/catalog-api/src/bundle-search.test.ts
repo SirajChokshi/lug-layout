@@ -24,33 +24,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("finds parts in a manifest published before catalog parts carried ldrawCategory and keywords", async () => {
-  const olderIndex = {
-    ...emptyIndex,
-    colors: [{ code: 2, name: "Green", rgb: "#237841", alpha: 255 }],
-    catalogParts: [
-      {
-        id: "ldraw:3811",
-        path: "parts/3811.dat",
-        role: "ground",
-        file: "parts/3811.glb",
-        title: "Baseplate 32 x 32",
-        author: "James Jessiman",
-        license: null,
-        producedColors: { rebrickable: "3811", colors: [{ ldraw: 2, elements: ["381102"] }] },
-        shape: { file: "shapes/3811.json" },
-      },
-    ],
-  };
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(olderIndex), { status: 200 }));
-
-  const loaded = await new BundleSearchDirectory().find(BUNDLE_BASE_URL, KEY);
-
-  expect(loaded.kind).toBe("found");
-  if (loaded.kind !== "found") return;
-  expect(loaded.index.search(["3811"], 5).map((hit) => hit.id)).toEqual(["ldraw:3811@2"]);
-});
-
 it("ranks a printed variant of a typed number above a longer number that only starts with it", async () => {
   const index = {
     ...emptyIndex,

@@ -28,10 +28,6 @@ export function parseRange(header: string | null, size: number): ByteRange {
   return { kind: "slice", offset, length: end - offset + 1 };
 }
 
-export function sqliteCacheKey(url: string): Request {
-  return new Request(url, { method: "GET" });
-}
-
 export function rangeNotSatisfiable(release: CatalogRelease): Response {
   const headers = withCors(
     new Headers({ "content-range": `bytes */${release.bytes}`, "cache-control": NO_STORE }),

@@ -132,8 +132,7 @@ export async function searchCatalog(
     }
   });
   const results = await db.batch(statements);
-  const resultOf = (kind: SearchKind): D1Result | undefined =>
-    kinds.includes(kind) ? results[kinds.indexOf(kind)] : undefined;
+  const resultOf = (kind: SearchKind) => results[kinds.indexOf(kind)];
   const setsOf = (kind: "set" | "module") =>
     kinds.includes(kind)
       ? rowsOf(SetSummaryRow, resultOf(kind), `${kind} search`).map((row) =>

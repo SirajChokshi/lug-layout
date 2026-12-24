@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { RELEASE_ID_HEX_DIGITS } from "@brr/schema/catalog-api";
 import { releaseObjectKey } from "../src/release-schema.ts";
 import { releaseCounts, releaseProblems, releaseStatements } from "./release-sql.ts";
+import { round } from "./statistics.ts";
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(packageRoot, "..", "..");
@@ -165,10 +166,6 @@ async function fileSha256(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   return hash.digest("hex");
-}
-
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 await main();

@@ -2,6 +2,7 @@ import { BundleSearchResponse } from "@brr/schema/catalog-api";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { gzipSync } from "node:zlib";
 import { parseArgs } from "node:util";
+import { quantile, round } from "./statistics.ts";
 
 type Phase = "miss" | "hit" | "revalidate";
 
@@ -128,15 +129,6 @@ function summarize(
       ),
     };
   });
-}
-
-function quantile(sorted: ReadonlyArray<number>, q: number): number {
-  if (sorted.length === 0) return 0;
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
-}
-
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 await main();

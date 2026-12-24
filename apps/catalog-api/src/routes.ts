@@ -82,12 +82,11 @@ export function parseRoute(url: URL): RouteResult {
   return { kind: "not-found" };
 }
 
-export function canonicalUrl(origin: string, route: Route): string {
+export function canonicalUrl(
+  origin: string,
+  route: Exclude<Route, { kind: "current" | "current-redirect" }>,
+): string {
   switch (route.kind) {
-    case "current":
-      return `${origin}/v1/catalogs/current`;
-    case "current-redirect":
-      return `${origin}/v1/catalogs/current${route.rest}`;
     case "release":
       return releaseHref(origin, route.release);
     case "search": {
