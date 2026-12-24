@@ -759,15 +759,17 @@ const BLOCK_HI = [30, 60, 30];
 const BODY_LO = [-150, 0, -30];
 const BODY_HI = [150, 60, 30];
 
-function blockAt(x: number, z: number): SimObstacles {
-  const block = boxTriangles(BLOCK_LO, BLOCK_HI);
+function blockAt(x: number, z: number, half = BLOCK_HI[0] ?? 0): SimObstacles {
+  const lo = [-half, BLOCK_LO[1] ?? 0, -half];
+  const hi = [half, BLOCK_HI[1] ?? 0, half];
+  const block = boxTriangles(lo, hi);
   const body = boxTriangles(BODY_LO, BODY_HI);
   const at = [...IDENTITY];
   at[3] = x;
   at[11] = z;
   return {
     solids: {
-      boxes: Float64Array.of(...BLOCK_LO, ...BLOCK_HI, ...BODY_LO, ...BODY_HI),
+      boxes: Float64Array.of(...lo, ...hi, ...BODY_LO, ...BODY_HI),
       triangleStart: Int32Array.of(0, block.length / 9, (block.length + body.length) / 9),
       bodyTriangles: Int32Array.of(block.length / 9, body.length / 9),
       triangles: Float64Array.from([...block, ...body]),
@@ -779,7 +781,7 @@ function blockAt(x: number, z: number): SimObstacles {
       primitiveTriangles: new Float64Array(0),
     },
     modelMatrices: Float64Array.from(at),
-    modelBoxes: Float64Array.of(x - 30, 0, z - 30, x + 30, 60, z + 30),
+    modelBoxes: Float64Array.of(x - half, 0, z - half, x + half, 60, z + half),
     modelSolid: Int32Array.of(0),
     modelOwner: Int32Array.of(0),
     vehiclePartStart: Int32Array.of(0, 1, 2),
@@ -822,5 +824,120 @@ describe("A train running at a model's part", () => {
     expect({ edge: sim.trainEdge[0], offset: sim.trainOffset[0] }).not.toEqual(stopped);
     expect(sim.trainBlockedBy[0]).toBe(NOT_BLOCKED);
     expect(worst).toBeLessThan(1e-9);
+  });
+});
+
+function slabAt(angle: number, thickness: number): SimObstacles {
+  const half = thickness / 2;
+  const slab = boxTriangles([-half, 0, -120], [half, 60, 120]);
+  const body = boxTriangles(BODY_LO, BODY_HI);
+  const x = RADIUS * Math.sin(angle);
+  const z = -RADIUS * Math.cos(angle);
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const at = [c, 0, -s, x, 0, 1, 0, 0, s, 0, c, z];
+  const reach = Math.abs(c) * half + Math.abs(s) * 120;
+  const reachZ = Math.abs(s) * half + Math.abs(c) * 120;
+  return {
+    ...blockAt(0, 0),
+    solids: {
+      boxes: Float64Array.of(-half, 0, -120, half, 60, 120, ...BODY_LO, ...BODY_HI),
+      triangleStart: Int32Array.of(0, slab.length / 9, (slab.length + body.length) / 9),
+      bodyTriangles: Int32Array.of(slab.length / 9, body.length / 9),
+      triangles: Float64Array.from([...slab, ...body]),
+      studStart: Int32Array.of(0, 0, 0),
+      studFrames: new Float64Array(0),
+      studPrimitive: new Uint8Array(0),
+      primitiveStart: Int32Array.of(0),
+      primitiveBoxes: new Float64Array(0),
+      primitiveTriangles: new Float64Array(0),
+    },
+    modelMatrices: Float64Array.from(at),
+    modelBoxes: Float64Array.of(x - reach, 0, z - reachZ, x + reach, 60, z + reachZ),
+  };
+}
+
+describe("A train meeting a thin wall between ticks", () => {
+  it("stops against a wall thinner than one tick's travel, at the same place whatever its speed", () => {
+    const stops = [150, 600].map((speed) => {
+      const sim = createSimSession({
+        ...circle(),
+        obstacles: slabAt(Math.PI * 0.75, 2),
+      }).simulation;
+      sim.drive(0, speed);
+      run(sim, 12);
+      const poses = new Float64Array(2 * POSE_FLOATS_PER_VEHICLE);
+      sim.writeVehiclePoses(poses);
+      return {
+        blocked: sim.trainBlockedBy[0],
+        angle: Math.atan2(poses[0] ?? 0, -(poses[1] ?? 0)),
+      };
+    });
+    const [slow, fast] = stops;
+    expect(stops.map((stop) => stop.blocked)).toEqual([1, 1]);
+    expect(Math.abs(((slow?.angle ?? 0) - (fast?.angle ?? 0)) * RADIUS)).toBeLessThan(0.5);
+  });
+});
+
+describe("A train already inside a model's part", () => {
+  it.each([30, 100, 250])(
+    "stays blocked by a block %i LDU out from its centre that it starts inside",
+    (half) => {
+      const scout = createSimSession(circle()).simulation;
+      const poses = new Float64Array(2 * 15);
+      scout.writePoses(null, 0, poses, 0);
+      const sim = createSimSession({
+        ...circle(),
+        obstacles: blockAt(poses[0] ?? 0, poses[1] ?? 0, half),
+      }).simulation;
+      const start = { edge: sim.trainEdge[0], offset: sim.trainOffset[0] };
+      sim.drive(0, 300);
+      run(sim, 4);
+      expect({ edge: sim.trainEdge[0], offset: sim.trainOffset[0] }).toEqual(start);
+      expect(sim.trainBlockedBy[0]).toBe(1);
+    },
+  );
+});
+
+describe("A track of many short edges", () => {
+  it("carries a fast train across more short edges in one tick than its path buffer holds", () => {
+    const lengths = [300, ...Array.from({ length: 150 }, () => 0.1)];
+    const ringed = lengths.reduce((a, b) => a + b, 0);
+    lengths.push(2 * Math.PI * RADIUS - ringed);
+    const routes = chain(
+      { x: 0, z: -RADIUS, heading: 0 },
+      lengths.map((length) => ({
+        kind: "arc" as const,
+        radiusLdu: RADIUS,
+        sweepRadians: length / RADIUS,
+      })),
+    );
+    const { track } = buildSimTrack({ routes, ...ring(lengths.length), switchCount: 0 });
+    const spec: TrainSpec = {
+      vehicles: [{ lengthLdu: 5, frontBogieLdu: 1, rearBogieLdu: 4 }],
+      maxSpeedLduPerS: 600,
+      accelerationLduPerS2: 600_000,
+      brakingLduPerS2: 400,
+    };
+    const far = blockAt(5000, 5000);
+    const obstacles: SimObstacles = {
+      ...far,
+      vehiclePartStart: Int32Array.of(0, 1),
+      vehicleLocal: Float64Array.from(IDENTITY),
+      vehicleSolid: Int32Array.of(1),
+      vehicleRigid: Uint8Array.of(0),
+      vehicleLift: Float64Array.of(0),
+    };
+    const sim = createSimSession({
+      track,
+      capacity: { trains: 1, vehicles: 1 },
+      trains: [{ spec, placement: { edge: forwardEdge(0), offsetLdu: 200 } }],
+      obstacles,
+    }).simulation;
+    sim.setThrottle(0, 600);
+    run(sim, 1);
+    const edge = sim.trainEdge[0] ?? 0;
+    expect(sim.trainOffset[0] ?? 0).toBeLessThanOrEqual(track.edgeLength[edge] ?? 0);
+    expect(sim.trainSpeed[0]).toBe(600);
   });
 });

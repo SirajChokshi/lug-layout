@@ -224,6 +224,7 @@ export class HeadlessBackend implements ISceneBackend {
   }
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   envelope: EnvelopeShape | null = null;
   setEnvelope(shape: EnvelopeShape | null): void {

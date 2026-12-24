@@ -124,6 +124,7 @@ class Backend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   setShadows(): void {}
@@ -239,6 +240,7 @@ container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
     ),
   },
   compiler: null,
+  sim: null,
 });
 const editor: IEditor = container.get(EDITOR);
 await editor.start(

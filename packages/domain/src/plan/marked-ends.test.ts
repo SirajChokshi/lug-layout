@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { describe, expect, it } from "vitest";
 import { withEndMarked } from "./marked-ends.ts";
 import { PlanDelta } from "./plan-delta.ts";
@@ -5,6 +6,9 @@ import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { MarkedEnd, PlanRegion } from "./plan-region.ts";
 import { LABEL_NUMBERED } from "./plan-rows.ts";
 import { TRACK_OPEN_END, TRACK_SIDING_END } from "./track-issue-rows.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const MODULE_END = { x: 1280, z: 960.2843137254902 };
 const SIDING_END = { x: 640, z: 1503.4314575050762 };
@@ -61,7 +65,7 @@ function trackEnds(ends: ReadonlyArray<End>): PlanDelta {
 }
 
 function evaluated(region: PlanRegion, ends: ReadonlyArray<End>): PlanEvaluation {
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.addRegion(region);
   evaluation.apply(trackEnds(ends));
   return evaluation;
