@@ -1,7 +1,12 @@
 import { expect, it } from "vitest";
 import { BomCounter } from "./bom-counter.ts";
 import { resolveLines, toCatalog, type Crosswalk, type PartCrosswalkEntry } from "./catalog-ids.ts";
-import { brickLinkWantedListXml, plainBomCsv, rebrickableCsv } from "./export-formats.ts";
+import {
+  brickLinkWantedListXml,
+  plainBomCsv,
+  rebrickableCsv,
+  type UncountedItem,
+} from "./export-formats.ts";
 
 const DISCLAIMER = "LEGO® is a trademark of the LEGO Group, which does not endorse this project.";
 
@@ -59,6 +64,21 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
     DISCLAIMER,
   ).split("\r\n");
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
+});
+
+it("writes a name from an imported file that starts like a formula as text in the spreadsheet", () => {
+  const uncounted: UncountedItem = {
+    source: "model.mpd",
+    item: '=HYPERLINK("https://example.com")',
+    ldrawColor: null,
+    quantity: 1,
+    why: "partNotFound",
+    reason: "missing",
+  };
+  const [, row] = plainBomCsv([], crosswalk, [uncounted], DISCLAIMER).split("\r\n");
+  expect(row).toBe(
+    `"'=HYPERLINK(""https://example.com"")",,1,,,,,,not counted (model.mpd): missing`,
+  );
 });
 
 it("lists a sticker neither catalog sells alone as not sold alone, in both catalogs' unmapped lines and in the plain CSV's note", () => {
