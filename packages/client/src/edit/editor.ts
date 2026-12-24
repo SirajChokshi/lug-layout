@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   decodePlanGlyph,
   type BundleColor,
@@ -24,7 +25,6 @@ import {
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
-  AXIS_POS_Y,
   pointInRoom,
   regionHolds,
   BomCounter,
@@ -8023,7 +8023,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private carriesUprightStud(model: ModelConnectors): boolean {
     for (let c = 0; c < model.count; c++) {
-      if (model.gender[c] !== GENDER_MALE || model.axis[c] !== AXIS_POS_Y) continue;
+      if (model.gender[c] !== GENDER_MALE || model.axis[c] !== COMPILER_WIRE.axis.posY) continue;
       if (this.isStudShape(model.shape[c] ?? NO_SHAPE)) return true;
     }
     return false;
@@ -12714,7 +12714,7 @@ export class Editor implements IEditor, IEditedWorld {
   private downRayAt(x: number, z: number): Float64Array {
     const ray = this.tileRay;
     ray[0] = x;
-    ray[1] = 0;
+    ray[1] = DOWN_RAY_FROM_LDU;
     ray[2] = z;
     ray[3] = 0;
     ray[4] = -1;
