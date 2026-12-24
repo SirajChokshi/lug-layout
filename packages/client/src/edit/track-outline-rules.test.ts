@@ -11,6 +11,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { writeTrackChange, writeViewUpdate, type PlanModelSource } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -19,6 +20,8 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -61,6 +64,7 @@ let bundle: PartBundle;
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   bundle = await container
     .get(PART_BUNDLE_LOADER)
@@ -77,6 +81,7 @@ function planOf(
 ): { readonly plans: IPlanService; readonly planId: string } {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({

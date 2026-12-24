@@ -17,3 +17,4 @@ export {
   type VehicleSpec,
 } from "./simulation.ts";
 export type { SimObstacles, SimSolids } from "./train-clearance.ts";
+export { installSimEngine, SIM_ENGINE_PROTOCOL, type SimEngineModule } from "./sim-engine.ts";

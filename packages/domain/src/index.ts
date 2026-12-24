@@ -34,6 +34,7 @@ export {
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
+export { NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -645,6 +646,9 @@ export {
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
+  KernelChanges,
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
   type KernelClearance,
   type KernelGuide,
   type KernelGuideway,
@@ -709,11 +713,16 @@ export {
   type SolverFamily,
   KernelSeam,
   NOT_JOINED,
+  ownedEndsWords,
+  writeOwnedEnds,
+  type EditCheckOp,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  RAILS_MIXED,
+  RAILS_BAND_ONLY,
+  type KernelEndRail,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
-export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
   LAID_TRACK_OWNER,
   NO_EXCEPT,
@@ -773,3 +782,16 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  addRunIssues,
+  carriedRuns,
+  decodeRunVerdict,
+  encodeRunInput,
+  runScene,
+  type CarriedRuns,
+  type RunFrameInput,
+  type RunFrameLookup,
+  type RunMove,
+  type RunScene,
+  type RunVerdict,
+} from "./plan/carried-runs.ts";

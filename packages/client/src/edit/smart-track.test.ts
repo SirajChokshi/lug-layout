@@ -32,6 +32,7 @@ import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import {
@@ -73,6 +74,8 @@ import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -155,6 +158,7 @@ let loader: IPartBundleLoader;
 function clientContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   return container;
 }
@@ -1292,8 +1296,15 @@ function catalogKinds(pieces: ReadonlyArray<{ readonly piece: number }>): Readon
   return pieces.map((at) => bundle.trackCatalog.pieces[at.piece]?.kind ?? "").toSorted();
 }
 
-function crossingIn(run: string, runRailsLdu: string): RailMismatch {
-  return { piece: "9V Crossing", part: "32087", run, pieceRailsLdu: "7", runRailsLdu };
+function crossingIn(run: string, runRailsLdu: string, mixedSystems: boolean): RailMismatch {
+  return {
+    piece: "9V Crossing",
+    part: "32087",
+    run,
+    pieceRailsLdu: "7",
+    runRailsLdu,
+    mixedSystems,
+  };
 }
 
 function nineVoltLine(layout: TrackDrawing): Promise<unknown> {
@@ -1380,9 +1391,12 @@ it(
       { name: "open ground", inserted: null },
     ]);
     expect(observed.map(({ name, mismatched }) => ({ name, mismatched }))).toEqual([
-      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "9V switch", mismatched: [] },
-      { name: "6-wide crossing", mismatched: [crossingIn("6 Studs Wide", "6.2")] },
+      {
+        name: "6-wide crossing",
+        mismatched: [crossingIn("6 Studs Wide", "6.2", false)],
+      },
       {
         name: "6-wide switch",
         mismatched: [
@@ -1392,10 +1406,11 @@ it(
             run: "6 Studs Wide",
             pieceRailsLdu: "6.25",
             runRailsLdu: "6.2",
+            mixedSystems: false,
           },
         ],
       },
-      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "yard crossover", mismatched: [] },
       { name: "open ground", mismatched: null },
     ]);
