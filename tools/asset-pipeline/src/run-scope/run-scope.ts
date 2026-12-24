@@ -66,6 +66,7 @@ export const RUST_INPUTS = [
   "rustfmt.toml",
   ".cargo",
   "packages/schema/src/compiler-wire",
+  "packages/domain/src/solid-contact.ts",
   "packages/test-fixtures",
   "packages/import/test-data",
   "docs/verified-facts",

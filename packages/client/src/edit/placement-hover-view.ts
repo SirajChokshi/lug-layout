@@ -17,6 +17,7 @@ import {
   type SnapShapes,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
@@ -53,6 +54,8 @@ function sectionProfile(code: number): SectionProfile {
     case SECTION_MALE_FINGER:
     case SECTION_FEMALE_FINGER:
       return "finger";
+    case COMPILER_WIRE.section.sphere:
+      return "sphere";
     default:
       throw new RangeError(`snap section code ${code} has no profile`);
   }

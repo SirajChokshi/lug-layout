@@ -109,7 +109,7 @@ function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
 }
 
 function switchState(view: PlaySwitchView): string {
-  if (view.lockedBy !== null) return "Locked";
+  if (view.lock !== null) return "Locked";
   return view.diverging ? "Branching" : "Straight";
 }
 
@@ -134,9 +134,9 @@ function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
 
 function switchTitle(view: PlaySwitchView): string {
   const set = view.diverging ? "branching" : "straight";
-  return view.lockedBy === null
+  return view.lock === null
     ? `${view.label}, set ${set}. Click to throw it.`
-    : `${view.label}, set ${set}, locked while ${view.lockedBy} is on it.`;
+    : `${view.label}, set ${set}. ${view.lock.why}. ${view.lock.unlock}.`;
 }
 
 function ConsoleNotice({
@@ -257,7 +257,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 type="button"
                 className="play-switch"
                 data-switch={view.index}
-                data-locked={view.lockedBy !== null}
+                data-locked={view.lock !== null}
                 data-paired={pointed === view.index}
                 aria-pressed={view.diverging}
                 title={switchTitle(view)}
