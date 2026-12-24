@@ -4,19 +4,19 @@ import { posesJoin16 } from "@brr/math";
 import { CrosswalkFile, TrackCatalog, TrackShape } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { pinnedMirror } from "@brr/test-fixtures/pinned-library";
 import { expect, it } from "vitest";
 import { blueBrickLayout, type BlueBrickBundle } from "./bluebrick-layout.ts";
 import { BrickCompiler } from "./brick-compiler.ts";
-import { LdrawMirror, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
+import { LdrawMirror, type MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
-const pinnedLibraries = [
+const libraryMirror = pinnedMirror(
   new URL("../../../.cache/ldraw/", import.meta.url),
   new URL("../../../.cache/ldraw-audit/", import.meta.url),
-];
+);
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
-const HTTP_NOT_FOUND = 404;
 const LAYOUT_TIMEOUT_MS = 60_000;
 
 interface Manifest {
@@ -27,20 +27,6 @@ interface Manifest {
   readonly trackCatalog: unknown;
   readonly trackShapes: ReadonlyArray<unknown>;
 }
-
-async function pinnedText(path: string): Promise<string | null> {
-  for (const root of pinnedLibraries) {
-    const text = await readFile(new URL(path, root), "utf8").catch(() => null);
-    if (text !== null) return text;
-  }
-  return null;
-}
-
-const pinnedMirror: FetchFunction = async (url) => {
-  const path = /\/ldraw\/(?<path>.+)$/u.exec(url)?.groups?.["path"];
-  const text = path === undefined ? null : await pinnedText(path);
-  return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
-};
 
 function brickKey(layer: number, brick: number): string {
   return `${layer}/${brick}`;
@@ -71,11 +57,11 @@ async function bundleInputs() {
       ),
     },
   };
-  return { compiler, bundle, mirror: new LdrawMirror(manifest.source, pinnedMirror) };
+  return { compiler, bundle, mirror: new LdrawMirror(manifest.source, libraryMirror) };
 }
 
 it(
-  "lays a member's BlueBrick track as catalog pieces, each track brick once, with every link BlueBrick drew between them joined exactly",
+  "lays a member's BlueBrick track as catalog pieces, each track brick once, with every link BlueBrick drew between them joined exactly, and its three runs of 9V track joined into one layout through its two points",
   async () => {
     const { compiler, bundle, mirror } = await bundleInputs();
     const bytes = await readFile(new URL("sample_track01.bbm", blueBrickFixtures));
@@ -125,32 +111,14 @@ it(
             }),
           ),
     );
+    const bricks = read.map.layers.flatMap((layer) => (layer.kind === "brick" ? layer.bricks : []));
 
     expect(trackBricks.length).toBeGreaterThan(0);
     expect(layout.track.flatMap(({ pieces }) => pieces).length).toBe(trackBricks.length);
+    expect(layout.track.map(({ pieces }) => pieces.length)).toEqual([bricks.length]);
     expect([...laid.keys()].toSorted()).toEqual(trackBricks.toSorted());
     expect(layout.trackIssues).toEqual([]);
     expect(unjoined).toEqual([]);
-  },
-  LAYOUT_TIMEOUT_MS,
-);
-
-it(
-  "joins a member's three runs of 9V track into one exact layout through its two points, which the alias table maps to track pieces",
-  async () => {
-    const { compiler, bundle, mirror } = await bundleInputs();
-    const bytes = await readFile(new URL("sample_track01.bbm", blueBrickFixtures));
-    const read = compiler.readBlueBrick(bytes);
-    if (read.status !== "read") throw new Error(read.message);
-    const bricks = read.map.layers.reduce(
-      (count, layer) => count + (layer.kind === "brick" ? layer.bricks.length : 0),
-      0,
-    );
-
-    const layout = await blueBrickLayout(compiler, mirror, bytes, bundle);
-
-    expect(layout.track.map(({ pieces }) => pieces.length)).toEqual([bricks]);
-    expect(layout.trackIssues).toEqual([]);
   },
   LAYOUT_TIMEOUT_MS,
 );

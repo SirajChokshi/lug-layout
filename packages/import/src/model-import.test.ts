@@ -1,4 +1,5 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { pinnedMirror as mirrorOf } from "@brr/test-fixtures/pinned-library";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
 import { importTrackContext } from "@brr/catalog/import-track-context";
@@ -61,6 +62,7 @@ import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
+const pinnedMirror = mirrorOf(pinnedLibrary);
 const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
 const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
@@ -264,6 +266,9 @@ interface ImportOptions {
   readonly track?: boolean;
   readonly piece?: ModelPiece;
   readonly connectors?: PartConnectorSource;
+  readonly records?: IPartRecords | null;
+  readonly bundlePartIds?: ReadonlyArray<string>;
+  readonly onPlaced?: PlacementListener | undefined;
 }
 
 async function importWith(
@@ -283,6 +288,9 @@ async function importWith(
     track = false,
     piece,
     connectors,
+    records = null,
+    bundlePartIds,
+    onPlaced,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -294,7 +302,7 @@ async function importWith(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
     connectors ?? bundleConnectors(manifest),
-    null,
+    records,
     () => 0,
     helpers,
     shadowLibrary ?? null,
@@ -311,7 +319,7 @@ async function importWith(
     primitives: withoutPrimitiveTable ? null : (manifest.compiler.primitives ?? null),
     sectionVocabulary,
     cavityProbe: manifest.compiler.cavityProbe,
-    bundlePartIds: partTable.parts.map((part) => part.id),
+    bundlePartIds: bundlePartIds ?? partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
     colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
     tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
@@ -321,7 +329,7 @@ async function importWith(
       : null,
     ...(piece === undefined ? {} : { piece }),
   };
-  return engine.importText(job, undefined, customFiles);
+  return engine.importText(job, onPlaced, customFiles);
 }
 
 async function pinnedShadowLibrary(): Promise<ShadowMirror> {
@@ -470,36 +478,13 @@ async function importOutsideTheBundle(
   records: IPartRecords | null,
   onPlaced?: PlacementListener,
 ): Promise<ImportResult> {
-  const manifest = await bundleManifest();
-  const engine = new ModelImportEngine(
-    await bundleCompiler(),
-    new LdrawMirror(manifest.source, pinnedMirror),
-    bundleConnectors(manifest),
+  const helpers = await reactorHelpers(2);
+  return importWith(pinnedMirror, fileName, text, {
+    helpers,
     records,
-    () => 0,
-    await reactorHelpers(2),
-    null,
-  );
-  return engine.importText(
-    {
-      fileName,
-      text,
-      lod: "standard",
-      source: manifest.source,
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      primitives: manifest.compiler.primitives ?? null,
-      sectionVocabulary: await bundleVocabulary(manifest),
-      cavityProbe: manifest.compiler.cavityProbe,
-      bundlePartIds: [],
-      ldconfigCodes: manifest.colors.map((color) => color.code),
-      colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: manifest.compiler.vehicles ?? null,
-      track: null,
-    },
+    bundlePartIds: [],
     onPlaced,
-  );
+  });
 }
 
 it(
@@ -581,15 +566,6 @@ it.each([
   },
   BAKE_TIMEOUT_MS,
 );
-
-const pinnedMirror: FetchFunction = async (url) => {
-  const path = /\/ldraw\/(?<path>.+)$/u.exec(url)?.groups?.["path"];
-  if (path === undefined) return new Response(null, { status: HTTP_NOT_FOUND });
-  return readFile(new URL(path, pinnedLibrary), "utf8").then(
-    (text) => new Response(text),
-    () => new Response(null, { status: HTTP_NOT_FOUND }),
-  );
-};
 
 const CA_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 
@@ -1531,16 +1507,6 @@ it("draws a Studio CustomParts file from its own sub-part as custom, under its S
   expect(result.instanceCount).toBe(4);
 });
 
-function memoryByteCache(): IByteCache {
-  const stored = new Map<string, Uint8Array>();
-  return {
-    get: async (key) => stored.get(key),
-    put: async (key, bytes) => {
-      stored.set(key, bytes.slice());
-    },
-  };
-}
-
 function glyphSize(glyph: Uint8Array | null | undefined): ReadonlyArray<number> {
   if (!glyph) throw new Error("the import baked no plan glyph");
   const decoded = decodePlanGlyph(glyph);
@@ -1555,7 +1521,7 @@ it(
       pinnedGeometry("parts/3001.dat"),
       pinnedGeometry("parts/3003.dat"),
     ]);
-    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryByteCache());
+    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryCache().cache);
     const studio = (body: ReadonlyArray<string>) =>
       importWith(pinnedMirror, "custom-brick.io", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 studiobrick.dat\n", {
         glyphs,
@@ -1588,20 +1554,13 @@ it(
 it(
   "bakes afresh, the same as with no cache, when the bake cache hands back bytes that aren't a bake reply",
   async () => {
-    const text = [
-      "0 a brick on a plate beside a slope",
-      "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3034.dat",
-      "1 1 60 0 0 1 0 0 0 1 0 0 0 1 3040b.dat",
-      "",
-    ].join("\n");
     const unreadable: IByteCache = {
       get: async () => new Uint8Array([0, 0, 0, 9, 1, 2]),
       put: async () => undefined,
     };
 
-    const plain = await importWith(pinnedMirror, "brick-on-plate.ldr", text);
-    const cached = await importWith(pinnedMirror, "brick-on-plate.ldr", text, {
+    const plain = await importWith(pinnedMirror, "brick-on-plate.ldr", BRICK_ON_PLATE);
+    const cached = await importWith(pinnedMirror, "brick-on-plate.ldr", BRICK_ON_PLATE, {
       bakes: new BakeCache("brick-compile.wasm", unreadable),
     });
 
@@ -1772,7 +1731,7 @@ function movedConnectors(
 it(
   "draws a plan glyph again once the connector records move the model's seat, instead of taking the glyph cached for its old seat",
   async () => {
-    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryByteCache());
+    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryCache().cache);
     const tile = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n";
     const records = bundleConnectors(await bundleManifest());
     const first = await importWith(pinnedMirror, "my-tile.ldr", tile, {
@@ -2255,17 +2214,32 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+async function fixtureBundleJson(file: string): Promise<unknown> {
+  return JSON.parse(await readFile(new URL(file, fixtureBundleRoot), "utf8"));
+}
+
+async function fixtureBundleModel(name: string): Promise<BundledModel> {
+  const manifest = (await fixtureBundleJson("manifest.json")) as Manifest;
+  const entry = manifest.models.find((model) => model.name === name);
+  if (!entry) throw new Error(`the fixture bundle has no ${name}`);
+  return (await fixtureBundleJson(entry.file)) as BundledModel;
+}
+
+function bakedLattice({ lattice }: BundledModel) {
+  return {
+    phaseX: lattice?.phase[0],
+    phaseZ: lattice?.phase[1],
+    aabbMin: lattice?.aabb.min,
+    aabbMax: lattice?.aabb.max,
+    framed: lattice?.framed === true,
+    seatOffset: lattice?.seatOffset ?? [0, 0],
+  };
+}
+
 it(
   "bakes a generated jumper to the lattice the pipeline baked for it, framed on both paths by the anti-studs it stands on rather than its centre stud",
   async () => {
-    const manifest = JSON.parse(
-      await readFile(new URL("manifest.json", fixtureBundleRoot), "utf8"),
-    ) as Manifest;
-    const entry = manifest.models.find((model) => model.name === JUMPER_FIXTURE_MODEL);
-    if (!entry) throw new Error(`the fixture bundle has no ${JUMPER_FIXTURE_MODEL}`);
-    const bundled = JSON.parse(
-      await readFile(new URL(entry.file, fixtureBundleRoot), "utf8"),
-    ) as BundledModel;
+    const bundled = await fixtureBundleModel(JUMPER_FIXTURE_MODEL);
 
     const { bake } = await importWith(
       pinnedMirror,
@@ -2274,14 +2248,7 @@ it(
     );
 
     expect(bundled.lattice?.phase).toEqual([10, 0]);
-    expect(bake?.lattice).toEqual({
-      phaseX: bundled.lattice?.phase[0],
-      phaseZ: bundled.lattice?.phase[1],
-      aabbMin: bundled.lattice?.aabb.min,
-      aabbMax: bundled.lattice?.aabb.max,
-      framed: bundled.lattice?.framed === true,
-      seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
-    });
+    expect(bake?.lattice).toEqual(bakedLattice(bundled));
   },
   BAKE_TIMEOUT_MS,
 );
@@ -2335,14 +2302,7 @@ it(
 it.each([0, 2])(
   "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the pipeline's own bake of that file, with %i helper reactors",
   async (helperReactors) => {
-    const manifest = JSON.parse(
-      await readFile(new URL("manifest.json", fixtureBundleRoot), "utf8"),
-    ) as Manifest;
-    const entry = manifest.models.find((model) => model.name === TERRAIN_MODULE_FIXTURE_MODEL);
-    if (!entry) throw new Error(`the fixture bundle has no ${TERRAIN_MODULE_FIXTURE_MODEL}`);
-    const bundled = JSON.parse(
-      await readFile(new URL(entry.file, fixtureBundleRoot), "utf8"),
-    ) as BundledModel;
+    const bundled = await fixtureBundleModel(TERRAIN_MODULE_FIXTURE_MODEL);
 
     const { bake } = await importWith(
       pinnedMirror,
@@ -2354,14 +2314,7 @@ it.each([0, 2])(
     const cells = bundled.cover.cells;
     expect(bundled.lattice).not.toBeNull();
     expect(cells).not.toBeNull();
-    expect(bake?.lattice).toEqual({
-      phaseX: bundled.lattice?.phase[0],
-      phaseZ: bundled.lattice?.phase[1],
-      aabbMin: bundled.lattice?.aabb.min,
-      aabbMax: bundled.lattice?.aabb.max,
-      framed: bundled.lattice?.framed === true,
-      seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
-    });
+    expect(bake?.lattice).toEqual(bakedLattice(bundled));
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);
     expect([...(bake?.studCover.visibleBits ?? [])]).toEqual(bundled.cover.visibleBits);

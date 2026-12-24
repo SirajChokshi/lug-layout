@@ -8,6 +8,7 @@ import {
   PART_BUNDLE_LOADER,
   catalogModule,
   type ILinkProgressShare,
+  type ImportContext,
   type PartConnectors,
 } from "@brr/catalog";
 import { BrickCompiler, type CompileRequest, type PartOutcome } from "@brr/import";
@@ -27,7 +28,6 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import type { FetchFunction, ImportWorkerRequest } from "@brr/import";
 import type { RpcPort } from "@brr/rpc";
 import { INDEXED_DB } from "@brr/storage";
-import type { CompilerVehicles, PrimitiveConnectorTable } from "@brr/schema/bundle";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { execFile } from "node:child_process";
@@ -40,6 +40,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { bundleJob, readManifest, type Manifest } from "./bundle-job.test-support.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
@@ -229,6 +230,58 @@ async function bundleLoader() {
   return container.get(PART_BUNDLE_LOADER);
 }
 
+interface ImportedFile {
+  readonly fileName: string;
+  readonly text: string;
+  readonly leftOutOfTheBundle?: string;
+}
+
+const TECHNIC_PAIR: ImportedFile = {
+  fileName: "pair.ldr",
+  text: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat", "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat"].join(
+    "\n",
+  ),
+  leftOutOfTheBundle: TECHNIC_PART,
+};
+
+function importRequest(
+  context: ImportContext,
+  { fileName, text, leftOutOfTheBundle }: ImportedFile,
+  libraries: Pick<ImportWorkerRequest, "libraryBake" | "libraryConnectors" | "shadowLibrary"> = {},
+): ImportWorkerRequest {
+  const { repo, commit, root } = context.source;
+  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
+  return {
+    kind: "import",
+    ticket: 1,
+    bundleBaseUrl: base,
+    connectorIndexes: context.connectorIndexes,
+    connectorVocabulary: context.sectionVocabulary.sha256,
+    ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
+    ...libraries,
+    input: {
+      kind: "ldraw",
+      job: {
+        fileName,
+        text,
+        lod: LOD,
+        source: context.source,
+        studPrimitives: context.studPrimitiveNames,
+        unofficialAllowlist: context.unofficialAllowlist,
+        primitives: context.primitives,
+        sectionVocabulary: context.sectionVocabulary.vocabulary,
+        cavityProbe: context.cavityProbe,
+        bundlePartIds: context.partIds.filter((partId) => partId !== leftOutOfTheBundle),
+        ldconfigCodes: context.ldconfigCodes,
+        colors: context.compilerColors,
+        tableDepthLdu: context.tableDepthLdu,
+        vehicles: context.vehicles,
+        track: null,
+      },
+    },
+  };
+}
+
 it("hands the import path the committed section vocabulary, pinned by its SHA-256, that the bundle's tier 4 records were inferred with", async () => {
   const context = await (await bundleLoader()).importContext(LOD);
   const committed = decodedOrThrow(
@@ -246,42 +299,12 @@ it("hands the import path the committed section vocabulary, pinned by its SHA-25
 it("gives a bundle part the same connector table from the catalog loader as when an import fetches it as a pinned part, and shares the import's download progress", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);
-  const { repo, commit, root } = context.source;
-  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
 
   const fromCatalog = await loader.loadPartConnectors(LOD, TECHNIC_PART);
   const progress = new SharedProgress();
-  const imported = await importWorker(undefined, undefined, progress).run({
-    kind: "import",
-    ticket: 1,
-    bundleBaseUrl: base,
-    connectorIndexes: context.connectorIndexes,
-    connectorVocabulary: context.sectionVocabulary.sha256,
-    ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
-    input: {
-      kind: "ldraw",
-      job: {
-        fileName: "pair.ldr",
-        text: [
-          "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
-          "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat",
-        ].join("\n"),
-        lod: LOD,
-        source: context.source,
-        studPrimitives: context.studPrimitiveNames,
-        unofficialAllowlist: context.unofficialAllowlist,
-        primitives: context.primitives,
-        sectionVocabulary: context.sectionVocabulary.vocabulary,
-        cavityProbe: context.cavityProbe,
-        bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
-        ldconfigCodes: context.ldconfigCodes,
-        colors: context.compilerColors,
-        tableDepthLdu: context.tableDepthLdu,
-        vehicles: context.vehicles,
-        track: null,
-      },
-    },
-  });
+  const imported = await importWorker(undefined, undefined, progress).run(
+    importRequest(context, TECHNIC_PAIR),
+  );
 
   const records = await publishedRecords(TECHNIC_PART);
   const [tier1, rest] = records;
@@ -306,8 +329,6 @@ it("gives a bundle part the same connector table from the catalog loader as when
 it("counts the files a builder's import fetches from its first request, the library bake's index, before it asks the LDraw library for any file, and ends with every one counted", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);
-  const { repo, commit, root } = context.source;
-  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
   const timeline: string[] = [];
   const counts: Array<readonly [number, number]> = [];
   const logged: FetchFunction = (url) => {
@@ -322,41 +343,16 @@ it("counts the files a builder's import fetches from its first request, the libr
   };
 
   await importWorker(undefined, logged).run(
-    {
-      kind: "import",
-      ticket: 1,
-      bundleBaseUrl: base,
-      connectorIndexes: context.connectorIndexes,
-      connectorVocabulary: context.sectionVocabulary.sha256,
-      ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
-      libraryBake: {
-        url: new URL("library-bake/", base).href,
-        pin: { file: "library-bake.json", sha256: "0".repeat(64) },
-      },
-      input: {
-        kind: "ldraw",
-        job: {
-          fileName: "my-signal-box.ldr",
-          text: [
-            "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
-            "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat",
-          ].join("\n"),
-          lod: LOD,
-          source: context.source,
-          studPrimitives: context.studPrimitiveNames,
-          unofficialAllowlist: context.unofficialAllowlist,
-          primitives: context.primitives,
-          sectionVocabulary: context.sectionVocabulary.vocabulary,
-          cavityProbe: context.cavityProbe,
-          bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
-          ldconfigCodes: context.ldconfigCodes,
-          colors: context.compilerColors,
-          tableDepthLdu: context.tableDepthLdu,
-          vehicles: context.vehicles,
-          track: null,
+    importRequest(
+      context,
+      { ...TECHNIC_PAIR, fileName: "my-signal-box.ldr" },
+      {
+        libraryBake: {
+          url: new URL("library-bake/", base).href,
+          pin: { file: "library-bake.json", sha256: "0".repeat(64) },
         },
       },
-    },
+    ),
     undefined,
     (resolved, total) => {
       timeline.push("count");
@@ -379,8 +375,6 @@ it("counts the files a builder's import fetches from its first request, the libr
 it("gives a part the bundle's connector packages don't list the record a pinned library publication lists for it, fetched beside the bundle's and kept in the asset cache for a later worker that can't reach the publication, and still reports a part neither lists", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);
-  const { repo, commit, root } = context.source;
-  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
   const fromCatalog = await loader.loadPartConnectors(LOD, TECHNIC_PART);
   const manifest = decodedOrThrow(decode(BundleIndex, await published("manifest.json")), LOD);
   const connectivity = decodedOrThrow(
@@ -410,40 +404,12 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
     tampered.set(`/${path}`, { ...packageIndex, parts });
   }
   try {
-    const request = (withLibrary: boolean): ImportWorkerRequest => ({
-      kind: "import",
-      ticket: 1,
-      bundleBaseUrl: base,
-      connectorIndexes: context.connectorIndexes,
-      connectorVocabulary: context.sectionVocabulary.sha256,
-      ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
-      ...(withLibrary
-        ? { libraryConnectors: { url: new URL(LIBRARY_PREFIX, base).href, pin } }
-        : {}),
-      input: {
-        kind: "ldraw",
-        job: {
-          fileName: "pair.ldr",
-          text: [
-            "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
-            "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat",
-          ].join("\n"),
-          lod: LOD,
-          source: context.source,
-          studPrimitives: context.studPrimitiveNames,
-          unofficialAllowlist: context.unofficialAllowlist,
-          primitives: context.primitives,
-          sectionVocabulary: context.sectionVocabulary.vocabulary,
-          cavityProbe: context.cavityProbe,
-          bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
-          ldconfigCodes: context.ldconfigCodes,
-          colors: context.compilerColors,
-          tableDepthLdu: context.tableDepthLdu,
-          vehicles: context.vehicles,
-          track: null,
-        },
-      },
-    });
+    const request = (withLibrary: boolean): ImportWorkerRequest =>
+      importRequest(
+        context,
+        TECHNIC_PAIR,
+        withLibrary ? { libraryConnectors: { url: new URL(LIBRARY_PREFIX, base).href, pin } } : {},
+      );
 
     const indexedDb = new IDBFactory();
     const withoutLibrary = await importWorker().run(request(false));
@@ -589,36 +555,12 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
     sectionVocabulary: otherVocabulary,
   });
   try {
-    const { repo, commit, root } = context.source;
-    mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
-    const imported = await importWorker().run({
-      kind: "import",
-      ticket: 1,
-      bundleBaseUrl: base,
-      connectorIndexes: context.connectorIndexes,
-      connectorVocabulary: context.sectionVocabulary.sha256,
-      ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
-      input: {
-        kind: "ldraw",
-        job: {
-          fileName: "technic.ldr",
-          text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
-          lod: LOD,
-          source: context.source,
-          studPrimitives: context.studPrimitiveNames,
-          unofficialAllowlist: context.unofficialAllowlist,
-          primitives: context.primitives,
-          sectionVocabulary: context.sectionVocabulary.vocabulary,
-          cavityProbe: context.cavityProbe,
-          bundlePartIds: context.partIds,
-          ldconfigCodes: context.ldconfigCodes,
-          colors: context.compilerColors,
-          tableDepthLdu: context.tableDepthLdu,
-          vehicles: context.vehicles,
-          track: null,
-        },
-      },
-    });
+    const imported = await importWorker().run(
+      importRequest(context, {
+        fileName: "technic.ldr",
+        text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
+      }),
+    );
     expect(imported.partIds).toEqual([TECHNIC_PART]);
     expect(imported.connectors).toEqual([null]);
     expect(imported.report.withoutConnectorRecords).toEqual([]);
@@ -716,46 +658,25 @@ it("infers at import, for a custom brick with 3001's geometry, official 3001's p
 
 it("reads a custom part's shadow files through the shadow library the request names, and keeps them and the file's plan glyph in the asset cache for a later worker that can't reach it", async () => {
   const context = await (await bundleLoader()).importContext(LOD);
-  const { repo, commit, root } = context.source;
-  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
   if (context.shadowLibrary === null) throw new Error("the bundle manifest pins no shadow library");
-  const request: ImportWorkerRequest = {
-    kind: "import",
-    ticket: 1,
-    bundleBaseUrl: base,
-    connectorIndexes: context.connectorIndexes,
-    connectorVocabulary: context.sectionVocabulary.sha256,
-    ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
-    shadowLibrary: { url: new URL(SHADOW_LIBRARY_PREFIX, base).href, pin: context.shadowLibrary },
-    input: {
-      kind: "ldraw",
-      job: {
-        fileName: "custom.mpd",
-        text: [
-          "0 FILE custom.ldr",
-          "0 !LDRAW_ORG Model",
-          `1 4 0 0 0 1 0 0 0 1 0 0 0 1 ${CUSTOM_BRICK}`,
-          "0 NOFILE",
-          `0 FILE ${CUSTOM_BRICK}`,
-          await customBrick(),
-          "0 NOFILE",
-        ].join("\n"),
-        lod: LOD,
-        source: context.source,
-        studPrimitives: context.studPrimitiveNames,
-        unofficialAllowlist: context.unofficialAllowlist,
-        primitives: context.primitives,
-        sectionVocabulary: context.sectionVocabulary.vocabulary,
-        cavityProbe: context.cavityProbe,
-        bundlePartIds: context.partIds,
-        ldconfigCodes: context.ldconfigCodes,
-        colors: context.compilerColors,
-        tableDepthLdu: context.tableDepthLdu,
-        vehicles: context.vehicles,
-        track: null,
-      },
+  const request: ImportWorkerRequest = importRequest(
+    context,
+    {
+      fileName: "custom.mpd",
+      text: [
+        "0 FILE custom.ldr",
+        "0 !LDRAW_ORG Model",
+        `1 4 0 0 0 1 0 0 0 1 0 0 0 1 ${CUSTOM_BRICK}`,
+        "0 NOFILE",
+        `0 FILE ${CUSTOM_BRICK}`,
+        await customBrick(),
+        "0 NOFILE",
+      ].join("\n"),
     },
-  };
+    {
+      shadowLibrary: { url: new URL(SHADOW_LIBRARY_PREFIX, base).href, pin: context.shadowLibrary },
+    },
+  );
   const shadowLibraryUnreachable: FetchFunction = async (url) => {
     if (new URL(url).pathname.startsWith(SHADOW_LIBRARY_PREFIX)) {
       throw new TypeError("Failed to fetch");
@@ -784,32 +705,6 @@ const probeFile = new URL("../../../import/test-data/critic-gap-3.mpd", import.m
 const LIBRARY_URL = "https://library.example/mirror";
 const BUNDLE_URL = "https://bundle.example/standard/";
 
-interface Manifest {
-  readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
-  readonly partTable: { readonly file: string };
-  readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{
-    readonly code: number;
-    readonly rgb: string;
-    readonly alpha: number;
-  }>;
-  readonly compiler: {
-    readonly vehicles?: CompilerVehicles;
-    readonly primitives?: PrimitiveConnectorTable;
-    readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
-    readonly cavityProbe: string;
-  };
-  readonly tablePlane: { readonly depthBelowTopLdu: number };
-  readonly connectivity: { readonly file: string };
-  readonly connectors: { readonly file: string };
-}
-
-async function readManifest(): Promise<Manifest> {
-  return JSON.parse(
-    await readFile(new URL("manifest.json", standardBundleRoot), "utf8"),
-  ) as Manifest;
-}
-
 function servedFrom(manifest: Manifest, requested: string[]): FetchFunction {
   const libraryPrefix = `${LIBRARY_URL}/${manifest.source.repo}/${manifest.source.commit}/${manifest.source.root}/`;
   return async (url) => {
@@ -834,17 +729,7 @@ async function probeRequests(): Promise<{
   readonly request: (text: string) => ImportWorkerRequest;
 }> {
   const manifest = await readManifest();
-  const partTable = JSON.parse(
-    await readFile(new URL(manifest.partTable.file, standardBundleRoot), "utf8"),
-  ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
-  const standardVocabularyFile = new URL(
-    manifest.compiler.sectionVocabulary.file,
-    standardBundleRoot,
-  );
-  const vocabulary = decodedOrThrow(
-    decode(SectionVocabularyFile, JSON.parse(await readFile(standardVocabularyFile, "utf8"))),
-    standardVocabularyFile.pathname,
-  );
+  const job = await bundleJob(manifest);
   const request = (text: string): ImportWorkerRequest => ({
     kind: "import",
     ticket: 1,
@@ -857,23 +742,7 @@ async function probeRequests(): Promise<{
     ldrawLibraryUrl: LIBRARY_URL,
     input: {
       kind: "ldraw",
-      job: {
-        fileName: "critic-gap-3.mpd",
-        text,
-        lod: "standard",
-        source: manifest.source,
-        studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-        unofficialAllowlist: [],
-        bundlePartIds: partTable.parts.map((part) => part.id),
-        ldconfigCodes: manifest.colors.map((color) => color.code),
-        colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
-        vehicles: manifest.compiler.vehicles ?? null,
-        track: null,
-        tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-        primitives: manifest.compiler.primitives ?? null,
-        sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
-        cavityProbe: manifest.compiler.cavityProbe,
-      },
+      job: { ...job, fileName: "critic-gap-3.mpd", text },
     },
   });
   return { manifest, request };

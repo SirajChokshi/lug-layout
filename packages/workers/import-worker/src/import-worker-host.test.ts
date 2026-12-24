@@ -17,6 +17,7 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { INDEXED_DB } from "@brr/storage";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { pinnedText } from "@brr/test-fixtures/pinned-library";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -76,14 +77,6 @@ async function bundleJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(`${LOD}/${file}`, bundleRoot), "utf8"));
 }
 
-async function pinnedText(path: string): Promise<string | null> {
-  for (const root of pinnedLibraries) {
-    const text = await readFile(new URL(path, root), "utf8").catch(() => null);
-    if (text !== null) return text;
-  }
-  return null;
-}
-
 async function pinnedPaths(): Promise<ReadonlyArray<string>> {
   const listed = await Promise.all(
     pinnedLibraries.map((root) => readdir(root, { recursive: true }).catch(() => [])),
@@ -138,7 +131,7 @@ function servedFetch(
       if (failing.mode === "unanswered") throw new TypeError(`no answer for ${url}`);
       return new Response(null, { status: HTTP_SERVER_ERROR });
     }
-    const text = path === undefined ? null : await pinnedText(path);
+    const text = path === undefined ? null : await pinnedText(pinnedLibraries, path);
     return text === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(text);
   };
 }

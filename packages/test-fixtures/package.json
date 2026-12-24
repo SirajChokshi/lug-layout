@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./engine-module-bytes": "./src/engine-module-bytes.ts"
+    "./engine-module-bytes": "./src/engine-module-bytes.ts",
+    "./pinned-library": "./src/pinned-library.ts"
   },
   "dependencies": {
     "@brr/engine-wasm": "workspace:*"

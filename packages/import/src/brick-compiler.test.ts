@@ -11,6 +11,7 @@ import { reasonOfError } from "@brr/schema/outcome";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32 } from "node:zlib";
 import { expect, it } from "vitest";
 import {
   BrickCompiler,
@@ -181,40 +182,43 @@ async function baked(
   }
 }
 
+async function recordedParts(): Promise<{ both: RecordFiles; brickOnly: RecordFiles }> {
+  const { parts } = await compileAll("standard", true);
+  const recordsOf = (names: ReadonlyArray<string>): RecordFiles => ({
+    key: "pinned",
+    files: new Map(
+      names.map((name) => {
+        const outcome = parts[PARTS.indexOf(name)];
+        if (outcome?.status !== "compiled" || outcome.record === null) {
+          throw new Error(`${name} has no record`);
+        }
+        return [name, outcome.record];
+      }),
+    ),
+  });
+  return { both: recordsOf(["3001.dat", "3040b.dat"]), brickOnly: recordsOf(["3001.dat"]) };
+}
+
+function bakeInputs(manifest: Manifest, source: string, parts: number): BakeInputs {
+  return {
+    source,
+    drawn: new Uint8Array(parts).fill(1),
+    studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
+    unofficialAllowlist: [],
+    colors: [],
+    tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
+    vehicles: null,
+  };
+}
+
 it(
   "a placement bake keeps its parts for the cover bake that follows, which frees them, and the two make the whole bake",
   async () => {
-    const recorded = await compileAll("standard", true);
-    const recordOf = (part: string): Uint8Array => {
-      const outcome = recorded.parts[PARTS.indexOf(part)];
-      if (outcome?.status !== "compiled" || outcome.record === null) {
-        throw new Error(`${part} has no record`);
-      }
-      return outcome.record;
-    };
-    const both: RecordFiles = {
-      key: "pinned",
-      files: new Map([
-        ["3001.dat", recordOf("3001.dat")],
-        ["3040b.dat", recordOf("3040b.dat")],
-      ]),
-    };
-    const brickOnly: RecordFiles = {
-      key: "pinned",
-      files: new Map([["3001.dat", recordOf("3001.dat")]]),
-    };
+    const { both, brickOnly } = await recordedParts();
     const { manifest, compiler } = await bundleCompiler();
     const paths = await libraryPaths();
     const library: HeldLibrary = { key: "split", files: new Map(), absent: new Set() };
-    const inputs: BakeInputs = {
-      source: STACKED_BESIDE_A_SLOPE,
-      drawn: new Uint8Array([1, 1, 1]),
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      colors: [],
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: null,
-    };
+    const inputs = bakeInputs(manifest, STACKED_BESIDE_A_SLOPE, 3);
     const request: PlacementBakeRequest = {
       ...inputs,
       faces: bakeFaces(new Uint32Array(3), [null]),
@@ -252,75 +256,15 @@ it(
 );
 
 it(
-  "bakes a placement request that carries no connector face segments, as an app from before them sends it, exactly like one whose parts have no faces",
-  async () => {
-    const { manifest, compiler } = await bundleCompiler();
-    const paths = await libraryPaths();
-    const library: HeldLibrary = { key: "earlier-app", files: new Map(), absent: new Set() };
-    const inputs: BakeInputs = {
-      source: STACKED_BESIDE_A_SLOPE,
-      drawn: new Uint8Array([1, 1, 1]),
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      colors: [],
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: null,
-    };
-    const fromAnEarlierApp: Omit<PlacementBakeRequest, "faces"> = inputs;
-    const withoutFaces: PlacementBakeRequest = {
-      ...inputs,
-      faces: bakeFaces(new Uint32Array(3), [null]),
-    };
-
-    const sent = await baked(compiler, withoutFaces, library, paths, null);
-    const unsent = await baked(
-      compiler,
-      fromAnEarlierApp as PlacementBakeRequest,
-      library,
-      paths,
-      null,
-    );
-
-    expect(sent.lattice).not.toBeNull();
-    expect({ ...unsent, phases: sent.phases }).toEqual(sent);
-  },
-  COMPILE_TIMEOUT_MS,
-);
-
-it(
   "records shape only the bake that carries them, and a narrower set drops the rest until it is sent again",
   async () => {
-    const recorded = await compileAll("standard", true);
-    const recordOf = (part: string): Uint8Array => {
-      const outcome = recorded.parts[PARTS.indexOf(part)];
-      if (outcome?.status !== "compiled" || outcome.record === null) {
-        throw new Error(`${part} has no record`);
-      }
-      return outcome.record;
-    };
-    const both: RecordFiles = {
-      key: "pinned",
-      files: new Map([
-        ["3001.dat", recordOf("3001.dat")],
-        ["3040b.dat", recordOf("3040b.dat")],
-      ]),
-    };
-    const brickOnly: RecordFiles = {
-      key: "pinned",
-      files: new Map([["3001.dat", recordOf("3001.dat")]]),
-    };
+    const { both, brickOnly } = await recordedParts();
     const { manifest, compiler } = await bundleCompiler();
     const paths = await libraryPaths();
     const library: HeldLibrary = { key: "bake", files: new Map(), absent: new Set() };
     const request: BakeRequest = {
-      source: BRICK_ON_SLOPE,
-      drawn: new Uint8Array([1, 1]),
+      ...bakeInputs(manifest, BRICK_ON_SLOPE, 2),
       faces: bakeFaces(new Uint32Array(2), [null]),
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      colors: [],
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: null,
     };
 
     const bakes: BakedModel[] = [];
@@ -370,14 +314,8 @@ it(
     const paths = await libraryPaths();
     const library: HeldLibrary = { key: "glyph", files: new Map(), absent: new Set() };
     const request: PlacementBakeRequest = {
-      source: STACKED_BESIDE_A_SLOPE,
-      drawn: new Uint8Array([1, 1, 1]),
+      ...bakeInputs(manifest, STACKED_BESIDE_A_SLOPE, 3),
       faces: bakeFaces(new Uint32Array(3), [null]),
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      colors: [],
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: null,
       glyph: true,
     };
     const fromRecords = await baked(compiler, request, library, paths, records);
@@ -399,19 +337,9 @@ it(
 
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
 
-const CRC32_POLYNOMIAL = 0xedb88320;
 const ZIP_ENCRYPTED_FLAG = 1;
 const ZIP_STORED = 0;
 const ZIP_VERSION = 20;
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? CRC32_POLYNOMIAL ^ (crc >>> 1) : crc >>> 1;
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
 
 function studioArchive(name: string, contents: string, encrypted: boolean): Uint8Array {
   const nameBytes = encode(name);

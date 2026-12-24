@@ -1,4 +1,5 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { pinnedMirror } from "@brr/test-fixtures/pinned-library";
 import { readFile } from "node:fs/promises";
 import type { BlueBrickBrickLayer, BlueBrickMap } from "@brr/schema/bluebrick";
 import { CrosswalkFile } from "@brr/schema/bundle";
@@ -6,13 +7,12 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { expect, it } from "vitest";
 import { BlueBrickPartMapper, MirrorPartResolver } from "./bluebrick-mapping.ts";
 import { BrickCompiler } from "./brick-compiler.ts";
-import { LdrawMirror, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
+import { LdrawMirror, type MirrorSource } from "./ldraw-mirror.ts";
 import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
 
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
-const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
+const libraryMirror = pinnedMirror(new URL("../../../.cache/ldraw/", import.meta.url));
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
-const HTTP_NOT_FOUND = 404;
 const MAPPING_TIMEOUT_MS = 60_000;
 
 interface Manifest {
@@ -22,15 +22,6 @@ interface Manifest {
   readonly colors: ReadonlyArray<{ readonly code: number }>;
   readonly models: ReadonlyArray<{ readonly name: string; readonly origin: string }>;
 }
-
-const pinnedMirror: FetchFunction = async (url) => {
-  const path = /\/ldraw\/(?<path>.+)$/u.exec(url)?.groups?.["path"];
-  if (path === undefined) return new Response(null, { status: HTTP_NOT_FOUND });
-  return readFile(new URL(path, pinnedLibrary), "utf8").then(
-    (text) => new Response(text),
-    () => new Response(null, { status: HTTP_NOT_FOUND }),
-  );
-};
 
 async function bundleJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(file, bundleRoot), "utf8"));
@@ -44,7 +35,7 @@ async function bundleMapper(): Promise<{ compiler: BrickCompiler; mapper: BlueBr
     manifest.crosswalk.file,
   );
   const mapper = new BlueBrickPartMapper(
-    new MirrorPartResolver(compiler, new LdrawMirror(manifest.source, pinnedMirror)),
+    new MirrorPartResolver(compiler, new LdrawMirror(manifest.source, libraryMirror)),
     new BricklinkPartsCrosswalk(crosswalk.bricklinkParts),
     new Set(manifest.colors.map((color) => color.code)),
     new Set(manifest.models.filter((model) => model.origin === "omr").map((model) => model.name)),

@@ -5,59 +5,26 @@ import {
   LdrawMirror,
   ModelImportEngine,
   NO_BYTE_CACHE,
-  type FetchFunction,
   type IBakeHelper,
   type IByteCache,
   type ImportResult,
   type RecordFiles,
 } from "@brr/import";
-import { SectionVocabularyFile, type CompilerVehicles } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { pinnedMirror } from "@brr/test-fixtures/pinned-library";
 import { readFile } from "node:fs/promises";
 import { MessageChannel } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
 import { serveBakes } from "./bake-helper-host.ts";
 import { BakeHelperProxy } from "./bake-helper-proxy.ts";
+import { bundleJob, readManifest, type Manifest } from "./bundle-job.test-support.ts";
 import type { LoadedCompiler } from "./compiler-loader.ts";
 
-const bundleRoot = new URL(
-  "../../../../tools/asset-pipeline/dist/bundle/standard/",
-  import.meta.url,
-);
-const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
+const libraryMirror = pinnedMirror(new URL("../../../../.cache/ldraw/", import.meta.url));
 const customPileFile = new URL("../../../import/test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../../../import/test-data/terrain-module.ldr", import.meta.url);
 const HELPERS = 2;
 const BAKE_TIMEOUT_MS = 120_000;
-const HTTP_NOT_FOUND = 404;
 const COMPILER_KEY = "brick-compile.wasm";
-
-interface Manifest {
-  readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
-  readonly partTable: { readonly file: string };
-  readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{
-    readonly code: number;
-    readonly rgb: string;
-    readonly alpha: number;
-  }>;
-  readonly tablePlane: { readonly depthBelowTopLdu: number };
-  readonly compiler: {
-    readonly file: string;
-    readonly vehicles?: CompilerVehicles;
-    readonly sectionVocabulary: { readonly file: string };
-    readonly cavityProbe: string;
-  };
-}
-
-const pinnedMirror: FetchFunction = async (url) => {
-  const path = /\/ldraw\/(?<path>.+)$/u.exec(url)?.groups?.["path"];
-  if (path === undefined) return new Response(null, { status: HTTP_NOT_FOUND });
-  return readFile(new URL(path, pinnedLibrary), "utf8").then(
-    (text) => new Response(text),
-    () => new Response(null, { status: HTTP_NOT_FOUND }),
-  );
-};
 
 const openPorts: Array<{ close(): void }> = [];
 afterEach(() => {
@@ -65,14 +32,7 @@ afterEach(() => {
 });
 
 async function importer(manifest: Manifest, module: WebAssembly.Module) {
-  const partTable = JSON.parse(
-    await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
-  ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
-  const vocabularyFile = new URL(manifest.compiler.sectionVocabulary.file, bundleRoot);
-  const vocabulary = decodedOrThrow(
-    decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyFile, "utf8"))),
-    vocabularyFile.pathname,
-  );
+  const job = await bundleJob(manifest);
   return (
     fileName: string,
     text: string,
@@ -83,7 +43,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
     const source = { ...manifest.source, commit };
     const engine = new ModelImportEngine(
       new BrickCompiler(module),
-      new LdrawMirror(source, pinnedMirror),
+      new LdrawMirror(source, libraryMirror),
       { read: async () => ({ kind: "unlisted" }) },
       null,
       () => 0,
@@ -92,23 +52,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
       null,
       bakes,
     );
-    return engine.importText({
-      fileName,
-      text,
-      lod: "standard",
-      source,
-      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
-      unofficialAllowlist: [],
-      primitives: null,
-      sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
-      cavityProbe: manifest.compiler.cavityProbe,
-      bundlePartIds: partTable.parts.map((part) => part.id),
-      ldconfigCodes: manifest.colors.map((color) => color.code),
-      colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
-      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
-      vehicles: manifest.compiler.vehicles ?? null,
-      track: null,
-    });
+    return engine.importText({ ...job, fileName, text, source, primitives: null });
   };
 }
 
@@ -152,9 +96,7 @@ function reactorsHeldUntil(
 const unloadable: CompilerFor = () => Promise.reject(new Error("GET compiler failed with 503"));
 
 async function bundleInputs() {
-  const manifest = JSON.parse(
-    await readFile(new URL("manifest.json", bundleRoot), "utf8"),
-  ) as Manifest;
+  const manifest = await readManifest();
   const module = new WebAssembly.Module(await engineModuleBytes("compiler"));
   return { manifest, module, importText: await importer(manifest, module) };
 }
