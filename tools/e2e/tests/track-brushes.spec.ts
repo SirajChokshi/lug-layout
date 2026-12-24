@@ -153,7 +153,9 @@ const LIBRARY_VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ];
-const STUDS_META = /^\d+(?:\.\d)? × \d+(?:\.\d)? studs$/u;
+const STUDS_META = /^\d+(?:\.\d)? × \d+(?:\.\d)? studs · needs \d+(?:\.\d)?-deep table$/u;
+const META_SEPARATOR = " · ";
+const TABLE_DEPTH = /^needs \d+(?:\.\d)?-deep table$/u;
 const SVG_SKETCH = /^data:image\/svg\+xml,/u;
 const RENDERED_THUMBNAIL = /^data:image\/png;base64,/u;
 const NINE_VOLT_OVAL = "track-blueprint:oval:ldraw:74746";
@@ -197,10 +199,30 @@ test("a blueprint found by search shows its parts rendered in the library and it
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.chooseTrackSystem(NINE_VOLT);
+  const tileMeta =
+    (
+      await page
+        .locator(
+          `.palette section[aria-label="Track blueprints"] [data-item="${NINE_VOLT_OVAL}"] .catalog-meta`,
+        )
+        .textContent()
+    )?.trim() ?? "";
+  const tableDepth = tileMeta.split(META_SEPARATOR).at(-1) ?? "";
+  expect(tableDepth).toMatch(TABLE_DEPTH);
   await editor.searchPalette("oval");
   const result = page.locator(`.palette-results [data-group="${NINE_VOLT_OVAL}"]`);
   const thumbnail = result.locator(`img.palette-thumb[data-thumb="${NINE_VOLT_OVAL}"]`);
 
+  await expect(result.locator(".palette-result-meta > span").last()).toHaveText(tileMeta);
+  await page.keyboard.press("Control+K");
+  const find = page.getByRole("dialog", { name: "Find" });
+  await find.locator(".cmdk-input").fill("oval");
+  await expect(
+    find.locator(`.cmdk-result[data-result="item:${NINE_VOLT_OVAL}"] .cmdk-result-meta`),
+  ).toContainText(tableDepth);
+  await page.keyboard.press("Escape");
+  await expect(find).toBeHidden();
   await expect.poll(() => thumbnail.getAttribute("src")).toMatch(RENDERED_THUMBNAIL);
   await result.locator(".palette-result-main").click();
   await editor.clickAt({ x: 0, z: 0 });

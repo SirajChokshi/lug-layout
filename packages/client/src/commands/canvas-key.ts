@@ -49,7 +49,7 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "edge-flush": "Flush against a piece, no road through",
   "edge-open": "Open, nothing joined",
   "edge-mismatch": "Doesn't match its neighbour",
-  "ramp-suggested": "Suggested ramp, not built yet",
+  "ramp-suggested": "Suggested ramp corner, not built yet",
 };
 
 const MODEL_JOIN: CanvasKeyEntry = { cue: "end-target", label: "The end your model joins" };
