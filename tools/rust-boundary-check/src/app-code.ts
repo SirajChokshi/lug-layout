@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { type KernelPolicy } from "./crate-graph.ts";
-import { type Literal } from "./scan.ts";
+import { lineAt, type Literal } from "./scan.ts";
 
 export interface AppRatchet {
   readonly appLines: Readonly<Record<string, number>>;
@@ -139,12 +139,6 @@ function partNumbersIn(text: string): ReadonlyArray<Found> {
     }
   }
   return found.toSorted((a, b) => a.offset - b.offset);
-}
-
-function lineAt(text: string, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset; i++) if (text.charCodeAt(i) === 10) line++;
-  return line;
 }
 
 function codeLineCount(code: string): number {

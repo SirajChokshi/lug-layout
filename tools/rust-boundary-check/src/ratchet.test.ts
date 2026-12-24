@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type AppRatchet } from "./app-code.ts";
 import { type KernelPolicy } from "./crate-graph.ts";
-import {
-  linesMovedOutOfFrozen,
-  policyLoosening,
-  ratchetLoosening,
-  type BasePolicy,
-} from "./ratchet.ts";
+import { linesMovedOutOfFrozen, policyLoosening, ratchetLoosening } from "./ratchet.ts";
 
 const VEHICLE = "crates/brick-compile/src/vehicle.rs";
 const GLYPH = "crates/brick-compile/src/glyph/mod.rs";
@@ -135,9 +130,10 @@ describe("linesMovedOutOfFrozen", () => {
 });
 
 describe("policyLoosening", () => {
-  const before: BasePolicy = {
+  const before: KernelPolicy = {
     kernel: ["brick-math", "brick-layout"],
     other: ["brick-compile", "brick-compile-cli", "brick-track"],
+    allowed: [],
     app: ["brick-compile-cli", "brick-track"],
     importer: ["brick-compile"],
     partNumbers: ["brick-compile-cli"],
@@ -171,10 +167,5 @@ describe("policyLoosening", () => {
       "adds brick-compile to partNumbers",
       "adds brick-compile, a crate the base already has, to app",
     ]);
-  });
-
-  it("compares only the lists the base already has", () => {
-    const older: BasePolicy = { ...before, app: null, importer: null, partNumbers: null };
-    expect(policyLoosening(older, { ...head, partNumbers: ["brick-compile"] })).toEqual([]);
   });
 });

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { type AppRatchet } from "./app-code.ts";
 import { type KernelPolicy } from "./crate-graph.ts";
-import { type BasePolicy } from "./ratchet.ts";
 
 const POLICY_FILE = new URL("../kernel-crates.json", import.meta.url);
 export const POLICY_NAME = "tools/rust-boundary-check/kernel-crates.json";
@@ -21,39 +20,21 @@ function names(value: unknown, where: string): ReadonlyArray<string> {
   return found;
 }
 
-function policyObject(text: string): Record<string, unknown> {
+export function parsePolicy(text: string, where: string): KernelPolicy {
   const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed)) throw new Error(`${POLICY_NAME} must hold an object`);
-  return parsed;
-}
-
-function parsePolicy(text: string): KernelPolicy {
-  const parsed = policyObject(text);
+  if (!isRecord(parsed)) throw new Error(`${where} must hold an object`);
   return {
-    kernel: names(parsed["kernel"], `${POLICY_NAME} kernel`),
-    other: names(parsed["other"], `${POLICY_NAME} other`),
-    allowed: names(parsed["allowed"], `${POLICY_NAME} allowed`),
-    app: names(parsed["app"], `${POLICY_NAME} app`),
-    importer: names(parsed["importer"], `${POLICY_NAME} importer`),
-    partNumbers: names(parsed["partNumbers"], `${POLICY_NAME} partNumbers`),
+    kernel: names(parsed["kernel"], `${where} kernel`),
+    other: names(parsed["other"], `${where} other`),
+    allowed: names(parsed["allowed"], `${where} allowed`),
+    app: names(parsed["app"], `${where} app`),
+    importer: names(parsed["importer"], `${where} importer`),
+    partNumbers: names(parsed["partNumbers"], `${where} partNumbers`),
   };
 }
 
 export function readPolicy(): KernelPolicy {
-  return parsePolicy(readFileSync(POLICY_FILE, "utf8"));
-}
-
-export function parseBasePolicy(text: string): BasePolicy {
-  const parsed = policyObject(text);
-  const optional = (field: string) =>
-    field in parsed ? names(parsed[field], `the base's ${POLICY_NAME} ${field}`) : null;
-  return {
-    kernel: names(parsed["kernel"], `the base's ${POLICY_NAME} kernel`),
-    other: names(parsed["other"], `the base's ${POLICY_NAME} other`),
-    app: optional("app"),
-    importer: optional("importer"),
-    partNumbers: optional("partNumbers"),
-  };
+  return parsePolicy(readFileSync(POLICY_FILE, "utf8"), POLICY_NAME);
 }
 
 function counts(value: unknown, where: string): Readonly<Record<string, number>> {

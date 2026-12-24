@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
-  parseBasePolicy,
+  parsePolicy,
   parseRatchet,
   POLICY_NAME,
   RATCHET_NAME,
@@ -58,7 +58,10 @@ const baseLabel = values.base ?? `the merge base of HEAD and ${MAIN} (${baseComm
 const problems: string[] = [];
 const basePolicy = atBase(baseCommit, POLICY_NAME);
 if (basePolicy !== null) {
-  const loosened = policyLoosening(parseBasePolicy(basePolicy), readPolicy());
+  const loosened = policyLoosening(
+    parsePolicy(basePolicy, `${baseLabel}'s ${POLICY_NAME}`),
+    readPolicy(),
+  );
   problems.push(...loosened.map((problem) => `${POLICY_NAME} ${problem}`));
 }
 const baseRatchet = atBase(baseCommit, RATCHET_NAME);

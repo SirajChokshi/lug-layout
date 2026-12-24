@@ -176,18 +176,8 @@ describe("appCodeViolations", () => {
       ["crates/brick-geom/src/known-parts.json", '[\n  "3001",\n  "ldraw:3811",\n  "10017-1"\n]\n'],
     ]);
     expect(violations([geom], NO_RATCHET, (path) => files.get(path) ?? null)).toEqual([
-      {
-        kind: "part-number",
-        path: "crates/brick-geom/src/known-parts.json",
-        line: 3,
-        text: "ldraw:3811",
-      },
-      {
-        kind: "part-number",
-        path: "crates/brick-geom/src/known-parts.json",
-        line: 4,
-        text: "10017-1",
-      },
+      part("crates/brick-geom/src/known-parts.json", 3, "ldraw:3811"),
+      part("crates/brick-geom/src/known-parts.json", 4, "10017-1"),
     ]);
   });
 

@@ -198,10 +198,6 @@ function lex(source: string): Lexed {
   return { code: blankOut(source, blanks), literals };
 }
 
-export function stringLiterals(source: string): Literal[] {
-  return [...lex(source).literals];
-}
-
 function matchingClose(code: string, open: number): number {
   let depth = 0;
   for (let i = open; i < code.length; i++) {
@@ -247,20 +243,31 @@ interface Span {
   readonly end: number;
 }
 
-function topLevelArguments(list: string): string[] {
-  const parts: string[] = [];
+function topLevelArguments(
+  code: string,
+  from: number,
+  to: number,
+): Array<readonly [number, number]> {
+  const parts: Array<readonly [number, number]> = [];
   let depth = 0;
-  let start = 0;
-  for (let i = 0; i < list.length; i++) {
-    const ch = list[i] ?? "";
+  let start = from;
+  for (let i = from; i < to; i++) {
+    const ch = code[i] ?? "";
     if (OPENERS.has(ch)) depth++;
     else if (CLOSERS.has(ch)) depth--;
     else if (ch === "," && depth === 0) {
-      parts.push(list.slice(start, i).trim());
+      parts.push([start, i]);
       start = i + 1;
     }
   }
-  return [...parts, list.slice(start).trim()];
+  if (code.slice(start, to).trim() !== "") parts.push([start, to]);
+  return parts;
+}
+
+function requiresTest(all: string): boolean {
+  return topLevelArguments(all, 0, all.length).some(
+    ([from, to]) => all.slice(from, to).trim() === "test",
+  );
 }
 
 function testAttributes(code: string, withAllTest: boolean): Span[] {
@@ -274,7 +281,7 @@ function testAttributes(code: string, withAllTest: boolean): Span[] {
     const close = matchingClose(code, open);
     const all = CFG_ALL.exec(code.slice(open + 1, close))?.[1];
     const end = code.indexOf("]", close);
-    if (end !== -1 && all !== undefined && topLevelArguments(all).includes("test")) {
+    if (end !== -1 && all !== undefined && requiresTest(all)) {
       found.push({ start: match.index, end: end + 1 });
     }
   }
@@ -342,20 +349,7 @@ class PathValues {
   }
 
   arguments(from: number, to: number): Array<readonly [number, number]> {
-    const parts: Array<readonly [number, number]> = [];
-    let depth = 0;
-    let start = from;
-    for (let i = from; i < to; i++) {
-      const ch = this.code[i] ?? "";
-      if (OPENERS.has(ch)) depth++;
-      else if (CLOSERS.has(ch)) depth--;
-      else if (ch === "," && depth === 0) {
-        parts.push([start, i]);
-        start = i + 1;
-      }
-    }
-    if (this.code.slice(start, to).trim() !== "") parts.push([start, to]);
-    return parts;
+    return topLevelArguments(this.code, from, to);
   }
 
   value(from: number, to: number): PathValue {
@@ -399,7 +393,7 @@ class PathValues {
   }
 }
 
-function lineAt(source: string, offset: number): number {
+export function lineAt(source: string, offset: number): number {
   let line = 1;
   for (let i = 0; i < offset; i++) if (source.charCodeAt(i) === 10) line++;
   return line;
@@ -640,12 +634,7 @@ export function crateRoles(
   return rolesAndAnalyses(crate, cratesRoot).roles;
 }
 
-export interface NonTestCode {
-  readonly code: string;
-  readonly literals: ReadonlyArray<Literal>;
-}
-
-export function nonTestCode(source: string): NonTestCode {
+export function nonTestCode(source: string): Lexed {
   const { code, literals } = lex(source);
   const tests: Blank[] = [];
   for (const item of testItems(code, true)) {

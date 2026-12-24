@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   boundaryViolations,
   crateViolations,
-  stringLiterals,
+  nonTestCode,
   testOnlyModules,
   type BoundaryViolation,
   type RustFile,
@@ -399,7 +399,7 @@ describe("testOnlyModules", () => {
   });
 });
 
-describe("stringLiterals", () => {
+describe("nonTestCode", () => {
   it.each([
     ["escaped quotes", 'let s = "a \\" b"; let t = "c";', ['a " b', "c"]],
     ["raw strings with hashes", 'let s = r#"a "quoted" b"#;', ['a "quoted" b']],
@@ -408,6 +408,6 @@ describe("stringLiterals", () => {
     ["a lifetime before a string", "fn f<'a>(x: &'a str) -> &'a str { \"y\" }", ["y"]],
     ["strings in comments", '// "a"\n/* "b" /* "c" */ */ let s = "d";', ["d"]],
   ])("reads %s the way Rust does", (_, source, expected) => {
-    expect(stringLiterals(source).map((literal) => literal.value)).toEqual(expected);
+    expect(nonTestCode(source).literals.map((literal) => literal.value)).toEqual(expected);
   });
 });

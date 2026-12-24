@@ -1,14 +1,6 @@
 import { type AppRatchet } from "./app-code.ts";
 import { type KernelPolicy } from "./crate-graph.ts";
 
-export interface BasePolicy {
-  readonly kernel: ReadonlyArray<string>;
-  readonly other: ReadonlyArray<string>;
-  readonly app: ReadonlyArray<string> | null;
-  readonly importer: ReadonlyArray<string> | null;
-  readonly partNumbers: ReadonlyArray<string> | null;
-}
-
 export interface MovedLines {
   readonly path: string;
   readonly lines: number;
@@ -109,12 +101,12 @@ export function linesMovedOutOfFrozen(
   return [...moved].map(([path, lines]) => ({ path, lines }));
 }
 
-export function policyLoosening(base: BasePolicy, head: KernelPolicy): ReadonlyArray<string> {
+export function policyLoosening(base: KernelPolicy, head: KernelPolicy): ReadonlyArray<string> {
   const problems: string[] = [];
   const stillThere = new Set([...head.kernel, ...head.other]);
   const existed = new Set([...base.kernel, ...base.other]);
-  const kept = (list: "kernel" | "importer", before: ReadonlyArray<string> | null) => {
-    for (const crate of before ?? []) {
+  const kept = (list: "kernel" | "importer", before: ReadonlyArray<string>) => {
+    for (const crate of before) {
       if (stillThere.has(crate) && !head[list].includes(crate)) {
         problems.push(`drops ${crate} from ${list} while the workspace still has it`);
       }
@@ -122,16 +114,12 @@ export function policyLoosening(base: BasePolicy, head: KernelPolicy): ReadonlyA
   };
   kept("kernel", base.kernel);
   kept("importer", base.importer);
-  if (base.partNumbers !== null) {
-    for (const crate of head.partNumbers) {
-      if (!base.partNumbers.includes(crate)) problems.push(`adds ${crate} to partNumbers`);
-    }
+  for (const crate of head.partNumbers) {
+    if (!base.partNumbers.includes(crate)) problems.push(`adds ${crate} to partNumbers`);
   }
-  if (base.app !== null) {
-    for (const crate of head.app) {
-      if (existed.has(crate) && !base.app.includes(crate)) {
-        problems.push(`adds ${crate}, a crate the base already has, to app`);
-      }
+  for (const crate of head.app) {
+    if (existed.has(crate) && !base.app.includes(crate)) {
+      problems.push(`adds ${crate}, a crate the base already has, to app`);
     }
   }
   return problems;
