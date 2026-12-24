@@ -1,3 +1,4 @@
+import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
@@ -541,11 +542,17 @@ export class PlanService implements IPlanService {
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
 
+  private static runsJudged(service: PlanService): void {
+    service.evaluation.resetChanges();
+    if (service.evaluation.recountRuns()) service.afterChange(false);
+  }
+
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(LAYOUT_KERNEL_INSTALLER) layout: Pick<ILayoutKernelInstaller, "kernel">,
   ) {
     this.evaluation = new PlanEvaluation(layout);
+    runJudge.subscribe(this, PlanService.runsJudged);
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),
@@ -630,7 +637,11 @@ export class PlanService implements IPlanService {
 
   unmeasuredCount(planId: string): number {
     const index = this.indexOf(planId);
-    return this.evaluation.unchecked() ? 0 : this.evaluation.unmeasuredCount(index);
+    return this.evaluation.unchecked()
+      ? 0
+      : this.evaluation.unmeasuredCount(index) +
+          this.evaluation.pendingRuns() +
+          (runJudge.busy() ? 1 : 0);
   }
 
   customParts(planId: string): number {

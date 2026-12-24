@@ -2397,6 +2397,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-repeated-straight.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seam-run-and-turned-spur.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `my-seated-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022 |
 | `packages/import/test-data/my-seated-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2412,6 +2413,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-trans-stack.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-turned-r40-run.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
@@ -2449,6 +2451,13 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `my-stacked-yard.mpd` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lower.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `upper.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `turned.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `offset.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `floating.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lowerdeck.ldr` |  | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 

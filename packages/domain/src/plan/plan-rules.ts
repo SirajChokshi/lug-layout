@@ -156,9 +156,13 @@ export interface PlanPlacement extends PlacedRealElements {
   readonly meetings?: Float64Array;
 }
 
+export interface RunsGate {
+  allows(coverage: CoverageContext, axis: number, move: number): boolean;
+}
 export interface CarriedTrack {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly bodyBox: Float64Array | null;
+  readonly runs?: RunsGate | null;
 }
 
 type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
@@ -1243,6 +1247,7 @@ interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
+  readonly runs?: RunsGate | null;
 }
 
 function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
@@ -1302,6 +1307,7 @@ function staysOnTables(
   now: TablesNow,
   move: number,
 ): boolean {
+  if (body.runs?.allows(coverage, axis, move) === false) return false;
   const moved = coverageMovedBack(coverage, axis, move);
   const footing = body.footing;
   if (footing !== null && !now.footing && footingOffTables(moved, footing)) return false;
@@ -1498,7 +1504,7 @@ const knownMoves = new WeakMap<
 >();
 
 function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
-  if (body.keepsConnections !== null) return axisMoves(ctx, axis, body);
+  if (body.keepsConnections !== null || body.runs) return axisMoves(ctx, axis, body);
   const edges = ctx.seams.edges;
   const bySeams = knownMoves.get(edges) ?? new WeakMap();
   knownMoves.set(edges, bySeams);
@@ -1511,9 +1517,7 @@ function bodyMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
   return moves;
 }
 
-function studsText(studs: number): string {
-  return `${studs} ${studs === 1 ? "stud" : "studs"}`;
-}
+const studsText = (studs: number): string => `${studs} ${studs === 1 ? "stud" : "studs"}`;
 
 interface SeamMove {
   readonly studs: number;
@@ -1605,9 +1609,7 @@ function seamMoveClause(
   );
 }
 
-function sentence(clause: string): string {
-  return `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
-}
+const sentence = (clause: string): string => `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
 
 const ONE_TOP_HINT = "If these tables are one fixed top, mark them as one top under Tables.";
 
@@ -1702,9 +1704,7 @@ function outlineOffTableIssue(
   );
 }
 
-function carriedTrackSubject(label: string): string {
-  return `Track carried by ${label}`;
-}
+const carriedTrackSubject = (label: string): string => `Track carried by ${label}`;
 
 function bodyRect(bodyBox: Float64Array): LduRect {
   return {
@@ -1762,11 +1762,9 @@ function standingOf(
     : { rects: [bodyRect(carried.bodyBox)], measure: "footprint box" };
 }
 
-function overlapArea(a: LduRect, b: LduRect): number {
-  const width = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
-  const depth = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
-  return width > 0 && depth > 0 ? width * depth : 0;
-}
+const overlapArea = (a: LduRect, b: LduRect): number =>
+  Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) *
+  Math.max(0, Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ));
 
 function standingTable(tables: ReadonlyArray<TableTop>, box: LduRect): IssueGroup | null {
   let best: TableTop | null = null;
@@ -1879,6 +1877,7 @@ export function placementIssues(
         outlines: NO_OUTLINES,
         footing,
         keepsConnections,
+        runs: carried?.runs ?? null,
       });
       if (crossing) out.push(crossing);
     }
@@ -1887,6 +1886,7 @@ export function placementIssues(
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,
+        runs: carried.runs ?? null,
       });
       if (crossing) out.push(crossing);
     }

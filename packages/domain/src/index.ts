@@ -638,12 +638,18 @@ export {
   ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
+  TILING_TILE_WORDS,
+  type TilingCover,
+  type TilingInput,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
+  KernelChanges,
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
   type KernelClearance,
   type KernelGuide,
   type KernelGuideway,
@@ -708,6 +714,9 @@ export {
   type SolverFamily,
   KernelSeam,
   NOT_JOINED,
+  ownedEndsWords,
+  writeOwnedEnds,
+  type EditCheckOp,
   PLAN_TRACK_OVERHANGS,
   PLAN_TRACK_OFF_TABLES,
   PLAN_TRACK_OVER_OBSTACLE,
@@ -726,10 +735,12 @@ export {
   writeNetworkPose,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  RAILS_MIXED,
+  RAILS_BAND_ONLY,
+  type KernelEndRail,
 } from "./layout-kernel.ts";
 export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
-export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
   LAID_TRACK_OWNER,
   NO_EXCEPT,
@@ -789,3 +800,16 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  addRunIssues,
+  carriedRuns,
+  decodeRunVerdict,
+  encodeRunInput,
+  runScene,
+  type CarriedRuns,
+  type RunFrameInput,
+  type RunFrameLookup,
+  type RunMove,
+  type RunScene,
+  type RunVerdict,
+} from "./plan/carried-runs.ts";

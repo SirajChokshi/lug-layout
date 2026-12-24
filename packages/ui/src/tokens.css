@@ -38,6 +38,9 @@
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
   --ref-plan-table-rim: #f3e6cc;
+  --ref-cyan-500: #00a8cc;
+  --ref-version-red: #d93025;
+  --ref-orange-500: #e37400;
   --ref-sky: #d9e6f2;
   --ref-plan-ground: #e6e9ee;
 
@@ -80,6 +83,9 @@
   --status-danger: var(--ref-red-600);
   --status-danger-soft: var(--ref-red-50);
   --favorite: var(--ref-gold-500);
+  --version-added: var(--ref-cyan-500);
+  --version-removed: var(--ref-version-red);
+  --version-moved: var(--ref-orange-500);
 
   --tool-idle: var(--ref-gray-500);
   --tool-select: var(--ref-blue-600);
@@ -167,6 +173,8 @@
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-wide-max-width: 1100px;
+  --dialog-chrome-height: 260px;
   --layer-hud: 5;
   --layer-chip: 6;
   --layer-menu: 10;

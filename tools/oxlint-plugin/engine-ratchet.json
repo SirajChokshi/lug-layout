@@ -8,7 +8,6 @@
   "files": {
     "packages/client/src/catalog/part-solids.ts": 204,
     "packages/client/src/connect/body-index.ts": 142,
-    "packages/client/src/connect/connector-boxes.ts": 276,
     "packages/client/src/connect/connector-lines.ts": 106,
     "packages/client/src/connect/connector-snap.ts": 271,
     "packages/client/src/connect/connector-tables.ts": 142,
@@ -20,7 +19,7 @@
     "packages/client/src/connect/part-boxes.ts": 42,
     "packages/client/src/connect/placeable-volumes.ts": 146,
     "packages/client/src/connect/placement-order.ts": 14,
-    "packages/client/src/connect/placement-search.ts": 879,
+    "packages/client/src/connect/placement-search.ts": 768,
     "packages/client/src/connect/posed-cells.ts": 88,
     "packages/client/src/connect/rest-faces.ts": 47,
     "packages/client/src/connect/stud-solids.ts": 268,
@@ -83,7 +82,7 @@
     "packages/domain/src/track/drawing-kit.ts": 81,
     "packages/domain/src/track/end-gaps.ts": 102,
     "packages/domain/src/track/heading-footprints.ts": 107,
-    "packages/domain/src/track/kernel-clear-closure.ts": 235,
+    "packages/domain/src/track/kernel-clear-closure.ts": 210,
     "packages/domain/src/track/kernel-track-network.ts": 351,
     "packages/domain/src/track/kit-outlines.ts": 212,
     "packages/domain/src/track/mixed-power-loops.ts": 81,
@@ -96,7 +95,7 @@
     "packages/domain/src/track/search-budget.ts": 36,
     "packages/domain/src/track/siding-ends.ts": 191,
     "packages/domain/src/track/stroke-path.ts": 195,
-    "packages/domain/src/track/stroke-router.ts": 597,
+    "packages/domain/src/track/stroke-router.ts": 568,
     "packages/domain/src/track/track-arrangement.ts": 76,
     "packages/domain/src/track/track-blueprints.ts": 230,
     "packages/domain/src/track/track-clearance.ts": 688,
@@ -801,11 +800,7 @@
     "packages/sim/src/train-clearance.ts": [
       "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
       "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
-      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS",
-      "packages/domain/src/solid-contact.ts#boxesCross",
-      "packages/domain/src/solid-contact.ts#composeAffine",
-      "packages/domain/src/solid-contact.ts#posedBoxBounds",
-      "packages/domain/src/solid-contact.ts#solidsCross"
+      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS"
     ],
     "packages/ui/src/editor-panels.tsx": ["packages/math/src/zeta16.ts#ZETA16_ORDER"],
     "packages/ui/src/plan-panel.tsx": ["packages/domain/src/plan/plan-rules.ts#placementKeyText"],

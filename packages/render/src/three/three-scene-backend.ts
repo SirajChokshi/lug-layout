@@ -716,6 +716,14 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
     : undefined;
 }
 
+function gpuTextureLimit(renderer: WebGPURenderer): number {
+  const device = webGpuDevice(renderer.backend);
+  if (device) return device.limits.maxTextureDimension2D;
+  const gl = webGl2Context(renderer.backend);
+  const limit: unknown = gl?.getParameter(gl.MAX_TEXTURE_SIZE);
+  return typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
+}
+
 function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
   const nodes: unknown = Reflect.get(renderer, "_nodes");
   const frame: unknown =
@@ -1563,7 +1571,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly blockerGroup = addContainerGroup(this.overlayRoot);
-  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU, () => {
+    this.changed = true;
+  });
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
@@ -1691,6 +1701,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
   private readonly guides = new GuideLines();
+  private readonly versionGuides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
   private readonly envelope = new EnvelopeLines();
   private detailedLevel: LevelGeometries = emptyLevel();
@@ -2089,6 +2100,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
+    this.ground.limitUnderlay(gpuTextureLimit(renderer));
+    config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
+      if (!event.persisted) this.ground.releaseUnderlay();
+    });
     this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
@@ -2370,6 +2385,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private fail(reason: string): void {
     this.failure ??= reason;
+    this.ground.releaseUnderlay();
   }
 
   private throwIfFailed(): void {
@@ -3745,11 +3761,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const group = new Group();
     group.matrixAutoUpdate = false;
     const floorMaterial = new MeshStandardNodeMaterial({
-      color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
       depthTest: false,
       depthWrite: false,
     });
+    floorMaterial.colorNode = this.ground.underlaidTop(
+      overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
+    );
     for (const floor of overlay.floors) {
       const slab = boxMesh(
         { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
@@ -3888,6 +3906,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.changed = true;
     this.guides.set(segments, this.renderOriginX, this.renderOriginZ);
+  }
+
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.changed = true;
+    this.versionGuides.setTyped(segments, count, this.renderOriginX, this.renderOriginZ);
   }
 
   setNoteShapes(shapes: NoteShapes): void {
@@ -4374,6 +4397,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
     for (const anchored of this.blockerObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
+    this.versionGuides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
@@ -4664,6 +4688,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.planBlockers.group,
       this.trackEndArrows.group,
       this.guides.lines,
+      this.versionGuides.lines,
       this.noteShapes.fills,
       this.noteShapes.lines,
       this.envelope.ribbons,

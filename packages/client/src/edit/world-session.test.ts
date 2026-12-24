@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ASSET_FETCHER, LINK_PROGRESS_SHARE } from "@brr/catalog";
 import {
   EditHistory,
@@ -14,6 +15,7 @@ import {
 import {
   SCENE_BACKEND,
   type BufferMemory,
+  type GroundSettings,
   type ISceneBackend,
   type RebaseEvent,
 } from "@brr/render";
@@ -78,8 +80,11 @@ import {
   LAYER_SERVICE,
   OUTCOMES,
   SHEET_SETS,
+  TABLE_GROUND,
+  UNDERLAY_SERVICE,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
@@ -110,6 +115,7 @@ const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
 
 class StubSceneBackend implements ISceneBackend {
+  ground: GroundSettings | null = null;
   async init(): Promise<never> {
     throw new Error("not used");
   }
@@ -131,12 +137,15 @@ class StubSceneBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-  setGround(): void {}
+  setGround(ground: GroundSettings | null): void {
+    this.ground = ground;
+  }
   setVehicle(): void {}
   setVehiclePose(): void {}
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -304,6 +313,8 @@ class BaseplateWorld implements IEditedWorld {
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
+
+  async compareWith(): Promise<void> {}
 
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
@@ -3355,6 +3366,12 @@ interface IndexedDbTab {
   readonly edited?: BaseplateWorld;
 }
 
+function stubOf(container: Container): StubSceneBackend {
+  const backend = container.get(SCENE_BACKEND);
+  if (!(backend instanceof StubSceneBackend)) throw new Error("no stub scene backend");
+  return backend;
+}
+
 async function sessionOnIndexedDb({
   origin = new IDBFactory(),
   storage,
@@ -3375,7 +3392,9 @@ async function sessionOnIndexedDb({
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
   await session.start(edited, "test");
-  return { session, repository, layers, edited, container };
+  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: 8 });
+  const underlay = container.get(UNDERLAY_SERVICE);
+  return { session, repository, layers, edited, container, underlay, backend: stubOf(container) };
 }
 
 class CountingIndexedDb extends IDBFactory {
@@ -4482,5 +4501,207 @@ describe("kits", () => {
         reasons: ["lug:file-damaged"],
       },
     });
+  });
+});
+
+describe("floor-plan underlay", () => {
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const HALL = { name: "hall.png", bytes: new Uint8Array([...PNG, 1, 2, 3]) };
+  const ANNEX = { name: "annex.jpg", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 4]) };
+  const HALL_SHA256 = createHash("sha256").update(HALL.bytes).digest("hex");
+  const SCALED = {
+    from: [100, 50],
+    to: [600, 50],
+    distanceMm: 4000,
+    x: 640,
+    z: 0,
+  } satisfies UnderlayPatch;
+  const RECORD = { ...SCALED, image: HALL_SHA256, opacity: 50, locked: false };
+  const LOCKED = "is locked: unlock it to move, rescale, replace or remove it";
+
+  function hallArchive(repository: IWorldRepository, imports: ReadonlyArray<ImportedFile>) {
+    const header: WorldHeader = {
+      name: "Hall",
+      bundleVersion: "test",
+      view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+      underlay: RECORD,
+    };
+    return repository.packArchive({
+      manifest: worldManifest(header, []),
+      shards: [],
+      notes: [],
+      credits: "credits",
+      imports,
+    });
+  }
+
+  it("keeps the image and its scale with the world through saves, reopening and an export reopened elsewhere", async () => {
+    const { session, repository, underlay, backend } = await sessionOnIndexedDb();
+    const id = session.view().world?.id ?? "";
+    expect(await underlay.edit(SCALED, HALL)).toEqual([]);
+    await session.saveWorld();
+    const stored = await repository.read(id);
+    const drawn = backend.ground?.underlay;
+    expect({
+      manifest: stored.ok && stored.value.manifest.underlay,
+      file: (await repository.importedFile(HALL_SHA256))?.bytes,
+      drawn: drawn && { ...drawn, image: drawn.image.type, undrawn: typeof drawn.undrawn },
+    }).toEqual({
+      manifest: RECORD,
+      file: HALL.bytes,
+      drawn: {
+        image: "image/png",
+        cornerX: -1360,
+        cornerZ: -1000,
+        lduPerPixel: 20,
+        opacity: 0.5,
+        undrawn: "function",
+      },
+    });
+
+    expect(await session.newWorld("Other")).toBe(true);
+    expect({ view: underlay.view(), drawn: "underlay" in (backend.ground ?? {}) }).toEqual({
+      view: null,
+      drawn: false,
+    });
+    expect(await session.openWorld(id)).toBe(true);
+    expect({ name: underlay.view()?.name, record: underlay.view()?.record }).toEqual({
+      name: HALL.name,
+      record: RECORD,
+    });
+
+    const exported = await session.exportWorld();
+    const elsewhere = await sessionOnIndexedDb();
+    expect(await elsewhere.session.importWorld(exported.bytes)).toBe(true);
+    expect(elsewhere.underlay.view()?.record).toEqual(RECORD);
+    expect(elsewhere.backend.ground?.underlay?.image.type).toBe("image/png");
+  });
+
+  it("applies edits issued back to back in turn; locked, it refuses moving, rescaling, replacing and removing but takes opacity and unlocking", async () => {
+    const { underlay } = await sessionOnIndexedDb();
+    const backToBack = await Promise.all([
+      underlay.edit(SCALED, HALL),
+      underlay.edit({ opacity: 70 }),
+      underlay.edit({ locked: true }),
+    ]);
+    expect({ backToBack, record: underlay.view()?.record }).toMatchObject({
+      backToBack: [[], [], []],
+      record: { opacity: 70, locked: true },
+    });
+    const refusals = [
+      await underlay.edit({ x: 1280 }),
+      await underlay.edit({ distanceMm: 8000 }),
+      await underlay.edit({}, ANNEX),
+      await underlay.remove(),
+    ];
+    expect(refusals).toEqual(refusals.map(() => [{ path: "underlay", message: LOCKED }]));
+    expect(await underlay.edit({ opacity: 80 })).toEqual([]);
+    expect(await underlay.edit({ locked: false })).toEqual([]);
+    expect(await underlay.edit({ x: 1280 }, ANNEX)).toEqual([]);
+    expect({ name: underlay.view()?.name, record: underlay.view()?.record }).toMatchObject({
+      name: ANNEX.name,
+      record: { x: 1280, opacity: 80, locked: false, distanceMm: 4000 },
+    });
+  });
+
+  it("places a kit file that also carries a floor-plan underlay, leaving the open world's underlay alone", async () => {
+    const { session, repository, underlay } = await sessionOnIndexedDb();
+    const shards = worldShards([PLATE], []);
+    const kit = repository.packArchive({
+      manifest: worldManifest(
+        { ...SHOW, name: "Hall kit", underlay: RECORD },
+        shards.map(shardEntry),
+      ),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [{ ...HALL, sha256: HALL_SHA256 }],
+    });
+    expect(await session.addKitFile(kit)).toBe(true);
+    const [added] = session.view().kits;
+    if (!added) throw new Error("the kit wasn't added");
+    expect(await session.placeKit(added.id)).toBe(true);
+    expect({ error: session.view().fileError, underlay: underlay.view() }).toEqual({
+      error: null,
+      underlay: null,
+    });
+  });
+
+  it("warns that a world holding only a floor plan is unsaved when this browser can't store it", async () => {
+    const source = await sessionOnIndexedDb();
+    const archive = hallArchive(source.repository, [{ ...HALL, sha256: HALL_SHA256 }]);
+    const { session, underlay } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        new Proxy(stored, {
+          get(target, key, receiver) {
+            if (key === "list") {
+              return async () => {
+                throw new Error("storage is off");
+              };
+            }
+            const value: unknown = Reflect.get(target, key, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+    expect(session.view().storageError).not.toBeNull();
+    expect(await session.importWorld(archive)).toBe(true);
+    expect({ image: underlay.view()?.record.image, unsaved: session.view().unsavedEdits }).toEqual({
+      image: HALL_SHA256,
+      unsaved: true,
+    });
+  });
+
+  it("refuses an image that isn't PNG or JPEG, and an archive whose underlay image is missing", async () => {
+    const { session, repository, underlay } = await sessionOnIndexedDb();
+    const gif = { name: "plan.gif", bytes: new TextEncoder().encode("GIF89a") };
+    expect(await underlay.edit(SCALED, gif)).toEqual([
+      { path: "underlay.image", message: "plan.gif is not a PNG or JPEG image" },
+    ]);
+    expect(underlay.view()).toBeNull();
+
+    expect(await session.importWorld(hallArchive(repository, []))).toBe(false);
+    expect(session.view().fileError).toBe(
+      `import failed: imports/${HALL_SHA256}: is the floor-plan underlay but missing`,
+    );
+  });
+});
+
+describe("an underlay image the browser can't decode", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is refused when picked, and a world that already holds one reports it couldn't be drawn", async () => {
+    const { session, underlay, backend } = await sessionOnIndexedDb();
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
+    const truncated = { name: "truncated-hall.png", bytes: PNG };
+    const reason = "truncated-hall.png couldn't be drawn: this browser can't decode it";
+    const scaled = {
+      from: [0, 0],
+      to: [400, 0],
+      distanceMm: 8000,
+      x: 0,
+      z: 0,
+    } satisfies UnderlayPatch;
+    expect(await underlay.edit(scaled, truncated)).toEqual([]);
+
+    vi.stubGlobal("createImageBitmap", () =>
+      Promise.reject(new DOMException("the image could not be decoded", "InvalidStateError")),
+    );
+    backend.ground?.underlay?.undrawn();
+    expect(underlay.view()?.undrawn).toBe(reason);
+    await underlay.edit({ opacity: 70 });
+    expect(underlay.view()?.undrawn).toBe(reason);
+
+    expect(await underlay.imageIssue(truncated)).toBe(reason);
+    expect(await underlay.edit({ ...scaled, x: 640 }, truncated)).toEqual([
+      { path: "underlay.image", message: reason },
+    ]);
+    expect(underlay.view()?.record.x).toBe(0);
+    await session.newWorld("Other");
+    expect(underlay.view()).toBeNull();
   });
 });

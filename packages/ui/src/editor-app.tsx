@@ -20,6 +20,7 @@ import {
   type IEditor,
   type IEditorCamera,
   type IEventDetails,
+  type IUnderlayService,
   type IHotbar,
   type IContributorRoster,
   type IInputController,
@@ -97,7 +98,12 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
+import {
+  useEditorSnapshot,
+  useShellSnapshot,
+  useChromeSnapshot,
+  useRefusedClicks,
+} from "./use-editor.ts";
 import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -138,6 +144,7 @@ interface EditorAppProps {
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly events: IEventDetails;
+  readonly underlay: IUnderlayService;
   readonly layoutSize: ILayoutSize;
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
@@ -371,6 +378,7 @@ function EditorShell({
   sheets,
   sheetSets,
   events,
+  underlay,
   layoutSize,
   bomService,
   ownedParts,
@@ -391,6 +399,7 @@ function EditorShell({
   devReadouts,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
+  const refusedClicks = useRefusedClicks(editor);
   const playSnapshot = usePlaySnapshot(play);
   const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
@@ -548,7 +557,7 @@ function EditorShell({
       data-selection-count={snapshot.selection?.members.length ?? 0}
       data-gesture={snapshot.gesture?.kind ?? ""}
       data-ghost-rot={snapshot.ghostRot}
-      data-refused={snapshot.refusedClicks}
+      data-refused={refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
       data-road-flush={snapshot.roads.flushCells}
@@ -586,6 +595,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock
+        editor={editor}
         snapshot={snapshot}
         hotbar={hotbar}
         outcomes={outcomes}
@@ -755,6 +765,7 @@ function EditorShell({
                 plans={plans}
                 sheets={sheets}
                 sheetSets={sheetSets}
+                underlay={underlay}
                 ready={snapshot.status === "ready"}
                 readOnly={snapshot.readOnly}
                 armedType={snapshot.armedTable?.typeId ?? null}
