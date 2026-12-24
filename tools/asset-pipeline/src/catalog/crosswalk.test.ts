@@ -74,6 +74,20 @@ const inputs: CrosswalkInputs = {
       "4174735a",
       facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
     ],
+    [
+      "3001d01",
+      {
+        ...shortcut("Brick  2 x  4 with Train Fan Sticker", ["3001", 16], ["4174735a", 16]),
+        keywords: ["Bricklink 10020stk01", "Rebrickable 43822"],
+      },
+    ],
+    [
+      "3001d02",
+      {
+        ...shortcut("Brick  2 x  4 with Shell Sticker", ["3001", 16], ["4174735a", 16]),
+        keywords: ["Bricklink 3001pb044", "Rebrickable 43822"],
+      },
+    ],
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
     ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
@@ -158,6 +172,21 @@ describe("crosswalk derivation", () => {
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
     expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+  });
+
+  it("lists a stickered part as the part and its sticker, never as the sheet its file's keywords name", () => {
+    expect(crosswalk.parts["ldraw:3001d01"]).toMatchObject({
+      rebrickable: null,
+      bricklink: null,
+      components: [
+        { part: "ldraw:3001", color: 16 },
+        { part: "ldraw:4174735a", color: 16 },
+      ],
+    });
+    expect(crosswalk.parts["ldraw:3001d02"]).toMatchObject({
+      rebrickable: null,
+      bricklink: "3001pb044",
+    });
   });
 
   it("marks a sticker that neither catalog has an id for as not sold alone, and no other part", () => {

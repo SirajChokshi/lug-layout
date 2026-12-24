@@ -69,13 +69,16 @@ const REBRICKABLE_PLACEHOLDER_COLORS: ReadonlySet<number> = new Set([
 ]);
 const EXPANDED_ORG_KINDS: ReadonlySet<string> = new Set(["Shortcut", "Alias"]);
 
-function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[] {
-  if (!facts) return [];
+function idsNamedBy(keywords: ReadonlyArray<string>, system: string): string[] {
   const wanted = system.toLowerCase();
-  return facts.keywords.flatMap((keyword) => {
+  return keywords.flatMap((keyword) => {
     const [name, id, ...rest] = keyword.split(/\s+/u);
     return name?.toLowerCase() === wanted && id !== undefined && rest.length === 0 ? [id] : [];
   });
+}
+
+function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[] {
+  return idsNamedBy(facts?.keywords ?? [], system);
 }
 
 export function expandsToComponents(facts: LdrawPartFacts | undefined): boolean {
@@ -106,6 +109,48 @@ function replacementTitle(title: string): string {
 function replacementKey(id: string, title: string): string | undefined {
   const number = LEADING_NUMBER.exec(id)?.[0];
   return number === undefined ? undefined : `${number}\u0000${replacementTitle(title)}`;
+}
+
+const SHOP_KEYWORDS = [REBRICKABLE_KEYWORD, BRICKLINK_KEYWORD] as const;
+
+function namesSheet(system: string, id: string): boolean {
+  return system !== BRICKLINK_KEYWORD || BRICKLINK_STICKER_SHEET.test(id);
+}
+
+function sheetIdsBySystem(inputs: CrosswalkInputs): ReadonlyMap<string, ReadonlySet<string>> {
+  const stickers = [...inputs.stickers].map((id) => inputs.ldrawParts.get(id));
+  return new Map(
+    SHOP_KEYWORDS.map((system) => [
+      system,
+      new Set(
+        stickers
+          .flatMap((sticker) => keywordIds(sticker, system))
+          .filter((id) => namesSheet(system, id)),
+      ),
+    ]),
+  );
+}
+
+function withoutPlacedSheetIds(inputs: CrosswalkInputs): CrosswalkInputs {
+  const { ldrawParts, stickers } = inputs;
+  const sheets = sheetIdsBySystem(inputs);
+  const placesSticker = (facts: LdrawPartFacts): boolean =>
+    facts.components.some(({ id }) => stickers.has(canonicalTarget(id, ldrawParts)));
+  const isSheetKeyword = (keyword: string): boolean =>
+    SHOP_KEYWORDS.some((system) =>
+      idsNamedBy([keyword], system).some((id) => sheets.get(system)?.has(id) ?? false),
+    );
+  return {
+    ...inputs,
+    ldrawParts: new Map(
+      [...ldrawParts].map(([id, facts]) => [
+        id,
+        stickers.has(id) || !placesSticker(facts)
+          ? facts
+          : { ...facts, keywords: facts.keywords.filter((keyword) => !isSheetKeyword(keyword)) },
+      ]),
+    ),
+  };
 }
 
 function sortedUnique<T extends string | number>(values: Iterable<T>): T[] {
@@ -568,9 +613,10 @@ function sheetColor(
 }
 
 export function deriveCrosswalk(
-  inputs: CrosswalkInputs,
+  pinned: CrosswalkInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): CrosswalkFile {
+  const inputs = withoutPlacedSheetIds(pinned);
   const assemblyIds = assemblyIdsByPiece(inputs);
   const resolver = new PartResolver(inputs, assemblyIds);
   const ldrawIds = [
