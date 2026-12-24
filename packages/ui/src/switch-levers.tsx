@@ -17,6 +17,7 @@ import {
   switchPointer,
   usePointedSwitch,
 } from "./pointed-switch.ts";
+import { switchWay } from "./play-panel.tsx";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -146,7 +147,7 @@ function onLever(
   const reach = ringed ? Math.max(hitRadius, RING_OUTER_PX) : hitRadius;
   if (dx * dx + head * head <= reach * reach) return true;
   if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
-  const tilt = ((view?.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
+  const tilt = ((view?.branch ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
   const knobX = LEVER_ARM_PX * Math.sin(tilt);
   const knobY = -LEVER_RISE_PX - LEVER_ARM_PX * Math.cos(tilt);
   if (nearSegment(dx, dy, 0, -LEVER_RISE_PX, knobX, knobY, LEVER_KNOB_RADIUS_PX + 2)) return true;
@@ -161,7 +162,7 @@ function onLever(
 }
 
 function setText(view: PlaySwitchView): string {
-  return view.diverging ? "branching" : "straight";
+  return switchWay(view).toLowerCase();
 }
 
 function leverLabel(view: PlaySwitchView): string {
@@ -195,7 +196,7 @@ function Lever({
       data-paired={paired}
       role="button"
       tabIndex={0}
-      aria-pressed={view.diverging}
+      aria-pressed={view.branch !== null}
       aria-label={leverLabel(view)}
       transform="translate(0 0)"
       visibility="hidden"
@@ -220,7 +221,7 @@ function Lever({
         />
       )}
       <g
-        transform={`translate(0 ${-LEVER_RISE_PX}) rotate(${view.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES})`}
+        transform={`translate(0 ${-LEVER_RISE_PX}) rotate(${view.branch ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES})`}
       >
         <circle className="switch-lever-hit" />
         <circle className="switch-lever-base" r={LEVER_BASE_RADIUS_PX} />

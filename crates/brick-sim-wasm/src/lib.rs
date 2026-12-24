@@ -5,10 +5,12 @@ use brick_layout::solid_contact::{
     TRIANGLE_FLOATS,
 };
 use lug_engine::rolling::gear::GEOMETRY_FIELDS;
-use lug_engine::rolling::motion::{HeldEdge, Railway, Track, TrackShort, AXLES_PER_VEHICLE};
+use lug_engine::rolling::motion::{
+    HeldEdge, Railway, SwitchSetting, Track, TrackShort, AXLES_PER_VEHICLE,
+};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 
@@ -236,8 +238,10 @@ impl Host {
         for _ in 0..count {
             held.push(HeldEdge {
                 edge: c.int(),
-                switch: c.int(),
-                setting: c.int(),
+                settings: std::array::from_fn(|_| SwitchSetting {
+                    switch: c.int(),
+                    leg: c.int(),
+                }),
             });
         }
         let clear = c.float();

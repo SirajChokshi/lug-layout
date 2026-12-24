@@ -1,5 +1,6 @@
-import { NO_EDGE, NO_SWITCH } from "@brr/domain";
+import { NO_EDGE } from "@brr/domain";
 import { STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
+import { HELD_INTS } from "../sim-engine.ts";
 import type { RoutePlanner } from "../routing/route-planner.ts";
 import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
@@ -40,7 +41,7 @@ const SPAN_HI = 1;
 const SPAN_EDGE = 2;
 
 export class BlockKeeper {
-  chain = new Int32Array(3 * 64);
+  chain = new Int32Array(HELD_INTS * 64);
   chainLength = 0;
   readonly placementOwner: Int32Array;
   readonly blockHeldPieces: Int32Array;
@@ -190,17 +191,18 @@ export class BlockKeeper {
       if (seq + 1 >= next) break;
       const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
       if (following === NO_EDGE) break;
-      const switchId = this.blocks.edgeSwitchSetting(following);
-      const at = this.chainLength * 3;
-      if (at + 2 >= this.chain.length) {
+      const back = reverseEdge(following);
+      const at = this.chainLength * HELD_INTS;
+      if (at + HELD_INTS > this.chain.length) {
         const grown = new Int32Array(this.chain.length * 2);
         grown.set(this.chain);
         this.chain = grown;
       }
       this.chain[at] = following;
-      this.chain[at + 1] = switchId;
-      this.chain[at + 2] =
-        switchId === NO_SWITCH ? 0 : (this.blocks.graph.edgeRoute[following] ?? 0);
+      this.chain[at + 1] = this.blocks.switchLeaving(following);
+      this.chain[at + 2] = this.blocks.edgeLeg[following] ?? 0;
+      this.chain[at + 3] = this.blocks.switchLeaving(back);
+      this.chain[at + 4] = this.blocks.edgeLeg[back] ?? 0;
       this.chainLength++;
       current = following;
     }

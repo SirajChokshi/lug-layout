@@ -41,7 +41,7 @@ import {
   type TrainMember,
 } from "../trains/rail-yard.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { RailTrack } from "../trains/rail-track.ts";
+import type { RailTrack, SwitchBranch } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
@@ -50,7 +50,9 @@ export type PlayMissing = "track" | "train";
 export interface PlaySwitchView {
   readonly index: number;
   readonly label: string;
-  readonly diverging: boolean;
+  readonly leg: number;
+  readonly branch: SwitchBranch | null;
+  readonly branches: number;
   readonly lockedBy: string | null;
   readonly refused: boolean;
   readonly setByTrain: boolean;
@@ -141,7 +143,6 @@ const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
 const STATUS_INTERVAL_MS = 100;
-const DIVERGING = 1;
 const NOT_BLOCKED = 0;
 const NOT_HELD = 0;
 const STRAIGHT = 0;
@@ -397,8 +398,9 @@ export class TrainPlay implements ITrainPlay {
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
     for (let s = 0; s < rails.switchStates.length; s++) {
-      if (rails.switchStates[s] === DIVERGING) {
-        await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
+      const state = rails.switchStates[s] ?? STRAIGHT;
+      if (state !== STRAIGHT) {
+        await this.sim.command({ kind: "switch", switchIndex: s, state });
       }
     }
     if (session !== this.session) return false;
@@ -518,10 +520,11 @@ export class TrainPlay implements ITrainPlay {
   throwSwitch(index: number): void {
     if (this.state.status !== "running") return;
     const current = this.state.switches[index];
-    if (!current) return;
+    const legs = this.rails?.legCount(index) ?? 0;
+    if (!current || legs === 0) return;
     const pending = this.thrownTo[index] ?? NOT_THROWN;
-    const from = pending === NOT_THROWN ? (current.diverging ? DIVERGING : STRAIGHT) : pending;
-    const state = from === DIVERGING ? STRAIGHT : DIVERGING;
+    const from = pending === NOT_THROWN ? current.leg : pending;
+    const state = (from + 1) % legs;
     this.thrownTo[index] = state;
     this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 0) + 1;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
@@ -870,7 +873,7 @@ export class TrainPlay implements ITrainPlay {
         settled &&
         pending !== state &&
         tick > (this.throwSettledAt[s] ?? -1);
-      if (view.diverging !== (state === DIVERGING)) {
+      if (view.leg !== state) {
         this.setByTrain[s] = pending === NOT_THROWN || overridden ? 1 : 0;
         changed = true;
       }
@@ -890,10 +893,14 @@ export class TrainPlay implements ITrainPlay {
   }
 
   private switchViews(states: ArrayLike<number>, held: ArrayLike<number> | null): PlaySwitchView[] {
-    return (this.rails?.sites ?? []).map((site, index) => ({
+    const { rails } = this;
+    if (!rails) return [];
+    return rails.sites.map((site, index) => ({
       index,
       label: site.label,
-      diverging: (states[index] ?? STRAIGHT) === DIVERGING,
+      leg: states[index] ?? STRAIGHT,
+      branch: rails.branchOf(index, states[index] ?? STRAIGHT),
+      branches: rails.branchCount(index),
       lockedBy: held === null ? null : this.heldByLabel(held[index]),
       refused: index === this.refusedSwitch,
       setByTrain: this.setByTrain[index] === 1,

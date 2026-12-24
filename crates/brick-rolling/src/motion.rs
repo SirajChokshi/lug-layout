@@ -159,11 +159,35 @@ impl TrailOwner for Rails<'_> {
     }
 }
 
+pub const EDGE_ENDS: usize = 2;
+
+#[derive(Clone, Copy, Debug)]
+pub struct SwitchSetting {
+    pub switch: i32,
+    pub leg: i32,
+}
+
+impl SwitchSetting {
+    const NONE: SwitchSetting = SwitchSetting {
+        switch: NO_SWITCH,
+        leg: 0,
+    };
+}
+
 #[derive(Clone, Copy)]
 pub struct HeldEdge {
     pub edge: i32,
-    pub switch: i32,
-    pub setting: i32,
+    pub settings: [SwitchSetting; EDGE_ENDS],
+}
+
+impl HeldEdge {
+    fn throw(&self, switch_states: &mut [u8]) {
+        for set in self.settings {
+            if set.switch != NO_SWITCH {
+                switch_states[set.switch as usize] = set.leg as u8;
+            }
+        }
+    }
 }
 
 pub struct Drive {
@@ -690,9 +714,7 @@ impl Railway {
             let next = if keeper {
                 if *crossed < self.drive_chain.held.len() {
                     let held = self.drive_chain.held[*crossed];
-                    if held.switch != NO_SWITCH {
-                        self.state.switch_states[held.switch as usize] = held.setting as u8;
-                    }
+                    held.throw(&mut self.state.switch_states);
                     held.edge
                 } else {
                     NO_EDGE
@@ -723,8 +745,7 @@ impl Railway {
             }
             self.upcoming.push(HeldEdge {
                 edge: next,
-                switch: NO_SWITCH,
-                setting: 0,
+                settings: [SwitchSetting::NONE; EDGE_ENDS],
             });
             *crossed += 1;
             offset -= length;
@@ -861,9 +882,7 @@ impl Railway {
         while offset > self.track.edge_length[edge as usize] && k < self.drive_chain.held.len() {
             offset -= self.track.edge_length[edge as usize];
             let held = self.drive_chain.held[k];
-            if held.switch != NO_SWITCH {
-                self.state.switch_states[held.switch as usize] = held.setting as u8;
-            }
+            held.throw(&mut self.state.switch_states);
             edge = held.edge;
             k += 1;
         }

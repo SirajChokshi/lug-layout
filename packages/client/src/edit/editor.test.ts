@@ -1950,7 +1950,7 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
   const thrownInBuild = marked();
   await play.start();
   play.throwSwitch(0);
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(false));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(0));
   const thrownInPlay = marked();
   play.stop();
   const afterPlay = marked();
@@ -1999,7 +1999,7 @@ it("throws a switch in Play once for each throw when two throws come before the 
     return command(asked);
   });
   await play.start();
-  const asLaid = play.snapshot().switches[0]?.diverging;
+  const laid = play.snapshot().switches[0]?.leg ?? 0;
 
   play.throwSwitch(0);
   play.throwSwitch(0);
@@ -2008,12 +2008,11 @@ it("throws a switch in Play once for each throw when two throws come before the 
   play.throwSwitch(0);
   play.throwSwitch(0);
   const afterTriple = [...sent];
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(!asLaid));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(1 - laid));
   play.throwSwitch(0);
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(asLaid));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(laid));
   play.stop();
 
-  const laid = asLaid ? 1 : 0;
   const turned = 1 - laid;
   expect({ afterDouble, afterTriple, settled: sent }).toEqual({
     afterDouble: [turned, laid],
@@ -2042,8 +2041,7 @@ it("marks a switch set by a train when a train trailing through it reverses a se
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
   await play.start();
-  const asLaid = play.snapshot().switches[0]?.diverging === true;
-  const laid = asLaid ? 1 : 0;
+  const laid = play.snapshot().switches[0]?.leg ?? 0;
   const turned = 1 - laid;
   const shown = sim.latestFrame();
   if (!shown) throw new Error("no sim frame");
@@ -2076,10 +2074,10 @@ it("marks a switch set by a train when a train trailing through it reverses a se
 
   expect({
     trailed,
-    diverging: reversed?.diverging,
+    leg: reversed?.leg,
     setByTrain: reversed?.setByTrain,
     next: sent[1],
-  }).toEqual({ trailed: laid, diverging: asLaid, setByTrain: true, next: turned });
+  }).toEqual({ trailed: laid, leg: laid, setByTrain: true, next: turned });
 }, 120_000);
 
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {

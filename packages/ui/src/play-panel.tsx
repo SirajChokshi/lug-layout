@@ -112,22 +112,28 @@ function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
   return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
 }
 
+export function switchWay(view: PlaySwitchView): string {
+  if (view.branch === null) return "Straight";
+  if (view.branches === 1) return "Branching";
+  return view.branch === "left" ? "Left" : "Right";
+}
+
 function switchState(view: PlaySwitchView): string {
   if (view.lockedBy !== null) return "Locked";
-  return view.diverging ? "Branching" : "Straight";
+  return switchWay(view);
 }
 
 const LEVER_GLYPH_TILT_DEGREES = 30;
 
-function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
+function SwitchLeverGlyph({ branch }: { readonly branch: PlaySwitchView["branch"] }) {
   return (
     <svg
       className="play-switch-lever"
       viewBox="-8 -14 16 18"
       aria-hidden="true"
-      data-lever={diverging ? "branching" : "straight"}
+      data-lever={branch ? "branching" : "straight"}
     >
-      <g transform={`rotate(${diverging ? LEVER_GLYPH_TILT_DEGREES : -LEVER_GLYPH_TILT_DEGREES})`}>
+      <g transform={`rotate(${branch ? LEVER_GLYPH_TILT_DEGREES : -LEVER_GLYPH_TILT_DEGREES})`}>
         <line y2={-9} />
         <circle cy={-9} r={2.5} />
       </g>
@@ -137,7 +143,7 @@ function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
 }
 
 function switchTitle(view: PlaySwitchView): string {
-  const set = view.diverging ? "branching" : "straight";
+  const set = switchWay(view).toLowerCase();
   return view.lockedBy === null
     ? `${view.label}, set ${set}. Click to throw it.`
     : `${view.label}, set ${set}, locked while ${view.lockedBy} is on it.`;
@@ -263,13 +269,13 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 data-switch={view.index}
                 data-locked={view.lockedBy !== null}
                 data-paired={pointed === view.index}
-                aria-pressed={view.diverging}
+                aria-pressed={view.branch !== null}
                 title={switchTitle(view)}
                 onClick={() => play.throwSwitch(view.index)}
                 {...consoleSwitchPointer(view.index)}
               >
                 <span className="play-switch-number">{view.index + 1}</span>
-                <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}
+                <SwitchLeverGlyph branch={view.branch} /> {switchState(view)}
               </button>
             </li>
           ))}
@@ -355,7 +361,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       data-bogies-off={snapshot.bogiesOffTrack}
       data-train-x={snapshot.trainXLdu.toFixed(1)}
       data-train-z={snapshot.trainZLdu.toFixed(1)}
-      data-switches={snapshot.switches.map((s) => (s.diverging ? "d" : "s")).join("")}
+      data-switches={snapshot.switches.map((s) => (s.branch ? "d" : "s")).join("")}
       data-tick={snapshot.tick}
       data-trains={running ? snapshot.trains.length : onRails}
       data-driven={snapshot.driven}

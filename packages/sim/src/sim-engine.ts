@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 2;
+export const SIM_ENGINE_PROTOCOL = 3;
 
 export type SimEngineModule = object;
 
@@ -55,7 +55,7 @@ const VIEW_POSES = 10;
 const VIEW_BOGIES_OFF = 11;
 const VIEW_SEPARATION = 12;
 
-export const HELD_INTS = 3;
+export const HELD_INTS = 5;
 
 const TRACK_INT_HEADER = 2;
 const LIFT_FLOATS = 5;

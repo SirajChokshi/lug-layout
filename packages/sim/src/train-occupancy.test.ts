@@ -103,11 +103,11 @@ function session(
   );
   const firstEnd = pieces.map((_, p) => ends.findIndex(({ placement }) => placement === p));
   const directed = pieces.flatMap((piece, placement) =>
-    piece.routes.flatMap(({ from, to }, route) => {
+    piece.routes.flatMap(({ from, to }) => {
       const first = at(firstEnd, placement);
       return [
-        { placement, route, from: first + from, to: first + to },
-        { placement, route, from: first + to, to: first + from },
+        { placement, from: first + from, to: first + to },
+        { placement, from: first + to, to: first + from },
       ];
     }),
   );
@@ -153,7 +153,7 @@ function session(
         edgeCount: directed.length,
         switchCount: switchEnd.length,
         edgePlacement: Int32Array.from(directed, ({ placement }) => placement),
-        edgeRoute: Int32Array.from(directed, ({ route }) => route),
+        edgeFromEnd: Int32Array.from(directed, ({ from }) => from),
         endPlacement: Int32Array.from(ends, ({ placement }) => placement),
         endPartner: Int32Array.from(partner),
         switchEnd: Int32Array.from(switchEnd),
@@ -242,6 +242,58 @@ describe("a train meeting its own cars", () => {
     long.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -TOP_SPEED });
     advance(sim, 2);
     expect(sim.trainSpeed[0]).toBeGreaterThan(0);
+  });
+});
+
+describe("a piece with points at every end", () => {
+  const LENGTH = 640;
+  const SPACING = 320;
+  const LEFT_POINTS = 0;
+  const FAR_RIGHT_POINTS = 3;
+  const CROSSING_OVER = 1;
+
+  function doubleCrossover(x: number): Piece {
+    const radiusLdu = (LENGTH ** 2 + SPACING ** 2) / (4 * SPACING);
+    const lean = 2 * Math.atan2(SPACING, LENGTH);
+    const leaning = (sweepRadians: number): SimPathSegment[] => [
+      { kind: "arc", radiusLdu, sweepRadians },
+      { kind: "arc", radiusLdu, sweepRadians: -sweepRadians },
+    ];
+    return {
+      ends: [0, SPACING].flatMap((z) => [
+        { x, z, heading: Math.PI },
+        { x: x + LENGTH, z, heading: 0 },
+      ]),
+      routes: [
+        { from: 0, to: 1, segments: [straight(LENGTH)] },
+        { from: 2, to: 3, segments: [straight(LENGTH)] },
+        { from: 0, to: 3, segments: leaning(lean) },
+        { from: 2, to: 1, segments: leaning(-lean) },
+      ],
+    };
+  }
+
+  it("sets the points it leaves by as well as the points it enters by, so the train backs out the way it came", () => {
+    const track = [
+      ...straights(ORIGIN, 6),
+      doubleCrossover(6 * STRAIGHT_LDU),
+      ...straights({ x: 6 * STRAIGHT_LDU + LENGTH, z: 0, heading: 0 }, 4),
+      ...straights({ x: 6 * STRAIGHT_LDU + LENGTH, z: SPACING, heading: 0 }, 4),
+    ];
+    const over = session(track, [{ cars: 1, edge: 10, offsetLdu: 100 }]);
+    const sim = over.simulation;
+    expect(over.apply({ kind: "switch", switchIndex: LEFT_POINTS, state: CROSSING_OVER })).toBe(
+      true,
+    );
+    over.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
+    while ((sim.trainEdge[0] ?? 0) !== 2 * 14 + 6) sim.step();
+    expect([sim.switchStates[LEFT_POINTS], sim.switchStates[FAR_RIGHT_POINTS]]).toEqual([
+      CROSSING_OVER,
+      CROSSING_OVER,
+    ]);
+    over.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -200 });
+    advance(sim, 12);
+    expect(sim.trainEdge[0]).toBeLessThan(2 * 6);
   });
 });
 
