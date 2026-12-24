@@ -74,6 +74,7 @@ test("a saved world with a custom model reopens, shows its library pictures and 
   await editor.saved();
   const saved = await editor.poses();
   expect(saved.some((pose) => pose.item === imported.item)).toBe(true);
+  await page.setViewportSize({ width: 1024, height: 600 });
   await keptForOffline(page);
   await keptSettled(page);
 
@@ -87,6 +88,7 @@ test("a saved world with a custom model reopens, shows its library pictures and 
     .poll(() => page.locator(".palette img").count(), { timeout: 30_000 })
     .toBeGreaterThan(0);
   await expect.poll(() => brokenThumbnails(page)).toBe(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
 
   await editor.select({ x: 0, z: 0 });
   await editor.press("Delete");
