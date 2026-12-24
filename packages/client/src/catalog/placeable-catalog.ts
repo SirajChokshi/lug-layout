@@ -42,7 +42,7 @@ import type {
   RefusedConnectorRecord,
   StudioReport,
 } from "@brr/import";
-import { ldrawFileText } from "@brr/import/ldraw-file-bytes";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import { STUD_LDU } from "@brr/math";
 import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";

@@ -21,7 +21,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
-import { ldrawFileText } from "@brr/import/ldraw-file-bytes";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import { inject, injectable } from "inversify";
 import {
   IMPORT_WORKER_POOL,

@@ -22,7 +22,7 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{
     build_track_piece, help_rotation_centre, help_rotation_point, mirror_segment, BuiltPiece,
-    Derivation, PieceKind, RotationPoint,
+    Derivation, PartFrame, PieceKind, RotationPoint,
 };
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
@@ -254,11 +254,7 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
         }).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
         "size": built_size(value),
-        "partFrame": {
-            "xLdu": value.part_frame.x_ldu,
-            "zLdu": value.part_frame.z_ldu,
-            "headingHalfSteps": value.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&value.part_frame),
         "railTopY": value.rail_top_y,
         "checks": value.checks.iter().map(|check| json!({
             "marker": check.marker,
@@ -267,6 +263,14 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
             "section": section(&check.section),
             "rail": end_rail(&check.rail),
         })).collect::<Vec<_>>(),
+    })
+}
+
+fn part_frame(frame: &PartFrame) -> Value {
+    json!({
+        "xLdu": frame.x_ldu,
+        "zLdu": frame.z_ldu,
+        "headingHalfSteps": frame.heading_half_steps,
     })
 }
 
@@ -313,11 +317,7 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
             "size": measured_size(piece),
-            "partFrame": {
-                "xLdu": piece.part_frame.x_ldu,
-                "zLdu": piece.part_frame.z_ldu,
-                "headingHalfSteps": piece.part_frame.heading_half_steps,
-            },
+            "partFrame": part_frame(&piece.part_frame),
             "railTopY": piece.rail_top_y,
         })),
     })
@@ -504,8 +504,11 @@ fn rails_from(profiles: &[RailProfile]) -> Vec<MeasuredRail> {
     )
 }
 
-fn face_line(end: &FaceEnd) -> EndFaceLine {
-    end.line()
+fn bands_json(flat: &[FlatPolygon], faces: &[EndFaceLine]) -> Vec<Vec<Value>> {
+    faces
+        .iter()
+        .map(|face| end_face_bands(flat, face).iter().map(interval).collect())
+        .collect()
 }
 
 pub fn reach_track_geometry<L: Library>(request: &Value, library: &L) {
@@ -571,22 +574,9 @@ pub fn track_geometry<L: Library, V: Library>(
         "gate-candidates" => {
             let mut rows = Vec::new();
             for part in strings(request, "parts") {
-                let tree = geometry
-                    .trees
-                    .placement_tree(&part, true)
-                    .map_err(|e| e.to_string())?;
-                let ends = end_faces_of(&tree);
-                let flat = top_polygons_of(&tree);
-                let bands: Vec<Value> = ends
-                    .iter()
-                    .map(|end| {
-                        json!(end_face_bands(&flat, &face_line(end))
-                            .iter()
-                            .map(interval)
-                            .collect::<Vec<_>>())
-                    })
-                    .collect();
-                rows.push(json!({ "part": part, "ends": bands }));
+                let faces = geometry.faces(&part)?;
+                let lines: Vec<EndFaceLine> = faces.ends.iter().map(FaceEnd::line).collect();
+                rows.push(json!({ "part": part, "ends": bands_json(&faces.flat, &lines) }));
             }
             for source in request["curves"].as_array().cloned().unwrap_or_default() {
                 let vendor_library = open_source(&source)?;
@@ -601,18 +591,11 @@ pub fn track_geometry<L: Library, V: Library>(
                             .flat_polygons(&part)
                             .map_err(|e| e.to_string())?
                     };
-                    let bands: Vec<Value> = faces
-                        .iter()
-                        .map(|face| {
-                            json!(end_face_bands(&flat, face)
-                                .iter()
-                                .map(interval)
-                                .collect::<Vec<_>>())
-                        })
-                        .collect();
-                    rows.push(
-                        json!({ "part": part, "namespace": source["namespace"], "ends": bands }),
-                    );
+                    rows.push(json!({
+                        "part": part,
+                        "namespace": source["namespace"],
+                        "ends": bands_json(&flat, &faces),
+                    }));
                 }
             }
             Ok(json!(rows))
@@ -961,50 +944,58 @@ fn note_unmeasured_rail_color(value: &mut Value, key: &str, colors: &Option<Vec<
     }
 }
 
+fn wire_connector(
+    coefficients: &Zeta16,
+    heading: i64,
+    residual_ldu: f64,
+    (rail_part, rail_color): (Value, Value),
+    unmeasured: &Option<Vec<Option<u32>>>,
+) -> Value {
+    let mut connector = json!({
+        "coefficients": encode(coefficients),
+        "heading": heading,
+        "status": "unverified",
+        "residualLdu": residual_ldu,
+        "railPart": rail_part,
+        "railColor": rail_color,
+    });
+    note_unmeasured_rail_color(&mut connector, "railColorReason", unmeasured);
+    connector
+}
+
+fn wire_route(from: usize, to: usize, path: &FittedPath) -> Value {
+    json!({
+        "from": from,
+        "to": to,
+        "lengthLdu": path.length_ldu,
+        "segments": path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
+    })
+}
+
 fn wire_piece(piece: &BuiltPiece) -> Value {
     json!({
         "title": piece.title,
         "kind": piece.kind.name(),
         "status": "unverified",
-        "connectors": piece.connectors.iter().map(|connector| {
-            let mut wire = json!({
-                "coefficients": encode(&connector.coefficients),
-                "heading": connector.heading,
-                "status": "unverified",
-                "residualLdu": connector.residual_ldu,
-                "railPart": connector.rail_part,
-                "railColor": connector.rail_color,
-            });
-            note_unmeasured_rail_color(&mut wire, "railColorReason", &connector.unmeasured_rail_color);
-            wire
-        }).collect::<Vec<_>>(),
-        "routes": piece.routes.iter().map(|route| json!({
-            "from": route.from,
-            "to": route.to,
-            "lengthLdu": route.path.length_ldu,
-            "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
+        "connectors": piece.connectors.iter().map(|connector| wire_connector(
+            &connector.coefficients,
+            connector.heading,
+            connector.residual_ldu,
+            (json!(connector.rail_part), json!(connector.rail_color)),
+            &connector.unmeasured_rail_color,
+        )).collect::<Vec<_>>(),
+        "routes": piece.routes.iter().map(|route| wire_route(route.from, route.to, &route.path)).collect::<Vec<_>>(),
         "size": built_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
     })
 }
 
 fn measured_connector(end: &MeasuredEndResult) -> Value {
-    let mut connector = json!({
-        "coefficients": encode(&conjugate(&end.position)),
-        "heading": normalize_heading(-end.heading),
-        "status": "unverified",
-        "residualLdu": end.residual_ldu,
-        "railPart": end.rail.rail_part,
-        "railColor": end.rail.color,
-    });
-    note_unmeasured_rail_color(
-        &mut connector,
-        "railColorReason",
+    let mut connector = wire_connector(
+        &conjugate(&end.position),
+        normalize_heading(-end.heading),
+        end.residual_ldu,
+        (json!(end.rail.rail_part), json!(end.rail.color)),
         &end.rail.unmeasured_color,
     );
     if let Some(across) = &end.face_across {
@@ -1023,18 +1014,9 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
         "kind": PieceKind::Curve.name(),
         "status": "unverified",
         "connectors": piece.ends.iter().map(measured_connector).collect::<Vec<_>>(),
-        "routes": [{
-            "from": 0,
-            "to": 1,
-            "lengthLdu": piece.path.length_ldu,
-            "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
-        }],
+        "routes": [wire_route(0, 1, &piece.path)],
         "size": measured_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
     })
 }
 
@@ -1078,23 +1060,15 @@ fn measured_import<L: Library>(
     });
     match built {
         Err(refusal) => row["refusal"] = json!(refusal),
-        Ok(MeasuredOutcome {
-            piece: None,
-            reason,
-            ..
-        }) => {
-            if !rides {
-                return None;
+        Ok(outcome) => match outcome.piece {
+            None if !rides => return None,
+            None => row["refusal"] = json!(measured_refusal(&outcome.reason)),
+            Some(piece) => {
+                let source = part_source(geometry.library, part).unwrap_or("");
+                row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
+                row["system"] = json!({ "own": part });
             }
-            row["refusal"] = json!(measured_refusal(&reason));
-        }
-        Ok(MeasuredOutcome {
-            piece: Some(piece), ..
-        }) => {
-            let source = part_source(geometry.library, part).unwrap_or("");
-            row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
-            row["system"] = json!({ "own": part });
-        }
+        },
     }
     Some(ImportedPart { row, offered: None })
 }
@@ -1134,35 +1108,24 @@ fn import_part<L: Library>(
             offered: None,
         };
     }
-    let flat = top_polygons_of(&tree);
-    let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
-    let gate = gate_json(&flat, &faces, inputs);
-    let source = part_source(geometry.library, part).unwrap_or("");
-    let rotation = rotation_point_of(geometry.library, &tree, source);
-    let built = build_track_piece(
-        part,
-        rotation.as_ref(),
-        &header_of(source).shown_title(part),
-        &ends,
-        &flat,
-        &inputs.rails,
-        &inputs.contacts,
-    );
-    let mut row = json!({ "part": part, "faceEnds": ends.len(), "gate": gate, "placed": placed });
-    let offered = match built {
+    let faces = PartFaces {
+        flat: top_polygons_of(&tree),
+        tree,
+        ends,
+    };
+    let lines: Vec<EndFaceLine> = faces.ends.iter().map(FaceEnd::line).collect();
+    let gate = gate_json(&faces.flat, &lines, inputs);
+    let rides = ridden(&gate);
+    let mut row =
+        json!({ "part": part, "faceEnds": faces.ends.len(), "gate": gate, "placed": placed });
+    let offered = match geometry.piece(part, &faces, &inputs.rails, &inputs.contacts) {
         Err(refusal) => {
             row["refusal"] = json!(refusal);
             None
         }
-        Ok(piece) => {
+        Ok((piece, shapes)) => {
             row["piece"] = wire_piece(&piece);
-            ridden(&gate).then(|| {
-                let shapes = ends
-                    .iter()
-                    .map(|end| end_shape(&tree, &flat, end))
-                    .collect();
-                (piece, shapes)
-            })
+            rides.then_some((piece, shapes))
         }
     };
     ImportedPart { row, offered }

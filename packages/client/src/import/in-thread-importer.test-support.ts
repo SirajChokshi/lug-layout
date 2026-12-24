@@ -1,5 +1,6 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -585,7 +586,7 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      this.cancellable(this.imported(fileName, ldrawFileText(bytes), lod, job)),
       fileName,
       this.recordFailure,
     );

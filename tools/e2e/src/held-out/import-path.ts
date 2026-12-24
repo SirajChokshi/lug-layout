@@ -7,7 +7,7 @@ import {
   type IBakeHelper,
   type ImportResult,
 } from "@brr/import";
-import { ldrawFileText } from "@brr/import/ldraw-file-bytes";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import type { StudioRejection } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

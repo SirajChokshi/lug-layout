@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ldrawFileText } from "./ldraw-file-bytes.ts";
+import { ldrawFileText } from "./ldraw-file-text.ts";
 
 const TEXT = "0 FILE häuser.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 hütte.ldr\n";
 const utf8 = new TextEncoder();
