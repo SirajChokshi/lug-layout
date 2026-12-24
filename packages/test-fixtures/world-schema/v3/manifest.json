@@ -277,6 +277,16 @@
     }
   ],
   "track": 2,
+  "underlay": {
+    "distanceMm": 12000,
+    "from": [120, 80],
+    "image": "5f1d4a0b9c3e7f2a6d8b0c1e3f5a7b9d2c4e6f8a0b1c3d5e7f9a2b4c6d8e0f1a",
+    "locked": true,
+    "opacity": 60,
+    "to": [1320, 80],
+    "x": -1280,
+    "z": 0
+  },
   "view": {
     "distance": 2600,
     "pitch": 0.75,
