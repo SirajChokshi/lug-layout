@@ -1183,6 +1183,7 @@ export class WorldSession implements IWorldSession {
   private contentSaving = false;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private discarding = false;
+  private lateEditsStoredIn: string | null = null;
   private restoringWorld: string | null = null;
   private openSheetSets: SheetSetStore | null = null;
   private newestSheetSets: {
@@ -2391,7 +2392,10 @@ export class WorldSession implements IWorldSession {
     ) {
       await this.saveNow();
       if (this.openWorldDeleted()) return;
-      if (!this.saveFailed) continue;
+      if (!this.saveFailed) {
+        this.lateEditsStoredIn = this.current?.id ?? null;
+        continue;
+      }
       const left = this.current?.name ?? "";
       throw new Error(
         `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${this.lastSaveError ?? ""}), so "${left}" stays open`,
@@ -2724,7 +2728,11 @@ export class WorldSession implements IWorldSession {
       throw this.deletedWorldError(id, current.name);
     }
     const whole = this.wholeWorld();
-    await this.storeModelFiles(this.loadedImports(whole.shards, whole.consists));
+    await this.storeModelFiles(
+      [...referencedImports(whole.shards, whole.consists)].flatMap(
+        (sha256) => this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256) ?? [],
+      ),
+    );
     if (current.underlay) {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
@@ -3758,10 +3766,11 @@ export class WorldSession implements IWorldSession {
         notes,
       ),
     );
+    this.lateEditsStoredIn = null;
     await this.openStored(summary.id);
     this.adoptWorldSheets(stored.sheets);
     let firstWorldNote: string | null = null;
-    if (replaced !== null) {
+    if (replaced !== null && this.lateEditsStoredIn !== replaced) {
       const others = listed.filter((world) => world.id !== replaced);
       firstWorldNote = await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
     }

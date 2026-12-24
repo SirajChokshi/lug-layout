@@ -4379,6 +4379,21 @@ describe("opening an archive in place of the untouched World 1", () => {
     },
   );
 
+  it("keeps World 1 when a builder places something in it while the archive is being stored", async () => {
+    const { session, edited, repository } = await sessionOnIndexedDb();
+    const create = repository.create.bind(repository);
+    vi.spyOn(repository, "create").mockImplementation((...world) => {
+      session.placementsEdited(edited.place(1));
+      return create(...world);
+    });
+
+    expect(await session.importWorld(worldOneArchive(repository))).toBe(true);
+
+    expect(
+      (await repository.list()).map(({ name, placements }) => `${name}: ${placements}`).toSorted(),
+    ).toEqual(["World 1 (2): 1", "World 1: 1"]);
+  });
+
   it("keeps World 1 when another tab has it open read-only as this tab opens an archive of that name, opening the archive under a name of its own, and lets the other tab go on editing World 1", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
