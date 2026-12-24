@@ -12,8 +12,8 @@ use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
 use brick_extract::{
-    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, ShadowPatches,
-    ShadowSnaps,
+    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::resolve_reference;
@@ -168,11 +168,14 @@ fn run(args: &Args) -> Result<Value, String> {
     ))?;
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let verified = verified_patch_paths(&read_json(&args.patches.join(PATCH_MANIFEST))?);
+    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
+    let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&primitive_table)?),
         InferredFeatures::new(

@@ -427,6 +427,7 @@ function joinedShards(
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
+    originFrame: baked.originFrame ?? null,
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,

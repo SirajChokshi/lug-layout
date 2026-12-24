@@ -13,6 +13,7 @@ use brick_compile::file_reasons::{model_reason, seating_reason};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::keep_authored_joints;
+use brick_compile::layout_frames::layout_frames;
 use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
@@ -47,7 +48,10 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
+use brick_ldraw::export::write_layout;
+
 use crate::frame::{respond, split, Body, Request};
+use crate::layout_file::layout_file;
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
@@ -199,6 +203,15 @@ impl Session {
             }),
             #[cfg(not(feature = "studio"))]
             Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
+            Operation::WriteLayout {} => {
+                let layout = layout_file(&request.text(wire::segment::SOURCE)?)?;
+                write_layout(&layout, &self.library.loaded_paths())
+                    .map(|text| Reply::LayoutWritten { text })
+            }
+            Operation::LiftLayoutFrames {} => {
+                brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
+                    .map(|text| Reply::LayoutWritten { text })
+            }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
@@ -214,6 +227,9 @@ impl Session {
                     Err(error) => Reply::from(error),
                 })
             }
+            Operation::LayoutFrames { pieces } => Ok(Reply::LayoutFramed {
+                layout: layout_frames(pieces),
+            }),
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),
@@ -389,6 +405,7 @@ impl Session {
                 let Drawn {
                     instances: drawn,
                     framed_by_origin,
+                    origin_frame,
                     file_colours,
                 } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
@@ -428,6 +445,13 @@ impl Session {
                     kept,
                     body,
                 );
+                if let Reply::Baked {
+                    origin_frame: reported,
+                    ..
+                } = &mut reply
+                {
+                    *reported = origin_frame;
+                }
                 if *omr_authoring_identification {
                     if let Reply::Baked {
                         kept_authored: reported,
@@ -810,6 +834,7 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
 struct Drawn {
     instances: Vec<ModelInstance>,
     framed_by_origin: bool,
+    origin_frame: Option<brick_compile::layout_frames::OriginFrame>,
     file_colours: Vec<FileColour>,
 }
 
@@ -824,6 +849,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
+        origin_frame: brick_compile::layout_frames::origin_frame_record(source, &model),
         file_colours: model.file_colours,
         instances: model
             .instances
@@ -1049,6 +1075,7 @@ fn bake_drawn(
             recorded_parts: baker.recorded_parts(),
             resumed_parts,
             lattice: None,
+            origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
             seat_refusals: Vec::new(),
@@ -1136,6 +1163,7 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,

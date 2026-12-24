@@ -37,6 +37,12 @@ impl TrackingLibrary {
         &self.key
     }
 
+    pub fn loaded_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.files.keys().cloned().collect();
+        paths.sort();
+        paths
+    }
+
     pub fn rebuild_paths(&mut self, donors: &brick_ldraw::ldcad_path::FlexibleDonors) {
         let mut model = String::new();
         let mut names: Vec<(String, String)> = Vec::new();

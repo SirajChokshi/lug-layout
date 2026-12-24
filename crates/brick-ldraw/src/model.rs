@@ -9,7 +9,7 @@ use crate::ldcad_path::{
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::Affine;
+use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
@@ -26,9 +26,7 @@ const UNOFFICIAL_PREFIX: &str = "unofficial_";
 const PART_FILE_EXTENSION: &str = ".dat";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const EXACT_PRINT_DECIMALS: u32 = 2;
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BakeOptions<'a> {
@@ -376,6 +374,7 @@ pub struct BakedModel {
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
     pub framed_by_origin: bool,
+    pub origin_frame: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1204,7 +1203,7 @@ fn bake_identified(
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
-    let baked = BakedModel {
+    let mut baked = BakedModel {
         sections: sections
             .iter()
             .enumerate()
@@ -1233,8 +1232,33 @@ fn bake_identified(
         authored_identification: authored,
         lsynth,
         framed_by_origin: sections.get(main).is_some_and(|main| main.frames_by_origin),
+        origin_frame: None,
     };
+    baked.origin_frame = origin_frame_of(&baked);
     Ok((baked, published_walk))
+}
+
+fn origin_frame_of(model: &BakedModel) -> Option<[f64; 3]> {
+    if !model.framed_by_origin {
+        return None;
+    }
+    let tops: Vec<&Affine> = model
+        .submodels
+        .iter()
+        .filter(|submodel| submodel.parent.is_none())
+        .map(|submodel| &submodel.matrix)
+        .chain(
+            model
+                .instances
+                .iter()
+                .filter(|instance| instance.submodel.is_none())
+                .map(|instance| &instance.matrix),
+        )
+        .collect();
+    Some(match tops.as_slice() {
+        [only] => [only.m[3], only.m[7], only.m[11]],
+        _ => [0.0; 3],
+    })
 }
 
 fn drawn_file_colours(

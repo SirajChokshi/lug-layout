@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use brick_compile::bluebrick::relay::RelayQuery;
 use brick_compile::kept_joints::KeptJoints;
+use brick_compile::layout_frames::Piece as LayoutPiece;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::colors::{parse_hex_rgb, ColourTable, ColourValue};
 use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
@@ -133,8 +134,13 @@ pub enum Operation {
     },
     ReadStudio {},
     ReadBlueBrick {},
+    WriteLayout {},
+    LiftLayoutFrames {},
     RelayBlueBrick {
         query: RelayQuery,
+    },
+    LayoutFrames {
+        pieces: Vec<LayoutPiece>,
     },
     Compile {
         lod: LodName,

@@ -17,6 +17,7 @@
       "inputs": [
         "src/**",
         "!src/**/*.test.ts",
+        "!src/generated-inputs.ts",
         "!src/library/**",
         "!src/library-bake/**",
         "!src/pointer/**",
@@ -41,6 +42,7 @@
         "library-connectors.json",
         "library-end-faces.json",
         "library-moves.json",
+        "library-seats.json",
         "shadow-library.json",
         "third-party-track.json",
         "bluebrick-aliases.json",
@@ -133,6 +135,33 @@
       "outputs": ["dist/library-connectors/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
+    "@brr/asset-pipeline#library-connectors:extractor": {
+      "inputs": [
+        "package.json",
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["$TURBO_ROOT$/target/release/library-connectors"],
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR"]
+    },
+    "@brr/asset-pipeline#shadow-library:check": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "package.json",
+        "src/**",
+        "!src/**/*.test.ts",
+        "ldraw.lock.json",
+        "shadow-patches/**",
+        "shadow-library.json"
+      ],
+      "outputs": [
+        "dist/shadow-library/**",
+        "$TURBO_ROOT$/.cache/ldcad-shadow-library",
+        "$TURBO_ROOT$/.cache/ldcad-shadow-library-*/**"
+      ]
+    },
     "@brr/schema#test": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
@@ -148,7 +177,8 @@
       ]
     },
     "@brr/domain#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"]
     },
     "@brr/asset-pipeline#starter-inputs:restore": {
       "cache": false
@@ -160,6 +190,7 @@
         "@brr/asset-pipeline#library-connectors:records",
         "@brr/asset-pipeline#starter-inputs:restore"
       ],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"],
       "env": ["TEST_SHARD"]
     },
     "@brr/web#build": {
@@ -172,11 +203,20 @@
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/compiler-wire/**"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#shadow-library:check"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/test-fixtures/compiler-wire/**",
+        "$TURBO_ROOT$/tools/asset-pipeline/src/**"
+      ]
     },
     "@brr/import-worker#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#shadow-library:check",
+        "@brr/asset-pipeline#library-connectors:extractor"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"]
     },
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],

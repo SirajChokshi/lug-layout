@@ -346,6 +346,7 @@ fn published_records_keep_one_face_per_exact_slot_and_receptor_from_the_highest_
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patches,
             verified: &verified,
+            copies: &[],
         }),
         PrimitiveConnectors::new(&library, table),
         InferredFeatures::new(&library, vocabulary, "p/probe.dat").expect("the probe measures"),
@@ -1465,6 +1466,7 @@ fn an_inferred_face_a_verified_face_covers_exactly_is_dropped_and_reported() {
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patches,
             verified: &verified,
+            copies: &[],
         }),
         PrimitiveConnectors::new(&library, table),
         InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
@@ -2135,6 +2137,7 @@ fn project_patches_add_curated_snaps_with_their_status_and_clear_by_id() {
     let mut snaps = ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
         files: &patches,
         verified: &verified,
+        copies: &[],
     });
     let tally = |connectors: &[Connector]| {
         let mut rows: Vec<(Source, Status, i64)> = connectors
@@ -2186,6 +2189,7 @@ fn inheritance_includes_let_a_clearing_patch_keep_what_a_part_inherits() {
         .patched(ShadowPatches {
             files: &patches,
             verified: &verified,
+            copies: &[],
         })
         .snaps("parts/plate.dat")
         .connectors;

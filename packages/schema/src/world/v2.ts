@@ -68,7 +68,17 @@ const RecordTags = {
 };
 
 export const PlacementRecordV2 = v.strictObject(
-  { ...PlacementRecordV1.entries, ...RecordTags, name: v.exactOptional(Label) },
+  {
+    ...PlacementRecordV1.entries,
+    ...RecordTags,
+    name: v.exactOptional(Label),
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
+  },
   strictMessage,
 );
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;
@@ -127,7 +137,6 @@ export type WorldShardV2 = v.InferOutput<typeof WorldShardV2>;
 export const ConsistRecordV2 = v.strictObject(
   {
     ...ConsistRecordV1.entries,
-    name: v.exactOptional(Label),
     owner: v.exactOptional(ContributorId),
   },
   strictMessage,
@@ -296,6 +305,7 @@ export const WorldHeader = v.pipe(
     "activePlan",
     "tableTypes",
     "event",
+    "underlay",
     "allowThirdParty",
     "leftOut",
   ]),

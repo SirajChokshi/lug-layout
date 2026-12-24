@@ -9,15 +9,22 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  framedLayoutParts,
   layoutParts,
+  PartFileCount,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
   type BlueBrickPartTarget,
   type FetchFunction,
   type ImportJob,
+  type ImportProgressListener,
+  type PlacementListener,
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -588,9 +595,15 @@ export class InThreadModelImporter implements IModelImporter {
     );
   }
 
-  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+  importText(
+    fileName: string,
+    text: string,
+    lod: BundleLod = "standard",
+    _onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+  ): Promise<ImportResult> {
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, text, lod, {})),
+      this.cancellable(this.imported(fileName, text, lod, {}, onProgress)),
       fileName,
       this.recordFailure,
     );
@@ -601,20 +614,25 @@ export class InThreadModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod,
     piece: PieceJob,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const declarations = testDeclarations();
     const startedIn = TestRunner.getCurrentTest();
     const record: OutsidePartFailure = (issues, help) => {
       if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
     };
-    const { context, result, dropped } = await this.compiled(fileName, text, lod, piece).catch(
-      (error: unknown) => {
-        declarations?.failed.add(fileName);
-        const missing = missingTestLibrary(error);
-        if (missing !== null) record([`${fileName}: ${missing.message}`], null);
-        throw error;
-      },
-    );
+    const { context, result, dropped } = await this.compiled(
+      fileName,
+      text,
+      lod,
+      piece,
+      onProgress,
+    ).catch((error: unknown) => {
+      declarations?.failed.add(fileName);
+      const missing = missingTestLibrary(error);
+      if (missing !== null) record([`${fileName}: ${missing.message}`], null);
+      throw error;
+    });
     declarations?.imported.set(fileName, this.recordFailure);
     const bundleParts = new Set(context.partIds);
     for (const part of result.partIds) {
@@ -642,17 +660,20 @@ export class InThreadModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod,
     piece: PieceJob,
+    onProgress: ImportProgressListener | undefined,
   ): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
+    const mirror = new LdrawMirror(
+      context.source,
+      listing === null ? this.mirror : listing.mirror(this.mirror),
+      undefined,
+      listing,
+    );
+    mirror.countFilesIn(new PartFileCount(onProgress));
     const engine = new ModelImportEngine(
       await this.compiler(),
-      new LdrawMirror(
-        context.source,
-        listing === null ? this.mirror : listing.mirror(this.mirror),
-        undefined,
-        listing,
-      ),
+      mirror,
       this.connectorsFor(fileName, context),
       null,
       () => 0,
@@ -694,7 +715,16 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+    const compiler = await this.compiler();
+    return framedLayoutParts(compiler, layoutParts(compiler, fileName, text));
+  }
+
+  async writeLayout(layout: LayoutFileInput): Promise<string> {
+    return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

@@ -32,19 +32,25 @@ import type {
   ImportedTrack,
   ImportReport,
   ImportResult,
+  LayoutFileInput,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   LsynthElementLine,
   ModelBake,
+  OriginFrame,
   PlacedImport,
   PlacementBake,
+  ImportProgressListener,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
 } from "@brr/import";
-import { STUD_LDU } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
+  CUSTOM_PART_NAMESPACE,
   isCustomPartId,
   recordedIdentification,
   type BundleColor,
@@ -71,12 +77,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
-import {
-  frameVariantOffsetSixteenths,
-  identificationInFrameVariant,
-  originFramedOffsetLdu,
-  type FrameSource,
-} from "../edit/frame-variant.ts";
+import { identificationInFrameVariant, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
@@ -111,7 +112,9 @@ import {
 } from "../scene/file-colors.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
-import { MODEL_IMPORTER } from "../tokens.ts";
+import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import type { RoadSurfaces } from "../layout/kernel-roads.ts";
+import { LAYOUT_KERNEL_INSTALLER, MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
@@ -143,6 +146,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -334,9 +338,10 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   cancelImports(): void;
-  addImported(file: LibraryImport): Promise<ImportOutcome>;
+  addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
     bytes: Uint8Array,
@@ -359,8 +364,11 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
   modelSource(placeable: Placeable): ModelSource | null;
+  ldrawCatalog(): Promise<LdrawCatalog>;
+  writeLayout(layout: LayoutFileInput): Promise<string>;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
+  refusedConnectorRead(placeable: Placeable): Promise<string | null>;
   partSolids(): IPartSolids;
   loadPartSolids(partIndices: ReadonlySet<number>): Promise<void>;
 }
@@ -454,6 +462,30 @@ const FAR_LOD: BundleLod = "far";
 export const OFF_GRID: Reason = reasonFor(CORE_REASON.offGrid);
 const OFF_GRID_LABEL = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
+const LDRAW_ID_PREFIX = "ldraw:";
+
+export type LdrawModelFile =
+  | { readonly kind: "part"; readonly path: string }
+  | {
+      readonly kind: "original";
+      readonly key: string;
+      readonly name: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "drawn";
+      readonly key: string;
+      readonly name: string;
+      readonly notes: ReadonlyArray<string>;
+      readonly source: string | null;
+    };
+
+export interface LdrawCatalog {
+  partPath(partId: string): string;
+  isCustom(partId: string): boolean;
+  isThirdParty(partId: string): boolean;
+  modelFile(refId: number): Promise<LdrawModelFile>;
+}
 const STUDIO_LAYOUT: Reason = {
   code: REASON.studioLayout,
   subjects: [],
@@ -468,6 +500,7 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+  readonly progress: ImportProgressRelay;
 }
 
 class AdoptionCancelled extends ImportCancelled {}
@@ -794,9 +827,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(BUNDLE_BASE_URL) private readonly bundleBaseUrl: string,
     @inject(MODEL_IMPORTER) private readonly importer: IModelImporter,
+    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layout: ILayoutKernelInstaller,
   ) {}
 
+  private get roads(): RoadSurfaces {
+    const kernel = this.layout.kernel;
+    if (kernel === null)
+      throw new Error("the layout module isn't loaded, so a model's road surface can't be read");
+    return kernel;
+  }
+
   async start(index: BundleIndex): Promise<StartedCatalog> {
+    await this.layout.install();
     this.lod = index.lod;
     this.bundleColors = index.colors;
     const colorSource = { colors: index.colors, parts: [] };
@@ -865,6 +907,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       }
       return produced.map(({ ldraw: code }) =>
         partPlaceable(
+          this.roads,
           part,
           palette.indexOf(part.id),
           code,
@@ -1008,6 +1051,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const merged = palette.remap(model, parts);
     for (const part of record.parts) this.meshes?.register(palette.indexOf(part.id), part.meshFile);
     const placeable = drawnModel(
+      this.roads,
       `${entry.origin}:${entry.name}`,
       entry.name,
       modelLabel(entry),
@@ -1107,12 +1151,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (failed !== null) throw new Error(`the mesh of ${failed} didn't load`);
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+    onProgress: ImportProgressListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
-      return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
+      return this.importer.importStudio(
+        file.name,
+        file.bytes.slice(),
+        this.lod,
+        onPlaced,
+        onProgress,
+      );
     }
     const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1141,7 +1195,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       framed: null,
     };
     if (entry.sha256 === sha256) return pinned;
-    const framed = this.framedPinnedFile(entry.sha256, sha256, pinned);
+    const framed = await this.framedPinnedFile(entry.sha256, sha256, pinned);
     if (framed === null) {
       throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
     }
@@ -1152,16 +1206,28 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private framedPinnedFile(
+  private async framedPinnedFile(
     pinnedSha256: string,
     sha256: string,
     corrections: RecordedCorrections,
-  ): FramedPinnedFile | null {
+  ): Promise<FramedPinnedFile | null> {
     const pinned = this.importSources.get(pinnedSha256);
     const copy = this.importSources.get(sha256);
     if (!pinned || !copy) return null;
-    const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
-    if (offsetSixteenths === null) return null;
+    const { originFrames } = await this.layoutFrames([
+      {
+        name: corrections.model,
+        text: new TextDecoder().decode(copy.bytes),
+        plain: null,
+        plainOffLattice: false,
+        framed: null,
+      },
+    ]);
+    const frame = originFrames[0] ?? null;
+    if (frame?.wrapper !== true) return null;
+    const sixteenths = frame.offset.map((axis) => axis * SIXTEENTHS_PER_LDU);
+    if (!sixteenths.every(Number.isInteger)) return null;
+    const offsetSixteenths = Int32Array.from(sixteenths);
     const framed = { pinned, offsetSixteenths };
     const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
     return sameBytes(wrapped, copy.bytes) ? framed : null;
@@ -1173,6 +1239,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return this.importer.layoutFrames(pieces);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1293,7 +1363,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+    const progress = new ImportProgressRelay();
+    const imported = this.importedResult(file, (placed) => announce?.(placed), progress.report);
+    return { placement, imported, progress };
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
@@ -1303,10 +1375,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return prepared;
   }
 
-  async addImported(file: LibraryImport): Promise<ImportOutcome> {
+  async addImported(
+    file: LibraryImport,
+    onProgress?: ImportProgressWatcher,
+  ): Promise<ImportOutcome> {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const started = this.takePrepared(file);
+    if (onProgress !== undefined) started.progress.watch(onProgress);
     started.imported.then(
       () => this.finishedImports.add(started),
       () => undefined,
@@ -1366,6 +1442,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return this.completeImport(file, result, await adoption.until(naming), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
+    this.keepOriginFrame(file.sha256, first.bake.originFrame ?? null);
     const added = await this.addPlaceable(
       file,
       placedModel(first),
@@ -1429,6 +1506,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       instanceReference: result.instanceReference,
     };
     const { bake } = result;
+    this.keepOriginFrame(file.sha256, bake?.originFrame ?? null);
     if (!bake || bake.lattice === null || bake.cells === null) {
       const { bakeIssue } = result.report;
       if (bakeIssue !== null)
@@ -1517,10 +1595,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
-    const variantOffset = STUDIO_FILE.test(file.name)
-      ? null
-      : originFramedOffsetLdu(new TextDecoder().decode(file.bytes));
-    if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
@@ -1659,6 +1733,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Placeable {
     const palette = this.requirePalette();
     const placeable = drawnModel(
+      this.roads,
       id,
       name,
       name,
@@ -1718,6 +1793,24 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (!this.broughtRecords.has(partId)) this.broughtRecords.set(partId, connectors);
     });
     this.importRecords.set(importRef(file.sha256), own);
+  }
+
+  async refusedConnectorRead(placeable: Placeable): Promise<string | null> {
+    const own = this.importRecords.get(placeable.id);
+    const parts = this.parts();
+    const { partIndex: partIndices, count } = placeable.partTransforms;
+    const used = new Set<number>();
+    for (let i = 0; i < count; i++) used.add(partIndices[i] ?? 0);
+    for (const partIndex of used) {
+      const part = parts[partIndex];
+      if (!part || this.broughtRecords.has(part.id)) continue;
+      const record = own?.get(part.id);
+      if (record?.kind === "record") continue;
+      if (record && record.reason !== NOT_IN_IMPORT_RECORDS) return record.reason;
+      const loaded = await this.loader.readPartConnectors(this.lod, part.id);
+      if (loaded.kind === "refused") return loaded.reason;
+    }
+    return null;
   }
 
   async partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord> {
@@ -1802,6 +1895,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.bakes.get(placeable.id) ?? null;
   }
 
+  private keepOriginFrame(sha256: string, frame: OriginFrame | null): void {
+    if (frame?.wrapper === true) this.variantOffsets.set(importRef(sha256), [...frame.offset]);
+  }
+
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome> {
     const ref = this.pieceRefOf(whole, spec);
     if (typeof ref !== "string") return Promise.resolve(ref);
@@ -1880,6 +1977,92 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.modelSources.get(placeable.id) ?? null;
   }
 
+  private partPaths: ReadonlyMap<string, string> = new Map();
+
+  private libraryPath(partId: string): string {
+    if (isCustomPartId(partId)) {
+      const path = partId.slice(CUSTOM_PART_NAMESPACE.length);
+      return path.slice(path.indexOf("/") + 1);
+    }
+    const known = this.partPaths.get(partId);
+    if (known !== undefined) return known;
+    const stem = partId.startsWith(LDRAW_ID_PREFIX) ? partId.slice(LDRAW_ID_PREFIX.length) : "";
+    if (stem === "") throw new Error(`${partId} has no LDraw file name`);
+    return partId;
+  }
+
+  async ldrawCatalog(): Promise<LdrawCatalog> {
+    const manifest = await this.loader.loadManifest(this.lod);
+    const paths = new Map(manifest.parts.map((part) => [part.id, part.path]));
+    for (const part of manifest.catalogParts) paths.set(part.id, part.path);
+    this.partPaths = paths;
+    const thirdParty = new Set(
+      manifest.parts.filter((part) => part.thirdParty !== undefined).map((part) => part.id),
+    );
+    return {
+      partPath: (partId) => this.libraryPath(partId),
+      isCustom: isCustomPartId,
+      isThirdParty: (partId) => thirdParty.has(partId),
+      modelFile: (refId) => this.ldrawModelFile(refId),
+    };
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.importer.writeLayout(layout);
+  }
+
+  private async ldrawModelFile(refId: number): Promise<LdrawModelFile> {
+    const slot = this.slots[refId];
+    const placeable = this.placeablesByRefId[refId];
+    if (!slot || !placeable) throw new Error(`placement ref id ${refId} isn't loaded`);
+    if (slot.model === null && importedSha256(slot.group) === null) {
+      return {
+        kind: "part",
+        path: this.libraryPath(slot.group),
+      };
+    }
+    const piece = pieceOfRef(slot.group);
+    const sha256 = importedSha256(slot.group);
+    if (sha256 !== null) {
+      const file = this.importSources.get(sha256);
+      if (!file) throw new Error(`${placeable.label}'s file isn't open in this world`);
+      const frame = await this.frameSource(file, piece?.copyOf ?? null);
+      const text = [
+        frame.text,
+        ...frame.customFiles.flatMap((custom) => [`0 FILE ${custom.name}`, custom.text]),
+      ].join("\n");
+      const name = file.name.replace(STUDIO_FILE, ".ldr");
+      const whole =
+        piece === null || (piece.keep === WHOLE_FILE_PIECE && piece.without.length === 0);
+      return whole
+        ? { kind: "original", key: `file:${slot.group}`, name, text }
+        : {
+            kind: "drawn",
+            key: `piece:${slot.group}`,
+            name: `${placeable.label}.ldr`,
+            notes: [`Taken from ${name}.`],
+            source: text,
+          };
+    }
+    const credit = placeable.credit;
+    const notes = (credit?.sections ?? [])
+      .slice(0, 1)
+      .map(
+        (section) =>
+          `${section.name}: ${section.title} by ${section.author || "an unnamed author"}, ${section.license ?? "no licence stated"}`,
+      );
+    return {
+      kind: "drawn",
+      key: `bundle:${slot.group}`,
+      name: `${credit?.name ?? placeable.label}.ldr`,
+      notes: [
+        "Modified from LDraw: the parts of this model as Brick Railroad places them.",
+        ...notes,
+      ],
+      source: null,
+    };
+  }
+
   private pieceRefOf(whole: Placeable, spec: PieceSpec): string | PieceOutcome {
     const file = fileOfWhole(whole.id);
     if (file === null) {
@@ -1947,6 +2130,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     const placeable = withFileColorCodes(
       drawnModel(
+        this.roads,
         ref,
         label,
         label,
@@ -2049,6 +2233,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async claimFarModel(placeable: Placeable): Promise<number | null> {
+    await new Promise<void>((resume) => {
+      if (!this.meshes?.whenResumed(resume)) resume();
+    });
     if (!this.farReady) return null;
     const name = this.modelNames.get(placeable);
     if (name === undefined || this.farModelIndex.has(name)) return null;
@@ -2059,6 +2246,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       const mesh = await this.loader.loadFarModelMesh(name, "low");
       if (!mesh) {
         this.countFarModelMesh("absent");
+        this.backend.settleMissingFarModel?.(farModel);
         return null;
       }
       this.backend.setFarModelMesh(farModel, mesh);
@@ -2066,6 +2254,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return farModel;
     } catch (error) {
       this.countFarModelMesh("failed");
+      this.backend.settleMissingFarModel?.(farModel);
       throw error;
     }
   }

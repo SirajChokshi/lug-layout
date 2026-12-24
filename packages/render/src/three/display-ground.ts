@@ -4,13 +4,18 @@ import {
   BufferGeometry,
   Color,
   CustomBlending,
+  DataTexture,
   Float32BufferAttribute,
   FrontSide,
   LineBasicNodeMaterial,
   LineSegments,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   Mesh,
   MeshBasicNodeMaterial,
   PlaneGeometry,
+  SRGBColorSpace,
+  Texture,
   Vector2,
   type Node,
   type Object3D,
@@ -32,12 +37,19 @@ import {
   sin,
   smoothstep,
   step,
+  texture,
   uniform,
   vec2,
   vec3,
   vec4,
 } from "three/tsl";
-import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
+import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
+import {
+  GUIDE_GRID_STUDS,
+  type GroundRect,
+  type GroundSettings,
+  type GroundUnderlay,
+} from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
   GROUND_RENDER_ORDER,
@@ -52,7 +64,8 @@ const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
-const PLAN_TABLE_TINT = 0.45;
+const CARRIED_STAGE_GRID = 0.45;
+const PLAN_TABLE_SHADOW_SHARE = 0.31;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -89,6 +102,7 @@ const ORTHOGRAPHIC_REACH_MARGIN = 1.25;
 const LUMINANCE_R = 0.2126;
 const LUMINANCE_G = 0.7152;
 const LUMINANCE_B = 0.0722;
+const UNDERLAY_MAX_TEXELS = 4096;
 const UNIT_SQUARE_EDGES = [
   -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 0, 0.5,
   -0.5, 0, -0.5,
@@ -137,10 +151,10 @@ function lineCoverage(level: GridLevel, pxPerLdu: Node<"vec2">): Node<"float"> {
   return max(visible.x, visible.y);
 }
 
-function gridded(baseSrgb: number, shown: Node<"float">): Node<"vec3"> {
+function gridded(baseSrgb: number, shown: Node<"float">, base = linearRgb(baseSrgb)): Node<"vec3"> {
   const lduPerPx = max(fwidth(positionWorld.xz), vec2(LEAST_LDU_PER_PX, LEAST_LDU_PER_PX));
   const pxPerLdu = float(1).div(lduPerPx);
-  let color = linearRgb(baseSrgb);
+  let color = base;
   for (const level of linesFor(baseSrgb)) {
     const alpha = lineCoverage(level, pxPerLdu).mul(level.opacity).mul(shown);
     color = mix(color, linearRgb(level.color), alpha);
@@ -175,6 +189,164 @@ function hidden<T extends Mesh | LineSegments>(
   return object;
 }
 
+interface UnderlayPicture {
+  readonly image: Blob;
+  readonly texture: Texture;
+  readonly bitmap: ImageBitmap;
+  readonly widthPx: number;
+  readonly heightPx: number;
+}
+
+function sampled<T extends Texture>(map: T): T {
+  map.colorSpace = SRGBColorSpace;
+  map.flipY = false;
+  map.minFilter = LinearMipmapLinearFilter;
+  map.magFilter = LinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+async function decodedUnderlay(image: Blob, maxTexels: number): Promise<UnderlayPicture> {
+  const full = await createImageBitmap(image);
+  const widthPx = full.width;
+  const heightPx = full.height;
+  const shrink = Math.min(1, maxTexels / Math.max(widthPx, heightPx));
+  let bitmap = full;
+  if (shrink < 1) {
+    try {
+      bitmap = await createImageBitmap(full, {
+        resizeWidth: Math.max(1, Math.round(widthPx * shrink)),
+        resizeHeight: Math.max(1, Math.round(heightPx * shrink)),
+        resizeQuality: "high",
+      });
+    } finally {
+      full.close();
+    }
+  }
+  return { image, texture: sampled(new Texture(bitmap)), bitmap, widthPx, heightPx };
+}
+
+function releasePicture(picture: UnderlayPicture | null): void {
+  picture?.texture.dispose();
+  picture?.bitmap.close();
+}
+
+class UnderlayPaint {
+  private readonly blank = sampled(new DataTexture(new Uint8Array(4), 1, 1));
+  private readonly map = texture(this.blank);
+  private readonly corner = uniform(new Vector2());
+  private readonly size = uniform(new Vector2(1, 1));
+  private readonly opacity = uniform(0);
+  private underlay: GroundUnderlay | null = null;
+  private picture: UnderlayPicture | null = null;
+  private decoding: Blob | null = null;
+  private failed: Blob | null = null;
+  private originX = 0;
+  private originZ = 0;
+  private maxTexels = UNDERLAY_MAX_TEXELS;
+  private released = false;
+  private decodeAttempts = 0;
+
+  constructor(private readonly redraw: () => void) {}
+
+  limit(gpuMaxTexels: number): void {
+    const maxTexels = Math.min(UNDERLAY_MAX_TEXELS, gpuMaxTexels);
+    if (!(maxTexels > 0) || maxTexels >= this.maxTexels) return;
+    this.maxTexels = maxTexels;
+    const image = this.underlay?.image ?? null;
+    const picture = this.picture;
+    const oversized =
+      this.decoding !== null ||
+      (picture !== null && Math.max(picture.bitmap.width, picture.bitmap.height) > maxTexels);
+    if (image !== null && oversized && !this.released) this.decode(image);
+  }
+
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.decoding = null;
+    this.map.value = this.blank;
+    releasePicture(this.picture);
+    this.picture = null;
+    this.blank.dispose();
+    this.opacity.value = 0;
+  }
+
+  over(base: Node<"vec3">): Node<"vec3"> {
+    const at = positionWorld.xz.sub(this.corner).div(this.size);
+    const inside = step(0, at.x).mul(step(at.x, 1)).mul(step(0, at.y)).mul(step(at.y, 1));
+    const picture = this.map.sample(at);
+    return mix(base, picture.rgb, picture.a.mul(inside).mul(this.opacity));
+  }
+
+  show(underlay: GroundUnderlay | null, originX: number, originZ: number): void {
+    if (this.released) return;
+    this.underlay = underlay;
+    this.originX = originX;
+    this.originZ = originZ;
+    const image = underlay?.image ?? null;
+    if (image === null) {
+      if (this.picture === null && this.decoding === null && this.failed === null) {
+        return this.place();
+      }
+      this.decoding = null;
+      this.failed = null;
+      this.map.value = this.blank;
+      releasePicture(this.picture);
+      this.picture = null;
+    } else if (image !== this.picture?.image && image !== this.decoding && image !== this.failed) {
+      this.decode(image);
+    }
+    this.place();
+  }
+
+  private decode(image: Blob): void {
+    this.decoding = image;
+    this.failed = null;
+    const attempt = ++this.decodeAttempts;
+    decodedUnderlay(image, this.maxTexels).then(
+      (picture) => {
+        if (this.decoding !== image || attempt !== this.decodeAttempts) {
+          releasePicture(picture);
+          return;
+        }
+        if (Math.max(picture.bitmap.width, picture.bitmap.height) > this.maxTexels) {
+          releasePicture(picture);
+          this.decode(image);
+          return;
+        }
+        this.decoding = null;
+        releasePicture(this.picture);
+        this.picture = picture;
+        this.map.value = picture.texture;
+        this.place();
+        this.redraw();
+      },
+      () => {
+        if (this.decoding !== image || attempt !== this.decodeAttempts) return;
+        this.decoding = null;
+        this.failed = image;
+        this.underlay?.undrawn();
+      },
+    );
+  }
+
+  private place(): void {
+    const { underlay, picture } = this;
+    if (underlay === null || picture === null || picture.image !== underlay.image) {
+      this.opacity.value = 0;
+      return;
+    }
+    this.corner.value.set(underlay.cornerX - this.originX, underlay.cornerZ - this.originZ);
+    this.size.value.set(
+      picture.widthPx * underlay.lduPerPixel,
+      picture.heightPx * underlay.lduPerPixel,
+    );
+    this.opacity.value = underlay.opacity;
+  }
+}
+
 function unitSquareOutline(): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(UNIT_SQUARE_EDGES, 3));
@@ -191,7 +363,8 @@ export class DisplayGround {
   private readonly table: Mesh;
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
-  private readonly floorGridShown = uniform(0);
+  private readonly planView = uniform(0);
+  private readonly carriesPlanTables = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
@@ -203,16 +376,19 @@ export class DisplayGround {
   private holding = false;
   private anchoredX = Number.NaN;
   private anchoredZ = Number.NaN;
+  private readonly underlay: UnderlayPaint;
 
   constructor(
     parent: Object3D,
     private readonly farPlaneLdu: number,
+    redraw: () => void,
   ) {
+    this.underlay = new UnderlayPaint(redraw);
     const floorGeometry = new PlaneGeometry(1, 1);
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      this.underlaid(FLOOR_COLOR).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -232,6 +408,14 @@ export class DisplayGround {
       ),
       STAGE_EXTENT_RENDER_ORDER,
     );
+  }
+
+  underlaid(baseSrgb: number, gridShown: Node<"float"> = float(0)): Node<"vec3"> {
+    return gridded(baseSrgb, gridShown, this.underlay.over(linearRgb(baseSrgb)));
+  }
+
+  underlaidTop(baseSrgb: number): Node<"vec3"> {
+    return mix(linearRgb(baseSrgb), this.underlaid(baseSrgb), step(UPWARD_NORMAL_Y, normalWorld.y));
   }
 
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
@@ -264,8 +448,16 @@ export class DisplayGround {
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
-    const side = vec4(cloth.mul(faceShade()), shown);
-    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
+    const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
+    const stageGrid = this.gridShown.mul(this.gridFade());
+    const top = vec4(
+      mix(
+        this.underlaid(TABLE_TOP_COLOR, stageGrid),
+        this.underlaid(PLAN_GROUND_SRGB, stageGrid),
+        this.planView,
+      ),
+      1,
+    );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -276,9 +468,22 @@ export class DisplayGround {
     return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
   }
 
+  private gridFade(): Node<"float"> {
+    return mix(float(1), float(CARRIED_STAGE_GRID), this.carriesPlanTables);
+  }
+
   planTableTop(tableSrgb: number): Node<"vec3"> {
-    const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
-    return gridded(onStage.getHex(), this.gridShown);
+    return this.underlaid(tableSrgb, this.gridShown);
+  }
+
+  planTableShadow(): Node<"vec3"> {
+    return mix(linearRgb(TABLE_TOP_COLOR), linearRgb(PLAN_GROUND_SRGB), this.planView).mul(
+      PLAN_TABLE_SHADOW_SHARE,
+    );
+  }
+
+  carryPlanTables(carries: boolean): void {
+    this.carriesPlanTables.value = carries ? 1 : 0;
   }
 
   configure(settings: GroundSettings | null): void {
@@ -299,7 +504,16 @@ export class DisplayGround {
     this.extent.visible = this.table.visible && holding;
   }
 
+  limitUnderlay(gpuMaxTexels: number): void {
+    this.underlay.limit(gpuMaxTexels);
+  }
+
+  releaseUnderlay(): void {
+    this.underlay.release();
+  }
+
   anchor(originX: number, originZ: number): void {
+    this.underlay.show(this.settings?.underlay ?? null, originX, originZ);
     if (originX === this.anchoredX && originZ === this.anchoredZ) return;
     this.anchoredX = originX;
     this.anchoredZ = originZ;
@@ -348,7 +562,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
     fogRange.y = fogEnd;
-    this.floorGridShown.value = 0;
+    this.planView.value = 0;
     aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
     this.placeFloor();
   }
@@ -360,7 +574,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
     fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
-    this.floorGridShown.value = this.gridShown.value;
+    this.planView.value = 1;
     aim[GROUND_REACH] =
       Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
       ORTHOGRAPHIC_REACH_MARGIN;

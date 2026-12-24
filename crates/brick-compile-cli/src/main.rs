@@ -25,8 +25,8 @@ use brick_compile_cli::{
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
-    published_faces, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
-    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    published_faces, record_json, ConnectorExtractor, Extraction, GeometryCopy, InferredFeatures,
+    PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
@@ -46,7 +46,6 @@ use serde_json::{json, Value};
 const DISCLAIMER: &str =
     "LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.";
 const LDCONFIG: &str = "ldconfig.ldr";
-const COMPILER_FILE: &str = "brick-compile.wasm";
 const CONNECTOR_INDEX_FILE: &str = "connector-index.json";
 const CONNECTIVITY_INDEX_FILE: &str = "connectivity-index.json";
 const ROLLING_DIAGNOSTICS_FILE: &str = "rolling-diagnostics.json";
@@ -69,7 +68,6 @@ struct Args {
     patches: PathBuf,
     out: PathBuf,
     lod: Lod,
-    compiler: Option<PathBuf>,
     cover_cache: Option<PathBuf>,
     third_party: Option<PathBuf>,
     third_party_root: Option<PathBuf>,
@@ -106,7 +104,6 @@ fn parse_args() -> Result<Args, String> {
         out: take("--out")?.into(),
         cover_cache: values.get("--cover-cache").map(PathBuf::from),
         lod,
-        compiler: values.get("--compiler").map(PathBuf::from),
         third_party: values.get("--third-party").map(PathBuf::from),
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
@@ -706,20 +703,11 @@ fn run(args: &Args) -> Result<(), String> {
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
     };
-    let compiler = match &args.compiler {
-        Some(path) => {
-            fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
-            fs::copy(path, args.out.join(COMPILER_FILE))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            json!({
-                "file": COMPILER_FILE,
-                "unofficialAllowlist": unofficial_allowlist,
-                "primitives": primitive_table,
-                "cavityProbe": probe_part,
-            })
-        }
-        None => Value::Null,
-    };
+    let compiler = json!({
+        "unofficialAllowlist": unofficial_allowlist,
+        "primitives": primitive_table,
+        "cavityProbe": probe_part,
+    });
     let mut part_options = CompileOptions {
         lod: args.lod,
         stud_primitives: stud_primitives.clone(),
@@ -790,10 +778,12 @@ fn run(args: &Args) -> Result<(), String> {
     )
     .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?;
     let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&primitive_table)?),
         InferredFeatures::new(&library, section_vocabulary.clone(), probe_part)?,

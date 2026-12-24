@@ -1,4 +1,9 @@
-import { LibraryConnectorsPin, LibraryEndFaces, LibraryMoves } from "@brr/schema/bundle";
+import {
+  LibraryConnectorsPin,
+  LibraryEndFaces,
+  LibraryMoves,
+  LibrarySeats,
+} from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,6 +23,7 @@ import {
   pinnedShadowArchive,
 } from "../section-vocabulary.ts";
 import {
+  reusablePublication,
   runPointerCommand,
   runPublicationCommand,
   writeOrCheckPin,
@@ -30,6 +36,7 @@ import {
 } from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
+import { LIBRARY_SEATS, surveySeats } from "./seats-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -157,10 +164,11 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
 
 async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
-  buildReleaseBinaries("library-connectors", "track-geometry");
+  buildReleaseBinaries("library-connectors", "track-geometry", "library-seats");
   await precomputeRecords(lock, check);
   await surveyOrCheckEndFaces(lock, availableParallelism(), check);
   await surveyOrCheckMoves(lock, check);
+  await surveyOrCheckSeats(lock, check);
 }
 
 const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
@@ -208,6 +216,30 @@ async function surveyOrCheckEndFaces(
   }
 }
 
+async function surveyOrCheckSeats(lock: InputLock, check: boolean): Promise<void> {
+  const started = performance.now();
+  const archive = pinnedArchive(lock);
+  const survey = await surveySeats({
+    lock,
+    archive: join(catalogSourceDirectory(catalogRoot, archive.name), archive.file),
+    libraryRoot: ldrawLibraryRoot,
+    connectorsRoot: outRoot,
+  });
+  const seconds = Math.round((performance.now() - started) / 1000);
+  const summary = `${survey.unplaceable.length} library parts can't stand on their own, in ${seconds} s`;
+  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_SEATS), LibrarySeats, survey, check);
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_SEATS}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_SEATS} differs from the library parts this code can't seat (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_SEATS} matches: ${summary}\n`);
+  }
+}
+
 async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void> {
   const started = performance.now();
   const survey = await surveyMoves({
@@ -238,11 +270,7 @@ async function readPin(): Promise<LibraryConnectorsPin> {
 }
 
 async function builtRecordsArePinned(): Promise<string | null> {
-  const pin = await readPin();
-  const index = await readFile(join(outRoot, pin.index.file)).catch(() => null);
-  if (index === null) return null;
-  const sha256 = createHash("sha256").update(index).digest("hex");
-  return sha256 === pin.index.sha256 ? sha256 : null;
+  return reusablePublication(libraryConnectorsPublication, outRoot, await readPin());
 }
 
 async function ensureRecords(): Promise<void> {

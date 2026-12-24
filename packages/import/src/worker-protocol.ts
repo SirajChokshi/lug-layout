@@ -10,6 +10,8 @@ import type {
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
 } from "./bluebrick-layout.ts";
+import type { LayoutFileInput } from "./layout-file.ts";
+import type { LayoutFramePiece, LayoutFrames } from "./layout-frames.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
@@ -71,6 +73,7 @@ export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
   readonly fileName: string;
   readonly text: string;
+  readonly frames?: ReadonlyArray<LayoutFramePiece>;
 }
 
 export interface BlueBrickLayoutRequest {
@@ -79,6 +82,11 @@ export interface BlueBrickLayoutRequest {
   readonly libraryFiles?: LibraryFilesSource;
   readonly bytes: Uint8Array;
   readonly bundle: BlueBrickBundle;
+}
+
+export interface WriteLayoutRequest {
+  readonly kind: "writeLayout";
+  readonly layout: LayoutFileInput;
 }
 
 export interface BlueBrickPartsRequest {
@@ -116,9 +124,14 @@ export interface ThumbnailRequest {
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
-  | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
+  | {
+      readonly kind: "layoutParts";
+      readonly parts: ReadonlyArray<LayoutPart>;
+      readonly frames?: LayoutFrames;
+    }
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
+  | { readonly kind: "writeLayout"; readonly text: string }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "thumbnail"; readonly url: string }
   | {
@@ -138,6 +151,13 @@ export interface ImportWorkerPlaced {
   readonly kind: "placed";
   readonly ticket: number;
   readonly placed: PlacedImport;
+}
+
+export interface ImportWorkerProgress {
+  readonly kind: "progress";
+  readonly ticket: number;
+  readonly resolved: number;
+  readonly total: number;
 }
 
 export function bakeTransferables(bake: ModelBake): Transferable[] {

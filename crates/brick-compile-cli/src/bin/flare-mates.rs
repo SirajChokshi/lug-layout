@@ -241,6 +241,7 @@ fn run() -> Result<bool, String> {
         Some(files) => snaps.patched(ShadowPatches {
             files,
             verified: &unverified,
+            copies: &[],
         }),
         None => snaps,
     };
