@@ -160,6 +160,24 @@ class Chunk {
   ) {
     this.originX = chunkX * CHUNK_LDU;
     this.originZ = chunkZ * CHUNK_LDU;
+    this.live = {
+      key,
+      originX: this.originX,
+      originZ: this.originZ,
+      revision: 0,
+      count: 0,
+      liveCount: 0,
+      flags: this.flags,
+      refId: this.refId,
+      colorId: this.colorId,
+      x: this.x,
+      z: this.z,
+      yPlates: this.yPlates,
+      rot: this.rot,
+      layer: this.layer,
+      group: this.group,
+      owner: this.owner,
+    };
   }
 
   private grow(): void {
@@ -250,6 +268,26 @@ class Chunk {
     this.freeSlots[this.freeCount++] = slot;
     this.liveCount--;
     this.revision++;
+  }
+
+  private readonly live: { -readonly [K in keyof ChunkView]: ChunkView[K] };
+
+  liveView(): ChunkView {
+    const live = this.live;
+    live.revision = this.revision;
+    live.count = this.count;
+    live.liveCount = this.liveCount;
+    live.flags = this.flags;
+    live.refId = this.refId;
+    live.colorId = this.colorId;
+    live.x = this.x;
+    live.z = this.z;
+    live.yPlates = this.yPlates;
+    live.rot = this.rot;
+    live.layer = this.layer;
+    live.group = this.group;
+    live.owner = this.owner;
+    return live;
   }
 
   view(): ChunkView {
@@ -413,6 +451,14 @@ export class World {
 
   chunks(): ReadonlyArray<ChunkView> {
     return this.ordered.map((chunk) => chunk.view());
+  }
+
+  chunkCount(): number {
+    return this.ordered.length;
+  }
+
+  liveChunk(index: number): ChunkView | undefined {
+    return this.ordered[index]?.liveView();
   }
 
   nameIn(view: Pick<ChunkView, "key">): (slot: number) => string | null {
