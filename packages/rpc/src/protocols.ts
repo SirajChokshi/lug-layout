@@ -1,6 +1,6 @@
 import type { RpcProtocol } from "./rpc-endpoint.ts";
 
-export const SIM_PROTOCOL: RpcProtocol = { name: "brr.sim", version: 4 };
+export const SIM_PROTOCOL: RpcProtocol = { name: "brr.sim", version: 5 };
 export const IMPORT_PROTOCOL: RpcProtocol = { name: "brr.import", version: 1 };
 export const BAKE_HELPER_PROTOCOL: RpcProtocol = { name: "brr.bakeHelper", version: 1 };
 export const LAYOUT_MOVE_PROTOCOL: RpcProtocol = { name: "brr.layoutMove", version: 1 };

@@ -101,6 +101,7 @@ const OUTSIDE_THE_APP = [
   "apps/catalog-api",
   "tools/oxlint-plugin",
   "tools/rust-comment-check",
+  "tools/verify",
   "tools/wasi-test-runner",
 ];
 const MARKDOWN_READ_BY_CODE = ["crates", "packages/test-fixtures", "tools/asset-pipeline"];

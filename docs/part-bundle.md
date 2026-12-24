@@ -368,6 +368,8 @@ The index is two levels, so a reader fetches only what its parts need:
 
 `pnpm library-bake:check` runs both. On CI, whenever the run touches the pipeline's inputs, `library-bake` runs `--check` and `wheelset-rides-parity`, and two jobs beside it run the long sweeps: `compile-parity` runs `library-bake-parity` and `track-geometry-parity` runs `track-geometry-parity`. Each sweep job restores the pinned bake it compares against through `.github/actions/library-bake`, as the e2e shards do, and extracts the pinned library with `ldraw-library check`. The pin is a key input, so the bake it names is part of what the key vouches for. The required `check` status needs all three jobs.
 
+Pull requests no longer run these sweeps: `pnpm verify` leaves them to `main`'s run (`docs/ci.md`). The reuse below only applies to a dispatched or branch run of `ci.yml`.
+
 **Reusing `main`'s pass on pull requests and branch pushes.**
 - **The key:** a SHA-256 over the path and SHA-256 of every tracked file under the inputs that `tools/asset-pipeline/src/library-bake/parity-key.ts` lists:
   - every crate and the Cargo and toolchain files;
