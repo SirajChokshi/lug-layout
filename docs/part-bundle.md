@@ -556,6 +556,18 @@ The editor's bundle loader reads a manifest's packs instead of the per-part file
 
 `PlaceableCatalog.start` reads every catalog part's shape and glyph with one `loadPartShapes` call. The loader fetches the pack once for that call, decompresses it with the browser's `DecompressionStream`, copies each file out and lets the decompressed pack go, so nothing holds its 3 MB after the palette is built; reading the shapes again, as Try again does, fetches the pack again (from IndexedDB once it's cached). Everything else is read as before. The pack holds only what building the palette reads, so the start makes one request where it used to make one per shape and per glyph: 104 requests for the standard LOD's 52 catalog parts, 416 KB on the wire and 3.0 MB raw. The pack is about 247 KB as Node's bundled zlib compresses it; another zlib gives other bytes and so another name, which nothing compares. The stud primitives stay separate files, because the far tier reads them alone after the editor is ready and a pack would make it download the far LOD's catalog shapes too. Everything in the pack is LDraw geometry under the parts' own licences, so nothing in it comes from the CC BY-SA connectivity package. A pack that can't be fetched, isn't a whole gzip stream (named in the error, not reported as a network failure) or doesn't decode stops the start with that error, and Try again reads it again; the loader doesn't fall back to the per-part files then, and it refuses a pack that lacks a file a catalog part names, because the pipeline builds the pack from those very parts and a missing file means a broken bundle. Without `catalogPack`, as in a manifest published before the pack, the loader reads the per-part files, and the bundle still ships them for apps deployed before the pack.
 
+## Mesh packs
+
+A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed, and r2.dev serves it that way over HTTP/1.1. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
+
+- `mesh-pack-start`: the smallest `catalogParts` meshes, as many as fit in 128 KB gzipped. Its entry has `atStart`.
+- `mesh-pack-part-<id>`: one for each catalog part that isn't in the start pack.
+- `mesh-pack-model-<name>`: every part mesh one bundled model places.
+
+The manifest lists them in `meshPacks`, each with the content-addressed GLB names it holds. The field is optional, so a manifest published before mesh packs still loads, and every GLB is still published whole. The packed meshes drop the extras; their attribution is in `creditTable`, which names every LDraw file the bundle uses.
+
+`HttpPartBundleLoader` opens the start pack as the palette loads. `loadPartMesh` collects the meshes asked for in one task and reads them from the pack that holds the most of them, then from the next (`packages/catalog/src/mesh-packs.ts`). It opens a pack only when at least a quarter of its meshes are wanted, so one part doesn't download a whole model. A mesh no such pack holds, or whose pack fails to load, is read from its own GLB. A pack's contents are let go once every mesh in it has been read.
+
 ## Local development
 
 `pnpm --filter @brr/asset-pipeline build` writes `tools/asset-pipeline/dist/bundle`, and `vite` serves it at `/bundle/`. The app loads `<lod>/manifest.<input key>.json` there, the name the bucket would serve this checkout's bundle under, so after switching branches or changing a bundle input, rebuild before `vite` starts (*Vercel*, Runtime). To use the published bundle instead:

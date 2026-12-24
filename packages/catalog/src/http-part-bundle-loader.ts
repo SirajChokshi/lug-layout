@@ -28,6 +28,7 @@ import {
   type BundleCredit,
   type BundleLod,
   type BundleManifest,
+  type CatalogPackFiles,
   type CatalogPart,
   type ConnectorPacks,
   type HashedFileRef,
@@ -46,6 +47,7 @@ import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
   parseGlb,
+  parseMeshGlb,
   readInheritColorMesh,
   readPartMesh,
   readUint32Array,
@@ -73,6 +75,7 @@ import type {
   StudPrimitiveAsset,
 } from "./part-bundle.ts";
 import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
+import { MeshPacks } from "./mesh-packs.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
 import { markedBody, silenceBounded } from "./link-progress/silence-watch.ts";
 import {
@@ -230,6 +233,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
   private readonly manifests = new Map<BundleLod, Promise<BundleManifest>>();
   private readonly meshes = new Map<string, Promise<PartMesh>>();
+  private readonly meshPacks = new Map<BundleLod, MeshPacks>();
   private readonly partAssets = new Map<string, Promise<PartAsset>>();
   private readonly studPrimitiveAssets = new Map<
     BundleLod,
@@ -307,7 +311,23 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   loadIndex(lod: BundleLod): Promise<BundleIndex> {
-    return this.cached(this.indices, lod, () => this.manifestIndex(lod));
+    return this.cached(this.indices, lod, async () => {
+      const index = await this.manifestIndex(lod);
+      this.meshPacks.set(lod, this.meshPacksOf(lod, index));
+      return index;
+    });
+  }
+
+  private meshPacksOf(lod: BundleLod, { meshPacks }: BundleIndex): MeshPacks {
+    return new MeshPacks(meshPacks ?? [], {
+      fetch: (file, priority) => this.packedFiles(`${lod}/${file}`, priority),
+      setPriority: (file, priority) => this.pool.setPriority(`${lod}/${file}`, priority),
+    });
+  }
+
+  private async packedFiles(path: string, lane: FetchLane): Promise<CatalogPackFiles> {
+    const unpacked = await gunzipped(await this.bytes(path, lane), path);
+    return decodedOrThrow(decodeCatalogPack(unpacked), path);
   }
 
   async loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
@@ -319,6 +339,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     parts: ReadonlyArray<CatalogPart>,
   ): Promise<ReadonlyArray<PartShapeRecord>> {
     const index = await this.loadIndex(lod);
+    this.meshPacks.get(lod)?.openAtStart();
     const read = await this.catalogFiles(lod, index.catalogPack);
     const names = studPrimitiveNamesOf(index);
     return Promise.all(
@@ -346,8 +367,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
     }
     const path = `${lod}/${pack.file}`;
-    const unpacked = await gunzipped(await this.bytes(path, "structural"), path);
-    const files = decodedOrThrow(decodeCatalogPack(unpacked), path);
+    const files = await this.packedFiles(path, "structural");
     return async (file) => {
       const packed = files.get(file);
       if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
@@ -382,13 +402,17 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
     const path = `${lod}/${file}`;
-    return this.cached(this.meshes, path, async () =>
-      readPartMesh(parseGlb(await this.bytes(path, priority), file), file),
-    );
+    return this.cached(this.meshes, path, async () => {
+      const packs = this.meshPacks.get(lod);
+      const packed = packs === undefined ? null : await packs.mesh(file, priority);
+      if (packed !== null) return readPartMesh(parseMeshGlb(packed.buffer, file), file);
+      return readPartMesh(parseGlb(await this.bytes(path, priority), file), file);
+    });
   }
 
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void {
     this.pool.setPriority(`${lod}/${file}`, priority);
+    if (priority === "high") this.meshPacks.get(lod)?.hurry(file);
   }
 
   async loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
@@ -400,6 +424,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   async loadPartFiles(lod: BundleLod): Promise<ReadonlyMap<string, string>> {
     const index = await this.loadIndex(lod);
+    this.meshPacks.get(lod)?.openAtStart();
     const { parts } = await this.json(PartTableFile, `${lod}/${index.partTable.file}`);
     return new Map(parts.map((part) => [part.id, part.file]));
   }
