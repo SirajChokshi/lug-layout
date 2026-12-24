@@ -578,7 +578,7 @@ async function userRoadsBesideTheRoadRow(): Promise<(i: number) => void> {
   framesUntilSettled();
   editor.click(0, 0, 1);
   if (editor.snapshot().placements !== before + 1) {
-    throw new Error(`${USER_ROAD_FILE} was refused: ${editor.snapshot().lastRefusal?.reason}`);
+    throw new Error(`${USER_ROAD_FILE} was refused: ${editor.lastRefusal?.reason}`);
   }
   await hold(ROAD_PLATE);
   return (i) => {

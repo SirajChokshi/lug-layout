@@ -16,7 +16,7 @@ import { degrees, type PanelProps } from "./editor-panels.tsx";
 import { ImportPipelineRows } from "./import-report.tsx";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
-import { useFrameStats } from "./use-editor.ts";
+import { useFrameStats, useRefusedClicks } from "./use-editor.ts";
 import { useActivePlan } from "./use-plan-version.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -129,8 +129,10 @@ function issueText(issue: RoadIssueView): string {
   return `${issue.item.replace(/^[a-z]+:/u, "")} ${issue.side} edge at ${axis} = ${issue.line}, ${along} ${issue.from}…${issue.to}, top ${issue.topLdu} LDU`;
 }
 
-function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
+function RoadJoins({ editor, snapshot }: Pick<PanelProps, "editor" | "snapshot">) {
   const { roads } = snapshot;
+  const refusedClicks = useRefusedClicks(editor);
+  const lastRefusal = editor.lastRefusal;
   return (
     <details className="stats-section road-joins" aria-label="Road joins">
       <summary>
@@ -167,9 +169,9 @@ function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
         <div>
           <dt>Refused clicks</dt>
           <dd data-road="refused">
-            {snapshot.refusedClicks}
-            {snapshot.lastRefusal &&
-              ` (last: ${snapshot.lastRefusal.item.replace(/^[a-z]+:/u, "")} at ${snapshot.lastRefusal.x}, ${snapshot.lastRefusal.z}, ${snapshot.lastRefusal.mismatchedCells} mismatched, ${snapshot.lastRefusal.overlappingCells} overlapping)`}
+            {refusedClicks}
+            {lastRefusal &&
+              ` (last: ${lastRefusal.item.replace(/^[a-z]+:/u, "")} at ${lastRefusal.x}, ${lastRefusal.z}, ${lastRefusal.mismatchedCells} mismatched, ${lastRefusal.overlappingCells} overlapping)`}
           </dd>
         </div>
       </dl>
@@ -353,6 +355,7 @@ export function EditorHud({
   const [open, setOpen] = useState(() => !isCompactLayout() && panels.snapshot().stats);
   const plan = useActivePlan(plans);
   const stats = useFrameStats(editor);
+  useRefusedClicks(editor);
   const previews = useSyncExternalStore(
     (listener) => thumbnails.subscribe(listener),
     () => thumbnails.snapshot(),
@@ -419,7 +422,7 @@ export function EditorHud({
       "Placement refused",
       snapshot.hover?.refusal && snapshot.mode === "place" ? snapshot.hover.refusal : "–",
     ],
-    ["Last refusal", snapshot.lastRefusal?.reason ?? "none"],
+    ["Last refusal", editor.lastRefusal?.reason ?? "none"],
     ["Stud check", snapshot.studChecks > 0 ? `Checking (${snapshot.studChecks})` : "done"],
     ["Placements", integer.format(snapshot.placements)],
     [
@@ -509,7 +512,7 @@ export function EditorHud({
       {snapshot.modelImport?.report && <ImportPipelineRows report={snapshot.modelImport.report} />}
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
-      <RoadJoins snapshot={snapshot} />
+      <RoadJoins editor={editor} snapshot={snapshot} />
     </details>
   );
 }
