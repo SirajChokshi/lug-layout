@@ -708,7 +708,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
-    ) -> Result<Vec<Vehicle>, VehiclesError> {
+    ) -> Result<(Vec<Vehicle>, Option<String>), VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
         for name in &self.options.stud_primitives {

@@ -3,6 +3,7 @@ use std::f64::consts::PI;
 
 use num_bigint::BigInt;
 
+use crate::rail_profile::midpoint;
 use crate::rail_scan::{
     crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, Interval, ScanLine,
 };
@@ -107,14 +108,6 @@ pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<Measu
         });
     }
     rails
-}
-
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
 }
 
 fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
@@ -270,7 +263,7 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         .flat_map(|band| [&band.from, &band.to])
         .enumerate()
         .fold(ExactRational::integer(0), |largest, (at, end)| {
-            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
+            let deviation = end.sub(rail.band_ends.get(at).unwrap_or(end)).abs();
             if deviation.compare(&largest) == Ordering::Greater {
                 deviation
             } else {
@@ -355,17 +348,5 @@ pub fn identify_end_rail(
 }
 
 pub fn midpoint_of(extremes: &[PlanPoint; 2]) -> PlanPoint {
-    let two = ExactRational::integer(2);
-    PlanPoint {
-        x: extremes[0]
-            .x
-            .add(&extremes[1].x)
-            .div(&two)
-            .expect("two is not zero"),
-        z: extremes[0]
-            .z
-            .add(&extremes[1].z)
-            .div(&two)
-            .expect("two is not zero"),
-    }
+    midpoint(&extremes[0], &extremes[1])
 }

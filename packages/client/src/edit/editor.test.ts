@@ -127,6 +127,8 @@ import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
+import { withRecordedErrata } from "../catalog/recorded-corrections.ts";
+import { frameVariantFile } from "./frame-variant.ts";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
@@ -222,6 +224,7 @@ import type {
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   FetchFunction,
+  ImportProgressListener,
   ImportResult,
   LayoutPart,
   ModelPiece,
@@ -304,8 +307,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   declareOutsideParts,
-  declarePinnedSetParts,
-  PINNED_SET_OUTSIDE_PARTS,
+  UNCORRECTED_SET_OUTSIDE_PARTS,
   servedConnectors,
   type OutsidePart,
   wholeLibraryImporter,
@@ -434,7 +436,8 @@ const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
-const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
+const OVERHANGING_WAGON_MODEL = "my-overhanging-wagon";
+const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL, OVERHANGING_WAGON_MODEL];
 
 function sheetRefusals(outcome: SheetDownload): ReadonlyArray<string> {
   return outcome.ok ? [] : outcome.refused;
@@ -1752,7 +1755,16 @@ function curveFarthestFrom(
 
 async function myBlueCaboose(): Promise<Uint8Array> {
   const official = await pinnedOmrModel("10014-1.mpd");
-  const custom = official
+  const seated = official
+    .replace(
+      "1 0 -187 -43 -0.04 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "1 0 -182 -43 -0.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+    )
+    .replace(
+      "1 0 187 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "1 0 182 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+    );
+  const custom = seated
     .replaceAll("10014 - ", "my blue caboose - ")
     .split("\n")
     .map((line) => line.replace(/^1 0 /u, "1 1 "))
@@ -2277,9 +2289,12 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
 
   const whole = `${LOCOMOTIVE_NAME} + 2`;
   expect(standingBeforeLeaving).not.toEqual([]);
-  expect({ standingInSecond, standingReopened }).toEqual({
+  expect({
+    standingInSecond,
+    reopenedAsItStood: sameStanding(standingReopened, standingBeforeLeaving),
+  }).toEqual({
     standingInSecond: [],
-    standingReopened: standingBeforeLeaving,
+    reopenedAsItStood: true,
   });
   expect({ behindLoco, behindCaboose }).toEqual({
     behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_NAME }, refused: null },
@@ -2307,17 +2322,147 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   expect(labels()).toEqual([whole]);
 }, 240_000);
 
+it("opens a world saved with a coupled car that no longer runs, naming that car and keeping it as a model", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await chosen(editor, wagons);
+  editor.rotate(0, 1);
+  backend.aim(-550, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([`${LOCOMOTIVE_NAME} + 1`]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const seated = archive.value.imports.find((file) => file.name === MY_WAGONS_FILE);
+  if (!seated) throw new Error("the saved world keeps the wagons' file");
+  const unseated = new Uint8Array(
+    await readFile(
+      new URL(
+        "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
+        import.meta.url,
+      ),
+    ),
+  );
+  const unseatedSha = createHash("sha256").update(unseated).digest("hex");
+  const { imports, ...contents } = archive.value;
+  const swapped = JSON.parse(
+    JSON.stringify(contents).replaceAll(seated.sha256, unseatedSha),
+  ) as typeof contents;
+  const saved = repository.packArchive({
+    ...swapped,
+    imports: imports.map((file) =>
+      file.sha256 === seated.sha256 ? { ...file, sha256: unseatedSha, bytes: unseated } : file,
+    ),
+  });
+  const sim = new InThreadSim();
+  const reopened = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  expect(await reopened.editor.importWorld(saved)).toBe(true);
+  await vi.waitFor(
+    () =>
+      expect(
+        reopened.editor.snapshot().notRunning.map((model) => [model.label, model.reason]),
+      ).toEqual([
+        [
+          MY_WAGONS_FILE,
+          expect.stringContaining(
+            "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
+          ),
+        ],
+      ]),
+    { timeout: 60_000 },
+  );
+  expect(reopened.editor.snapshot().trains.map((train) => train.label)).toEqual([LOCOMOTIVE_NAME]);
+  const wagonsAt = async () => {
+    const again = await reopened.container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await reopened.editor.exportWorld()).bytes);
+    if (!again.ok) throw new Error(issueText(again.issues));
+    return again.value.shards.flatMap((shard) =>
+      shard.placements.filter((placement) => placement.ref === `import:${unseatedSha}`),
+    );
+  };
+  const wagonsStood = await wagonsAt();
+  expect(wagonsStood).toHaveLength(1);
+  const play = reopened.container.get(TRAIN_PLAY);
+  await play.start();
+  play.chooseDriven(0);
+  const locomotiveAt = play.snapshot().trains[0];
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(200);
+  play.chooseDriven(0);
+  const locomotiveDriven = play.snapshot().trains[0];
+  play.stop();
+  expect(
+    locomotiveDriven?.xLdu !== locomotiveAt?.xLdu || locomotiveDriven?.zLdu !== locomotiveAt?.zLdu,
+  ).toBe(true);
+  expect(await wagonsAt()).toEqual(wagonsStood);
+}, 240_000);
+
+it("seats the More sets well car's magnet when its pinned file is imported", async () => {
+  const { editor, catalog } = await startConnectingEditor();
+  declareOutsideParts("10170-1.mpd", ["ldraw:3738", "ldraw:32001", "ldraw:3709b", "ldraw:6087"]);
+  const bytes = await readFile(new URL("../../../../.cache/omr/10170-1.mpd", import.meta.url));
+  const item = await importUserFile(editor, "10170-1.mpd", bytes);
+  const view = editor.snapshot().modelImport;
+  expect(view?.report?.vehicleIssue ?? null).toBeNull();
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  if (!placeable) throw new Error("10170-1 wasn't imported");
+  const vehicles = catalog.playModel(placeable)?.model.vehicles ?? [];
+  expect(
+    vehicles.map((vehicle) => [vehicle.frontCoupler !== null, vehicle.rearCoupler !== null]),
+  ).toEqual([
+    [false, true],
+    [true, false],
+  ]);
+}, 120_000);
+
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
 const MY_PUSHED_TOGETHER_TRAIN = new URL(
   "../../../import/test-data/my-pushed-together-train.mpd",
   import.meta.url,
 );
-const BARE_NOSED_COACH_MAGNETS = ["ldraw:2959", "ldraw:70023"];
+const BARE_NOSED_COACH_MAGNETS = ["ldraw:73092"];
 
 async function myBareNosedCoach(): Promise<Uint8Array> {
   const train = await readFile(MY_PUSHED_TOGETHER_TRAIN, "utf8");
   const coach = train.slice(train.indexOf("0 FILE my-coach.ldr"));
-  const frontCoupler = /^1 0 (270|304) /u;
+  const frontCoupler = /^1 0 (270|302) /u;
   const bare = coach
     .split("\n")
     .filter((line) => !frontCoupler.test(line))
@@ -2327,9 +2472,10 @@ async function myBareNosedCoach(): Promise<Uint8Array> {
 
 it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
   const coachFile = "my-bare-nosed-coach.mpd";
-  const outsideParts = ["ldraw:2878", "ldraw:70720c01", ...BARE_NOSED_COACH_MAGNETS].map(
-    (part): OutsidePart => ({ file: coachFile, part }),
-  );
+  const outsideParts = ["ldraw:2878", "ldraw:70720c01"].map((part): OutsidePart => ({
+    file: coachFile,
+    part,
+  }));
   const sim = new InThreadSim();
   const { editor, backend, container } = await startEditor(
     [],
@@ -2618,6 +2764,93 @@ it("credits every imported file a world archive or plan file carries, with the l
       "a plan file holds the plan's models, track, print sheets and event, so it leaves out the train 10017-1 Hopper Wagon + 1; export the world (.brr.zip) to keep everything",
   });
 }, 480_000);
+
+it("credits an imported pinned set's file as Modified from OMR in the exported world, and leaves a builder's copy one byte different unmarked", async () => {
+  const station = "2150-1";
+  const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+  const copy = new TextEncoder().encode(
+    new TextDecoder().decode(pinned).replace("\n0 main", "\n0 maim"),
+  );
+  const { editor, backend, container } = await startEditor(
+    [station],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts([{ file: "my-train-station.mpd", part: "ldraw:73435" }]),
+        ),
+  );
+  const official = await importUserFile(editor, `${station}.mpd`, pinned);
+  const own = await importUserFile(editor, "my-train-station.mpd", copy);
+  const place = placer(editor, backend);
+  await place(official, 4000, 2000);
+  await place(own, 4000, 6000);
+  editor.chooseItem(null);
+  const world = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  const imported = world.ok ? credited(world.value.credits).imported : [];
+  const marked = (name: string) => {
+    const start = imported.findIndex((line) => line.startsWith(`  ${name} (sha256 `));
+    const end = imported.findIndex((line, i) => i > start && /^ {2}\S/u.test(line));
+    return imported
+      .slice(start, end < 0 ? undefined : end)
+      .filter((line) => line.startsWith("    Modified from OMR, line "))
+      .map((line) => Number(/^ {4}Modified from OMR, line (\d+):/u.exec(line)?.[1]));
+  };
+  const errata = JSON.parse(
+    await readFile(
+      new URL("../../../../tools/asset-pipeline/omr-errata.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { errata: ReadonlyArray<{ model: string; line: number }> };
+
+  expect({ official: marked(`${station}.mpd`), own: marked("my-train-station.mpd") }).toEqual({
+    official: errata.errata.filter((erratum) => erratum.model === station).map((e) => e.line),
+    own: [],
+  });
+}, 240_000);
+
+it("credits the pieces a layout import takes from a pinned OMR file as Modified from OMR in the exported world", async () => {
+  const station = "2150-1";
+  const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+  const { editor, backend, container } = await startEditor(
+    [station],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  expect(await editor.importLayoutFile({ name: `${station}.mpd`, bytes: pinned })).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(4000, 2000);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBeGreaterThan(0), {
+    timeout: 60_000,
+  });
+  editor.chooseItem(null);
+  const world = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  const imported = world.ok ? credited(world.value.credits).imported : [];
+  expect(imported.some((line) => line.includes("(sha256 "))).toBe(true);
+  expect(
+    imported.filter((line) => line.startsWith("    Modified from OMR, line ")).length,
+  ).toBeGreaterThan(0);
+}, 240_000);
 
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
@@ -5234,10 +5467,13 @@ class HeldImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     if (this.holds(fileName)) await this.held;
-    const read = this.drawsNothing(fileName) ? DRAWS_NOTHING : text;
-    return this.inner.importText(fileName, read, lod, onPlaced);
+    if (this.drawsNothing(fileName))
+      return this.inner.importText(fileName, DRAWS_NOTHING, lod, onPlaced);
+    return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
   }
 
   async importStudio(
@@ -5272,8 +5508,12 @@ class HeldImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -7052,11 +7292,14 @@ function differencesFromSet(
   return differences;
 }
 
-async function ownImportOfPinnedSet(set: string) {
-  declarePinnedSetParts(set);
+async function ownImportOfPinnedSet(set: string, edit?: (text: string) => string) {
   const { editor, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
-  const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
-  const own = await importUserFile(editor, `${set}.mpd`, bytes);
+  const pinned = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
+  const bytes =
+    edit === undefined ? pinned : new TextEncoder().encode(edit(new TextDecoder().decode(pinned)));
+  const file = edit === undefined ? `${set}.mpd` : `my-${set}.mpd`;
+  if (edit !== undefined) declareOutsideParts(file, UNCORRECTED_SET_OUTSIDE_PARTS[set] ?? []);
+  const own = await importUserFile(editor, file, bytes);
   await loadCatalogItem(catalog, `omr:${set}`);
   const user = await catalog.load(catalog.itemRefId(own) ?? -1);
   const copy = await catalog.load(catalog.itemRefId(`omr:${set}`) ?? -1);
@@ -7126,7 +7369,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
   it.each(["2150-1", "10264-1"])(
     "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
     async (set) => {
-      declarePinnedSetParts(set);
       const pinned = servingPinnedOmrFiles();
       try {
         const repository = new MemoryRepository();
@@ -7199,7 +7441,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
 
   it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
     const set = "10218-1";
-    declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
       const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
@@ -7251,7 +7492,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
     const set = "10264-1";
-    declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
       const { editor, backend, catalog } = await startEditor(
@@ -7360,7 +7600,6 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startSeatingEditor(repository);
   const catalog = container.get(PLACEABLE_CATALOG);
-  declarePinnedSetParts("2150-1");
   const station = await importUserFile(
     editor,
     "2150-1.mpd",
@@ -7587,7 +7826,6 @@ it("seats a pin connector picked on its own seat from a palette set's corrected 
     "my-pin-connector.ldr",
     encoder.encode(MY_PIN_CONNECTOR),
   );
-  declarePinnedSetParts(GARAGE);
   const garage = await importUserFile(
     editor,
     `${GARAGE}.mpd`,
@@ -7628,7 +7866,6 @@ it("places a minifig of 10218-1 picked on its own seat from the set's corrected 
         .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     },
   );
-  declarePinnedSetParts(set);
   const pinned = await importUserFile(
     editor,
     `${set}.mpd`,
@@ -7692,12 +7929,20 @@ it("names a piece picked on its own seat from a user's kit by its label, never i
 }, 180_000);
 
 describe("a user's own import of a palette set's pinned file", () => {
-  it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
+  it("imports the identical bytes of 2150-1's pinned file with the set's recorded errata, so it matches the set's copy, and leaves a copy one byte different as printed, its 3020 at line 57 half a stud west of where the set's copy puts it", async () => {
     const { own, differences } = await ownImportOfPinnedSet("2150-1");
+    const edited = await ownImportOfPinnedSet("2150-1", (text) =>
+      text.replace("\n0 main", "\n0 maim"),
+    );
 
-    expect({ own, differences: [...differences] }).toEqual({
+    expect({
+      own,
+      differences: [...differences],
+      edited: [...edited.differences],
+    }).toEqual({
       own: expect.stringMatching(/^import:[0-9a-f]{64}$/u),
-      differences: [
+      differences: [],
+      edited: [
         [50, "ldraw:3020 in 7 moved by -10, 0, 0"],
         [160, "ldraw:73435 in 15 where the set has ldraw:73194c01 in 15"],
         [482, "ldraw:3855b in 0 where the set has ldraw:3855b in 47"],
@@ -7705,22 +7950,10 @@ describe("a user's own import of a palette set's pinned file", () => {
     });
   }, 480_000);
 
-  it("imports the identical bytes of 10264-1's pinned file as the user's own file, identified by the one rule the set's record was made with, so every part lands where the set's copy puts it, instance 541 at x -26 and z 16 for its printed -26.015 and 16.01, with none of the set's recorded errata", async () => {
+  it("imports the identical bytes of 10264-1's pinned file with the set's recorded errata, identified by the one rule the set's record was made with, so every part lands where the set's copy puts it, instance 541 at x -26 and z 16 for its printed -26.015 and 16.01", async () => {
     const { differences } = await ownImportOfPinnedSet("10264-1");
-    const moved = [...differences.values()].filter((difference) => / moved by /u.test(difference));
 
-    expect({
-      instance541: differences.get(541),
-      errata: [318, 319, 321, 322].map((at) => differences.get(at)),
-      moved,
-    }).toEqual({
-      instance541: undefined,
-      errata: Array.from(
-        { length: 4 },
-        () => "ldraw:11253 in 80 where the set has ldraw:11253 in 179",
-      ),
-      moved: [],
-    });
+    expect([...differences]).toEqual([]);
   }, 480_000);
 });
 
@@ -11720,7 +11953,7 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
     kind: "vehicle",
     position: 2,
     reversed: true,
-    label: `${LOCOMOTIVE_NAME} (2004)`,
+    label: LOCOMOTIVE_LABEL,
   });
   expect(reordered).toEqual([`${cabooseLabel} + 2`]);
   expect(rear).toMatchObject({ kind: "vehicle", position: 3, label: MY_WAGONS_LABEL });
@@ -12001,11 +12234,7 @@ it("keeps Measure and the ruler tool open in a read-only tab when the tab holdin
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
   const { editor, backend } = await coupledTrainEditor();
   await editor.importModelFile({
-    name: declareOutsideParts("my-bare-nosed-coach.mpd", [
-      "ldraw:2878",
-      "ldraw:70720c01",
-      ...BARE_NOSED_COACH_MAGNETS,
-    ]),
+    name: declareOutsideParts("my-bare-nosed-coach.mpd", ["ldraw:2878", "ldraw:70720c01"]),
     bytes: await myBareNosedCoach(),
   });
   const coach = editor.snapshot().modelImport?.item ?? "";
@@ -12121,7 +12350,7 @@ it("uncouples a train with a builder's own models in it where it stands, so both
 }, 240_000);
 
 const CABOOSE_FILE = "my-blue-caboose.mpd";
-const CABOOSE_HALF_LDU = 195;
+const CABOOSE_HALF_LDU = 190;
 const ONE_LDU_INTO = 1;
 const MY_RUN_WEST_END_X = -640;
 
@@ -12672,7 +12901,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("clears the never-produced pairs of a pinned set's file with its recorded errata and keeps them on a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -12691,11 +12920,10 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     rect: { x: 0, z: 0, width: 4000, depth: 4000 },
     heightMm: 750,
   });
-  declarePinnedSetParts(station);
   const pinned = await importUserFile(editor, `${station}.mpd`, bytes);
   const own = await importUserFile(
     editor,
-    declareOutsideParts("my-train-station.mpd", PINNED_SET_OUTSIDE_PARTS[station] ?? []),
+    declareOutsideParts("my-train-station.mpd", UNCORRECTED_SET_OUTSIDE_PARTS[station] ?? []),
     new TextEncoder().encode(copy),
   );
   const place = placer(editor, backend);
@@ -12703,13 +12931,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
   await place(own, 4000, 6000);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const issues = plans.issues(planId);
-  const sameIssues = [
-    [
-      "realElements",
-      "error",
-      true,
-      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
-    ],
+  const sharedIssues = [
     [
       "realElements",
       "warning",
@@ -12731,9 +12953,17 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
-    pinned: sameIssues,
-    own: sameIssues,
-    realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
+    pinned: sharedIssues,
+    own: [
+      [
+        "realElements",
+        "error",
+        true,
+        "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+      ],
+      ...sharedIssues,
+    ],
+    realSets: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
@@ -16917,12 +17147,17 @@ class WorkerLikeImporter extends InThreadModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     this.imports++;
     const cancelled = Promise.withResolvers<never>();
     this.unfinished.add(cancelled.reject);
     try {
-      const result = await Promise.race([super.importText(fileName, text, lod), cancelled.promise]);
+      const result = await Promise.race([
+        super.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256),
+        cancelled.promise,
+      ]);
       if (this.placesFirst) {
         this.placements++;
         onPlaced?.(placementOf(result));
@@ -18034,8 +18269,17 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(
+      fileName,
+      text,
+      lod,
+      onPlaced,
+      onProgress,
+      sourceSha256,
+    );
     if (fileName !== this.failFile) return result;
     if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
     const { bake, report, studio: _studio, ...shape } = result;
@@ -18067,8 +18311,12 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -18095,8 +18343,17 @@ class FailingStudCheckImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(
+      fileName,
+      text,
+      lod,
+      onPlaced,
+      onProgress,
+      sourceSha256,
+    );
     if (!result.bake)
       throw new Error(`${fileName} didn't bake, so its stud check can't fail later`);
     const { bake, report, studio: _studio, ...shape } = result;
@@ -18134,8 +18391,12 @@ class FailingStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(): Promise<never> {
@@ -18664,9 +18925,17 @@ class CrashingImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
-    if (this.placesFirst) onPlaced?.(placementOf(await this.inner.importText(fileName, text, lod)));
+    if (!this.hung)
+      return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
+    if (this.placesFirst)
+      onPlaced?.(
+        placementOf(
+          await this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256),
+        ),
+      );
     await this.crashed.promise;
     this.crashedOn.push(fileName);
     this.threw.resolve();
@@ -18694,8 +18963,12 @@ class CrashingImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -19092,10 +19365,12 @@ class GatedModelImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     const { passing } = this;
     if (passing && !passing.gated.includes(fileName)) {
-      return passing.others.importText(fileName, text, lod, onPlaced);
+      return passing.others.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
     }
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
@@ -20434,12 +20709,12 @@ const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
   ...[-200, 0, 200].flatMap((x) => [
     `1 0 ${x} -63 0 1 0 0 0 1 0 0 0 1 4092a.dat`,
-    `1 0 ${x - 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
-    `1 0 ${x + 60} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+    `1 0 ${x - 50} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
+    `1 0 ${x + 50} -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat`,
   ]),
 ]);
 const THREE_BOGIES_REFUSED =
-  "on the tightest ldraw:74746 curve (radius 800 LDU) a wheelset in it 60.0 LDU from the middle of its guides would sit 23.1 LDU off the rails, but its flanges hold only 3.4 LDU";
+  "on the tightest ldraw:74746 curve (radius 800 LDU) a wheelset in it 50.0 LDU from the middle of its guides would sit 23.8 LDU off the rails, but its flanges hold only 3.4 LDU";
 
 it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
   const { editor, backend, frame } = await startConnectingEditor();
@@ -20462,6 +20737,60 @@ it("says why a user's own wagon on three bogies won't run, from the reason its i
       { item: wagon, label: "my-three-bogie-wagon.ldr", reason: THREE_BOGIES_REFUSED, placed: 1 },
     ],
   });
+}, 120_000);
+
+it.each([
+  ["my-flatbed-wagon.ldr", "my-unseated-flatbed-wagon.ldr"],
+  ["my-log-train.ldr", "my-unseated-log-train.ldr"],
+  ["my-container-and-tank-wagons.ldr", "my-unseated-container-and-tank-wagons.ldr"],
+])(
+  "names the unattached wheel holder of %s, which won't run, on import and when the saved world reopens",
+  async (name, fixture) => {
+    const { editor, backend, frame } = await startConnectingEditor();
+    if (name === MY_WAGONS_FILE) declareOutsideParts(name, [MY_WAGONS_ROOF]);
+    const bytes = await readFile(new URL(`../../../import/test-data/${fixture}`, import.meta.url));
+    const wagon = await importUserFile(editor, name, bytes);
+    const view = editor.snapshot().modelImport;
+    const reported = view?.report?.vehicleIssue ?? "";
+    expect(reported).toContain(
+      "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
+    );
+    expect(view && modelImportWarns(view)).toBe(true);
+    expect(view && modelImportText(view)).toContain(`won't run on the rails: ${reported}`);
+    await chosen(editor, wagon);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    editor.click(0, 0, 0);
+    await chosen(editor, null);
+    const { bytes: saved } = await editor.exportWorld();
+    const reopened = await startConnectingEditor();
+    expect(await reopened.editor.importWorld(saved)).toBe(true);
+    await vi.waitFor(
+      () =>
+        expect(reopened.editor.snapshot().notRunning.map((model) => model.reason)).toEqual([
+          reported,
+        ]),
+      { timeout: 5_000 },
+    );
+  },
+  120_000,
+);
+
+it("warns that a user's own coach with one magnet off its holder has lost a coupler, while the coach still runs", async () => {
+  declareOutsideParts("my-coach-magnet-off.ldr", ["ldraw:2878", "ldraw:70720c01"]);
+  const { editor } = await startConnectingEditor();
+  const bytes = await readFile(
+    new URL("../../../import/test-data/my-coach-magnet-off.ldr", import.meta.url),
+  );
+  await importUserFile(editor, "my-coach-magnet-off.ldr", bytes);
+  const view = editor.snapshot().modelImport;
+  const lost = "a coupler in it is lost: 73092.dat is not joined to the car it belongs on";
+  expect({
+    reported: view?.report?.vehicleIssue,
+    warns: view && modelImportWarns(view),
+    text: view && modelImportText(view).includes(`on the rails: ${lost}`),
+  }).toEqual({ reported: lost, warns: true, text: true });
 }, 120_000);
 
 it("has an import's connector tables before it is announced placeable, and keeps the same tables, never unloaded, through the studs-landed swap", async () => {
@@ -22439,9 +22768,9 @@ it("sizes official trains, which rest on nothing, by what they reach, and modula
   const loaded = listed();
 
   const read = {
-    "10017-1": "27.4 × 8.1 studs",
-    "10014-1": "19.5 × 7.6 studs",
-    "10133-1": "35.3 × 16.8 studs",
+    "10017-1": "27 × 8.1 studs",
+    "10014-1": "19 × 7.6 studs",
+    "10133-1": "35 × 16.8 studs",
     "10264-1": "32 × 32 studs · reaches 48.2 × 33",
     "10185-1": "32 × 32 studs · reaches 32 × 33.5",
   };
@@ -22481,7 +22810,7 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
     sizes: {
       straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
       brick: ["4 × 2 studs", "4×2"],
-      wagons: ["63.5 × 6 studs", "63.5×6"],
+      wagons: ["60 × 6.5 studs", "60×6.5"],
     },
     ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
     selected: "32 × 32 studs · reaches 33.5 × 32",
@@ -32924,8 +33253,8 @@ it("turns a user's own caboose round where its tail stands at the very end of a 
 }, 120_000);
 
 const MY_LONG_RUN_EAST_END_X = 960;
-const MY_WAGONS_HALF_LDU = 630;
-const LOCOMOTIVE_HALF_LDU = 353;
+const MY_WAGONS_HALF_LDU = 600;
+const LOCOMOTIVE_BEHIND_MY_WAGONS_LDU = 500;
 const MY_WAGONS_START_X = 600;
 const PICK_INSET_LDU = 30;
 
@@ -32942,8 +33271,13 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
   await placer(editor, backend)(run, 0, 0);
   editor.setAllowThirdParty(true);
   holdAndClick(editor, backend, WIDE_CURVE, [MY_LONG_RUN_EAST_END_X, 0]);
-  const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
-  const locomotiveX = MY_WAGONS_START_X - MY_WAGONS_HALF_LDU - LOCOMOTIVE_HALF_LDU + 1;
+  const firstEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  holdAndClick(editor, backend, WIDE_CURVE, [firstEnd?.xLdu ?? 0, firstEnd?.zLdu ?? 0]);
+  const curveEnd = editor
+    .dump()
+    .trackEnds.toSorted((one, other) => other.xLdu - one.xLdu)
+    .find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  const locomotiveX = MY_WAGONS_START_X - LOCOMOTIVE_BEHIND_MY_WAGONS_LDU;
   for (const [item, x] of [
     [wagons, MY_WAGONS_START_X],
     [LOCOMOTIVE, locomotiveX],
@@ -32990,6 +33324,7 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
 }, 120_000);
 
 const MY_FLATBED_FILE = "my-flatbed-wagon.ldr";
+const MY_FLATBED_HALF_LDU = 270;
 const MY_FLATBED = new URL(`../../../import/test-data/${MY_FLATBED_FILE}`, import.meta.url);
 const MY_WAGONS_ON_THE_RUN_X = -300;
 const HALF_THE_TRAIN = 0.5;
@@ -33242,7 +33577,12 @@ async function myRunWithAWideCurveUnder(ahead: ReadonlyArray<CarAhead>): Promise
   await placer(editor, backend)(run, 0, 0);
   editor.setAllowThirdParty(true);
   holdAndClick(editor, backend, WIDE_CURVE, [MY_LONG_RUN_EAST_END_X, 0]);
-  const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  const firstEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  holdAndClick(editor, backend, WIDE_CURVE, [firstEnd?.xLdu ?? 0, firstEnd?.zLdu ?? 0]);
+  const curveEnd = editor
+    .dump()
+    .trackEnds.toSorted((one, other) => other.xLdu - one.xLdu)
+    .find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
   if (!curveEnd) throw new Error("the wide curve has no open end");
   strokeNineVoltCurvesOnFrom(editor, backend, curveEnd);
   editor.chooseItem(null);
@@ -33644,7 +33984,7 @@ it("names the vehicle a take-out removes, from the front or the rear of a user's
 }, 120_000);
 
 const MY_BLUE_CABOOSE_FILE = "my-blue-caboose.mpd";
-const MY_CABOOSE_HALF_LDU = 195;
+const MY_CABOOSE_HALF_LDU = 190;
 const MY_CABOOSE_SHORT_OF_THE_END_LDU = 400;
 const HELD_SHORT_OF_THE_END_LDU = 100;
 
@@ -33691,27 +34031,6 @@ async function myCabooseOnMyStraightRun(cabooseX: number) {
 }
 
 it("still refuses the user's wagons held in front of the user's caboose where the user's straight 9V run ends ahead of it, saying the track ends there, with the layout module", async () => {
-  const eastEnd = MY_LONG_RUN_EAST_END_X;
-  const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
-    eastEnd - MY_CABOOSE_SHORT_OF_THE_END_LDU - MY_CABOOSE_HALF_LDU,
-  );
-  const held = await holdAndClickAt(
-    editor,
-    backend,
-    wagons,
-    eastEnd - HELD_SHORT_OF_THE_END_LDU,
-    0,
-  );
-
-  expect(editor.snapshot().engine.layout.state).toBe("loaded");
-  expect({ ...held, trains: trainLabels(editor) }).toEqual({
-    couples: null,
-    refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
-    trains: [MY_BLUE_CABOOSE_FILE],
-  });
-}, 120_000);
-
-it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the layout module", async () => {
   const westEnd = -MY_LONG_RUN_EAST_END_X;
   const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
     westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
@@ -33727,16 +34046,37 @@ it("still refuses the user's wagons held behind the user's caboose where the use
   expect(editor.snapshot().engine.layout.state).toBe("loaded");
   expect({ ...held, trains: trainLabels(editor) }).toEqual({
     couples: null,
+    refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
+    trains: [MY_BLUE_CABOOSE_FILE],
+  });
+}, 120_000);
+
+it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the layout module", async () => {
+  const eastEnd = MY_LONG_RUN_EAST_END_X;
+  const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
+    eastEnd - MY_CABOOSE_SHORT_OF_THE_END_LDU - MY_CABOOSE_HALF_LDU,
+  );
+  const held = await holdAndClickAt(
+    editor,
+    backend,
+    wagons,
+    eastEnd - HELD_SHORT_OF_THE_END_LDU,
+    0,
+  );
+
+  expect(editor.snapshot().engine.layout.state).toBe("loaded");
+  expect({ ...held, trains: trainLabels(editor) }).toEqual({
+    couples: null,
     refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
     trains: [MY_BLUE_CABOOSE_FILE],
   });
 }, 120_000);
 
 const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
-const MY_WAGONS_ON_THE_OVAL = 4;
+const MY_WAGONS_ON_THE_OVAL = 5;
 const HELD_BEHIND_THE_TAIL_LDU = 150;
 
-it("still refuses a fifth set of the user's wagons coupled behind four on a drawn 9V oval that's shorter than the five, saying the train is longer than this loop, with the layout module", async () => {
+it("still refuses a sixth set of the user's wagons coupled behind five on a drawn 9V oval that's shorter than the six, saying the train is longer than this loop, with the layout module", async () => {
   const { editor, backend, container } = await startEditorOn();
   drawOval(editor, backend, TRACK_ITEM_ID, MY_SHORT_OVAL_HALF_STRAIGHT_LDU);
   const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
@@ -33775,19 +34115,23 @@ it("still refuses a fifth set of the user's wagons coupled behind four on a draw
   const fifth = await holdBehind();
 
   expect(editor.snapshot().engine.layout.state).toBe("loaded");
-  expect(four.trains).toEqual([`${MY_WAGONS_FILE} + 3`]);
+  expect(four.trains).toEqual([`${MY_WAGONS_FILE} + 4`]);
   expect(four.lengthLdu + oneSetLdu).toBeGreaterThan(loopLdu);
   expect({ ...fifth, trains: trainLabels(editor) }).toEqual({
     couples: null,
-    refusal: `${MY_WAGONS_FILE} + 4 is longer than this loop of track.`,
-    trains: [`${MY_WAGONS_FILE} + 3`],
+    refusal: `${MY_WAGONS_FILE} + 5 is longer than this loop of track.`,
+    trains: [`${MY_WAGONS_FILE} + 4`],
   });
 }, 120_000);
 
 async function myCabooseThenFlatbedAhead(): Promise<ReadonlyArray<CarAhead>> {
   return [
     { file: MY_BLUE_CABOOSE_FILE, bytes: await myBlueCaboose(), x: MY_WAGONS_HALF_LDU },
-    { file: MY_FLATBED_FILE, bytes: await readFile(MY_FLATBED), x: 2 * MY_WAGONS_HALF_LDU },
+    {
+      file: MY_FLATBED_FILE,
+      bytes: await readFile(MY_FLATBED),
+      x: MY_WAGONS_HALF_LDU + MY_CABOOSE_HALF_LDU + MY_FLATBED_HALF_LDU,
+    },
   ];
 }
 
@@ -34018,7 +34362,7 @@ const MY_LONG_9V_RUN = [-1120, -800, -480, -160, 160].map(
   (x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
 );
 const LONG_RUN_CENTRE_X = -480;
-const AHEAD_OF_THE_CABOOSE_X = -200;
+const AHEAD_OF_THE_CABOOSE_X = 0;
 const WAGONS_HELD_X = 100;
 const CABOOSE_FIRST_X = -700;
 const NINE_VOLT_CURVES_STROKE_RADIANS = Math.PI / 2;
@@ -34644,10 +34988,10 @@ async function runsOffDoubleTrack(farAlongLdu: number, farStraights = BLUEPRINT_
   );
   await placer(editor, backend)(file, 0, 0);
   const runLdu = BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
-  const westEnd = (z: number) =>
+  const eastEnd = (z: number) =>
     Math.min(...editor.dump().trackEnds.flatMap((end) => (end.zLdu === z ? [end.xLdu] : [])));
-  const nearStart = westEnd(near);
-  const farStart = westEnd(far);
+  const nearStart = eastEnd(near);
+  const farStart = eastEnd(far);
   trackDrawer(editor, backend)([nearStart, near], [nearStart - runLdu, near]);
   if (farStraights > 0) {
     trackDrawer(editor, backend)(
@@ -35685,10 +36029,10 @@ it("says how far out of step the other run of a user's own staggered double-trac
   );
   await placer(editor, backend)(file, 0, 0);
   const runLdu = BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
-  const westEnd = (z: number) =>
+  const eastEnd = (z: number) =>
     Math.min(...editor.dump().trackEnds.flatMap((end) => (end.zLdu === z ? [end.xLdu] : [])));
-  const nearStart = westEnd(near);
-  const farStart = westEnd(far);
+  const nearStart = eastEnd(near);
+  const farStart = eastEnd(far);
   trackDrawer(editor, backend)([nearStart, near], [nearStart - runLdu, near]);
   trackDrawer(editor, backend)([farStart, far], [farStart - runLdu, far]);
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
@@ -40790,8 +41134,17 @@ class StudsLandLaterImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(
+      fileName,
+      text,
+      lod,
+      onPlaced,
+      onProgress,
+      sourceSha256,
+    );
     if (!result.bake) throw new Error(`${fileName} has no bake`);
     const { bake, report, studio: _studio, ...shape } = result;
     const { studCover: _studCover, ...placement } = bake;
@@ -40827,8 +41180,12 @@ class StudsLandLaterImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -40919,19 +41276,28 @@ it("says why a raised run's generated pier couldn't be imported, in the file err
   });
 }, 180_000);
 
-const ROOF_BRICK = "1 4 40 -311 10 1 0 0 0 1 0 0 0 1 3005.dat";
+const ROOF_BRICK = "1 4 30 -311 -10 1 0 0 0 1 0 0 0 1 3005.dat";
 const BRICK_LDU = 24;
 
 async function myTallCaboose(): Promise<Uint8Array> {
   const official = await pinnedOmrModel("10014-1.mpd");
-  const lines = official.replaceAll("10014 - ", "my tall caboose - ").split("\n");
+  const seated = official
+    .replace(
+      "1 0 -187 -43 -0.04 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "1 0 -182 -43 -0.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+    )
+    .replace(
+      "1 0 187 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "1 0 182 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+    );
+  const lines = seated.replaceAll("10014 - ", "my tall caboose - ").split("\n");
   const car = lines.findIndex((line) => line.startsWith("0 FILE my tall caboose - train car"));
   lines.splice(car + 1, 0, ROOF_BRICK);
   return new TextEncoder().encode(lines.join("\n"));
 }
 
 it("measures the tallest train from every train in the catalog, and again when a user imports a taller one, which it then names", async () => {
-  const { editor } = await raisedEditor([TALLEST_TRAIN]);
+  const { editor } = await startConnectingEditor([TALLEST_TRAIN]);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(1);
   const tallest = () => editor.snapshot().track?.height.tallestTrain ?? null;
@@ -41540,6 +41906,20 @@ it("refuses a train set where its body meets a model over the track and a model 
   });
 }, 180_000);
 
+const OVERHANGING_LOCOMOTIVE = "omr:10133-1";
+const OVERHANGING_LOCOMOTIVE_NAME = "10133-1 Burlington Northern Santa Fe Locomotive";
+const OVERHANGING_WAGON_NAME = "my-overhanging-wagon.ldr";
+const OVERHANGING_WAGON_ITEM = `omr:${OVERHANGING_WAGON_MODEL}`;
+const OVERHANGING_WAGON_LABEL = "my-overhanging-wagon";
+const OVERHANGING_WAGON = new URL(
+  `../../../import/test-data/${OVERHANGING_WAGON_NAME}`,
+  import.meta.url,
+);
+
+async function overhangingWagon(): Promise<Uint8Array> {
+  return readFile(OVERHANGING_WAGON);
+}
+
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;
 
@@ -41557,14 +41937,12 @@ function platformFile(name: string, bricks: number, plates = 0): Uint8Array {
 }
 
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
-  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
-    LOCOMOTIVE.slice(4),
-  ]);
+  const { editor, backend, frame } = await startConnectingEditor();
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
   dragTrack(editor, backend, [-64 * STUD, SECOND_RUN_Z], [64 * STUD, SECOND_RUN_Z]);
   editor.chooseItem(null);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const wagon = await importUserFile(editor, OVERHANGING_WAGON_NAME, await overhangingWagon());
   const low = await importUserFile(
     editor,
     "my-platform.ldr",
@@ -41573,21 +41951,21 @@ it("takes a station platform beside the track under a train body's overhang, set
   const high = await importUserFile(
     editor,
     "my-high-platform.ldr",
-    platformFile("my-high-platform.ldr", UNDER_THE_OVERHANG_BRICKS + 1),
+    platformFile("my-high-platform.ldr", UNDER_THE_OVERHANG_BRICKS + 3),
   );
   const place = settledPlacer(editor, backend);
 
   await heldAlongTrack(editor, backend, frame, low, 0, SECOND_RUN_Z + PLATFORM_CENTRE_LDU);
   editor.click(0, 0, 0);
-  const byPlatform = await place(LOCOMOTIVE, 0, SECOND_RUN_Z);
-  await place(LOCOMOTIVE, 0, 0);
+  const byPlatform = await place(wagon, 0, SECOND_RUN_Z);
+  await place(wagon, 0, 0);
   const lowByTrain = await heldAlongTrack(editor, backend, frame, low, 0, PLATFORM_CENTRE_LDU);
   const highByTrain = await heldAlongTrack(editor, backend, frame, high, 0, -PLATFORM_CENTRE_LDU);
 
   expect({ byPlatform, lowByTrain, highByTrain, trains: editor.snapshot().trains.length }).toEqual({
     byPlatform: { placements: 1, refusedClicks: 0, reason: null },
     lowByTrain: null,
-    highByTrain: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
+    highByTrain: `Cuts through ${OVERHANGING_WAGON_LABEL} standing there`,
     trains: 2,
   });
 }, 180_000);
@@ -41598,7 +41976,7 @@ it("tints a train held by a user's own platform, and so draws its footprint, onc
   const meshes = new Set((await partMeshPaths("standard")).values());
   const gate = new PathGate(new BundleDirectoryFetcher(), meshes);
   const { editor, backend, frame, catalog } = await startEditor(
-    [LOCOMOTIVE.slice(4)],
+    [OVERHANGING_WAGON_MODEL],
     gate,
     [],
     (bound) => {
@@ -41610,17 +41988,17 @@ it("tints a train held by a user's own platform, and so draws its footprint, onc
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [-64 * STUD, SECOND_RUN_Z], [64 * STUD, SECOND_RUN_Z]);
   editor.chooseItem(null);
+  editor.setPlacementMode("precise");
   const platform = await importUserFile(
     editor,
     "my-platform.ldr",
-    platformFile("my-platform.ldr", UNDER_THE_OVERHANG_BRICKS, INTO_THE_BODY_BOX_PLATES),
+    platformFile("my-platform.ldr", UNDER_THE_OVERHANG_BRICKS + 1, INTO_THE_BODY_BOX_PLATES),
   );
-  editor.setPlacementMode("precise");
   await heldAlongTrack(editor, backend, frame, platform, 0, SECOND_RUN_Z + PLATFORM_CENTRE_LDU);
   editor.click(0, 0, 0);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await loadCatalogItem(catalog, OVERHANGING_WAGON_ITEM);
   gate.close((path) => meshes.has(path));
-  await heldAlongTrack(editor, backend, frame, LOCOMOTIVE, 0, SECOND_RUN_Z);
+  await heldAlongTrack(editor, backend, frame, OVERHANGING_WAGON_ITEM, 0, SECOND_RUN_Z);
   const read = () => ({
     waiting: editor.snapshot().hover?.waiting ?? null,
     ghost: backend.verdict?.tone ?? null,
@@ -41632,7 +42010,7 @@ it("tints a train held by a user's own platform, and so draws its footprint, onc
 
   expect({ whileWaiting, landed: read() }).toEqual({
     whileWaiting: {
-      waiting: `Waiting for part shapes to check ${LOCOMOTIVE_LABEL} against my-platform.ldr…`,
+      waiting: `Waiting for part shapes to check ${OVERHANGING_WAGON_LABEL} against my-platform.ldr…`,
       ghost: null,
     },
     landed: { waiting: null, ghost: "fits" },
@@ -41645,7 +42023,7 @@ const THROUGH_TUNNEL_TICKS = 240;
 it("stops a running train before a user's own tunnel too low for it, naming the tunnel, and runs a train on through one tall enough", async () => {
   const sim = new InThreadSim();
   const { editor, backend, frame, container, catalog } = await startEditor(
-    [LOCOMOTIVE.slice(4)],
+    [OVERHANGING_LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
@@ -41659,7 +42037,7 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
   dragTrack(editor, backend, [-64 * STUD, SECOND_RUN_Z], [64 * STUD, SECOND_RUN_Z]);
   editor.chooseItem(null);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
   const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
   const tall = await importUserFile(editor, "my-tunnel.ldr", tunnelFile("my-tunnel.ldr", 12));
   for (const [item, z] of [
@@ -41672,8 +42050,8 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
     }
   }
   const place = settledPlacer(editor, backend);
-  await place(LOCOMOTIVE, 0, 0);
-  await place(LOCOMOTIVE, 0, SECOND_RUN_Z);
+  await place(OVERHANGING_LOCOMOTIVE, 0, 0);
+  await place(OVERHANGING_LOCOMOTIVE, 0, SECOND_RUN_Z);
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
 
@@ -41690,7 +42068,7 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 4,
-    notice: `${LOCOMOTIVE_NAME} stopped at my-low-tunnel.ldr`,
+    notice: `${OVERHANGING_LOCOMOTIVE_NAME} stopped at my-low-tunnel.ldr`,
   });
   expect(underLow).toMatchObject({ blockedBy: "my-low-tunnel.ldr", speedLduPerS: 0 });
   expect(Math.abs(underLow?.xLdu ?? 0)).toBeGreaterThan(0);
@@ -41724,7 +42102,7 @@ function cantileverFile(name: string): Uint8Array {
 it("stops a running train under a user's own long model reaching over the track from far beside it, naming it", async () => {
   const sim = new InThreadSim();
   const { editor, backend, frame, container, catalog } = await startEditor(
-    [LOCOMOTIVE.slice(4)],
+    [OVERHANGING_LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
@@ -41737,7 +42115,7 @@ it("stops a running train under a user's own long model reaching over the track 
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
   editor.chooseItem(null);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
   const cantilever = await importUserFile(
     editor,
     "my-cantilever.ldr",
@@ -41747,7 +42125,7 @@ it("stops a running train under a user's own long model reaching over the track 
     await heldAlongTrack(editor, backend, frame, cantilever, x, CANTILEVER_COLUMN_FROM_TRACK_LDU);
     editor.click(0, 0, 0);
   }
-  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await settledPlacer(editor, backend)(OVERHANGING_LOCOMOTIVE, 0, 0);
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
 
@@ -41762,7 +42140,7 @@ it("stops a running train under a user's own long model reaching over the track 
   expect({ status, placements: editor.snapshot().placements, notice }).toEqual({
     status: "running",
     placements: 2,
-    notice: `${LOCOMOTIVE_NAME} stopped at my-cantilever.ldr`,
+    notice: `${OVERHANGING_LOCOMOTIVE_NAME} stopped at my-cantilever.ldr`,
   });
   expect(train).toMatchObject({ blockedBy: "my-cantilever.ldr", speedLduPerS: 0 });
   expect(Math.abs(train?.xLdu ?? 0) + (train?.lengthLdu ?? 0) / 2).toBeLessThan(TUNNEL_ALONG_LDU);
@@ -41855,7 +42233,7 @@ it("closes an oval drawn in one stroke around a builder's own cottage, every end
 
 async function rampedLoop(sim: InThreadSim) {
   const started = await startEditor(
-    [LOCOMOTIVE.slice(4)],
+    [OVERHANGING_LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
@@ -41924,8 +42302,8 @@ it("runs a train whole laps of a loop that ramps up over generated piers and bac
   const { editor, backend, container, catalog } = await rampedLoop(sim);
   const track = editor.snapshot().track;
   const piers = placedImports(editor).length;
-  await loadCatalogItem(catalog, LOCOMOTIVE);
-  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, LOOP_RADIUS_LDU);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
+  await settledPlacer(editor, backend)(OVERHANGING_LOCOMOTIVE, 0, LOOP_RADIUS_LDU);
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
   const frame = everyAnimationFrame();
@@ -41978,8 +42356,8 @@ it("stands each switch lever at its own rail top: a switch dropped into the rais
   const onRaised = holdAndClick(editor, backend, RIGHT_SWITCH, [0, -LOOP_RADIUS_LDU]);
   editor.raiseTrack(-RAMP_CLIMB_PLATES);
   editor.chooseItem(null);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
-  await settledPlacer(editor, backend)(LOCOMOTIVE, -SWITCH_X_LDU, LOOP_RADIUS_LDU);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
+  await settledPlacer(editor, backend)(OVERHANGING_LOCOMOTIVE, -SWITCH_X_LDU, LOOP_RADIUS_LDU);
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
   const frame = everyAnimationFrame();
@@ -42003,11 +42381,11 @@ it("stands each switch lever at its own rail top: a switch dropped into the rais
 it("sets a train on raised track and on a ramp where it fits, drawn on their rails", async () => {
   const sim = new InThreadSim();
   const { editor, backend, catalog } = await rampedLoop(sim);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await loadCatalogItem(catalog, OVERHANGING_LOCOMOTIVE);
   const place = settledPlacer(editor, backend);
-  await place(LOCOMOTIVE, 0, LOOP_RADIUS_LDU);
+  await place(OVERHANGING_LOCOMOTIVE, 0, LOOP_RADIUS_LDU);
   const placed = editor.snapshot().placements;
-  const onRaised = await place(LOCOMOTIVE, 0, -LOOP_RADIUS_LDU);
+  const onRaised = await place(OVERHANGING_LOCOMOTIVE, 0, -LOOP_RADIUS_LDU);
   const groundTrain = bodiesOnSide(backend, 1);
   const raisedTrain = bodiesOnSide(backend, -1);
   const heights = drawnHeights(backend);
@@ -42018,17 +42396,17 @@ it("sets a train on raised track and on a ramp where it fits, drawn on their rai
   );
   const bothStanding = trainsOf(editor);
   editor.undo(0);
-  const onRamp = await place(LOCOMOTIVE, RAMP_MIDDLE_LDU, -LOOP_RADIUS_LDU);
+  const onRamp = await place(OVERHANGING_LOCOMOTIVE, RAMP_MIDDLE_LDU, -LOOP_RADIUS_LDU);
 
   expect(onRaised).toEqual({ placements: placed, refusedClicks: 0, reason: null });
   expect(onRamp).toEqual({ placements: placed, refusedClicks: 0, reason: null });
   expect(bothStanding).toEqual([
-    [LOCOMOTIVE, true],
-    [LOCOMOTIVE, true],
+    [OVERHANGING_LOCOMOTIVE, true],
+    [OVERHANGING_LOCOMOTIVE, true],
   ]);
   expect(trainsOf(editor)).toEqual([
-    [LOCOMOTIVE, true],
-    [LOCOMOTIVE, true],
+    [OVERHANGING_LOCOMOTIVE, true],
+    [OVERHANGING_LOCOMOTIVE, true],
   ]);
   expect(raisedTrain).toHaveLength(groundTrain.length);
   expect(lifted.length).toBeGreaterThan(0);
@@ -42559,7 +42937,7 @@ function brickTopPlatform(): Uint8Array {
 }
 
 function sessionEditor(repository: MemoryRepository) {
-  return startImportingEditor(() => repository, [LOCOMOTIVE.slice(4)]);
+  return startImportingEditor(() => repository, [OVERHANGING_LOCOMOTIVE.slice(4)]);
 }
 
 function savedIn(editor: IEditor): Promise<void> {
@@ -42647,7 +43025,7 @@ async function freshlyComputed(
 it("keeps track support, clearance, blocking and the trains after every edit of a seeded session exactly as a fresh editor computes them from the saved world, through an official baseplate, a user's platform, brick and off-lattice run, a standing train, raised and ground strokes, switch lays and throws, model moves and removals, undo, redo and reloads", async () => {
   const repository = new MemoryRepository();
   let session = await sessionEditor(repository);
-  await loadCatalogItem(session.catalog, LOCOMOTIVE);
+  await loadCatalogItem(session.catalog, OVERHANGING_LOCOMOTIVE);
   const platform = await importUserFile(session.editor, "my-platform.ldr", brickTopPlatform());
   const brick = await importUserFile(
     session.editor,
@@ -42735,7 +43113,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     await place(platform, ...platformAt);
     raisedStroke(0, 0);
     draw([-RUN_HALF_LDU, TRAIN_RUN_Z], [RUN_HALF_LDU, TRAIN_RUN_Z]);
-    await place(LOCOMOTIVE, 0, TRAIN_RUN_Z);
+    await place(OVERHANGING_LOCOMOTIVE, 0, TRAIN_RUN_Z);
     draw([-RUN_HALF_LDU, BRICK_RUN_Z], [RUN_HALF_LDU, BRICK_RUN_Z]);
     await place(brick, ...brickAt);
     laySwitchAt(editor, backend, ...SWITCH_AT);
@@ -42836,7 +43214,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       }
       case "train removed or placed":
         if (editor.snapshot().trains.length > 0) editor.removeTrain(0, 0);
-        else await place(LOCOMOTIVE, 0, TRAIN_RUN_Z);
+        else await place(OVERHANGING_LOCOMOTIVE, 0, TRAIN_RUN_Z);
         break;
       case "undo":
         editor.undo(0);
@@ -42882,7 +43260,9 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     const blocks = [...observed.atGround, ...observed.aboveGroundTrack];
     if (blocks.some((block) => block?.on.includes("my-brick.ldr"))) seen.brickBlocks++;
     if (blocks.some((block) => block?.on.includes("my-platform.ldr"))) seen.platformBlocks++;
-    if (observed.aboveGroundTrack.some((block) => block?.on.includes(LOCOMOTIVE_NAME))) {
+    if (
+      observed.aboveGroundTrack.some((block) => block?.on.includes(OVERHANGING_LOCOMOTIVE_NAME))
+    ) {
       seen.trainBlocks++;
     }
     previous = observed;
@@ -43789,7 +44169,6 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
-      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
@@ -48934,6 +49313,69 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it.each([
+  ["a framed copy of the pinned 2150-1", true],
+  ["a builder's own file with the same corrected lines", false],
+])(
+  "credits the pieces a layout import takes from %s as Modified from OMR only when its bytes come from the pinned file",
+  async (_source, framed) => {
+    const station = "2150-1";
+    const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+    const { editor, backend, container } = await startEditor(
+      [station],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          ),
+    );
+    const context = await container.get(PART_BUNDLE_LOADER).importContext("standard");
+    const sha256 = await contentSha256(pinned);
+    const errata = context.omrErrata?.files[sha256] ?? [];
+    const corrected = withRecordedErrata(new TextDecoder().decode(pinned), {
+      model: station,
+      errata,
+    });
+    const bytes = framed
+      ? frameVariantFile(
+          { sha256, name: `${station}.mpd`, bytes: pinned },
+          { text: corrected, customFiles: [] },
+          [0, 0, 160],
+        ).bytes
+      : new TextEncoder().encode(
+          corrected
+            .split("\n")
+            .flatMap((line, at) => (at === 0 ? [line, "0 my own station"] : [line]))
+            .join("\n"),
+        );
+    const name = framed ? `${station} at 0 0 10.ldr` : "my-station.mpd";
+    expect(await editor.importLayoutFile({ name, bytes })).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    backend.aim(4000, 2000);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().placements).toBeGreaterThan(0), {
+      timeout: 60_000,
+    });
+    editor.chooseItem(null);
+    const world = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    const imported = world.ok ? credited(world.value.credits).imported : [];
+    const modified = imported.filter((line) => line.startsWith("    Modified from OMR, line "));
+
+    expect(errata).toHaveLength(3);
+    expect(modified).toHaveLength(framed ? errata.length : 0);
+  },
+  240_000,
+);
 
 it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();

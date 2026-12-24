@@ -1059,7 +1059,7 @@ fn run(args: &Args) -> Result<(), String> {
         }
         let (vehicles, vehicle_issue): (Vec<Vehicle>, Option<String>) =
             match baker.vehicles(&drawn, &drawn_faces, &rails) {
-                Ok(detected) => (detected, None),
+                Ok((detected, issue)) => (detected, issue),
                 Err(VehiclesError::Detection(refusal)) => {
                     eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
                     (Vec::new(), Some(refusal.to_string()))

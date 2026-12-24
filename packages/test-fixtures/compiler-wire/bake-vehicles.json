@@ -1,31 +1,31 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [72723,48],
-      "columnBottom": [4707,780],
-      "columnTop": [5487,780],
-      "flat": [4707,0],
-      "footingCell": [6267,0],
-      "footingInstance": [6267,0],
-      "footprint": [4707,0],
-      "partBoxes": [22763,49488],
-      "partCell": [6267,8248],
-      "partInstance": [14515,8248],
-      "unenclosed": [4707,0],
-      "vehicleBody": [72359,364],
-      "visibleBits": [72251,108]
+      "bogieInstances": [63580,48],
+      "columnBottom": [3164,960],
+      "columnTop": [4124,960],
+      "flat": [3164,0],
+      "footingCell": [5084,0],
+      "footingInstance": [5084,0],
+      "footprint": [3164,0],
+      "partBoxes": [19580,43488],
+      "partCell": [5084,7248],
+      "partInstance": [12332,7248],
+      "unenclosed": [3164,0],
+      "vehicleBody": [63184,396],
+      "visibleBits": [63068,116]
     },
     "cover": {
-      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-970.0,-60.0],"size":[65,6]},
-      "coveredStuds": 148,
-      "keptOpenBelow": 176,
-      "studs": 844
+      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-920.0,-80.0],"size":[60,8]},
+      "coveredStuds": 156,
+      "keptOpenBelow": 184,
+      "studs": 908
     },
-    "glyph": [0,4707],
-    "instances": 103,
+    "glyph": [0,3164],
+    "instances": 111,
     "lattice": {
-      "aabb": {"max":[315.0,175.0,60.0],"min":[-955.0,-8.0,-60.0]},
-      "phase": [0,10],
+      "aabb": {"max":[280.0,175.0,65.0],"min":[-920.0,-8.0,-65.0]},
+      "phase": [10,10],
       "phaseLayerAgreeing": 32,
       "phaseLayerStuds": 32,
       "phaseLayerY": 39.0
@@ -36,17 +36,17 @@
     "status": "baked",
     "vehicles": [
       {
-        "body": [0,53],
+        "body": [0,57],
         "bogies": [
-          {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
-          {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
+          {"axles":[[90.0,21.0,0.0],[190.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
+          {"axles":[[-190.0,21.0,0.0],[-90.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
         ],
-        "ends": [315.0,-315.0],
+        "ends": [280.0,-280.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
-          "face": [315.0,59.0,0.0],
-          "instance": 5,
+          "face": [270.0,59.0,0.0],
+          "instance": 7,
           "obsoleteSources": [
             "parts/73092.dat",
             "parts/2959c01.dat",
@@ -97,8 +97,8 @@
         ],
         "rearCoupler": {
           "bogie": null,
-          "face": [-315.0,59.0,0.0],
-          "instance": 10,
+          "face": [-270.0,59.0,0.0],
+          "instance": 14,
           "obsoleteSources": [
             "parts/73092.dat",
             "parts/2959c01.dat",
@@ -108,25 +108,25 @@
           ]
         },
         "wheelsets": [
-          {"centre":[80.0,21.0,0.0],"instance":2},
-          {"centre":[200.0,21.0,0.0],"instance":3},
-          {"centre":[-200.0,21.0,0.0],"instance":7},
-          {"centre":[-80.0,21.0,0.0],"instance":8}
+          {"centre":[90.0,21.0,0.0],"instance":2},
+          {"centre":[190.0,21.0,0.0],"instance":3},
+          {"centre":[-190.0,21.0,0.0],"instance":9},
+          {"centre":[-90.0,21.0,0.0],"instance":10}
         ],
         "yaw": 0.0
       },
       {
-        "body": [53,38],
+        "body": [57,42],
         "bogies": [
-          {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
-          {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
+          {"axles":[[90.0,21.0,0.0],[190.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
+          {"axles":[[-190.0,21.0,0.0],[-90.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
         ],
-        "ends": [315.0,-315.0],
+        "ends": [280.0,-280.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
-          "face": [315.0,59.0,0.0],
-          "instance": 64,
+          "face": [270.0,59.0,0.0],
+          "instance": 70,
           "obsoleteSources": [
             "parts/73092.dat",
             "parts/2959c01.dat",
@@ -189,8 +189,8 @@
         ],
         "rearCoupler": {
           "bogie": null,
-          "face": [-315.0,59.0,0.0],
-          "instance": 69,
+          "face": [-270.0,59.0,0.0],
+          "instance": 77,
           "obsoleteSources": [
             "parts/73092.dat",
             "parts/2959c01.dat",
@@ -200,10 +200,10 @@
           ]
         },
         "wheelsets": [
-          {"centre":[80.0,21.0,0.0],"instance":61},
-          {"centre":[200.0,21.0,0.0],"instance":62},
-          {"centre":[-200.0,21.0,0.0],"instance":66},
-          {"centre":[-80.0,21.0,0.0],"instance":67}
+          {"centre":[90.0,21.0,0.0],"instance":65},
+          {"centre":[190.0,21.0,0.0],"instance":66},
+          {"centre":[-190.0,21.0,0.0],"instance":72},
+          {"centre":[-90.0,21.0,0.0],"instance":73}
         ],
         "yaw": 0.0
       }
@@ -211,39 +211,8 @@
   },
   "request": {
     "library": {
-      "absent": [
-        "8/1-4chrd.dat",
-        "8/4-4ndis.dat",
-        "p/8/8/1-4chrd.dat",
-        "p/8/8/1-4cyli.dat",
-        "p/8/8/1-4cylo.dat",
-        "p/8/8/1-4edge.dat",
-        "p/8/8/2-4cyli.dat",
-        "p/8/8/2-4cylo.dat",
-        "p/8/8/2-4edge.dat",
-        "p/8/8/3-4disc.dat",
-        "p/8/8/4-4cyli.dat",
-        "p/8/8/4-4cylo.dat",
-        "p/8/8/4-4disc.dat",
-        "p/8/8/4-4edge.dat",
-        "p/8/8/4-4ndis.dat",
-        "p/8/8/4-4ring2.dat",
-        "parts/8/1-4chrd.dat",
-        "parts/8/2-4cyli.dat",
-        "parts/8/2-4cylo.dat",
-        "parts/8/2-4edge.dat",
-        "parts/8/3-4disc.dat",
-        "parts/8/4-4cyli.dat",
-        "parts/8/4-4cylo.dat",
-        "parts/8/4-4disc.dat",
-        "parts/8/4-4edge.dat",
-        "parts/8/4-4ndis.dat",
-        "parts/8/4-4ring2.dat"
-      ],
-      "files": [
-        {"bytes":[24471,333],"path":"p/8/1-4chrd.dat"},
-        {"bytes":[24804,598],"path":"p/8/4-4ndis.dat"}
-      ],
+      "absent": ["p/parts/2879.dat","parts/parts/2879.dat"],
+      "files": [],
       "key": "compiler-wire-corpus"
     },
     "request": {
@@ -268,21 +237,21 @@
       }
     },
     "segments": {
-      "drawn": [4707,103],
-      "faceCaps": [11376,437],
-      "faceDirections": [10502,437],
-      "faceGenders": [10939,437],
-      "faceGroups": [12250,1384],
-      "faceParts": [4810,412],
-      "facePieces": [23597,874],
-      "faceSectionCodes": [15386,483],
-      "faceSectionLengths": [19733,3864],
-      "faceSectionSizes": [15869,3864],
-      "faceSectionStarts": [13634,1752],
-      "faceSixteenths": [5258,5244],
-      "faceSlides": [11813,437],
-      "faceStarts": [5222,36],
-      "source": [0,4707]
+      "drawn": [5045,111],
+      "faceCaps": [12588,496],
+      "faceDirections": [11596,496],
+      "faceGenders": [12092,496],
+      "faceGroups": [13580,1561],
+      "faceParts": [5156,444],
+      "facePieces": [26343,992],
+      "faceSectionCodes": [17129,542],
+      "faceSectionLengths": [22007,4336],
+      "faceSectionSizes": [17671,4336],
+      "faceSectionStarts": [15141,1988],
+      "faceSixteenths": [5644,5952],
+      "faceSlides": [13084,496],
+      "faceStarts": [5600,44],
+      "source": [0,5045]
     }
   }
 }

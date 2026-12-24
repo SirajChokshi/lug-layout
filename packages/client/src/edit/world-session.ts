@@ -159,6 +159,7 @@ import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
+import { omrErrataOf } from "../catalog/recorded-corrections.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const NO_SOURCES: ReadonlyArray<string> = [];
@@ -3034,9 +3035,10 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const imported = this.importedModelCredits(edited.importedCredits());
+      const loadedCredits = await this.loadCredits();
+      const imported = await this.importedModelCredits(edited.importedCredits(), loadedCredits);
       const credits = this.credits.exportText(
-        creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
+        creditsForExport(loadedCredits, edited.placedCredits(), imported),
       );
       await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
@@ -3099,18 +3101,25 @@ export class WorldSession implements IWorldSession {
 
   private importedModelCredits(
     models: ReadonlyArray<WorldImportCredit>,
-  ): ReadonlyArray<ImportedModelCredit> {
+    credits: Pick<CreditsView, "pinnedOmrErrata">,
+  ): Promise<ReadonlyArray<ImportedModelCredit>> {
     const unique = new Map(bySha256(models).map((model) => [model.sha256, model]));
-    return [...unique.values()].map((model) => ({
-      name: this.loadedImport(model.sha256).name,
-      sha256: model.sha256,
-      authors: [...new Set(model.credit.sections.map((section) => section.author))],
-      licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
-      parts:
-        model.parts === null
-          ? null
-          : { custom: byReference(model.parts.custom), library: byReference(model.parts.library) },
-    }));
+    return Promise.all(
+      [...unique.values()].map(async (model) => ({
+        name: this.loadedImport(model.sha256).name,
+        sha256: model.sha256,
+        authors: [...new Set(model.credit.sections.map((section) => section.author))],
+        licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
+        errata: await omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
+        parts:
+          model.parts === null
+            ? null
+            : {
+                custom: byReference(model.parts.custom),
+                library: byReference(model.parts.library),
+              },
+      })),
+    );
   }
 
   async importWorld(bytes: Uint8Array, fileName: string = WORLD_FILE): Promise<boolean> {
@@ -3232,7 +3241,7 @@ export class WorldSession implements IWorldSession {
     ]);
     const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
-    const credited = this.importedModelCredits([...imported, ...trainImports]);
+    const credited = await this.importedModelCredits([...imported, ...trainImports], loadedCredits);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const event = this.events.event();
@@ -3450,8 +3459,13 @@ export class WorldSession implements IWorldSession {
         const { placements, track, placed, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
         const manifest = worldManifest(this.freshHeader(kitName.value), shards.map(shardEntry));
+        const loadedCredits = await this.loadCredits();
         const credits = this.credits.exportText(
-          creditsForExport(await this.loadCredits(), placed, this.importedModelCredits(imported)),
+          creditsForExport(
+            loadedCredits,
+            placed,
+            await this.importedModelCredits(imported, loadedCredits),
+          ),
         );
         const imports = this.loadedImports(shards, []);
         const bytes = this.repository.packArchive({

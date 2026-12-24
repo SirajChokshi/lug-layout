@@ -903,7 +903,10 @@ fn bake(
     let closure = BakeClosure {
         stud_primitives: inputs.stud_primitives,
         records,
-        vehicles: None,
+        vehicles: inputs
+            .vehicles
+            .zip(inputs.faces.as_ref())
+            .map(|(vehicles, faces)| (vehicles, faces.of_instances())),
     };
     let requested = match missing_bake_files(library, drawn, &closure) {
         Ok(requested) => requested,
@@ -1110,7 +1113,7 @@ fn bake_drawn(
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
         Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
-            Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
+            Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
             Err(error) => (None, Some(error.to_string())),
         },
     };

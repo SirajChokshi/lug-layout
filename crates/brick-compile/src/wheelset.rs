@@ -172,14 +172,10 @@ fn tread_of(
     }
     let width = |chain: &SideBand| chain.outer - chain.inner;
     let widest = chains.iter().map(width).max()?;
-    match chains
-        .iter()
+    chains
+        .into_iter()
         .filter(|chain| width(chain) == widest)
-        .collect::<Vec<_>>()[..]
-    {
-        [tread] => Some(*tread),
-        _ => None,
-    }
+        .min_by_key(|chain| chain.inner)
 }
 
 fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Option<SideWheel> {
@@ -238,9 +234,10 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
     }
     members.sort_unstable();
     members.dedup();
-    let wheels: Vec<SideWheel> = merged(spans)
-        .into_iter()
-        .filter_map(|[start, end]| {
+    let runs = merged(spans);
+    let wheels: Vec<SideWheel> = runs
+        .iter()
+        .filter_map(|&[start, end]| {
             let on_run: Vec<SideBand> = members
                 .iter()
                 .filter(|band| start <= band.inner && band.outer <= end)
@@ -251,8 +248,21 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
         .collect();
     match wheels[..] {
         [wheel] => Some(wheel),
+        [] => wheel_across_unmeasured_gaps(&members, runs.first()?[0], axle_radius),
         _ => None,
     }
+}
+
+fn wheel_across_unmeasured_gaps(
+    members: &[SideBand],
+    start: i64,
+    axle_radius: i32,
+) -> Option<SideWheel> {
+    let wheel = wheel_on_run(members, start, if start == 0 { axle_radius } else { 0 })?;
+    members
+        .iter()
+        .all(|band| band.outer <= wheel.flange[1] || band.inner >= wheel.tread[0])
+        .then_some(wheel)
 }
 
 fn placed(wheel: SideWheel, centre: i64, side: Side) -> Option<Wheel> {

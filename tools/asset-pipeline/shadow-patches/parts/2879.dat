@@ -1,0 +1,8 @@
+0 LDCad shadow info for "Train Wheel with Open Centre for Wheel Bogie"
+
+0 Author: Brick Railroad project additions
+0 !LICENSE CC BY-SA 4.0, see CAreadme.txt
+
+0 !HISTORY 2026-12-23 {Brick Railroad} Measured from kulits/ldraw-parts@c70360d1 geometry
+
+0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.375 10] [slide=true] [pos=0 0 8] [ori=1 0 0 0 0 1 0 -1 0]

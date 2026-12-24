@@ -1,5 +1,7 @@
 import {
   blueBrickParts,
+  correctedPinnedOmr,
+  withoutByteOrderMark,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -144,7 +146,19 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
+            .then(async ({ compiler }) =>
+              layoutParts(
+                compiler,
+                message.fileName,
+                (
+                  await correctedPinnedOmr(
+                    message.text,
+                    message.omrErrata ?? null,
+                    message.sourceSha256,
+                  )
+                )?.text ?? withoutByteOrderMark(message.text),
+              ),
+            )
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),

@@ -521,6 +521,14 @@ impl ExactRational {
         }
     }
 
+    pub fn abs(&self) -> ExactRational {
+        if self.sign() == Ordering::Less {
+            self.neg()
+        } else {
+            self.clone()
+        }
+    }
+
     pub fn sign(&self) -> Ordering {
         self.numerator.sign().cmp(&num_bigint::Sign::NoSign)
     }

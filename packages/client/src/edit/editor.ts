@@ -380,6 +380,8 @@ import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
+import { contentSha256 } from "@brr/storage";
+import { derivedOmrSource, withOmrSource } from "../catalog/recorded-corrections.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
@@ -1008,6 +1010,7 @@ export interface NotRunningModelView {
   readonly label: string;
   readonly reason: string;
   readonly placed: number;
+  readonly runs?: boolean;
 }
 
 export interface ModuleUpdateView {
@@ -1138,6 +1141,7 @@ export interface EditorSnapshot
   readonly trains: ReadonlyArray<RailTrainView>;
   readonly notRunning: ReadonlyArray<NotRunningModelView>;
   readonly heldVehicleIssue: string | null;
+  readonly heldVehicleRuns?: boolean;
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
@@ -3438,6 +3442,19 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
+function quarterTurn(yaw: number): number {
+  return ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
+}
+
+interface RefusedPlacement {
+  readonly refId: number;
+  readonly colorId: number;
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}
+
 interface RestoredConsists {
   readonly poses: ReadonlyArray<ConsistPose>;
   readonly unresolved: ReadonlyArray<ConsistRecordV1>;
@@ -3749,6 +3766,7 @@ export class Editor implements IEditor, IEditedWorld {
     trains: [],
     notRunning: [],
     heldVehicleIssue: null,
+    heldVehicleRuns: false,
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
@@ -6490,18 +6508,38 @@ export class Editor implements IEditor, IEditedWorld {
     if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
-      const result = { kind: "already", file: file.name, item: added.item } as const;
+      const refId = this.catalog.itemRefId(added.item);
+      const imported = refId === null ? null : this.catalog.placeables()[refId];
+      const vehicleIssue = imported ? this.catalog.vehicleIssue(imported) : null;
+      const result = {
+        kind: "already",
+        file: file.name,
+        item: added.item,
+        ...(vehicleIssue === null ? {} : { vehicleIssue }),
+        ...(imported && vehicleIssue !== null && this.catalog.playModel(imported)
+          ? { vehicleRuns: true }
+          : {}),
+      } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
     const view = this.state.modelImport;
     const ours = view?.item === added.item ? view : undefined;
     const realSetUnread = ours?.realSetUnread;
+    const refId = this.catalog.itemRefId(added.item);
+    const imported = refId === null ? null : this.catalog.placeables()[refId];
+    const vehicleIssue =
+      ours?.report?.vehicleIssue ?? (imported ? this.catalog.vehicleIssue(imported) : null);
     const listed = {
       kind: "added",
       file: file.name,
       item: added.item,
       ...(realSetUnread === undefined ? {} : { realSetUnread }),
+      ...(vehicleIssue === null ? {} : { vehicleIssue }),
+      ...(vehicleIssue !== null &&
+      (ours?.report?.vehicleRuns || (imported && this.catalog.playModel(imported)))
+        ? { vehicleRuns: true }
+        : {}),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
     return {
@@ -6624,8 +6662,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const pieces: LayoutPiece[] = [];
     const unplaced: UnplacedPiece[] = [];
+    const omr = await derivedOmrSource(
+      { sha256: await contentSha256(file.bytes), name: file.name, bytes: file.bytes },
+      await this.catalog.pinnedOmrErrata(),
+    );
     for (const part of read.parts) {
-      const piece = await this.layoutPiece(part);
+      const piece = await this.layoutPiece(part, omr);
       if ("reason" in piece) unplaced.push(piece);
       else pieces.push(piece);
     }
@@ -6923,8 +6965,12 @@ export class Editor implements IEditor, IEditedWorld {
     return { refId, placeable: this.placeableAt(refId) };
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
-    const bytes = new TextEncoder().encode(part.text);
+  private async layoutPiece(
+    part: LayoutPart,
+    omr: string | null,
+  ): Promise<LayoutPiece | UnplacedPiece> {
+    const written = new TextEncoder().encode(part.text);
+    const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
       { name: part.name, bytes },
       "quiet",
@@ -7539,6 +7585,7 @@ export class Editor implements IEditor, IEditedWorld {
       activeItem: placeable?.id ?? null,
       pendingItem: null,
       heldVehicleIssue: placeable ? this.catalog.vehicleIssue(placeable) : null,
+      heldVehicleRuns: placeable ? this.catalog.playModel(placeable) !== null : false,
       hover: this.hoverView(),
       snap,
       ghostRot: this.placeRot,
@@ -12042,7 +12089,7 @@ export class Editor implements IEditor, IEditedWorld {
     const train = { pose };
     for (const { refId, reversed } of consistMembers(pose)) {
       const placeable = this.placeableAt(refId);
-      const model = this.catalog.playModel(placeable);
+      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
       if (!model) return null;
       this.requestMeshes(placeable);
       members.push({ model, reversed, train });
@@ -12179,20 +12226,35 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private notRunningAtConsists = -1;
+
   private notRunningModels(): ReadonlyArray<NotRunningModelView> {
-    if (this.notRunningAt === this.placed.version) return this.state.notRunning;
+    if (
+      this.notRunningAt === this.placed.version &&
+      this.notRunningAtConsists === this.consists.size
+    )
+      return this.state.notRunning;
     this.notRunningAt = this.placed.version;
+    this.notRunningAtConsists = this.consists.size;
     const byItem = new Map<string, NotRunningModelView>();
-    for (const { placeable } of this.placed.models()) {
+    const note = (placeable: Placeable): void => {
       const reason = this.catalog.vehicleIssue(placeable);
-      if (reason === null) continue;
+      if (reason === null) return;
       const known = byItem.get(placeable.id);
       byItem.set(placeable.id, {
         item: placeable.id,
         label: placeable.label,
         reason,
         placed: (known?.placed ?? 0) + 1,
+        ...(this.catalog.playModel(placeable) ? { runs: true } : {}),
       });
+    };
+    for (const { placeable } of this.placed.models()) note(placeable);
+    for (const handle of this.consists.consists()) {
+      for (const refId of vehicleRefs(handle.pose)) {
+        const placeable = this.placeableAt(refId);
+        if (this.catalog.standingModel(placeable)) note(placeable);
+      }
     }
     return [...byItem.values()];
   }
@@ -17439,11 +17501,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     this.syncModelTrack();
     this.railsChanged();
-    for (const consist of restored.value.consists) {
-      const handle = this.consists.add(consist);
-      this.consistRefs.set(handle, this.history.adoptConsist(handle));
-      this.parkConsist(handle);
-    }
+    this.restoreConsists(restored.value.consists);
     this.refreshTrains();
     this.facts.flush(this.factUpdates);
     const fullRebuild = new PlanDelta();
@@ -17530,6 +17588,93 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { poses, unresolved: unresolvedConsists } };
   }
 
+  private restoreConsists(consists: ReadonlyArray<ConsistPose>): void {
+    for (const consist of consists) {
+      const split = this.splitRefused(consist);
+      for (const pose of split.poses) {
+        const handle = this.consists.add(pose);
+        this.consistRefs.set(handle, this.history.adoptConsist(handle));
+        this.parkConsist(handle);
+      }
+      const handles = split.refused.map((model) =>
+        this.world.add(
+          model.refId,
+          model.colorId,
+          model.x,
+          model.z,
+          model.yPlates,
+          model.rot,
+          0,
+          null,
+        ),
+      );
+      this.placed.addAll(
+        handles.flatMap((handle) => {
+          const placeable = this.catalog.placeables()[handle.refId];
+          return placeable ? [{ placement: this.history.adopt(handle), handle, placeable }] : [];
+        }),
+      );
+      for (const handle of handles) {
+        const placeable = this.catalog.placeables()[handle.refId];
+        if (!placeable) continue;
+        this.requestMeshes(placeable);
+        this.requestFarModel(placeable);
+      }
+    }
+  }
+
+  private splitRefused(pose: ConsistPose): {
+    readonly poses: ConsistPose[];
+    readonly refused: RefusedPlacement[];
+  } {
+    const members = consistMembers(pose);
+    const placeableOf = (refId: number) => this.catalog.placeables()[refId] ?? null;
+    const runs = members.map(({ refId }) => {
+      const placeable = placeableOf(refId);
+      return placeable === null || this.catalog.playModel(placeable) !== null;
+    });
+    if (runs.every(Boolean)) return { poses: [pose], refused: [] };
+    const train = { pose };
+    const trainMembers = members.flatMap(({ refId, reversed }) => {
+      const placeable = placeableOf(refId);
+      if (!placeable) return [];
+      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
+      return model ? [{ model, reversed, train }] : [];
+    });
+    const saved =
+      trainMembers.length === members.length
+        ? this.railYard.savedMembers(pose, trainMembers)
+        : null;
+    const poses: ConsistPose[] = [];
+    const refused: RefusedPlacement[] = [];
+    let from = 0;
+    while (from < members.length) {
+      const running = runs[from] === true;
+      let to = from + 1;
+      while (to < members.length && (runs[to] === true) === running) to++;
+      if (running) {
+        const anchor = from === 0 ? pose.anchor : (saved?.[from]?.front ?? pose.anchor);
+        poses.push(consistOf(members.slice(from, to), anchor, from === 0 ? pose.name : undefined));
+      } else {
+        for (let member = from; member < to; member++) {
+          const memberRef = members[member];
+          const at = saved?.[member];
+          if (!memberRef || !at) continue;
+          refused.push({
+            refId: memberRef.refId,
+            colorId: memberRef.colorId,
+            x: Math.round(at.x),
+            z: Math.round(at.z),
+            yPlates: at.yPlates,
+            rot: quarterTurn(at.modelYaw),
+          });
+        }
+      }
+      from = to;
+    }
+    return { poses, refused };
+  }
+
   async addArrived(
     worldName: string,
     notes: Pick<StoredContents, "notes" | "document"> | null,
@@ -17580,11 +17725,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
     this.railsChanged();
-    for (const pose of trains.value.poses) {
-      const handle = this.consists.add(pose);
-      this.consistRefs.set(handle, this.history.adoptConsist(handle));
-      this.parkConsist(handle);
-    }
+    this.restoreConsists(trains.value.poses);
     this.refreshTrains();
     if (carriedTrackChanged) this.facts.noteTrackChanged();
     const delta = this.planDelta;
@@ -17785,7 +17926,7 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     const placeable = this.catalog.placeables()[target.refId];
-    if (placeable && !this.catalog.playModel(placeable)) {
+    if (placeable && !this.catalog.playModel(placeable) && !this.catalog.standingModel(placeable)) {
       issues.push({ path, message: `${placeable.label} has no running gear to stand on rails` });
     }
     return target;

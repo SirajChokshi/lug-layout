@@ -1,8 +1,11 @@
 mod common;
+#[path = "support/library_archive.rs"]
+mod library_archive;
 
 use std::f64::consts::TAU;
 
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table, stud_roundness};
+use brick_compile::wheelset::wheelsets;
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::{Library, Lod};
@@ -10,6 +13,7 @@ use brick_math::trig::{cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_solid::coaxial::RollingSurface;
 use common::{fixture_library, MemoryLibrary};
+use library_archive::Archive;
 use serde_json::{json, Value};
 
 const LICENSE: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt\n";
@@ -641,4 +645,29 @@ fn the_official_train_wheel_reads_its_whole_outward_profile_at_every_lod() {
             .rolling;
         assert_eq!(rolling.as_ref(), Some(&standard));
     }
+}
+
+#[test]
+fn the_9v_train_motor_reads_each_axle_across_its_unmeasured_wheel_faces_and_a_road_rim_reads_none()
+{
+    let mut library = fixture_library();
+    let missing = Archive::pinned("ldraw-library").add_closure(
+        &mut library.0,
+        &["70358.dat".to_string(), "6582.dat".to_string()],
+    );
+    assert_eq!(missing, Vec::<String>::new());
+    let read = |part: &str| {
+        let rolling = compile_part(&library, part, &options(&library, Lod::Standard))
+            .expect("compiles")
+            .rolling
+            .expect("roundness is measured from the studs");
+        wheelsets(&rolling.surfaces)
+    };
+    let motor = read("70358.dat");
+    assert_eq!(motor.len(), 2);
+    for wheel in motor.iter().flat_map(|wheelset| &wheelset.wheels) {
+        assert_eq!(wheel.flange.radius, sixteenths(29.0));
+        assert_eq!(wheel.tread.radii, [sixteenths(19.0); 2]);
+    }
+    assert!(read("6582.dat").is_empty());
 }

@@ -190,11 +190,7 @@ struct Drawn<'a> {
 
 impl Drawn<'_> {
     fn near(&self, a: usize, b: usize) -> bool {
-        a != b
-            && matches!(
-                (self.reach[a], self.reach[b]),
-                (Some(own), Some(other)) if overlaps(&own, &other)
-            )
+        a != b && reaches(self.reach, a, b)
     }
 
     fn join(&self, model: &BakedModel, a: usize, b: usize) -> bool {
@@ -581,7 +577,14 @@ fn translation(instance: &ModelInstance) -> [f64; 3] {
     TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry])
 }
 
-fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
+pub(crate) fn reaches(reach: &[Option<[[f64; 3]; 2]>], a: usize, b: usize) -> bool {
+    matches!(
+        (reach[a], reach[b]),
+        (Some(own), Some(other)) if overlaps(&own, &other)
+    )
+}
+
+pub(crate) fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
     faces.iter().fold(None, |found, face| {
         let origin = instance.matrix.apply(
             face.origin
@@ -600,7 +603,7 @@ fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 
     })
 }
 
-fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
+pub(crate) fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
     (0..3).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 

@@ -109,6 +109,17 @@ function LicenseSection({ group }: { readonly group: LicenseGroup }) {
   );
 }
 
+function ErrataList({ errata }: { readonly errata: CreditsView["sets"][number]["errata"] }) {
+  return errata.map((erratum) => (
+    <details key={erratum.line}>
+      <summary>
+        Line {erratum.line}: <code>{erratum.from}</code> → <code>{erratum.to}</code>
+      </summary>
+      {erratum.summary}
+    </details>
+  ));
+}
+
 function Credits({ credits, view }: { readonly credits: ICredits; readonly view: CreditsView }) {
   return (
     <>
@@ -167,19 +178,36 @@ function Credits({ credits, view }: { readonly credits: ICredits; readonly view:
               <td>{integer.format(set.instances)}</td>
               <td>{integer.format(set.inlinePartsResolved)}</td>
               <td>
-                {set.errata.map((erratum) => (
-                  <details key={erratum.line}>
-                    <summary>
-                      Line {erratum.line}: <code>{erratum.from}</code> → <code>{erratum.to}</code>
-                    </summary>
-                    {erratum.summary}
-                  </details>
-                ))}
+                <ErrataList errata={set.errata} />
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+
+      {view.correctedOmrFiles.length > 0 && (
+        <>
+          <h2>More sets OMR files corrected on import</h2>
+          <table className="sets">
+            <thead>
+              <tr>
+                <th>Set</th>
+                <th>Modified from OMR</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.correctedOmrFiles.map((file) => (
+                <tr key={file.sha256} data-credit-omr-file={file.name}>
+                  <td>{file.name}</td>
+                  <td>
+                    <ErrataList errata={file.errata} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
 
       {view.generated.length > 0 && (
         <>
