@@ -248,17 +248,16 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
         .collect();
     match wheels[..] {
         [wheel] => Some(wheel),
-        [] => wheel_across_unmeasured_gaps(&members, &runs, axle_radius),
+        [] => wheel_across_unmeasured_gaps(&members, runs.first()?[0], axle_radius),
         _ => None,
     }
 }
 
 fn wheel_across_unmeasured_gaps(
     members: &[SideBand],
-    runs: &[[i64; 2]],
+    start: i64,
     axle_radius: i32,
 ) -> Option<SideWheel> {
-    let start = runs.first()?[0];
     let wheel = wheel_on_run(members, start, if start == 0 { axle_radius } else { 0 })?;
     members
         .iter()

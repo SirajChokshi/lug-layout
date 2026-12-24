@@ -418,6 +418,13 @@ pub struct PartSurface<'s> {
 }
 
 impl PartSurface<'_> {
+    fn points(&self, matrix: Affine) -> impl Iterator<Item = Vec3> + '_ {
+        let studs = self.studs.iter();
+        self.body
+            .points(matrix)
+            .chain(studs.flat_map(move |(stud, at)| stud.points(matrix.then(at))))
+    }
+
     fn within(&self, matrix: &Affine, within: Bounds) -> bool {
         self.body.has_surface_within(matrix, within)
             || self
@@ -858,6 +865,7 @@ fn y_up_triangles(triangles: &[Triangle]) -> Vec<Triangle> {
 struct Geometry<'a, L: Library> {
     library: &'a L,
     gear: RunningGear<'a>,
+    surfaces: &'a [&'a PartSurface<'a>],
     bounds: HashMap<String, Bounds>,
     rolling: HashMap<String, Rc<Vec<RollingSurface>>>,
     roundness: Option<Option<Roundness>>,
@@ -871,6 +879,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         Geometry {
             library,
             gear,
+            surfaces: &[],
             bounds: known.bounds,
             rolling: known
                 .rolling
@@ -1463,7 +1472,7 @@ fn joint_of<L: Library>(
             other.part != part && turning.iter().any(|face| engages(poses, face, other))
         }));
         if !receivers.is_empty() {
-            let cut = plate_top(geometry, &poses.instances[part], pivot)?;
+            let cut = plate_top(geometry.surfaces[part], &poses.instances[part], pivot);
             return Ok(Some(Joint {
                 pivot,
                 cut,
@@ -1548,19 +1557,12 @@ fn held_joint(
     })
 }
 
-fn plate_top<L: Library>(
-    geometry: &mut Geometry<L>,
-    placed: &ModelInstance,
-    pivot: Vec3,
-) -> Result<f64, VehicleError> {
-    Ok(geometry
-        .triangles(&placed.part)?
-        .iter()
-        .flat_map(|t| t.points)
-        .map(|p| placed.matrix.apply(ldraw_point_to_y_up(p)))
+fn plate_top(surface: &PartSurface, placed: &ModelInstance, pivot: Vec3) -> f64 {
+    surface
+        .points(placed.matrix)
         .filter(|p| planar_length(p[0] - pivot[0], p[2] - pivot[2]) > PIN_CLEARANCE_LDU)
         .map(|p| p[1])
-        .fold(f64::NEG_INFINITY, f64::max))
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 fn points_level(placed: &ModelInstance, face: &PartFace) -> bool {
@@ -1810,17 +1812,11 @@ fn touching_groups(
 }
 
 fn coupler_instances(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<usize> {
-    instances
-        .iter()
-        .enumerate()
-        .filter(|&(i, placed)| {
-            !coupling_slots(
-                placed,
-                &placed_faces(placed, faces.get(i).copied().unwrap_or_default()),
-            )
-            .is_empty()
+    (0..instances.len())
+        .filter(|&i| {
+            let own = placed_faces(&instances[i], faces.get(i).copied().unwrap_or_default());
+            !coupling_slots(&instances[i], &own).is_empty()
         })
-        .map(|(i, _)| i)
         .collect()
 }
 
@@ -1861,14 +1857,7 @@ fn running<L: Library>(
     let couplers = coupler_instances(instances, faces);
     let mut neighbours = contact_graph(instances, faces);
     uncouple(&mut neighbours, &couplers, &boxes);
-    for assembly in
-        (0..assemblies.len()).filter_map(|i| assemblies[i].as_ref().filter(|a| a.owner == i))
-    {
-        for pair in assembly.members.windows(2) {
-            neighbours[pair[0].instance].push(pair[1].instance);
-            neighbours[pair[1].instance].push(pair[0].instance);
-        }
-    }
+    link_assemblies(&mut neighbours, &assemblies);
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
     for members in components(&neighbours, vec![false; instances.len()]) {
@@ -1990,18 +1979,32 @@ pub fn measured_members<L: Library>(
         let local = geometry.bounds(&placed.part)?;
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    assemble(&mut geometry, instances, &mut lines)?;
-    let mut measured: Vec<usize> = (0..instances.len())
-        .filter(|&i| {
-            let own = placed_faces(&instances[i], faces.get(i).copied().unwrap_or_default());
-            !lines[i].is_empty()
-                || pivot_of(&instances[i], &own).is_some()
-                || !coupling_slots(&instances[i], &own).is_empty()
-        })
-        .collect();
-    measured.sort_unstable();
-    measured.dedup();
-    Ok(measured)
+    let assemblies = assemble(&mut geometry, instances, &mut lines)?;
+    if lines.iter().all(Vec::is_empty) {
+        return Ok(Vec::new());
+    }
+    let mut neighbours = contact_graph(instances, faces);
+    link_assemblies(&mut neighbours, &assemblies);
+    let couplers = coupler_instances(instances, faces);
+    Ok(components(&neighbours, vec![false; instances.len()])
+        .into_iter()
+        .filter(|group| group.iter().any(|&i| !lines[i].is_empty()))
+        .flatten()
+        .filter(|i| !lines[*i].is_empty() || couplers.contains(i))
+        .collect())
+}
+
+fn link_assemblies(neighbours: &mut [Vec<usize>], assemblies: &[Option<Assembly>]) {
+    for (i, assembly) in assemblies.iter().enumerate() {
+        for pair in assembly
+            .iter()
+            .filter(|a| a.owner == i)
+            .flat_map(|a| a.members.windows(2))
+        {
+            neighbours[pair[0].instance].push(pair[1].instance);
+            neighbours[pair[1].instance].push(pair[0].instance);
+        }
+    }
 }
 
 pub fn detect_vehicles<L: Library>(
@@ -2012,7 +2015,10 @@ pub fn detect_vehicles<L: Library>(
     gear: RunningGear,
     known: KnownParts,
 ) -> Result<(Vec<Vehicle>, Option<String>), VehicleError> {
-    let mut geometry = Geometry::new(library, gear, known);
+    let mut geometry = Geometry {
+        surfaces,
+        ..Geometry::new(library, gear, known)
+    };
     let running = running(&mut geometry, instances, faces, surfaces)?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     let mut issues: Vec<String> = Vec::new();
@@ -3068,13 +3074,8 @@ fn analyse<L: Library>(
             if !coupling {
                 continue;
             }
-            let points: Vec<Vec3> = geometry
-                .triangles(&instances[i].part)?
-                .iter()
-                .flat_map(|t| t.points)
-                .map(|p| frame.local(instances[i].matrix.apply(ldraw_point_to_y_up(p))))
-                .collect();
-            let centroid_ahead = points.iter().map(|p| p[0]).sum::<f64>() > 0.0;
+            let points = geometry.surfaces[i].points(instances[i].matrix);
+            let centroid_ahead = points.map(|p| frame.local(p)[0]).sum::<f64>() > 0.0;
             let (slot, guide) = if centroid_ahead {
                 (&mut front_coupler, &guides[0])
             } else {
