@@ -349,7 +349,14 @@ export {
   TRACK_SEGMENT,
   placementLabel,
 } from "./plan/plan-rows.ts";
-export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export {
+  CURVE_OUTLINES,
+  PlanDelta,
+  RUN_ALONE,
+  RUN_SELECTED,
+  WRITE_ADD,
+  WRITE_UPDATE,
+} from "./plan/plan-delta.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,
@@ -358,7 +365,7 @@ export {
   type PlateHeights,
 } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
-export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export { ALONG_X, ALONG_Z, useSeamEngine } from "./plan/plan-table-edges.ts";
 export {
   MEETING_AXIS,
   MEETING_FLOATS,

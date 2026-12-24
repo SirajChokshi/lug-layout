@@ -9,8 +9,12 @@ import type { CarriedTrack } from "./plan-rules.ts";
 
 export const WRITE_ADD = 0;
 export const WRITE_UPDATE = 1;
+export const CURVE_OUTLINES = new WeakSet<TrackOutline>();
 
 const INITIAL_ENTRIES = 16;
+
+export const RUN_ALONE = 0;
+export const RUN_SELECTED = 1;
 
 function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> {
   if (array.length >= length) return array;
@@ -64,6 +68,7 @@ export class PlanDelta {
   trackRunsWritten = false;
   trackRunCount = 0;
   trackRuns = new Int32Array(INITIAL_ENTRIES);
+  trackRunScopes = new Uint8Array(INITIAL_ENTRIES);
 
   reset(): void {
     this.cleared = false;
@@ -75,6 +80,8 @@ export class PlanDelta {
 
   writeTrackRuns(pieces: number): Int32Array {
     this.trackRuns = roomInt32(this.trackRuns, pieces);
+    this.trackRunScopes = roomUint8(this.trackRunScopes, pieces);
+    this.trackRunScopes.fill(0, 0, pieces);
     this.trackRunCount = pieces;
     this.trackRunsWritten = true;
     return this.trackRuns;

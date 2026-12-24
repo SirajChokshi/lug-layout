@@ -17,6 +17,7 @@ pub const CHECK_ANSWER_WORDS: i32 = 14;
 const CURSOR: u32 = 0;
 const VERDICT: u32 = 1;
 const OVERLAP: u32 = 2;
+const TABLE_SEAM: u32 = 3;
 const QUERY_WORDS: usize = 27;
 const MATE_WORDS: usize = 3;
 const HAS_PINS: u32 = 1;
@@ -89,6 +90,12 @@ pub(crate) fn refusal(out: &mut Vec<u32>, error: CheckError) -> i32 {
 
 impl State {
     pub fn check(&mut self, op: u32, mates: usize) -> i32 {
+        if op == TABLE_SEAM {
+            return match brick_layout::table_seam::staged_rects_cross_seam(&self.floats, mates) {
+                Some(crosses) => i32::from(crosses),
+                None => BAD_CHECK_STAGING,
+            };
+        }
         let Some(op) = op_of(op) else {
             return BAD_CHECK_OP;
         };

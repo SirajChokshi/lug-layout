@@ -51,6 +51,8 @@ import {
   SidingEndFinder,
   type MixedPowerLoops,
   type PlanDelta,
+  CURVE_OUTLINES,
+  RUN_SELECTED,
   type ReversingSections,
   type TrackIssueRows,
   NEAR_MISS_RADIUS_LDU,
@@ -7464,11 +7466,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!edges || !connectors) {
       throw new Error(`track catalog piece ${catalogIndex} has no plan outline`);
     }
-    return new TrackOutline(
+    const outline = new TrackOutline(
       edges,
       pose,
       connectors.map((connector) => connector.pose),
     );
+    if (this.pieces[catalogIndex]?.kind === "curve") CURVE_OUTLINES.add(outline);
+    return outline;
   }
 
   writeIssues(delta: PlanDelta): void {
@@ -7536,7 +7540,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const laid = this.layout.count;
     const runs = delta.writeTrackRuns(laid);
     this.rootRuns(runs, laid);
-    if (this.spansRuns(runs, this.selectedBody, laid)) this.joinBody(runs, laid);
+    if (!this.spansRuns(runs, this.selectedBody, laid)) return;
+    this.joinBody(runs, laid);
+    const scopes = delta.trackRunScopes;
+    for (const piece of this.selectedBody) if (piece < laid) scopes[piece] = RUN_SELECTED;
   }
 
   private rootRuns(runs: Int32Array, laid: number): void {
