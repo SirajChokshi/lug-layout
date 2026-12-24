@@ -1,7 +1,6 @@
 import {
   modelImportText,
   modelImportWarns,
-  replaceOfferText,
   type IEditor,
   type IOutcomes,
   type LeftOutLine,
@@ -113,15 +112,13 @@ function UnloadedList({
 function ModelImportStatus({
   editor,
   view,
-  readOnly,
   retry,
 }: {
   readonly editor: IEditor;
   readonly view: ModelImportView;
-  readonly readOnly: boolean;
   readonly retry: ReadonlyArray<string> | null;
 }) {
-  const { item, replaces, replaced } = view;
+  const { item, replaced } = view;
   return (
     <section
       className="model-import"
@@ -145,16 +142,6 @@ function ModelImportStatus({
           onClick={() => void editor.retryImport()}
         >
           Try again
-        </button>
-      )}
-      {replaces && item !== null && (
-        <button
-          type="button"
-          data-action="replace-placed-copies"
-          disabled={readOnly}
-          onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
-        >
-          {replaceOfferText(replaces)}
         </button>
       )}
       {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
@@ -257,12 +244,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       ))}
       {modelImport && importCurrent && (
-        <ModelImportStatus
-          editor={editor}
-          view={modelImport}
-          readOnly={readOnly}
-          retry={snapshot.importRetry}
-        />
+        <ModelImportStatus editor={editor} view={modelImport} retry={snapshot.importRetry} />
       )}
       {openingFile !== null && (
         <p className="world-note" data-opening-file={openingFile.file}>
