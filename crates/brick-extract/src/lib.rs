@@ -525,7 +525,8 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
 
     pub fn extract(&mut self, path: &str) -> Extraction {
         let mut extraction = self.shadow.snaps(path);
-        let (primitive, issues) = self.primitives.connectors(path);
+        let (primitive, mut issues) = self.primitives.connectors(path);
+        issues.retain(|issue| !matches!(issue, Issue::UndrawnHoleInterior { .. }));
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);
         let candidates = self.primitives.where_open(path);
@@ -533,11 +534,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         extraction.issues.extend(opened.issues);
         extraction.off_lattice.extend(opened.off_lattice);
         merge(&mut extraction, opened.connectors, anchor_and_face_keys);
-        let holes = self.primitives.split_holes(path);
+        let holes = self.primitives.unresolved_pairs(path);
         let split = self.inferred.hole_inner_ends(path, holes);
         extraction.issues.extend(split.issues);
         extraction.off_lattice.extend(split.off_lattice);
-        merge(&mut extraction, split.connectors, anchor_and_face_keys);
+        let holes = covered::drop_inferred_holes_in_pins(&extraction, split.connectors);
+        merge(&mut extraction, holes, anchor_and_face_keys);
         let inferred = self.inferred.infer(path);
         let held: HashSet<Slot> = extraction
             .connectors
