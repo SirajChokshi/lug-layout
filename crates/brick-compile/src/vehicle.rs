@@ -11,7 +11,8 @@ use crate::compile::{standard_rolling, stud_roundness, CompileError};
 use crate::rolling::{read_rolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    ROUND, SPHERE,
 };
 use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
@@ -24,8 +25,8 @@ use brick_math::identify::sixteenths;
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{
-    axis_unit, direction_sign, direction_unit, dot, lattice_direction, ldraw_point_to_y_up, lerp,
-    midpoint, norm, origin, rotate, scale, sub,
+    axis_unit, direction_sign, direction_unit, dot, ldraw_point_to_y_up, lerp, midpoint, norm,
+    origin, rotate, scale, sub,
 };
 use brick_solid::coaxial::{
     across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, Piece,
@@ -83,10 +84,9 @@ impl PartFace {
     fn spins_freely(&self) -> bool {
         !self.sections.is_empty()
             && self.sections.iter().all(|section| {
-                matches!(
-                    section.code,
-                    ROUND | FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT
-                )
+                section.code == ROUND
+                    || section.code == SPHERE
+                    || matches!(section.code, FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT)
             })
     }
 }
@@ -1559,8 +1559,7 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .iter()
         .map(|face| PlacedFace {
             face,
-            direction: direction_unit(face.direction)
-                .and_then(|unit| lattice_direction(rotate(&placed.matrix, unit))),
+            direction: face.turned_direction(&placed.matrix),
             shape: face.shape(),
         })
         .collect()
@@ -1675,7 +1674,7 @@ impl SeenFace {
     fn own(face: &PartFace) -> SeenFace {
         SeenFace {
             origin: face.origin.map(i64::from),
-            direction: face.direction,
+            direction: face.paired_direction(),
         }
     }
 
@@ -1690,7 +1689,7 @@ impl SeenFace {
                 sixteenths(origin[1])?,
                 sixteenths(origin[2])?,
             ],
-            direction: lattice_direction(rotate(pose, direction_unit(face.direction)?))?,
+            direction: face.turned_direction(pose)?,
         })
     }
 
@@ -2463,10 +2462,10 @@ fn explained(
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
     let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
-    let own = (a.face.origin.map(ldu), a.face.direction);
+    let own = (a.face.origin.map(ldu), a.face.paired_direction());
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
-        lattice_direction(rotate(pose, direction_unit(b.face.direction)?))?,
+        b.face.turned_direction(pose)?,
     );
     let ((root, outward), (mouth, opening), male, female) = match (a.face.gender, b.face.gender) {
         (Gender::Male, Gender::Female) => (own, seen, a.face, b.face),

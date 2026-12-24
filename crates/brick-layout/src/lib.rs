@@ -1,8 +1,10 @@
 pub mod axis;
 pub mod bodies;
 pub mod bridge;
+pub mod changes;
 pub mod check;
 pub mod connector;
+pub mod edit_checks;
 pub mod exact_pose;
 pub mod face;
 pub mod ids;
@@ -24,6 +26,7 @@ pub mod sparse;
 pub mod stud_clearance;
 pub mod stud_lattice;
 pub mod stud_plane;
+pub mod stud_rest;
 pub mod support;
 pub mod technic_fit;
 pub mod tiling;

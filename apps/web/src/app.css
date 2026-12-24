@@ -1466,6 +1466,14 @@ button.world-flag {
   color: var(--status-warn);
 }
 
+.checks-held {
+  margin: 0;
+}
+
+.checks-glance.plan-warnings {
+  color: var(--status-warn);
+}
+
 .plan-unchecked {
   color: var(--status-warn);
   font-style: italic;
