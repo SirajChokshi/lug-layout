@@ -121,11 +121,17 @@ fn archive_root(folder: &Path) -> Option<PathBuf> {
 fn extracted_archive(archive: &str, folder: &str) -> PathBuf {
     let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache");
     let pinned = cache.join("catalog").join(archive);
-    let root = cache.join(format!("{folder}-{}", archive_hash(&pinned)));
+    let named = format!("{folder}-{}", archive_hash(&pinned));
+    let shared = cache.join(&named);
+    if shared.join("parts").is_dir() {
+        return shared;
+    }
+    let own = cache.join("connect-tests");
+    let root = own.join(&named);
     if let Some(found) = archive_root(&root) {
         return found;
     }
-    let staging = cache.join(format!("{folder}-staging-{}", std::process::id()));
+    let staging = own.join(format!("{folder}-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).expect("scratch archive folder");
     let status = std::process::Command::new("tar")
