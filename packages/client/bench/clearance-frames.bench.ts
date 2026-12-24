@@ -279,9 +279,7 @@ async function tryPlacing(item: string, x: number, z: number): Promise<boolean> 
 
 async function placeAt(item: string, x: number, z: number): Promise<void> {
   if (!(await tryPlacing(item, x, z))) {
-    throw new Error(
-      `${item} wasn't placed: ${editor.snapshot().lastRefusal?.reason ?? "no reason"}`,
-    );
+    throw new Error(`${item} wasn't placed: ${editor.lastRefusal?.reason ?? "no reason"}`);
   }
 }
 
