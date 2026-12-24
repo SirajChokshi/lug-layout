@@ -1412,7 +1412,7 @@ function playView(play: PlaySnapshot): HintView {
     hints: [
       key("throttle-up", "faster"),
       key("throttle-down", "slower, then back"),
-      key("stop-train", "stop"),
+      key("stop-train", derailed || play.targetLduPerS !== 0 ? "stop" : "start"),
       key("rerail", "rerail"),
       gesture("Click a switch", "throw it"),
       key("play", "leave play"),
