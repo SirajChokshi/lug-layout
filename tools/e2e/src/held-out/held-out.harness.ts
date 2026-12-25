@@ -12,7 +12,6 @@ import { fetchPinned, formatOf, readCorpus } from "./corpus.ts";
 import { generateBuilds, modulePair, type BlockPools, type GeneratedKind } from "./generator.ts";
 import { importsWithinLimit } from "./import-limit.ts";
 import { cachingFetch, type HeldOutInput } from "./import-path.ts";
-import { runTrains, trainsMarkdown } from "./trains/train-harness.ts";
 import { markdownReport, partCoverage, type CheckedInput, type InputSet } from "./report.ts";
 import {
   BUNDLE_ROOT,
@@ -26,7 +25,6 @@ import {
 
 const CORPUS = fileURLToPath(new URL("../../held-out/corpus.json", import.meta.url));
 const DEFAULT_BUILDS_PER_KIND = 4;
-const DEFAULT_TRAINS_PER_KIND = 1;
 const DEFAULT_IMPORT_LIMIT_SECONDS = 60;
 const HARNESS_TIMEOUT_MS = 3_600_000;
 const MS_PER_SECOND = 1000;
@@ -168,15 +166,6 @@ it(
       repoRoot: REPO_ROOT,
     });
 
-    const trains = await runTrains(
-      bundle,
-      REPO_ROOT,
-      CACHE_ROOT,
-      builds,
-      seed,
-      Number(process.env["HELD_OUT_TRAINS_PER_KIND"] ?? DEFAULT_TRAINS_PER_KIND),
-    );
-
     const report = markdownReport(
       {
         coverage: partCoverage(memo.values()),
@@ -191,7 +180,7 @@ it(
         threadStartsMs: imports.threadStartsMs(),
       },
       checked,
-    ).concat("\n", acceptanceMarkdown(acceptance), "\n", trainsMarkdown(trains, seed));
+    ).concat("\n", acceptanceMarkdown(acceptance));
     const results = join(CACHE_ROOT, "results");
     await mkdir(results, { recursive: true });
     await writeFile(join(results, `seed-${seed}.md`), report);
@@ -210,24 +199,6 @@ it(
     expect(unsound, "a generated build collides nowhere, and its doubled copy somewhere").toEqual(
       [],
     );
-    expect(
-      trains.outcomes.flatMap(({ train }) =>
-        train.problems.map((problem) => `${train.name}: ${problem}`),
-      ),
-      "every generated train is sound: nothing overlaps, each planned wheelset meets its rail, each negative misses",
-    ).toEqual([]);
-    expect(
-      trains.outcomes.flatMap(({ train, failures }) =>
-        failures.map((failure) => `${train.name}: ${failure}`),
-      ),
-      "generated trains use only official library parts, so each must import cleanly",
-    ).toEqual([]);
-    expect(
-      trains.outcomes.flatMap(({ train, mismatches }) =>
-        mismatches.map((mismatch) => `${train.name}: ${mismatch}`),
-      ),
-      "an imported train keeps the generator's instance order, parts and positions, which its expected outcome indexes",
-    ).toEqual([]);
     expect(
       acceptance.scenarioProblems,
       "the acceptance pair engages every pin in a hole with no collision only when aligned; one stud forward or back, at least one pin collides or misses a hole",

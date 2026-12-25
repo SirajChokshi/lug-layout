@@ -13,6 +13,7 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
@@ -632,6 +633,7 @@ export class PlanFacts {
     facts[FACT_UNMAPPED_BRICKLINK] = unmapped?.bricklink ?? 0;
     facts[FACT_CUSTOM_PARTS] = this.customPartsOf(model.placeable);
     facts[FACT_NEVER_PRODUCED] = elements?.neverProduced ?? 0;
+    facts[FACT_SET_DRAWN_NEVER_PRODUCED] = elements?.setDrawn ?? 0;
     facts[FACT_EXPLAINED_NEVER_PRODUCED] = elements?.explained ?? 0;
     facts[FACT_UNVERIFIABLE_ELEMENTS] = elements?.unverifiable ?? 0;
     for (let k = 0; k < FACT_STRIDE; k++) {

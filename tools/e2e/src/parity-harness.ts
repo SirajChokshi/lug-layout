@@ -18,7 +18,7 @@ export async function libraryPaths(root: string): Promise<Map<string, string>> {
   return paths;
 }
 
-export function runShard<TResult>(script: string, job: unknown): Promise<TResult> {
+export function runWorker<TResult>(script: string, job: unknown): Promise<TResult> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(script), {
       workerData: job,

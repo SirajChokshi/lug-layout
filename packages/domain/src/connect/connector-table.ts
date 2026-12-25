@@ -9,7 +9,7 @@ export const SOURCE_SHADOW = COMPILER_WIRE.source.shadow;
 const SOURCE_PRIMITIVE = COMPILER_WIRE.source.primitive;
 export const SOURCE_INFERRED = COMPILER_WIRE.source.inferred;
 export const SOURCE_PATCH = COMPILER_WIRE.source.patch;
-export const SOURCES: ReadonlyArray<number> = [
+const SOURCES: ReadonlyArray<number> = [
   SOURCE_SHADOW,
   SOURCE_PRIMITIVE,
   SOURCE_INFERRED,
@@ -17,7 +17,6 @@ export const SOURCES: ReadonlyArray<number> = [
 ];
 export const STATUS_VERIFIED = COMPILER_WIRE.status.verified;
 export const STATUS_UNVERIFIED = COMPILER_WIRE.status.unverified;
-export const STATUSES: ReadonlyArray<number> = [STATUS_VERIFIED, STATUS_UNVERIFIED];
 export const AXIS_FREE = COMPILER_WIRE.free.axis;
 export const AXIS_POS_X = COMPILER_WIRE.axis.posX;
 export const AXIS_NEG_X = COMPILER_WIRE.axis.negX;

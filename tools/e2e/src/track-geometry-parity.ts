@@ -8,7 +8,14 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
 import { bakedRolling, GeometryRails } from "./library-bake-rolling.ts";
-import { printMismatches, runShard } from "./parity-harness.ts";
+import { printMismatches, runWorker } from "./parity-harness.ts";
+import {
+  comparesWholeLibrary,
+  dealtTo,
+  shardName,
+  sweepShard,
+  wholeLibraryShard,
+} from "./sweep-shard.ts";
 
 const LIBRARY_KEY = "track-geometry-parity";
 const PART_FOLDER = "parts/";
@@ -330,12 +337,22 @@ async function main(): Promise<void> {
       thirdParty: { type: "string", default: "../../tools/asset-pipeline/third-party-track.json" },
       vendors: { type: "string", default: "../../.cache/third-party" },
       workers: { type: "string", default: String(availableParallelism()) },
+      shard: { type: "string" },
     },
   });
   const workers = Number(values.workers);
+  const runShard = sweepShard(values.shard);
+  const wholeLibraryLeftTo =
+    runShard === null || comparesWholeLibrary(runShard) ? null : wholeLibraryShard(runShard.count);
+  const wholeLibrary = wholeLibraryLeftTo === null;
   const roots = [values.ldraw];
   const paths = await libraryPaths(values.ldraw);
-  const parts = libraryParts(paths);
+  const library = libraryParts(paths);
+  const parts = dealtTo(runShard, library, (part) => part, "library parts");
+  const share =
+    runShard === null
+      ? ""
+      : ` shard ${shardName(runShard)} (${parts.length} of ${library.length} library parts)`;
   const catalogReport = v.parse(CatalogReport, JSON.parse(await readFile(values.catalog, "utf8")));
   const catalogParts = catalogReport.pieces
     .map((piece) => piece.part)
@@ -377,7 +394,9 @@ async function main(): Promise<void> {
     ),
     "library-survey": surveyRows,
   };
-  const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
+  const nativeCatalog = wholeLibrary
+    ? await native(values.native, { ...catalogQuery, roots, curves: [] })
+    : null;
   const request = await importRequest(
     values,
     catalogParts,
@@ -406,7 +425,7 @@ async function main(): Promise<void> {
   for (const [i, batch] of importBatches.entries()) shardBatches[i % workers]?.push(batch);
   const results = await Promise.all(
     shards.map((ops, shard) =>
-      runShard<ShardResult>(import.meta.url, {
+      runWorker<ShardResult>(import.meta.url, {
         wasm: values.wasm,
         ldraw: values.ldraw,
         catalogParts,
@@ -417,12 +436,23 @@ async function main(): Promise<void> {
   );
   const wasmSeconds = (performance.now() - wasmStarted) / 1000;
 
-  const wasmCatalog = await new WasmTrackGeometry(
-    new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm))),
-    paths,
-  ).answer(catalogQuery);
+  const wasmCatalog = wholeLibrary
+    ? await new WasmTrackGeometry(
+        new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm))),
+        paths,
+      ).answer(catalogQuery)
+    : null;
 
   const mismatches: string[] = [];
+  const wholeLibraryCompared = async (): Promise<string> => {
+    const catalogIdentical = isDeepStrictEqual(nativeCatalog, wasmCatalog);
+    if (!catalogIdentical) mismatches.push(`catalog of ${catalogParts.join(", ")}: differs`);
+    const measured = await measuredImports(values, request);
+    mismatches.push(...measured.mismatches);
+    if (measured.measured === 0)
+      mismatches.push("no third-party curve imports as a measured curve");
+    return `${measured.identical} of ${measured.rows} third-party curves imported as a user's own part (${measured.measured} measured as curves), and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}`;
+  };
   const counts = PER_PART_OPS.map((op) => {
     const result = compared(
       op,
@@ -438,14 +468,13 @@ async function main(): Promise<void> {
     results.flatMap((shard) => shard.imports),
   );
   mismatches.push(...imports.mismatches);
-  const catalogIdentical = isDeepStrictEqual(nativeCatalog, wasmCatalog);
-  if (!catalogIdentical) mismatches.push(`catalog of ${catalogParts.join(", ")}: differs`);
-  const measured = await measuredImports(values, request);
-  mismatches.push(...measured.mismatches);
-  if (measured.measured === 0) mismatches.push("no third-party curve imports as a measured curve");
+  const whole =
+    wholeLibraryLeftTo === null
+      ? await wholeLibraryCompared()
+      : `the third-party curves and the catalog of ${catalogParts.length} pieces left to shard ${shardName(wholeLibraryLeftTo)}`;
 
   process.stdout.write(
-    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, ${measured.identical} of ${measured.rows} third-party curves imported as a user's own part (${measured.measured} measured as curves), and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
+    `track geometry parity${share}: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, ${whole}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
   );
   printMismatches(mismatches);
   if (mismatches.length > 0 || imports.identical === 0) process.exitCode = 1;
