@@ -1,3 +1,4 @@
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
 import type { PlanRegionContext } from "@brr/domain";
@@ -18,6 +19,8 @@ import type { Placeable } from "./placeable.ts";
 import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;
@@ -152,6 +155,7 @@ async function started(): Promise<Started> {
   const check = new HeldPlanCheck(
     (held, at) => trackWorld.carriedTrackAt(held, at),
     (held) => trackWorld.carriedInstances(held),
+    planTestKernel,
   );
   return { check, plans: container.get(PLAN_SERVICE), models };
 }
@@ -372,7 +376,7 @@ it.each(LAYOUTS)(
 );
 
 function footingFront(placeable: Placeable): number {
-  const shape = new PlanShapes().of(placeable, 0, NO_INSTANCES);
+  const shape = new PlanShapes(planTestKernel).of(placeable, 0, NO_INSTANCES);
   if (shape === null) throw new Error(`${placeable.id} has no plan shape`);
   const { footing } = shape;
   let front = Number.NEGATIVE_INFINITY;
