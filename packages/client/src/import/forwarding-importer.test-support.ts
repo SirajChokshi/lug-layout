@@ -11,7 +11,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
-import type { IModelImporter } from "./worker-model-importer.ts";
+import type { IModelImporter, ModelFile } from "./worker-model-importer.ts";
 
 export class ForwardingImporter implements IModelImporter {
   constructor(protected readonly inner: IModelImporter) {}
@@ -74,6 +74,10 @@ export class ForwardingImporter implements IModelImporter {
 
   warmCompiler(): Promise<void> {
     return this.inner.warmCompiler();
+  }
+
+  prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void> {
+    return this.inner.prefetchRecords(files, lod);
   }
 
   cancelImports(): void {

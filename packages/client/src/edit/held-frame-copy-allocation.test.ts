@@ -59,6 +59,8 @@ class RestCopyImporter extends ForwardingImporter {
 
   override cancelImports(): void {}
 
+  override async prefetchRecords(): Promise<void> {}
+
   override importText(
     fileName: string,
     text: string,

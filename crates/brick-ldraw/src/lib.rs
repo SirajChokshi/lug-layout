@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod authored;
+mod buffer_exchange;
 pub mod colors;
 pub mod exact_tree;
 pub mod flatten;

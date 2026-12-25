@@ -33,4 +33,6 @@ So a regression only those catch reaches `main` and is found after the merge. `p
 
 PRs land one at a time with `pnpm land <number>`. When `main` has moved since the check, it merges `main` locally without committing, runs lint and typecheck on the result, undoes the merge, and lands only if they pass. It doesn't run the tests on the merged result, which `main`'s run does.
 
+It squashes the PR. For a PR that combines separate changes, `--keep-commits` lands a merge commit instead, so each commit can be reverted alone.
+
 `ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.

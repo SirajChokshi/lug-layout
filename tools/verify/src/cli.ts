@@ -4,10 +4,11 @@ import { creditProblems } from "./attribution.ts";
 import { changeBetween, commitsBetween, git, inputHashes, isAncestor, succeeds } from "./git.ts";
 import {
   latestCheck,
+  merge,
   newestFinishedMainCheck,
   openPullRequestOf,
   pullRequest,
-  squash,
+  type MergeMethod,
 } from "./github.ts";
 import { runSteps } from "./run.ts";
 import { laneJobs, leftToMain, stepsFor, type Change } from "./steps.ts";
@@ -127,7 +128,7 @@ function tryWithMain(mainTip: string): void {
   }
 }
 
-function land(number: number, fixesMain: boolean): void {
+function land(number: number, fixesMain: boolean, method: MergeMethod): void {
   const pull = pullRequest(number);
   refuseUnless(pull.state === "open" && !pull.draft, `#${number} isn't open and ready`);
   refuseUnless(pull.base.ref === MAIN, `#${number} targets ${pull.base.ref}, not ${MAIN}`);
@@ -146,7 +147,7 @@ function land(number: number, fixesMain: boolean): void {
     .toReversed()
     .map((commit) => commit.message)
     .join("\n\n");
-  squash(number, pull.head.sha, pull.title, message);
+  merge(number, pull.head.sha, method, pull.title, message);
   stdout.write(`landed #${number}\n`);
 }
 
@@ -157,9 +158,12 @@ async function main(): Promise<void> {
   if (command === "lane") return runLane(args[0]);
   if (command === "check") return check(env["NEEDS"] ?? "{}");
   const number = Number(args.find((arg) => /^\d+$/.test(arg)));
-  if (command === "land" && number > 0) return land(number, args.includes("--fixes-main"));
+  if (command === "land" && number > 0) {
+    const method = args.includes("--keep-commits") ? "merge" : "squash";
+    return land(number, args.includes("--fixes-main"), method);
+  }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request> [--fixes-main]",
+    "usage: cli.ts run | plan | lane <lane> | check | land <pull request> [--fixes-main] [--keep-commits]",
   );
 }
 
