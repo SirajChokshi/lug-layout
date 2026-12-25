@@ -4562,6 +4562,19 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
   private readonly copyBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  private readonly fillBeside = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  private readonly fillAlignHead = new Int32Array(9);
+  private fillAlignNeighbours = new Int32Array(64);
+  private readonly fillAligned = new Int32Array(3);
+  private fillBaseYPlates = 0;
+  private readonly fillCellMin: [number, number, number] = [0, 0, 0];
+  private readonly fillCellMax: [number, number, number] = [0, 0, 0];
+  private readonly fillCellBox = { min: this.fillCellMin, max: this.fillCellMax };
+  private readonly fillAlignInput = {
+    head: this.fillAlignHead,
+    neighbours: this.fillAlignNeighbours,
+    count: 0,
+  };
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly laidSets = new Map<string, FixedLaidSet>();
   private syncedLaidSets: ReadonlyArray<LatticeStudSet> | null = null;
@@ -7912,7 +7925,11 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const fill = this.fillTool;
     if (fill?.drafting) {
-      if (this.groundHit(ndcX, ndcY) && fill.drag(this.hitX, this.hitZ)) this.previewFill(fill);
+      if (this.groundHit(ndcX, ndcY)) {
+        const moved = fill.drag(this.hitX, this.hitZ);
+        const aligned = fill.previewing && this.alignFill(fill);
+        if (moved || aligned) this.previewFill(fill);
+      }
       return;
     }
     if (this.measure?.drafting) {
@@ -13979,7 +13996,57 @@ export class Editor implements IEditor, IEditedWorld {
     const gridLdu = this.state.fillGridStuds * STUD_LDU;
     const anchor = this.fillAnchor(placeable);
     fill.begin(placeable.cells, this.ghostRot, gridLdu, anchor, this.hitX, this.hitZ);
+    this.fillBaseYPlates = anchor.copyYPlates ?? this.query.placement?.pose.yPlates ?? 0;
+    this.alignFill(fill);
     return true;
+  }
+
+  private alignFill(fill: FillTool): boolean {
+    if (fill.copyYPlates !== null || !fill.start(this.fillAlignHead)) return false;
+    const kernel = this.layoutKernel.kernel;
+    if (kernel === null) throw new Error("the layout engine isn't loaded");
+    const head = this.fillAlignHead;
+    head[8] = this.fillBaseYPlates;
+    const area = this.copyBox;
+    area.minX = (head[4] ?? 0) - (head[2] ?? 0);
+    area.maxX = (head[6] ?? 0) + (head[2] ?? 0);
+    area.minZ = (head[5] ?? 0) - (head[3] ?? 0);
+    area.maxZ = (head[7] ?? 0) + (head[3] ?? 0);
+    area.minY = Number.NEGATIVE_INFINITY;
+    area.maxY = Number.POSITIVE_INFINITY;
+    const models = this.tileModels;
+    const count = this.placed.over(area, models);
+    if (this.fillAlignNeighbours.length < count * 6) {
+      this.fillAlignNeighbours = new Int32Array(count * 12);
+    }
+    const beside = this.fillAlignNeighbours;
+    const layers = this.layers.table();
+    let kept = 0;
+    for (let m = 0; m < count; m++) {
+      const model = models[m];
+      if (!model || layers.isHidden(model.handle.layer)) continue;
+      const { x, z, yPlates, rot } = model.handle;
+      const cells = model.placeable.cells;
+      const lo = this.fillCellMin;
+      const hi = this.fillCellMax;
+      lo[0] = cells.cellX0 * STUD_LDU;
+      lo[2] = cells.cellZ0 * STUD_LDU;
+      hi[0] = (cells.cellX0 + cells.width) * STUD_LDU;
+      hi[2] = (cells.cellZ0 + cells.depth) * STUD_LDU;
+      const box = writePosedWorldBox(this.fillCellBox, x, z, 0, rot, this.fillBeside);
+      beside[kept * 6] = box.minX;
+      beside[kept * 6 + 1] = box.minZ;
+      beside[kept * 6 + 2] = box.maxX;
+      beside[kept * 6 + 3] = box.maxZ;
+      beside[kept * 6 + 4] = yPlates;
+      beside[kept * 6 + 5] = yPlates + cells.heightPlates;
+      kept++;
+    }
+    const input = this.fillAlignInput;
+    input.neighbours = beside;
+    input.count = kept;
+    kernel.tileAlign(input, this.fillAligned);
+    return fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
   }
 
   private fillAnchor(placeable: Placeable): FillAnchor {
@@ -14036,7 +14103,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private fillDragEnd(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
-    if (this.groundHit(ndcX, ndcY)) fill.drag(this.hitX, this.hitZ);
+    if (this.groundHit(ndcX, ndcY)) {
+      const moved = fill.drag(this.hitX, this.hitZ);
+      const aligned = fill.previewing && this.alignFill(fill);
+      if (moved || aligned) this.previewFill(fill);
+    }
     const started = fill.previewing;
     fill.end();
     if (fill.cancelled) return;
@@ -14307,7 +14378,8 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (!fill?.drafting || fill.cancelled || !placeable) return;
     const gridLdu = this.state.fillGridStuds * STUD_LDU;
-    if (fill.reframe(placeable.cells, this.ghostRot, gridLdu)) this.previewFill(fill);
+    const reframed = fill.reframe(placeable.cells, this.ghostRot, gridLdu);
+    if (this.alignFill(fill) || reframed) this.previewFill(fill);
   }
 
   private settleFill(fill: FillTool, placeable: Placeable): SettledFill {
