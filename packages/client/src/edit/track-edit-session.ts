@@ -760,6 +760,8 @@ export class TrackEditSession implements ITrackEditSession {
   private verdictsBands = -1;
   private verdictsLayers: LayerTable | null = null;
   private readonly endMarkers = new TrackEndMarkers();
+  private endsShown: Record<"targets" | "misses" | "joinables", ReadonlyArray<number>> | null =
+    null;
   private lastEditView: TrackEditView | null = null;
   private lastTrack: TrackView | null = null;
   private trackDrawing: TrackDrawing | null = null;
@@ -1820,11 +1822,10 @@ export class TrackEditSession implements ITrackEditSession {
   layersChanged(): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    if (!this.endMarkers.layersChanged(track, this.layers.table())) {
-      this.showTrackEnds(NO_ENDS, NO_ENDS);
-      return;
-    }
-    this.backend.setTrackEnds(this.endMarkers.shownEnds(), this.endMarkers.shownJoins());
+    const shown = this.endsShown;
+    this.endMarkers.layersChanged(track, this.layers.table());
+    if (shown) this.showTrackEnds(shown.targets, shown.misses, shown.joinables);
+    else this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
 
   resetWorld(): void {
@@ -2063,8 +2064,14 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
+    const shown = this.endsShown ?? { targets, misses, joinables };
+    shown.targets = targets;
+    shown.misses = misses;
+    shown.joinables = joinables;
+    this.endsShown = shown;
+    this.endMarkers.setLayers(this.layers.table());
     this.backend.setTrackEnds(
-      this.endMarkers.show(track, targets, misses, joinables),
+      this.endMarkers.show(track, targets, misses, joinables, this.layers.table()),
       this.endMarkers.shownJoins(),
     );
   }
@@ -2343,7 +2350,7 @@ export class TrackEditSession implements ITrackEditSession {
       joins: track.joinedPairs(),
       coincidentEndIssues: track.coincidentEndIssues(),
       gaps: track.gaps(),
-      switches: track.switchLevers(),
+      switches: track.shownSwitchLevers(),
       held: this.heldView(track),
       drag,
       extend,

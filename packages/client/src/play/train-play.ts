@@ -1,10 +1,17 @@
 import { rigidLift, type ConsistHandle } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
-import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  PROJECTED_IN_VIEW,
+  PROJECTION_FLOATS,
+  RAY_FLOATS,
+  SCENE_BACKEND,
+  type ISceneBackend,
+} from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
 import { inject, injectable } from "inversify";
 import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
+import type { ILayerService } from "../layers/layer-service.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
 import { memberVehicles as membersVehicles, type ConsistVehicle } from "../sim/consist.ts";
@@ -14,6 +21,7 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
   EDITOR,
   EDITOR_CAMERA,
+  LAYER_SERVICE,
   OUTCOMES,
   PLACEABLE_CATALOG,
   RAIL_YARD,
@@ -244,6 +252,36 @@ function footprintDistance(
   return Math.max(Math.abs(along) - half, Math.abs(across) - halfWidth);
 }
 
+function taggedVehicle(train: RunningTrain): number {
+  const count = train.bodies.consist.vehicles.length;
+  const middle = (count - 1) / 2;
+  let best = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let k = 0; k < count; k++) {
+    if (!train.bodies.shown(k)) continue;
+    const distance = Math.abs(k - middle);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = k;
+    }
+  }
+  return best;
+}
+
+function everyVehicleShown(train: RunningTrain): boolean {
+  for (let k = 0; k < train.bodies.consist.vehicles.length; k++) {
+    if (!train.bodies.shown(k)) return false;
+  }
+  return true;
+}
+
+function trainShown(train: RunningTrain): boolean {
+  for (let k = 0; k < train.bodies.consist.vehicles.length; k++) {
+    if (train.bodies.shown(k)) return true;
+  }
+  return false;
+}
+
 interface RunningTrain {
   readonly members: ReadonlyArray<TrainMember>;
   readonly handle: ConsistHandle;
@@ -289,6 +327,7 @@ export class TrainPlay implements ITrainPlay {
   private readonly listeners = new Set<() => void>();
   private state: PlaySnapshot = IDLE;
   private running: RunningTrain[] = [];
+  private layersWereHidden = false;
   private layout: SimFrameLayout | null = null;
   private rails: RailTrack | null = null;
   private looping = false;
@@ -319,7 +358,11 @@ export class TrainPlay implements ITrainPlay {
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+    @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "subscribe">,
   ) {
+    layers.subscribe(() => {
+      if (this.state.status === "running") this.poseVehicles();
+    });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
   }
 
@@ -787,7 +830,9 @@ export class TrainPlay implements ITrainPlay {
     const count = Math.min(switches.length, Math.floor(out.length / PROJECTION_FLOATS));
     for (let s = 0; s < count; s++) {
       const view = switches[s];
-      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+      const at = s * PROJECTION_FLOATS;
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, at);
+      if (this.rails?.switchHidden(s)) out[at + PROJECTED_IN_VIEW] = 0;
     }
   }
 
@@ -800,15 +845,18 @@ export class TrainPlay implements ITrainPlay {
     for (let t = 0; t < count; t++) {
       const train = this.running[t];
       if (!train) continue;
-      const at = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
+      const tagged = taggedVehicle(train);
+      const at = layout.vehiclePoseStart + (train.firstVehicle + tagged) * layout.vehiclePoseFloats;
+      const partly = tagged !== 0 || !everyVehicleShown(train);
       this.backend.projectToNdc(
-        this.trainX(frame.data, layout, train),
+        partly ? (frame.data[at] ?? 0) : this.trainX(frame.data, layout, train),
         this.railHead(frame.data, layout, train, train.firstVehicle) +
           rigidLift(frame.data, at, BODY),
-        this.trainZ(frame.data, layout, train),
+        partly ? (frame.data[at + 1] ?? 0) : this.trainZ(frame.data, layout, train),
         out,
         t * PROJECTION_FLOATS,
       );
+      if (!trainShown(train)) out[t * PROJECTION_FLOATS + PROJECTED_IN_VIEW] = 0;
     }
   }
 
@@ -838,6 +886,7 @@ export class TrainPlay implements ITrainPlay {
       const train = this.running[t];
       if (!train) continue;
       for (let k = 0; k < train.vehicleLengths.length; k++) {
+        if (!train.bodies.shown(k)) continue;
         const at = layout.vehiclePoseStart + (train.firstVehicle + k) * layout.vehiclePoseFloats;
         const distance = footprintDistance(
           frame.data,
@@ -863,7 +912,7 @@ export class TrainPlay implements ITrainPlay {
     let bestDistance = SWITCH_PICK_RADIUS_LDU;
     for (let s = 0; s < rails.sites.length; s++) {
       const site = rails.sites[s];
-      if (!site) continue;
+      if (!site || rails.switchHidden(s)) continue;
       const distance = Math.hypot(site.x - x, site.z - z);
       if (distance <= bestDistance) {
         bestDistance = distance;
@@ -1046,6 +1095,7 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.rails;
     if (!frame || !layout || !rails) return;
     const data = frame.data;
+    const layersHidden = this.yard.anyLayerHidden();
     for (let t = 0; t < this.running.length; t++) {
       const train = this.running[t];
       if (!train) continue;
@@ -1056,6 +1106,9 @@ export class TrainPlay implements ITrainPlay {
         const at = layout.vehiclePoseStart + v * layout.vehiclePoseFloats;
         const off = data[layout.bogiesOffTrackStart + v] ?? 0;
         const onRails = this.railHead(data, layout, train, v) - train.bodies.railTopY(k);
+        if (layersHidden) {
+          train.bodies.followLayers(k, rails, data[layout.vehicleEdgeStart + v] ?? -1);
+        } else if (this.layersWereHidden) train.bodies.show(k, true);
         if (off === 0) {
           train.bodies.onRails(k, data, at, onRails);
           continue;
@@ -1077,5 +1130,6 @@ export class TrainPlay implements ITrainPlay {
         );
       }
     }
+    this.layersWereHidden = layersHidden;
   }
 }
