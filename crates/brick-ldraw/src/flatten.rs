@@ -14,6 +14,8 @@ use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
 
 pub const INHERIT_COLOR: u32 = 16;
 const MAX_DEPTH: usize = 64;
+pub const MAX_TRIANGLES: usize = 2_000_000;
+pub const MAX_LINES: usize = 4_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Triangle {
@@ -152,6 +154,7 @@ impl Flattened {
 pub enum FlattenError {
     Unresolved { reference: String, from: String },
     TooDeep { path: String },
+    TooManyShapes { path: String },
 }
 
 pub struct Flattener<'a, L: Library + ?Sized> {
@@ -168,6 +171,19 @@ pub struct Flattener<'a, L: Library + ?Sized> {
     first_unresolved: Option<FlattenError>,
     root: String,
     malformed: Vec<MalformedGeometry>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Expansion {
+    triangles: usize,
+    lines: usize,
+}
+
+impl Expansion {
+    fn add(&mut self, other: Expansion) {
+        self.triangles = self.triangles.saturating_add(other.triangles);
+        self.lines = self.lines.saturating_add(other.lines);
+    }
 }
 
 struct Frame {
@@ -315,11 +331,71 @@ impl<'a, L: Library + ?Sized> Flattener<'a, L> {
                 Exactness::Off
             },
         };
-        let walked = self.walk(path, &file, &frame, &mut out);
+        let walked = self
+            .expansion(path, &file, 0, &mut HashMap::new(), &mut out)
+            .and_then(|expanded| {
+                if expanded.triangles > MAX_TRIANGLES || expanded.lines > MAX_LINES {
+                    return Err(FlattenError::TooManyShapes {
+                        path: path.to_string(),
+                    });
+                }
+                self.walk(path, &file, &frame, &mut out)
+            });
         match (self.first_unresolved.take(), walked) {
             (Some(error), _) | (None, Err(error)) => Err(error),
             (None, Ok(())) => Ok(out),
         }
+    }
+
+    fn expansion(
+        &mut self,
+        path: &str,
+        file: &LdrawFile,
+        depth: usize,
+        counted: &mut HashMap<String, Option<Expansion>>,
+        out: &mut Flattened,
+    ) -> Result<Expansion, FlattenError> {
+        if let Some(Some(known)) = counted.get(path) {
+            return Ok(*known);
+        }
+        if depth > MAX_DEPTH || counted.insert(path.to_string(), None).is_some() {
+            return Err(FlattenError::TooDeep {
+                path: path.to_string(),
+            });
+        }
+        let mut total = Expansion::default();
+        for line in &file.lines {
+            total.add(Expansion {
+                triangles: triangles_drawn(line),
+                lines: 1,
+            });
+            let Line::Subfile { reference, .. } = line else {
+                continue;
+            };
+            if self.is_stud(reference) {
+                continue;
+            }
+            if let Some((child_path, child)) = self.child(reference, path, out) {
+                total.add(self.expansion(&child_path, &child, depth + 1, counted, out)?);
+            }
+        }
+        counted.insert(path.to_string(), Some(total));
+        Ok(total)
+    }
+
+    fn child(
+        &mut self,
+        reference: &str,
+        from: &str,
+        out: &mut Flattened,
+    ) -> Option<(String, Rc<LdrawFile>)> {
+        let found = self
+            .resolve(reference)
+            .and_then(|path| self.load(&path, out).map(|file| (path, file)));
+        if found.is_none() {
+            self.unresolved(reference, from);
+        }
+        found
     }
 
     fn unresolved(&mut self, reference: &str, from: &str) {
@@ -415,12 +491,7 @@ impl<'a, L: Library + ?Sized> Flattener<'a, L> {
                         }
                         continue;
                     }
-                    let Some(child_path) = self.resolve(reference) else {
-                        self.unresolved(reference, path);
-                        continue;
-                    };
-                    let Some(child) = self.load(&child_path, out) else {
-                        self.unresolved(reference, path);
+                    let Some((child_path, child)) = self.child(reference, path, out) else {
                         continue;
                     };
                     if let Some(shape) = self.unit_shape(&child_path, &child) {
@@ -518,6 +589,14 @@ impl<'a, L: Library + ?Sized> Flattener<'a, L> {
             }
         }
         Ok(())
+    }
+}
+
+fn triangles_drawn(line: &Line) -> usize {
+    match line {
+        Line::Triangle { .. } => 1,
+        Line::Quad { .. } => 2,
+        _ => 0,
     }
 }
 

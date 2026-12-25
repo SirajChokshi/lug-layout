@@ -7,6 +7,7 @@ use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
 use brick_ldraw::flatten::{
     ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
+    MAX_LINES, MAX_TRIANGLES,
 };
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
@@ -94,6 +95,12 @@ impl std::fmt::Display for CompileError {
             }
             CompileError::Flatten(FlattenError::TooDeep { path }) => {
                 write!(f, "sub-file nesting too deep at {path}")
+            }
+            CompileError::Flatten(FlattenError::TooManyShapes { path }) => {
+                write!(
+                    f,
+                    "{path} draws more than {MAX_TRIANGLES} triangles or {MAX_LINES} lines once its sub-files are expanded"
+                )
             }
             CompileError::Unofficial { path, ldraw_org } => {
                 write!(
