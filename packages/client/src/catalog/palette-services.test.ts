@@ -1783,10 +1783,7 @@ describe("palette drag", () => {
     drag.end();
     const beforeLoad = placedItems(editor);
     await vi.waitFor(() => expect(placedItems(editor)).toHaveLength(1), PART_LOAD_WAIT);
-    await vi.waitFor(
-      () => expect(editor.snapshot().activeItem).toBe(CROSSROADS),
-      PART_LOAD_WAIT,
-    );
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).toBe(CROSSROADS), PART_LOAD_WAIT);
 
     drag.startPick(() => placer.place(hit.part, other));
     drag.end();
