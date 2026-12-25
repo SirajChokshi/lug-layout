@@ -260,6 +260,33 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_walkway_from_the_lowest_road_top_that_stands_whatever_a_cell_with_no_top_is_flagged(
+    ) {
+        let whole = surface_of(&["........", "ssssssss", "  ...   "]);
+        let mut road = whole.road.clone();
+        let gap = whole.top.iter().position(|&top| top == NO_TOP).unwrap();
+        road[gap] = 1;
+        let flagged = RoadSurface::new(
+            0,
+            whole.min_x as i32,
+            whole.min_z as i32,
+            whole.columns,
+            whole.rows,
+            SurfaceCells {
+                top: whole.top.clone(),
+                stud: whole.stud.clone(),
+                road,
+                occupied: whole.occupied.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(flagged.lowest_road_top, Some(i64::from(PLATE * SIXTEENTHS)));
+        assert_eq!(flagged.stamps[0].lowest_road_top, flagged.lowest_road_top);
+        assert_eq!(flagged.street_sides(), whole.street_sides());
+        assert_eq!(whole.street_sides().len(), 1);
+    }
+
+    #[test]
     fn turns_with_the_model_a_quarter_turned_model_has_its_street_sides_a_quarter_turned() {
         let mut seed: u64 = 0x5eed;
         let mut random = move |below: usize| {
