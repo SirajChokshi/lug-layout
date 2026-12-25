@@ -5,6 +5,7 @@ import { sizeText } from "../edit/size-labels.ts";
 import {
   continuesNumber,
   normalizedSearchText,
+  qualityRank,
   scoredQuality,
   searchWords,
   stem,
@@ -385,12 +386,15 @@ export class PaletteIndex {
     this.indexed = sorted.map((entry) => {
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
-      const named = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
-        .map(searchWords)
-        .map(withSpellings);
-      const ownWords = [...withStems(named.flat()), ...(first ? sizeWords(first) : [])];
+      const named = [
+        entry.title,
+        CATEGORY_LABEL[entry.category],
+        ...(extra.get(entry.key) ?? []),
+      ].map(searchWords);
+      const spelt = named.map(withSpellings);
+      const ownWords = [...withStems(spelt.flat()), ...(first ? sizeWords(first) : [])];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
-      const phrases = [...named, ...filed];
+      const phrases = [...named, ...spelt, ...filed];
       return {
         entry,
         numbers: [
@@ -502,8 +506,22 @@ export class PaletteIndex {
       return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0, quality: "exact" }));
     }
     return pool
-      .flatMap((indexed) => this.match(indexed, terms) ?? [])
-      .toSorted((a, b) => b.score - a.score);
+      .flatMap((indexed) => this.bestMatch(indexed, query) ?? [])
+      .toSorted(
+        (a, b) =>
+          b.score - a.score ||
+          PALETTE_CATEGORIES.indexOf(a.entry.category) -
+            PALETTE_CATEGORIES.indexOf(b.entry.category),
+      );
+  }
+
+  private bestMatch(indexed: IndexedEntry, query: LibraryQuery): PaletteHit | null {
+    let best = this.match(indexed, query.terms);
+    for (const terms of query.compounds) {
+      const hit = this.match(indexed, terms);
+      if (hit && (!best || qualityRank(hit.quality) > qualityRank(best.quality))) best = hit;
+    }
+    return best;
   }
 
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {
