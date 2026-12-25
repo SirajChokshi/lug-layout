@@ -459,6 +459,14 @@ export {
 } from "./track/closure.ts";
 export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
+export {
+  TRACK_DRAG_RAMP_BAND,
+  TRACK_DRAG_RAMP_DRAG,
+  TRACK_DRAG_RAMP_KIT,
+  TRACK_DRAG_RAMP_REST,
+  TRACK_DRAG_RAMP_END,
+  type TrackDrag as TrackDragEngine,
+} from "./kernel-track-drag.ts";
 export { bindSeamKit } from "./kernel-track-drag.ts";
 export { BASIS_X, BASIS_Z, KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
