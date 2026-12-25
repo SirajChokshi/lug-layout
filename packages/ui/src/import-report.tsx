@@ -137,7 +137,7 @@ function studioPartFor(official: string, studio: StudioReport): StudioPart | und
 
 const LISTED_LINES = 8;
 
-function unconvertedText(lines: ReadonlyArray<number>): string {
+function linesText(lines: ReadonlyArray<number>): string {
   const listed = lines.slice(0, LISTED_LINES).join(", ");
   const more = lines.length > LISTED_LINES ? ` and ${lines.length - LISTED_LINES} more` : "";
   return `${lines.length === 1 ? "Line" : "Lines"} ${listed}${more}`;
@@ -167,8 +167,8 @@ function StudioSummary({ studio }: { readonly studio: StudioReport }) {
         <div data-kind="unconvertedLines">
           <dt>Part lines not read</dt>
           <dd>
-            {unconvertedText(studio.unconvertedLines)}: Studio part lines that don&apos;t have the
-            fields a part line needs, so those parts aren&apos;t in the model
+            {linesText(studio.unconvertedLines)}: Studio part lines that don&apos;t have the fields
+            a part line needs, so those parts aren&apos;t in the model
           </dd>
         </div>
       )}
@@ -524,6 +524,15 @@ export function ImportReportDetails({
                   <code>{partId}</code>: {reason}
                 </div>
               ))}
+            </dd>
+          </div>
+        )}
+        {report.damagedLines.length > 0 && (
+          <div data-kind="damagedLines">
+            <dt>Damaged lines</dt>
+            <dd>
+              {linesText(report.damagedLines)}: part or shape lines that can&apos;t be read, so what
+              they draw isn&apos;t in the model
             </dd>
           </div>
         )}

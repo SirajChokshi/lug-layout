@@ -9,7 +9,10 @@ import type { RealSets } from "./real-sets.ts";
 
 export interface RealSetInputsSources {
   readonly sets: Iterable<string>;
-  readonly realSets: Pick<RealSets, "inventories" | "familyOf" | "categoryOf" | "ldrawOf">;
+  readonly realSets: Pick<
+    RealSets,
+    "inventories" | "familyOf" | "mouldOf" | "mouldVariants" | "categoryOf" | "ldrawOf"
+  >;
   readonly crosswalk: CrosswalkFile;
   readonly compositions: AssemblyCompositionsFile;
   readonly compositionsSha256: string;
@@ -28,7 +31,7 @@ function byPartThenColor(a: InventoryLine, b: InventoryLine): number {
 }
 
 export function deriveRealSetInputs(inputs: RealSetInputsSources): RealSetInputsFile {
-  const { inventories, familyOf, categoryOf, ldrawOf } = inputs.realSets;
+  const { inventories, familyOf, mouldOf, mouldVariants, categoryOf, ldrawOf } = inputs.realSets;
   const listed = [...new Set(inputs.sets)].toSorted().flatMap((set) => {
     const inventory = inventories.setInventory(set);
     if (inventory === null) return [];
@@ -49,7 +52,12 @@ export function deriveRealSetInputs(inputs: RealSetInputsSources): RealSetInputs
     entry.rebrickable === null ? [] : [entry.rebrickable],
   );
   const named = new Set([...setSide, ...modelSide]);
-  for (const part of named) named.add(familyOf(part));
+  const namedMoulds = new Set([...named].map(mouldOf));
+  for (const part of mouldVariants()) if (namedMoulds.has(mouldOf(part))) named.add(part);
+  for (const part of named) {
+    named.add(familyOf(part));
+    named.add(mouldOf(part));
+  }
   const rebrickable = [...named].toSorted();
   const indexOf = new Map(rebrickable.map((part, index) => [part, index]));
   const index = (part: string): number => {
@@ -65,6 +73,7 @@ export function deriveRealSetInputs(inputs: RealSetInputsSources): RealSetInputs
     parts: {
       rebrickable,
       family: rebrickable.map((part) => index(familyOf(part))),
+      mould: rebrickable.map((part) => index(mouldOf(part))),
       category: rebrickable.map((part) => categoryOf(part)),
       ldraw: rebrickable.map((part) => (setSide.has(part) ? ldrawOf(part) : null)),
     },
