@@ -7,6 +7,7 @@ import {
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import {
   followSwitchHover,
   hoverLever,
@@ -284,6 +285,7 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     window.addEventListener("resize", remeasure);
     let frame = 0;
     const unfollow = followSwitchHover();
+    const releaseNavigation = passNavigationToCanvas(layer);
     const tick = (): void => {
       placeLevers(play, layer, count, points, placed, box, switchesRef.current, callouts);
       frame = requestAnimationFrame(tick);
@@ -294,6 +296,7 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
       resized.disconnect();
       window.removeEventListener("resize", remeasure);
       unfollow();
+      releaseNavigation();
     };
   }, [play, count]);
   if (count === 0) return null;
