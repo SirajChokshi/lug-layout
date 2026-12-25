@@ -1114,6 +1114,7 @@
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.xLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.zLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame: object",
+    "trackGeometry import-pieces geometry reply.result[].piece.railTopAboveUndersideLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.routes: array",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].from: number",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].lengthLdu: number",
@@ -1241,5 +1242,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 21
+  "protocol": 22
 }

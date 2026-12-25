@@ -200,25 +200,21 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   assignPart(instance: number, bogie: number | null): void {
-    this.edit((draft) => {
-      const bogies = (draft.bogies ?? []).map((b, i) => ({
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => ({
         ...b,
         instances:
           i === bogie
             ? [...b.instances.filter((x) => x !== instance), instance]
             : b.instances.filter((x) => x !== instance),
-      }));
-      return { ...draft, bogies };
-    });
+      })),
+    );
   }
 
   setPivot(bogie: number, xLdu: number, zLdu: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).map((b, i) =>
-        i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b,
-      ),
-    }));
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => (i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b)),
+    );
   }
 
   setCouplerFace(instance: number, xLdu: number, zLdu: number): void {
@@ -233,17 +229,11 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   addBogie(): void {
-    this.edit((draft) => {
-      const bogie: BogieOverride = { instances: [], pivot: [0, 0, 0] };
-      return { ...draft, bogies: [...(draft.bogies ?? []), bogie] };
-    });
+    this.editBogies((bogies) => [...bogies, { instances: [], pivot: [0, 0, 0] }]);
   }
 
   removeBogie(bogie: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).filter((_, i) => i !== bogie),
-    }));
+    this.editBogies((bogies) => bogies.filter((_, i) => i !== bogie));
   }
 
   async save(): Promise<void> {
@@ -259,7 +249,7 @@ export class RunningGearEditor implements IRunningGear {
       return;
     }
     const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(() => this.write(source, [...others, draft]));
+    await this.persist(source, selected.vehicle, [...others, draft]);
   }
 
   async reset(): Promise<void> {
@@ -267,10 +257,7 @@ export class RunningGearEditor implements IRunningGear {
     const selected = this.selected;
     if (!source || !selected) return;
     const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(async () => {
-      await this.write(source, others);
-      this.draft = null;
-    });
+    await this.persist(source, selected.vehicle, others);
   }
 
   private otherVehicles(sha256: string, vehicle: number): ReadonlyArray<VehicleOverride> {
@@ -294,6 +281,16 @@ export class RunningGearEditor implements IRunningGear {
       await this.store.save(override);
       this.stored.set(source.sha256, override);
     }
+  }
+
+  private showStored(
+    source: GearModelSource,
+    vehicle: number,
+    replaced: VehicleOverride | null,
+  ): void {
+    if (this.selected?.model !== source.name || this.selected.vehicle !== vehicle) return;
+    if (this.dirty && this.draft !== replaced) return;
+    this.draft = this.storedVehicle(source.sha256, vehicle) ?? null;
     this.dirty = false;
   }
 
@@ -308,12 +305,18 @@ export class RunningGearEditor implements IRunningGear {
     return effectiveVehicle(baked, saved, source.instanceBoxes, source.instanceCorners);
   }
 
-  private async persist(work: () => Promise<void>): Promise<void> {
+  private async persist(
+    source: GearModelSource,
+    vehicle: number,
+    vehicles: ReadonlyArray<VehicleOverride>,
+  ): Promise<void> {
+    const replaced = this.draft;
     this.busy = true;
     this.error = null;
     this.publish();
     try {
-      await work();
+      await this.write(source, vehicles);
+      this.showStored(source, vehicle, replaced);
     } catch (e) {
       this.error = String(e);
     } finally {
@@ -340,17 +343,19 @@ export class RunningGearEditor implements IRunningGear {
     return this.stored.get(sha256)?.vehicles.find((v) => v.vehicle === vehicle);
   }
 
+  private editBogies(change: (bogies: ReadonlyArray<BogieOverride>) => BogieOverride[]): void {
+    this.edit((draft, vehicle) => ({
+      ...draft,
+      bogies: change(draft.bogies ?? detectedBogies(vehicle)),
+    }));
+  }
+
   private edit(change: (draft: VehicleOverride, vehicle: PartVehicle) => VehicleOverride): void {
     const source = this.selectedSource();
     const selected = this.selected;
     const vehicle = selected ? source?.vehicles[selected.vehicle] : undefined;
     if (!vehicle || !selected) return;
-    const draft: VehicleOverride = this.draft ?? {
-      vehicle: selected.vehicle,
-      bogies: detectedBogies(vehicle),
-      couplers: [],
-    };
-    this.draft = change({ ...draft, bogies: draft.bogies ?? detectedBogies(vehicle) }, vehicle);
+    this.draft = change(this.draft ?? { vehicle: selected.vehicle, couplers: [] }, vehicle);
     this.dirty = true;
     this.publish();
   }

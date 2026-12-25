@@ -185,7 +185,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await editor.escape();
   await expect(page.locator(".toast")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("custom-module-placed.png") });
-  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
+  await editor.saved();
 
   const reopened = await EditorPage.open(page);
   await expect

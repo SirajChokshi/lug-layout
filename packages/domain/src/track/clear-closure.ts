@@ -1,5 +1,5 @@
 import type { Pose16 } from "@brr/math";
-import type { ResumableClearClosure } from "./closure.ts";
+import type { ResumableClearClosure, ResumableJob } from "./closure.ts";
 import type { KitOutlines, MoveFrame } from "./kit-outlines.ts";
 import type { TrackClearance } from "./track-clearance.ts";
 import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
@@ -31,10 +31,7 @@ export interface AlgebraicClosure {
 const SETTLING_WORK = Number.MAX_SAFE_INTEGER;
 const ONLY_THE_CANDIDATES = Number.POSITIVE_INFINITY;
 
-export function settled<Result>(job: {
-  advance(work: number): Result | null;
-  drop(): void;
-}): Result {
+export function settled<Result>(job: ResumableJob<Result>): Result {
   try {
     for (;;) {
       const result = job.advance(SETTLING_WORK);
