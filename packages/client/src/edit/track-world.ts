@@ -192,6 +192,11 @@ interface CrossingInputs {
   readonly pieces: ReadonlyArray<PlacedTrackPiece>;
 }
 
+export interface TrackOwners {
+  readonly laid: ReadonlySet<number>;
+  readonly carriers: ReadonlySet<number>;
+}
+
 export interface ITrackWorld extends PlanTrackSource {
   start(bundle: TrackBundle, placed: PlacedModels): void;
   setRoads(roads: ReadonlyArray<RoadPlacement>): void;
@@ -248,6 +253,8 @@ export interface ITrackWorld extends PlanTrackSource {
   unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
   raisedTrack(): RaisedTrackRows;
+  tracksOffGrid(model: PlacedModel): boolean;
+  trackOverRoad(): TrackOwners;
   lowClearanceCount(): number | null;
   lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
@@ -843,10 +850,7 @@ export class TrackWorld implements ITrackWorld {
     };
   }
 
-  private splitByOwner(pieces: ReadonlyArray<number>): {
-    readonly laid: ReadonlySet<number>;
-    readonly carriers: ReadonlySet<number>;
-  } {
+  private splitByOwner(pieces: ReadonlyArray<number>): TrackOwners {
     const laidCount = this.track?.pieceCount ?? 0;
     const laid = new Set<number>();
     const carriers = new Set<number>();
@@ -894,6 +898,16 @@ export class TrackWorld implements ITrackWorld {
       if (carrier && (!known || known.needPlates < needPlates)) carriers.set(carrier.id, heights);
     }
     return { laid, carriers };
+  }
+
+  tracksOffGrid(model: PlacedModel): boolean {
+    const outlined =
+      model.carried === null ? NO_TRACK_PARTS : this.carriedInstances(model.placeable);
+    return this.carriedParts(model.placeable).size > (outlined?.size ?? 0);
+  }
+
+  trackOverRoad(): TrackOwners {
+    return this.splitByOwner(this.suggested.flatMap((crossing) => crossing.trackPlacements));
   }
 
   raisedTrack(): RaisedTrackRows {
