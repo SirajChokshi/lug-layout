@@ -4,23 +4,12 @@ use brick_compile::vehicle::PartFace;
 use brick_solid::lattice::{AxisPose, LatticeReceptor};
 
 use crate::frame::Request;
-use crate::wire;
+use crate::wire::face_segment::{
+    ALL as SEGMENTS, CAPS, DIRECTIONS, GENDERS, GROUPS, INSTANCE_PARTS, PART_STARTS, PIECES,
+    SECTION_CODES, SECTION_LENGTHS, SECTION_SIZES, SECTION_STARTS, SIXTEENTHS, SLIDES,
+};
 use brick_connect::{constants, FaceSection, Gender, SnapShape};
 
-const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;
-const PART_STARTS: &str = wire::face_segment::PART_STARTS;
-const SIXTEENTHS: &str = wire::face_segment::SIXTEENTHS;
-const DIRECTIONS: &str = wire::face_segment::DIRECTIONS;
-const GENDERS: &str = wire::face_segment::GENDERS;
-const CAPS: &str = wire::face_segment::CAPS;
-const SLIDES: &str = wire::face_segment::SLIDES;
-const GROUPS: &str = wire::face_segment::GROUPS;
-const SECTION_STARTS: &str = wire::face_segment::SECTION_STARTS;
-const SECTION_CODES: &str = wire::face_segment::SECTION_CODES;
-const SECTION_SIZES: &str = wire::face_segment::SECTION_SIZES;
-const SECTION_LENGTHS: &str = wire::face_segment::SECTION_LENGTHS;
-const PIECES: &str = wire::face_segment::PIECES;
-const SEGMENTS: [&str; 13] = wire::face_segment::ALL;
 const HALF_WORD_BYTES: usize = 2;
 const WORD_BYTES: usize = 4;
 const DOUBLE_BYTES: usize = 8;

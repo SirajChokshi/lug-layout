@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::harness::{face_segments, framed, stud_primitives, table_depth, Frame, Reply};
+use super::harness::{bake_request, face_segments, framed, refused, Frame, Reply};
 use crate::session::Session;
 
 const ONE_BRICK: &[u8] = b"0 one brick\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
@@ -125,12 +125,7 @@ fn malformed_frames_come_back_as_error_replies_and_the_session_keeps_serving() {
     let mut session = Session::default();
     for (case, input, expected) in cases {
         let reply = Reply::parse(&session.handle(&input));
-        assert_eq!(reply.status(), "error", "{case}: {}", reply.header);
-        assert!(
-            reply.message().contains(expected),
-            "{case}: {}",
-            reply.message()
-        );
+        refused(&reply, case, expected);
     }
     let reply = Reply::parse(&session.handle(&valid));
     assert_eq!(reply.status(), "read", "{}", reply.header);
@@ -139,15 +134,6 @@ fn malformed_frames_come_back_as_error_replies_and_the_session_keeps_serving() {
 
 #[test]
 fn every_truncation_of_a_bake_request_is_refused_without_trapping() {
-    let request = json!({
-        "op": "bake",
-        "studPrimitives": stud_primitives(),
-        "unofficialAllowlist": [],
-        "colors": [],
-        "tableDepthLdu": table_depth(),
-        "vehicles": null,
-        "shard": null,
-    });
     let whole = Frame::default()
         .segment("source", ONE_BRICK)
         .segment("drawn", &[1])
@@ -157,7 +143,7 @@ fn every_truncation_of_a_bake_request_is_refused_without_trapping() {
             &[("custom.dat", b"0 custom\n")],
             &["parts/none.dat"],
         )
-        .encode(&request);
+        .encode(&bake_request());
     let reply = Reply::parse(&Session::default().handle(&whole));
     assert_eq!(reply.status(), "need", "{}", reply.header);
     for end in 0..whole.len() {
