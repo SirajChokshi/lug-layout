@@ -95,6 +95,7 @@ import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
+import type { GhostMember } from "./group-ghost.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type { ISheetSets } from "../sheets/sheet-sets.ts";
@@ -347,6 +348,10 @@ class BaseplateWorld implements IEditedWorld {
 
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
+  }
+
+  pictureMembers(): ReadonlyArray<GhostMember> {
+    return [];
   }
 
   async compareWith(): Promise<void> {}
