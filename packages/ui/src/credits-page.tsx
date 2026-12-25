@@ -30,15 +30,7 @@ function downloadCreditsText(credits: ICredits, view: CreditsView): void {
 function CountsTable({ view }: { readonly view: CreditsView }) {
   const { counts } = view;
   return (
-    <table
-      id="credit-counts"
-      className="counts"
-      data-bundle-part-files={counts.bundlePartFiles}
-      data-credited-part-files={counts.creditedPartFiles}
-      data-credited-ldraw-files={counts.creditedLdrawFiles}
-      data-bundled-omr-models={counts.bundledOmrModels}
-      data-credited-omr-models={counts.creditedOmrModels}
-    >
+    <table id="credit-counts" className="counts">
       <thead>
         <tr>
           <th />

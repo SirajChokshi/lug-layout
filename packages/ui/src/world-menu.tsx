@@ -118,15 +118,13 @@ function ModelImportStatus({
   readonly view: ModelImportView;
   readonly retry: ReadonlyArray<string> | null;
 }) {
-  const { item, replaced } = view;
+  const { item } = view;
   return (
     <section
       className="model-import"
       data-file={view.file}
       data-status={view.status}
       data-item={item ?? ""}
-      data-replaced={replaced?.replaced}
-      data-kept={replaced?.kept.length}
     >
       <ImportLine view={view} />
       {view.status === "importing" && (

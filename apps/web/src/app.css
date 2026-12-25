@@ -3676,10 +3676,6 @@ footer a {
   stroke: var(--focus-visible);
 }
 
-.switch-lever-hit {
-  fill: transparent;
-}
-
 .switch-lever:hover .switch-lever-base {
   stroke: var(--route-set);
   stroke-width: 3;

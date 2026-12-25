@@ -230,17 +230,7 @@ function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
             {part.header.ldrawOrg ? `, ${part.header.ldrawOrg}` : ""};{" "}
             {CUSTOM_ORIGIN_TEXT[part.origin]}.{" "}
             {part.difference ? `${differenceText(part.difference, part.official)} ` : ""}
-            <span
-              title={connectorTiers(part.connectors)}
-              data-kind="inferredConnectors"
-              data-total={part.connectors?.total ?? 0}
-              data-shadow={part.connectors?.bySource.shadow ?? 0}
-              data-primitive={part.connectors?.bySource.primitive ?? 0}
-              data-inferred={part.connectors?.bySource.inferred ?? 0}
-              data-unverified={part.connectors?.unverified ?? 0}
-            >
-              {connectorText(part.connectors)}.
-            </span>
+            <span title={connectorTiers(part.connectors)}>{connectorText(part.connectors)}.</span>
           </li>
         ))}
       </ul>
