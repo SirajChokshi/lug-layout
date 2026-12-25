@@ -4732,7 +4732,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   needsFrame(): boolean {
-    return this.changed || this.settleDue();
+    return this.failure !== undefined || this.changed || this.settleDue();
   }
 
   async waitForGpu(): Promise<void> {
