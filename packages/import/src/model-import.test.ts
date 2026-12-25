@@ -20,7 +20,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   AXIS_NEG_Y,
@@ -45,6 +45,7 @@ import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-co
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
+import type { ILibraryListing } from "./library-listing.ts";
 import {
   ModelImportEngine,
   type IBakeHelper,
@@ -469,11 +470,13 @@ async function importOutsideTheBundle(
   text: string,
   records: IPartRecords | null,
   onPlaced?: PlacementListener,
+  compiler?: BrickCompiler,
+  listing: ILibraryListing | null = null,
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const engine = new ModelImportEngine(
-    await bundleCompiler(),
-    new LdrawMirror(manifest.source, pinnedMirror),
+    compiler ?? (await bundleCompiler()),
+    new LdrawMirror(manifest.source, pinnedMirror, undefined, listing),
     bundleConnectors(manifest),
     records,
     () => 0,
@@ -578,6 +581,67 @@ it.each([
       compiled.report.compileRounds + compiled.report.bakeRounds,
     );
     expect(comparable(recorded)).toEqual(comparable(compiled));
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+class PlacementWatchingCompiler extends BrickCompiler {
+  readonly placements: string[] = [];
+
+  override bake(...[request, library, records]: Parameters<BrickCompiler["bake"]>) {
+    const outcome = super.bake(request, library, records);
+    if (request.shard?.visibilityOnly === false) this.placements.push(outcome.status);
+    return outcome;
+  }
+}
+
+async function pinnedListing(): Promise<ILibraryListing> {
+  const manifest = await bundleManifest();
+  const entries = await readdir(pinnedLibrary, { recursive: true, withFileTypes: true });
+  const root = pinnedLibrary.pathname;
+  const files = new Set(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => `${entry.parentPath}/${entry.name}`.slice(root.length).replaceAll("//", "/")),
+  );
+  return { read: async () => ({ source: manifest.source, files }) };
+}
+
+it(
+  "a train on a library that lists its files runs the placement bake once, where an unlisted library has it ask for more files first, and imports the same",
+  async () => {
+    const file = "10013-1.mpd";
+    const text = await readFile(new URL(file, omrRoot), "utf8");
+    const manifest = await bundleManifest();
+    const records = async () =>
+      new CompiledRecords(
+        await bundleCompiler(),
+        await bundleVocabulary(manifest),
+        manifest.compiler.cavityProbe,
+      );
+    const unlistedCompiler = new PlacementWatchingCompiler(await compilerModule());
+    const listedCompiler = new PlacementWatchingCompiler(await compilerModule());
+
+    const unlisted = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      unlistedCompiler,
+    );
+    const listed = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      listedCompiler,
+      await pinnedListing(),
+    );
+
+    expect(unlistedCompiler.placements).toEqual(["need", "baked"]);
+    expect(listedCompiler.placements).toEqual(["baked"]);
+    expect(listed.bake?.vehicles.length).toBeGreaterThan(0);
+    expect(comparable(listed)).toEqual(comparable(unlisted));
   },
   BAKE_TIMEOUT_MS,
 );
@@ -829,6 +893,10 @@ function frameOf(result: ImportResult) {
   };
 }
 
+function referencesOf({ report, instanceReference }: ImportResult) {
+  return Array.from(instanceReference, (part) => report.parts[part]?.reference);
+}
+
 function rows(transforms: Float64Array, instances: ReadonlyArray<number>): number[] {
   return instances.flatMap((instance) => [
     ...transforms.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
@@ -859,6 +927,7 @@ describe.each([
       wholeSeat: whole.bake?.lattice?.seatOffset.map((ldu) => Math.round(ldu * MICRO_LDU) + 0),
       frames: [platform, figure, brick].map(frameOf),
       counts: [platform, figure, brick].map((piece) => piece.instanceCount),
+      references: [platform, figure, brick].map(referencesOf),
       rows: [platform, figure, brick].map((piece) => Array.from(piece.partTransforms)),
       figureNames: figure.submodels.names,
       figureHolders: Array.from(figure.submodels.ofPart),
@@ -872,6 +941,7 @@ describe.each([
       wholeSeat: seatOffset.map((ldu) => ldu * MICRO_LDU),
       frames: [frameOf(whole), frameOf(whole), frameOf(whole)],
       counts: [1, 2, 1],
+      references: [["3958.dat"], ["3005.dat", "3062b.dat"], ["3005.dat"]],
       rows: [[0], [3, 4], [5]].map((instances) => rows(whole.partTransforms, instances)),
       figureNames: whole.submodels.names,
       figureHolders: [2, 2],
@@ -1133,6 +1203,33 @@ it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin fro
 
   expect(identified(result.partTransforms)).toEqual([0, 1, 2]);
   expect(identified(Float64Array.from(result.matrices))).toEqual([0, 0, 4]);
+});
+
+it("keeps the printed place of a user's own track piece that a turned leg leaves off the whole grid, as it does for official track, and still tidies a brick beside it", async () => {
+  const official = await readFile(new URL("parts/74746.dat", pinnedLibrary), "utf8");
+  const result = await importWith(
+    pinnedMirror,
+    "my-yard.mpd",
+    [
+      "0 FILE my-yard.ldr",
+      "0 My yard",
+      "0 !LDRAW_ORG Model",
+      "1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      "1 16 706.146652 0 799.98 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 40.02 0 1600 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+      "0 FILE my-straight.dat",
+      "0 My straight",
+      "0 Name: my-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+    { track: true },
+  );
+  const placesX = Array.from(result.partTransforms).filter((_, at) => at % MATRIX_FLOATS === 3);
+  expect(result.track.pieces).toHaveLength(1);
+  expect(placesX).toEqual([706.146652, 706.146652, 40]);
 });
 
 it("has a bundle record for every palette model", async () => {
@@ -1489,6 +1586,56 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(one?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).not.toBe(one?.partId);
+});
+
+const PRINTED_PART = [
+  ...customHeader("printed.dat", CC_BY_4),
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
+];
+const PRINTED_SUBPART = [...customHeader("s/printed-s01.dat", CC_BY_4), TRIANGLE];
+const HOUSE = ["0 FILE house.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat"];
+const PRINTED_SECTIONS = [
+  "0 FILE printed.dat",
+  ...PRINTED_PART,
+  "0 FILE s/printed-s01.dat",
+  ...PRINTED_SUBPART,
+];
+const SHED = ["0 FILE shed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"];
+const PRINTED_PART_WRITTEN = {
+  "last in a file that ends with a line break": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\n"),
+  "last in a file that ends without one": [...HOUSE, ...PRINTED_SECTIONS].join("\n"),
+  "before another model": [...HOUSE, ...PRINTED_SECTIONS, ...SHED, ""].join("\n"),
+  "after another model": [...HOUSE, ...SHED, ...PRINTED_SECTIONS, "", ""].join("\n"),
+  "ended by NOFILE": [
+    ...HOUSE,
+    "0 FILE printed.dat",
+    ...PRINTED_PART,
+    "0 NOFILE",
+    "0 FILE s/printed-s01.dat",
+    ...PRINTED_SUBPART,
+    "0 NOFILE",
+    "",
+  ].join("\n"),
+  "with Windows line endings": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\r\n"),
+};
+
+it("gives a custom part one id wherever its section sits in a file, however the file ends its lines and sections, and as a Studio CustomParts file", async () => {
+  const written = await Promise.all(
+    Object.values(PRINTED_PART_WRITTEN).map((text) => importWith(pinnedMirror, "house.mpd", text)),
+  );
+  const studio = await importWith(pinnedMirror, "house.io", HOUSE.slice(1).join("\n"), {
+    customFiles: [
+      { name: "printed.dat", text: `${PRINTED_PART.join("\r\n")}\r\n` },
+      { name: "s/printed-s01.dat", text: PRINTED_SUBPART.join("\n") },
+    ],
+  });
+
+  const ids = [...written, studio].map((result) =>
+    drawnCustomParts(result).map((part) => part.partId),
+  );
+  const [first] = ids;
+  expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
+  expect(ids).toEqual(ids.map(() => first));
 });
 
 function studioPart(
@@ -2414,6 +2561,39 @@ it(
     expect(alone.report.bakeHelpersFailed).toBe(0);
     expect(failing.report.bakeHelpersFailed).toBe(3);
     expect(failing.bake).toEqual(alone.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "raises no unhandled rejection when a helper crashes while the primary still waits on its bake cache",
+  async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    const slowToRead: IByteCache = {
+      get: () => new Promise((resolve) => setImmediate(() => resolve(undefined))),
+      put: async () => undefined,
+    };
+    process.on("unhandledRejection", record);
+    try {
+      const { report, bake } = await importWith(
+        pinnedMirror,
+        "brick-on-plate.ldr",
+        BRICK_ON_PLATE,
+        {
+          helpers: [crashingHelper],
+          bakes: new BakeCache("compiler", slowToRead),
+        },
+      );
+
+      expect(bake).not.toBeNull();
+      expect(report.bakeHelpersFailed).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   },
   BAKE_TIMEOUT_MS,
 );

@@ -7,6 +7,7 @@ import {
   type ResolvedLine,
 } from "./catalog-ids.ts";
 import type { AssemblyComponent } from "./set-match.ts";
+import { ONE_OF_EACH_SHEET, sheetsWanted, type SheetCopies } from "./sheet-copies.ts";
 
 interface OwnedPart {
   readonly part: string;
@@ -64,6 +65,7 @@ export interface OwnVsBuy {
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
   readonly shortfall: ReadonlyArray<ResolvedLine>;
+  readonly sheetsShort: SheetCopies;
 }
 
 interface CsvRow {
@@ -74,15 +76,22 @@ interface CsvRow {
 
 const BYTE_ORDER_MARK = "\uFEFF";
 const COLUMNS = ["part", "color", "quantity"] as const;
+const DELIMITERS = [",", ";", "\t"] as const;
 const COLOR_ID = /^-?\d+$/u;
 const WHOLE_NUMBER = /^\d+$/u;
 
-function csvRows(text: string): CsvRow[] {
+interface CsvTable {
+  readonly rows: ReadonlyArray<CsvRow>;
+  readonly unclosedQuote: number | null;
+}
+
+function csvTable(text: string, delimiter: string): CsvTable {
   const source = text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text;
   const rows: CsvRow[] = [];
   let cells: string[] = [];
   let cell = "";
   let quoted = false;
+  let quoteLine = 1;
   let line = 1;
   let rowLine = 1;
   let rowStart = 0;
@@ -106,9 +115,11 @@ function csvRows(text: string): CsvRow[] {
         if (ch === "\n" || (ch === "\r" && source[i + 1] !== "\n")) line++;
         cell += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && cell.trim() === "") {
       quoted = true;
-    } else if (ch === ",") {
+      quoteLine = line;
+      cell = "";
+    } else if (ch === delimiter) {
       cells.push(cell);
       cell = "";
     } else if (ch === "\n" || ch === "\r") {
@@ -122,7 +133,13 @@ function csvRows(text: string): CsvRow[] {
     }
   }
   endRow(source.length);
-  return rows;
+  return { rows, unclosedQuote: quoted ? quoteLine : null };
+}
+
+function ownedColumns(header: CsvRow | undefined): ReadonlyArray<number> | null {
+  const names = header?.cells.map((cell) => cell.toLowerCase()) ?? [];
+  const columns = COLUMNS.map((column) => names.indexOf(column));
+  return columns.includes(-1) ? null : columns;
 }
 
 function ownedKey(part: string, color: number): string {
@@ -130,25 +147,32 @@ function ownedKey(part: string, color: number): string {
 }
 
 export function readOwnedPartsCsv(name: string, text: string): OwnedPartsRead {
-  const [header, ...body] = csvRows(text);
-  const columns = header?.cells.map((cell) => cell.toLowerCase()) ?? [];
-  const [partAt, colorAt, quantityAt] = COLUMNS.map((column) => columns.indexOf(column));
+  const read = DELIMITERS.map((delimiter) => {
+    const { rows, unclosedQuote } = csvTable(text, delimiter);
+    const [header, ...body] = rows;
+    return { columns: ownedColumns(header), body, unclosedQuote };
+  }).find(({ columns }) => columns !== null);
+  const [partAt, colorAt, quantityAt] = read?.columns ?? [];
   if (
+    read === undefined ||
     partAt === undefined ||
     colorAt === undefined ||
-    quantityAt === undefined ||
-    partAt < 0 ||
-    colorAt < 0 ||
-    quantityAt < 0
+    quantityAt === undefined
   ) {
     return {
       ok: false,
       problem: `${name}: the first row must name the columns Part, Color and Quantity`,
     };
   }
+  if (read.unclosedQuote !== null) {
+    return {
+      ok: false,
+      problem: `${name}: line ${read.unclosedQuote} opens a quote that is never closed, so the rows after it can't be read`,
+    };
+  }
   const totals = new Map<string, OwnedPart>();
   const rejected: RejectedRow[] = [];
-  for (const row of body) {
+  for (const row of read.body) {
     const part = row.cells[partAt] ?? "";
     const colorText = row.cells[colorAt] ?? "";
     const quantityText = row.cells[quantityAt] ?? "";
@@ -219,11 +243,12 @@ function takePart(counts: PartCounts, part: string, color: number, wanted: numbe
 
 class OwnedStock {
   private left: PartCounts = new Map();
-  private readonly sheets = new Map<string, boolean>();
+  private readonly sheets = new Map<string, number>();
 
   constructor(
     owned: OwnedParts,
     private readonly equivalents: OwnedEquivalents,
+    private readonly wantedSheets: ReadonlyMap<string, number>,
   ) {
     for (const { part, color, quantity } of owned.parts) addPart(this.left, part, color, quantity);
   }
@@ -232,11 +257,21 @@ class OwnedStock {
     return takePart(this.left, part, color, wanted);
   }
 
-  takeSheet(part: string, color: number, stickers: number): number {
+  takeSheets(part: string, color: number, stickers: number): number {
     const key = ownedKey(part, color);
-    const owned = this.sheets.get(key) ?? this.take(part, color, ONE_SHEET) === ONE_SHEET;
+    const wanted = this.sheetsWanted(part);
+    const held = this.sheets.get(key) ?? 0;
+    const owned = held + this.take(part, color, wanted - held);
     this.sheets.set(key, owned);
-    return owned ? stickers : 0;
+    return Math.floor((stickers * owned) / wanted);
+  }
+
+  sheetsShort(part: string, color: number): number {
+    return this.sheetsWanted(part) - (this.sheets.get(ownedKey(part, color)) ?? 0);
+  }
+
+  private sheetsWanted(part: string): number {
+    return this.wantedSheets.get(part) ?? ONE_SHEET;
   }
 
   otherMoulds(): ReadonlyMap<string, ReadonlyArray<string>> {
@@ -281,9 +316,11 @@ function takeSameAndOtherMoulds(
   for (const need of needed) {
     if (need.rebrickable === null || need.buy === 0) continue;
     const { part, color } = need.rebrickable;
-    need.buy -= need.sheet
-      ? stock.takeSheet(part, color, need.buy)
-      : stock.take(part, color, need.buy);
+    if (need.sheet) {
+      need.buy = need.line.quantity - stock.takeSheets(part, color, need.line.quantity);
+    } else {
+      need.buy -= stock.take(part, color, need.buy);
+    }
   }
   const byMould = stock.otherMoulds();
   for (const need of needed) {
@@ -330,12 +367,13 @@ export function ownVsBuy(
   crosswalk: Crosswalk,
   owned: OwnedParts,
   equivalents: OwnedEquivalents,
+  copies: SheetCopies = ONE_OF_EACH_SHEET,
 ): OwnVsBuy {
   const custom = resolved.filter((line) => isCustomPartId(line.part));
   const needed = resolved
     .filter((line) => !isCustomPartId(line.part))
     .map((line) => neededLine(line, crosswalk));
-  const stock = new OwnedStock(owned, equivalents);
+  const stock = new OwnedStock(owned, equivalents, sheetsWanted(copies, crosswalk, "rebrickable"));
   takeSameAndOtherMoulds(needed, stock, equivalents);
   stock.splitAssemblies();
   takeSameAndOtherMoulds(needed, stock, equivalents);
@@ -358,6 +396,15 @@ export function ownVsBuy(
             },
           ]
         : [],
+    ),
+    sheetsShort: new Map(
+      needed.flatMap(({ line, rebrickable, sheet }) => {
+        const wanted = copies.get(line.part);
+        if (!sheet || wanted === undefined) return [];
+        const short =
+          rebrickable === null ? wanted : stock.sheetsShort(rebrickable.part, rebrickable.color);
+        return short > 0 ? [[line.part, short] as const] : [];
+      }),
     ),
   };
 }
