@@ -21,14 +21,28 @@ function unlessSettled(next: DeferredPanelsLoad) {
     shown.status === "loaded" || shown.status === "reload" ? shown : next;
 }
 
-export function useDeferredPanels(): readonly [DeferredPanelsLoad, () => void] {
+async function downloaded(url: string): Promise<void> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  await response.arrayBuffer();
+}
+
+export function useDeferredPanels(
+  chunkUrl: string | undefined,
+): readonly [DeferredPanelsLoad, () => void] {
   const [load, setLoad] = useState<DeferredPanelsLoad>(LOADING);
-  const start = useCallback((onFailure: DeferredPanelsLoad) => {
-    import("./deferred-panels.ts").then(
-      (panels) => setLoad({ status: "loaded", panels }),
-      () => setLoad(unlessSettled(onFailure)),
-    );
-  }, []);
+  const start = useCallback(
+    (onFailure: DeferredPanelsLoad) => {
+      const chunk = chunkUrl === undefined ? Promise.resolve() : downloaded(chunkUrl);
+      chunk
+        .then(() => import("./deferred-panels.ts"))
+        .then(
+          (panels) => setLoad({ status: "loaded", panels }),
+          () => setLoad(unlessSettled(onFailure)),
+        );
+    },
+    [chunkUrl],
+  );
   const retry = useCallback(() => {
     setLoad(unlessSettled(LOADING));
     start(RELOAD);
