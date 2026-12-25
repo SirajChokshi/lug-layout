@@ -522,6 +522,7 @@ struct Section {
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
     frames_by_origin: bool,
+    named_as_part: bool,
 }
 
 impl Section {
@@ -555,16 +556,20 @@ impl Section {
         })
     }
 
+    fn declared_model(&self) -> Option<bool> {
+        self.header.ldraw_org.as_deref().map(|declared| {
+            declared.split_whitespace().any(|word| {
+                word.to_ascii_lowercase()
+                    .trim_start_matches(UNOFFICIAL_PREFIX)
+                    == MODEL_ORG
+            })
+        })
+    }
+
     fn is_part(&self) -> bool {
-        let declared = self
-            .header
-            .ldraw_org
-            .as_deref()
-            .and_then(|org| org.split_whitespace().next())
-            .map(str::to_ascii_lowercase);
-        match declared {
-            Some(kind) => kind.trim_start_matches(UNOFFICIAL_PREFIX) != MODEL_ORG,
-            None => self.name.ends_with(PART_FILE_EXTENSION) || self.has_geometry(),
+        match self.declared_model() {
+            Some(model) => !model,
+            None => self.named_as_part || self.has_geometry(),
         }
     }
 
@@ -584,6 +589,12 @@ fn main_section(sections: &[Section]) -> usize {
         [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
         _ => 0,
     }
+}
+
+fn names_its_model_as_a_part(sections: &[Section]) -> bool {
+    sections.get(main_section(sections)).is_some_and(|main| {
+        main.named_as_part && main.declared_model() != Some(false) && !main.has_geometry()
+    })
 }
 
 fn is_omr_set_number(prefix: &str) -> bool {
@@ -685,7 +696,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         bodies,
         first_lines,
     } = split_sections(source);
-    let sections = names
+    let mut sections: Vec<Section> = names
         .iter()
         .zip(&bodies)
         .zip(first_lines)
@@ -703,9 +714,15 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 synth: file.synth,
                 lsynth: file.lsynth,
                 frames_by_origin: frames_by_origin(body),
+                named_as_part: name.ends_with(PART_FILE_EXTENSION),
             }
         })
         .collect();
+    if names_its_model_as_a_part(&sections) {
+        for section in &mut sections {
+            section.named_as_part = false;
+        }
+    }
     (names, sections)
 }
 
@@ -1542,6 +1559,99 @@ mod tests {
                 ("mine.dat".to_string(), Some("mine.dat".to_string())),
             ]
         );
+    }
+
+    fn placed(source: &str) -> Vec<(String, Option<String>)> {
+        bake_model(source)
+            .unwrap_or_else(|e| panic!("bakes: {e}"))
+            .instances
+            .into_iter()
+            .map(|i| (i.part, i.inline))
+            .collect()
+    }
+
+    fn brick(part: &str) -> (String, Option<String>) {
+        (part.to_string(), None)
+    }
+
+    fn inline_part(name: &str) -> (String, Option<String>) {
+        (name.to_string(), Some(name.to_string()))
+    }
+
+    const WING: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n\
+                        1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
+    const DECAL: &str = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+
+    #[test]
+    fn a_section_whose_org_line_names_model_after_another_word_is_walked_as_a_model() {
+        for declared in [
+            "Official Model",
+            "Model0 !LDRAW_ORG Model",
+            "Unofficial_Model",
+            "MODEL",
+        ] {
+            let source = format!(
+                "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+                 1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\n\
+                 0 FILE wing.ldr\n0 !LDRAW_ORG {declared}\n{WING}"
+            );
+            assert_eq!(
+                placed(&source),
+                vec![brick("3001.dat"), brick("3003.dat")],
+                "{declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_declared_as_a_part_stays_one_inline_part_whatever_follows_its_type() {
+        for declared in [
+            "Unofficial_Part",
+            "Unofficial_Part Flexible_Section",
+            "Unofficial_Shortcut",
+            "Part UPDATE 2020-01",
+        ] {
+            let source = format!(
+                "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+                 1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\n\
+                 0 FILE wing.ldr\n0 !LDRAW_ORG {declared}\n{WING}"
+            );
+            assert_eq!(placed(&source), vec![inline_part("wing.ldr")], "{declared}");
+        }
+    }
+
+    #[test]
+    fn a_file_whose_own_model_is_named_dat_has_its_dat_sections_walked_as_models() {
+        let source = format!(
+            "0 FILE complete.dat\n\
+             1 16 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n\
+             1 16 80 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n\
+             1 16 0 0 80 1 0 0 0 1 0 0 0 1 decal.dat\n\
+             0 FILE wing.dat\n{WING}0 FILE decal.dat\n{DECAL}"
+        );
+        assert_eq!(
+            placed(&source),
+            vec![
+                brick("3001.dat"),
+                brick("3003.dat"),
+                brick("3001.dat"),
+                brick("3003.dat"),
+                inline_part("decal.dat"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dat_section_stays_one_inline_part_under_a_model_named_ldr_or_a_part_named_dat() {
+        for main in [
+            "0 FILE complete.ldr\n",
+            "0 FILE complete.dat\n0 !LDRAW_ORG Unofficial_Part\n",
+            &format!("0 FILE complete.dat\n{DECAL}"),
+        ] {
+            let source =
+                format!("{main}1 16 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n0 FILE wing.dat\n{WING}");
+            assert_eq!(placed(&source), vec![inline_part("wing.dat")], "{main}");
+        }
     }
 
     #[test]
