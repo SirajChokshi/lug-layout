@@ -59,11 +59,11 @@ export function nineVolt(): {
   readonly kit: DrawingKit;
   readonly pieces: ReadonlyArray<TrackPieceDef>;
 } {
-  const pieces = ["74746", "74747"].map((part) => ({
+  const measuredPieces = ["74746", "74747"].map((part) => ({
     id: `ldraw:${part}`,
     connectors: certifiedEnds(part),
   }));
-  const result = drawingKit(pieces);
+  const result = drawingKit(measuredPieces);
   if (result.kind !== "kit") throw new Error(result.reason);
-  return { kit: result.kit, pieces };
+  return { kit: result.kit, pieces: measuredPieces };
 }

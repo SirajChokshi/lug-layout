@@ -1,4 +1,4 @@
-import { POSE16_IDENTITY, pose16, zeta16, type Pose16 } from "@brr/math";
+import { POSE16_IDENTITY, type Pose16 } from "@brr/math";
 import { expect, it } from "vitest";
 import { drawingKit, type DrawingKit } from "./drawing-kit.ts";
 import { solveClosure } from "./closure.ts";
