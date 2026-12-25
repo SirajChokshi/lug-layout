@@ -1076,11 +1076,14 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3229b.dat` | Train Track Slotted Rail Curved Outside | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3229bc01.dat` | Train Track 4.5V Curved Slotted (Complete 1 Segment) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3229bc04.dat` | Train Track 4.5V Curved Slotted (Complete 4 Segments) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3230b.dat` | Train Track Slotted Rail Curved Inside | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240b.dat` | Train Track 12V Straight Insert Type 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3240bc01.dat` | Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3241a.dat` | Train Track 12V Curved Insert Type 2 with Plug Sockets | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3241ac01.dat` | Train Track 12V Slotted Curved (Complete 1 Segment) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241ac04.dat` | Train Track 12V Slotted Curved (Complete 4 Segments) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32449.dat` | Technic Beam 4 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3245b.dat` | Brick 1 x 2 x 2 with Inside Axle Holder | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32474.dat` | Technic Ball Joint with Axlehole Blind | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2610,6 +2613,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/relay-bluebrick-not-closing.json` |
 | `packages/test-fixtures/compiler-wire/relay-bluebrick-rejected.json` |
 | `packages/test-fixtures/compiler-wire/relay-bluebrick.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-import-pieces-loose-rails.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-pier-courses.json` |

@@ -385,6 +385,8 @@ async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
   return [...files.values()];
 }
 
+const RUST_TEST_LIBRARY_PARTS = ["3229bc04.dat", "3241ac04.dat"] as const;
+
 async function closureRoots(
   palette: Palette,
   e2e: E2eImports,
@@ -418,6 +420,7 @@ async function closureRoots(
       [
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
+        ...RUST_TEST_LIBRARY_PARTS,
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -1311,6 +1314,8 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
     unsurveyedParts: endFaces.unreadable.map(({ part }) => part),
+    subplacements: endFaces.subplacements ?? [],
+    looseRails: endFaces.looseRails ?? [],
   };
   const geometryPath = join(repoRoot, BUNDLE_DATA_FILES.geometry);
   const geometry: Record<string, unknown> = JSON.parse(await readFile(geometryPath, "utf8"));
