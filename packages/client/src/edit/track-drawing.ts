@@ -1821,7 +1821,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly exactSkipped = new OwnerList();
   private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
   private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
-  private studLayersVersion = -1;
+  private studLayerSurfaces: Float64Array | null = null;
+  private studLayerSupport: TrackSupport | null = null;
   private studPoints = new Float64Array(0);
   private readonly studExcused = new OwnerList();
   private readonly studSkipped = new OwnerList();
@@ -3428,12 +3429,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (!this.judgeLevel(entry, support, band).held) return { kind: "lost", piece: p };
       held.add(p);
     }
-    const levelHeldAt = (neighbour: number): boolean => {
+    const levelHeldAt = (neighbour: number): boolean | null => {
       if (held.has(neighbour)) return true;
       if (judged.includes(neighbour)) return false;
       const entry = this.placements.at(neighbour);
       const band = this.bands.laying(entry.yPlates, entry.yPlates);
-      return !band.pending && this.levelVerdicts.of(entry, support, band).held;
+      return band.pending ? null : this.levelVerdicts.of(entry, support, band).held;
     };
     for (const p of ramps) {
       const rests = this.rampRests(p, support, (yPlates) => builtBand(bands, yPlates), levelHeldAt);
@@ -3517,11 +3518,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (let end = graph.endStart[p] ?? 0; end < last; end++) {
       const partner = graph.endPartner[end] ?? -1;
       const neighbour = partner < 0 ? -1 : (graph.endPlacement[partner] ?? -1);
-      if (neighbour >= 0 && layout.rise(neighbour) === 0) {
-        const held = levelHeldAt(neighbour);
-        if (held === null) return null;
-        if (held) continue;
-      }
+      const joinsLevel = neighbour >= 0 && layout.rise(neighbour) === 0;
+      const held = joinsLevel && levelHeldAt(neighbour);
+      if (held) continue;
       const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
       const band = bandAt(yPlates);
       if (band.pending) return null;
@@ -3541,7 +3540,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates === GROUND_PLATES,
         band.field.flatTops,
       );
-      if (!rests) return false;
+      if (!rests) return held === null ? null : false;
     }
     return true;
   }
@@ -4286,9 +4285,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
-    if (this.studLayersVersion !== this.bands.version) {
+    if (this.studLayerSurfaces !== this.spanSurface || this.studLayerSupport !== this.support) {
       this.studLayerBands.clear();
-      this.studLayersVersion = this.bands.version;
+      this.studLayerSurfaces = this.spanSurface;
+      this.studLayerSupport = this.support;
     }
     const known = this.studLayerBands.get(lowPlates, highPlates);
     if (known) return known;

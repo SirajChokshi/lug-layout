@@ -15,13 +15,16 @@ export function tableName(number: number): string {
   return `Table ${number}`;
 }
 
-const PLAN_NAME = /^Plan (\d+)$/u;
+export const PLAN_NOUN = "Plan";
 
-export function lowestFreePlanName(plans: ReadonlyArray<Pick<PlanRegion, "name">>): string {
-  const used = new Set(plans.map((plan) => Number(PLAN_NAME.exec(plan.name)?.[1] ?? Number.NaN)));
+export function lowestFreeName(
+  noun: string,
+  items: ReadonlyArray<{ readonly name: string }>,
+): string {
+  const used = new Set(items.map((item) => item.name));
   let number = 1;
-  while (used.has(number)) number++;
-  return `Plan ${number}`;
+  while (used.has(`${noun} ${number}`)) number++;
+  return `${noun} ${number}`;
 }
 
 const NAMED_TABLE = /^table\s+([1-9][0-9]{0,4})$/iu;
