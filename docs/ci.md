@@ -11,7 +11,7 @@ A PR is tested on GitHub with only the steps its files need, side by side on man
 ## How a PR's run works
 
 1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. Lints and the Rust and WASM test jobs start straight away.
-2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main` fills that cache, so `inputs` runs only for a PR that changes the engine, the asset pipeline or the lockfile.
+2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main-bundle.yml` fills that cache on every push to `main`, apart from `main`'s test run, which can queue for a long time. So `inputs` runs only for a PR that changes the engine, the asset pipeline or the lockfile, or one that starts before that fill has finished.
 3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json` and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs. The other packages' tests are dealt a package at a time by `tools/verify/package-seconds.json`: one job for a change that reaches a few packages, up to four for one that reaches most.
 4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
 

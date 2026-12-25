@@ -85,18 +85,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/library-prebuild
 
-  lane-inputs:
-    needs: bundle
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.key != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/lane-inputs
-
   verify:
     needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
