@@ -13996,7 +13996,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string, at: s
     ]);
 }
 
-it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different, though that copy is recognised as the same set: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different, which is still recognised as that set: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and both files get the set's Real set check", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -14067,7 +14067,8 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
       ],
       ...inEitherFile,
     ],
-    realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
+    realSets:
+      "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1; 2150-1 Train Station (1996) at stud 200, 300: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
