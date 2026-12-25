@@ -32546,6 +32546,90 @@ it("carries a train standing on a user's own track file through a held move that
   expect(dropped.vehicles).toEqual(stood);
 }, 120_000);
 
+it("lets a user's own track file with a caboose on it be dragged from the table onto a raised module and back, checking the caboose at the height it is carried to", async () => {
+  const { editor, backend, frame } = await startTrainEditor([CABOOSE, PLAIN_MODULE], null);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(PLAIN_MODULE, 0, 0);
+  await place(file, 0, TABLE_AWAY_Z);
+  await place(CABOOSE, 0, TABLE_AWAY_Z);
+  editor.chooseItem(null);
+  const stood = standingPoses(backend);
+  const dragged = async (from: Ground, to: Ground) => {
+    selectAt(editor, backend, ...from);
+    backend.aim(...from);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(...to);
+    editor.selectDragMove(0, 0);
+    await settledGesture(editor, frame);
+    editor.selectDragEnd(0, 0, 0);
+    const pose = posesOf(editor).find((at) => at.startsWith(file)) ?? "";
+    const [standing] = standingPoses(backend);
+    return {
+      refusal: editor.snapshot().selectionRefusal,
+      plates: Number(pose.split(" y")[1]),
+      raisedLdu: (standing?.[1] ?? 0) - (stood[0]?.[1] ?? 0),
+      trains: trainsOf(editor),
+    };
+  };
+  const besideTrack = 6 * STUD;
+  const onModule = await dragged([0, TABLE_AWAY_Z - besideTrack], [0, -besideTrack]);
+  const onTable = await dragged([0, -besideTrack], [0, TABLE_AWAY_Z - besideTrack]);
+
+  expect(onModule).toEqual({
+    refusal: null,
+    plates: onModule.plates,
+    raisedLdu: onModule.plates * PLATE_LDU,
+    trains: [[CABOOSE, true]],
+  });
+  expect(onModule.plates).toBeGreaterThan(0);
+  expect(onTable).toEqual({ refusal: null, plates: 0, raisedLdu: 0, trains: [[CABOOSE, true]] });
+}, 120_000);
+
+it("lets a user's own two-level track file move sideways until the caboose on its lower track stands where its upper track was", async () => {
+  const { editor, backend } = await startTrainEditor([CABOOSE], null);
+  const apart = 12 * STUD;
+  const file = await importUserFile(
+    editor,
+    "my-two-level-halt.ldr",
+    userRoadFile("my-two-level-halt.ldr", [
+      ...[-160, 160].flatMap((x) => [
+        `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+        `1 16 ${x} -192 ${apart} 1 0 0 0 1 0 0 0 1 74746.dat`,
+      ]),
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map(
+        (up) => `1 4 0 ${-24 * up} ${apart} 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(file, 0, 0);
+  const { trackEnds } = editor.dump();
+  const lowest = Math.min(...trackEnds.map((end) => end.yPlates));
+  const lower = trackEnds.find((end) => end.yPlates === lowest);
+  const upper = trackEnds.find((end) => end.yPlates > lowest);
+  if (!lower || !upper) throw new Error("the file has no track at two levels");
+  await place(CABOOSE, 0, lower.zLdu);
+  editor.chooseItem(null);
+  const [stood] = standingPoses(backend);
+  const besideTrain = 14 * STUD;
+  expect(selectAt(editor, backend, besideTrain, lower.zLdu)?.item).toBe(file);
+  editor.moveSelectionBy(0, upper.zLdu - lower.zLdu, 0);
+  const [moved] = standingPoses(backend);
+
+  expect(editor.snapshot().selectionRefusal).toBeNull();
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect((moved?.[2] ?? 0) - (stood?.[2] ?? 0)).toBeCloseTo(upper.zLdu - lower.zLdu, 6);
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;

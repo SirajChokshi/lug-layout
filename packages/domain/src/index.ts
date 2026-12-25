@@ -163,6 +163,7 @@ export {
   VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
+  raiseVehicle,
   rigidLift,
   rigidPitch,
   writeRigidFrame,

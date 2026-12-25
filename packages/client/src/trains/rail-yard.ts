@@ -13,6 +13,7 @@ import {
   composeAffine,
   packGeometry,
   posedBoxBounds,
+  raiseVehicle,
   rigidLift,
   rigidPitch,
   runningGearSpanProblem,
@@ -115,6 +116,7 @@ const RIGID_POSE_FLOATS = 3;
 const SOLID_ROTATION_COLUMNS = 3;
 const SOLID_ROW_Z = 8;
 const SOLID_TRANSLATION_X = 3;
+const SOLID_TRANSLATION_Y = 7;
 const SOLID_TRANSLATION_Z = 11;
 
 export interface RailTrain {
@@ -160,12 +162,13 @@ export interface RailGhost {
   readonly z: number;
 }
 
-export interface PlanarMove {
+export interface SeatMove {
   readonly turn: number;
   readonly fromX: number;
   readonly fromZ: number;
   readonly toX: number;
   readonly toZ: number;
+  readonly liftLdu: number;
 }
 
 export interface ObstacleModels {
@@ -198,7 +201,7 @@ export interface IRailYard {
     out: ClashOut,
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
-  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat;
+  movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
@@ -1037,7 +1040,7 @@ export class RailYard implements IRailYard {
     return label;
   }
 
-  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat {
+  movedSeat(seat: RailSeat, move: SeatMove): RailSeat {
     const cos = Math.cos(move.turn);
     const sin = Math.sin(move.turn);
     if (this.movedPoses.length < seat.poses.length) {
@@ -1055,6 +1058,7 @@ export class RailYard implements IRailYard {
         poses[o + 1] = move.toZ + x * sin + z * cos;
         poses[o + 2] = (poses[o + 2] ?? 0) + move.turn;
       }
+      raiseVehicle(poses, at, move.liftLdu);
     }
     const { count, partIndex } = seat.solids;
     if (this.movedMatrices.length < seat.solids.matrices.length) {
@@ -1080,6 +1084,7 @@ export class RailYard implements IRailYard {
       const x = (matrices[m + SOLID_TRANSLATION_X] ?? 0) - move.fromX;
       const z = (matrices[m + SOLID_TRANSLATION_Z] ?? 0) - move.fromZ;
       matrices[m + SOLID_TRANSLATION_X] = move.toX + x * cos - z * sin;
+      matrices[m + SOLID_TRANSLATION_Y] = (matrices[m + SOLID_TRANSLATION_Y] ?? 0) + move.liftLdu;
       matrices[m + SOLID_TRANSLATION_Z] = move.toZ + x * sin + z * cos;
       posedBoxBounds(matrices, m, solids.box(partIndex[e] ?? 0), 0, boxes, e * SOLID_BOX_FLOATS);
       growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
