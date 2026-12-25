@@ -6,9 +6,10 @@ use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::{Library, Lod};
+use brick_math::exact::ExactRational;
 use brick_math::trig::{cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_solid::coaxial::RollingSurface;
+use brick_solid::coaxial::{BandStep, RollingSurface};
 use common::{fixture_library, MemoryLibrary};
 use serde_json::{json, Value};
 
@@ -209,9 +210,12 @@ fn custom_wheel() -> String {
         ..Band::along(2, at(60.0, 0.0, 0.0), 0.0, 10.0, [10.0, 10.0])
     };
     let off_grid_radius = Band::along(1, at(-60.0, 0.0, 60.0), -8.0, 0.0, [10.01, 10.01]);
+    let nested_off_grid_radius = Band::along(1, at(-60.0, 0.0, 60.0), -8.0, 0.0, [6.01, 6.01]);
     let off_grid_centre = Band::along(1, at(60.01, 0.0, -60.0), -8.0, 0.0, [10.0, 10.0]);
     let off_grid_end = Band::along(1, at(60.0, 0.0, 60.0), -10.003, 0.0, [10.0, 10.0]);
     let off_grid_cone_end = Band::along(1, at(-100.0, 0.0, 60.0), -10.003, 0.0, [10.0, 12.0]);
+    let thinner_than_a_sixteenth =
+        Band::along(1, at(-140.0, 0.0, 60.0), -10.003, -9.99, [10.0, 12.0]);
     let split_by_prints = Band {
         missing: &[2, 3, 4, 5, 10, 11, 12, 13],
         ..Band::along(1, at(140.0, 0.0, 0.0), -8.0, 0.0, [10.0, 10.0])
@@ -307,9 +311,11 @@ fn custom_wheel() -> String {
         turned,
         octagon,
         off_grid_radius,
+        nested_off_grid_radius,
         off_grid_centre,
         off_grid_end,
         off_grid_cone_end,
+        thinner_than_a_sixteenth,
         split_by_prints,
         notched,
         cut_on_every_meridian,
@@ -374,14 +380,22 @@ fn sixteenths(ldu: f64) -> i32 {
     (ldu * f64::from(SIXTEENTHS_PER_LDU)) as i32
 }
 
+fn printed(numerator: i64, denominator: i64) -> BandStep {
+    BandStep::exact(ExactRational::ratio(numerator, denominator).expect("a ratio"))
+}
+
+fn printed_root(numerator: i64, denominator: i64) -> BandStep {
+    BandStep::root(ExactRational::ratio(numerator, denominator).expect("a ratio"))
+}
+
 fn surface(axis: usize, at: [f64; 2], from: f64, to: f64, radii: [f64; 2]) -> RollingSurface {
-    RollingSurface {
+    RollingSurface::grid(
         axis,
-        at: at.map(sixteenths),
-        from: sixteenths(from),
-        to: sixteenths(to),
-        radii: radii.map(sixteenths),
-    }
+        at.map(sixteenths),
+        sixteenths(from),
+        sixteenths(to),
+        radii.map(sixteenths),
+    )
 }
 
 #[test]
@@ -406,6 +420,40 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
             surface(0, [40.0, 60.0], 40.0, 50.0, [8.0, 8.0]),
             surface(0, [80.0, 0.0], 40.0, 45.0, [8.0, 8.0]),
             surface(0, [160.0, 0.0], 60.0, 70.0, [8.0, 8.0]),
+            RollingSurface {
+                axis: 1,
+                at: [-2240, -960],
+                from: printed(3996, 25),
+                to: printed(20006, 125),
+                radii: [192.into(), 160.into()],
+            },
+            RollingSurface {
+                axis: 1,
+                at: [-1600, -960],
+                from: 0.into(),
+                to: printed(20006, 125),
+                radii: [192.into(), 160.into()],
+            },
+            RollingSurface {
+                axis: 1,
+                at: [-960, -960],
+                from: 0.into(),
+                to: 128.into(),
+                radii: [
+                    printed_root(2_257_506_510_368, 244_140_625),
+                    printed_root(2_257_506_510_368, 244_140_625),
+                ],
+            },
+            RollingSurface {
+                axis: 1,
+                at: [-960, -960],
+                from: 0.into(),
+                to: 128.into(),
+                radii: [
+                    printed_root(50_100_051_703_321, 1_953_125_000),
+                    printed_root(50_100_051_703_321, 1_953_125_000),
+                ],
+            },
             surface(1, [-60.0, 0.0], 0.0, 8.0, [10.0, 10.0]),
             surface(1, [0.0, -60.0], 0.0, 24.0, [8.0, 8.0]),
             surface(1, [60.0, -60.0], 0.0, 10.0, [10.0, 10.0]),
@@ -431,11 +479,6 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
             "{row}"
         );
     }
-    let width = unread
-        .iter()
-        .find(|row| row["reason"] == "width")
-        .expect("the cone's row");
-    assert_eq!(exact(&width["raw"]["to"]).to_bits(), 10.003_f64.to_bits());
     let without_raw: Vec<Value> = unread
         .iter()
         .map(|row| {
@@ -452,15 +495,6 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
             { "reason": "unoriented" },
             { "reason": "centre", "axis": 1, "radii": [160, 160], "from": 0, "to": 128 },
             { "reason": "centre", "axis": 1, "radii": [192, 192], "from": 0, "to": 128 },
-            {
-                "reason": "radius",
-                "axis": 1,
-                "at": [-960, -960],
-                "radii": [null, null],
-                "from": 0,
-                "to": 128
-            },
-            { "reason": "width", "axis": 1, "at": [-1600, -960], "radii": [192, 160], "from": 0 },
             {
                 "reason": "faceted",
                 "axis": 2,

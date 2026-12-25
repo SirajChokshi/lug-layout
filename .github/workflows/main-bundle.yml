@@ -22,3 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/part-bundle-build
+
+  lane-inputs:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/lane-inputs
