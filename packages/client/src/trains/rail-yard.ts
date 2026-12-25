@@ -661,7 +661,7 @@ export class RailYard implements IRailYard {
     const trailing = behind.vehicles[0]?.couplers.front ?? false;
     const side = end === "rear" ? "behind" : "in front of";
     if (end === "rear" ? !leading : !trailing) {
-      return `${standing} has no coupler at its ${end}, so ${heldLabel} can't couple ${side} it.`;
+      return `${standing} has no coupler at its ${end}, so nothing can couple ${side} it.`;
     }
     if (end === "rear" ? !trailing : !leading) {
       const own = end === "rear" ? "front" : "rear";

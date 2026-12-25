@@ -2395,7 +2395,7 @@ it("sets a user's coach with a coupler at its rear only on the rails and runs it
     inFront: {
       couples: null,
       refused:
-        "my-bare-nosed-coach.mpd has no coupler at its front, so my-log-train.ldr can't couple in front of it.",
+        "my-bare-nosed-coach.mpd has no coupler at its front, so nothing can couple in front of it.",
     },
     behind: { couples: { end: "rear", train: "my-bare-nosed-coach.mpd" }, refused: null },
   });
@@ -23042,7 +23042,7 @@ it("joins my own module on the first click when its placement search takes longe
     pins: PIN_COLUMNS.length,
     said: `Placed ${PIN_HOLE_MODULE}, joined with ${PIN_COLUMNS.length} pins`,
     choices: [],
-    deleteUndone: `Undid delete ${PIN_COLUMNS.length + 1} models`,
+    deleteUndone: `Undid delete ${PIN_COLUMNS.length + 1} pieces`,
     undone: `Undid place ${PIN_HOLE_MODULE}`,
   });
 }, 120_000);
