@@ -1,6 +1,7 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { importTrackContext } from "@brr/catalog/import-track-context";
 import { modelPartCells, packedSurfaces } from "@brr/catalog/model-part-cells";
 import {
@@ -2035,6 +2036,94 @@ const STUD_SOURCE: Readonly<Record<string, number>> = {
   "stud15.dat": CONNECTOR_SOURCE.shadow,
   "stud3a.dat": CONNECTOR_SOURCE.primitive,
 };
+
+function boxSeatsOf(connectors: PartConnectors) {
+  const seats: Array<{
+    gender: number;
+    group: string;
+    source: number;
+    status: number;
+    origin: number[];
+    axis: number;
+    roll: number;
+  }> = [];
+  for (let face = 0; face < connectors.count; face++) {
+    const start = connectors.sectionStart[face] ?? 0;
+    if (connectors.sectionCode[start] !== COMPILER_WIRE.section.box) continue;
+    seats.push({
+      gender: connectors.gender[face] ?? -1,
+      group: connectors.group[face] ?? "",
+      source: connectors.source[face] ?? -1,
+      status: connectors.status[face] ?? -1,
+      origin: Array.from(connectors.origin.subarray(face * 3, face * 3 + 3)),
+      axis: connectors.axis[face] ?? -1,
+      roll: connectors.sectionSize[start] ?? -1,
+    });
+  }
+  return seats;
+}
+
+it("reads the box seats a builder writes into a door copy and a pane copy embedded in their own file", async () => {
+  const own = "3 16 0 12 0 2 12 0 0 12 2";
+  const door = await pinnedGeometry("parts/4181.dat");
+  const pane = await pinnedGeometry("parts/4183.dat");
+  const result = await importWith(
+    pinnedMirror,
+    "my-coach.mpd",
+    modelOf(
+      ["my-coach-door.dat", "my-coach-pane.dat"],
+      [
+        customFile("my-coach-door.dat", CC_BY_4, [
+          "0 !LDCAD SNAP_GEN [group=myCoachWindow] [gender=F] [bounding=box 5 32 24] [match=group] [pos=4 36 30] [mirror=corZ]",
+          ...door,
+          own,
+        ]),
+        customFile("my-coach-pane.dat", CC_BY_4, [
+          "0 !LDCAD SNAP_GEN [group=myCoachWindow] [gender=M] [bounding=box 2 32 20] [match=group] [pos=4 36 30]",
+          ...pane,
+          own,
+        ]),
+      ],
+    ),
+    { shadowLibrary: await pinnedShadowLibrary() },
+  );
+  expect(result.report.parts.map((part) => [part.reference, part.kind])).toEqual([
+    ["my-coach-door.dat", "custom"],
+    ["my-coach-pane.dat", "custom"],
+  ]);
+  const [doorPart, panePart] = drawnCustomParts(result);
+  const authored = {
+    group: "myCoachWindow",
+    source: CONNECTOR_SOURCE.shadow,
+    status: CONNECTOR_STATUS.unverified,
+    origin: [64, -576, -480],
+    roll: 0,
+  };
+  expect(
+    boxSeatsOf(connectorsOf(result, doorPart)).filter((s) => s.group === authored.group),
+  ).toEqual([{ ...authored, gender: GENDER_FEMALE, axis: 2, roll: 8 }]);
+  expect(boxSeatsOf(connectorsOf(result, panePart))).toEqual([
+    { ...authored, gender: GENDER_MALE, axis: 3 },
+  ]);
+});
+
+it("keeps a builder's own right train door and its half-turned glass joined by their box seat when the identification would move them apart", async () => {
+  const text = [
+    "0 FILE my-right-coach-window.mpd",
+    "1 4 0.25 0 0 1 0 0 0 1 0 0 0 1 4182.dat",
+    "1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 my-glass-holder.ldr",
+    "0 FILE my-glass-holder.ldr",
+    "1 43 -0.25 0 60 -1 0 0 0 1 0 0 0 -1 4183.dat",
+  ].join("\n");
+
+  const { partTransforms } = await importWith(pinnedMirror, "my-right-coach-window.mpd", text, {
+    shadowLibrary: await pinnedShadowLibrary(),
+  });
+
+  const [doorX] = translation(partTransforms, 0);
+  const [glassX] = translation(partTransforms, 1);
+  expect(glassX).toBe(doorX);
+});
 
 it("reads custom parts' connectors at import in tier order, each stud from the shadow library where it has a snap, else the primitive table, else geometry, all flagged unverified, whatever licence the part names", async () => {
   const result = await importWith(pinnedMirror, "custom-bricks.mpd", await customBricks(), {

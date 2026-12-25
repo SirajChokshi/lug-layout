@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 61;
+pub const PROTOCOL: u32 = 62;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -1421,7 +1421,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 8),
+                Edit::Word(second_code, brick_connect::BOX as u32 + 1),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (

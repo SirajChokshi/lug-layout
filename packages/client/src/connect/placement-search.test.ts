@@ -42,7 +42,15 @@ import {
   STATUS_VERIFIED,
   type LatticePose,
   type OverlapHit,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   type TrackEnd,
+  withInstanceRotations,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import { TRACK_FAMILY } from "./finders.ts";
@@ -60,6 +68,7 @@ import {
   type Rot90,
 } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -4761,4 +4770,49 @@ describe("PlacementSearch stud clearance", () => {
       },
     });
   });
+});
+
+const BOX_SECTION = COMPILER_WIRE.section.box;
+const WINDOW_GROUP = "myCoachWindow";
+const ROLL_ALONG_X = 0;
+const ROLL_AGAINST_X = 1;
+const HALF_TURN_ABOUT_Y = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0];
+const HANDLE_STUDS_AWAY = 3;
+
+it("finds the door a builder's half-turned glass sits in from only the glass's connectors within reach, the glass's box turned as its instance is", () => {
+  const f = fixture();
+  const windowBox = (roll: number) =>
+    f.shapes.intern(0, false, [BOX_SECTION], [roll], [0], WINDOW_GROUP);
+  const door = singleConnector(
+    f,
+    [windowBox(ROLL_AGAINST_X), GENDER_FEMALE, HALF, PLATE_LDU, HALF, AXIS_POS_X],
+    CELL,
+  );
+  const glass: Piece = {
+    connectors: f.connectors([
+      table([
+        [windowBox(ROLL_ALONG_X), GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_NEG_X],
+        [f.stud, GENDER_MALE, HANDLE_STUDS_AWAY * STUD_LDU + HALF, PLATE_LDU, HALF, AXIS_POS_Y],
+      ]),
+    ]),
+    volumes: boxVolumes(0, 0, 1, 1, [CELL]),
+    parts: partsOf([CELL]),
+  };
+  withInstanceRotations(glass.connectors, Float64Array.from(HALF_TURN_ABOUT_Y));
+  place(f, 1, door);
+  place(f, 2, glass);
+  const whereTheyMeet = new Float64Array(REGION_FLOATS);
+  whereTheyMeet[REGION_MIN_X] = 0;
+  whereTheyMeet[REGION_MIN_Y] = 0;
+  whereTheyMeet[REGION_MIN_Z] = 0;
+  whereTheyMeet[REGION_MAX_X] = STUD_LDU * SIXTEENTHS_PER_LDU;
+  whereTheyMeet[REGION_MAX_Y] = 2 * PLATE_LDU * SIXTEENTHS_PER_LDU;
+  whereTheyMeet[REGION_MAX_Z] = STUD_LDU * SIXTEENTHS_PER_LDU;
+  const whole = new Set<number>();
+  const reached = new Set<number>();
+
+  f.search.partnersOfConnectors(glass.connectors, ORIGIN, whole);
+  f.search.partnersReaching(2, whereTheyMeet, reached);
+
+  expect({ whole: [...whole], reached: [...reached] }).toEqual({ whole: [1], reached: [1] });
 });

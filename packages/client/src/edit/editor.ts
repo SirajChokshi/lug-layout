@@ -127,6 +127,8 @@ import {
   NO_OBSTACLE,
   CandidatePoses,
   type ConnectorTable,
+  boxSeatOf,
+  withInstanceRotations,
   type ModelConnectors,
   type RealElementsDescription,
   ASSEMBLY_ROOT,
@@ -4131,6 +4133,7 @@ export class Editor implements IEditor, IEditedWorld {
   private playView = false;
   private ghostOnRails = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
+  private readonly boxSeatAnswer = new Int32Array(7);
   private readonly tileRay = new Float64Array(RAY_FLOATS);
   private readonly check: PlacementCheck = {
     aim: null,
@@ -4933,9 +4936,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
-    @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
+    @inject(CONNECTION_SOLVER) private readonly boxSeatSolver: ConnectionSolver,
   ) {
-    this.heldSeam = new HeldSeam(solver, trackEnds);
+    this.heldSeam = new HeldSeam(boxSeatSolver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -9236,7 +9239,22 @@ export class Editor implements IEditor, IEditedWorld {
     seeksConnectors: boolean,
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
-    const seated = seeksConnectors && this.seatOnConnector(held, this.carriesStud(held));
+    const boxSeated =
+      seeksConnectors &&
+      boxSeatOf(
+        this.boxSeatSolver.engine,
+        held,
+        isRot90(this.placeRot) ? this.placeRot : 0,
+        this.ray,
+        this.assistLdu,
+        this.boxSeatAnswer,
+      );
+    if (boxSeated) {
+      frameOffset.set(this.boxSeatAnswer.subarray(0, 3));
+      frameSeat.set(this.boxSeatAnswer.subarray(3, 6));
+    }
+    const seated =
+      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesStud(held)));
     this.normalSeatFound = seated;
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
@@ -19407,12 +19425,15 @@ export class Editor implements IEditor, IEditedWorld {
       const parts = this.catalog.parts();
       const boxes = partBoxes(placeable.partBoxes, this.layoutKernel.kernel);
       const track = this.trackWorld.modelTrack(placeable);
-      const model = this.search.model(
-        tables.tables,
-        placeable.partTransforms,
-        track?.openEnds ?? [],
-        track?.modelPieces ?? [],
-        tables.table,
+      const model = withInstanceRotations(
+        this.search.model(
+          tables.tables,
+          placeable.partTransforms,
+          track?.openEnds ?? [],
+          track?.modelPieces ?? [],
+          tables.table,
+        ),
+        placeable.partTransforms.matrices,
       );
       connected = {
         model,

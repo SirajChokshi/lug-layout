@@ -776,6 +776,7 @@ export {
   type KernelBesidePiece,
   type KernelBesideSite,
   SOLVER_FAMILIES,
+  boxSeatOf,
   type SolverFamily,
   KernelSeam,
   NOT_JOINED,
@@ -819,6 +820,7 @@ export {
   type KernelEndRail,
 } from "./layout-kernel.ts";
 export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
+export { instanceRotations, withInstanceRotations } from "./instance-rotations.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
   LAID_TRACK_OWNER,

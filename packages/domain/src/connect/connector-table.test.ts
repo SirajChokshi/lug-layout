@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { describe, expect, it } from "vitest";
 import type { ConnectorColumns } from "./connector-columns.ts";
 import {
@@ -20,7 +21,7 @@ const NON_DYADIC_SIZE = 1.8;
 const NON_DYADIC_LENGTH = 0.1;
 const FREE_ORIGIN = [3.3, -7.1, 12.05];
 const FREE_AXIS = [0.6, 0, 0.8];
-const SECTION_CODE_PAST_THE_VOCABULARY = 9;
+const SECTION_CODE_PAST_THE_VOCABULARY = Object.keys(COMPILER_WIRE.section).length;
 
 function customColumns(overrides: Partial<ConnectorColumns> = {}): ConnectorColumns {
   return {
