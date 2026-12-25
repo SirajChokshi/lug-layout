@@ -418,23 +418,17 @@ fn polygon_distance(points: &[Vec3], line: Line) -> f64 {
         .map(|p| [p[a] - f64::from(line.at[0]), p[b] - f64::from(line.at[1])])
         .collect();
     let mut nearest = f64::INFINITY;
+    let mut area = 0.0_f64;
     let mut positive = false;
     let mut negative = false;
     for (i, p) in flat.iter().enumerate() {
         let q = flat[(i + 1) % flat.len()];
         nearest = nearest.min(segment_distance(*p, q));
         let cross = p[0] * q[1] - p[1] * q[0];
+        area += cross;
         positive |= cross > DEGENERATE_LDU;
         negative |= cross < -DEGENERATE_LDU;
     }
-    let area: f64 = flat
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let q = flat[(i + 1) % flat.len()];
-            p[0] * q[1] - p[1] * q[0]
-        })
-        .sum();
     if area.abs() > DEGENERATE_LDU && positive != negative {
         0.0
     } else {

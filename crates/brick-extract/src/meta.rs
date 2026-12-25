@@ -8,7 +8,7 @@ use brick_connect::{
 use brick_math::affine::{Affine, Vec3};
 
 const META_PREFIX: &str = "!LDCAD";
-const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+pub(super) const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 const FINGERS_CENTRED_WHEN_UNSTATED: bool = true;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,10 +132,6 @@ impl Params {
         parse_grid(&value)
             .map(Some)
             .ok_or_else(|| self.malformed("grid", &value))
-    }
-
-    fn label(&mut self, key: &'static str) -> Option<String> {
-        self.take(key)
     }
 
     fn ignored(&self) -> Vec<String> {
@@ -273,8 +269,8 @@ fn snap(params: &mut Params, shape: Shape) -> Result<Meta, MetaError> {
     Ok(Meta::Snap(Connector {
         source: Source::Shadow,
         status: Status::Verified,
-        id: params.label("id"),
-        group: params.label("group"),
+        id: params.take("id"),
+        group: params.take("group"),
         shape,
         placement: params.placement()?,
         grid: params.grid()?,
@@ -338,7 +334,7 @@ fn meta(params: &mut Params) -> Result<Option<Meta>, MetaError> {
             grid: params.grid()?,
         },
         "SNAP_CLEAR" => Meta::Clear {
-            id: params.label("id"),
+            id: params.take("id"),
         },
         _ => return Ok(None),
     };

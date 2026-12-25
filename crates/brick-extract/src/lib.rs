@@ -20,14 +20,14 @@ use std::collections::{HashMap, HashSet};
 
 use brick_connect::{
     column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
-    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
+    MatingFace, Scaling, Shape, Source, CAP_FAR,
 };
 use brick_ldraw::library::Library;
 use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
-pub use geometry_copy::{canonical, faces_path, GeometryCopy};
+pub use geometry_copy::{faces_path, GeometryCopy};
 pub use inferred::{
     DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
     SectionVocabulary, Uninferred,
@@ -358,28 +358,27 @@ fn slots(connector: &Connector) -> Vec<Slot> {
         axis = axis.map(|c| -c);
     }
     let polarity = polarity(&connector.shape);
-    let code = direction_code(axis);
     connector
         .grid
         .map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets())
         .into_iter()
-        .map(|offset| {
-            let origin = connector.placement.apply(offset);
-            let lattice = [0, 1, 2].map(|k| sixteenths(origin[k]));
-            match (lattice, code) {
-                ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
-                    polarity,
-                    sixteenths: [x, y, z],
-                    axis,
-                },
-                _ => Slot::Free {
-                    polarity,
-                    origin: origin.map(|c| (c * FREE_ORIGIN_STEPS_PER_LDU).round() as i64),
-                    axis: axis.map(|c| (c * FREE_AXIS_STEPS).round() as i64),
-                },
-            }
-        })
+        .map(|offset| slot_at(polarity, connector.placement.apply(offset), axis))
         .collect()
+}
+
+fn slot_at(polarity: u8, origin: Vec3, axis: Vec3) -> Slot {
+    match (origin.map(sixteenths), direction_code(axis)) {
+        ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
+            polarity,
+            sixteenths: [x, y, z],
+            axis,
+        },
+        _ => Slot::Free {
+            polarity,
+            origin: origin.map(|c| (c * FREE_ORIGIN_STEPS_PER_LDU).round() as i64),
+            axis: axis.map(|c| (c * FREE_AXIS_STEPS).round() as i64),
+        },
+    }
 }
 
 fn same_sections(a: &Shape, b: &Shape) -> bool {
@@ -412,26 +411,19 @@ fn anchor_keys(connector: &Connector) -> Vec<SlotKey> {
     slots(connector).into_iter().map(SlotKey::Anchor).collect()
 }
 
-fn face_slot(face: &MatingFace) -> Slot {
-    let polarity = match face.gender {
+fn face_polarity(gender: Gender) -> u8 {
+    match gender {
         Gender::Male => 0,
         Gender::Female => 1,
-    };
-    let lattice = face.origin.map(sixteenths);
-    match (lattice, direction_code(face.axis)) {
-        ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
-            polarity,
-            sixteenths: [x, y, z],
-            axis,
-        },
-        _ => Slot::Free {
-            polarity,
-            origin: face
-                .origin
-                .map(|c| (c * FREE_ORIGIN_STEPS_PER_LDU).round() as i64),
-            axis: face.axis.map(|c| (c * FREE_AXIS_STEPS).round() as i64),
-        },
     }
+}
+
+fn face_slot(face: &MatingFace) -> Slot {
+    slot_at(face_polarity(face.gender), face.origin, face.axis)
+}
+
+fn entrance_slot(origin: Vec3) -> Slot {
+    slot_at(face_polarity(Gender::Female), origin, [0.0; 3])
 }
 
 fn anchor_and_face_keys(connector: &Connector) -> Vec<SlotKey> {
@@ -545,12 +537,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             .filter_map(|c| mating_faces(c).ok())
             .flatten()
             .filter(|face| face.gender == Gender::Female)
-            .map(|face| {
-                face_slot(&MatingFace {
-                    axis: [0.0; 3],
-                    ..face
-                })
-            })
+            .map(|face| entrance_slot(face.origin))
             .collect();
         extraction
             .issues
@@ -562,21 +549,8 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
                         | Uninferred::SlidingCavity
                         | Uninferred::OffCentreCavity { .. },
                 } => {
-                    let entrance = MatingFace {
-                        source: Source::Inferred,
-                        status: Status::Unverified,
-                        group: None,
-                        gender: Gender::Female,
-                        origin: [origin[0], -origin[1], -origin[2]].map(|c| c + 0.0),
-                        axis: [0.0; 3],
-                        sixteenths: None,
-                        direction: None,
-                        sections: Vec::new(),
-                        caps: 0,
-                        slide: false,
-                        piece: NO_PIECE,
-                    };
-                    !held.contains(&face_slot(&entrance))
+                    let entrance = [origin[0], -origin[1], -origin[2]].map(|c| c + 0.0);
+                    !held.contains(&entrance_slot(entrance))
                 }
                 _ => true,
             }));

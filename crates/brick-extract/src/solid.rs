@@ -5,7 +5,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 use super::depth_bands::DepthBands;
-use super::profile::Point;
+use super::profile::{point_segment, Point};
 use brick_geom::circle::{
     approximate_span, certainly_uncovered, contains as arc_contains,
     covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns, span,
@@ -113,6 +113,11 @@ impl RoundSurface {
             RoundShape::Annulus { at, .. } => (probe.depth(at), probe.depth(at)),
         };
         (a.min(b), a.max(b))
+    }
+
+    fn within(&self, probe: &Probe, range: (f64, f64)) -> bool {
+        let (low, high) = self.depths(probe);
+        high >= range.0 && low <= range.1
     }
 
     fn nearest(&self) -> f64 {
@@ -801,15 +806,7 @@ fn contains(polygon: &[Local], point: [f64; 2]) -> bool {
 }
 
 fn segment_radius(a: Local, b: Local) -> f64 {
-    let du = b[0] - a[0];
-    let dv = b[1] - a[1];
-    let span = du * du + dv * dv;
-    let t = if span == 0.0 {
-        0.0
-    } else {
-        (-(a[0] * du + a[1] * dv) / span).clamp(0.0, 1.0)
-    };
-    planar_length(a[0] + t * du, a[1] + t * dv)
+    point_segment([0.0; 2], [a[0], a[1]], [b[0], b[1]])
 }
 
 fn nearest_radius(polygon: &[Local]) -> f64 {
@@ -819,17 +816,6 @@ fn nearest_radius(polygon: &[Local]) -> f64 {
     (0..polygon.len())
         .map(|k| segment_radius(polygon[k], polygon[(k + 1) % polygon.len()]))
         .fold(f64::INFINITY, f64::min)
-}
-
-fn point_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let (du, dv) = (b[0] - a[0], b[1] - a[1]);
-    let span = du * du + dv * dv;
-    let t = if span == 0.0 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * du + (p[1] - a[1]) * dv) / span).clamp(0.0, 1.0)
-    };
-    planar_length(p[0] - a[0] - t * du, p[1] - a[1] - t * dv)
 }
 
 fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
@@ -1364,30 +1350,13 @@ impl Solid {
     }
 
     fn around(&self, probe: &Probe, reach: f64, depths: (f64, f64), distance: f64) -> Vec<u32> {
-        let mut out = Vec::new();
-        self.each_around(probe, (reach, distance), depths, |index| {
-            out.push(index);
-            true
-        });
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    fn each_around(
-        &self,
-        probe: &Probe,
-        (reach, distance): (f64, f64),
-        depths: (f64, f64),
-        found: impl FnMut(u32) -> bool,
-    ) -> bool {
         let (i, j) = plan_axes(probe.axis);
         let margin = distance + IDENTIFY_LDU;
         let plan = [
             [probe.entrance[i] - margin, probe.entrance[j] - margin],
             [probe.entrance[i] + margin, probe.entrance[j] + margin],
         ];
-        self.each(probe, reach, depths, Some(&plan), found)
+        self.gather(probe, reach, depths, Some(&plan))
     }
 
     fn gather(
@@ -1423,18 +1392,7 @@ impl Solid {
         if let Some(found) = self.lines.borrow().get(&key) {
             return Rc::clone(found);
         }
-        let mut indices = Vec::new();
-        self.each_around(
-            probe,
-            (reach, distance),
-            (f64::NEG_INFINITY, f64::INFINITY),
-            |index| {
-                indices.push(index);
-                true
-            },
-        );
-        indices.sort_unstable();
-        indices.dedup();
+        let indices = self.around(probe, reach, ANY_DEPTH, distance);
         if indices.is_empty() {
             return Rc::clone(&self.no_line);
         }
@@ -1656,19 +1614,14 @@ impl Solid {
                 continue;
             }
             let facet = &self.facets[index as usize];
-            let (low, high) = self.depth_range(probe, facet);
-            if high < walls.0 || low > walls.1 {
-                continue;
-            }
-            let clipped = slab_clip(self.polygon(probe, facet), walls.0, walls.1);
-            if !clipped.is_empty() && nearest_radius(&clipped) <= reach {
+            let clipped = self.clipped(probe, facet, walls);
+            if clipped.is_some_and(|clipped| nearest_radius(&clipped) <= reach) {
                 pieces.push(facet.piece);
             }
         }
         for &index in &coaxial {
             let surface = &self.surfaces[index];
-            let (low, high) = surface.depths(probe);
-            if high >= walls.0 && low <= walls.1 && surface.nearest_from(probe.center()) <= reach {
+            if surface.within(probe, walls) && surface.nearest_from(probe.center()) <= reach {
                 pieces.push(surface.piece);
             }
         }
@@ -1813,13 +1766,8 @@ impl Solid {
         self.near(probe, reach, range)
             .into_iter()
             .filter_map(|index| {
-                let facet = &self.facets[index as usize];
-                let (low, high) = self.depth_range(probe, facet);
-                if high < range.0 || low > range.1 {
-                    return None;
-                }
-                let clipped = slab_clip(self.polygon(probe, facet), range.0, range.1);
-                (!clipped.is_empty()).then(|| clipped.iter().map(|p| [p[0], p[1]]).collect())
+                let clipped = self.clipped(probe, &self.facets[index as usize], range)?;
+                Some(clipped.iter().map(|p| [p[0], p[1]]).collect())
             })
             .collect()
     }
@@ -1832,15 +1780,11 @@ impl Solid {
         beyond: f64,
     ) -> bool {
         !self.each(probe, reach, range, None, |index| {
-            let facet = &self.facets[index as usize];
-            let (low, high) = self.depth_range(probe, facet);
-            if high < range.0 || low > range.1 {
-                return true;
-            }
-            let clipped = slab_clip(self.polygon(probe, facet), range.0, range.1);
-            clipped.is_empty()
-                || nearest_radius(&clipped) > reach
-                || clipped.iter().all(|p| planar_length(p[0], p[1]) <= beyond)
+            let clipped = self.clipped(probe, &self.facets[index as usize], range);
+            clipped.is_none_or(|clipped| {
+                nearest_radius(&clipped) > reach
+                    || clipped.iter().all(|p| planar_length(p[0], p[1]) <= beyond)
+            })
         })
     }
 
@@ -2141,11 +2085,6 @@ impl Solid {
         )
     }
 
-    fn in_slab(slab: &Slab, surface: &RoundSurface, probe: &Probe) -> bool {
-        let (low, high) = surface.depths(probe);
-        high >= slab.range.0 && low <= slab.range.1
-    }
-
     pub fn nearest(&self, probe: &Probe, range: (f64, f64), reach: f64) -> f64 {
         let coaxial = self.exact(probe, reach);
         let mut best = self.analytic_nearest(probe, range, &coaxial);
@@ -2192,23 +2131,25 @@ impl Solid {
         })
     }
 
-    fn slab_radius(&self, probe: &Probe, facet: &Facet, range: (f64, f64)) -> Option<f64> {
+    fn clipped(&self, probe: &Probe, facet: &Facet, range: (f64, f64)) -> Option<Ring> {
         let (low, high) = self.depth_range(probe, facet);
         if high < range.0 || low > range.1 {
             return None;
         }
         let clipped = slab_clip(self.polygon(probe, facet), range.0, range.1);
-        (!clipped.is_empty()).then(|| nearest_radius(&clipped))
+        (!clipped.is_empty()).then_some(clipped)
+    }
+
+    fn slab_radius(&self, probe: &Probe, facet: &Facet, range: (f64, f64)) -> Option<f64> {
+        let clipped = self.clipped(probe, facet, range)?;
+        Some(nearest_radius(&clipped))
     }
 
     fn analytic_nearest(&self, probe: &Probe, range: (f64, f64), coaxial: &[usize]) -> f64 {
         coaxial
             .iter()
             .map(|&index| &self.surfaces[index])
-            .filter(|surface| {
-                let (low, high) = surface.depths(probe);
-                high >= range.0 && low <= range.1
-            })
+            .filter(|surface| surface.within(probe, range))
             .map(|surface| surface.nearest_from(probe.center()))
             .fold(f64::INFINITY, f64::min)
     }
@@ -2256,22 +2197,14 @@ impl Solid {
             .into_iter()
             .filter(|&index| !self.owned_by(index as usize, &exact))
             .filter_map(|index| {
-                let facet = &self.facets[index as usize];
-                let (low, high) = self.depth_range(probe, facet);
-                if high < range.0 || low > range.1 {
-                    return None;
-                }
-                let clipped = slab_clip(self.polygon(probe, facet), range.0, range.1);
-                (!clipped.is_empty()).then(|| Patch::new(clipped.to_vec()))
+                let clipped = self.clipped(probe, &self.facets[index as usize], range)?;
+                Some(Patch::new(clipped.to_vec()))
             })
             .collect();
         let surfaces: Vec<&RoundSurface> = exact
             .iter()
             .map(|&index| &self.surfaces[index])
-            .filter(|surface| {
-                let (low, high) = surface.depths(probe);
-                high >= range.0 && low <= range.1
-            })
+            .filter(|surface| surface.within(probe, range))
             .collect();
         Surroundings {
             polygons,
@@ -2359,7 +2292,7 @@ impl Solid {
         let mut arcs = Vec::new();
         for &index in coaxial {
             let surface = &self.surfaces[index];
-            if ignores(surface) || !Self::in_slab(slab, surface, probe) {
+            if ignores(surface) || !surface.within(probe, slab.range) {
                 continue;
             }
             if surface.full || surface.nearest() == 0.0 {

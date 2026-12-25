@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::ray::{sub, Bounds, Ray, RayTriangle};
+use crate::ray::{sub, Bounds, Ray, RayTriangle};
 use brick_math::affine::Vec3;
 
 const LEAF_TRIANGLES: usize = 4;
