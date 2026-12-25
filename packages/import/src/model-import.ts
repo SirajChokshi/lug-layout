@@ -852,7 +852,7 @@ export class ModelImportEngine {
     const faces = loading.then((loads) => bakeFaces(baking.instanceParts, loadedConnectors(loads)));
     faces.catch(() => undefined);
     const recordFiles = await spent.during("recordFetchMs", () =>
-      this.recordFiles(read, assembled.drawn, officialOf, pinned),
+      this.recordFiles(read, assembled.drawn, officialOf, pinned, bundleIds),
     );
     onBundleParts(assembled.result.partIds.filter((id) => bundleIds.has(id)));
     const keptPositions = <
@@ -1218,14 +1218,27 @@ export class ModelImportEngine {
     const references = new Map(
       [...officials].map((reference) => [bundlePartId(reference), reference]),
     );
-    const found = await this.records
-      .lookup([...references.keys()], {
-        source: job.source,
-        studPrimitives: job.studPrimitives,
-        unofficialAllowlist: job.unofficialAllowlist,
-        primitives: job.primitives,
-      })
-      .catch(() => new Map<string, LibraryBakePart>());
+    const options = {
+      source: job.source,
+      studPrimitives: job.studPrimitives,
+      unofficialAllowlist: job.unofficialAllowlist,
+      primitives: job.primitives,
+    };
+    const bundled = new Set(job.bundlePartIds);
+    const ready = this.records.loadedLookup !== undefined && this.records.loadedBytes !== undefined;
+    const awaited = [...references.keys()].filter((id) => !ready || !bundled.has(id));
+    const found = new Map(
+      awaited.length === 0
+        ? []
+        : await this.records
+            .lookup(awaited, options)
+            .catch(() => new Map<string, LibraryBakePart>()),
+    );
+    const fromBundle = [...references.keys()].filter((id) => bundled.has(id));
+    if (ready && fromBundle.length > 0) {
+      const loaded = this.records.loadedLookup?.(fromBundle, options);
+      for (const [id, part] of loaded ?? []) found.set(id, part);
+    }
     const pinned = new Map<string, LibraryBakePart>();
     for (const [id, part] of found) {
       const reference = references.get(id);
@@ -1239,6 +1252,7 @@ export class ModelImportEngine {
     drawn: Uint8Array,
     officialOf: ReadonlyMap<string, string>,
     pinned: ReadonlyMap<string, LibraryBakePart>,
+    bundleIds: ReadonlySet<string>,
   ): Promise<RecordFiles | null> {
     const records = this.records;
     if (records === null || pinned.size === 0) return null;
@@ -1253,6 +1267,10 @@ export class ModelImportEngine {
       [...wanted].map(async (reference): Promise<readonly [string, Uint8Array] | null> => {
         const part = pinned.get(reference);
         if (part === undefined) return null;
+        if (records.loadedBytes !== undefined && bundleIds.has(bundlePartId(reference))) {
+          const bytes = records.loadedBytes(part.record);
+          return bytes === undefined ? null : [reference, bytes];
+        }
         return records.bytes(part.record).then(
           (bytes) => [reference, bytes] as const,
           () => null,
