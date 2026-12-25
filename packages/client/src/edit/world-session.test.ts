@@ -4303,6 +4303,112 @@ describe("schema v2 document data", () => {
   });
 });
 
+describe("imported world names", () => {
+  it("names an imported world whose name a stored world already has with the next free number, cut to fit the longest name, and keeps a free name as the archive has it", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    const longest = "L".repeat(WORLD_NAME_MAX_LENGTH);
+    for (const name of ["Show", "Show", "World 1", longest, longest]) {
+      const archive = showArchive(repository, [PLATE], { ...SHOW, name });
+      expect(await session.importWorld(archive)).toBe(true);
+    }
+
+    expect(
+      session
+        .view()
+        .worlds.map((world) => world.name)
+        .toSorted(),
+    ).toEqual(
+      [
+        "Show",
+        "Show (2)",
+        "World 1",
+        longest,
+        `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
+      ].toSorted(),
+    );
+  });
+
+  it("opens a world exported as World 1 in a fresh profile under that name, in place of the empty World 1 the profile starts with, storing exactly the archive's world, and keeps a World 1 that holds anything", async () => {
+    const exported = { ...SHOW, name: "World 1" };
+    const fresh = await sessionOnIndexedDb();
+    const archive = showArchive(fresh.repository, [PLATE], exported);
+    const sent = await fresh.repository.readArchive(archive);
+    if (!sent.ok) throw new Error("the archive doesn't read back");
+    const startedWith = worldNames(fresh.session);
+    expect(await fresh.session.importWorld(archive)).toBe(true);
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    const used = await sessionOnIndexedDb();
+    used.session.placementsEdited(used.edited.place(1));
+    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
+    expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
+      true,
+    );
+
+    expect({
+      startedWith,
+      worlds: worldNames(fresh.session),
+      open: fresh.session.view().world?.name,
+      manifest: stored.value.manifest,
+      shards: stored.value.shards,
+      notes: stored.value.notes,
+    }).toEqual({
+      startedWith: ["World 1"],
+      worlds: ["World 1"],
+      open: "World 1",
+      manifest: sent.value.manifest,
+      shards: sent.value.shards,
+      notes: sent.value.notes,
+    });
+    expect(worldNames(used.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
+  });
+
+  it("keeps saving a world opened in a fresh profile in place of World 1 from an archive whose baseplate sits off the stud grid, its edits included", async () => {
+    const fresh = await sessionOnIndexedDb();
+    const offGrid = { ...PLATE, x: 10, z: 30 };
+    const archive = showArchive(fresh.repository, [offGrid], { ...SHOW, name: "World 1" });
+
+    const opened = await fresh.session.importWorld(archive);
+    fresh.session.placementsEdited(fresh.edited.place(1));
+    await vi.waitFor(() => expect(fresh.session.view().world?.placements).toBe(2));
+    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the opened world didn't store");
+
+    expect({
+      opened,
+      worlds: worldNames(fresh.session),
+      save: fresh.session.view().world?.save,
+      placed: stored.value.shards.flatMap((shard) => shard.placements.map(({ x, z }) => [x, z])),
+    }).toEqual({
+      opened: true,
+      worlds: ["World 1"],
+      save: "saved",
+      placed: [
+        [10, 30],
+        [BASEPLATE_LDU, 0],
+      ],
+    });
+  });
+
+  it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    expect(await session.newWorld("")).toBe(true);
+    expect(await session.newWorld("")).toBe(true);
+    const firstWorld = (await repository.list()).find((world) => world.name === "World 1");
+    expect(await session.deleteWorld(firstWorld?.id ?? "")).toBe(true);
+    expect(await session.newWorld("")).toBe(true);
+    expect(await session.newWorld(" World 2 ")).toBe(true);
+
+    expect(
+      session
+        .view()
+        .worlds.map((world) => world.name)
+        .toSorted(),
+    ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
+  });
+});
+
 async function placementsStoredIn(
   repository: IWorldRepository,
   id: string,
@@ -4436,112 +4542,6 @@ describe("saved versions", () => {
 
     expect(await comparing).toBe(true);
     expect(whileLoading).toBe(3);
-  });
-});
-
-describe("imported world names", () => {
-  it("names an imported world whose name a stored world already has with the next free number, cut to fit the longest name, and keeps a free name as the archive has it", async () => {
-    const { session, repository } = await sessionOnIndexedDb();
-    const longest = "L".repeat(WORLD_NAME_MAX_LENGTH);
-    for (const name of ["Show", "Show", "World 1", longest, longest]) {
-      const archive = showArchive(repository, [PLATE], { ...SHOW, name });
-      expect(await session.importWorld(archive)).toBe(true);
-    }
-
-    expect(
-      session
-        .view()
-        .worlds.map((world) => world.name)
-        .toSorted(),
-    ).toEqual(
-      [
-        "Show",
-        "Show (2)",
-        "World 1",
-        longest,
-        `${longest.slice(0, WORLD_NAME_MAX_LENGTH - " (2)".length)} (2)`,
-      ].toSorted(),
-    );
-  });
-
-  it("opens a world exported as World 1 in a fresh profile under that name, in place of the empty World 1 the profile starts with, storing exactly the archive's world, and keeps a World 1 that holds anything", async () => {
-    const exported = { ...SHOW, name: "World 1" };
-    const fresh = await sessionOnIndexedDb();
-    const archive = showArchive(fresh.repository, [PLATE], exported);
-    const sent = await fresh.repository.readArchive(archive);
-    if (!sent.ok) throw new Error("the archive doesn't read back");
-    const startedWith = worldNames(fresh.session);
-    expect(await fresh.session.importWorld(archive)).toBe(true);
-    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
-    if (!stored.ok) throw new Error("the opened world didn't store");
-
-    const used = await sessionOnIndexedDb();
-    used.session.placementsEdited(used.edited.place(1));
-    await vi.waitFor(() => expect(used.session.view().world?.placements).toBe(1));
-    expect(await used.session.importWorld(showArchive(used.repository, [PLATE], exported))).toBe(
-      true,
-    );
-
-    expect({
-      startedWith,
-      worlds: worldNames(fresh.session),
-      open: fresh.session.view().world?.name,
-      manifest: stored.value.manifest,
-      shards: stored.value.shards,
-      notes: stored.value.notes,
-    }).toEqual({
-      startedWith: ["World 1"],
-      worlds: ["World 1"],
-      open: "World 1",
-      manifest: sent.value.manifest,
-      shards: sent.value.shards,
-      notes: sent.value.notes,
-    });
-    expect(worldNames(used.session).toSorted()).toEqual(["World 1", "World 1 (2)"]);
-  });
-
-  it("keeps saving a world opened in a fresh profile in place of World 1 from an archive whose baseplate sits off the stud grid, its edits included", async () => {
-    const fresh = await sessionOnIndexedDb();
-    const offGrid = { ...PLATE, x: 10, z: 30 };
-    const archive = showArchive(fresh.repository, [offGrid], { ...SHOW, name: "World 1" });
-
-    const opened = await fresh.session.importWorld(archive);
-    fresh.session.placementsEdited(fresh.edited.place(1));
-    await vi.waitFor(() => expect(fresh.session.view().world?.placements).toBe(2));
-    const stored = await fresh.repository.read(fresh.session.view().world?.id ?? "");
-    if (!stored.ok) throw new Error("the opened world didn't store");
-
-    expect({
-      opened,
-      worlds: worldNames(fresh.session),
-      save: fresh.session.view().world?.save,
-      placed: stored.value.shards.flatMap((shard) => shard.placements.map(({ x, z }) => [x, z])),
-    }).toEqual({
-      opened: true,
-      worlds: ["World 1"],
-      save: "saved",
-      placed: [
-        [10, 30],
-        [BASEPLATE_LDU, 0],
-      ],
-    });
-  });
-
-  it("names an untyped new world the lowest World N no stored world has, and a typed name a stored world has with the next free number, so New never repeats a stored world's name", async () => {
-    const { session, repository } = await sessionOnIndexedDb();
-    expect(await session.newWorld("")).toBe(true);
-    expect(await session.newWorld("")).toBe(true);
-    const firstWorld = (await repository.list()).find((world) => world.name === "World 1");
-    expect(await session.deleteWorld(firstWorld?.id ?? "")).toBe(true);
-    expect(await session.newWorld("")).toBe(true);
-    expect(await session.newWorld(" World 2 ")).toBe(true);
-
-    expect(
-      session
-        .view()
-        .worlds.map((world) => world.name)
-        .toSorted(),
-    ).toEqual(["World 1", "World 2", "World 3", "World 2 (2)"].toSorted());
   });
 });
 
