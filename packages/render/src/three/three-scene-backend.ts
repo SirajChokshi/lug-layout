@@ -188,12 +188,12 @@ import {
   type ShownState,
 } from "./mesh-page.ts";
 import {
-  emptyGeometryLike,
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
   hasStuddedBody,
   studdedBodyGeometry,
+  studlessBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
@@ -772,14 +772,6 @@ function emptyLevel(): LevelGeometries {
 
 function disposePart(part: PartGeometries | undefined): void {
   part?.dispose();
-}
-
-function studlessBody(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): BufferGeometry {
-  const studded = studdedBodyGeometry(part, studMeshes);
-  if (!studded) throw new Error("a part with a body row has a studded body");
-  const empty = emptyGeometryLike(studded);
-  studded.dispose();
-  return empty;
 }
 
 function disposeLevel(level: LevelGeometries): void {
@@ -1662,6 +1654,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
   private ghostBodyShown = true;
+  private ghostStudsWait = false;
   private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
   private readonly trackEndArrows = new TrackEndArrows((marker, out) =>
@@ -1859,6 +1852,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.partChanged(part);
     this.settleOwners();
     this.remaskUnownedStuds(part);
+    const ghost = this.ghostPage;
+    if (ghost && usesAnyShape(ghost.partRuns, new Set([part]))) this.rebuildGhost(ghost);
     this.changed = true;
   }
 
@@ -2408,7 +2403,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
     const hasBodyRow = hasStuddedBody(part, studMeshes);
     const body =
-      inheritBodyGeometry(part) ?? (hasBodyRow ? studlessBody(part, studMeshes) : undefined);
+      inheritBodyGeometry(part) ??
+      (hasBodyRow ? studlessBodyGeometry(part, studMeshes) : undefined);
     return new PartGeometries(
       part,
       body,
@@ -3054,19 +3050,28 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostNeeds = needs;
   }
 
+  private ghostWaits({ partRuns }: InstancePage): boolean {
+    for (let run = 0; run < partRuns.shape.length; run++) {
+      if (this.pending(partRuns.shape[run] ?? 0, "detailed")) return true;
+    }
+    return false;
+  }
+
   private fillGhostRows(holder: Group, page: InstancePage): void {
     const rows = this.ghostMeshRows;
     rows.fill(page, this.levelCounts().detailed, undefined, this.blendingLooks);
     this.retireGhostRows();
     const meshes = rows.meshes;
+    this.ghostStudsWait = this.ghostWaits(page);
     let ordinal = 0;
     for (let row = 0; row < rows.rows; row++) {
       const start = meshes.start[row] ?? 0;
       const count = meshes.nearCount[row] ?? 0;
-      const mesh =
-        meshes.kind[row] === MESH_KIND_STUD
-          ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
-          : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      const studs = meshes.kind[row] === MESH_KIND_STUD;
+      const mesh = studs
+        ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
+        : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      if (studs && this.ghostStudsWait) mesh.visible = false;
       this.ghostRowOrder[row] = mesh;
       if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
     }
@@ -3486,7 +3491,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     for (let i = 0; i < this.ghostStudRows.length; i++) {
       const row = this.ghostStudRows[i];
-      if (row) row.mesh.visible = shown && row.active;
+      if (row) row.mesh.visible = shown && row.active && !this.ghostStudsWait;
     }
     if (this.ghostStreets) this.ghostStreets.visible = shown;
     this.showGhostFootprint();
