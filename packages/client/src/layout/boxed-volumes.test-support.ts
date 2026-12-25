@@ -9,6 +9,9 @@ import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import type { PlacementBody } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 
@@ -49,7 +52,12 @@ export function bareBody(volumes: CellVolumes): SearchBody {
     volumes,
     boxes,
     technic: FrozenTechnic.ofParts([], NO_INSTANCES, boxes),
-    studs: studless(ModelConnectors.fromParts([], NO_INSTANCES, BARE_MATING)),
+    studs: studless(
+      ModelConnectors.fromParts([], NO_INSTANCES, {
+        kernel: tableKernel,
+        shapes: BARE_MATING.shapes,
+      }),
+    ),
   };
 }
 
