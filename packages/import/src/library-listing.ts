@@ -11,6 +11,7 @@ export interface LibraryFilesSource {
 export interface ListedFiles {
   readonly source: MirrorSource;
   readonly files: ReadonlySet<string>;
+  readonly texts: ReadonlyMap<string, string>;
 }
 
 export interface ILibraryListing {
@@ -45,6 +46,10 @@ export class LibraryListing implements ILibraryListing {
       decode(LibraryFilesFile, JSON.parse(new TextDecoder().decode(bytes))),
       file,
     );
-    return { source: listing.source, files: new Set(listing.files) };
+    return {
+      source: listing.source,
+      files: new Set(listing.files),
+      texts: new Map(Object.entries(listing.texts)),
+    };
   }
 }
