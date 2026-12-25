@@ -23,6 +23,22 @@ export interface StoreSpec {
   readonly indexes?: ReadonlyArray<string>;
 }
 
+const STORED_VERSION_IS_NEWER = "VersionError";
+
+export class StoredByNewerVersion extends Error {
+  constructor() {
+    super(
+      "a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload",
+    );
+  }
+}
+
+function openFailure(request: IDBOpenDBRequest): unknown {
+  return request.error?.name === STORED_VERSION_IS_NEWER
+    ? new StoredByNewerVersion()
+    : request.error;
+}
+
 function upgradedStore(request: IDBOpenDBRequest, store: StoreSpec): IDBObjectStore {
   const db = request.result;
   if (db.objectStoreNames.contains(store.name)) {
@@ -59,7 +75,7 @@ function settledOpen(request: IDBOpenDBRequest, name: string): Promise<IDBDataba
       if (refused) request.result.close();
       else resolve(request.result);
     });
-    request.addEventListener("error", () => reject(request.error));
+    request.addEventListener("error", () => reject(openFailure(request)));
   });
 }
 

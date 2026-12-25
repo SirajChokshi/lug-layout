@@ -15,6 +15,7 @@ export {
   WORLD_SAVES,
 } from "./tokens.ts";
 export type { IAssetCache } from "./asset-cache.ts";
+export { StoredByNewerVersion } from "./indexed-db.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 export type { IPersistenceRequests } from "./persistence-requests.ts";

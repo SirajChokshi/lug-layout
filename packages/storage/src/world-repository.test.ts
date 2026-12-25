@@ -33,7 +33,13 @@ import {
   WorldNotStored,
   worldDatabaseName,
 } from "./world-repository.ts";
-import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import {
+  StoredByNewerVersion,
+  deleteDatabase,
+  openDatabase,
+  requestResult,
+  transactionDone,
+} from "./indexed-db.ts";
 
 const utf8 = new TextEncoder();
 
@@ -744,6 +750,20 @@ it("refuses to store sheet sets in a world database a tab of an older version st
     `another tab of the editor still has ${worldDatabaseName(id)} open from an older version, so this one can't update it. Close the editor's other tabs and reload`,
   );
   olderTab.close();
+});
+
+it("tells a tab left open on an older version, once a newer version has updated a world's database, that it can no longer save and to export the world and reload, in place of the browser's version error", async () => {
+  const factory = new IDBFactory();
+  const olderTab = repositoryOn(factory);
+  const { id } = await olderTab.create(HEADER, [], []);
+  (await openDatabase(factory, worldDatabaseName(id), [], WORLD_DATABASE_VERSION + 1)).close();
+
+  const refused = olderTab.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES });
+
+  await expect(refused).rejects.toThrow(
+    "a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload",
+  );
+  await expect(refused).rejects.toBeInstanceOf(StoredByNewerVersion);
 });
 
 function removingAtFirstOpen(factory: IDBFactory, name: string, remove: () => Promise<void>) {

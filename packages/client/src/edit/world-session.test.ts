@@ -2905,9 +2905,7 @@ describe("the watch on the open world's stored copy", () => {
       request.addEventListener("error", () => reject(request.error));
     });
     await vi.waitFor(() =>
-      expect(tab.session.view().fileError).toContain(
-        "This browser can't say whether World 1 is still saved here",
-      ),
+      expect(tab.session.view().fileError).toContain("World 1 isn't saved from here on"),
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -2916,6 +2914,33 @@ describe("the watch on the open world's stored copy", () => {
       checks: checks.mock.calls.length,
       watches: watches.mock.calls.length,
     }).toEqual({ opens: 5, checks: 1, watches: 1 });
+  });
+
+  it("tells a tab left open on an older version, once a newer version has updated its world's database, that it can no longer save and to export the world and reload, without promising that the next change saves the edits", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    const stored = (await origin.databases()).find((db) => db.name === worldDatabaseName(id));
+    await new Promise<void>((resolve, reject) => {
+      const newerTab = origin.open(worldDatabaseName(id), (stored?.version ?? 0) + 1);
+      newerTab.addEventListener("success", () => {
+        newerTab.result.close();
+        resolve();
+      });
+      newerTab.addEventListener("error", () => reject(newerTab.error));
+    });
+    await vi.waitFor(() => expect(tab.session.view().world?.save).toBe("failed"));
+    const onceUpdated = tab.session.view().fileError;
+
+    tab.session.placementsEdited(tab.edited.place(1));
+    await vi.waitFor(() => expect(tab.session.view().fileError).toContain("saving failed"));
+
+    expect([onceUpdated, tab.session.view().fileError]).toEqual([
+      "World 1 isn't saved from here on: a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload.",
+      "saving failed: a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload.",
+    ]);
   });
 
   it("G1: stores a world again on its own after each of three separate clears with no check from the user between them, and a reload opens it", async () => {

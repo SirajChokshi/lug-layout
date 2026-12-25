@@ -82,6 +82,7 @@ import {
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
+  StoredByNewerVersion,
   WorldNotStored,
   contentSha256,
   type IAssetCache,
@@ -220,7 +221,9 @@ function unrestoredWorldText(name: string, error: unknown): string {
 }
 
 function unconfirmedWorldText(name: string, error: unknown): string {
-  return `This browser can't say whether ${name} is still saved here (${errorText(error)}). Export a .brr.zip to keep a copy.`;
+  return error instanceof StoredByNewerVersion
+    ? `${name} isn't saved from here on: ${error.message}.`
+    : `This browser can't say whether ${name} is still saved here (${errorText(error)}). Export a .brr.zip to keep a copy.`;
 }
 
 function unstoredModelsText(name: string, error: unknown): string {
@@ -1772,7 +1775,9 @@ export class WorldSession implements IWorldSession {
       const fileError =
         error instanceof WorldDeleted
           ? error.message
-          : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
+          : error instanceof StoredByNewerVersion
+            ? `saving failed: ${errorText(error)}.`
+            : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
       this.update({ fileError });
       this.reportSavePending(saveRefusal(error, fileError));
     } finally {
