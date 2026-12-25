@@ -71,8 +71,6 @@ export interface PaletteColors {
 
 export interface PartPalette {
   readonly detailed: GeometrySet;
-  readonly far?: GeometrySet;
-  readonly farModels?: ReadonlyArray<PartMesh>;
   readonly colors: PaletteColors;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
@@ -111,6 +109,16 @@ export interface FarModelPlacement {
   readonly originZ: number;
   readonly matrix: Float32Array;
   readonly chunkKeys: ReadonlyArray<number>;
+}
+
+const CROSSING_RAMP_PREVIEW_BASE = -(2 ** 48);
+
+export function crossingRampPreviewChunk(chunk: number): number {
+  return CROSSING_RAMP_PREVIEW_BASE - chunk;
+}
+
+export function isCrossingRampPreviewChunk(key: number): boolean {
+  return key <= CROSSING_RAMP_PREVIEW_BASE;
 }
 
 export interface ChunkInstances {
@@ -230,6 +238,8 @@ export interface TrackEndMarker {
   readonly widthLdu: number | null;
 }
 
+export type TrackJoinMarker = Omit<TrackEndMarker, "kind">;
+
 export const RAY_FLOATS = 6;
 export const RAY_NDC_X = 0;
 export const RAY_NDC_Y = 1;
@@ -271,14 +281,24 @@ export interface GroundRect {
   readonly maxZ: number;
 }
 
+export interface GroundUnderlay {
+  readonly image: Blob;
+  readonly cornerX: number;
+  readonly cornerZ: number;
+  readonly lduPerPixel: number;
+  readonly opacity: number;
+  readonly undrawn: () => void;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
+  readonly underlay?: GroundUnderlay;
 }
 
-export type GuideKind = "ruler" | "axis" | "draft" | "refused";
+export type GuideKind = "ruler" | "axis" | "draft" | "refused" | "added" | "removed" | "moved";
 
 export interface GuideSegment {
   readonly kind: GuideKind;
@@ -377,12 +397,16 @@ export interface ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins?: ReadonlyArray<TrackJoinMarker>,
+  ): void;
   setGround(ground: GroundSettings | null): void;
   setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
+  setVersionGuides(segments: Float64Array, count: number): void;
   setNoteShapes(shapes: NoteShapes): void;
   setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;

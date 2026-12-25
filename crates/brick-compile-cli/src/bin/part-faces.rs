@@ -6,12 +6,13 @@ use std::process::ExitCode;
 use brick_compile_cli::layout_inputs::record_faces;
 use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
-    record_json, ConnectorExtractor, InferredFeatures, PartRecords, PrimitiveConnectors,
-    PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
+    record_json, ConnectorExtractor, GeometryCopy, InferredFeatures, PartRecords,
+    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    CONNECTIVITY_LICENSE,
 };
 use brick_layout::RecordFace;
 use brick_ldraw::ldraw::parse;
-use brick_ldraw::model::bake_model;
+use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
@@ -85,7 +86,14 @@ fn bundle_parts(bundle: &Path) -> Result<BTreeSet<String>, String> {
 
 fn model_parts(model: &Path) -> Result<BTreeSet<String>, String> {
     let source = fs::read_to_string(model).map_err(|e| format!("{}: {e}", model.display()))?;
-    let baked = bake_model(&source).map_err(|e| format!("{}: {e:?}", model.display()))?;
+    let baked = bake_model_with(
+        &source,
+        BakeOptions {
+            flexible_donors: Some(brick_compile_cli::flexible_donors()),
+            ..BakeOptions::default()
+        },
+    )
+    .map_err(|e| format!("{}: {e:?}", model.display()))?;
     Ok(baked
         .instances
         .iter()
@@ -134,7 +142,9 @@ fn run(args: &Args) -> Result<usize, String> {
     let library = LazyLibrary::new(args.ldraw.clone());
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let verified = verified_patch_paths(&read_json(&args.patches.join(PATCH_MANIFEST))?);
+    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
+    let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let inferred = read_json(&args.inferred)?;
     let probe_part = inferred["cavityProbe"].as_str().ok_or(format!(
         "{}: cavityProbe must be a part path",
@@ -144,6 +154,7 @@ fn run(args: &Args) -> Result<usize, String> {
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(
             &library,

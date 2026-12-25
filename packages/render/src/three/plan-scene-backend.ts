@@ -44,9 +44,11 @@ import {
   PLAN_POSE_Z,
   type IPlanSceneBackend,
   type PlanInstances,
+  type PlanOwnerTints,
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
+import { CUE_INK_SRGB } from "../design-tokens.ts";
 import { GROUND_CENTRELINE_SRGB, RAISED_TRACK_MIN_LDU } from "../plan-track-levels.ts";
 import {
   COLOR_CHANNELS,
@@ -59,6 +61,7 @@ import {
   type GhostSideMarks,
   type GhostTone,
   type LdrawColor,
+  type TrackJoinMarker,
 } from "../scene-backend.ts";
 import {
   EDGE_STROKES,
@@ -67,7 +70,13 @@ import {
   STROKE_SHOWN_THRESHOLD,
   writeStrokeRhythm,
 } from "./cue-styles.ts";
-import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
+import {
+  type AtlasPage,
+  type AtlasSlot,
+  GlyphAtlas,
+  rimmedGlyphColor,
+  type LdrawColorOf,
+} from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
   TrackLevelScale,
@@ -84,6 +93,8 @@ import {
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
 import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { tintColor, tintedNode, writeTint } from "./plan-tint.ts";
+import { PlanTrackJoins } from "./plan-track-joins.ts";
 import {
   PLAN_DECK_FILL_RENDER_ORDER,
   PLAN_DECK_HALO_RENDER_ORDER,
@@ -189,7 +200,11 @@ function instancedQuad(
   return geometry;
 }
 
-function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeMaterial {
+function atlasGlyphMaterial(
+  page: AtlasPage,
+  rect: Node<"vec4">,
+  paint: (fill: Node<"vec3">) => Node<"vec3">,
+): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     premultipliedAlpha: true,
@@ -199,13 +214,22 @@ function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeM
   });
   const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
   const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.colorNode = rimmedGlyphColor(
+    page,
+    texel,
+    paint(sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)))),
+    sampled.a,
+    CUE_INK_SRGB,
+  );
   material.opacityNode = sampled.a;
   return material;
 }
 
 function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
-  const material = atlasGlyphMaterial(page, attribute("spriteRect", "vec4"));
+  const tint = varying(attribute("spriteTint", "vec4"));
+  const material = atlasGlyphMaterial(page, attribute("spriteRect", "vec4"), (fill) =>
+    tintedNode(fill, tint),
+  );
   const box = attribute("spriteBox", "vec4");
   const pose = attribute("spritePose", "vec4");
   const local = mix(box.xy, box.zw, positionGeometry.xz);
@@ -221,7 +245,7 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
 }
 
 function partGlyphMaterial(page: AtlasPage): MeshBasicNodeMaterial {
-  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"));
+  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"), (fill) => fill);
   const box = attribute("partBox", "vec4");
   const axes = attribute("partAxes", "vec4");
   const at = attribute("partAt", "vec4");
@@ -466,14 +490,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   });
   private readonly lduPerPx = uniform(new Vector2(1, 0));
   private readonly levels = new TrackLevelScale();
+  private ownerTints: PlanOwnerTints | null = null;
   private readonly deckFill = deckFillMaterial();
   private readonly deckHalo = deckStrokeMaterial(
     DECK_HALO_EXTRA_PX,
     linearColor(DECK_HALO_COLOR),
     this.lduPerPx.x,
-    true,
   );
-  private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx.x, true);
+  private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx.x);
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
@@ -486,6 +510,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private filling: Group | null = null;
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
+  private readonly trackJoins = new PlanTrackJoins();
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
   private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
@@ -522,7 +547,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
-    this.overlays.add(this.markerGroup, this.held.group);
+    this.overlays.add(this.markerGroup, this.trackJoins.group, this.held.group);
     this.root.add(this.overlays);
   }
 
@@ -610,9 +635,24 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.placeGroup(this.markerGroup, anchorX, anchorZ);
   }
 
+  setTrackJoins(joins: ReadonlyArray<TrackJoinMarker>): void {
+    this.trackJoins.set(joins);
+    this.source.changed();
+  }
+
   setTrackLevels(heightsLdu: Float64Array): void {
     if (!this.levels.set(heightsLdu)) return;
     for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
+  setOwnerTints(tints: PlanOwnerTints | null): void {
+    if (tints === null && this.ownerTints === null) return;
+    this.ownerTints = tints;
+    for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
+  private tintOf(owner: number): number | null {
+    return this.filling || owner === 0 ? null : (this.ownerTints?.tintOf(owner) ?? null);
   }
 
   setSprite(id: number, sprite: PlanSprite): void {
@@ -691,6 +731,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
+    this.trackJoins.rebase(renderOriginX, renderOriginZ);
   }
 
   prepare(scale: Float64Array): void {
@@ -704,6 +745,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.setScale(scale);
     this.lduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
+    this.trackJoins.setScale(scale);
     this.markerGroup.visible = true;
     const detail = detailAt(scale);
     if (detail === this.detail) return;
@@ -1022,11 +1064,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
-      disposeChildren(batch.standIn);
-      batch.standInLayers.length = 0;
-      batch.standInShown = 0;
-      this.unindexStandIns(batch);
-      this.standIns.remove(batch.standIn);
+      this.rebuildStandIn(batch);
       this.batches.delete(batch.key);
       return;
     }
@@ -1093,6 +1131,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       const box = new Float32Array(count * VEC4);
       const pose = new Float32Array(count * VEC4);
       const rect = new Float32Array(count * VEC4);
+      const tint = new Float32Array(count * VEC4);
       const bounds = new Bounds();
       let at = 0;
       for (let n = 0; n < drawn; n++) {
@@ -1119,13 +1158,19 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         rect[o + 1] = slot.texelY;
         rect[o + 2] = slot.width;
         rect[o + 3] = slot.depth;
+        writeTint(this.tintOf(instances.owner[i] ?? 0), tint, o);
         const c = Math.round(Math.cos(rot * QUARTER_TURN));
         const s = Math.round(Math.sin(rot * QUARTER_TURN));
         bounds.add(x + c * slot.minX + s * slot.minZ, y, z - s * slot.minX + c * slot.minZ);
         bounds.add(x + c * slot.maxX + s * slot.maxZ, y, z - s * slot.maxX + c * slot.maxZ);
         at++;
       }
-      const geometry = instancedQuad(count, { spriteBox: box, spritePose: pose, spriteRect: rect });
+      const geometry = instancedQuad(count, {
+        spriteBox: box,
+        spritePose: pose,
+        spriteRect: rect,
+        spriteTint: tint,
+      });
       bounds.sphereOf(geometry);
       const mesh = this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
       if (this.filling) {
@@ -1278,6 +1323,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         centre[o + 2] = z;
         centre[o + 3] = radius;
         this.dotColor.fromArray(colors, (packed >>> STUD_COLOR_INDEX_SHIFT) * COLOR_CHANNELS);
+        const tint = this.tintOf(page.owners[page.partCount + n] ?? 0);
+        if (tint !== null) tintColor(this.dotColor, tint);
         color[o] = this.dotColor.r;
         color[o + 1] = this.dotColor.g;
         color[o + 2] = this.dotColor.b;

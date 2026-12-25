@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import { EditorPage, TRACK_ITEM, isCurve, nearestLattice, routeMiddle } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  isCurve,
+  nearestLattice,
+  routeMiddle,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
@@ -99,6 +106,7 @@ async function zoomInThenFitAll(
 test("Fit all in Play zooms out to the distance that frames the layout, with Follow on as with it off, and the camera keeps following the train", async ({
   page,
 }) => {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,

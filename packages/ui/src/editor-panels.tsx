@@ -1,3 +1,5 @@
+import { useDraftText } from "./use-draft-text.ts";
+import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
   ZETA16_ORDER,
@@ -31,6 +33,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
+import { commandLabel } from "./command-menus.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
@@ -57,10 +60,6 @@ export function degrees(rot: number): string {
 export interface PanelProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
-}
-
-function historyLabel(step: string, label: string | null): string {
-  return label === null ? step : `${step} ${label}`;
 }
 
 function ToolButton({
@@ -101,6 +100,7 @@ const ANNOTATE_TOOLS: ReadonlyArray<{ readonly id: EditorActionId; readonly icon
   { id: "zone-tool", icon: "plan" },
   { id: "label-tool", icon: "text" },
   { id: "ruler-tool", icon: "ruler" },
+  { id: "legend-tool", icon: "stats" },
 ];
 
 function AnnotateMenu({
@@ -117,7 +117,7 @@ function AnnotateMenu({
     <Menu
       label="Annotate"
       trigger={{
-        title: "Annotate: zones, labels and rulers",
+        title: "Annotate: zones, labels, rulers and legends",
         active: active !== undefined,
         content: (
           <>
@@ -214,7 +214,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="undo"
-            label={historyLabel("Undo", history.undoTitle ?? history.undoLabel)}
+            label={commandLabel("undo", history)}
             command="undo"
             data-action="undo"
             disabled={!commandEnabled("undo", snapshot, play)}
@@ -222,7 +222,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="redo"
-            label={historyLabel("Redo", history.redoTitle ?? history.redoLabel)}
+            label={commandLabel("redo", history)}
             command="redo"
             data-action="redo"
             disabled={!commandEnabled("redo", snapshot, play)}
@@ -418,7 +418,9 @@ function AssemblyChildren({
               <span className="assembly-child-meta">
                 {child.kind === "vehicle" ? "vehicle · " : ""}
                 {partsText(child.parts)}
-                {child.pieces > 0 ? ` · ${child.pieces} pieces` : ""}
+                {child.pieces > 0
+                  ? ` · ${child.pieces} ${child.pieces === 1 ? "piece" : "pieces"}`
+                  : ""}
               </span>
             </button>
           </li>
@@ -623,7 +625,7 @@ function ReplaceWith({
   return (
     <form
       className="selection-actions selection-replace"
-      aria-label="Replace with another model"
+      aria-label="Replace with another"
       onSubmit={onReplace}
     >
       <select
@@ -668,7 +670,9 @@ interface LabelFieldsProps {
 }
 
 function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const name = useDraftText(labels.name ?? "", (draft, eventTimeMs) =>
+    editor.labelSelection({ name: draft }, eventTimeMs),
+  );
   const named = labels.target !== "models";
   return (
     <div className="selection-labels">
@@ -679,21 +683,10 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
           </span>
           <input
             type="text"
-            value={draft ?? labels.name ?? ""}
             placeholder={labels.unnamed}
             maxLength={editor.worldNameMaxLength}
             disabled={disabled}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onBlur={(event) => {
-              if (draft !== null && draft !== (labels.name ?? "")) {
-                editor.labelSelection({ name: draft }, event.timeStamp);
-              }
-              setDraft(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setDraft(labels.name ?? "");
-              if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
-            }}
+            {...name}
           />
         </label>
       )}
@@ -811,7 +804,7 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
@@ -878,6 +871,15 @@ export function SelectionPanel({
       )}
       {single && (primary.kind === "train" || primary.kind === "vehicle") && (
         <div className="selection-actions" role="group" aria-label="Train">
+          {primary.kind === "train" && primary.renamable && (
+            <TrainRename
+              train={primary.slot}
+              name={primary.label}
+              named={primary.named}
+              disabled={snapshot.readOnly}
+              onRename={(name, eventTimeMs) => editor.renameSelectedTrain(name, eventTimeMs)}
+            />
+          )}
           <button type="button" data-action="turn-round" {...action("rotate")}>
             Turn round <kbd>{shortcutText("rotate")}</kbd>
           </button>
@@ -942,7 +944,7 @@ export function SelectionPanel({
           )}
         </div>
       )}
-      {single && primary.kind === "model" && (
+      {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {placed && (

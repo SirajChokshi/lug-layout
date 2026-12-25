@@ -3,9 +3,10 @@ import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { PlacementRecordV1 } from "@brr/schema/world";
 import { nearestStud } from "../edit/group-transform.ts";
+import type { LegendEntry } from "./legend-frame.ts";
 import type { NoteSketch } from "./note-sketch.ts";
 
-const NOTE_TOOL_KINDS = ["zone", "text", "ruler"] as const;
+const NOTE_TOOL_KINDS = ["zone", "text", "ruler", "legend"] as const;
 
 export type NoteToolKind = (typeof NOTE_TOOL_KINDS)[number];
 
@@ -50,6 +51,7 @@ export interface NoteToolHost {
   refuse(reason: string): void;
   newStyle(): NoteStyle;
   newLayer(): number | null;
+  legendEntries(): ReadonlyArray<LegendEntry>;
 }
 
 export interface NoteTool {
@@ -57,6 +59,7 @@ export interface NoteTool {
   press(pointer: NotePointer): void;
   drag(pointer: NotePointer): void;
   release(pointer: NotePointer | null): void;
+  dropPress(): void;
   cancel(): boolean;
   finish(): void;
   takeBack(): boolean;

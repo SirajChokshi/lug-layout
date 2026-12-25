@@ -1,3 +1,4 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -71,12 +72,14 @@ export function fixtureBundleLoader(): IPartBundleLoader {
 export interface CheckedModel {
   readonly pending: Placeable;
   readonly checked: Placeable;
+  readonly bundle: ModelBundle["bundle"];
 }
 
 export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   const placeable = (studCover: PartModel["studCover"] | null): Placeable =>
     modelPlaceable(
+      testRoads,
       `${entry.origin}:${name}`,
       name,
       name,
@@ -86,21 +89,11 @@ export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
       new ColorTable(bundle),
       null,
     );
-  return { pending: placeable(null), checked: placeable(model.studCover) };
+  return { pending: placeable(null), checked: placeable(model.studCover), bundle };
 }
 
 export async function fixtureModel(name: string): Promise<Placeable> {
-  const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
-  return modelPlaceable(
-    `${entry.origin}:${name}`,
-    name,
-    name,
-    model,
-    { name, source: entry.source, sections: model.sections },
-    bundle.parts,
-    new ColorTable(bundle),
-    null,
-  );
+  return (await fixtureModelChecks(name)).checked;
 }
 
 export class WithFixtureModels implements IPartBundleLoader {

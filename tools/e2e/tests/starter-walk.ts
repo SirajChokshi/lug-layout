@@ -3,7 +3,12 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseFromFileMenu, chooseShellMode, editStateText } from "./editor-page.ts";
+import {
+  chooseFromFileMenu,
+  chooseShellMode,
+  editStateText,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -119,6 +124,7 @@ async function runATrain(page: Page): Promise<PlayOffer> {
 
 export async function walkEveryStarter(page: Page): Promise<void> {
   const shipped = await shippedStarters();
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
@@ -129,6 +135,16 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   const offered = await welcome
     .locator("[data-starter]")
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-starter")));
+  const pictures = await welcome.locator("[data-starter]").evaluateAll(async (buttons) =>
+    Promise.all(
+      buttons.map(async (button) => {
+        const picture = button.querySelector<HTMLImageElement>("img.starter-picture");
+        if (picture === null) return null;
+        await picture.decode().catch(() => undefined);
+        return { width: picture.naturalWidth, height: picture.naturalHeight };
+      }),
+    ),
+  );
   const opened: StarterContents[] = [];
   const framing: { readonly starter: string; readonly framedAsFitAll: boolean }[] = [];
   const play: PlayOffer[] = [];
@@ -160,6 +176,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     card.y + card.height <= STARTER_VIEWPORT.height;
   expect(cardOnScreen, `the welcome card's box ${JSON.stringify(card)}`).toBe(true);
   expect(offered).toEqual(shipped.map((starter) => starter.id));
+  expect(pictures).toEqual(shipped.map(() => ({ width: 640, height: 400 })));
   expect(opened).toEqual(
     shipped.map(({ name, placements, track, trainsOnRails }) => ({
       name,

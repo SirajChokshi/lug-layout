@@ -10,6 +10,7 @@ import {
   type ILinkProgressShare,
   type PartConnectors,
 } from "@brr/catalog";
+import { importTrackContext } from "@brr/catalog/import-track-context";
 import { BrickCompiler, type CompileRequest, type PartOutcome } from "@brr/import";
 import {
   BundleIndex,
@@ -39,7 +40,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
@@ -301,6 +302,79 @@ it("gives a bundle part the same connector table from the catalog loader as when
   expect(imported.connectors[unbundled]).toBeNull();
   expect(imported.report.withoutConnectorRecords).toEqual([UNBUNDLED_PART]);
   expect(progress.shared).toBeGreaterThan(0);
+});
+
+it("counts the files a builder's import fetches from its first request, the library bake's index, before it asks the LDraw library for any file, and ends with every one counted", async () => {
+  const loader = await bundleLoader();
+  const context = await loader.importContext(LOD);
+  const { repo, commit, root } = context.source;
+  mirrorRoot = `${MIRROR_PREFIX}${[repo, commit, root].filter((segment) => segment !== "").join("/")}/`;
+  const timeline: string[] = [];
+  const counts: Array<readonly [number, number]> = [];
+  const logged: FetchFunction = (url) => {
+    timeline.push(
+      url.includes(MIRROR_PREFIX)
+        ? "LDraw file"
+        : url.includes("/library-bake/")
+          ? "library bake index"
+          : "other file",
+    );
+    return fetch(url);
+  };
+
+  await importWorker(undefined, logged).run(
+    {
+      kind: "import",
+      ticket: 1,
+      bundleBaseUrl: base,
+      connectorIndexes: context.connectorIndexes,
+      connectorVocabulary: context.sectionVocabulary.sha256,
+      ldrawLibraryUrl: new URL(MIRROR_PREFIX, base).href,
+      libraryBake: {
+        url: new URL("library-bake/", base).href,
+        pin: { file: "library-bake.json", sha256: "0".repeat(64) },
+      },
+      input: {
+        kind: "ldraw",
+        job: {
+          fileName: "my-signal-box.ldr",
+          text: [
+            "1 4 0 0 0 1 0 0 0 1 0 0 0 1 52031.dat",
+            "1 4 0 -80 0 1 0 0 0 1 0 0 0 1 3023b.dat",
+          ].join("\n"),
+          lod: LOD,
+          source: context.source,
+          studPrimitives: context.studPrimitiveNames,
+          unofficialAllowlist: context.unofficialAllowlist,
+          primitives: context.primitives,
+          sectionVocabulary: context.sectionVocabulary.vocabulary,
+          cavityProbe: context.cavityProbe,
+          bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
+          ldconfigCodes: context.ldconfigCodes,
+          colors: context.compilerColors,
+          tableDepthLdu: context.tableDepthLdu,
+          vehicles: context.vehicles,
+          track: null,
+        },
+      },
+    },
+    undefined,
+    (resolved, total) => {
+      timeline.push("count");
+      counts.push([resolved, total]);
+    },
+  );
+  const [resolved, total] = counts.at(-1) ?? [0, 0];
+
+  expect({
+    firstEvent: timeline[0],
+    askedTheIndex: timeline.includes("library bake index"),
+    allCounted: total > 0 && resolved === total,
+  }).toEqual({
+    firstEvent: "count",
+    askedTheIndex: true,
+    allCounted: true,
+  });
 });
 
 it("gives a part the bundle's connector packages don't list the record a pinned library publication lists for it, fetched beside the bundle's and kept in the asset cache for a later worker that can't reach the publication, and still reports a part neither lists", async () => {
@@ -845,6 +919,33 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
     compilerReads: [],
   });
 });
+
+it("compiles the railway wheelsets once for every import of one worker, and gives each the same track", async () => {
+  const { manifest, request } = await probeRequests();
+  const track = importTrackContext(
+    decodedOrThrow(decode(BundleIndex, await published("manifest.json")), LOD),
+  );
+  const wheels = new Set(track?.railwayWheelsets.map(({ reference }) => `${reference}.dat`));
+  const container = workerContainer();
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, []));
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFrom(manifest, []));
+  const { compiler } = await container.get(COMPILER_LOADER).load();
+  const compile = vi.spyOn(compiler, "compile");
+  const wheelsetCompiles = () =>
+    compile.mock.calls.filter(([{ parts }]) => parts.some((part) => wheels.has(part))).length;
+  const service = container.get(IMPORT_WORKER_SERVICE);
+  const { input, ...sources } = request(await readFile(probeFile, "utf8"));
+  if (input.kind !== "ldraw") throw new Error("the probe isn't an LDraw file");
+  const tracked = { ...sources, input: { ...input, job: { ...input.job, track } } };
+
+  const first = await service.run(tracked);
+  const compiledFirst = wheelsetCompiles();
+  const second = await service.run(tracked);
+
+  expect(compiledFirst).toBeGreaterThan(0);
+  expect(wheelsetCompiles()).toBe(compiledFirst);
+  expect(second.track).toEqual(first.track);
+}, 120_000);
 
 it("holds a custom model's bake replies in the worker until its pool is idle, then a later worker reopening the file takes every bake shard from the cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
   const { manifest, request } = await probeRequests();

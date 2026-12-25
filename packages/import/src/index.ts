@@ -1,8 +1,19 @@
 export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
+export type {
+  LayoutColourInput,
+  LayoutFieldPose,
+  LayoutFileInput,
+  LayoutGroupInput,
+  LayoutModelInput,
+  LayoutPlacementInput,
+  LayoutPoseInput,
+  LayoutTargetInput,
+} from "./layout-file.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
+  type OriginFrame,
   type BakeOutcome,
   type BakeInputs,
   type BakePhases,
@@ -57,11 +68,23 @@ export {
 } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 export {
+  countingFetch,
+  PartFileCount,
+  UNCOUNTED_FILES,
+  type ImportProgressListener,
+} from "./import-progress.ts";
+export {
   LibraryListing,
   type ILibraryListing,
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
+export { framedLayoutParts } from "./layout-frame-lift.ts";
+export {
+  type LayoutFrameMember,
+  type LayoutFramePiece,
+  type LayoutFrames,
+} from "./layout-frames.ts";
 export {
   layoutParts,
   type AuthoredPlacement,
@@ -83,6 +106,7 @@ export {
 } from "./bluebrick-layout.ts";
 export {
   bundlePartId,
+  CompiledWheelsets,
   ModelImportEngine,
   type IBakeHelper,
   type ColorIssue,
@@ -100,6 +124,7 @@ export {
   type PlacementBake,
   type PlacementListener,
   IGNORE_PLACEMENT,
+  type BundlePartsListener,
   type PartConnectorSource,
   type PartResolution,
   type RecordReport,
@@ -116,6 +141,7 @@ export {
   LibraryConnectorStore,
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
+export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
 export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
 export {
   NO_IMPORTED_TRACK,
@@ -132,13 +158,18 @@ export {
   type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
+  type ImportWorkerBundleParts,
+  type ImportWorkerProgress,
+  type ImportSources,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
+  type WriteLayoutRequest,
   type StudioSourceRequest,
   type PostedCompiler,
+  type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
   type LdrawTextInput,

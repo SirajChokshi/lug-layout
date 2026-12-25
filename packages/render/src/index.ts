@@ -14,6 +14,7 @@ export type {
   GraphicsApi,
   GroundRect,
   GroundSettings,
+  GroundUnderlay,
   GuideKind,
   GuideSegment,
   ISceneBackend,
@@ -35,6 +36,7 @@ export type {
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
+  TrackJoinMarker,
   WorldBox,
 } from "./scene-backend.ts";
 export {
@@ -48,6 +50,8 @@ export {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   GUIDE_GRID_STUDS,
+  crossingRampPreviewChunk,
+  isCrossingRampPreviewChunk,
   INSTANCE_MATRIX_FLOATS,
   LOOK_FEATURES,
   PROJECTED_IN_VIEW,
@@ -71,7 +75,13 @@ export {
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
 } from "./scene-backend.ts";
-export type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "./plan-scene.ts";
+export type {
+  IPlanSceneBackend,
+  PlanInstances,
+  PlanOwnerTints,
+  PlanPartLines,
+  PlanSprite,
+} from "./plan-scene.ts";
 export {
   PLAN_POSE_FLOATS,
   PLAN_POSE_ROT,

@@ -7,6 +7,7 @@ use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, Malf
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
+use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
@@ -14,6 +15,7 @@ use super::{
 use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
+const INLINE_SNAP: &str = "0 !LDCAD ";
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -59,6 +61,7 @@ pub fn verified_patch_paths(manifest: &serde_json::Value) -> HashSet<String> {
 pub struct ShadowPatches<'a, S: Library + ?Sized> {
     pub files: &'a S,
     pub verified: &'a HashSet<String>,
+    pub copies: &'a [GeometryCopy],
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +98,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
     pub fn patched(mut self, patches: ShadowPatches<'a, S>) -> Self {
         self.patches = Some(patches);
         self
+    }
+
+    pub fn is_path_part(&self, path: &str) -> bool {
+        self.library.source(path).is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == brick_ldraw::model::PATH_PART_META)
+        })
     }
 
     pub fn snaps(&mut self, path: &str) -> Extraction {
@@ -255,7 +265,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         if let Some(source) = self.library.source(path) {
             let parsed = ldraw::parse(source);
-            if parsed.unparsed > 0 {
+            if !parsed.unparsed.is_empty() {
                 report(&mut out, path, Malformation::Unparsed);
             }
             let mut next_ordinal: u32 = 0;
@@ -296,6 +306,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
+        if let Some(text) = self.library.source(path) {
+            if text.contains(INLINE_SNAP) {
+                let inline = Tier {
+                    source: Source::Shadow,
+                    status: Status::Unverified,
+                };
+                self.read_tier(path, text, inline, depth, &mut out);
+            }
+        }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);
         }
@@ -308,13 +327,92 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     Status::Unverified
                 },
             };
-            if let Some(text) = patches.files.source(path) {
-                self.read_tier(path, text, tier, depth, &mut out);
+            match patches.files.source(path) {
+                Some(text) => self.read_tier(path, text, tier, depth, &mut out),
+                None => self.copy_by_geometry(path, tier, depth, &mut out),
             }
         }
         let gathered = Rc::new(out);
         self.gathered.insert(path.to_string(), Rc::clone(&gathered));
         gathered
+    }
+
+    fn copy_by_geometry(&mut self, path: &str, tier: Tier, depth: usize, out: &mut Gathered) {
+        let Some(patches) = &self.patches else {
+            return;
+        };
+        if patches.copies.is_empty() || self.library.source(path).is_none() {
+            return;
+        }
+        let copies = patches.copies;
+        let files = patches.files;
+        let Some(outline) = Outline::of(self.library, path) else {
+            return;
+        };
+        if !copies.iter().any(|copy| copy.shape == outline.shape) {
+            return;
+        }
+        let Some(here) = canonical_of(&outline) else {
+            return;
+        };
+        for copy in copies {
+            let source = patch_path(&copy.part);
+            if source == path {
+                continue;
+            }
+            if !copy.digests_alike(&here) {
+                continue;
+            }
+            let Some(faces) = files.source(&faces_path(&copy.part)) else {
+                continue;
+            };
+            let placements = copy.placements_into(&here, faces);
+            let Some(text) = files.source(&source).filter(|_| !placements.is_empty()) else {
+                continue;
+            };
+            let mut read = Gathered::default();
+            self.read_tier(
+                &source,
+                text,
+                Tier {
+                    source: tier.source,
+                    status: Status::Unverified,
+                },
+                depth,
+                &mut read,
+            );
+            let moved = |at: &Affine| -> Vec<Connector> {
+                read.connectors
+                    .iter()
+                    .map(|traced| Connector {
+                        status: Status::Unverified,
+                        ..placed(&traced.connector, at)
+                    })
+                    .collect()
+            };
+            let chosen = moved(&placements[0]);
+            let agreed = placements[1..].iter().all(|at| {
+                let other = moved(at);
+                other.len() == chosen.len()
+                    && chosen
+                        .iter()
+                        .all(|c| other.iter().any(|o| same_connector(c, o)))
+            });
+            if !agreed {
+                continue;
+            }
+            out.issues.extend(read.issues.iter().cloned());
+            for connector in chosen {
+                if !out
+                    .connectors
+                    .iter()
+                    .any(|held| same_connector(&held.connector, &connector))
+                {
+                    out.connectors.push(Traced::declared(connector));
+                }
+            }
+            return;
+        }
     }
 
     fn read_tier(&mut self, path: &str, text: &str, tier: Tier, depth: usize, out: &mut Gathered) {

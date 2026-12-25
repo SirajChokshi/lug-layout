@@ -42,6 +42,7 @@ export type EditorActionId =
   | "zone-tool"
   | "label-tool"
   | "ruler-tool"
+  | "legend-tool"
   | "clear-rulers"
   | "close-zone"
   | "cycle-fill-grid"
@@ -113,6 +114,8 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "world-versions",
+  "export-ldraw",
 ] as const;
 
 export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
@@ -264,6 +267,18 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
+  ...CURSOR_MOVES.map(({ id }) => id),
+  "rotate",
+  "rotate-back",
+  "pick-slot",
+  "draw-track",
+]);
+
+export function drivesHeldPart(id: CommandId): boolean {
+  return HELD_PART_KEYS.has(id);
+}
+
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
@@ -331,6 +346,20 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "brr zip archive download backup share save copy file",
   },
   {
+    id: "world-versions",
+    title: "Versions…",
+    group: "File",
+    keys: [],
+    keywords: "version snapshot compare diff changes history backup revision",
+  },
+  {
+    id: "export-ldraw",
+    title: "Export the layout as LDraw (.mpd)",
+    group: "File",
+    keys: [],
+    keywords: "ldraw ldr mpd studio ldcad export download share layout file",
+  },
+  {
     id: "cancel",
     title: "Cancel",
     group: "Tools",
@@ -391,6 +420,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Tools",
     keys: [{ key: "u", shift: true }],
     keywords: "dimension distance measure saved attach note snap",
+  },
+  {
+    id: "legend-tool",
+    title: "Legend",
+    group: "Tools",
+    keys: [{ key: "n", shift: true }],
+    keywords: "key colours colors zones swatch note explain",
   },
   {
     id: "cycle-fill-grid",
@@ -907,7 +943,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
   { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
-  { id: "stop-train", title: "Stop the train", group: "Play", keys: [{ key: " " }] },
+  { id: "stop-train", title: "Stop or start the train", group: "Play", keys: [{ key: " " }] },
   { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
 
@@ -1040,11 +1076,12 @@ function worldBlocker(
   if (snapshot.status !== "ready" || snapshot.world === null) {
     return refused(REASON.editorLoading);
   }
-  if (id === "export-world") return null;
+  if (id === "export-world" || id === "export-ldraw") return null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
     case "open-world":
+    case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
@@ -1091,6 +1128,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "zone-tool") return snapshot.mode === "zone";
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
+  if (id === "legend-tool") return snapshot.mode === "legend";
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
@@ -1100,49 +1138,6 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "pick-models-only") return snapshot.selectionFilter.kinds === "models";
   if (id === "select-one-side") return snapshot.selectionFilter.shape === "side";
   return false;
-}
-
-const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
-  "select-tool",
-  "focus",
-  "fit-all",
-  "toggle-plan-view",
-  "cycle-tier",
-  "measure-frames",
-  "centre",
-  "pan-left",
-  "pan-right",
-  "pan-forward",
-  "pan-back",
-  "orbit-left",
-  "orbit-right",
-  "tilt-down",
-  "tilt-up",
-  "zoom-in",
-  "zoom-out",
-  "toggle-joins",
-  "toggle-grid",
-  "toggle-shadows",
-]);
-
-const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
-  "draw-track",
-  "measure",
-  "draw-tables",
-  "zone-tool",
-  "label-tool",
-  "ruler-tool",
-]);
-
-export function runsDuringPlay(id: CommandId): boolean {
-  return (
-    isShellCommand(id) ||
-    isPlayCommand(id) ||
-    isShowcaseCommand(id) ||
-    CAMERA_COMMANDS.has(id) ||
-    TOOL_COMMANDS.has(id) ||
-    id === "save"
-  );
 }
 
 const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
@@ -1163,6 +1158,35 @@ const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zoom-in",
   "zoom-out",
 ]);
+
+const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  ...SHOWCASE_VIEW_COMMANDS,
+  "toggle-joins",
+  "toggle-grid",
+  "toggle-shadows",
+]);
+
+const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "draw-track",
+  "measure",
+  "draw-tables",
+  "zone-tool",
+  "label-tool",
+  "ruler-tool",
+  "legend-tool",
+]);
+
+export function runsDuringPlay(id: CommandId): boolean {
+  return (
+    isShellCommand(id) ||
+    isPlayCommand(id) ||
+    isShowcaseCommand(id) ||
+    CAMERA_COMMANDS.has(id) ||
+    TOOL_COMMANDS.has(id) ||
+    id === "save"
+  );
+}
 
 const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
   "select-tool",
@@ -1237,10 +1261,7 @@ function playCommandBlocker(
       return play.targetLduPerS > -max ? null : nothingToDo(REASON.topSpeed);
     case "stop-train":
       if (!running) return refused(REASON.notPlaying);
-      if (derailed) return refused(REASON.derailed);
-      return play.targetLduPerS !== 0 || play.speedLduPerS !== 0
-        ? null
-        : nothingToDo(REASON.trainStopped);
+      return derailed ? refused(REASON.derailed) : null;
     case "rerail":
       if (!running) return refused(REASON.notPlaying);
       return derailed ? null : nothingToDo(REASON.notDerailed);
@@ -1298,9 +1319,12 @@ function editBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
 }
 
-function trackDrawingBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+function trackDrawingBlocker(
+  snapshot: EditorSnapshot,
+  notDrawing: ReasonCode,
+): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  return snapshot.mode === "track" ? null : refused(REASON.notDrawingTrack);
+  return snapshot.mode === "track" ? null : refused(notDrawing);
 }
 
 function rotateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
@@ -1382,20 +1406,15 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 }
 
 function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const drawing = trackDrawingBlocker(snapshot);
+  const drawing = trackDrawingBlocker(snapshot, REASON.notDrawingTrack);
   if (drawing !== null) return drawing;
   if (!snapshot.track) return refused(REASON.noTrackSystem);
   if (snapshot.track.held !== null) return refused(REASON.holdingPiece);
   return snapshot.track.loops.closures.length > 0 ? null : nothingToDo(REASON.noGap);
 }
 
-function heightBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  return snapshot.mode === "track" ? null : refused(REASON.heightWhileDrawing);
-}
-
 function lowerTrackBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const blocked = heightBlocker(snapshot);
+  const blocked = trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
   if (blocked !== null) return blocked;
   return (snapshot.track?.height.drawingPlates ?? 0) > 0 ? null : nothingToDo(REASON.atTableHeight);
 }
@@ -1405,6 +1424,10 @@ function trackChoiceBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.track?.extend != null || snapshot.track?.held?.resizable === true
     ? null
     : refused(REASON.noTrackChoice);
+}
+
+export function holdsPart(snapshot: EditorSnapshot): boolean {
+  return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
 }
 
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
@@ -1557,7 +1580,7 @@ export function commandBlocker(
       return snapshot.track !== null ? null : refused(REASON.noTrackSystem);
     case "raise-track":
     case "raise-track-brick":
-      return heightBlocker(snapshot);
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);
@@ -1578,6 +1601,7 @@ export function commandBlocker(
     case "zone-tool":
     case "label-tool":
     case "ruler-tool":
+    case "legend-tool":
     case "toggle-joins":
     case "toggle-grid":
     case "toggle-shadows":
@@ -1666,6 +1690,10 @@ function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): v
   const cell = { x: from.x + dx, z: from.z + dz };
   editor.aimKeyboard({ kind: "keyboard-step", cell, dx, dz });
   follow(camera, cell.x, cell.z);
+}
+
+export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void {
+  if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
 }
 
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
@@ -1896,6 +1924,9 @@ export function runEditorAction(
     case "ruler-tool":
       editor.setNoteTool(editor.snapshot().mode === "ruler" ? null : "ruler");
       return;
+    case "legend-tool":
+      editor.setNoteTool(editor.snapshot().mode === "legend" ? null : "legend");
+      return;
     case "close-zone":
       editor.finishNote();
       return;
@@ -1941,7 +1972,7 @@ export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
       play.drive(targetLduPerS - PLAY_THROTTLE_STEP_LDU_PER_S);
       return;
     case "stop-train":
-      play.drive(0);
+      play.toggleRun();
       return;
     case "rerail":
       play.rerail();

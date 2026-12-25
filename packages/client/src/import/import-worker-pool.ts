@@ -3,16 +3,24 @@ import type {
   BlueBrickLayoutRequest,
   BlueBrickPartPlacements,
   BlueBrickPartsRequest,
+  BundlePartsListener,
   FlushBakesRequest,
   ImportResult,
+  ImportProgressListener,
   ImportWorkerPlaced,
+  ImportWorkerBundleParts,
+  ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   LayoutPartsRequest,
   LibraryBakeSource,
+  WriteLayoutRequest,
   PlacementListener,
   PostedCompiler,
+  PrefetchRecordsRequest,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
   StudioSource,
@@ -48,6 +56,8 @@ function failureFrom({ message, libraryFailure, reason }: FailedReply): Error {
   }
 }
 
+type LayoutReply = Extract<ImportWorkerResponse, { readonly kind: "layoutParts" }>;
+
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
 
 export interface IImportWorkerPool {
@@ -55,19 +65,30 @@ export interface IImportWorkerPool {
     request: ImportRun,
     transfer: Transferable[],
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   rollingDiagnostics(
     libraryBake: LibraryBakeSource,
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   blueBrickLayout(request: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout>;
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
+  writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
+  prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
+
+type ImportWorkerMessage =
+  | ImportWorkerResponse
+  | ImportWorkerPlaced
+  | ImportWorkerProgress
+  | ImportWorkerBundleParts;
 
 interface Primary {
   readonly worker: Worker;
@@ -78,11 +99,13 @@ interface Primary {
     | StudioSourceRequest
     | BlueBrickLayoutRequest
     | BlueBrickPartsRequest
+    | WriteLayoutRequest
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | PrefetchRecordsRequest
     | BakeHelperHandoff,
-    ImportWorkerResponse | ImportWorkerPlaced
+    ImportWorkerMessage
   >;
   readonly lost: Promise<never>;
   lose(reason: Error): void;
@@ -96,11 +119,14 @@ type PrimaryRequest =
   | StudioSourceRequest
   | BlueBrickLayoutRequest
   | BlueBrickPartsRequest
+  | WriteLayoutRequest
   | ThumbnailRequest;
 
 interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
+  readonly onProgress: ImportProgressListener | undefined;
+  readonly onBundleParts: BundlePartsListener | undefined;
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
@@ -129,12 +155,14 @@ export class ImportWorkerPool implements IImportWorkerPool {
     request: ImportRun,
     transfer: Transferable[],
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     this.waiting++;
     const generation = this.generation;
     const result = this.queue.then(() =>
       generation === this.generation
-        ? this.runAlone(request, transfer, onPlaced)
+        ? this.runAlone(request, transfer, { onPlaced, onProgress, onBundleParts })
         : Promise.reject(new ImportCancelled()),
     );
     const settled = (): void => this.importSettled();
@@ -166,21 +194,21 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary: Primary,
     request: PrimaryRequest,
     transfer: Transferable[],
-  ): Promise<ImportWorkerResponse | ImportWorkerPlaced> {
+  ): Promise<ImportWorkerMessage> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
   private async runAlone(
     request: ImportRun,
     transfer: Transferable[],
-    onPlaced: PlacementListener | undefined,
+    listeners: Omit<Listening, "ticket">,
   ): Promise<ImportResult> {
     this.cancelIdleRelease();
     const { primary, compiler } = await this.withCompiler();
     if (this.helperFailed) this.releaseHelpers();
     if (this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
     const ticket = this.nextTicket++;
-    this.listening = { ticket, onPlaced };
+    this.listening = { ticket, ...listeners };
     try {
       const response = await this.ask(primary, { ...request, kind: "import", ticket }, transfer);
       switch (response.kind) {
@@ -190,12 +218,17 @@ export class ImportWorkerPool implements IImportWorkerPool {
         case "failed":
           throw failureFrom(response);
         case "placed":
-          throw new Error("the import worker replied with a placement instead of a result");
+        case "progress":
+        case "bundleParts":
+          throw new Error(
+            `the import worker replied with a ${response.kind} notice instead of a result`,
+          );
         case "rollingDiagnostics":
         case "layoutParts":
         case "studioSource":
         case "blueBrickLayout":
         case "blueBrickParts":
+        case "writeLayout":
         case "thumbnail":
           throw new Error(`the import worker answered an import with ${response.kind}`);
         default: {
@@ -226,10 +259,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "layoutParts":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(
           `the import worker answered a rolling diagnostics request with ${response.kind}`,
@@ -243,18 +279,35 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     const { primary } = await this.withCompiler();
+    return (await this.askLayout(primary, request)).parts;
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    const { primary } = await this.withCompiler();
+    const { frames } = await this.askLayout(primary, { fileName: "", text: "", frames: pieces });
+    if (frames === undefined) throw new Error("the import worker answered no layout frames");
+    return frames;
+  }
+
+  private async askLayout(
+    primary: Parameters<ImportWorkerPool["ask"]>[0],
+    request: Omit<LayoutPartsRequest, "kind">,
+  ): Promise<LayoutReply> {
     const response = await this.ask(primary, { ...request, kind: "layoutParts" }, []);
     switch (response.kind) {
       case "layoutParts":
-        return response.parts;
+        return response;
       case "failed":
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(`the import worker answered a layout request with ${response.kind}`);
       default: {
@@ -274,10 +327,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(`the import worker answered a Studio source request with ${response.kind}`);
       default: {
@@ -297,14 +353,43 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(
           `the import worker answered a BlueBrick layout request with ${response.kind}`,
         );
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled import worker response ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string> {
+    const { primary } = await this.withCompiler();
+    const response = await this.ask(primary, { ...request, kind: "writeLayout" }, []);
+    switch (response.kind) {
+      case "writeLayout":
+        return response.text;
+      case "failed":
+        throw failureFrom(response);
+      case "imported":
+      case "placed":
+      case "progress":
+      case "rollingDiagnostics":
+      case "layoutParts":
+      case "studioSource":
+      case "bundleParts":
+      case "blueBrickLayout":
+      case "blueBrickParts":
+      case "thumbnail":
+        throw new Error(`the import worker answered a layout export with ${response.kind}`);
       default: {
         const unhandled: never = response;
         throw new Error(`unhandled import worker response ${String(unhandled)}`);
@@ -320,10 +405,16 @@ export class ImportWorkerPool implements IImportWorkerPool {
     switch (response.kind) {
       case "blueBrickParts":
         return response.placements;
+      case "writeLayout":
+        throw new Error(
+          `the import worker answered a BlueBrick parts request with ${response.kind}`,
+        );
       case "failed":
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
@@ -352,11 +443,14 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw new Error(response.message);
       case "imported":
       case "placed":
+      case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
         throw new Error(`the import worker answered a thumbnail request with ${response.kind}`);
       default: {
         const unhandled: never = response;
@@ -367,6 +461,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   warmCompiler(): void {
     this.withCompiler().catch(() => undefined);
+  }
+
+  async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {
+    const { primary } = await this.withCompiler();
+    primary.endpoint.post({ ...request, kind: "prefetchRecords" }, []);
   }
 
   private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
@@ -401,10 +500,17 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return { module, key };
   }
 
-  private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {
-    if (message.kind !== "placed") return;
+  private notified(message: ImportWorkerMessage): void {
     const listening = this.listening;
-    if (listening?.ticket === message.ticket) listening.onPlaced?.(message.placed);
+    if (message.kind === "placed" && listening?.ticket === message.ticket) {
+      listening.onPlaced?.(message.placed);
+    }
+    if (message.kind === "progress" && listening?.ticket === message.ticket) {
+      listening.onProgress?.(message.resolved, message.total);
+    }
+    if (message.kind === "bundleParts" && listening?.ticket === message.ticket) {
+      listening.onBundleParts?.(message.partIds);
+    }
   }
 
   private startPrimary(): Primary {
@@ -421,7 +527,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     worker.addEventListener("error", (event) => {
       if (this.primary === primary) this.retire(primary, new Error(event.message));
     });
-    primary.endpoint.listen((message) => this.placed(message));
+    primary.endpoint.listen((message) => this.notified(message));
     this.primary = primary;
     return primary;
   }

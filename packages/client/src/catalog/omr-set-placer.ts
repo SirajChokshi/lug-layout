@@ -32,13 +32,16 @@ function transientStatus(status: number): boolean {
 export interface IOmrSetPlacer {
   view(): OmrPlacementView;
   subscribe(listener: () => void): () => void;
+  warm(): void;
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
 async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownloaded> {
   let response: Response;
+  let bytes: Uint8Array;
   try {
     response = await fetch(model.url);
+    bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
   } catch (error) {
     return {
       reason: `its LDraw model couldn't be downloaded: ${errorText(error)}`,
@@ -51,7 +54,6 @@ async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownload
       transient: transientStatus(response.status),
     };
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
   const pinned = bytes.length === model.bytes && (await contentSha256(bytes)) === model.sha256;
   if (pinned) return bytes;
   return {
@@ -67,7 +69,10 @@ export class OmrSetPlacer implements IOmrSetPlacer {
 
   constructor(
     @inject(EDITOR)
-    private readonly editor: Pick<IEditor, "importModelFile" | "snapshot" | "chooseItem">,
+    private readonly editor: Pick<
+      IEditor,
+      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow" | "warmModelImports"
+    >,
   ) {}
 
   view(): OmrPlacementView {
@@ -79,6 +84,10 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     return () => this.listeners.delete(listener);
   }
 
+  warm(): void {
+    this.editor.warmModelImports();
+  }
+
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
     if (this.state.pending !== null) return false;
     if (this.editor.snapshot().catalog.some((item) => item.id === model.item)) {
@@ -86,10 +95,11 @@ export class OmrSetPlacer implements IOmrSetPlacer {
       return true;
     }
     this.set({ pending: model.file, refused: null });
+    const fromKeyboard = this.editor.keyboardPickNow();
     const bytes = await pinnedBytes(model);
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
-    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }));
+    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

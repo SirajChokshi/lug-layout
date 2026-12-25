@@ -1,8 +1,21 @@
 import { rulerEndPoint, rulerSpan, type NoteBody, type NoteEntry } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
-import { PROJECTION_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  PROJECTED_IN_VIEW,
+  PROJECTED_NDC_X,
+  PROJECTED_NDC_Y,
+  PROJECTION_FLOATS,
+  SCENE_BACKEND,
+  type ISceneBackend,
+} from "@brr/render";
 import { issueText } from "@brr/schema/decode";
-import type { LayerRecordV2, NoteRecordV2, RulerEndV2, TextNoteV2 } from "@brr/schema/world";
+import type {
+  LayerRecordV2,
+  LegendNoteV2,
+  NoteRecordV2,
+  RulerEndV2,
+  TextNoteV2,
+} from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { rulerText } from "../edit/measure-tool.ts";
@@ -19,8 +32,23 @@ import type {
   NoteToolHost,
   NoteToolKind,
 } from "./note-tool.ts";
+import {
+  legendCorners,
+  legendHeightEm,
+  LEGEND_HEIGHT_LDU,
+  editorLegendWidthEm,
+  zoneLegendEntries,
+  type LegendEntry,
+} from "./legend-frame.ts";
+import { LegendTool } from "./legend-tool.ts";
 import { RulerTool } from "./ruler-tool.ts";
-import { textCorners, textHeightLdu, writeTextAxes, type TextAxes } from "./text-frame.ts";
+import {
+  textCorners,
+  textHeightLdu,
+  writeTextAxes,
+  writeTextCorners,
+  type TextAxes,
+} from "./text-frame.ts";
 import { TextTool } from "./text-tool.ts";
 import { ZoneTool } from "./zone-tool.ts";
 
@@ -74,6 +102,14 @@ export interface NoteTextView {
   readonly note: TextNoteV2;
 }
 
+export interface NoteLegendView {
+  readonly id: string;
+  readonly note: LegendNoteV2;
+}
+
+export const NOTE_COVER_FLOATS = 4;
+const DEPTH_EDGE_STEPS = 10;
+
 export interface INoteEditSession {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -84,17 +120,21 @@ export interface INoteEditSession {
   press(pointer: NotePointer): void;
   drag(pointer: NotePointer): void;
   release(pointer: NotePointer | null): void;
+  dropPress(): void;
   cancel(): void;
   finish(): void;
   deleteSelected(): void;
   turnSelected(direction: 1 | -1): void;
-  select(id: string | null): void;
   updateSelected(body: NoteBody): void;
   setLayer(id: number): void;
   setStyle(patch: Partial<NoteStyle>): void;
   labels(): ReadonlyArray<LabelView>;
   texts(): ReadonlyArray<NoteTextView>;
+  legends(): ReadonlyArray<NoteLegendView>;
+  legendEntries(): ReadonlyArray<LegendEntry>;
   projectTexts(out: Float64Array): void;
+  projectLegends(out: Float64Array, offset: number): void;
+  projectCover(out: Float64Array): number;
 }
 
 @injectable()
@@ -102,10 +142,12 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   private readonly listeners = new Set<() => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly textTool = new TextTool(this);
+  private readonly legendTool = new LegendTool(this);
   private readonly tools: Readonly<Record<NoteToolKind, NoteTool>> = {
     zone: new ZoneTool(this),
     text: this.textTool,
     ruler: new RulerTool(this),
+    legend: this.legendTool,
   };
   private readonly axes: TextAxes = { alongX: 0, alongZ: 0, upX: 0, upZ: 0 };
   private tool: NoteToolKind | null = null;
@@ -120,7 +162,11 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   private shown: NoteEditView = { noteTool: null };
   private shownLabels: ReadonlyArray<LabelView> = [];
   private textViews: ReadonlyArray<NoteTextView> = [];
+  private legendViews: ReadonlyArray<NoteLegendView> = [];
   private textedVersion = -1;
+  private readonly cover = new Float64Array(4 * PROJECTION_FLOATS);
+  private readonly clipped = new Float64Array(PROJECTION_FLOATS);
+  private readonly corners = new Float64Array(8);
 
   constructor(
     @inject(ANNOTATION_SERVICE) private readonly annotations: IAnnotationService,
@@ -131,7 +177,10 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table" | "subscribe">,
   ) {
     annotations.subscribe(() => this.notesOrLayersChanged());
-    layers.subscribe(() => this.notesOrLayersChanged());
+    layers.subscribe(() => {
+      this.textedVersion = -1;
+      this.notesOrLayersChanged();
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -179,6 +228,10 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     this.act((tool) => tool.release(pointer), pointer);
   }
 
+  dropPress(): void {
+    this.act((tool) => tool.dropPress(), null);
+  }
+
   cancel(): void {
     this.refusal = null;
     this.act((tool) => {
@@ -209,11 +262,6 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     this.publish();
   }
 
-  select(id: string | null): void {
-    this.choose(id);
-    this.publish();
-  }
-
   updateSelected(body: NoteBody): void {
     const id = this.selectedId;
     if (id === null) return;
@@ -239,6 +287,141 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
 
   texts(): ReadonlyArray<NoteTextView> {
     return this.textViews;
+  }
+
+  legends(): ReadonlyArray<NoteLegendView> {
+    return this.legendViews;
+  }
+
+  legendEntries(): ReadonlyArray<LegendEntry> {
+    return zoneLegendEntries(this.entries(), (layer) => this.shownLayer(layer) !== null);
+  }
+
+  projectLegends(out: Float64Array, offset: number): void {
+    const views = this.legendViews;
+    const count = Math.min(
+      views.length,
+      Math.floor((out.length - offset) / TEXT_PROJECTION_FLOATS),
+    );
+    const y = this.planeY ?? 0;
+    const height = LEGEND_HEIGHT_LDU;
+    const { draggedId, draggedDx, draggedDz } = this.legendTool;
+    for (let i = 0; i < count; i++) {
+      const view = views[i];
+      if (!view) continue;
+      const at = offset + i * TEXT_PROJECTION_FLOATS;
+      const moving = view.id === draggedId;
+      const x = view.note.x + (moving ? draggedDx : 0);
+      const z = view.note.z + (moving ? draggedDz : 0);
+      this.backend.projectToNdc(x, y, z, out, at);
+      this.backend.projectToNdc(x + height, y, z, out, at + TEXT_ALONG_OFFSET);
+      this.backend.projectToNdc(x, y, z - height, out, at + TEXT_UP_OFFSET);
+    }
+  }
+
+  projectCover(out: Float64Array): number {
+    const texts = this.textViews;
+    const legends = this.legendViews;
+    const count = Math.min(
+      texts.length + legends.length,
+      Math.floor(out.length / NOTE_COVER_FLOATS),
+    );
+    const y = this.planeY ?? 0;
+    const corners = this.corners;
+    const height = LEGEND_HEIGHT_LDU;
+    let written = 0;
+    for (let i = 0; i < count; i++) {
+      const text = texts[i];
+      if (text) {
+        const moving = text.id === this.textTool.draggedId;
+        writeTextCorners(
+          text.note,
+          moving ? this.textTool.draggedDx : 0,
+          moving ? this.textTool.draggedDz : 0,
+          corners,
+        );
+      } else {
+        const legend = legends[i - texts.length];
+        if (!legend) continue;
+        const moving = legend.id === this.legendTool.draggedId;
+        const x = legend.note.x + (moving ? this.legendTool.draggedDx : 0);
+        const z = legend.note.z + (moving ? this.legendTool.draggedDz : 0);
+        const right = x + editorLegendWidthEm(legend.note) * height;
+        const bottom = z + legendHeightEm(legend.note) * height;
+        corners[0] = x;
+        corners[1] = z;
+        corners[2] = right;
+        corners[3] = z;
+        corners[4] = right;
+        corners[5] = bottom;
+        corners[6] = x;
+        corners[7] = bottom;
+      }
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      const projected = this.cover;
+      let inView = 0;
+      for (let c = 0; c < 4; c++) {
+        const at = c * PROJECTION_FLOATS;
+        this.backend.projectToNdc(corners[c * 2] ?? 0, y, corners[c * 2 + 1] ?? 0, projected, at);
+        if (projected[at + PROJECTED_IN_VIEW] !== 1) continue;
+        const nx = projected[at + PROJECTED_NDC_X] ?? 0;
+        const ny = projected[at + PROJECTED_NDC_Y] ?? 0;
+        inView++;
+        minX = Math.min(minX, nx);
+        minY = Math.min(minY, ny);
+        maxX = Math.max(maxX, nx);
+        maxY = Math.max(maxY, ny);
+      }
+      if (inView === 0) continue;
+      if (inView < 4) {
+        for (let c = 0; c < 4; c++) {
+          const next = (c + 1) % 4;
+          const from = projected[c * PROJECTION_FLOATS + PROJECTED_IN_VIEW] === 1;
+          const to = projected[next * PROJECTION_FLOATS + PROJECTED_IN_VIEW] === 1;
+          if (from === to) continue;
+          const edge = this.depthEdge(corners, from ? c : next, from ? next : c, y);
+          const nx = edge[PROJECTED_NDC_X] ?? 0;
+          const ny = edge[PROJECTED_NDC_Y] ?? 0;
+          minX = Math.min(minX, nx);
+          minY = Math.min(minY, ny);
+          maxX = Math.max(maxX, nx);
+          maxY = Math.max(maxY, ny);
+        }
+      }
+      const o = written * NOTE_COVER_FLOATS;
+      out[o] = minX;
+      out[o + 1] = minY;
+      out[o + 2] = maxX;
+      out[o + 3] = maxY;
+      written++;
+    }
+    return written;
+  }
+
+  private depthEdge(
+    corners: Float64Array,
+    inside: number,
+    outside: number,
+    y: number,
+  ): Float64Array {
+    const ax = corners[inside * 2] ?? 0;
+    const az = corners[inside * 2 + 1] ?? 0;
+    const bx = corners[outside * 2] ?? 0;
+    const bz = corners[outside * 2 + 1] ?? 0;
+    const edge = this.clipped;
+    let kept = 0;
+    let dropped = 1;
+    for (let step = 0; step < DEPTH_EDGE_STEPS; step++) {
+      const t = (kept + dropped) / 2;
+      this.backend.projectToNdc(ax + (bx - ax) * t, y, az + (bz - az) * t, edge, 0);
+      if (edge[PROJECTED_IN_VIEW] === 1) kept = t;
+      else dropped = t;
+    }
+    this.backend.projectToNdc(ax + (bx - ax) * kept, y, az + (bz - az) * kept, edge, 0);
+    return edge;
   }
 
   projectTexts(out: Float64Array): void {
@@ -449,14 +632,21 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     if (note.kind === "text" && this.textTool.draggedId === null) {
       out.frame(textCorners(note), SELECTED_RGB);
     }
+    if (note.kind === "legend" && this.legendTool.draggedId === null) {
+      out.frame(legendCorners(note), SELECTED_RGB);
+    }
   }
 
   private retext(): void {
     const version = this.annotations.version();
     if (version === this.textedVersion) return;
     this.textedVersion = version;
-    this.textViews = this.entries().flatMap(({ id, note }) =>
+    const entries = this.entries();
+    this.textViews = entries.flatMap(({ id, note }) =>
       note.kind === "text" && this.shownLayer(note.layer) ? [{ id, note }] : [],
+    );
+    this.legendViews = entries.flatMap(({ id, note }) =>
+      note.kind === "legend" && this.shownLayer(note.layer) ? [{ id, note }] : [],
     );
   }
 }

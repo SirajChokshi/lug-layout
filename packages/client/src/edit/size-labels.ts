@@ -94,6 +94,19 @@ function fieldText(
     : base;
 }
 
+export function latticeStudsText(studs: {
+  readonly studsWide: number;
+  readonly studsDeep: number;
+}): string {
+  return `${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
+}
+
+export function tableDepthText(size: ItemSize): string {
+  if (size.kind !== "field") return "";
+  const depth = studsText(size.reachLdu[1]);
+  return `needs ${depth}-deep table`;
+}
+
 function switchText(
   { lengthStuds, radiusStuds }: Extract<ItemSize, { kind: "switch" }>,
   style: SizeStyle,

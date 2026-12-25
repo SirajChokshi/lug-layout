@@ -3,6 +3,8 @@ import {
   commandEnabled,
   isShellCommand,
   sizeText,
+  TRACK_BLUEPRINT_GROUP,
+  tableDepthText,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
@@ -21,6 +23,7 @@ import {
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
+import { commandLabel } from "./command-menus.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
 import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
@@ -118,7 +121,12 @@ function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kin
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {[kindLabel(item, kind), sizeText(item.size, "short"), parts]
+      {[
+        kindLabel(item, kind),
+        sizeText(item.size, "short"),
+        item.group === TRACK_BLUEPRINT_GROUP ? tableDepthText(item.size) : "",
+        parts,
+      ]
         .filter((text) => text !== "")
         .join(" · ")}
     </span>
@@ -202,7 +210,7 @@ function CommandRow({
         <Icon name={GROUP_ICONS[spec.group]} />
       </span>
       <span className="cmdk-result-text">
-        <span className="cmdk-result-title">{spec.title}</span>
+        <span className="cmdk-result-title">{commandLabel(spec.id, snapshot.history)}</span>
         <span className="cmdk-result-meta">
           {spec.group}
           {on ? " · on" : ""}
@@ -258,6 +266,7 @@ export function CommandPalette({
     if (result.kind === "part") {
       const [color] = result.hit.colors;
       if (!color || snapshot.readOnly) return;
+      if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       void placer.place(result.hit.part, color);
       onClose();
       return;
@@ -314,6 +323,9 @@ export function CommandPalette({
         <input
           ref={inputRef}
           type="search"
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-autocomplete="list"
           className="cmdk-input"
           placeholder="Find a part or command"
           aria-label="Find a part or command"
@@ -332,6 +344,8 @@ export function CommandPalette({
           id="cmdk-results"
           className="cmdk-results"
           role="listbox"
+          aria-label="Matches"
+          hidden={results.length === 0}
           data-results={results.length}
         >
           {results.map((result, index) => (
@@ -350,8 +364,10 @@ export function CommandPalette({
               <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
             </li>
           ))}
-          {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}
         </ul>
+        <p className="cmdk-empty" role="status">
+          {results.length === 0 && `Nothing matches “${query}”.`}
+        </p>
         <div className="cmdk-footer">
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> move

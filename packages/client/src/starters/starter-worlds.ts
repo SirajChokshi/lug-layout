@@ -3,6 +3,7 @@ import {
   STARTER_SHELF_FILE,
   StarterShelfV1,
   starterFilePath,
+  starterPicturePath,
   type StarterV1,
 } from "@brr/schema/starters";
 import {
@@ -26,6 +27,7 @@ export interface StarterWorldView {
   readonly summary: string;
   readonly placements: number;
   readonly track: number;
+  readonly picture: string | null;
 }
 
 export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
@@ -49,6 +51,7 @@ export interface IStarterWorlds {
   subscribe(listener: () => void): () => void;
   show(): void;
   dismiss(): void;
+  prepare(): void;
   open(id: string): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
@@ -87,7 +90,8 @@ export class StarterWorlds implements IStarterWorlds {
   private worldId: string | null = null;
 
   constructor(
-    @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
+    @inject(EDITOR)
+    private readonly editor: Pick<IEditor, "snapshot" | "subscribe" | "warmModelImports">,
     @inject(WORLD_SESSION)
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
@@ -109,7 +113,7 @@ export class StarterWorlds implements IStarterWorlds {
 
   show(): void {
     this.offer = "asked";
-    this.publish({});
+    this.publish(this.state.shelf === "failed" ? { shelf: "unread", error: null } : {});
   }
 
   dismiss(): void {
@@ -117,9 +121,14 @@ export class StarterWorlds implements IStarterWorlds {
     this.publish({ error: null, blockedByUnsaved: null });
   }
 
+  prepare(): void {
+    this.editor.warmModelImports();
+  }
+
   async open(id: string): Promise<boolean> {
     if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
+    this.prepare();
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
@@ -209,6 +218,7 @@ export class StarterWorlds implements IStarterWorlds {
       summary: starter.summary,
       placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
+      picture: this.files.url(starterPicturePath(starter.world)),
     };
   }
 

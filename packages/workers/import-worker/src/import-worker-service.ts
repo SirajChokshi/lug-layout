@@ -1,12 +1,17 @@
-import { ConnectorRecords } from "@brr/catalog/connector-records";
+import { ConnectorRecords, packedConnectorJson } from "@brr/catalog/connector-records";
 import {
   BakeCache,
+  CompiledWheelsets,
   BundleThenLibraryConnectors,
+  countingFetch,
   IGNORE_PLACEMENT,
   importStudioFile,
   LibraryBakeStore,
   LibraryConnectorStore,
+  UNCOUNTED_FILES,
+  PartFileCount,
   LibraryListing,
+  RecordPrefetch,
   PlanGlyphCache,
   ShadowMirror,
   blueBrickLayout,
@@ -16,8 +21,11 @@ import {
   type BrickCompiler,
   type FetchFunction,
   type IBakeHelper,
+  type ImportProgressListener,
   type ImportResult,
   type PlacementListener,
+  type BundlePartsListener,
+  type ImportSources,
   type ImportWorkerRequest,
   type IPartRecords,
   type IShadowLibrary,
@@ -27,6 +35,7 @@ import {
   type MirrorSource,
   type ModelImportEngine,
   type PartConnectorSource,
+  type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
   type ShadowLibrarySource,
@@ -48,7 +57,13 @@ import {
 } from "./tokens.ts";
 
 export interface IImportWorkerService {
-  run(request: ImportWorkerRequest, onPlaced?: PlacementListener): Promise<ImportResult>;
+  run(
+    request: ImportWorkerRequest,
+    onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
+  ): Promise<ImportResult>;
+  prefetchRecords(request: PrefetchRecordsRequest): Promise<void>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
   blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout>;
@@ -69,6 +84,7 @@ export type ModelImportEngineFactory = (
   shadowLibrary: IShadowLibrary | null,
   glyphs: PlanGlyphCache,
   bakes: BakeCache,
+  wheelsets: CompiledWheelsets,
 ) => ModelImportEngine;
 
 @injectable()
@@ -77,7 +93,13 @@ export class ImportWorkerService implements IImportWorkerService {
   private readonly libraryConnectorStores = new Map<string, LibraryConnectorStore>();
   private readonly recordStores = new Map<string, IPartRecords>();
   private readonly shadowMirrors = new Map<string, ShadowMirror>();
+  private files: PartFileCount = UNCOUNTED_FILES;
+  private readonly countedFetch = countingFetch(
+    (url) => this.fetchUrl(url),
+    () => this.files,
+  );
   private readonly listings = new Map<string, LibraryListing>();
+  private readonly wheelsets = new CompiledWheelsets();
 
   constructor(
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
@@ -89,18 +111,25 @@ export class ImportWorkerService implements IImportWorkerService {
     @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {}
 
-  private connectorRecords(request: ImportWorkerRequest): ConnectorRecords {
+  private connectorRecords(request: ImportSources): ConnectorRecords {
     const base = new URL(request.bundleBaseUrl.replace(/\/?$/u, "/"));
-    const key = JSON.stringify([base.href, request.connectorIndexes, request.connectorVocabulary]);
+    const { connectorPacks } = request;
+    const key = JSON.stringify([
+      base.href,
+      request.connectorIndexes,
+      request.connectorVocabulary,
+      connectorPacks,
+    ]);
     let records = this.connectorStores.get(key);
     if (records === undefined) {
+      const read = async (path: string): Promise<unknown> => {
+        const url = new URL(path, base);
+        const response = await this.countedFetch(url.href);
+        if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
+        return response.json();
+      };
       records = new ConnectorRecords(
-        async (path) => {
-          const url = new URL(path, base);
-          const response = await this.fetchUrl(url.href);
-          if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
-          return response.json();
-        },
+        connectorPacks === undefined ? read : packedConnectorJson(read, connectorPacks),
         request.connectorIndexes,
         request.connectorVocabulary,
       );
@@ -109,18 +138,18 @@ export class ImportWorkerService implements IImportWorkerService {
     return records;
   }
 
-  private partConnectors(request: ImportWorkerRequest): PartConnectorSource {
+  private partConnectors(request: ImportSources, ldraw: MirrorSource): PartConnectorSource {
     const bundle = this.connectorRecords(request);
     const source = request.libraryConnectors;
     if (source === undefined) return bundle;
     const key = `${source.url} ${source.pin.sha256}`;
     let store = this.libraryConnectorStores.get(key);
     if (store === undefined) {
-      store = new LibraryConnectorStore(source.url, source.pin, this.fetchUrl, this.assetCache);
+      store = new LibraryConnectorStore(source.url, source.pin, this.countedFetch, this.assetCache);
       this.libraryConnectorStores.set(key, store);
     }
     const library = store.source({
-      source: request.input.job.source,
+      source: ldraw,
       sectionVocabulary: request.connectorVocabulary,
     });
     return new BundleThenLibraryConnectors(bundle, library);
@@ -131,7 +160,7 @@ export class ImportWorkerService implements IImportWorkerService {
     const key = `${source.url} ${source.pin.sha256}`;
     let store = this.recordStores.get(key);
     if (store === undefined) {
-      store = new LibraryBakeStore(source.url, source.pin, this.fetchUrl, this.assetCache);
+      store = new LibraryBakeStore(source.url, source.pin, this.countedFetch, this.assetCache);
       this.recordStores.set(key, store);
     }
     return store;
@@ -142,7 +171,7 @@ export class ImportWorkerService implements IImportWorkerService {
     const key = `${source.url} ${source.pin.sha256}`;
     let mirror = this.shadowMirrors.get(key);
     if (mirror === undefined) {
-      mirror = new ShadowMirror(source.url, source.pin, this.fetchUrl, this.assetCache);
+      mirror = new ShadowMirror(source.url, source.pin, this.countedFetch, this.assetCache);
       this.shadowMirrors.set(key, mirror);
     }
     return mirror;
@@ -153,10 +182,31 @@ export class ImportWorkerService implements IImportWorkerService {
     const key = `${source.url} ${source.pin.sha256}`;
     let listing = this.listings.get(key);
     if (listing === undefined) {
-      listing = new LibraryListing(source.pin, source.url, this.fetchUrl, this.assetCache);
+      listing = new LibraryListing(source.pin, source.url, this.countedFetch, this.assetCache);
       this.listings.set(key, listing);
     }
     return listing;
+  }
+
+  async prefetchRecords(request: PrefetchRecordsRequest): Promise<void> {
+    const { compiler } = await this.compilers.load();
+    const prefetch = new RecordPrefetch(
+      compiler,
+      this.createMirror(
+        request.job.source,
+        request.ldrawLibraryUrl,
+        this.libraryListing(request.libraryFiles),
+      ),
+      this.partRecords(request.libraryBake),
+      this.partConnectors(request, request.job.source),
+      request.job,
+      () => new Promise((resolve) => setTimeout(resolve, 0)),
+    );
+    await Promise.allSettled([
+      prefetch.studs(),
+      prefetch.indexes(),
+      prefetch.models(request.texts),
+    ]);
   }
 
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {
@@ -188,10 +238,12 @@ export class ImportWorkerService implements IImportWorkerService {
   async run(
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const { compiler, key } = await this.compilers.load();
     const helpers = this.bakeHelpers.helpers();
-    const connectors = this.partConnectors(request);
+    const connectors = this.partConnectors(request, request.input.job.source);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
     const mirror = this.createMirror(
@@ -209,16 +261,25 @@ export class ImportWorkerService implements IImportWorkerService {
       shadow,
       new PlanGlyphCache(key, this.assetCache),
       new BakeCache(key, this.bakeWrites),
+      this.wheelsets,
     );
-    switch (input.kind) {
-      case "ldraw":
-        return engine.importText(input.job, onPlaced);
-      case "studio":
-        return importStudioFile(engine, compiler, mirror, input, onPlaced);
-      default: {
-        const unhandled: never = input;
-        throw new Error(`unhandled import input ${JSON.stringify(unhandled)}`);
+    const files = new PartFileCount(onProgress);
+    this.files = files;
+    mirror.countFilesIn(files);
+    try {
+      switch (input.kind) {
+        case "ldraw":
+          return await engine.importText(input.job, onPlaced, [], onBundleParts);
+        case "studio":
+          return await importStudioFile(engine, compiler, mirror, input, onPlaced, onBundleParts);
+        default: {
+          const unhandled: never = input;
+          throw new Error(`unhandled import input ${JSON.stringify(unhandled)}`);
+        }
       }
+    } finally {
+      if (this.files === files) this.files = UNCOUNTED_FILES;
+      mirror.countFilesIn(UNCOUNTED_FILES);
     }
   }
 }

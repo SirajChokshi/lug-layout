@@ -10,7 +10,6 @@ import {
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
-import type { NoReplaceView } from "../edit/editor.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -101,6 +100,12 @@ export function importSkips(
       count: 1,
     });
   }
+  for (const line of report.damagedLines) {
+    list.share(REASON.damagedLine, {
+      subject: { kind: SUBJECT.modelLine, id: `line ${line}`, name: `line ${line}` },
+      count: 1,
+    });
+  }
   for (const part of report.parts) {
     const why = partReason(part);
     if (why === null || part.instances === 0) continue;
@@ -136,7 +141,6 @@ export type ImportedFileResult =
       readonly item: string;
       readonly listedAs: string | null;
       readonly skips: ImportSkips;
-      readonly noReplace?: NoReplaceView;
       readonly realSetUnread?: RealSetUnread;
     }
   | { readonly kind: "already"; readonly file: string; readonly item: string }
@@ -183,16 +187,6 @@ export function importAction(results: ReadonlyArray<ImportedFileResult>): Outcom
   return results.length === 1 && only !== undefined
     ? fileImportAction(only.file)
     : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
-}
-
-function noReplaceReason(
-  { item, label, why, placedAuthor }: NoReplaceView,
-  scoped: ReadonlyArray<Subject>,
-): Reason {
-  const placed: Subject = { kind: SUBJECT.catalogItem, id: item, name: label };
-  return why === "author"
-    ? { code: REASON.replaceOtherAuthor, subjects: [...scoped, placed], detail: placedAuthor }
-    : { code: REASON.replaceOtherName, subjects: [...scoped, placed] };
 }
 
 function realSetUnreadReason(
@@ -245,9 +239,6 @@ export function importOutcome(
           outcome.because({ code: REASON.numberedName, subjects: [file], detail: result.listedAs });
         }
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
-        if (result.noReplace !== undefined) {
-          outcome.because(noReplaceReason(result.noReplace, scoped));
-        }
         if (result.realSetUnread !== undefined) {
           outcome.because(realSetUnreadReason(result.realSetUnread, scoped));
         }

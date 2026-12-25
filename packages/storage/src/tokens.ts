@@ -4,6 +4,7 @@ import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { IPersistenceRequests } from "./persistence-requests.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
+import type { IStoredData } from "./stored-data.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
@@ -38,3 +39,4 @@ export const STORAGE_ESTIMATE: ServiceIdentifier<StorageEstimator | null> = Symb
 export const IMPORT_COMPACTOR: ServiceIdentifier<IImportCompactor> = Symbol.for(
   "brr.storage.ImportCompactor",
 );
+export const STORED_DATA: ServiceIdentifier<IStoredData> = Symbol.for("brr.storage.StoredData");

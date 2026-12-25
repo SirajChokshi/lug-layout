@@ -6,6 +6,8 @@ pub mod bore;
 mod covered;
 mod depth_bands;
 pub mod ends;
+mod geometry_copy;
+pub mod grouped_balls;
 mod inferred;
 mod meta;
 mod primitive;
@@ -13,6 +15,7 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod spheres;
 pub mod technic;
 
 use std::collections::{HashMap, HashSet};
@@ -26,6 +29,7 @@ use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeo
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
+pub use geometry_copy::{canonical, faces_path, GeometryCopy};
 pub use inferred::{
     DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
     SectionVocabulary, Uninferred,
@@ -236,7 +240,7 @@ fn clean(value: f64) -> f64 {
     }
 }
 
-fn placed(connector: &Connector, at: &Affine) -> Connector {
+pub(crate) fn placed(connector: &Connector, at: &Affine) -> Connector {
     Connector {
         placement: at.then(&connector.placement),
         ..connector.clone()
@@ -410,13 +414,22 @@ fn anchor_keys(connector: &Connector) -> Vec<SlotKey> {
     slots(connector).into_iter().map(SlotKey::Anchor).collect()
 }
 
+const SPHERE_POLARITY: u8 = 2;
+
 fn face_slot(face: &MatingFace) -> Slot {
-    let polarity = match face.gender {
-        Gender::Male => 0,
-        Gender::Female => 1,
+    let sphere = if records::sphere(face) {
+        SPHERE_POLARITY
+    } else {
+        0
     };
+    let polarity = sphere
+        + match face.gender {
+            Gender::Male => 0,
+            Gender::Female => 1,
+        };
     let lattice = face.origin.map(sixteenths);
-    match (lattice, direction_code(face.axis)) {
+    let direction = direction_code(face.axis).map(|axis| if sphere > 0 { 0 } else { axis });
+    match (lattice, direction) {
         ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
             polarity,
             sixteenths: [x, y, z],
@@ -522,7 +535,19 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
     }
 
     pub fn extract(&mut self, path: &str) -> Extraction {
+        if self.shadow.is_path_part(path) {
+            return Extraction {
+                connectors: Vec::new(),
+                suppressed: Vec::new(),
+                off_lattice: Vec::new(),
+                curated: false,
+                issues: Vec::new(),
+                withheld: Vec::new(),
+            };
+        }
         let mut extraction = self.shadow.snaps(path);
+        self.inferred
+            .promote_grouped_balls(path, &mut extraction.connectors);
         let (primitive, issues) = self.primitives.connectors(path);
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);

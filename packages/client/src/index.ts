@@ -16,6 +16,7 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
+export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
@@ -76,15 +77,14 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
-  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ModuleUpdateView,
   ReplacedCopiesView,
-  ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
   UnloadedPlace,
@@ -138,6 +138,7 @@ export {
   type ModelFileInput,
   type SaveState,
   type ReportedWorldExport,
+  type VersionComparison,
   type WorldExport,
   type WorldFileOpeningView,
   type WorldFileView,
@@ -179,16 +180,18 @@ export type {
 export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
-export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
+export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   loopKey,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
-  planPointText,
+  studPointText,
   roomOriginCentredOn,
   tableName,
   tableNeeds,
@@ -216,11 +219,13 @@ export {
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,
+  NOTE_COVER_FLOATS,
   TEXT_ALONG_OFFSET,
   TEXT_PROJECTION_FLOATS,
   TEXT_UP_OFFSET,
   type INoteEditSession,
   type NoteEditView,
+  type NoteLegendView,
   type NoteTextView,
   type NoteToolView,
   type RulerEndView,
@@ -233,9 +238,24 @@ export {
   type NoteToolKind,
 } from "./notes/note-tool.ts";
 export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
+export {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
+  legendBox,
+  type LegendEntry,
+} from "./notes/legend-frame.ts";
+
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export type {
+  BuilderKeyRow,
+  BuilderKeyView,
+  IBuilderColours,
+} from "./contributors/builder-colours.ts";
 export {
   CONTRIBUTOR_COLORS,
   type ContributorPatch,
@@ -368,6 +388,7 @@ export {
   OWNED_PARTS,
   CATALOG_SEARCH,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   IMPORT_WORKER_POOL,
@@ -383,6 +404,7 @@ export {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   LAYOUT_SIZE,
   LAYER_SERVICE,
   CONTRIBUTOR_ROSTER,
@@ -391,6 +413,7 @@ export {
   NOTICES,
   OUTCOMES,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
@@ -538,7 +561,7 @@ export {
 export {
   modelImportText,
   modelImportWarns,
-  replaceOfferText,
+  moduleUpdateText,
   type INotices,
   type Notice,
   type NoticeAction,
@@ -589,6 +612,7 @@ export {
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
+  checksHeldWarning,
   tallyText,
   toolHints,
   unjoinedText,
@@ -655,7 +679,15 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export {
+  MM_PER_CM,
+  cmText,
+  heightText,
+  latticeStudsText,
+  sizeText,
+  studsText,
+  tableDepthText,
+} from "./edit/size-labels.ts";
 export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
@@ -701,6 +733,7 @@ export type {
   BillOfMaterials,
   BomFiles,
   BroughtModel,
+  BroughtTables,
   BomInput,
   BomScope,
   BomTotals,
@@ -716,6 +749,7 @@ export type {
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
+export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";

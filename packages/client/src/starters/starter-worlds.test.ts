@@ -11,6 +11,7 @@ import {
   type BackendInfo,
   type BufferMemory,
   INSTANCE_MATRIX_FLOATS,
+  isCrossingRampPreviewChunk,
   type ChunkInstances,
   type ISceneBackend,
   type LookSettings,
@@ -19,7 +20,12 @@ import {
 } from "@brr/render";
 import { decode, decodedOrThrow, type Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
-import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
+import {
+  STARTER_SHELF_FILE,
+  StarterShelfV1,
+  starterFilePath,
+  starterPicturePath,
+} from "@brr/schema/starters";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
@@ -45,6 +51,7 @@ import {
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -172,6 +179,7 @@ class HeadlessBackend implements ISceneBackend {
   setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -358,8 +366,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return undefined;
   }
 
-  async importNumbers(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    return new Map();
+  async importNames(): Promise<StoredNames> {
+    return { stored: new Map(), taken: new Map() };
   }
 }
 
@@ -378,6 +386,10 @@ class MemoryStarterFiles implements IStarterFiles {
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
+  }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
   }
 }
 
@@ -533,6 +545,7 @@ beforeAll(async () => {
       [MISSING_PART, withMissingPart(authored.files)],
     ]),
   );
+  starterFiles = new Map([...starterFiles, [starterPicturePath(LOOP), new Uint8Array([1, 2, 3])]]);
   vi.unstubAllGlobals();
 }, 120_000);
 
@@ -567,6 +580,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "A train on a run of track beside a baseplate with a brick on it.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: `memory:${starterPicturePath(LOOP)}`,
       },
       {
         id: MISSING_PART,
@@ -574,6 +588,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "The same world, but its baseplate isn't a real part.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: null,
       },
     ],
   });
@@ -596,6 +611,27 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     openEnds: authored.openEnds,
     trains: authored.trains,
   });
+}, 120_000);
+
+it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
+  const manifest = starterFilePath(LOOP, MANIFEST_FILE);
+  const { container, starters } = await startEditor(starterFiles);
+  const warmCompiler = vi.spyOn(container.get(MODEL_IMPORTER), "warmCompiler");
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const whileShown = warmCompiler.mock.calls.length;
+  const arrives = Promise.withResolvers<Uint8Array>();
+  const files = container.get(STARTER_FILES);
+  const read = files.read.bind(files);
+  vi.spyOn(files, "read").mockImplementation((path) =>
+    path === manifest ? arrives.promise : read(path),
+  );
+
+  const opening = starters.open(LOOP);
+  const beforeFiles = warmCompiler.mock.calls.length;
+  arrives.resolve(await read(manifest));
+
+  expect(await opening).toBe(true);
+  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: 1 });
 }, 120_000);
 
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
@@ -705,6 +741,20 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["world with models", false],
     ["asked", true],
   ]);
+}, 120_000);
+
+it("reads the starter list again when asked for after its first read failed", async () => {
+  const unreachable = new Set([STARTER_SHELF_FILE]);
+  const { starters } = await startEditor(starterFiles, unreachable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  starters.dismiss();
+  unreachable.clear();
+
+  starters.show();
+
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect(starters.view().error).toBeNull();
+  expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
 }, 120_000);
 
 it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
@@ -984,7 +1034,8 @@ function drawnPlacedParts(
 ): ReadonlyArray<string> {
   const laidTrack = new Set(shards.flatMap((shard) => shard.track.map((piece) => piece.ref)));
   const keys: string[] = [];
-  for (const chunk of backend.chunks.values()) {
+  for (const [key, chunk] of backend.chunks) {
+    if (isCrossingRampPreviewChunk(key)) continue;
     for (let i = 0; i < chunk.count; i++) {
       const partId = backend.partIds[chunk.partIndex[i] ?? 0] ?? "";
       if (!laidTrack.has(partId))

@@ -13,6 +13,7 @@ const SIXTEENTHS: f64 = SIXTEENTHS_PER_LDU as f64;
 const CELL_SIXTEENTHS: f64 = (STUD_LDU * SIXTEENTHS_PER_LDU) as f64;
 const NO_ZONE: i32 = -1;
 pub const NO_INSTANCE: i32 = -1;
+pub const ANY_INSTANCE: i32 = -2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Engagement {
@@ -32,6 +33,7 @@ pub struct MateRow {
     pub joint: u32,
     pub male: bool,
     pub engaged: Option<Engagement>,
+    pub whole: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +82,23 @@ fn intersect(a: &[f64; BOX_INTS], b: &[f64; BOX_INTS], out: &mut [f64; BOX_INTS]
     true
 }
 
+fn widen(into: &mut [f64; BOX_INTS], from: &[f64; BOX_INTS]) {
+    for a in 0..AXES {
+        into[a] = into[a].min(from[a]);
+        into[AXES + a] = into[AXES + a].max(from[AXES + a]);
+    }
+}
+
+fn holds_the_line(partner: &[f64; BOX_INTS], engaged: &Engagement) -> bool {
+    let along = engaged.along;
+    let (u, v) = (first_other_axis(along), second_other_axis(along));
+    let inside = |axis: usize, at: f64| partner[axis] <= at && at <= partner[AXES + axis];
+    inside(u, engaged.u)
+        && inside(v, engaged.v)
+        && partner[along] < engaged.to
+        && engaged.from < partner[AXES + along]
+}
+
 fn within(inner: &[f64; BOX_INTS], outer: &[f64; BOX_INTS]) -> bool {
     (0..AXES).all(|k| inner[k] >= outer[k] && inner[AXES + k] <= outer[AXES + k])
 }
@@ -110,6 +129,7 @@ struct Zone {
     waiver: Option<Waiver>,
     region: [f64; BOX_INTS],
     rising: Rising,
+    whole: bool,
 }
 
 impl Zone {
@@ -218,28 +238,55 @@ impl MateZones {
             let Some(other) = placed(row.partner) else {
                 continue;
             };
-            let own_box = held.posed_box(row.instance);
-            let their_box = other.posed_box(row.partner_instance);
-            if !intersect(&own_box, &their_box, &mut region) {
-                continue;
-            }
-            if let Some(engaged) = &row.engaged {
-                if !cut_to_engagement(engaged, &mut region) {
+            if row.partner_instance == ANY_INSTANCE {
+                let Some(engaged) = &row.engaged else {
                     continue;
-                }
-            }
-            let joint = row.joint as usize;
-            match self.zone_of_joint.get(joint).copied() {
-                Some(NO_ZONE) | None => {
-                    if let Some(slot) = self.zone_of_joint.get_mut(joint) {
-                        *slot = self.zones.len() as i32;
+                };
+                for theirs in 0..other.boxes.len() {
+                    let named = MateRow {
+                        partner_instance: theirs as i32,
+                        ..*row
+                    };
+                    if holds_the_line(&other.posed_box(named.partner_instance), engaged) {
+                        self.zone_of(&named, held, other, &mut region);
                     }
-                    self.add_zone(row, region);
                 }
-                Some(zone) => self.widen_zone(zone as usize, row, region),
+            } else {
+                self.zone_of(row, held, other, &mut region);
             }
         }
         self.zones.len()
+    }
+
+    fn zone_of(
+        &mut self,
+        row: &MateRow,
+        held: PosedParts<'_>,
+        other: PosedParts<'_>,
+        region: &mut [f64; BOX_INTS],
+    ) {
+        let own_box = held.posed_box(row.instance);
+        if !intersect(&own_box, &other.posed_box(row.partner_instance), region) {
+            return;
+        }
+        if let Some(engaged) = &row.engaged {
+            if !cut_to_engagement(engaged, region) {
+                return;
+            }
+        }
+        let joint = row.joint as usize;
+        match self.zone_of_joint.get(joint).copied() {
+            Some(NO_ZONE) | None => {
+                if let Some(slot) = self.zone_of_joint.get_mut(joint) {
+                    *slot = self.zones.len() as i32;
+                }
+                self.add_zone(row, *region);
+            }
+            Some(zone) if self.zones[zone as usize].theirs == row.partner_instance => {
+                self.widen_zone(zone as usize, row, *region);
+            }
+            Some(_) => self.add_zone(row, *region),
+        }
     }
 
     fn add_zone(&mut self, row: &MateRow, region: [f64; BOX_INTS]) {
@@ -251,6 +298,7 @@ impl MateZones {
             waiver: row.engaged.as_ref().and_then(waiver_of),
             region,
             rising: rising_of(row),
+            whole: row.whole,
         };
         zone.cover_cells();
         self.zones.push(zone);
@@ -258,10 +306,7 @@ impl MateZones {
 
     fn widen_zone(&mut self, z: usize, row: &MateRow, region: [f64; BOX_INTS]) {
         let zone = &mut self.zones[z];
-        for a in 0..AXES {
-            zone.region[a] = zone.region[a].min(region[a]);
-            zone.region[AXES + a] = zone.region[AXES + a].max(region[AXES + a]);
-        }
+        widen(&mut zone.region, &region);
         zone.cover_cells();
         if let (Some(waiver), Some(engaged)) = (zone.waiver.as_mut(), row.engaged.as_ref()) {
             waiver.from = waiver.from.min(whole_ldu_below(engaged.from));
@@ -298,12 +343,14 @@ impl MateZones {
         let region = region.map(f64::from);
         let mut mated = false;
         let mut contained = false;
+        let mut whole = false;
         self.waivers.clear();
         for zone in &self.zones {
             if zone.partner != owner || zone.own != own || zone.theirs != theirs {
                 continue;
             }
             mated = true;
+            whole |= zone.whole;
             contained |= within(&region, &zone.region);
             if let Some(waiver) = zone.waiver {
                 self.waivers.push(waiver);
@@ -317,6 +364,9 @@ impl MateZones {
         else {
             return contained;
         };
+        if whole {
+            return contained;
+        }
         !items_overlap(
             &PosedItem::new(held.technic, own_item, held.pose),
             &PosedItem::new(other.technic, their_item, other.pose),
@@ -392,6 +442,7 @@ mod tests {
                 to: 0.0,
                 radius: f64::from(6 * LDU),
             }),
+            whole: false,
         }
     }
 
@@ -425,6 +476,41 @@ mod tests {
         );
         assert!(zones.covers(7, 1, 0) && !zones.covers(7, 2, 0) && !zones.covers(8, 0, 0));
         assert_eq!(zones.collect(&rows, 1, held, |_| None), 0);
+    }
+
+    #[test]
+    fn a_stud_lattice_mate_excuses_only_the_partner_part_that_holds_its_peg_inside_its_engaged_depth(
+    ) {
+        let held_boxes = [brick()];
+        let placed_boxes = [
+            [12 * LDU, -4 * LDU, 0, 20 * LDU, 24 * LDU, 20 * LDU],
+            brick(),
+        ];
+        let held = PosedParts {
+            boxes: &held_boxes,
+            technic: &NONE,
+            pose: at(0, 0, 0),
+        };
+        let below = PosedParts {
+            boxes: &placed_boxes,
+            technic: &NONE,
+            pose: at(0, 0, -3),
+        };
+        let mut zones = MateZones::default();
+        let row = MateRow {
+            partner_instance: ANY_INSTANCE,
+            ..stud_row(7, 0, 10, true)
+        };
+        assert_eq!(zones.collect(&[row], 1, held, |_| Some(below)), 1);
+        assert!(zones.covers(7, 0, 0));
+        let inside = [0, -4 * LDU, 0, 20 * LDU, 0, 20 * LDU];
+        let on_peg = [9 * LDU, -4 * LDU, 9 * LDU, 11 * LDU, 0, 11 * LDU];
+        let above = [0, -4 * LDU, 0, 20 * LDU, 2 * LDU, 20 * LDU];
+        assert!(zones.excused(7, 0, 1, &inside, held, below));
+        assert!(!zones.excused(7, 0, 1, &above, held, below));
+        assert!(!zones.excused(7, 0, 0, &on_peg, held, below));
+        assert!(!zones.excused(7, 0, 0, &above, held, below));
+        assert!(!zones.excused(8, 0, 1, &inside, held, below));
     }
 
     #[test]

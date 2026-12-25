@@ -3,7 +3,6 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
-  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
@@ -23,10 +22,10 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
-import { useHotbarSnapshot } from "./use-hotbar.ts";
+import { VersionLegend } from "./version-legend.tsx";
+import { useKeptHotbar } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
-  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
@@ -34,6 +33,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
+  readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
@@ -179,17 +179,21 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
   );
 }
 
-function pinTitle(slot: HotbarSlotView): string {
+function pinTitle(slot: HotbarSlotView, pinnedHere: number): string {
   if (slot.pinned) return `Unpin ${slot.label}`;
   if (slot.pinnable) return `Pin ${slot.label}`;
-  return `${PINNED_SLOTS} slots pinned`;
+  const elsewhere = PINNED_SLOTS - pinnedHere;
+  const missing = elsewhere > 0 ? `, ${elsewhere} not in this world` : "";
+  return `${PINNED_SLOTS} slots pinned${missing}`;
 }
 
 function PinButton({
   slot,
+  pinnedHere,
   onToggle,
 }: {
   readonly slot: HotbarSlotView;
+  readonly pinnedHere: number;
   readonly onToggle: () => void;
 }) {
   return (
@@ -198,7 +202,7 @@ function PinButton({
       className="hotbar-pin"
       aria-pressed={slot.pinned}
       aria-label={`Pin ${slot.label}`}
-      title={pinTitle(slot)}
+      title={pinTitle(slot, pinnedHere)}
       disabled={!slot.pinnable}
       onClick={onToggle}
     >
@@ -209,6 +213,7 @@ function PinButton({
 
 function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   const { keys } = commandSpec("pick-slot");
+  const pinnedHere = slots.filter((slot) => slot.pinned).length;
   return (
     <ol className="hotbar" aria-label="Hotbar">
       {slots.map((slot, index) => (
@@ -220,34 +225,10 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />
-          <PinButton slot={slot} onToggle={() => hotbar.togglePin(index)} />
+          <PinButton slot={slot} pinnedHere={pinnedHere} onToggle={() => hotbar.togglePin(index)} />
         </li>
       ))}
     </ol>
-  );
-}
-
-function HeldReplaceOffer({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: ShellSnapshot;
-}) {
-  const { modelImport, activeItem, mode, readOnly } = snapshot;
-  const item = modelImport?.item ?? null;
-  const offer = modelImport?.replaces;
-  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
-  return (
-    <button
-      type="button"
-      className="tool-replace"
-      data-action="replace-placed-copies"
-      disabled={readOnly}
-      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
-    >
-      {replaceOfferText(offer)}
-    </button>
   );
 }
 
@@ -289,7 +270,7 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
   );
 }
 
-export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
+export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
   const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
@@ -297,7 +278,6 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"
@@ -330,14 +310,21 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
   );
 }
 
-export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
-  const hotbarSnapshot = useHotbarSnapshot(hotbar);
-  const slots = useMemo(
-    () => hotbarView(hotbarSnapshot, snapshot.catalog),
-    [hotbarSnapshot, snapshot.catalog],
-  );
+export function HotbarDock({
+  editor,
+  snapshot,
+  hotbar,
+  outcomes,
+  shellMode,
+  driving,
+}: HotbarDockProps) {
+  const kept = useKeptHotbar(hotbar);
+  const slots = useMemo(() => hotbarView(kept, snapshot.catalog), [kept, snapshot.catalog]);
   return (
     <section aria-label="Tool">
+      {editor.comparison !== null && shellMode !== "play" && (
+        <VersionLegend editor={editor} comparison={editor.comparison} />
+      )}
       <OutcomeLine outcomes={outcomes} />
       <div className="hotbar-dock" hidden={shellMode === "play" ? !driving : slots.length === 0}>
         {shellMode === "play" ? (

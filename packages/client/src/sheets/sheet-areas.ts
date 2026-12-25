@@ -1,6 +1,6 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
-import { drawableRings, noteBounds, ringsBounds } from "./plan-drawing.ts";
+import { drawableRings, legendOutline, noteBounds, ringsBounds } from "./plan-drawing.ts";
 
 export type SheetArea =
   | { readonly kind: "room" }
@@ -73,10 +73,9 @@ function standsOn(
   tables: ReadonlyArray<TableTop>,
 ): boolean {
   if (!drawableRings(placement.rings)) return false;
-  const box = ringsBounds(placement.rings);
-  return placement.straddles === true
-    ? overlapArea(box, table.surface) > 0
-    : homeTable(box, tables)?.id === table.id;
+  return placement.acrossTables === undefined
+    ? homeTable(ringsBounds(placement.rings), tables)?.id === table.id
+    : placement.acrossTables.includes(table.id);
 }
 
 function onTable(
@@ -180,6 +179,8 @@ function overlapsInside(note: SheetNote, rect: LduRect): boolean {
       return zoneOverlapsInside(note.outline, rect);
     case "text":
       return strictlyInside([note.x, note.z], rect);
+    case "legend":
+      return zoneOverlapsInside(legendOutline(note), rect);
     case "ruler":
       return rulerOverlapsInside(note.from, note.to, rect);
     default: {
@@ -196,6 +197,7 @@ function anchorOf(note: SheetNote): Spot {
       return [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
     }
     case "text":
+    case "legend":
       return [note.x, note.z];
     case "ruler":
       return [(note.from[0] + note.to[0]) / 2, (note.from[1] + note.to[1]) / 2];
@@ -245,6 +247,27 @@ function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   );
 }
 
+function notesInRoom(sheet: PlanSheet): PlanSheet["notes"] {
+  const rooms = sheet.rooms.filter(finite);
+  const floors = rooms.length > 0 ? rooms : [sheet.room].filter(finite);
+  if (floors.length === 0) return sheet.notes;
+  const inside = new Set(floors.flatMap((floor) => notesOver(sheet, floor)));
+  return sheet.notes.filter((note) => inside.has(note));
+}
+
+function venueOver(
+  sheet: PlanSheet,
+  crop: LduRect | null,
+): Pick<PlanSheet, "obstacles" | "aisles" | "roadway" | "ramps"> {
+  const over = (rect: LduRect): boolean => crop === null || overlapArea(rect, crop) > 0;
+  return {
+    obstacles: sheet.obstacles.filter(({ rect }) => over(rect)),
+    aisles: sheet.aisles.filter(({ rect }) => over(rect)),
+    roadway: sheet.roadway.filter(over),
+    ramps: sheet.ramps.filter((ramp) => over(ringsBounds(ramp))),
+  };
+}
+
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
@@ -253,6 +276,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
   return {
     sheet: {
       ...sheet,
+      ...venueOver(sheet, crop),
       placements,
       notes: notesOnTable(sheet, table, tables),
       verdict: {
@@ -270,12 +294,17 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
 function tablesView(sheet: PlanSheet): AreaView {
   const placed = placementsBox(sheet.placements);
   const crop = union([...sheet.tables.map((table) => table.surface), ...(placed ? [placed] : [])]);
-  return { sheet: { ...sheet, notes: notesOver(sheet, crop) }, crop, table: null };
+  return {
+    sheet: { ...sheet, ...venueOver(sheet, crop), notes: notesOver(sheet, crop) },
+    crop,
+    table: null,
+  };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
   const tables = sheet.tables.filter((table) => finite(table.surface));
-  const whole: AreaView = { sheet, crop: null, table: null };
+  const inRoom = notesInRoom(sheet);
+  const whole: AreaView = { sheet: { ...sheet, notes: inRoom }, crop: null, table: null };
   switch (area.kind) {
     case "room":
       return [whole];

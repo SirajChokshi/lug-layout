@@ -1,6 +1,6 @@
 import type { EditorSnapshot } from "@brr/client";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseShellMode, editStateText } from "./editor-page.ts";
+import { chooseShellMode, editStateText, openMinimap, serveLdrawLibrary } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const THROTTLE_PRESSES = 3;
@@ -129,6 +129,7 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
 }
 
 async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
@@ -208,6 +209,7 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
   await expect(page.locator(".toasts .toast")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await expect.poll(() => trainClearanceChecked(page), { timeout: READY_TIMEOUT_MS }).toBe(true);
+  await openMinimap(page);
   const box = await minimap.boundingBox();
   if (!box) throw new Error("the minimap is not laid out");
   const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
@@ -251,6 +253,7 @@ test("a minimap drag keeps panning the view after the layout under it changes", 
     timeout: READY_TIMEOUT_MS,
   });
   await page.getByRole("group", { name: "Pick" }).getByRole("button", { name: "Models" }).click();
+  await openMinimap(page);
   const box = await minimap.boundingBox();
   if (!box) throw new Error("the minimap is not laid out");
   const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };

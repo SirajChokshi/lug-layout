@@ -1,14 +1,14 @@
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { ConnectionSolver, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
+import { importedFile } from "../catalog/catalog-item.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import {
@@ -47,20 +47,10 @@ const fetcher: IAssetFetcher = {
   text: (path) => readFile(new URL(path, bundleRoot), "utf8"),
 };
 
-function usersFile(name: string, lines: ReadonlyArray<string>) {
-  const text = [`0 ${name}`, `0 Name: ${name}`, "0 Author: Brick Railroad tests", ...lines, ""];
-  const bytes = new TextEncoder().encode(text.join("\n"));
-  return {
-    name,
-    bytes,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    number: PLAIN_NUMBER,
-  };
-}
-
 it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by side, takes on a 3811, allocating nothing in either generation on held moves once warm, in every measured window, with inlining off", async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
   const bundleRecords = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
@@ -70,7 +60,7 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await loader.loadIndex("standard"));
   const outcome = await catalog.addImported(
-    usersFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
+    importedFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
   );
   if (outcome.kind === "checking") await outcome.checked;
   if (outcome.kind !== "checking" && outcome.kind !== "placeable") {
