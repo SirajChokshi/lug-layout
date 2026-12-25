@@ -24,6 +24,8 @@ export class StillScenePass extends PassNode {
   private keptHeight = 0;
   private stillChanged = true;
   private keepsStill = false;
+  private keptDrawCalls = 0;
+  private keptTriangles = 0;
 
   constructor(
     private readonly drawnScene: Scene,
@@ -47,9 +49,17 @@ export class StillScenePass extends PassNode {
       return;
     }
     const still = this.parts.liveBlendsWithClearParts() ? STILL_OPAQUE : STILL;
-    if (this.keptParts === still) this.copyKept(renderer, false);
-    else {
+    const counted = renderer.info.render;
+    if (this.keptParts === still) {
+      this.copyKept(renderer, false);
+      counted.drawCalls += this.keptDrawCalls;
+      counted.triangles += this.keptTriangles;
+    } else {
+      const drawCalls = counted.drawCalls;
+      const triangles = counted.triangles;
       this.drawParts(frame, still);
+      this.keptDrawCalls = counted.drawCalls - drawCalls;
+      this.keptTriangles = counted.triangles - triangles;
       this.copyKept(renderer, true);
       this.keptParts = still;
     }

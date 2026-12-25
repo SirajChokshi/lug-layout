@@ -74,6 +74,7 @@ function kitchen() {
   let shownTextures: ReadonlySet<Texture | null> = new Set();
   let width = WIDTH_PX;
   const renderer = {
+    info: { render: { drawCalls: 0, triangles: 0 } },
     autoClear: true,
     autoClearColor: true,
     autoClearDepth: true,
