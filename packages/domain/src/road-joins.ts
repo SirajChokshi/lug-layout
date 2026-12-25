@@ -57,18 +57,11 @@ interface PlacedCell {
   readonly placement: number;
   readonly centreX: number;
   readonly centreZ: number;
-  readonly cellX: number;
-  readonly cellZ: number;
   readonly topSixteenths: number;
-  readonly studSixteenths: number;
   readonly road: number;
 }
 
 const HALF_STUD = STUD_LDU / 2;
-
-function raisedStud(stud: number, ySixteenths: number): number {
-  return stud === NO_STUD ? NO_STUD : stud + ySixteenths;
-}
 
 function sixteenthsOf(yLdu: number): number {
   return yLdu * SIXTEENTHS_PER_LDU;
@@ -93,13 +86,7 @@ export function placedCells(placement: RoadPlacement): ReadonlyArray<PlacedCell>
         placement: placement.id,
         centreX,
         centreZ,
-        cellX: Math.floor(centreX / STUD_LDU),
-        cellZ: Math.floor(centreZ / STUD_LDU),
         topSixteenths: top + sixteenthsOf(placement.yLdu),
-        studSixteenths: raisedStud(
-          surface.studSixteenths[index] ?? NO_STUD,
-          sixteenthsOf(placement.yLdu),
-        ),
         road: surface.road[index] ?? 0,
       });
     }
