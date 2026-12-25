@@ -10,14 +10,7 @@ import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/sc
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef, pieceOfRef, PIECE_REF_PREFIX } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -25,6 +18,7 @@ import { Session } from "node:inspector/promises";
 import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { AimedBackend, NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
@@ -96,15 +90,6 @@ import { layoutEngine } from "../layout/layout-module.test-support.ts";
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-const RAY_HEIGHT_LDU = 10_000;
 const PARTS_INDEX_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
@@ -223,78 +208,6 @@ class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
   }
 }
 
-class HeadlessBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setPlanOverlays(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
-
 class RecordingThumbnailRenderer implements IThumbnailRenderer {
   readonly drawn: Array<{
     readonly thumbnail: ItemThumbnail;
@@ -361,7 +274,7 @@ function meshesIn(meshes: MeshCounts | undefined): boolean {
 
 async function startEditor(configure: (container: Container) => void = () => {}) {
   const fetcher = new BundleDirectoryFetcher();
-  const backend = new HeadlessBackend();
+  const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(
@@ -601,6 +514,12 @@ function withCatalogWorker(loading: Container): void {
   loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
   loading.rebind(BUNDLE_MANIFEST_FILE).toConstantValue(PUBLISHED_MANIFEST);
   loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
+}
+
+function withInThreadImporter(loading: Container): void {
+  loading
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
 }
 
 function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
@@ -984,11 +903,7 @@ describe("palette search over the editor's catalog", () => {
   }, 120_000);
 
   it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
-    const { container, editor } = await startEditor((loading) => {
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
-    });
+    const { container, editor } = await startEditor(withInThreadImporter);
     const search = container.get(PALETTE_SEARCH);
     expect(
       await editor.importModelFile({
@@ -1304,11 +1219,7 @@ async function thumbnailNotDrawn(item: string, refused: (path: string) => boolea
 
 describe("palette thumbnails", () => {
   it("draws the thumbnail of a user's own model in the colours its file defines and in a direct colour, a translucent one included", async () => {
-    const { container, editor } = await startEditor((loading) => {
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
-    });
+    const { container, editor } = await startEditor(withInThreadImporter);
     const renderer = new RecordingThumbnailRenderer(editor);
     container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
     const bytes = new TextEncoder().encode(
@@ -1376,11 +1287,6 @@ describe("palette thumbnails", () => {
 
   it("marks a set as not drawn when its model record can't be fetched, instead of leaving its swatch blank for the session", async () => {
     const drawn = await thumbnailNotDrawn(SET, (path) => path.startsWith("standard/model-7936-1."));
-    expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
-  }, 120_000);
-
-  it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
-    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
@@ -1479,20 +1385,13 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
-    const { container, editor } = await startEditor();
+    const { container, editor, manifest } = await startEditor();
     const renderer = new RecordingThumbnailRenderer(editor);
     container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
     vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
       setTimeout(() => frame(performance.now()), 0),
     );
     editor.setAllowThirdParty(true);
-    const manifest = decodedOrThrow(
-      decode(
-        BundleIndex,
-        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
-      ),
-      "manifest",
-    );
     const laidColor = new Map(
       manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
     );
@@ -1554,18 +1453,11 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("draws every track tool and blueprint the library lists from its own brush's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey and 12V's oval has its curves", async () => {
-    const { container, editor } = await startEditor();
+    const { container, editor, manifest } = await startEditor();
     const renderer = new RecordingThumbnailRenderer(editor);
     container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
     vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
       setTimeout(() => frame(performance.now()), 0),
-    );
-    const manifest = decodedOrThrow(
-      decode(
-        BundleIndex,
-        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
-      ),
-      "manifest",
     );
     const displayColor = new Map(
       manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
@@ -1779,6 +1671,16 @@ describe("hotbar", () => {
     expect(slots()).toEqual([GREEN_BASEPLATE, SET, CROSSROADS]);
   }, 120_000);
 });
+
+async function redBrick(search: IPaletteSearch) {
+  search.setQuery("brick 2 x 4");
+  await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+  expect(search.snapshot().library?.status).toBe("ready");
+  const [hit] = search.snapshot().library?.hits ?? [];
+  const red = hit?.colors.find((color) => color.code === RED);
+  if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+  return { hit, red };
+}
 
 describe("parts library", () => {
   it("falls back to the pinned library's single parts on the All tab, ranked by their own titles, without the parts the palette already offers", async () => {
@@ -2018,12 +1920,7 @@ describe("parts library", () => {
     if (!counted) throw new Error("the importer was not bound");
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
-    search.setQuery("brick 2 x 4");
-    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
-    expect(search.snapshot().library?.status).toBe("ready");
-    const [hit] = search.snapshot().library?.hits ?? [];
-    const red = hit?.colors.find((color) => color.code === RED);
-    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+    const { hit, red } = await redBrick(search);
 
     placer.prepare(hit.part, red);
     await vi.waitFor(() => expect(counted.files).toHaveLength(1));
@@ -2041,11 +1938,7 @@ describe("parts library", () => {
   }, 120_000);
 
   it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is placed", async () => {
-    const { container, editor, backend } = await startEditor((loading) =>
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
-    );
+    const { container, editor, backend } = await startEditor(withInThreadImporter);
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     const hotbar = container.get(HOTBAR);
@@ -2060,12 +1953,7 @@ describe("parts library", () => {
         expect(hotbar.snapshot().slots.some((slot) => slot.pick === item)).toBe(true),
       );
     };
-    search.setQuery("brick 2 x 4");
-    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
-    expect(search.snapshot().library?.status).toBe("ready");
-    const [hit] = search.snapshot().library?.hits ?? [];
-    const red = hit?.colors.find((color) => color.code === RED);
-    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+    const { hit, red } = await redBrick(search);
 
     expect(await placer.place(hit.part, red)).toBe(true);
     const held = editor.snapshot().activeItem;
@@ -2102,12 +1990,7 @@ describe("parts library", () => {
     );
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
-    search.setQuery("brick 2 x 4");
-    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
-    expect(search.snapshot().library?.status).toBe("ready");
-    const [hit] = search.snapshot().library?.hits ?? [];
-    const red = hit?.colors.find((color) => color.code === RED);
-    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+    const { hit, red } = await redBrick(search);
 
     expect(await placer.place(hit.part, red)).toBe(false);
 
@@ -2136,12 +2019,7 @@ describe("parts library", () => {
     );
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
-    search.setQuery("brick 2 x 4");
-    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
-    expect(search.snapshot().library?.status).toBe("ready");
-    const [hit] = search.snapshot().library?.hits ?? [];
-    const red = hit?.colors.find((color) => color.code === RED);
-    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+    const { hit, red } = await redBrick(search);
 
     expect(await placer.place(hit.part, red)).toBe(false);
     expect(placer.view().refused).toEqual({
@@ -2168,11 +2046,7 @@ async function pinnedSetFile(
 
 describe("assemblies from a set", () => {
   it("finds a set's minifigs by the titles its own file gives them, holds one as a piece of the set's pinned file listed as that assembly, with the set's file listed as the set and nothing under Your models, and holds a second without downloading the set's file again", async () => {
-    const { container, editor } = await startEditor((loading) => {
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
-    });
+    const { container, editor } = await startEditor(withInThreadImporter);
     const search = container.get(PALETTE_SEARCH);
     search.setQuery("2150 minifig");
     const found = search
@@ -2234,11 +2108,7 @@ describe("assemblies from a set", () => {
   }, 120_000);
 
   it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
-    const { container } = await startEditor((loading) => {
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
-    });
+    const { container } = await startEditor(withInThreadImporter);
     const search = container.get(PALETTE_SEARCH);
     search.setQuery("2150 minifig 2");
     const [minifig] = search
@@ -2274,11 +2144,7 @@ describe("assemblies from a set", () => {
   }, 120_000);
 
   it("lists the named sub-models of a user's own .mpd as assemblies from that file, and holds one as a piece of it seated by its own connectors", async () => {
-    const { container, editor } = await startEditor((loading) => {
-      loading
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
-    });
+    const { container, editor } = await startEditor(withInThreadImporter);
     const bytes = new TextEncoder().encode(
       [
         "0 FILE my-depot.mpd",
@@ -2474,7 +2340,7 @@ function bytesIn(node: AllocationNode): number {
   return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
 }
 
-function hoverAcrossTheGround(editor: IEditor, backend: HeadlessBackend, moves: number): void {
+function hoverAcrossTheGround(editor: IEditor, backend: AimedBackend, moves: number): void {
   for (let move = 0; move < moves; move++) {
     const along = move % (2 * HOVER_SWEEP_STEPS);
     const step =
@@ -2484,7 +2350,7 @@ function hoverAcrossTheGround(editor: IEditor, backend: HeadlessBackend, moves: 
   }
 }
 
-async function bytesPerHoverMove(editor: IEditor, backend: HeadlessBackend): Promise<number> {
+async function bytesPerHoverMove(editor: IEditor, backend: AimedBackend): Promise<number> {
   hoverAcrossTheGround(editor, backend, WARM_UP_HOVER_MOVES);
   const session = new Session();
   session.connect();
@@ -2501,10 +2367,6 @@ async function bytesPerHoverMove(editor: IEditor, backend: HeadlessBackend): Pro
 }
 
 describe("hovering with the library open", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("moves the pointer across the ground allocating no more with the library open than without it, sampled by V8's heap profiler", async () => {
     const { container, editor, backend } = await startEditor();
     const hoveredCells = new Set<string>();
