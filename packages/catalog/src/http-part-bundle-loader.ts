@@ -421,20 +421,17 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     lod: BundleLod,
     manifest: Pick<BundleIndex, "studPrimitives">,
   ): Promise<ReadonlyArray<StudPrimitiveAsset>> {
-    const cached = this.studPrimitiveAssets.get(lod);
-    if (cached) return cached;
-    const loading = Promise.all(
-      manifest.studPrimitives.map(async (primitive): Promise<StudPrimitiveAsset> => {
-        const glb = parseGlb(
-          await this.bytes(`${lod}/${primitive.file}`, "structural"),
-          primitive.file,
-        );
-        return { mesh: readInheritColorMesh(glb, primitive.name) };
-      }),
+    return this.cached(this.studPrimitiveAssets, lod, () =>
+      Promise.all(
+        manifest.studPrimitives.map(async (primitive): Promise<StudPrimitiveAsset> => {
+          const glb = parseGlb(
+            await this.bytes(`${lod}/${primitive.file}`, "structural"),
+            primitive.file,
+          );
+          return { mesh: readInheritColorMesh(glb, primitive.name) };
+        }),
+      ),
     );
-    this.studPrimitiveAssets.set(lod, loading);
-    loading.catch(() => this.studPrimitiveAssets.delete(lod));
-    return loading;
   }
 
   private partAsset(
@@ -443,64 +440,26 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     studPrimitiveNames: ReadonlyArray<string>,
   ): Promise<PartAsset> {
     const key = `${lod}/${part.file}`;
-    const cached = this.partAssets.get(key);
-    if (cached) return cached;
-    const loading = this.bytes(key, "high").then(
-      (bytes) => toPartAsset(part, bytes, studPrimitiveNames),
-      (cause: unknown) => {
-        throw new BundlePartUnloaded(part.id, part.title, cause);
-      },
+    return this.cached(this.partAssets, key, () =>
+      this.bytes(key, "high").then(
+        (bytes) => toPartAsset(part, bytes, studPrimitiveNames),
+        (cause: unknown) => {
+          throw new BundlePartUnloaded(part.id, part.title, cause);
+        },
+      ),
     );
-    this.partAssets.set(key, loading);
-    loading.catch(() => this.partAssets.delete(key));
-    return loading;
-  }
-
-  private async bundle(
-    lod: BundleLod,
-    manifest: BundleManifest,
-    parts: ReadonlyArray<ManifestPart>,
-  ): Promise<PartBundle> {
-    const studPrimitiveNames = manifest.studPrimitives.map((primitive) => primitive.name);
-    const [studPrimitives, assets] = await Promise.all([
-      this.studPrimitives(lod, manifest),
-      Promise.all(parts.map((part) => this.partAsset(lod, part, studPrimitiveNames))),
-    ]);
-    return {
-      bundleVersion: manifest.bundleVersion,
-      parts: assets,
-      studPrimitives,
-      colors: manifest.colors,
-      credits: manifest.credits,
-      models: manifest.models,
-      trackCatalog: manifest.trackCatalog,
-      trackBrushes: manifest.trackBrushes,
-      trackShapes: manifest.trackShapes,
-      tablePlane: manifest.tablePlane,
-    };
   }
 
   private sectionVocabularyFile(lod: BundleLod): Promise<PinnedSectionVocabularyFile | null> {
-    let pinned = this.sectionVocabularies.get(lod);
-    if (pinned === undefined) {
-      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
-        if (!compiler) return null;
-        const { file, sha256 } = compiler.sectionVocabulary;
-        const path = `${lod}/${file}`;
-        const bytes = await this.bytes(path, "structural");
-        const digest = await sha256Hex(bytes);
-        if (digest !== sha256) {
-          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-        }
-        const text = new TextDecoder().decode(bytes);
-        return {
-          sha256,
-          file: decodedOrThrow(decode(SectionVocabularyFile, JSON.parse(text)), path),
-        };
-      });
-      this.sectionVocabularies.set(lod, pinned);
-    }
-    return pinned;
+    return this.cached(this.sectionVocabularies, lod, async () => {
+      const { compiler } = await this.loadIndex(lod);
+      if (!compiler) return null;
+      const { sectionVocabulary } = compiler;
+      return {
+        sha256: sectionVocabulary.sha256,
+        file: await this.hashedJson(SectionVocabularyFile, lod, sectionVocabulary),
+      };
+    });
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
@@ -542,19 +501,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private records(lod: BundleLod): Promise<ConnectorRecords> {
-    let records = this.connectorRecords.get(lod);
-    if (records === undefined) {
-      records = this.loadIndex(lod).then(
-        (index) =>
-          new ConnectorRecords(
-            this.connectorJson(lod, index.connectorPacks),
-            connectorIndexPaths(lod, index),
-            index.compiler?.sectionVocabulary.sha256 ?? null,
-          ),
+    return this.cached(this.connectorRecords, lod, async () => {
+      const index = await this.loadIndex(lod);
+      return new ConnectorRecords(
+        this.connectorJson(lod, index.connectorPacks),
+        connectorIndexPaths(lod, index),
+        index.compiler?.sectionVocabulary.sha256 ?? null,
       );
-      this.connectorRecords.set(lod, records);
-    }
-    return records;
+    });
   }
 
   private connectorJson(lod: BundleLod, packs: ConnectorPacks | undefined): ReadJson {
@@ -643,21 +597,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   async load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {
     const manifest = await this.loadManifest(lod);
-    return this.bundle(lod, manifest, manifest.parts.filter(include));
+    const ids = manifest.parts.filter(include).map((part) => part.id);
+    return this.loadPartSet(lod, ids, []);
   }
 
   private crosswalkFile(lod: BundleLod): Promise<CrosswalkFile> {
-    const cached = this.crosswalks.get(lod);
-    if (cached) return cached;
-    const loading = this.loadManifest(lod).then(async ({ crosswalk }) =>
-      decodedOrThrow(
-        decode(CrosswalkFile, JSON.parse(await this.text(`${lod}/${crosswalk.file}`))),
-        `${lod}/${crosswalk.file}`,
-      ),
-    );
-    this.crosswalks.set(lod, loading);
-    loading.catch(() => this.crosswalks.delete(lod));
-    return loading;
+    return this.cached(this.crosswalks, lod, async () => {
+      const { crosswalk } = await this.loadManifest(lod);
+      return this.json(CrosswalkFile, `${lod}/${crosswalk.file}`);
+    });
   }
 
   async loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
@@ -712,14 +660,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    const cached = this.crosswalkMaps.get(lod);
-    if (cached) return cached;
-    const loading = Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]).then(
-      ([file, manifest]) => crosswalkMaps(file, manifest.parts),
-    );
-    this.crosswalkMaps.set(lod, loading);
-    loading.catch(() => this.crosswalkMaps.delete(lod));
-    return loading;
+    return this.cached(this.crosswalkMaps, lod, async () => {
+      const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
+      return crosswalkMaps(file, manifest.parts);
+    });
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
@@ -737,18 +681,9 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       const available = manifest.models.map((model) => model.name).join(", ");
       throw new Error(`model "${name}" is not in the bundle (available: ${available})`);
     }
-    const file = decodedOrThrow(
-      decode(ModelFile, JSON.parse(await this.text(`${lod}/${entry.file}`))),
-      entry.file,
-    );
-    const manifestParts = new Map(manifest.parts.map((part) => [part.id, part]));
-    const parts = file.parts.map((id) => {
-      const part = manifestParts.get(id);
-      if (!part) throw new Error(`${entry.file}: part ${id} is not in the manifest`);
-      return part;
-    });
+    const file = await this.json(ModelFile, `${lod}/${entry.file}`);
     const [bundle, farMesh] = await Promise.all([
-      this.bundle(lod, manifest, parts),
+      this.loadPartSet(lod, file.parts, []),
       entry.farMesh ? this.farMesh(`${lod}/${entry.farMesh.file}`, "high") : undefined,
     ]);
     return { bundle, farMesh, entry, model: partModel(file) };
