@@ -23,7 +23,7 @@ import {
 } from "@brr/render";
 import { POSE16_IDENTITY } from "@brr/math";
 import type { Decoded, Issue } from "@brr/schema/decode";
-import { planManifest, type PlanArchive } from "@brr/schema/plan";
+import { planManifest, planShards, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   BASE_LAYER_ID,
@@ -37,7 +37,6 @@ import {
   shardName,
   worldManifest,
   worldShards,
-  worldShardsV1,
   worldTrack,
   type ConsistRecordV1,
   type ImportedFile,
@@ -3967,7 +3966,7 @@ async function customModel(name: string, bricks: number): Promise<ImportedFile> 
 }
 
 function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
-  const shards = worldShardsV1(
+  const shards = planShards(
     files.map((file, i) => ({
       ref: importRef(file.sha256),
       color: 0,
