@@ -178,6 +178,21 @@ export function selectionFilterText(filter: SelectionFilter): string | null {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+export function checksHeldWarning(snapshot: EditorSnapshot): string | null {
+  const held = snapshot.gesture;
+  const { hover } = snapshot;
+  if (held?.kind === "move" || held?.kind === "paste") {
+    if (held.refusal !== null || held.plan.length === 0) return null;
+    const moved = held.kind === "move" ? "Moved" : "Pasted";
+    const track = held.models === 0 && held.trains === 0 ? "laid track" : tallyText(held);
+    return `${moved} ${track} ${heldPlanText(held.plan)}`;
+  }
+  if (held !== null || hover === null || hover.refusal !== null || hover.plan.length === 0) {
+    return null;
+  }
+  return `Held here, it ${heldPlanText(hover.plan)}`;
+}
+
 function planText(plan: ReadonlyArray<HeldPlanHint>): string {
   return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
 }

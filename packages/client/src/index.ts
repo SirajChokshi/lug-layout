@@ -605,6 +605,7 @@ export {
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
+  checksHeldWarning,
   tallyText,
   toolHints,
   unjoinedText,
