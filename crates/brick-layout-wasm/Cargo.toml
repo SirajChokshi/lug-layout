@@ -20,7 +20,7 @@ brick-connect.workspace = true
 brick-geom.workspace = true
 brick-layout.workspace = true
 brick-math.workspace = true
-lug-engine.workspace = true
+lug-engine = { workspace = true, features = ["layout"] }
 
 [dev-dependencies]
 brick-plugin.workspace = true
