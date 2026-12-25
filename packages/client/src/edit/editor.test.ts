@@ -7242,7 +7242,7 @@ function poseOfPlacement({
   return { x, z, yPlates, rot };
 }
 
-function servingPinnedOmrFiles() {
+function servingPinnedOmrFiles(arrived: Promise<void> = Promise.resolve()) {
   const network = globalThis.fetch;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -7250,6 +7250,7 @@ function servingPinnedOmrFiles() {
     if (url.hostname !== "raw.githubusercontent.com" || !file.endsWith(".mpd")) {
       return network(input, init);
     }
+    await arrived;
     return new Response(new Uint8Array(await readFile(new URL(file, PINNED_OMR_FILES))));
   });
 }
@@ -7456,6 +7457,113 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       pinned.mockRestore();
     }
   }, 480_000);
+});
+
+function selectFirstPieceOf(
+  editor: IEditor,
+  backend: AimedBackend,
+  placed: { readonly x: number; readonly z: number },
+  set: string,
+): void {
+  const onSet = [0, 100, -100, 200, -200]
+    .flatMap((dx) =>
+      [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+    )
+    .find((point) => {
+      editor.chooseItem(null);
+      clickGround(editor, backend, point.x, point.z);
+      return editor.snapshot().selection !== null;
+    });
+  if (!onSet) throw new Error(`no point selects ${set}`);
+  if (editor.snapshot().selection?.primary.kind !== "model") {
+    clickGround(editor, backend, onSet.x, onSet.z);
+  }
+  const whole = editor.snapshot().selection?.primary;
+  const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+  editor.selectInAssembly(first ?? -1);
+}
+
+describe("a world asked for while a set's pinned file downloads for a piece to come out of the set", () => {
+  it.each([
+    { when: "has opened before the file arrives", fileFirst: false },
+    { when: "is still opening when the file arrives", fileFirst: true },
+  ])(
+    "keeps the file out of a world that $when, and in the set's world once the piece comes out there",
+    async ({ fileFirst }) => {
+      const set = "2150-1";
+      declarePinnedSetParts(set);
+      const arrived = Promise.withResolvers<void>();
+      const pinned = servingPinnedOmrFiles(arrived.promise);
+      try {
+        const repository = new MemoryRepository();
+        const { editor, backend, catalog, container } = await startSeatingEditor(repository, [set]);
+        const item = `omr:${set}`;
+        await loadCatalogItem(catalog, item);
+        await settledPlacer(editor, backend)(item, 0, 0);
+        editor.chooseItem(null);
+        const [placed] = placedRefs(editor);
+        if (!placed) throw new Error(`${set} wasn't placed`);
+        const setsWorld = editor.snapshot().world?.id ?? "";
+        const yourModels = (): ReadonlyArray<string> =>
+          editor
+            .snapshot()
+            .catalog.filter(({ id }) => id.startsWith("import:"))
+            .map(({ label }) => label);
+        const keptByWorld = async () => {
+          await editor.saveWorld();
+          return Object.fromEntries(
+            await Promise.all(
+              (await repository.list()).map(async ({ id, name }) => {
+                const read = await repository.read(id);
+                return [name, read.ok ? (read.value.manifest.models ?? []) : null];
+              }),
+            ),
+          );
+        };
+        const created = Promise.withResolvers<void>();
+        const create = repository.create.bind(repository);
+        const creating = vi.spyOn(repository, "create").mockImplementation(async (...world) => {
+          await created.promise;
+          return create(...world);
+        });
+        const handedOver = vi.spyOn(container.get(WORLD_SESSION), "addModelFile");
+        const downloading = (): boolean =>
+          pinned.mock.calls.some(([asked]) => String(asked).endsWith(".mpd"));
+        selectFirstPieceOf(editor, backend, placed, set);
+
+        const comingOut = editor.takeOutSelected(0);
+        await vi.waitFor(() => expect(downloading()).toBe(true), { timeout: 120_000 });
+        const opening = editor.newWorld("Second");
+        await vi.waitFor(() => expect(creating).toHaveBeenCalled(), { timeout: 120_000 });
+        if (fileFirst) arrived.resolve();
+        await vi.waitFor(() => expect(handedOver.mock.calls.length > 0).toBe(fileFirst), {
+          timeout: 120_000,
+        });
+        created.resolve();
+        await opening;
+        arrived.resolve();
+        const [abandoned] = await Promise.allSettled([comingOut]);
+        const second = {
+          world: editor.snapshot().world?.name,
+          yourModels: yourModels(),
+          kept: await keptByWorld(),
+        };
+        await editor.openWorld(setsWorld);
+        selectFirstPieceOf(editor, backend, placed, set);
+        const tookOut = await editor.takeOutSelected(0);
+
+        expect({ abandoned, second, tookOut, kept: await keptByWorld() }).toEqual({
+          abandoned: { status: "fulfilled", value: false },
+          second: { world: "Second", yourModels: [], kept: { "World 1": [], Second: [] } },
+          tookOut: true,
+          kept: { "World 1": [expect.stringMatching(/^[0-9a-f]{64}$/u)], Second: [] },
+        });
+      } finally {
+        pinned.mockRestore();
+      }
+    },
+    480_000,
+  );
 });
 
 const MY_BRICK_PLATFORM = "my-brick-platform.mpd";

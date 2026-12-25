@@ -10788,7 +10788,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (pieceSpecOf(model.placeable.id).seat === "own") {
       return "it stands on its own seat, so its pieces only come out of a set placed whole";
     }
-    const file = await this.wholeFileOf(model.placeable);
+    const { world } = this;
+    const file = await this.wholeFileOf(model.placeable, () =>
+      this.world === world ? null : "another world was opened",
+    );
     if (typeof file === "string") return file;
     const { whole, offset } = file;
     const token = this.catalog.assembly(model.placeable).tokenOf(node);
@@ -10827,10 +10830,13 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
+  private async wholeFileOf(
+    placeable: Placeable,
+    refusal?: () => string | null,
+  ): Promise<WholeFile | string> {
     const whole =
       importedSha256(placeable.id) === null
-        ? await this.setCopyOf(placeable)
+        ? await this.setCopyOf(placeable, refusal)
         : await this.catalog.wholeFile(placeable.id, placeable.worldColor);
     if (typeof whole === "string") return whole;
     const offset: FileOffset = [
@@ -10845,13 +10851,17 @@ export class Editor implements IEditor, IEditedWorld {
       : `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`;
   }
 
-  private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
+  private async setCopyOf(
+    placeable: Placeable,
+    refusal?: () => string | null,
+  ): Promise<Placeable | string> {
     const source = this.catalog.modelSource(placeable);
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
       const bytes = await pinnedSourceBytes(source);
       if (typeof bytes === "string") return bytes;
-      const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+      const file = { name: source.file, bytes };
+      const added = await this.session.addModelFile(file, "quiet", undefined, refusal);
       if (added.kind === "refused") return added.reason;
     }
     return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);

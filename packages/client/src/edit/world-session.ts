@@ -540,6 +540,7 @@ export interface IWorldSession extends IWorldFiles {
     file: ModelFileInput,
     notice: ModelImportNotice,
     filesCountedIn?: ImportProgressWatcher,
+    refusal?: () => string | null,
   ): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
@@ -3907,6 +3908,7 @@ export class WorldSession implements IWorldSession {
     input: ModelFileInput,
     notice: ModelImportNotice,
     filesCountedIn?: ImportProgressWatcher,
+    refusal?: () => string | null,
   ): Promise<ModelFileOutcome> {
     let outcome: ModelFileOutcome | null = null;
     let retryable: ModelFileOutcome | null = null;
@@ -3914,6 +3916,11 @@ export class WorldSession implements IWorldSession {
     await this.fileAction(
       "model import",
       async () => {
+        const reason = refusal?.() ?? null;
+        if (reason !== null) {
+          outcome = { kind: "refused", reason };
+          return;
+        }
         try {
           outcome = await this.addModelBytes(input, notice, filesCountedIn);
         } catch (error) {
