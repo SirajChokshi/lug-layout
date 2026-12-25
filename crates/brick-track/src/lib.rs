@@ -1,10 +1,12 @@
 #![doc = include_str!("../README.md")]
 
+pub mod beside;
 pub mod branch_side;
 pub mod clear_closure;
 pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
+pub mod cut_in;
 pub mod descent;
 pub mod kit;
 pub mod ladder;
@@ -14,6 +16,7 @@ pub mod miss;
 pub mod network;
 #[cfg(feature = "facts")]
 pub mod pier_course;
+pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
 pub mod rails;
@@ -28,10 +31,17 @@ pub mod wide;
 #[cfg(feature = "layout")]
 mod layout;
 
+pub use beside::{
+    beside_sites, BesideCandidate, BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite,
+};
 pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use cut_in::{
+    cut_in_choices, cut_in_survey, straight_through, CutIn, HeldBlueprint, LaidEnds,
+    StraightThrough,
+};
 pub use descent::{
     descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
     DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,

@@ -77,10 +77,9 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
-  prepareInsertions,
+  trackInsertions,
   prepareTurnSequences,
   straightThrough,
-  trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
   arranged,
@@ -95,6 +94,9 @@ import {
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
+  type KernelBesideEnd,
+  type KernelBesidePiece,
+  type KernelBesideSite,
   poseLdu,
   type RouteEnds,
   CLOSURE_BUDGET,
@@ -145,6 +147,17 @@ import {
   type LayoutKernel,
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
+  PLAN_ASK_ONE_TABLE,
+  PLAN_ROOM_DEEP,
+  PLAN_ROOM_FLOATS,
+  PLAN_ROOM_TABLE_DEEP,
+  PLAN_ROOM_TABLE_WIDE,
+  PLAN_ROOM_UNPLANNED,
+  PLAN_ROOM_BRANCHING,
+  PLAN_ROOM_WIDE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVERHANGS,
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
@@ -207,6 +220,7 @@ import {
 } from "@brr/math";
 import {
   GHOST_PART_LIFTED,
+  type EnvelopeShape,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -309,7 +323,10 @@ import {
   type SmartFit,
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
-import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
+const NO_PLAN_FOUND = new Int32Array(0);
+const FITS_TABLES = 0;
+const OVERHANGS = 1;
+const CROSSES_SEAM = 2;
 import { TRACK_REASON, type TrackBlock, type TrackReasonCode } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { MixedRails, mixedRailText } from "./mixed-rails.ts";
@@ -509,9 +526,11 @@ const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const FITTING_PIECE_LDRAW_COLOR = 10;
 const LIFTED_PIECE_LDRAW_COLOR = 26;
 const LIFTED_MARK_LIFT_LDU = 0.5;
+const REPLACED_OUTLINE_LIFT_LDU = 6;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
+const NO_CUT_INS: ReadonlyArray<TrackInsertion> = [];
 const BETWEEN_CANDIDATES = 3;
 const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
@@ -568,6 +587,12 @@ function routeMatches(route: RouteEnds, ends: InsertionEnds): boolean {
 }
 
 const NO_SMART_FITS: ReadonlyArray<SmartFit> = [];
+
+interface BesideRun {
+  readonly pieces: ReadonlyArray<number>;
+  readonly sites: ReadonlyArray<KernelBesideSite>;
+  readonly offered: ReadonlyArray<SmartPart>;
+}
 
 function onLine(line: Pose16, other: Pose16): boolean {
   return (
@@ -1271,6 +1296,80 @@ export interface PreviewGhost {
   readonly overhangs: number;
   readonly seams: number;
   readonly fitCopy: boolean;
+  readonly room: TrackRoom;
+}
+
+const NO_ROOM: TrackRoom = {
+  pieces: 0,
+  branching: false,
+  labelled: false,
+  wideLdu: 0,
+  deepLdu: 0,
+  fit: "unplanned",
+  tableWideLdu: 0,
+  tableDeepLdu: 0,
+  tables: 0,
+};
+
+export type TrackRoomFit = "unplanned" | "fits" | "offHere" | "turned" | "tooBig";
+
+export interface TrackRoom {
+  readonly pieces: number;
+  readonly branching: boolean;
+  readonly labelled: boolean;
+  readonly wideLdu: number;
+  readonly deepLdu: number;
+  readonly fit: TrackRoomFit;
+  readonly tableWideLdu: number;
+  readonly tableDeepLdu: number;
+  readonly tables: number;
+}
+
+const ROOM_FITS: ReadonlyArray<TrackRoomFit> = ["unplanned", "fits", "offHere", "turned", "tooBig"];
+
+export function trackRoomOf(
+  kernel: LayoutKernel,
+  found: Int32Array,
+  pieces: number,
+  sizes: Float64Array,
+  known: TrackRoom | null,
+): TrackRoom {
+  if (pieces === 0) return NO_ROOM;
+  kernel.trackPlanRoom(pieces, sizes);
+  const fit = ROOM_FITS[found[pieces] ?? PLAN_ROOM_UNPLANNED] ?? "unplanned";
+  const branching = found[pieces + PLAN_ROOM_BRANCHING] === 1;
+  if (
+    known !== null &&
+    !known.labelled &&
+    known.pieces === pieces &&
+    known.branching === branching &&
+    known.fit === fit &&
+    known.wideLdu === sizes[PLAN_ROOM_WIDE] &&
+    known.deepLdu === sizes[PLAN_ROOM_DEEP] &&
+    known.tableWideLdu === sizes[PLAN_ROOM_TABLE_WIDE] &&
+    known.tableDeepLdu === sizes[PLAN_ROOM_TABLE_DEEP] &&
+    known.tables === found[pieces + 1]
+  ) {
+    return known;
+  }
+  return {
+    pieces,
+    branching,
+    labelled: false,
+    wideLdu: sizes[PLAN_ROOM_WIDE] ?? 0,
+    deepLdu: sizes[PLAN_ROOM_DEEP] ?? 0,
+    fit,
+    tableWideLdu: sizes[PLAN_ROOM_TABLE_WIDE] ?? 0,
+    tableDeepLdu: sizes[PLAN_ROOM_TABLE_DEEP] ?? 0,
+    tables: found[pieces + 1] ?? 0,
+  };
+}
+
+function planVerdict(found: number): number {
+  return (
+    ((found & (PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES)) !== 0 ? OVERHANGS : 0) |
+    ((found & PLAN_TRACK_CROSSES_SEAM) !== 0 ? CROSSES_SEAM : 0)
+  );
 }
 
 interface GhostSlots {
@@ -1315,6 +1414,7 @@ interface Placed {
   readonly placement: Pose16;
   readonly yPlates: number;
   readonly rise: number;
+  readonly frame?: TrackFrame;
 }
 
 interface FreedEnds {
@@ -1580,7 +1680,7 @@ export function writePieceSolidMatrix(
 
 function partCentre(placed: Placed): { readonly x: number; readonly z: number } {
   const { x, z } = partTransform(placed.placement, placed.part.piece.partFrame);
-  return { x, z };
+  return { x: x + (placed.frame?.xLdu ?? 0), z: z + (placed.frame?.zLdu ?? 0) };
 }
 
 function kindCounts(kinds: ReadonlyArray<PieceKind>): ReadonlyArray<PieceCount> {
@@ -1610,7 +1710,7 @@ function kitFootprints(piece: TrackPiece, shapes: ReadonlyMap<string, TrackShape
 }
 
 function partBox(placed: Placed): WorldBox {
-  const { x, z } = partTransform(placed.placement, placed.part.piece.partFrame);
+  const { x, z } = partCentre(placed);
   const o = normalizeHeading16(placed.placement.heading) * FOOTPRINT_FLOATS;
   const boxes = placed.part.footprints;
   const [minY, maxY] = placed.part.meshY;
@@ -1635,6 +1735,26 @@ function rampShear(placed: Placed): RampShear | null {
     composePose16(placed.placement, high),
     placed.rise,
   );
+}
+
+const RESTORED_FRAME_BASE = 1 << 30;
+
+function restoredFrame(
+  known: Map<string, TrackFrame>,
+  offset: { readonly xLdu: number; readonly zLdu: number },
+): TrackFrame {
+  const key = `${offset.xLdu},${offset.zLdu}`;
+  let frame = known.get(key);
+  if (!frame) {
+    frame = { id: RESTORED_FRAME_BASE + known.size, xLdu: offset.xLdu, zLdu: offset.zLdu };
+    known.set(key, frame);
+  }
+  return frame;
+}
+
+function framedLdu(pose: Pose16, frame: TrackFrame): { readonly x: number; readonly z: number } {
+  const at = poseLdu(pose);
+  return { x: at.x + frame.xLdu, z: at.z + frame.zLdu };
 }
 
 function framedOutline(outline: Float64Array, placement: Pose16, frame: TrackFrame): Float64Array {
@@ -1892,6 +2012,11 @@ export interface PlanPieceSource {
 }
 const ALL_LAYERS_SHOWN: Pick<LayerTable, "isHidden"> = { isHidden: () => false };
 
+interface PlanBatch extends PlanPieceSource {
+  readonly catalogs: number[];
+  readonly poses: Pose16[];
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -2003,6 +2128,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private levelFieldBands = -1;
   private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
+  private readonly replacedKindsOf = new WeakMap<ReadonlySet<number>, ReadonlyArray<PieceCount>>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
@@ -2071,12 +2197,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly overhangColor: number;
   private readonly fittingColor: number;
   private readonly liftedColor: number;
-  private readonly tableFit = new TableFit((catalogIndex, pose) =>
-    this.outlineAt(catalogIndex, pose),
-  );
-  private fitStart: Pose16 | null = null;
-  private fitMoves: ReadonlyArray<TrackMove> = [];
-  private fitTables = -1;
+  private tableRegions: ReadonlyArray<PlanRegionContext> = [];
+  private tablesChanged = 0;
+  private readonly planBatch: PlanBatch = {
+    catalogs: [],
+    poses: [],
+    catalogIndex(index: number) {
+      return this.catalogs[index] ?? 0;
+    },
+    pose(index: number) {
+      return this.poses[index] ?? POSE16_IDENTITY;
+    },
+  };
+  private readonly planSizes = new Float64Array(PLAN_ROOM_FLOATS);
+  private lastRoom: TrackRoom | null = null;
   private fitVerdicts = new Uint8Array(0);
   private selectedBody: ReadonlyArray<number> = NO_BODY;
   private runScratch = new Int32Array(0);
@@ -2192,6 +2326,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
   private readonly smartOutlines = new Map<number, Float64Array>();
   private readonly smartNeighbours = new Map<number, ReadonlyArray<number>>();
+  private readonly besideRuns = new Map<number, BesideRun>();
+  private planningFrame: TrackFrame = WORLD_TRACK_FRAME;
+  private readonly besideFits = new Map<string, ReadonlyArray<SmartFit>>();
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
   private smartFitsTables = -1;
@@ -2808,6 +2945,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       placement: layout.pose(placement),
       yPlates: layout.yPlates(placement),
       rise: layout.rise(placement),
+      frame: layout.frame(placement),
     };
   }
 
@@ -3041,9 +3179,35 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const carrier of carriers) {
       this.carrierLayers.set(carrier.model, carrier.layer);
     }
+    this.adoptHeldFrames();
     this.carrierSkips = [];
     this.heldStale = true;
     this.recomputeEnds();
+  }
+
+  private adoptHeldFrames(): void {
+    for (let p = 0; p < this.layout.count; p++) {
+      const frame = this.layout.frame(p);
+      if (frame.id < RESTORED_FRAME_BASE) continue;
+      const held = this.held.find(
+        (piece) => piece.frame.xLdu === frame.xLdu && piece.frame.zLdu === frame.zLdu,
+      );
+      if (!held) continue;
+      const at = this.laidPiece(p);
+      this.layout.remove(p);
+      this.layout.insert(
+        p,
+        at.piece,
+        at.pose,
+        at.yPlates,
+        at.rise,
+        held.frame,
+        at.layer,
+        at.group,
+        at.color,
+      );
+      this.placements.replace(p, contentOf(this.layout, p));
+    }
   }
 
   gappedEnds(): ReadonlySet<number> {
@@ -3442,7 +3606,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSmart(on: boolean): void {
     if (on) {
       prepareTurnSequences(this.active.kit);
-      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
     }
     this.smartOn = on;
   }
@@ -3572,6 +3735,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
         branchSide: (asked) => this.kernel().trackBranchSide(asked),
+        beside: (placement) => placement < this.graph.placementCount,
+        frameOf: (placement) =>
+          placement < 0 ? WORLD_TRACK_FRAME : this.combined.frame(placement),
+        planningIn: (frame) => {
+          this.planningFrame = frame;
+        },
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,
@@ -3579,8 +3748,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
-  private pieceUnder(near: number, x: number, z: number): number | null {
+  private pieceUnder(near: number, localX: number, localZ: number): number | null {
     this.freshSmartFits();
+    const x = localX + this.planningFrame.xLdu;
+    const z = localZ + this.planningFrame.zLdu;
+    if (near >= this.layout.count) {
+      for (const placement of this.besideRun(near).pieces) {
+        if (outlineContains(this.smartOutline(placement), x, z)) return placement;
+      }
+      return null;
+    }
     for (const placement of this.runNeighbours(near)) {
       if (outlineContains(this.smartOutline(placement), x, z)) return placement;
     }
@@ -3638,7 +3815,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return starts;
   }
 
-  private onLaidTrack(x: number, z: number): boolean {
+  private onLaidTrack(localX: number, localZ: number): boolean {
+    if (this.planningFrame.id !== WORLD_TRACK_FRAME.id) {
+      return this.onLaidTrackAt(localX + this.planningFrame.xLdu, localZ + this.planningFrame.zLdu);
+    }
+    return this.onLaidTrackAt(localX, localZ);
+  }
+
+  private onLaidTrackAt(x: number, z: number): boolean {
     const boxes = this.pieceBoxes;
     const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
     const topLdu = this.bands.bandTopLdu(this.dragPlates);
@@ -3656,8 +3840,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.freshSmartFits();
     let outline = this.smartOutlines.get(placement);
     if (!outline) {
-      const placed = this.placedAt(placement);
-      outline = placedOutline(placed.part.outline, placed.placement);
+      const placed = placement < this.layout.count ? this.placedAt(placement) : null;
+      if (placed) {
+        outline = framedOutline(
+          placed.part.outline,
+          placed.placement,
+          placed.frame ?? WORLD_TRACK_FRAME,
+        );
+      } else {
+        const part = this.byCatalogIndex.get(this.combined.piece(placement));
+        if (!part) throw new Error(`placement ${placement} is not a placeable track piece`);
+        outline = framedOutline(
+          part.outline,
+          this.combined.pose(placement),
+          this.combined.frame(placement),
+        );
+      }
       this.smartOutlines.set(placement, outline);
     }
     return outline;
@@ -3667,16 +3865,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (
       this.smartFitsVersion === this.changes &&
       this.smartFitsBands === this.bandsVersion &&
-      this.smartFitsTables === this.tableFit.version
+      this.smartFitsTables === this.tablesChanged
     ) {
       return;
     }
     this.smartFits.clear();
     this.smartOutlines.clear();
     this.smartNeighbours.clear();
+    this.besideRuns.clear();
+    this.besideFits.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
-    this.smartFitsTables = this.tableFit.version;
+    this.smartFitsTables = this.tablesChanged;
   }
 
   private fitsNear(
@@ -3684,6 +3884,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     thirdParty: boolean,
     role: SmartRole,
     wholeRun = false,
+  ): ReadonlyArray<SmartFit> {
+    const frame = this.planningFrame;
+    const fits =
+      placement >= this.layout.count
+        ? this.fitsBeside(placement, thirdParty, role)
+        : this.fitsOnLaid(placement, thirdParty, role, wholeRun);
+    if (frame.id === WORLD_TRACK_FRAME.id) return fits.filter((fit) => fit.frame.id === frame.id);
+    return fits
+      .filter((fit) => fit.frame.id === frame.id)
+      .map((fit) => ({
+        ...fit,
+        outline: fit.outline.map((v, i) => v - (i % 2 === 0 ? frame.xLdu : frame.zLdu)),
+        centreX: fit.centreX - frame.xLdu,
+        centreZ: fit.centreZ - frame.zLdu,
+      }));
+  }
+
+  private fitsOnLaid(
+    placement: number,
+    thirdParty: boolean,
+    role: SmartRole,
+    wholeRun: boolean,
   ): ReadonlyArray<SmartFit> {
     const line = this.straightLineOf(placement);
     if (!line) return NO_SMART_FITS;
@@ -3765,6 +3987,154 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return near;
   }
 
+  private besideRun(placement: number): BesideRun {
+    this.freshSmartFits();
+    const known = this.besideRuns.get(placement);
+    if (known) return known;
+    const { graph, combined } = this;
+    const laid = this.layout.count;
+    const pieces: KernelBesidePiece[] = [];
+    for (let p = 0; p < graph.placementCount; p++) {
+      const ends: KernelBesideEnd[] = [];
+      for (let end = graph.endStart[p] ?? 0; end < (graph.endStart[p + 1] ?? 0); end++) {
+        const connector = graph.endConnector[end] ?? 0;
+        ends.push({
+          pose: combined.connectorPose(p, connector),
+          yPlates: graph.endYPlates[end] ?? 0,
+          frame: graph.endFrame[end] ?? 0,
+          partner: graph.endPartner[end] ?? NO_END,
+        });
+      }
+      const routes = this.pieceByIndex(combined.piece(p)).piece.routes;
+      pieces.push({ liftable: p < laid, routes, ends });
+    }
+    const offered = this.smartParts();
+    const sites = this.kernel().trackBeside({
+      start: placement,
+      pieces,
+      candidates: offered.map(({ catalogIndex }) => {
+        const { def, piece } = this.pieceByIndex(catalogIndex);
+        return { routes: piece.routes, ends: def.connectors };
+      }),
+    });
+    const run = new Set<number>([placement]);
+    for (const site of sites) run.add(site.piece);
+    const found: BesideRun = { pieces: [...run], sites, offered };
+    for (const reached of run) this.besideRuns.set(reached, found);
+    return found;
+  }
+
+  private fitsBeside(
+    placement: number,
+    thirdParty: boolean,
+    role: SmartRole,
+  ): ReadonlyArray<SmartFit> {
+    this.freshSmartFits();
+    const key = `${role}:${placement}:${thirdParty}`;
+    const known = this.besideFits.get(key);
+    if (known) return known;
+    const run = this.besideRun(placement);
+    const fits: SmartFit[] = [];
+    const seen = new Set<string>();
+    for (const site of run.sites) {
+      const found = this.besideFit(run, site, thirdParty, role);
+      for (const fit of found) {
+        const id = `${this.fitKey(fit)}|${fit.frame.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        fits.push(fit);
+      }
+    }
+    this.besideFits.set(key, fits);
+    return fits;
+  }
+
+  private besideFit(
+    run: BesideRun,
+    site: KernelBesideSite,
+    thirdParty: boolean,
+    role: SmartRole,
+  ): ReadonlyArray<SmartFit> {
+    const { combined } = this;
+    switch (site.kind) {
+      case "reached":
+        return NO_SMART_FITS;
+      case "liftable":
+        return this.straightLineOf(site.piece)
+          ? this.fitsThrough(site.piece, thirdParty, role)
+          : NO_SMART_FITS;
+      case "standing": {
+        if (site.role !== role) return NO_SMART_FITS;
+        const catalogIndex = combined.piece(site.piece);
+        const kit = this.byCatalogIndex.get(catalogIndex);
+        if (!kit) return NO_SMART_FITS;
+        const frame = combined.frame(site.piece);
+        const placement = combined.pose(site.piece);
+        const at = framedLdu(this.connectorPose(catalogIndex, placement, site.carries[0]), frame);
+        return [
+          {
+            catalogIndex,
+            piece: this.pieceByIndex(catalogIndex).def,
+            placement,
+            frame,
+            replaces: NO_PLACEMENTS,
+            matched: site.matched,
+            carries: site.carries,
+            outline: framedOutline(kit.outline, placement, frame),
+            centreX: at.x,
+            centreZ: at.z,
+            block: null,
+            onOneTable: true,
+            standing: true,
+          },
+        ];
+      }
+      case "attached": {
+        const smart = run.offered[site.candidate];
+        if (!smart || site.role !== role) return NO_SMART_FITS;
+        const { catalogIndex } = smart;
+        const part = this.pieceByIndex(catalogIndex);
+        const kit = this.byCatalogIndex.get(catalogIndex);
+        if (!kit || (part.piece.thirdParty && !thirdParty)) return NO_SMART_FITS;
+        const frame = combined.frame(site.piece);
+        const { placement, matched, carries } = site;
+        const yPlates = combined.yPlates(site.piece);
+        const entry = framedLdu(this.connectorPose(catalogIndex, placement, carries[0]), frame);
+        const exit = framedLdu(this.connectorPose(catalogIndex, placement, carries[1]), frame);
+        const centre = role === "crossing" ? midpoint(entry, exit) : exit;
+        return [
+          {
+            catalogIndex,
+            piece: part.def,
+            placement,
+            frame,
+            replaces: NO_PLACEMENTS,
+            matched,
+            carries,
+            outline: framedOutline(kit.outline, placement, frame),
+            centreX: centre.x,
+            centreZ: centre.z,
+            block: this.pieceBlock(
+              catalogIndex,
+              placement,
+              yPlates,
+              0,
+              NO_PLACEMENTS,
+              NO_OWNERS,
+              frame,
+            ),
+            onOneTable: this.onOneTable(catalogIndex, placement),
+            standing: false,
+          },
+        ];
+      }
+      default: {
+        const unhandled: never = site;
+        throw new Error(`unhandled beside site ${String(unhandled)}`);
+      }
+    }
+  }
+
   private fitsThrough(
     through: number,
     thirdParty: boolean,
@@ -3781,13 +4151,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const carried = role === "crossing" ? roles.crossing : roles.turnout;
       if (carried.length === 0) continue;
       const arrangement = this.arrangementOfPiece(catalogIndex);
-      const insertions = trackInsertions(
-        this.graph,
-        this.combined,
-        this.layout.count,
-        through,
-        arrangement,
-      );
+      const insertions = this.cutIns(through, arrangement);
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
         const route = carried.find(({ matched }) => routeMatches(matched, ends));
@@ -3809,7 +4173,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           centreX: centre.x,
           centreZ: centre.z,
           block: this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces),
-          onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
+          onOneTable: this.onOneTable(catalogIndex, placement),
+          standing: false,
+          frame: WORLD_TRACK_FRAME,
         });
       }
     }
@@ -3858,11 +4224,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private readonly supportedOn = (seats: StudSeats): SupportedPiece => {
     const { support } = this;
-    return (frame: MoveFrame, pose: Pose16, studlessTops: TrackClearance): boolean => {
+    return (
+      frame: MoveFrame,
+      pose: Pose16,
+      studlessTops: TrackClearance,
+      runFrame: TrackFrame = WORLD_TRACK_FRAME,
+    ): boolean => {
       const part = this.byDef.get(frame.move.piece.id);
       if (!part || !support) return false;
       const { catalogIndex, piece } = part;
-      return support.supported(catalogIndex, piece.partFrame, pose, seats, studlessTops);
+      return support.supported(catalogIndex, piece.partFrame, pose, seats, studlessTops, runFrame);
     };
   };
 
@@ -4153,10 +4524,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     rise = 0,
     moving: ReadonlySet<number> = NO_PLACEMENTS,
     movingOwners: ReadonlySet<number> = NO_OWNERS,
+    frame: TrackFrame = WORLD_TRACK_FRAME,
   ): TrackBlock | null {
-    const { field } = this.bandOf(yPlates, rise);
+    const band = this.bandOf(yPlates, rise).field;
+    const field = frame.id === WORLD_TRACK_FRAME.id ? band : band.inFrame(frame);
     const part = this.pieceByIndex(catalogIndex);
-    const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
+    const joined =
+      frame.id === WORLD_TRACK_FRAME.id
+        ? this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving)
+        : this.joinedInFrame(field, part.def.connectors, placement, yPlates, frame);
     const { outline, box } = this.headingOutline(part, placement.heading);
     const studs = this.placementStuds(placement);
     const xStuds = studs[0] ?? 0;
@@ -4189,6 +4565,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
             skipping,
           );
     return field.describe(blocker);
+  }
+
+  private joinedInFrame(
+    field: DragField,
+    connectors: ReadonlyArray<Pose16>,
+    placement: Pose16,
+    yPlates: number,
+    frame: TrackFrame,
+  ): ReadonlyArray<number> {
+    const { graph, combined } = this;
+    const joined: number[] = [];
+    for (const local of connectors) {
+      const end = composePose16(placement, local);
+      for (let at = 0; at < graph.endPlacement.length; at++) {
+        if (graph.endFrame[at] !== frame.id || graph.endYPlates[at] !== yPlates) continue;
+        const owner = graph.endPlacement[at] ?? 0;
+        if (!posesJoin16(combined.connectorPose(owner, graph.endConnector[at] ?? 0), end)) continue;
+        const id = field.pieceOwner(owner);
+        if (!joined.includes(id)) joined.push(id);
+      }
+    }
+    return joined;
   }
 
   private rampEndHolders(
@@ -5785,7 +6183,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   ghost(): PreviewGhost | null {
     const preview = this.previewLaid();
-    const tables = this.tableFit.version;
+    const tables = this.tablesChanged;
     if (this.ghostComputed && preview === this.ghostSource && tables === this.ghostTables) {
       return this.lastGhost;
     }
@@ -5797,62 +6195,76 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
-    return this.tableFit.aim(regions);
+    if (regions === this.tableRegions) return false;
+    this.tableRegions = regions;
+    this.tablesChanged++;
+    return true;
+  }
+
+  private get tablesActive(): boolean {
+    return this.tableRegions.length > 0;
+  }
+
+  private batchPiece(index: number, catalogIndex: number, pose: Pose16): void {
+    this.planBatch.catalogs[index] = catalogIndex;
+    this.planBatch.poses[index] = pose;
+  }
+
+  private onOneTable(catalogIndex: number, pose: Pose16): boolean {
+    if (!this.tablesActive) return true;
+    this.batchPiece(0, catalogIndex, pose);
+    return (this.planRun(1, this.planBatch, this.tableRegions, PLAN_ASK_ONE_TABLE)[0] ?? 0) === 1;
   }
 
   overhangingLaid({ lay }: TrackChange): number {
-    if (!this.tableFit.active) return 0;
+    if (!this.tablesActive || lay.length === 0) return 0;
+    for (let i = 0; i < lay.length; i++) {
+      const laid = lay[i];
+      if (laid) this.batchPiece(i, laid.piece, laid.pose);
+    }
+    const found = this.planRun(lay.length, this.planBatch, this.tableRegions, PLAN_ASK_FINDINGS);
     let overhangs = 0;
-    for (const { piece, pose, yPlates, rise } of lay) {
-      const box = partBox({ part: this.pieceByIndex(piece), placement: pose, yPlates, rise });
-      if ((this.tableFit.verdict(box, piece, pose) & OVERHANGS) !== 0) overhangs++;
+    for (let i = 0; i < lay.length; i++) {
+      if ((planVerdict(found[i] ?? 0) & OVERHANGS) !== 0) overhangs++;
     }
     return overhangs;
   }
 
   get tablesVersion(): number {
-    return this.tableFit.version;
+    return this.tablesChanged;
   }
 
   private tableFitAlong(
-    { start, moves: laying, heights }: PreviewRun,
-    moves: ReadonlyArray<TrackMove>,
+    { moves: laying }: PreviewRun,
     placed: ReadonlyArray<PlacedPiece>,
-  ): Uint8Array {
-    const tables = this.tableFit.version;
+  ): TrackRoom {
     const count = laying.length;
-    let kept = 0;
-    if (start === this.fitStart && tables === this.fitTables) {
-      const known = this.fitMoves;
-      const most = Math.min(known.length, count);
-      while (kept < most && known[kept] === moves[kept]) kept++;
-    }
     if (this.fitVerdicts.length < count) {
-      const grown = new Uint8Array(Math.max(count, this.fitVerdicts.length * 2));
-      grown.set(this.fitVerdicts.subarray(0, kept));
-      this.fitVerdicts = grown;
+      this.fitVerdicts = new Uint8Array(Math.max(count, this.fitVerdicts.length * 2));
     }
     const verdicts = this.fitVerdicts;
-    for (let i = kept; i < count; i++) {
-      const move = moves[i];
+    let batched = 0;
+    for (let i = 0; i < count; i++) {
+      const move = laying[i];
       const piece = placed[i];
-      if (!move || !piece || !this.tableFit.active) {
+      if (!move || !piece) continue;
+      this.batchPiece(batched++, this.movePart(move).catalogIndex, piece.placement);
+    }
+    if (batched === 0) return NO_ROOM;
+    const found = this.roomRun(batched, this.planBatch, this.tableRegions, false);
+    batched = 0;
+    for (let i = 0; i < count; i++) {
+      const move = laying[i];
+      const piece = placed[i];
+      if (!move || !piece) {
         verdicts[i] = FITS_TABLES;
         continue;
       }
-      const part = this.movePart(move);
-      const box = partBox({
-        part,
-        placement: piece.placement,
-        yPlates: heights.yPlates[i] ?? GROUND_PLATES,
-        rise: heights.rise[i] ?? 0,
-      });
-      verdicts[i] = this.tableFit.verdict(box, part.catalogIndex, piece.placement);
+      verdicts[i] = this.tablesActive ? planVerdict(found[batched] ?? 0) : FITS_TABLES;
+      batched++;
     }
-    this.fitStart = start;
-    this.fitMoves = laying;
-    this.fitTables = tables;
-    return verdicts;
+    this.lastRoom = trackRoomOf(this.kernel(), found, batched, this.planSizes, this.lastRoom);
+    return this.lastRoom;
   }
 
   private previewLaid(): LaidPreview | null {
@@ -5918,9 +6330,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
     const origin = zeta16ToStuds(start.position);
+    const frame = this.drag?.route().frame ?? WORLD_TRACK_FRAME;
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
-    const fit = this.tableFitAlong(route, moves, placed);
+    const room = this.tableFitAlong(route, placed);
+    const fit = this.fitVerdicts;
     let overhangs = 0;
     let seams = 0;
     for (let i = 0; i < placed.length; i++) {
@@ -5946,7 +6360,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
       const { partFrame } = part.piece;
       const ramp = rampShear(lifted);
-      writeMatrix(matrices, i, piece.placement, partFrame, yLdu, originX, originZ, ramp);
+      writeMatrix(
+        matrices,
+        i,
+        piece.placement,
+        partFrame,
+        yLdu,
+        originX - frame.xLdu,
+        originZ - frame.zLdu,
+        ramp,
+      );
     }
     const slots = { partIndex, colorIndex, marks, matrices };
     this.writeLiftedMarks(lifts, placed.length, slots, originX, originZ);
@@ -5979,6 +6402,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       overhangs,
       seams,
       fitCopy: fitGhost !== null,
+      room,
     };
   }
 
@@ -6068,7 +6492,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { noFit, fitMiss } = route;
     if (!run || run.moves.length === 0)
       return { ...NOTHING_LAID, blocked, withheld, noFit, fitMiss };
-    const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
+    const { change, end } = this.runChange(
+      run.start,
+      run.moves,
+      run.heights,
+      run.replaces,
+      route.frame,
+    );
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
     const mismatched =
@@ -6292,6 +6722,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     moves: ReadonlyArray<TrackMove>,
     heights: RunHeights,
     replaces: Replacements = NO_REPLACEMENTS,
+    frame: TrackFrame = WORLD_TRACK_FRAME,
   ): { readonly change: TrackChange; readonly end: Pose16 } {
     const { placed, end } = layMoves(start, moves);
     const entries: Placed[] = [];
@@ -6305,10 +6736,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         rise: heights.rise[i] ?? 0,
       });
     });
-    return { change: this.appended(entries, replaces), end };
+    return { change: this.appended(entries, replaces, frame), end };
   }
 
-  private appended(entries: ReadonlyArray<Placed>, replaces: Replacements): TrackChange {
+  private appended(
+    entries: ReadonlyArray<Placed>,
+    replaces: Replacements,
+    frame: TrackFrame = WORLD_TRACK_FRAME,
+  ): TrackChange {
     const lifted = [...new Set(replaces.pieces)].toSorted((a, b) => a - b);
     const lift = lifted.map((p) => this.laidPiece(p));
     const count = this.layout.count;
@@ -6323,6 +6758,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         layer: BASE_LAYER_ID,
         group: null,
         color: this.drawnColor(entry.part),
+        ...(frame.id === WORLD_TRACK_FRAME.id ? {} : { frame }),
       })),
     };
   }
@@ -6354,7 +6790,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         at.pose,
         at.yPlates,
         at.rise,
-        WORLD_TRACK_FRAME,
+        at.frame ?? WORLD_TRACK_FRAME,
         at.layer,
         at.group,
         at.color,
@@ -6810,7 +7246,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (under === null) return null;
     const ends = (this.graph.endStart[under + 1] ?? 0) - (this.graph.endStart[under] ?? 0);
     if (ends !== ENDS_PER_RUN) return null;
-    const straight = straightThrough(this.graph, this.combined, this.layout.count, under);
+    const straight = straightThrough(
+      this.kernel(),
+      this.graph,
+      this.combined,
+      this.layout.count,
+      under,
+    );
     if (straight === null) return CURVED_SHORTFALL;
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
     const straightStuds = Math.round(straight.studs);
@@ -6886,6 +7328,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.newOpenEndsFor = insertion;
     this.newOpenEndsCount = Math.max(arrangement.ends.length - matched - mated, 0);
     return this.newOpenEndsCount;
+  }
+
+  replacedKinds(replaces: ReadonlySet<number>): ReadonlyArray<PieceCount> {
+    const known = this.replacedKindsOf.get(replaces);
+    if (known) return known;
+    const kinds = kindCounts([...replaces].map((laid) => this.placedAt(laid).part.piece.kind));
+    this.replacedKindsOf.set(replaces, kinds);
+    return kinds;
+  }
+
+  cutInsOnto(
+    through: number,
+    arrangements: ReadonlyArray<TrackArrangement>,
+  ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
+    return trackInsertions(
+      this.kernel(),
+      this.graph,
+      this.combined,
+      this.layout.count,
+      through,
+      arrangements,
+    );
+  }
+
+  private cutIns(through: number, arrangement: TrackArrangement): ReadonlyArray<TrackInsertion> {
+    return this.cutInsOnto(through, [arrangement])[0] ?? NO_CUT_INS;
   }
 
   private insertionsNear(
@@ -6966,13 +7434,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const known = this.scoredThrough.get(through);
     if (known) return known;
-    const scored = trackInsertions(
-      this.graph,
-      this.combined,
-      this.layout.count,
-      through,
-      arrangement,
-    ).map((insertion): ScoredInsertion => {
+    const scored = this.cutIns(through, arrangement).map((insertion): ScoredInsertion => {
       const { placement, yPlates, replaces } = insertion;
       const centre = this.arrangementCentre(arrangement, placement);
       return {
@@ -7085,6 +7547,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return last;
   }
 
+  private replacedOutline(lifted: ReadonlySet<number>, yPlates: number): EnvelopeShape | null {
+    if (lifted.size === 0) return null;
+    const segments: number[] = [];
+    for (const laid of lifted) {
+      const { part, placement } = this.placedAt(laid);
+      const outline = placedOutline(part.outline, placement);
+      const count = outline.length / 2;
+      for (let k = 0; k < count; k++) {
+        const next = (k + 1) % count;
+        segments.push(
+          outline[2 * k] ?? 0,
+          outline[2 * k + 1] ?? 0,
+          outline[2 * next] ?? 0,
+          outline[2 * next + 1] ?? 0,
+        );
+      }
+    }
+    return {
+      y: yPlates * PLATE_LDU + REPLACED_OUTLINE_LIFT_LDU,
+      segments: Float64Array.from(segments),
+    };
+  }
+
   arrangementGhost(
     arrangement: TrackArrangement,
     placement: Pose16,
@@ -7093,7 +7578,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     lifted: ReadonlySet<number> = NO_PLACEMENTS,
   ): PreviewGhost {
     const last = this.lastPieceGhost;
-    const tables = this.tableFit.version;
+    const tables = this.tablesChanged;
     if (
       last &&
       arrangement === this.pieceGhostArrangement &&
@@ -7115,17 +7600,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const colorIndex = new Uint16Array(count);
     const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
+    for (let slot = 0; slot < pieces.length; slot++) {
+      const heldPiece = pieces[slot];
+      if (heldPiece)
+        this.batchPiece(slot, heldPiece.piece, composePose16(placement, heldPiece.placement));
+    }
+    const found =
+      pieces.length === 0
+        ? NO_PLAN_FOUND
+        : this.roomRun(pieces.length, this.planBatch, this.tableRegions, true);
+    this.lastRoom = trackRoomOf(this.kernel(), found, pieces.length, this.planSizes, this.lastRoom);
+    const room = this.lastRoom;
     let overhangs = 0;
     let seams = 0;
-    pieces.forEach(({ piece, placement: local }, slot) => {
+    pieces.forEach(({ piece }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
-      const pose = composePose16(placement, local);
-      const verdict =
-        !refused && this.tableFit.active
-          ? this.tableFit.verdict(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose)
-          : FITS_TABLES;
+      const pose = this.planBatch.pose(slot);
+      const verdict = !refused && this.tablesActive ? planVerdict(found[slot] ?? 0) : FITS_TABLES;
       const over = (verdict & OVERHANGS) !== 0;
       if (over) overhangs++;
       if ((verdict & CROSSES_SEAM) !== 0) seams++;
@@ -7147,6 +7640,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
       slot++;
     }
+    const replaced = this.replacedOutline(shownLifted, yPlates);
     const base: ChunkPartInstances = {
       originX,
       originZ,
@@ -7159,12 +7653,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.pieceStudMarks = studMarks(instances, this.parts, marks, this.pieceStudMarks);
     const ghost: PreviewGhost = {
       instances,
-      glyphs: partGlyphs(marks, this.pieceStudMarks),
+      glyphs: replaced
+        ? { ...partGlyphs(marks, this.pieceStudMarks), replaced }
+        : partGlyphs(marks, this.pieceStudMarks),
       x: originX,
       z: originZ,
       overhangs,
       seams,
       fitCopy: false,
+      room,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
@@ -7514,7 +8011,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   laidPiece(placement: number): TrackPieceAt {
     const placed = this.placedAt(placement);
+    const frame = this.layout.frame(placement);
     return {
+      ...(frame.id === WORLD_TRACK_FRAME.id ? {} : { frame }),
       index: placement,
       piece: placed.part.catalogIndex,
       pose: placed.placement,
@@ -7709,6 +8208,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         this.layout.pose(p),
         this.layout.yPlates(p),
         this.layout.rise(p),
+        this.layout.frame(p),
       );
     }
     for (const piece of this.held)
@@ -7730,7 +8230,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = this.graphOf(ends);
-    if (this.smartOn) prepareInsertions(this.graph, this.combined);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
     for (let p = 0; p < ends.length; p++) {
@@ -8330,6 +8829,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     regions: ReadonlyArray<PlanRegionContext>,
   ): number {
     if (count === 0 || regions.length === 0) return 0;
+    const found = this.planRun(count, pieces, regions, PLAN_ASK_FINDINGS);
+    let all = 0;
+    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
+    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private planRun(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    ask: number,
+  ): Int32Array {
+    this.stagePlan(count, pieces, regions, ask);
+    return this.kernel().trackPlanRun();
+  }
+
+  private stagePlan(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    ask: number,
+  ): void {
     const outlines = this.planOutlines;
     let outlineCount = 0;
     for (let i = 0; i < count; i++) {
@@ -8343,7 +8864,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     const kernel = this.kernel();
-    kernel.trackPlanOpen(outlines, outlineCount, count, regions, PLAN_ASK_FINDINGS);
+    kernel.trackPlanOpen(outlines, outlineCount, count, regions, ask);
     const words = kernel.trackPlanWords;
     const floats = kernel.trackPlanFloats;
     let wordAt = kernel.trackPlanPieceWord;
@@ -8378,10 +8899,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       floats[floatAt + 3] = z + (box[o + PLAN_BOX_MAX_Z] ?? 0);
       floatAt += PLAN_PIECE_FLOATS;
     }
-    const found = kernel.trackPlanRun();
-    let all = 0;
-    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
-    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private roomRun(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    turnable: boolean,
+  ): Int32Array {
+    this.stagePlan(count, pieces, regions, PLAN_ASK_FINDINGS);
+    return this.kernel().trackRoomRun(turnable);
+  }
+
+  carriedRoom(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom {
+    if (count === 0) return NO_ROOM;
+    const found = this.roomRun(count, pieces, regions, true);
+    this.lastRoom = trackRoomOf(this.kernel(), found, count, this.planSizes, this.lastRoom);
+    return this.lastRoom;
   }
 
   private planBoxOffsets(catalogIndex: number): Float64Array {
@@ -8743,7 +9281,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const layer = this.layout.layer(index);
       const group = this.layout.group(index);
       const color = this.layout.color(index);
+      const frame = this.layout.frame(index);
       records.push({
+        ...(frame.id === WORLD_TRACK_FRAME.id
+          ? {}
+          : { runFrame: { xLdu: frame.xLdu, zLdu: frame.zLdu } }),
         index,
         ref: placed.part.piece.id,
         heading: placed.placement.heading,
@@ -8804,6 +9346,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     });
     if (issues.length > 0) return { ok: false, issues };
+    const restoredFrames = new Map<string, TrackFrame>();
     const lay = records.flatMap((record, index) => {
       const part = this.pieceByRef(record.ref);
       if (!part) return [];
@@ -8825,6 +9368,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           layer,
           group,
           color,
+          ...(record.runFrame === undefined
+            ? {}
+            : { frame: restoredFrame(restoredFrames, record.runFrame) }),
         },
       ];
     });
@@ -8941,8 +9487,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         piece.placement,
         piece.part.piece.partFrame,
         piece.part.yLdu + piece.yPlates * PLATE_LDU,
-        originX,
-        originZ,
+        originX - (piece.frame?.xLdu ?? 0),
+        originZ - (piece.frame?.zLdu ?? 0),
         rampShear(piece),
       );
     });
