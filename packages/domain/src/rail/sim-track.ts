@@ -2,8 +2,6 @@ import { NO_SWITCH } from "../track/track-graph.ts";
 import {
   placeSegments,
   reversedSegments,
-  segmentsEnd,
-  wrapAngle,
   type PlacedSegment,
   type PlanPose,
   type SimPathSegment,
@@ -59,8 +57,6 @@ export interface SimTrackInput {
 
 export interface BuiltSimTrack {
   readonly track: SimTrack;
-  readonly maxEndResidualLdu: number;
-  readonly maxEndHeadingResidualRadians: number;
 }
 
 export function forwardEdge(route: number): number {
@@ -77,19 +73,8 @@ export function buildSimTrack(input: SimTrackInput): BuiltSimTrack {
     throw new Error(`a track of ${input.routes.length} routes needs ${edgeCount} directed edges`);
   }
   const edgeSegments: PlacedSegment[][] = [];
-  let maxEndResidualLdu = 0;
-  let maxEndHeadingResidualRadians = 0;
   for (const route of input.routes) {
     const forward = placeSegments(route.from, route.segments);
-    const end = segmentsEnd(route.from, forward);
-    maxEndResidualLdu = Math.max(
-      maxEndResidualLdu,
-      Math.hypot(end.x - route.to.x, end.z - route.to.z),
-    );
-    maxEndHeadingResidualRadians = Math.max(
-      maxEndHeadingResidualRadians,
-      Math.abs(wrapAngle(end.heading - route.to.heading)),
-    );
     edgeSegments.push(forward, reversedSegments(forward));
   }
   const segmentCount = edgeSegments.reduce((sum, list) => sum + list.length, 0);
@@ -149,7 +134,7 @@ export function buildSimTrack(input: SimTrackInput): BuiltSimTrack {
   }
   track.segmentStart[edgeCount] = segment;
   track.successorStart[edgeCount] = successor;
-  return { track, maxEndResidualLdu, maxEndHeadingResidualRadians };
+  return { track };
 }
 
 export function trackPoint(track: SimTrack, edge: number, io: Float64Array, at: number): void {
