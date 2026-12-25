@@ -8225,7 +8225,7 @@ describe("adding a member's file to this world", () => {
   }, 240_000);
 
   it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
-    const { editor, backend } = await startTrainImportingEditor();
+    const { editor, backend, frame } = await startTrainImportingEditor();
     const cottage = await importUserFile(
       editor,
       COTTAGE_FILE,
@@ -8236,10 +8236,10 @@ describe("adding a member's file to this world", () => {
     await place(cottage, 0, 0);
     await place(BASEPLATE, 1280, 1280);
     await place(BASEPLATE, 0, 1280);
-    const heldAt = (x: number, z: number) => {
+    const heldAt = async (x: number, z: number) => {
       backend.aim(x, z);
       editor.pointerMove(0, 0);
-      const gesture = editor.snapshot().gesture;
+      const gesture = await settledGesture(editor, frame);
       return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
     };
     const poses = () => groupedPoses(editor);
@@ -8248,11 +8248,11 @@ describe("adding a member's file to this world", () => {
     selectAt(editor, backend, 0, 0);
     editor.copySelection();
     editor.pasteClipboard();
-    const cottageInto = heldAt(3 * STUD, 0);
+    const cottageInto = await heldAt(3 * STUD, 0);
     editor.setPlacementMode("precise");
-    const cottagePrecise = heldAt(3 * STUD, 0);
+    const cottagePrecise = await heldAt(3 * STUD, 0);
     editor.setPlacementMode("assist");
-    heldAt(3 * STUD, 0);
+    await heldAt(3 * STUD, 0);
     editor.click(0, 0, 0);
     const cottageLanded = poses().filter((pose) => !start.includes(pose));
     editor.cancelGesture();
@@ -8260,7 +8260,7 @@ describe("adding a member's file to this world", () => {
     selectAt(editor, backend, 1280 - 240, 1280 - 240);
     editor.copySelection();
     editor.pasteClipboard();
-    const baseplateInto = heldAt(640 - STUD, 1280);
+    const baseplateInto = await heldAt(640 - STUD, 1280);
     editor.click(0, 0, 0);
     const afterBaseplateClick = poses().filter((pose) => !start.includes(pose));
 
