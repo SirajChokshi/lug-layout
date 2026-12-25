@@ -229,13 +229,13 @@ const DAY_MS = 24 * HOUR_MS;
 const relativeTime = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 const savedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function savedText(savedAt: number, now: number): string {
-  const ago = Math.max(0, now - savedAt);
+function savedText(savedMs: number, now: number): string {
+  const ago = Math.max(0, now - savedMs);
   if (ago < MINUTE_MS) return "Saved just now";
   if (ago < HOUR_MS) return `Saved ${relativeTime.format(-Math.floor(ago / MINUTE_MS), "minute")}`;
   if (ago < DAY_MS) return `Saved ${relativeTime.format(-Math.floor(ago / HOUR_MS), "hour")}`;
   if (ago < 7 * DAY_MS) return `Saved ${relativeTime.format(-Math.floor(ago / DAY_MS), "day")}`;
-  return `Saved ${savedDate.format(savedAt)}`;
+  return `Saved ${savedDate.format(savedMs)}`;
 }
 
 function contentsText(item: WorldIndexEntry): string {
