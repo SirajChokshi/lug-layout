@@ -339,6 +339,11 @@ export class Simulation {
     this.writePoses(out, 0, null, 0);
   }
 
+  writeVehicleEdges(out: Float64Array, start: number): void {
+    this.posed();
+    this.engine.copyVehicleEdges(out, start, this.vehicleCount);
+  }
+
   writeCoupledVehiclePoses(out: Float64Array, start: number): void {
     this.writePoses(null, 0, out, start);
   }

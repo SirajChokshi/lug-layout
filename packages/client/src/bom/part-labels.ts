@@ -4,10 +4,10 @@ import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
 import type { PartNames } from "./bom-service.ts";
 
 const LDRAW_NAMESPACE = "ldraw:";
+const RESERVED_FOLDERS = /^(?:[0-9a-f]{12}\/|brr-custom\/)+/u;
 
 function customFileName(partId: string): string {
-  const path = partId.slice(CUSTOM_PART_NAMESPACE.length);
-  return path.slice(path.indexOf("/") + 1);
+  return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");
 }
 
 export function partLabel(names: PartNames, partId: string): string {
@@ -27,6 +27,6 @@ export const UNCOUNTED_WHY_TEXT: Readonly<Record<UncountedWhy, string>> = {
   looseGeometry: "loose shapes outside any part, not something you can buy",
   lsynth: "an LSynth hose or string, listed once rather than per segment",
   notLoaded: "a placement this catalog has no part or colour for, so it isn't counted",
-  partNotFound: "a part the import couldn't find, so it isn't counted",
+  partNotFound: "a part the import couldn't find or read, so it isn't counted",
   unknownColour: "in a colour LDraw doesn't define, so these aren't drawn or counted",
 };
