@@ -28,6 +28,7 @@ function disconnected(route: Route): Promise<void> {
 }
 
 const PANEL_TEXTS = [
+  "Count parts in",
   "Event details",
   "Table library",
   "Nothing to run yet",
@@ -85,7 +86,7 @@ async function expectBuildIntact(editor: EditorPage, page: Page): Promise<void> 
   for (const selector of BUILD_UI) await expect(page.locator(selector).first()).toBeVisible();
 }
 
-test("when the deferred panels' chunk answers 404, the editor stays ready with Build intact, the Stats drawer, Checks, Event, Plan and Play each say they didn't load with Try again, Play keeps a working Leave button, Try again loads the panels once the chunk is back, and their code is in that chunk, not the main one", async ({
+test("when the deferred panels' chunk answers 404, the editor stays ready with Build intact, the Stats drawer, Checks, the parts list, Event, Plan and Play each say they didn't load with Try again, Play keeps a working Leave button, Try again loads the panels once the chunk is back, and their code is in that chunk, not the main one", async ({
   page,
 }) => {
   const requests = chunkRequests(page);
@@ -96,6 +97,7 @@ test("when the deferred panels' chunk answers 404, the editor stays ready with B
   await expectBuildIntact(editor, page);
   await expectNotice(page, "Stats");
   await expectNotice(page, "Checks");
+  await expectNotice(page, "Parts list");
   await expect(page.locator(".editor-hud")).toHaveCount(0);
 
   await chooseShellMode(page, "plan");
@@ -123,7 +125,7 @@ test("when the deferred panels' chunk answers 404, the editor stays ready with B
   await expectPanelsOnlyInDeferredChunk(page, requests.at(-1) ?? "");
 });
 
-test("when Try again fails too, the Stats drawer, Checks, Event, Plan and Play ask for a reload instead of another try, and Reload the page brings the panels back", async ({
+test("when Try again fails too, the Stats drawer, Checks, the parts list, Event, Plan and Play ask for a reload instead of another try, and Reload the page brings the panels back", async ({
   page,
 }) => {
   const requests = chunkRequests(page);
@@ -141,11 +143,12 @@ test("when Try again fails too, the Stats drawer, Checks, Event, Plan and Play a
 
   await page.locator('.deferred-play [data-action="stop-play"]').click();
   await expect(editor.root).toHaveAttribute("data-shell-mode", "build");
-  await expectReloadOnly(page, 2);
+  await expectReloadOnly(page, 3);
   await chooseShellMode(page, "plan");
   await expectNotice(page, "Event");
   await expectNotice(page, "Plan");
-  await expectReloadOnly(page, 3);
+  await expectNotice(page, "Parts list");
+  await expectReloadOnly(page, 4);
 
   await page.unroute(DEFERRED_CHUNK, aborted);
   await expect(editor.root).toHaveAttribute("data-unsaved", "0");
@@ -168,20 +171,21 @@ test("when the deferred panels' chunk never answers, the sections say Loading…
   const editor = await EditorPage.open(page);
   await expectBuildIntact(editor, page);
   await chooseShellMode(page, "plan");
-  for (const heading of ["Checks", "Event", "Plan", "Stats"]) {
+  for (const heading of ["Checks", "Event", "Plan", "Parts list", "Stats"]) {
     await expect(section(page, heading)).toContainText("Loading…");
   }
   await expect(page.locator(FAILURE)).toHaveCount(0);
   expect(held.length).toBeGreaterThan(0);
 
   await page.clock.fastForward(LINK_SILENCE_LIMIT_MS);
-  await expectReloadOnly(page, 3);
+  await expectReloadOnly(page, 4);
   await expect(editor.root).toHaveAttribute("data-status", "ready");
 
   for (const route of held.splice(0)) await route.continue();
   await expect(page.locator(".plan-panel")).toBeVisible();
   await expect(page.locator(".event-panel")).toBeVisible();
   await expect(page.locator(".layout-checks")).toBeVisible();
+  await expect(page.locator(".bom")).toBeVisible();
   await expect(page.locator(".editor-hud")).toHaveCount(1);
   await expect(page.locator(FAILURE)).toHaveCount(0);
 });

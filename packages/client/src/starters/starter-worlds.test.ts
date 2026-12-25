@@ -720,6 +720,20 @@ it("offers the starters for each world that opens empty, not again after Start e
   ]);
 }, 120_000);
 
+it("reads the starter list again when asked for after its first read failed", async () => {
+  const unreachable = new Set([STARTER_SHELF_FILE]);
+  const { starters } = await startEditor(starterFiles, unreachable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  starters.dismiss();
+  unreachable.clear();
+
+  starters.show();
+
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect(starters.view().error).toBeNull();
+  expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
 it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
   const downloadFails = "download-fails";
   const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);

@@ -1,52 +1,13 @@
-import { readFileSync } from "node:fs";
-import { conjugateZeta16, pose16, POSE16_IDENTITY, zeta16 } from "@brr/math";
+import { POSE16_IDENTITY } from "@brr/math";
 import { describe, expect, it } from "vitest";
-import { drawingKit, type DrawingKit } from "./drawing-kit.ts";
 import { rampRises, reachablePlates, runHeights } from "./ramp-heights.ts";
 import { NO_END, TrackGraph } from "./track-graph.ts";
 import { INT8_MAX, TrackLayout } from "./track-layout.ts";
-import { layMoves, type TrackMove, type TrackPieceDef } from "./track-pose.ts";
+import { layMoves, type TrackMove } from "./track-pose.ts";
+import { nineVolt } from "./nine-volt-kit.test-support.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 
 const kernel = freshLayoutKernel();
-
-interface GeometryEnd {
-  readonly fieldCertified: boolean;
-  readonly coefficients: ReadonlyArray<string> | null;
-  readonly headingSteps: number;
-}
-
-interface GeometryTrack {
-  readonly part: string;
-  readonly relative: ReadonlyArray<GeometryEnd>;
-}
-
-const GEOMETRY = new URL("../../../../docs/verified-facts/geometry.json", import.meta.url);
-const NINE_VOLT_STRAIGHT_AND_CURVE = ["74746", "74747"];
-
-function yUpPiece(track: GeometryTrack): TrackPieceDef {
-  return {
-    id: `ldraw:${track.part}`,
-    connectors: track.relative.map((end) => {
-      if (!end.fieldCertified || !end.coefficients) {
-        throw new Error(`${track.part} end is not certified`);
-      }
-      return pose16(conjugateZeta16(zeta16(end.coefficients.map(BigInt))), -end.headingSteps);
-    }),
-  };
-}
-
-function nineVolt(): { readonly kit: DrawingKit; readonly pieces: ReadonlyArray<TrackPieceDef> } {
-  const geometry = JSON.parse(readFileSync(GEOMETRY, "utf8")) as {
-    readonly trackEnds: ReadonlyArray<GeometryTrack>;
-  };
-  const pieces = geometry.trackEnds
-    .filter((t) => NINE_VOLT_STRAIGHT_AND_CURVE.includes(t.part))
-    .map(yUpPiece);
-  const result = drawingKit(pieces);
-  if (result.kind !== "kit") throw new Error(result.reason);
-  return { kit: result.kit, pieces };
-}
 
 function seeded(seed: number): () => number {
   let state = seed;
