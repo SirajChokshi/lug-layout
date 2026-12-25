@@ -211,6 +211,7 @@ import {
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
   TRACK_WORLD,
+  STARTER_FILE_FETCH,
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
@@ -345,6 +346,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(VIEW_PREFERENCES_STORE).to(LocalStorageViewPreferencesStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
+  bind(STARTER_FILE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
   bind(SHOWCASE).to(Showcase).inSingletonScope();
