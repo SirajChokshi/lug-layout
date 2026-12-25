@@ -79,3 +79,25 @@ pub fn lattice_direction(v: Vec3) -> Option<u8> {
         }
     })
 }
+
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+pub fn unit(v: Vec3) -> Option<Vec3> {
+    let l = norm(v);
+    (l > 0.0).then(|| v.map(|c| c / l))
+}
+
+pub fn centroid(points: &[Vec3; 3]) -> Vec3 {
+    [0, 1, 2].map(|k| (points[0][k] + points[1][k] + points[2][k]) / 3.0)
+}
+
+pub fn planar_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+    (dx * dx + dy * dy).sqrt()
+}
