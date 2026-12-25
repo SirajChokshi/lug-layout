@@ -359,6 +359,7 @@ export interface ITrackEditSession {
   nextPreviewEnd(): TrackEditView | null;
   cycleChoice(step: 1 | -1): TrackEditView | null;
   selectChoice(index: number): TrackEditView | null;
+  selectDescent(): TrackEditView | null;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
   scanLoops(deadlineMs: number): TrackEditView | null;
@@ -382,6 +383,7 @@ export interface ITrackEditSession {
   refuseOnLayer(): void;
   refuseWithoutPiers(): void;
   raise(plates: number): number | null;
+  drawingPlates(): number;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
@@ -758,6 +760,8 @@ export class TrackEditSession implements ITrackEditSession {
   private verdictsBands = -1;
   private verdictsLayers: LayerTable | null = null;
   private readonly endMarkers = new TrackEndMarkers();
+  private endsShown: Record<"targets" | "misses" | "joinables", ReadonlyArray<number>> | null =
+    null;
   private lastEditView: TrackEditView | null = null;
   private lastTrack: TrackView | null = null;
   private trackDrawing: TrackDrawing | null = null;
@@ -1473,6 +1477,12 @@ export class TrackEditSession implements ITrackEditSession {
     return track.extension.select(index) ? this.paint(track) : null;
   }
 
+  selectDescent(): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track || this.held || track.isDragging()) return null;
+    return track.extension.chooseDescent() ? this.paint(track) : null;
+  }
+
   dropExtension(): boolean {
     this.lastMismatched = NO_MISMATCHES;
     return this.trackWorld.drawing()?.extension.drop() ?? false;
@@ -1695,6 +1705,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
+        if (origin.run.choice.kind === "descent") track.setDrawingPlates(0);
         return;
       case "loop":
         this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
@@ -1782,6 +1793,10 @@ export class TrackEditSession implements ITrackEditSession {
     return height;
   }
 
+  drawingPlates(): number {
+    return this.trackWorld.drawing()?.drawingPlates ?? 0;
+  }
+
   setRampPlates(plates: number): boolean {
     const track = this.trackWorld.drawing();
     if (!track || worldReadOnly(this.worldSession.view())) return false;
@@ -1807,11 +1822,10 @@ export class TrackEditSession implements ITrackEditSession {
   layersChanged(): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    if (!this.endMarkers.layersChanged(track, this.layers.table())) {
-      this.showTrackEnds(NO_ENDS, NO_ENDS);
-      return;
-    }
-    this.backend.setTrackEnds(this.endMarkers.shownEnds(), this.endMarkers.shownJoins());
+    const shown = this.endsShown;
+    this.endMarkers.layersChanged(track, this.layers.table());
+    if (shown) this.showTrackEnds(shown.targets, shown.misses, shown.joinables);
+    else this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
 
   resetWorld(): void {
@@ -2050,8 +2064,14 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
+    const shown = this.endsShown ?? { targets, misses, joinables };
+    shown.targets = targets;
+    shown.misses = misses;
+    shown.joinables = joinables;
+    this.endsShown = shown;
+    this.endMarkers.setLayers(this.layers.table());
     this.backend.setTrackEnds(
-      this.endMarkers.show(track, targets, misses, joinables),
+      this.endMarkers.show(track, targets, misses, joinables, this.layers.table()),
       this.endMarkers.shownJoins(),
     );
   }
@@ -2330,7 +2350,7 @@ export class TrackEditSession implements ITrackEditSession {
       joins: track.joinedPairs(),
       coincidentEndIssues: track.coincidentEndIssues(),
       gaps: track.gaps(),
-      switches: track.switchLevers(),
+      switches: track.shownSwitchLevers(),
       held: this.heldView(track),
       drag,
       extend,

@@ -206,6 +206,8 @@ pub enum Reply {
         glyph_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         kept_authored: Option<KeptAuthored>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        off_grid_instances: Vec<brick_compile::layout_frames::OffGridInstance>,
         phases: BakePhases,
         blobs: Blobs,
     },

@@ -5,7 +5,7 @@ use brick_math::zeta16::{
 };
 use rustc_hash::FxHashMap;
 
-use crate::miss::EndGap;
+use crate::miss::{end_gap, EndAt, EndGap};
 pub use crate::wide::{Position, WidePose};
 
 pub const WORLD_FRAME: u32 = 0;
@@ -64,6 +64,14 @@ pub struct SeamEnd {
     pub end: u32,
     pub owner: u32,
     pub gap: Option<EndGap>,
+    pub source: MissSource,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MissSource {
+    #[default]
+    Near,
+    Pinned,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -508,6 +516,7 @@ impl TrackNetwork {
         held: &HeldTrack,
         pose: LatticePose,
         except: Option<u32>,
+        pinned: &[u32],
         out: &mut Vec<SeamEnd>,
     ) {
         out.clear();
@@ -523,13 +532,24 @@ impl TrackNetwork {
                     end: u32::try_from(end).unwrap_or(NONE),
                     owner: self.live_owner(across, except),
                     gap: None,
+                    source: MissSource::Near,
                 });
             } else if self.point_live(&key, except) == 0 {
-                if let Some((owner, gap)) = self.nearest_miss(&key, except) {
+                let near = self.nearest_miss(&key, except);
+                let pinned_miss = self.pinned_miss(&key, except, pinned);
+                let miss = match (near, pinned_miss) {
+                    (Some((_, kept)), Some(far)) if far.1.nearer_than(kept) => {
+                        Some((far, MissSource::Pinned))
+                    }
+                    (None, far) => far.map(|far| (far, MissSource::Pinned)),
+                    (kept, _) => kept.map(|kept| (kept, MissSource::Near)),
+                };
+                if let Some(((owner, gap), source)) = miss {
                     out.push(SeamEnd {
                         end: u32::try_from(end).unwrap_or(NONE),
                         owner,
                         gap: Some(gap),
+                        source,
                     });
                 }
             }
@@ -575,6 +595,57 @@ impl TrackNetwork {
             }
         }
         nearest.map(|(slot, gap)| (self.live_owner(slot, except), gap))
+    }
+
+    fn pinned_miss(&self, key: &Key, except: Option<u32>, pinned: &[u32]) -> Option<(u32, EndGap)> {
+        let held = EndAt {
+            position: key.position,
+            heading: i64::from(key.heading),
+            plates: i64::from(key.y_plates),
+        };
+        let mut nearest: Option<(u32, u32, EndGap)> = None;
+        for &owner in pinned {
+            if Some(owner) == except {
+                continue;
+            }
+            let Some(pieces) = self.owners.get(&owner) else {
+                continue;
+            };
+            for &piece in pieces {
+                let Some(slots) = self.members.get(&Member { owner, piece }) else {
+                    continue;
+                };
+                for &slot in slots.iter() {
+                    let open = &self.slot_key[slot as usize];
+                    if open.frame != WORLD_FRAME
+                        || self.live_except(slot, except) != 1
+                        || self.point_live(open, except) != 1
+                    {
+                        continue;
+                    }
+                    let Some(gap) = end_gap(
+                        &held,
+                        &EndAt {
+                            position: open.position,
+                            heading: i64::from(open.heading),
+                            plates: i64::from(open.y_plates),
+                        },
+                    ) else {
+                        continue;
+                    };
+                    if gap.along != 0 {
+                        continue;
+                    }
+                    let better = nearest.is_none_or(|(_, kept, best)| {
+                        gap.nearer_than(best) || (!best.nearer_than(gap) && slot < kept)
+                    });
+                    if better {
+                        nearest = Some((owner, slot, gap));
+                    }
+                }
+            }
+        }
+        nearest.map(|(owner, _, gap)| (owner, gap))
     }
 
     fn live_owner(&self, slot: u32, except: Option<u32>) -> u32 {
@@ -991,6 +1062,7 @@ mod tests {
                 &held,
                 LatticePose::new(x, z, y_plates, QuarterTurn::R0),
                 except,
+                &[],
                 &mut out,
             );
             out
@@ -1004,6 +1076,7 @@ mod tests {
                     aside,
                     plates,
                 }),
+                source: MissSource::Near,
             }]
         };
 
@@ -1012,7 +1085,8 @@ mod tests {
             [SeamEnd {
                 end: 0,
                 owner: 7,
-                gap: None
+                gap: None,
+                source: MissSource::Near,
             }]
         );
         assert_eq!(seam(20, 0, 0, None), missed(1, 0, 0));
@@ -1020,6 +1094,55 @@ mod tests {
         assert_eq!(seam(0, 0, 1, None), missed(0, 0, -1));
         assert_eq!(seam(100, 0, 0, None), []);
         assert_eq!(seam(0, 0, 0, Some(7)), []);
+    }
+
+    #[test]
+    fn a_held_end_across_a_pinned_neighbour_s_seam_names_a_far_miss_of_its_track() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 7, piece: 0 }, 0, &first)
+            .unwrap();
+        let held = held_from(&laid(after(&first, &STRAIGHT), &STRAIGHT));
+        let seam = |x, z, y_plates, pinned: &[u32]| {
+            let mut out = Vec::new();
+            network.seam(
+                &held,
+                LatticePose::new(x, z, y_plates, QuarterTurn::R0),
+                None,
+                pinned,
+                &mut out,
+            );
+            out.into_iter()
+                .map(
+                    |SeamEnd {
+                         owner, gap, source, ..
+                     }| (owner, gap, source),
+                )
+                .collect::<Vec<_>>()
+        };
+        let far = Some(EndGap {
+            along: 0,
+            aside: 6,
+            plates: -4,
+        });
+
+        assert_eq!(seam(0, 120, 4, &[7]), [(7, far, MissSource::Pinned)]);
+        assert_eq!(seam(0, 120, 4, &[]), []);
+        assert_eq!(seam(0, 120, 4, &[8]), []);
+        assert_eq!(seam(100, 120, 4, &[7]), []);
+        assert_eq!(
+            seam(0, 20, 0, &[7]),
+            [(
+                7,
+                Some(EndGap {
+                    along: 0,
+                    aside: 1,
+                    plates: 0
+                }),
+                MissSource::Near
+            )]
+        );
     }
 
     #[test]

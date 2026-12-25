@@ -433,6 +433,18 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
+function trackPartners(seam: ReadonlyArray<SeamShortfall>): string {
+  const byName = new Map<string, number>();
+  for (const { partner, endsJoined } of seam) {
+    if (endsJoined === 0) continue;
+    const name = partner ? partner.label || partner.item : "the laid track";
+    byName.set(name, (byName.get(name) ?? 0) + endsJoined);
+  }
+  if (byName.size === 0) return "";
+  if (byName.size === 1) return ` · ${[...byName.keys()].join("")}`;
+  return ` · ${[...byName].map(([name, ends]) => `${name} (${ends})`).join(", ")}`;
+}
+
 function trackLines({
   trackEnds,
   trackJoins,
@@ -440,13 +452,24 @@ function trackLines({
   mixedRails,
   seam,
 }: PlacementHover): PlacementLine[] {
-  const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
+  const joins =
+    trackEnds === 0
+      ? []
+      : [line("track", trackJoinsText(trackJoins, trackEnds) + trackPartners(seam ?? NO_SEAM))];
   const rails = mixedRails === undefined ? [] : [line("rails", mixedRailText(mixedRails))];
-  if (trackMiss !== undefined) {
-    return [...joins, ...rails, line("track-miss", reasonText(trackMiss))];
-  }
-  const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
-  return [...joins, ...rails, ...misses.map((row) => line("track-miss", seamMissText(row)))];
+  const misses = (seam ?? NO_SEAM).filter(
+    (row) => row.endsMissed > 0 && (trackMiss === undefined || row.missSource !== "near"),
+  );
+  const near =
+    trackMiss === undefined
+      ? []
+      : [line("track-miss", trackMiss.map((miss) => reasonText(miss)).join("; "))];
+  return [
+    ...joins,
+    ...rails,
+    ...near,
+    ...misses.map((row) => line("track-miss", seamMissText(row))),
+  ];
 }
 
 const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
@@ -477,9 +500,18 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
   return lines;
 }
 
+function trackJoined(placement: PlacementHover): boolean {
+  return placement.trackJoins > 0 || (placement.seam ?? NO_SEAM).some((row) => row.endsJoined > 0);
+}
+
 function seamShort(placement: PlacementHover | null): boolean {
   if (placement?.accepted !== true) return false;
-  return (placement.seam ?? NO_SEAM).length > 0 || placement.trackMiss !== undefined;
+  return (
+    placement.trackMiss !== undefined ||
+    (placement.seam ?? NO_SEAM).some(
+      ({ pinsMet, pinPlaces, endsMissed }) => pinsMet < pinPlaces || endsMissed > 0,
+    )
+  );
 }
 
 function jointsText(joints: number): string {
@@ -626,7 +658,9 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 || fittedBridges(placement.bridges) > 0
+  return joined(placement.mates).length > 0 ||
+    fittedBridges(placement.bridges) > 0 ||
+    trackJoined(placement)
     ? "mates"
     : "fits";
 }
@@ -657,7 +691,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines, ...pinLines, ...seamLines(placement));
     lines.push(...trackLines(placement));
-    if (mates.length + pinned === 0 && placement.lifts.length === 0) {
+    if (mates.length + pinned === 0 && placement.lifts.length === 0 && !trackJoined(placement)) {
       const loose = looseText(placement);
       if (loose !== null) lines.push(line("loose", loose));
     } else if (placement.lifted && placement.pose.yPlates > 0) {

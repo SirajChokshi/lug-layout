@@ -167,6 +167,28 @@ fn without_part_cells(mut cover: Value) -> Value {
     cover
 }
 
+fn base64_of(bytes: impl Iterator<Item = u8>) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = bytes.collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for k in 0..4 {
+            if k <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * k)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn cover_json(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
@@ -183,6 +205,12 @@ fn cover_json(cover: &ModelCover) -> Value {
                 "cell": cells.part_cells.cell,
                 "instance": cells.part_cells.instance,
                 "boxes": cells.part_cells.boxes,
+                "surfaceVertices": base64_of(cells.part_cells.surface_meshes.vertices.iter().flat_map(|v| v.to_le_bytes())),
+                "surfaceIndices": base64_of(cells.part_cells.surface_meshes.indices.iter().flat_map(|v| v.to_le_bytes())),
+                "surfaceMeshes": base64_of(cells.part_cells.surface_meshes.meshes.iter().flat_map(|v| v.to_le_bytes())),
+                "surfaceInstanceMesh": base64_of(cells.part_cells.surface_meshes.instance_mesh.iter().flat_map(|v| v.to_le_bytes())),
+                "surfaceInstanceMatrix": base64_of(cells.part_cells.surface_meshes.instance_matrix.iter().flat_map(|v| v.to_le_bytes())),
+                "aims": cells.part_cells.aims,
             },
             "fieldStuds": cells.field_studs,
         })
@@ -1183,6 +1211,9 @@ fn run(args: &Args) -> Result<(), String> {
             "cover": cover_file,
             "instances": { "part": instance_parts, "color": instance_colors, "matrix": instance_matrices },
             "partTransforms": part_transforms,
+            "offGridInstances": brick_compile::layout_frames::off_grid_instances(
+                &drawn.iter().map(|instance| instance.matrix.m).collect::<Vec<_>>(),
+            ),
             "submodels": {
                 "parent": baked.submodel_parents(),
                 "matrices": seated_submodel_matrices(baked.submodel_matrices(), seat_offset),

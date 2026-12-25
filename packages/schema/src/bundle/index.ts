@@ -582,12 +582,37 @@ const ModelFilePartCells = v.pipe(
     cell: v.array(Count),
     instance: v.array(Count),
     boxes: v.array(Integer),
+    surfaceVertices: v.optional(v.string()),
+    surfaceIndices: v.optional(v.string()),
+    surfaceMeshes: v.optional(v.string()),
+    surfaceInstanceMesh: v.optional(v.string()),
+    surfaceInstanceMatrix: v.optional(v.string()),
+    aims: v.optional(v.array(Integer)),
   }),
+  v.check(
+    ({ cell, aims }) =>
+      aims === undefined ||
+      (aims.length % 2 === 0 &&
+        aims.every((value, k) => k % 2 === 1 || (value >= 0 && value < cell.length))),
+    "the part aims are not entry and level pairs",
+  ),
   v.check(
     ({ cell, instance, boxes }) =>
       instance.length === cell.length && boxes.length === cell.length * PART_CELL_BOX_INTS,
     "the part cell arrays disagree on their entry count",
   ),
+  v.check((cells) => {
+    const packed = [
+      cells.surfaceVertices,
+      cells.surfaceIndices,
+      cells.surfaceMeshes,
+      cells.surfaceInstanceMesh,
+      cells.surfaceInstanceMatrix,
+    ];
+    return (
+      packed.every((field) => field === undefined) || packed.every((field) => field !== undefined)
+    );
+  }, "the part surfaces are only partly given"),
   v.check(
     ({ boxes }) =>
       Array.from({ length: boxes.length / PART_CELL_BOX_INTS }, (_, k) => k).every((k) => {
@@ -2427,6 +2452,13 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+export const OffGridInstance = v.strictObject({
+  instance: Count,
+  at: v.pipe(v.tuple([Integer, Integer, Integer]), v.readonly()),
+  heading: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(15)),
+});
+export type OffGridInstance = v.InferOutput<typeof OffGridInstance>;
+
 const FrameOffset = v.pipe(Vec3, v.readonly());
 const OriginFrame = v.strictObject({
   offset: v.pipe(
@@ -2768,6 +2800,7 @@ export const CompilerBaked = v.strictObject({
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
+  offGridInstances: v.exactOptional(v.array(OffGridInstance)),
   cover: v.strictObject({
     studs: Count,
     coveredStuds: Count,
@@ -3022,6 +3055,7 @@ export const ModelFile = v.pipe(
       matrix: v.array(Finite),
     }),
     partTransforms: v.array(Finite),
+    offGridInstances: v.optional(v.array(OffGridInstance)),
     submodels: SubmodelTree,
     authoredIdentification: v.optional(AuthoredIdentification),
   }),

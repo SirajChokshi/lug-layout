@@ -47,6 +47,11 @@ import {
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
+import {
+  ModelTrackFrames,
+  modelTrackFrameInput,
+  type ModelTrackFrameInput,
+} from "./model-track-frame.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
@@ -177,6 +182,7 @@ export interface CrossingView {
 export interface PlayRails {
   readonly track: PlayTrack | null;
   readonly carriers: ReadonlyArray<RailCarrier>;
+  readonly layers: Uint16Array;
 }
 
 export interface UnsupportedTrack {
@@ -221,6 +227,15 @@ export interface ITrackWorld extends PlanTrackSource {
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
+  trackSeat(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    cells: number,
+    out: Int32Array,
+  ): boolean;
   heldClash(
     placeable: Placeable,
     pose: LatticePose,
@@ -305,6 +320,7 @@ function crossingFrame(
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
+const NO_LAYERS = new Uint16Array(0);
 const NO_CARRIED_JOINS: ModelTrackJoins = { ends: 0, joins: 0, carriers: [], laidTrack: false };
 
 export interface ModelTrackJoins {
@@ -381,7 +397,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(PLACEABLE_CATALOG)
     private readonly catalog: Pick<
       IPlaceableCatalog,
-      "parts" | "colors" | "requestMeshes" | "importedTrack" | "partSolids"
+      "parts" | "colors" | "requestMeshes" | "importedTrack" | "partSolids" | "baked"
     >,
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
@@ -397,11 +413,13 @@ export class TrackWorld implements ITrackWorld {
     private readonly layoutKernel: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
 
+  private readonly trackSeats = new ModelTrackFrames();
   private readonly installedKernel = (): LayoutKernel =>
     this.layoutKernel.kernel ?? layoutEngineMissing();
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
+    this.trackSeats.forget();
     this.bundle = bundle;
     this.trackCatalog = bundle.trackCatalog;
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
@@ -694,6 +712,57 @@ export class TrackWorld implements ITrackWorld {
     return track;
   }
 
+  trackSeat(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    cells: number,
+    out: Int32Array,
+  ): boolean {
+    const catalog = this.trackCatalog;
+    if (!catalog) return false;
+    const kernel = this.installedKernel();
+    const seats = this.trackSeats;
+    if (!seats.holds(placeable)) {
+      seats.load(
+        kernel,
+        placeable,
+        seats.staged(placeable) ? null : this.trackSeatInput(placeable, catalog),
+      );
+    }
+    const found = seats.find(kernel, x, z, yPlates, rot, cells);
+    if (found) out.set(seats.seat);
+    return found;
+  }
+
+  private trackSeatInput(placeable: Placeable, catalog: TrackCatalog): ModelTrackFrameInput | null {
+    const baked = this.catalog.baked(placeable)?.offGridInstances ?? [];
+    if (baked.length === 0) return null;
+    const imported = this.catalog.importedTrack(placeable);
+    if (imported) this.adoptDerived(imported.pieces);
+    const parts = this.catalog.parts();
+    const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
+    const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
+    const recorded = new Map(baked.map((entry) => [entry.instance, entry]));
+    const offGridInstances = Array.from({ length: instances.count }, (_, at) => {
+      const owner = instances.owner?.[at] ?? at;
+      const entry = recorded.get(owner);
+      return entry ? { ...entry, instance: at } : null;
+    }).filter((entry) => entry !== null);
+    return modelTrackFrameInput(
+      {
+        count: instances.count,
+        partIndex: instances.partIndex,
+        offGridInstances,
+        frameShift: placeable.frameShift,
+      },
+      parts,
+      this.withDerived(catalog),
+    );
+  }
+
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null {
     const track = this.modelTrack(placeable);
     if (!track || (track.pieces.length === 0 && track.runs.length === 0)) return null;
@@ -892,7 +961,11 @@ export class TrackWorld implements ITrackWorld {
       return [{ pose, first: laid + range[0], count: range[1] - range[0] }];
     });
     const railHeads = this.bundle?.compiler?.vehicles?.railHeads ?? [];
-    return { track: track ? { ...track.playTrack(), railHeads } : null, carriers };
+    return {
+      track: track ? { ...track.playTrack(), railHeads } : null,
+      carriers,
+      layers: track?.layersOfPlacements() ?? NO_LAYERS,
+    };
   }
 
   invalidateObstacles(): void {

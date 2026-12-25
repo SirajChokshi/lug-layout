@@ -1,4 +1,4 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
+import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog";
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
@@ -115,6 +115,8 @@ export interface PlanFootprint {
 }
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
+
+const UNLAYERED = 0;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
 export const NO_INSTANCES: ReadonlySet<number> = new Set();
@@ -750,6 +752,8 @@ function closedAround(
   return true;
 }
 
+const AIM_SCRATCH = new Float64Array(2);
+
 class PlacedEntry implements PlacedModel {
   readonly chunks = new TouchedChunks();
   columnsIndexedIn = -1;
@@ -1177,7 +1181,12 @@ class PlacedEntry implements PlacedModel {
       const t = rayRange[0] ?? 0;
       if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
-      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      AIM_SCRATCH[AIM_X] = cos * (groundX - this.x) - sin * (groundZ - this.z);
+      AIM_SCRATCH[AIM_Z] = sin * (groundX - this.x) + cos * (groundZ - this.z);
+      const aim = bakedAim(this.placeable.cells, instance, AIM_SCRATCH);
+      out[1] =
+        this.yLdu +
+        this.restTop(aim === NO_BAKED_AIM ? (boxes[b + 4] ?? 0) : aim / SIXTEENTHS_PER_LDU);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;
@@ -1434,6 +1443,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly entriesById = new Map<number, PlacedEntry>();
   private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
@@ -1597,6 +1607,10 @@ export class PlacedChunks {
 
   models(): ReadonlyArray<PlacedModel> {
     return this.entries;
+  }
+
+  layerOfModel(id: number): number {
+    return this.entriesById.get(id)?.handle.layer ?? UNLAYERED;
   }
 
   copiesOf(placeable: Placeable): number {
@@ -1808,6 +1822,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.entriesById.clear();
     this.copies.clear();
     this.changes++;
   }
@@ -1831,6 +1846,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.entriesById.set(entry.id, entry);
     this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
@@ -1892,6 +1908,7 @@ export class PlacedChunks {
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.entriesById.delete(entry.id);
     this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);

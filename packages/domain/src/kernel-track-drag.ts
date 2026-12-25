@@ -1,4 +1,4 @@
-import type { KernelKit, LayoutKernel } from "./layout-kernel.ts";
+import type { KernelDescent, KernelDescentPlan, KernelKit, LayoutKernel } from "./layout-kernel.ts";
 
 export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
@@ -130,6 +130,10 @@ export class TrackDrag {
       this.floats,
       floatCount,
     );
+  }
+
+  descent(descent: KernelDescent): KernelDescentPlan | null {
+    return this.kernel.trackDescent(descent);
   }
 
   step(handle: number): number {

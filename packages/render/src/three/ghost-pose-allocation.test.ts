@@ -104,3 +104,98 @@ it("steps a held ghost and its plan glyph through poses at each quarter turn, po
     windows: NOTHING_AT_EVERY_ROT,
   });
 }, 240_000);
+
+const BIG_GHOST_PARTS = 40;
+const SMALL_GHOST_PARTS = 10;
+const FIT_MOVES = 6;
+const FIT_POSE = { x: 200, yLdu: 0, z: 120, rot: 1 } as const;
+const MATRIX_FLOATS = 16;
+const TRANSLATION_X = 12;
+const TRANSLATION_Z = 14;
+
+function heldParts(count: number): ChunkInstances {
+  const matrices = new Float32Array(count * IDENTITY.length);
+  for (let i = 0; i < count; i++) {
+    matrices.set(IDENTITY, i * IDENTITY.length);
+    matrices[i * IDENTITY.length + 3] = (i % 8) * PART_LDU;
+    matrices[i * IDENTITY.length + 11] = Math.floor(i / 8) * PART_LDU;
+  }
+  return {
+    originX: 0,
+    originZ: 0,
+    count,
+    partIndex: new Uint16Array(count),
+    colorIndex: new Uint16Array(count),
+    matrices,
+    studs: {
+      count: 0,
+      primitiveIndex: new Uint8Array(0),
+      colorIndex: new Uint16Array(0),
+      matrices: new Float32Array(0),
+    },
+  };
+}
+
+function activePartCounts(backend: ThreeSceneBackend): number[] {
+  return backend["ghostPartRows"].filter((row) => row.active).map((row) => row.mesh.count);
+}
+
+it("draws one fit copy beside a ghost whose row a bigger ghost used before, on every move, and drops it with no stale copies once the fit clears", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette(palette());
+  backend.setFarStuds([]);
+  backend.setGhost(heldParts(BIG_GHOST_PARTS));
+  backend.placeGhost(STEP_FROM.x, STEP_FROM.y, STEP_FROM.z, 0);
+  backend.placeFitGhost(FIT_POSE);
+  const big = activePartCounts(backend);
+  backend.placeFitGhost(null);
+  const bigCleared = activePartCounts(backend);
+  backend.setGhost(null);
+  backend.setGhost(heldParts(SMALL_GHOST_PARTS));
+  backend.placeGhost(STEP_FROM.x, STEP_FROM.y, STEP_FROM.z, 0);
+  const moves: number[][] = [];
+  for (let move = 0; move < FIT_MOVES; move++) {
+    backend.placeGhost(STEP_FROM.x + move * PART_LDU, STEP_FROM.y, STEP_FROM.z, 0);
+    backend.placeFitGhost(FIT_POSE);
+    moves.push(activePartCounts(backend));
+  }
+  const row = backend["ghostPartRows"].find((r) => r.active);
+  if (!row) throw new Error("the backend holds no ghost row");
+  const copy = row.mesh.instanceMatrix.array;
+  const lastMoveX = STEP_FROM.x + (FIT_MOVES - 1) * PART_LDU;
+  const copyWorldX = lastMoveX + (copy[SMALL_GHOST_PARTS * MATRIX_FLOATS + TRANSLATION_X] ?? 0);
+  const copyWorldZ = STEP_FROM.z + (copy[SMALL_GHOST_PARTS * MATRIX_FLOATS + TRANSLATION_Z] ?? 0);
+  backend.placeFitGhost(null);
+  backend.placeGhost(STEP_TO.x, STEP_TO.y, STEP_TO.z, 0);
+  const cleared = activePartCounts(backend);
+  const restored = row.mesh.instanceMatrix === row.matrices;
+
+  expect({ big, bigCleared, moves, copyWorldX, copyWorldZ, cleared, restored }).toEqual({
+    big: [2 * BIG_GHOST_PARTS],
+    bigCleared: [BIG_GHOST_PARTS],
+    moves: Array.from({ length: FIT_MOVES }, () => [2 * SMALL_GHOST_PARTS]),
+    copyWorldX: FIT_POSE.x,
+    copyWorldZ: FIT_POSE.z,
+    cleared: [SMALL_GHOST_PARTS],
+    restored: true,
+  });
+});
+
+it("moves a held ghost while its fit copy shows, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette(palette());
+  backend.setFarStuds([]);
+  backend.setGhost(heldParts(SMALL_GHOST_PARTS));
+  backend.placeGhost(STEP_FROM.x, STEP_FROM.y, STEP_FROM.z, 0);
+  backend.placeFitGhost(FIT_POSE);
+
+  const windows = windowsAtEveryRot((x, y, z, rot) => {
+    backend.placeGhost(x, y, z, rot);
+    backend.placeFitGhost(FIT_POSE);
+  });
+
+  expect({ counts: activePartCounts(backend), windows }).toEqual({
+    counts: [2 * SMALL_GHOST_PARTS],
+    windows: NOTHING_AT_EVERY_ROT,
+  });
+}, 240_000);

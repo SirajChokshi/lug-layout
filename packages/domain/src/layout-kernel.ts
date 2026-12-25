@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 45;
+export const LAYOUT_PROTOCOL = 51;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -297,6 +297,7 @@ const BAD_NETWORK_STAGING = -92;
 const NOTHING_HELD = -93;
 const NETWORK_END_WORDS = 3;
 const NETWORK_AMONG_WORDS = 2;
+export const NETWORK_SEAT_WORDS = 7;
 const NETWORK_COEFFICIENT_WORDS = 2;
 const ZETA_COEFFICIENTS = 8;
 const NETWORK_POSITION_WORDS = NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS;
@@ -413,7 +414,6 @@ const BRANCH_CHOICE_FLOATS = 12;
 const RUN_HEADER_WORDS = 3;
 const RUN_PLACEMENT_HEADER = 2;
 const NO_PARTNER = 0xffffffff;
-const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 const UNMEASURED_RAIL = "-";
 export const RAILS_MIXED = 2;
@@ -434,9 +434,22 @@ export interface KernelZetaPose {
   readonly heading: number;
 }
 
-export interface KernelEndMiss {
-  readonly kind: NonNullable<(typeof END_MISS_KINDS)[number]>;
-  readonly count: number;
+export interface KernelModelAt {
+  x: number;
+  z: number;
+  plates: number;
+  rot: number;
+}
+
+export interface KernelEndFit {
+  along: number;
+  aside: number;
+  rise: number;
+  turn: number;
+  quarter: number;
+  skewed: boolean;
+  fitted: boolean;
+  readonly fit: KernelModelAt;
 }
 
 export interface KernelPieceMove {
@@ -661,7 +674,7 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
-  readonly brr_layout_track_end_miss: Call;
+  readonly brr_layout_track_end_fit: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_rail_meetings: Call;
   readonly brr_layout_track_ladder: Call;
@@ -670,6 +683,7 @@ export interface LayoutExports {
   readonly brr_layout_track_plan: Call;
   readonly brr_layout_track_branch_side: Call;
   readonly brr_layout_track_straight_run: Call;
+  readonly brr_layout_track_descent: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -684,6 +698,7 @@ export interface LayoutExports {
   readonly brr_layout_envelope_check: Call;
   readonly brr_layout_envelope_resume: Call;
   readonly brr_layout_envelope_outline: Call;
+  readonly brr_layout_envelope_outline_routes: Call;
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_solver_new: Call;
   readonly brr_layout_solver_reach: Call;
@@ -748,6 +763,8 @@ export interface LayoutExports {
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
   readonly brr_layout_network_among: Call;
+  readonly brr_layout_network_seat_model: Call;
+  readonly brr_layout_network_seat: Call;
   readonly brr_layout_kind: Call;
   readonly brr_layout_lattice: Call;
   readonly brr_layout_place: Call;
@@ -830,7 +847,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
-  "brr_layout_track_end_miss",
+  "brr_layout_track_end_fit",
   "brr_layout_track_fit_miss",
   "brr_layout_track_rail_meetings",
   "brr_layout_track_ladder",
@@ -839,6 +856,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_plan",
   "brr_layout_track_branch_side",
   "brr_layout_track_straight_run",
+  "brr_layout_track_descent",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -853,6 +871,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_check",
   "brr_layout_envelope_resume",
   "brr_layout_envelope_outline",
+  "brr_layout_envelope_outline_routes",
   "brr_layout_envelope_drop",
   "brr_layout_solver_new",
   "brr_layout_solver_reach",
@@ -917,6 +936,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_joins",
   "brr_layout_network_members",
   "brr_layout_network_among",
+  "brr_layout_network_seat_model",
+  "brr_layout_network_seat",
   "brr_layout_kind",
   "brr_layout_lattice",
   "brr_layout_place",
@@ -1023,7 +1044,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
-    brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
+    brr_layout_track_end_fit: take("brr_layout_track_end_fit"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
@@ -1032,6 +1053,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_plan: take("brr_layout_track_plan"),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
+    brr_layout_track_descent: take("brr_layout_track_descent"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1046,6 +1068,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_envelope_check: take("brr_layout_envelope_check"),
     brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
+    brr_layout_envelope_outline_routes: take("brr_layout_envelope_outline_routes"),
     brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
     brr_layout_volumes_new: take("brr_layout_volumes_new"),
     brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
@@ -1110,6 +1133,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_network_joins: take("brr_layout_network_joins"),
     brr_layout_network_members: take("brr_layout_network_members"),
     brr_layout_network_among: take("brr_layout_network_among"),
+    brr_layout_network_seat_model: take("brr_layout_network_seat_model"),
+    brr_layout_network_seat: take("brr_layout_network_seat"),
     brr_layout_kind: take("brr_layout_kind"),
     brr_layout_lattice: take("brr_layout_lattice"),
     brr_layout_place: take("brr_layout_place"),
@@ -1339,12 +1364,73 @@ export interface KernelCandidates {
   setVotes(index: number, votes: number): void;
 }
 
+const SURFACES_MARK = 0x53555246;
+
+interface VolumeSurfaces {
+  readonly surfaces?: {
+    readonly vertices: Float32Array;
+    readonly indices: Uint32Array;
+    readonly meshes: Uint32Array;
+    readonly instanceMesh: Uint32Array;
+    readonly instanceMatrix: Float32Array;
+    readonly width: number;
+  };
+}
+
 export interface KernelVolumesShape {
   readonly cells: number;
   readonly groups: number;
   readonly entries: number;
   readonly turn: number;
   readonly sixteenthsUp: number;
+  readonly parts?: object;
+}
+
+const SURFACE_TAILS = new WeakMap<object, Uint32Array>();
+const NO_TAIL = new Uint32Array(0);
+
+function surfaceTail(carrier: object | undefined): Uint32Array {
+  if (!carrier) return NO_TAIL;
+  const known = SURFACE_TAILS.get(carrier);
+  if (known) return known;
+  const shared = (carrier as VolumeSurfaces).surfaces;
+  if (
+    !shared ||
+    shared.meshes.length === 0 ||
+    shared.instanceMesh.length === 0 ||
+    shared.width <= 0
+  ) {
+    SURFACE_TAILS.set(carrier, NO_TAIL);
+    return NO_TAIL;
+  }
+  const { vertices, indices, meshes, instanceMesh, instanceMatrix } = shared;
+  const words = new Uint32Array(
+    6 +
+      vertices.length +
+      indices.length +
+      meshes.length +
+      instanceMesh.length +
+      instanceMatrix.length,
+  );
+  const floats = new Float32Array(words.buffer);
+  words[0] = SURFACES_MARK;
+  words[1] = shared.width;
+  words[2] = vertices.length;
+  words[3] = indices.length;
+  words[4] = meshes.length;
+  words[5] = instanceMesh.length;
+  let at = 6;
+  floats.set(vertices, at);
+  at += vertices.length;
+  words.set(indices, at);
+  at += indices.length;
+  words.set(meshes, at);
+  at += meshes.length;
+  words.set(instanceMesh, at);
+  at += instanceMesh.length;
+  floats.set(instanceMatrix, at);
+  SURFACE_TAILS.set(carrier, words);
+  return words;
 }
 
 export interface KernelSnapWindow extends KernelPose {
@@ -1362,6 +1448,7 @@ const SEAM_MISSED = 4;
 const SEAM_ALONG = 5;
 const SEAM_ASIDE = 6;
 const SEAM_PLATES = 7;
+const SEAM_MISSED_COUNT = 0x7fffffff;
 
 export class KernelSeam {
   count = 0;
@@ -1370,6 +1457,7 @@ export class KernelSeam {
   places = new Int32Array(0);
   endsJoined = new Int32Array(0);
   endsMissed = new Int32Array(0);
+  missPinned = new Uint8Array(0);
   missAlongLdu = new Int32Array(0);
   missAsideLdu = new Int32Array(0);
   missPlates = new Int32Array(0);
@@ -1382,7 +1470,9 @@ export class KernelSeam {
       this.met[k] = rows[at + SEAM_MET] ?? 0;
       this.places[k] = rows[at + SEAM_PLACES] ?? 0;
       this.endsJoined[k] = rows[at + SEAM_JOINED] ?? 0;
-      this.endsMissed[k] = rows[at + SEAM_MISSED] ?? 0;
+      const missed = rows[at + SEAM_MISSED] ?? 0;
+      this.endsMissed[k] = missed & SEAM_MISSED_COUNT;
+      this.missPinned[k] = missed < 0 ? 1 : 0;
       this.missAlongLdu[k] = rows[at + SEAM_ALONG] ?? 0;
       this.missAsideLdu[k] = rows[at + SEAM_ASIDE] ?? 0;
       this.missPlates[k] = rows[at + SEAM_PLATES] ?? 0;
@@ -1396,6 +1486,7 @@ export class KernelSeam {
     this.places = new Int32Array(capacity);
     this.endsJoined = new Int32Array(capacity);
     this.endsMissed = new Int32Array(capacity);
+    this.missPinned = new Uint8Array(capacity);
     this.missAlongLdu = new Int32Array(capacity);
     this.missAsideLdu = new Int32Array(capacity);
     this.missPlates = new Int32Array(capacity);
@@ -1443,6 +1534,24 @@ export interface KernelKit {
   readonly minLengthLdu: number;
   readonly basisX: ArrayLike<number>;
   readonly basisZ: ArrayLike<number>;
+}
+
+const DESCENT_CANDIDATES = 3;
+const NO_DESCENT_OBSTACLES: ReadonlyArray<boolean> = [];
+
+export interface KernelDescent {
+  readonly kit: number;
+  readonly plates: number;
+  readonly risePerPiece: number;
+  readonly heading: number;
+  readonly obstacles: ReadonlyArray<boolean> | null;
+}
+
+export interface KernelDescentPlan {
+  readonly chosen: number;
+  readonly loopsAt: ReadonlyArray<number | null>;
+  readonly yPlates: Int16Array;
+  readonly rises: Int8Array;
 }
 
 export interface KernelClosureBegin {
@@ -2450,23 +2559,42 @@ export class LayoutKernel {
     return Uint8Array.from({ length: count * count }, (_, i) => words[at + i] ?? 0);
   }
 
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
+  trackEndFit(
+    model: KernelModelAt,
+    local: KernelZetaPose,
+    localPlates: number,
     open: KernelZetaPose,
     openPlates: number,
-  ): KernelEndMiss | null {
-    this.stagePositions(held, open);
-    const code = this.exports.brr_layout_track_end_miss(
-      held.heading,
-      heldPlates,
+    out: KernelEndFit,
+  ): boolean {
+    this.stagePositions(local, open);
+    const code = this.exports.brr_layout_track_end_fit(
+      local.heading,
+      localPlates,
       open.heading,
       openPlates,
+      model.x,
+      model.z,
+      model.plates,
+      model.rot,
     );
     if (code < 0) throw this.failure(code);
-    const kind = END_MISS_KINDS[code] ?? null;
-    if (kind === null) return null;
-    return { kind, count: this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0 };
+    if (code !== FIT_MISS_FOUND) return false;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const flags = words[at + 5] ?? 0;
+    out.along = words[at] ?? 0;
+    out.aside = words[at + 1] ?? 0;
+    out.rise = words[at + 2] ?? 0;
+    out.turn = words[at + 3] ?? 0;
+    out.quarter = words[at + 4] ?? 0;
+    out.skewed = (flags & 1) !== 0;
+    out.fitted = (flags & 2) !== 0;
+    out.fit.x = words[at + 6] ?? 0;
+    out.fit.z = words[at + 7] ?? 0;
+    out.fit.plates = words[at + 8] ?? 0;
+    out.fit.rot = words[at + 9] ?? 0;
+    return true;
   }
 
   trackFitMiss(
@@ -2766,6 +2894,32 @@ export class LayoutKernel {
         rise: ints[headingAt + 2] ?? 0,
       };
     });
+  }
+
+  trackDescent(descent: KernelDescent): KernelDescentPlan | null {
+    const obstacles = descent.obstacles ?? NO_DESCENT_OBSTACLES;
+    this.stageWords(Uint32Array.from(obstacles, (blocked) => (blocked ? 1 : 0)));
+    const count = this.exports.brr_layout_track_descent(
+      descent.kit,
+      descent.plates,
+      descent.risePerPiece,
+      descent.heading,
+      obstacles.length,
+    );
+    if (count < 0) throw this.failure(count);
+    if (count === 0) return null;
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const heights = out + 2 + DESCENT_CANDIDATES;
+    return {
+      chosen: ints[out + 1] ?? 0,
+      loopsAt: Array.from({ length: DESCENT_CANDIDATES }, (_, c) => {
+        const at = ints[out + 2 + c] ?? -1;
+        return at < 0 ? null : at;
+      }),
+      yPlates: Int16Array.from({ length: count }, (_, i) => ints[heights + 2 * i] ?? 0),
+      rises: Int8Array.from({ length: count }, (_, i) => ints[heights + 2 * i + 1] ?? 0),
+    };
   }
 
   private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
@@ -3358,6 +3512,14 @@ export class LayoutKernel {
     ).slice();
   }
 
+  envelopeOutlineRoutes(count: number): Uint32Array {
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_envelope_outline_routes() >>> 0,
+      count,
+    ).slice();
+  }
+
   envelopeDrop(handle: number): void {
     this.exports.brr_layout_envelope_drop(handle);
   }
@@ -3816,7 +3978,11 @@ export class LayoutKernel {
   }
 
   volumesLoad(world: number, key: number, staged: Uint32Array, shape: KernelVolumesShape): void {
-    this.stageWords(staged);
+    const tail = surfaceTail(shape.parts);
+    const at = this.exports.brr_layout_words(staged.length + tail.length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory.set(staged, at);
+    memory.set(tail, at + staged.length);
     this.volumes(
       this.exports.brr_layout_volumes_load(
         world,
@@ -4356,6 +4522,30 @@ export class LayoutKernel {
     const floats = columns.floats;
     for (let k = 0; k < columns.floatCount; k++) memory[from + k] = floats[k] ?? 0;
     this.stageLeadingWords(columns.words, columns.wordCount);
+  }
+
+  networkSeatModel(words: Uint32Array): Int32Array {
+    this.stageWords(words);
+    const count = this.exports.brr_layout_network_seat_model(words.length);
+    if (count < 0) throw this.failure(count);
+    const at = this.outAt();
+    return this.outSignedWords().slice(at, at + 2 * count);
+  }
+
+  networkSeat(pose: KernelPose, cells: number, out: Int32Array): boolean {
+    const found = this.exports.brr_layout_network_seat(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      cells,
+    );
+    if (found < 0) throw this.failure(found);
+    if (found === 0) return false;
+    const at = this.outAt();
+    const words = this.outSignedWords();
+    for (let k = 0; k < NETWORK_SEAT_WORDS; k++) out[k] = words[at + k] ?? 0;
+    return true;
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {

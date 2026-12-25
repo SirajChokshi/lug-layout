@@ -164,6 +164,10 @@ export class HeadlessBackend implements ISceneBackend {
     this.ghost = { x, z, rot };
     this.ghostPose.splice(0, this.ghostPose.length, x, yLdu, z, rot);
   }
+  fitGhost: { x: number; yLdu: number; z: number; rot: number } | null = null;
+  placeFitGhost(fit: { x: number; yLdu: number; z: number; rot: number } | null): void {
+    this.fitGhost = fit ? { ...fit } : null;
+  }
   selectionBoxes = 0;
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
     this.selectionBoxes = boxes.length;
@@ -178,7 +182,10 @@ export class HeadlessBackend implements ISceneBackend {
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.verdict = verdict;
   }
-  setPlanOverlays(): void {}
+  planOverlays = 0;
+  setPlanOverlays(overlays: ReadonlyArray<unknown>): void {
+    this.planOverlays = overlays.length;
+  }
   markers: ReadonlyArray<EdgeMarker> = [];
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.markers = markers;
@@ -213,8 +220,14 @@ export class HeadlessBackend implements ISceneBackend {
     this.vehicles.delete(vehicle);
     this.vehicleModels.delete(vehicle);
   }
-  setIssueBoxes(): void {}
-  setGuides(): void {}
+  issueBoxes = 0;
+  setIssueBoxes(boxes: ReadonlyArray<unknown>): void {
+    this.issueBoxes = boxes.length;
+  }
+  guides = 0;
+  setGuides(guides: ReadonlyArray<unknown>): void {
+    this.guides = guides.length;
+  }
   setVersionGuides(): void {}
   setNoteShapes(): void {}
   envelope: EnvelopeShape | null = null;
