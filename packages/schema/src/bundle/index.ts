@@ -277,6 +277,14 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     size: TrackPieceSize,
     partFrame: TrackPartFrame,
+    railTopLdu: v.optional(
+      v.pipe(
+        Finite,
+        v.description(
+          "how far the top of the piece's own rails is above its underside, measured on the part; a catalog piece without it stands at its system's straight",
+        ),
+      ),
+    ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
   }),
@@ -454,6 +462,12 @@ export const LibrarySeats = v.strictObject({
   unplaceable: v.array(v.string()),
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
+
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
 
 const modelSectionEntries = {
   name: v.string(),
@@ -1576,6 +1590,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
@@ -2594,6 +2609,7 @@ const ImportedTrackPiece = v.strictObject({
   ),
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
+  railTopAboveUndersideLdu: Finite,
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 

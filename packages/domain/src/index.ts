@@ -128,6 +128,9 @@ export {
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
 export {
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
@@ -645,10 +648,10 @@ export {
   type RestModel,
   type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
+export { layoutExportsFrom, type LayoutExports } from "./layout-exports.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
-  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   SUPPORT_ASSUMED,
   SUPPORT_HELD,
@@ -658,7 +661,6 @@ export {
   SUPPORT_UNANCHORED,
   type SupportAnchor,
   LayoutKernel,
-  layoutExportsFrom,
   type KernelBogie,
   type KernelClearance,
   type KernelGuide,
@@ -700,8 +702,6 @@ export {
   type FaceColumns,
   type KernelShapes,
   type StagedShapeCounts,
-  type LayoutExportName,
-  type LayoutExports,
   type KernelHeld,
   type PartLoad,
   type LayoutPluginInfo,

@@ -1,23 +1,20 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 
 use brick_compile::bake::ModelBaker;
 use brick_compile::compile::stud_primitives_from_table;
+use brick_compile_cli::library_records::LibraryRecords;
 use brick_compile_cli::{library_parts, read_json, strings, DirectoryLibrary, PART_EXTENSION};
-use brick_connect::{constants, FaceSection, SnapShape};
+use brick_layout::Gender;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_solid::cover::CoverShard;
 use brick_solid::lattice::{AxisPose, LatticeReceptor};
-use serde_json::{json, Value};
+use serde_json::json;
 
-const PACKAGES: [&str; 2] = ["connectivity", "connectors"];
-const PART_ID_PREFIX: &str = "ldraw:";
-const FEMALE: i64 = constants::gender::FEMALE as i64;
-const AXIS_FREE: i64 = constants::free::AXIS;
 const COLOUR: u32 = 4;
 const PARTS_A_BAKER: usize = 256;
 
@@ -51,75 +48,19 @@ fn parse_args() -> Result<Args, String> {
     })
 }
 
-struct Records {
-    root: PathBuf,
-    indexes: Vec<Value>,
-}
-
-impl Records {
-    fn open(root: &Path) -> Result<Records, String> {
-        let index = read_json(&root.join("library-connectors.json"))?;
-        let indexes = PACKAGES
-            .iter()
-            .map(|package| {
-                let file = index[*package]["file"]
-                    .as_str()
-                    .ok_or(format!("library-connectors.json names no {package} index"))?;
-                read_json(&root.join(file))
+fn receptors(records: &LibraryRecords, part: &str) -> Result<Vec<LatticeReceptor>, String> {
+    Ok(records
+        .faces(part)?
+        .on_axis
+        .into_iter()
+        .filter(|face| face.gender == Gender::Female)
+        .filter_map(|face| {
+            Some(LatticeReceptor {
+                pose: AxisPose::of_face(face.origin, face.axis.code())?,
+                shape: face.shape,
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok(Records {
-            root: root.to_path_buf(),
-            indexes,
         })
-    }
-
-    fn receptors(&self, part: &str) -> Result<Vec<LatticeReceptor>, String> {
-        let id = format!("{PART_ID_PREFIX}{part}");
-        let mut out = Vec::new();
-        for index in &self.indexes {
-            let Some(file) = index["parts"][&id]["file"].as_str() else {
-                continue;
-            };
-            let record = read_json(&self.root.join(file))?;
-            face_receptors(&record["faces"], &mut out);
-        }
-        Ok(out)
-    }
-}
-
-fn int(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
-}
-
-fn face_receptors(faces: &Value, out: &mut Vec<LatticeReceptor>) {
-    let Some(axes) = faces["axis"].as_array() else {
-        return;
-    };
-    for (k, axis) in axes.iter().enumerate() {
-        if int(&faces["gender"][k]) != FEMALE || int(axis) == AXIS_FREE {
-            continue;
-        }
-        let origin = [0, 1, 2].map(|i| int(&faces["origin"][k * 3 + i]) as i32);
-        let Some(pose) = AxisPose::of_face(origin, int(axis) as u8) else {
-            continue;
-        };
-        let from = int(&faces["sectionStart"][k]) as usize;
-        let count = int(&faces["sectionCount"][k]) as usize;
-        let sections: Vec<FaceSection> = (from..from + count)
-            .map(|s| FaceSection {
-                code: int(&faces["sectionCode"][s]) as u8,
-                size: faces["sectionSize"][s].as_f64().unwrap_or(0.0),
-                length: faces["sectionLength"][s].as_f64().unwrap_or(0.0),
-            })
-            .collect();
-        let group = faces["group"][k].as_str().filter(|g| !g.is_empty());
-        let caps = int(&faces["caps"][k]) as u8;
-        let slide = faces["slide"][k].as_bool().unwrap_or(false);
-        if let Ok(shape) = SnapShape::new(caps, slide, group, &sections) {
-            out.push(LatticeReceptor { pose, shape });
-        }
-    }
+        .collect())
 }
 
 struct Inputs {
@@ -131,7 +72,7 @@ struct Inputs {
 
 fn stands(
     baker: &mut ModelBaker<'_, DirectoryLibrary>,
-    records: &Records,
+    records: &LibraryRecords,
     part: &str,
 ) -> Result<bool, String> {
     let source = format!("1 {COLOUR} 0 0 0 1 0 0 0 1 0 0 0 1 {part}.dat\n");
@@ -150,7 +91,7 @@ fn stands(
             return Ok(false);
         };
         let id = instance.part.trim_end_matches(".dat").to_lowercase();
-        shapes.push(shape.with_receptors(records.receptors(&id)?));
+        shapes.push(shape.with_receptors(receptors(records, &id)?));
     }
     let drawn: Vec<&_> = shapes.iter().collect();
     let Ok(seated) = baker.seated(&model.instances, &drawn) else {
@@ -166,7 +107,7 @@ fn stands(
 fn shard(
     args: &Args,
     inputs: &Inputs,
-    records: &Records,
+    records: &LibraryRecords,
     parts: &[&str],
 ) -> Result<Vec<String>, String> {
     let library = DirectoryLibrary::new(&args.ldraw)?;
@@ -208,7 +149,7 @@ fn run(args: &Args) -> Result<usize, String> {
         .map(|reference| reference.trim_end_matches(PART_EXTENSION).to_lowercase())
         .collect();
     let ids: Vec<&str> = all.iter().map(String::as_str).collect();
-    let records = Records::open(&args.connectors)?;
+    let records = LibraryRecords::open(&args.connectors)?;
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let mut per: HashMap<usize, Vec<&str>> = HashMap::new();
     for (i, id) in ids.iter().enumerate() {
