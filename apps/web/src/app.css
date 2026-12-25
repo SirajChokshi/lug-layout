@@ -1132,6 +1132,13 @@ button.world-flag {
   padding: 0;
 }
 
+.builders-colour-plan {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
 .builder-add {
   margin-top: var(--space-4);
 }
@@ -1474,6 +1481,14 @@ button.world-flag {
 }
 
 .plan-warnings {
+  color: var(--status-warn);
+}
+
+.checks-held {
+  margin: 0;
+}
+
+.checks-glance.plan-warnings {
   color: var(--status-warn);
 }
 
@@ -2040,6 +2055,14 @@ button.plan-issue:hover {
   flex: none;
   width: 20px;
   height: 18px;
+}
+
+.builder-key-swatch {
+  box-sizing: border-box;
+  flex: none;
+  width: 20px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
 }
 
 .height-key-ground {

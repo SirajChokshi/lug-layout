@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { repositoryInputs } from "./repository.ts";
-import { EVERY_JOB, runScope, scopeOutputs, type RunScope } from "./run-scope.ts";
+import { EVERY_JOB, filesByCheck, runScope, scopeOutputs, type RunScope } from "./run-scope.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
@@ -22,6 +22,14 @@ const { values } = parseArgs({
   options: {
     files: { type: "string" },
     "workflow-before": { type: "string" },
+    "by-check": { type: "string" },
   },
 });
-process.stdout.write(`${scopeOutputs(scopeOf(values.files, values["workflow-before"]))}\n`);
+if (values["by-check"] !== undefined) {
+  const files = readFileSync(values["by-check"], "utf8")
+    .split("\n")
+    .filter((file) => file !== "");
+  process.stdout.write(
+    JSON.stringify(Object.fromEntries(filesByCheck(files, repositoryInputs(repoRoot)))),
+  );
+} else process.stdout.write(`${scopeOutputs(scopeOf(values.files, values["workflow-before"]))}\n`);

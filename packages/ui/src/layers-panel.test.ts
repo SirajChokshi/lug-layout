@@ -1,4 +1,10 @@
-import { EDITOR, LAYER_SERVICE, mainThreadModules } from "@brr/client";
+import {
+  EDITOR,
+  LAYER_SERVICE,
+  mainThreadModules,
+  type IEditor,
+  type ILayerService,
+} from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -17,6 +23,18 @@ function services() {
     }),
   );
   return { editor: container.get(EDITOR), layers: container.get(LAYER_SERVICE) };
+}
+
+function panel(editor: IEditor, layers: ILayerService, { readOnly = false, opening = false } = {}) {
+  return createElement(LayersPanel, {
+    editor,
+    layers,
+    readOnly,
+    opening,
+    open: true,
+    onOpenChange: () => undefined,
+    revealed: 0,
+  });
 }
 
 function focusedField(): HTMLInputElement {
@@ -77,17 +95,7 @@ function addLayer(kind: string, name: string | null): void {
 it("lists layers top first, and adds, hides, locks, renames, reorders and picks where new parts go, each edit one undo step", () => {
   const { editor, layers } = services();
   const depth = editor.snapshot().history.undoDepth;
-  const { container: root } = render(
-    createElement(LayersPanel, {
-      editor,
-      layers,
-      readOnly: false,
-      opening: false,
-      open: true,
-      onOpenChange: () => undefined,
-      revealed: 0,
-    }),
-  );
+  const { container: root } = render(panel(editor, layers));
   const glance = () => root.querySelector(".inspector-section-glance")?.textContent;
   const opened = shownRows(root);
 
@@ -144,17 +152,7 @@ it.each([
   },
 ])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
   const { editor, layers } = services();
-  const { container: root } = render(
-    createElement(LayersPanel, {
-      editor,
-      layers,
-      readOnly: true,
-      opening,
-      open: true,
-      onOpenChange: () => undefined,
-      revealed: 0,
-    }),
-  );
+  const { container: root } = render(panel(editor, layers, { readOnly: true, opening }));
 
   expect({
     enabled: Array.from(root.querySelectorAll("input, select, button")).filter(
@@ -170,17 +168,7 @@ it.each([
 
 it("keeps a layer's name when Escape cancels a rename and leaves the field, and renames it when Enter or leaving the field commits, each commit one undo step", () => {
   const { editor, layers } = services();
-  const { container: root } = render(
-    createElement(LayersPanel, {
-      editor,
-      layers,
-      readOnly: false,
-      opening: false,
-      open: true,
-      onOpenChange: () => undefined,
-      revealed: 0,
-    }),
-  );
+  const { container: root } = render(panel(editor, layers));
   const depth = editor.snapshot().history.undoDepth;
   const state = (field: HTMLInputElement) => ({
     rows: shownRows(root),
@@ -222,23 +210,15 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
 
 it("ends a rename in progress, keeping the name, when the world turns read-only, and doesn't reopen it when the world can change again", () => {
   const { editor, layers } = services();
-  const panel = (readOnly: boolean) =>
-    createElement(LayersPanel, {
-      editor,
-      layers,
-      readOnly,
-      opening: true,
-      open: true,
-      onOpenChange: () => undefined,
-      revealed: 0,
-    });
-  const { container: root, rerender } = render(panel(false));
+  const { container: root, rerender } = render(
+    panel(editor, layers, { readOnly: false, opening: true }),
+  );
   const depth = editor.snapshot().history.undoDepth;
   fireEvent.keyDown(partsLabel(), { key: "F2" });
   fireEvent.change(focusedField(), { target: { value: "Track bed" } });
-  rerender(panel(true));
+  rerender(panel(editor, layers, { readOnly: true, opening: true }));
   const readOnly = { field: root.querySelector("input") !== null, rows: shownRows(root) };
-  rerender(panel(false));
+  rerender(panel(editor, layers, { readOnly: false, opening: true }));
 
   expect({
     readOnly,
@@ -253,17 +233,7 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
 
 it("offers no layer to remove until one can go, keeps the base layer and the last notes layer, refuses a locked layer with its reason, and removes an empty one in one undo step", () => {
   const { editor, layers } = services();
-  const { container: root } = render(
-    createElement(LayersPanel, {
-      editor,
-      layers,
-      readOnly: false,
-      opening: false,
-      open: true,
-      onOpenChange: () => undefined,
-      revealed: 0,
-    }),
-  );
+  const { container: root } = render(panel(editor, layers));
   const none = offeredForRemoval();
   addLayer("Notes", "Notes");
   addLayer("Notes", "Labels");

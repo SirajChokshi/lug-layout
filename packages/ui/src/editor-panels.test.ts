@@ -179,6 +179,23 @@ function panelOffers() {
   };
 }
 
+const DRAGGING = {
+  kind: "move" as const,
+  dx: 0,
+  dz: 0,
+  refusal: null,
+  cause: null,
+  opensJoins: 0,
+  trackJoins: 0,
+  mixedRails: null,
+  placement: null,
+  leaves: [],
+  plan: [],
+  models: 1,
+  pieces: 0,
+  trains: 0,
+};
+
 it("offers the selection panel's position, rotation and grouping only when the arrows could move the selection, not while a train runs, the world is read-only or a drag is in hand, and Group only for two or more parts or groups, Ungroup only for a group", () => {
   const { editor, play, roster, layers } = services();
   const selecting = { ...editableSnapshot(editor), mode: "select" as const };
@@ -202,21 +219,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...selecting,
-        gesture: {
-          kind: "move",
-          dx: 0,
-          dz: 0,
-          refusal: null,
-          cause: null,
-          opensJoins: 0,
-          trackJoins: 0,
-          placement: null,
-          leaves: [],
-          plan: [],
-          models: 1,
-          pieces: 0,
-          trains: 0,
-        },
+        gesture: DRAGGING,
       },
       "idle",
     ),
@@ -255,21 +258,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...grouped,
-        gesture: {
-          kind: "move",
-          dx: 0,
-          dz: 0,
-          refusal: null,
-          cause: null,
-          opensJoins: 0,
-          trackJoins: 0,
-          placement: null,
-          leaves: [],
-          plan: [],
-          models: 2,
-          pieces: 0,
-          trains: 0,
-        },
+        gesture: { ...DRAGGING, models: 2 },
       },
       "idle",
     ),

@@ -152,6 +152,38 @@ describe("plan document", () => {
     });
   });
 
+  it("keeps who brings a table and who minds an aisle in the world, and leaves both out of a plan file, which has no builders", () => {
+    const document = goldenDocument();
+    const owned = {
+      ...SHOW_FLOOR,
+      footprint: {
+        ...SHOW_FLOOR.footprint,
+        tables: SHOW_FLOOR.footprint.tables.map((known) => ({ ...known, owner: 1 })),
+        aisles: [
+          {
+            id: "aisle-1",
+            name: "Crew",
+            side: "crew" as const,
+            rect: { x: 0, z: 800, width: 1524, depth: 600 },
+            owner: 0,
+          },
+        ],
+      },
+    };
+    const saved = withPlanState(document, {
+      regions: [owned],
+      activePlanId: null,
+      tableTypes: [],
+    });
+    const reopened = planStateOf(saved);
+    if (!reopened.ok) throw new Error("the saved plan doesn't reopen");
+    const [region] = reopened.value.regions;
+
+    expect(region?.footprint.tables[0]?.owner).toBe(1);
+    expect(region?.footprint.aisles[0]?.owner).toBe(0);
+    expect(JSON.stringify(planRecord(owned))).not.toContain("owner");
+  });
+
   it("keeps a table library in a world with no plans, and leaves it out once the library is empty", () => {
     const document: WorldDocument = { layers: [BASE_LAYER] };
     const club = {
