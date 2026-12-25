@@ -1541,6 +1541,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private scheduleSave(): void {
+    if (this.current && this.unsavedContent() && this.state.world?.save === "saved") {
+      this.setWorldView(this.current, { save: "saving" });
+    }
     this.syncUnsaved();
     if (this.saveScheduled) return;
     this.saveScheduled = true;
@@ -1551,9 +1554,6 @@ export class WorldSession implements IWorldSession {
   }
 
   private saveInTurn(): void {
-    if (this.current && this.unsavedContent() && this.state.world?.save === "saved") {
-      this.setWorldView(this.current, { save: "saving" });
-    }
     if (this.savesDuringAction === null) {
       void this.inFileQueue(() => this.saveNow());
     } else {
