@@ -54,12 +54,6 @@ function exactLdu(feature: Feature): boolean {
   return Number.isSafeInteger(feature.x) && Number.isSafeInteger(feature.z);
 }
 
-function attached(models: ReadonlyArray<SnapModel>, model: number, x: number, z: number) {
-  const placement = models[model]?.placement;
-  if (!placement) throw new Error(`no snap model ${model}`);
-  return modelEnd(placement, { x, z });
-}
-
 export function snapRulerEnd(
   x: number,
   z: number,
@@ -77,7 +71,7 @@ export function snapRulerEnd(
       if (distance > bestDistance || (best !== null && distance === bestDistance)) continue;
       bestDistance = distance;
       best = {
-        end: attached(models, m, feature.x, feature.z),
+        end: modelEnd(model.placement, { x: feature.x, z: feature.z }),
         x: feature.x,
         z: feature.z,
         kind: feature.kind,
@@ -89,9 +83,10 @@ export function snapRulerEnd(
   const studX = onStud(x);
   const studZ = onStud(z);
   const under = models.findIndex((model) => model.under);
-  if (under !== NO_SNAP_MODEL) {
+  const below = models[under];
+  if (below) {
     return {
-      end: attached(models, under, studX, studZ),
+      end: modelEnd(below.placement, { x: studX, z: studZ }),
       x: studX,
       z: studZ,
       kind: "stud",
