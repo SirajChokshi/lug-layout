@@ -173,6 +173,10 @@ async function respondSqlite(
   const range = parseRange(request.headers.get("range"), release.bytes);
   if (range.kind === "unsatisfiable") return rangeNotSatisfiable(release);
   const fresh = await sqliteFromStorage(env.CATALOG_RELEASES, release, request, range);
+  if (request.method === "HEAD") {
+    await fresh.body?.cancel();
+    return tagged(withoutBody(fresh), "MISS");
+  }
   if (fresh.status !== 200 || fresh.body === null) return tagged(fresh, "MISS");
   const [client, stored] = fresh.body.tee();
   context.waitUntil(edgeCache.put(new Request(cacheUrl), new Response(stored, fresh)));

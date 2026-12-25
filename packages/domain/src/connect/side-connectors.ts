@@ -102,7 +102,6 @@ function isLevel(axis: number): boolean {
 export class SideConnectors {
   private constructor(
     readonly count: number,
-    readonly connector: Uint32Array,
     readonly axis: Int8Array,
     readonly gender: Uint8Array,
     readonly endX: Float64Array,
@@ -136,6 +135,6 @@ export class SideConnectors {
       endX[k] = alongX ? end : (model.origin[c * VECTOR_FLOATS + X] ?? 0) / SIXTEENTHS_PER_LDU;
       endZ[k] = alongX ? (model.origin[c * VECTOR_FLOATS + Z] ?? 0) / SIXTEENTHS_PER_LDU : end;
     }
-    return new SideConnectors(count, connector, axis, gender, endX, endZ);
+    return new SideConnectors(count, axis, gender, endX, endZ);
   }
 }
