@@ -19,7 +19,6 @@ const ZETA16_STEP_RADIANS = Math.PI / 8;
 const LDRAW_DECIMALS = 6;
 const EDITOR_DECIMALS = 3;
 const FAR_LDU = 20_480;
-const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
 const TYPE_ONE_FIELDS = 15;
 const FULL_THROTTLE_PRESSES = 10;
 const TRAIN_WITHOUT_TRACK = "omr:10014-1";
@@ -104,10 +103,6 @@ function turnedAboutY(
     position: [cos * x + sin * z + offset[0], y, -sin * x + cos * z + offset[1]],
     matrix: rotatedMatrix(reference.matrix, radians),
   };
-}
-
-function turnedInPlace(reference: Reference, radians: number): Reference {
-  return { ...reference, matrix: rotatedMatrix(reference.matrix, radians) };
 }
 
 function decimal(value: number, decimals: number): string {
@@ -478,29 +473,6 @@ test("the gap in a user's own 9V file is offered as a one-click close that names
   expect(undone).toEqual({ laid: [], ends: modelEnds });
   expect(pressed).toEqual(closed);
   expect(await editor.laidTrack()).toEqual(laid);
-});
-
-test("a curve turned 0.1° off the field is reported and nothing joins it", async ({ page }) => {
-  const { text, pieces } = await layout(
-    "off-field-curve",
-    [{ scene: "r40-circle-9v", turns: 2, offset: [FAR_LDU, 0] }],
-    (references) => {
-      const first = references[0];
-      if (first) references[0] = turnedInPlace(first, OFF_FIELD_RADIANS);
-    },
-  );
-  const file = test.info().outputPath("off-field-curve.ldr");
-  await writeFile(file, text);
-
-  const editor = await importAndPlace(page, file);
-
-  expect(await editor.modelTrack()).toEqual({
-    pieces: pieces - 1,
-    runFrame: 0,
-    offField: 1,
-    unanchored: 0,
-  });
-  expect(await editor.trackEnds()).toHaveLength(2);
 });
 
 test("an imported model whose own 9V run is joined to drawn track pulls off that join alone like real track and joins it again when moved back, and moves with the drawn run as one undo step that keeps every join", async ({

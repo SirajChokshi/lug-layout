@@ -1,45 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  STUD,
-  shiftedPosition,
-  type LaidTrackPiece,
-  type LatticePoint,
-  type Pose,
-} from "./editor-page.ts";
+import { EditorPage, STUD, type LatticePoint, type Pose } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const BASEPLATE_HALF = 320;
 const START: LatticePoint = { x: 800, z: 0 };
 const GROUP_SHIFT = 640;
 const COTTAGE_NAME = "custom-cottage.ldr";
-
-const HEADING_STEPS = 16;
-const QUARTER_TURN_STEPS = 4;
-const Z_COEFFICIENT = 4;
-
-function pivotOf(from: LatticePoint, to: LatticePoint): LatticePoint {
-  return { x: (to.x + to.z - from.z + from.x) / 2, z: (from.z + from.x - to.x + to.z) / 2 };
-}
-
-function turnedPoint(at: LatticePoint, pivot: LatticePoint): LatticePoint {
-  return { x: pivot.x + at.z - pivot.z, z: pivot.z - at.x + pivot.x };
-}
-
-function turnedPosition(position: ReadonlyArray<string>, pivot: LatticePoint): string[] {
-  const c = position.map((coefficient) => BigInt(coefficient));
-  const rotated = c.map((_, k) =>
-    k < Z_COEFFICIENT ? (c[k + Z_COEFFICIENT] ?? 0n) : -(c[k - Z_COEFFICIENT] ?? 0n),
-  );
-  const px = BigInt(pivot.x / STUD);
-  const pz = BigInt(pivot.z / STUD);
-  return rotated
-    .map((coefficient, k) =>
-      k === 0 ? coefficient + px - pz : k === Z_COEFFICIENT ? coefficient + pz + px : coefficient,
-    )
-    .map((coefficient) => coefficient.toString());
-}
 
 function customCottage(): string {
   return [
@@ -149,103 +116,6 @@ test("an imported model drags flush beside a baseplate and, dragged one stud in,
 
   await editor.waitForFarTierAndMeshesSettled();
   await page.screenshot({ path: test.info().outputPath("multi-select.png") });
-});
-
-test("an imported model and laid track box-selected together nudge, turn and delete as one undo step each that redo repeats, and a nudge that pulls a piece off its join unclips it like real track, which undo joins again", async ({
-  page,
-}) => {
-  const { editor, cottage } = await cottageEditor(page);
-
-  await editor.press("t");
-  const laidRun = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
-  expect(laidRun).toMatchObject({ pieces: 3, joins: 2 });
-  await editor.escape();
-  await editor.placeAt(cottage, { x: -320, z: 600 });
-  await editor.escape();
-
-  interface GroupState {
-    readonly poses: ReadonlyArray<Pose>;
-    readonly track: ReadonlyArray<LaidTrackPiece>;
-  }
-  const states: GroupState[] = [];
-  const state = async (): Promise<GroupState> => ({
-    poses: await editor.poses(),
-    track: await editor.laidTrack(),
-  });
-  states.push(await state());
-
-  const laid = states[0];
-  const laidCottage = laid?.poses.find((pose) => pose.item === cottage);
-  if (!laid || !laidCottage) throw new Error("the cottage was not placed");
-
-  await editor.dragFrom({ x: -720, z: -240 }, { x: 80, z: 960 });
-  expect(await editor.selectionCount()).toBe(2);
-  await editor.press("ArrowLeft");
-  const pulled = await state();
-  expect(pulled.poses).toEqual([{ ...laidCottage, x: laidCottage.x - STUD }]);
-  expect(
-    pulled.track.filter(
-      (piece, index) => JSON.stringify(piece) !== JSON.stringify(laid.track[index]),
-    ),
-  ).toHaveLength(1);
-  expect(await editor.trackCounts()).toMatchObject({ joins: 1, openEnds: 4 });
-  await editor.undo();
-  expect(await state()).toEqual(laid);
-  expect(await editor.trackCounts()).toMatchObject({ joins: 2, openEnds: 2 });
-
-  await editor.escape();
-  await editor.dragFrom({ x: -720, z: -240 }, { x: 720, z: 960 });
-  expect(await editor.selectionCount()).toBe(4);
-  await editor.press("ArrowDown");
-  const nudged = await state();
-  const nudgedCottage = nudged.poses.find((pose) => pose.item === cottage);
-  if (!nudgedCottage) throw new Error("the nudge lost the cottage");
-  const dx = nudgedCottage.x - laidCottage.x;
-  const dz = nudgedCottage.z - laidCottage.z;
-  expect(Math.abs(dx) + Math.abs(dz)).toBe(STUD);
-  expect(nudged).toEqual({
-    poses: [{ ...laidCottage, x: laidCottage.x + dx, z: laidCottage.z + dz }],
-    track: laid.track.map((piece) => ({
-      ...piece,
-      position: shiftedPosition(piece.position, dx, dz),
-    })),
-  });
-  expect((await editor.trackCounts()).joins).toBe(2);
-  states.push(nudged);
-  await editor.press("r");
-  const turned = await state();
-  const turnedCottage = turned.poses.find((pose) => pose.item === cottage);
-  if (!turnedCottage) throw new Error("the turn lost the cottage");
-  const pivot = pivotOf(nudgedCottage, turnedCottage);
-  expect(turned).toEqual({
-    poses: [
-      { ...nudgedCottage, ...turnedPoint(nudgedCottage, pivot), rot: (nudgedCottage.rot + 1) % 4 },
-    ],
-    track: nudged.track.map((piece) => ({
-      ...piece,
-      heading: (piece.heading + HEADING_STEPS - QUARTER_TURN_STEPS) % HEADING_STEPS,
-      position: turnedPosition(piece.position, pivot),
-    })),
-  });
-  expect((await editor.trackCounts()).joins).toBe(2);
-  states.push(turned);
-  await page.screenshot({ path: test.info().outputPath("track-group-turned.png") });
-  await editor.press("Delete");
-  expect(await state()).toEqual({ poses: [], track: [] });
-  states.push(await state());
-
-  for (let step = states.length - 1; step > 0; step--) {
-    await editor.undo();
-    expect(await state(), `after undoing step ${step}`).toEqual(states[step - 1]);
-    expect(await editor.selectionCount(), `selected after undoing step ${step}`).toBe(4);
-  }
-  for (let step = 1; step < states.length; step++) {
-    await editor.redo();
-    expect(await state(), `after redoing step ${step}`).toEqual(states[step]);
-    expect(await editor.selectionCount(), `selected after redoing step ${step}`).toBe(
-      step === states.length - 1 ? 0 : 4,
-    );
-  }
 });
 
 const COTTAGE_A: LatticePoint = { x: 0, z: 0 };

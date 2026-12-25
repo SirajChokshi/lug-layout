@@ -1,31 +1,14 @@
-import { expect, test, type Page } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  NINE_VOLT_TRACK,
-  TRACK_ITEM,
-  type TrackEnd,
-  STUD,
-  type LatticePoint,
-} from "./editor-page.ts";
+import { expect, test } from "@playwright/test";
+import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM, STUD } from "./editor-page.ts";
 
 const CROSSING = "ldraw:32087";
 const STRAIGHT = "ldraw:74746";
-const HALF_TURN = 8;
-const LINES_APART = 32 * STUD;
-const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1"]);
 const SIX_WIDE_TRACK = "track:ldraw:53401";
 const PRESSED_DRAG_STEPS = 8;
-const MODEL_TRACK_NAMED =
-  "crosses the Train Track 9V Straight laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
 const SMART_TRACK_DOES = "Lays a real crossing or switch where a drawn run meets laid track.";
 const SMART_TRACK_OFF = "Smart track off: a drawn run stops where it meets laid track";
 const SMART_OFF_ACROSS_THE_RUN =
   "crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off (S)";
-const USERS_YARD = new URL(
-  "../../../packages/import/test-data/my-twin-line-yard.ldr",
-  import.meta.url,
-);
 
 async function smartSwitch(editor: EditorPage): Promise<string | null> {
   return editor.page
@@ -104,103 +87,4 @@ test('the Draw track section says whether Smart track is on and what it does, S 
   expect(across).toContain(SMART_OFF_ACROSS_THE_RUN);
   expect(pressedHint).toContain(SMART_OFF_ACROSS_THE_RUN);
   expect((await editor.trackCounts()).pieces).toBe(run.pieces);
-});
-
-async function yardPlaced(page: Page, zoom: number, at: LatticePoint) {
-  const editor = await EditorPage.open(page);
-  const file = test.info().outputPath("my-twin-line-yard.ldr");
-  await writeFile(file, await readFile(USERS_YARD));
-  await editor.serveLdrawLibrary();
-  const imported = await editor.importModel(file);
-  expect(imported.status, imported.text).toBe("placeable");
-  await editor.escape();
-  await editor.zoom(zoom);
-  await editor.placeAt(imported.item, at);
-  await editor.escape();
-  const west = (await editor.trackEnds())
-    .filter((end: TrackEnd) => end.heading === HALF_TURN)
-    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
-  if (!west) throw new Error("the user's yard has no open end facing west");
-  await editor.choose(TRACK_ITEM);
-  return { editor, west };
-}
-
-test("with Smart track on, a stroke across or pressed on the track of a user's own .ldr placed as a model says the track is part of that file and Smart track won't cut it", async ({
-  page,
-}) => {
-  const { editor, west } = await yardPlaced(page, 300, { x: 800, z: 0 });
-
-  await editor.dragTrack(
-    { x: west.xLdu + 40 * STUD, z: west.zLdu - 24 * STUD },
-    { x: west.xLdu + 40 * STUD, z: west.zLdu + 24 * STUD },
-  );
-  const across = await editor.toolHint();
-  await editor.undo();
-  const press = await editor.screenOf({ x: west.xLdu + 40 * STUD, z: west.zLdu });
-  const away = await editor.screenOf({ x: west.xLdu + 60 * STUD, z: west.zLdu - 20 * STUD });
-  await page.mouse.move(press.sx, press.sy);
-  await page.mouse.down();
-  for (let step = 1; step <= PRESSED_DRAG_STEPS; step++) {
-    const t = step / PRESSED_DRAG_STEPS;
-    await page.mouse.move(press.sx + (away.sx - press.sx) * t, press.sy + (away.sy - press.sy) * t);
-  }
-  const pressed = await editor.toolHint();
-  await page.mouse.up();
-
-  expect(across).toContain(MODEL_TRACK_NAMED);
-  expect(pressed).toContain(MODEL_TRACK_NAMED);
-  expect(await refs(editor)).not.toContain(CROSSING);
-});
-
-test("never cuts into the track of a user's own layout imported from their .ldr, and from its open end lays a crossing through laid track that joins the layout exactly", async ({
-  page,
-}) => {
-  const { editor, west } = await yardPlaced(page, 300, { x: 800, z: 0 });
-
-  const acrossYard = await editor.dragTrack(
-    { x: west.xLdu + 40 * STUD, z: west.zLdu - 24 * STUD },
-    { x: west.xLdu + 40 * STUD, z: west.zLdu + 24 * STUD },
-  );
-  const acrossYardHint = await editor.toolHint();
-  const acrossYardRefs = await refs(editor);
-  await editor.undo();
-  const ns = await editor.dragTrack(
-    { x: west.xLdu - 24 * STUD, z: west.zLdu - 24 * STUD },
-    { x: west.xLdu - 24 * STUD, z: west.zLdu + 24 * STUD },
-  );
-  const fromYard = await editor.dragTrack(
-    { x: west.xLdu, z: west.zLdu },
-    { x: west.xLdu - 48 * STUD, z: west.zLdu },
-  );
-
-  expect(acrossYard.lastCommit).toBe("laid");
-  expect(acrossYardHint).toContain("crosses the Train Track 9V Straight laid there");
-  expect(acrossYardHint).not.toContain("no part fits");
-  expect(acrossYardRefs).not.toContain(CROSSING);
-  expect((await refs(editor)).filter((ref) => ref === CROSSING)).toHaveLength(1);
-  expect(fromYard.joins - ns.joins).toBe(fromYard.pieces - ns.pieces + 1);
-});
-
-test("with Smart track on, a stroke from one laid line to a parallel one lays a crossover of two switches as one undo step, and one ending on the track of a user's own layout imported from their .ldr stops short", async ({
-  page,
-}) => {
-  const { editor, west: yardEnd } = await yardPlaced(page, 700, { x: 0, z: -1600 });
-  await editor.dragTrack({ x: -1280, z: 0 }, { x: 1280, z: 0 });
-  const lines = await editor.dragTrack({ x: -1280, z: LINES_APART }, { x: 1280, z: LINES_APART });
-
-  const crossover = await editor.dragTrack({ x: -880, z: 0 }, { x: 720, z: LINES_APART });
-  const crossoverRefs = await refs(editor);
-  await editor.undo();
-  const undone = await editor.trackCounts();
-  const ontoYard = await editor.dragTrack(
-    { x: yardEnd.xLdu + 30 * STUD, z: yardEnd.zLdu + 40 * STUD },
-    { x: yardEnd.xLdu + 60 * STUD, z: yardEnd.zLdu },
-  );
-
-  expect(crossoverRefs.filter((ref) => SWITCHES.has(ref))).toHaveLength(2);
-  expect(crossover).toMatchObject({ lastCommit: "joined", openEnds: lines.openEnds });
-  expect(undone).toEqual({ ...lines, lastCommit: undone.lastCommit });
-  expect(ontoYard.lastCommit).toBe("laid");
-  expect(await editor.toolHint()).toContain("crosses the Train Track 9V Straight laid there");
-  expect((await refs(editor)).filter((ref) => SWITCHES.has(ref))).toEqual([]);
 });

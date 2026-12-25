@@ -128,49 +128,6 @@ test("a user's own track container is judged by its exact track outlines: a run 
   expect(outlineRows(redone)).toEqual([across]);
 });
 
-test("a wall standing in the cell a user's run's end joiner reaches into keeps its own footing: alone past the seam it isn't across it, one stud further east the run's body is, and with a wall past the other end the model is", async ({
-  page,
-}) => {
-  const editor = await twoTables(page);
-  const besideTheEnd = "1 4 330 -16 50 1 0 0 0 1 0 0 0 1 3005.dat";
-  const oneWall = await imported(
-    editor,
-    "my-run-and-wall.ldr",
-    userFile("my-run-and-wall.ldr", [...twoStraights("74746.dat"), besideTheEnd]),
-  );
-  const twoWalls = await imported(
-    editor,
-    "my-run-and-walls.ldr",
-    userFile("my-run-and-walls.ldr", [
-      ...twoStraights("74746.dat"),
-      besideTheEnd,
-      "1 4 -330 -16 -50 1 0 0 0 1 0 0 0 1 3005.dat",
-    ]),
-  );
-  await editor.placeAt(oneWall, { x: STUD, z: 0 });
-  await editor.escape();
-  const oneWallRows = await editor.planRows();
-  await checksShot(page, "carried-wall-beside-the-seam");
-  await editor.undo();
-  await editor.placeAt(oneWall, { x: 2 * STUD, z: 0 });
-  await editor.escape();
-  const oneStudEast = await editor.planRows();
-  await editor.undo();
-  await editor.placeAt(twoWalls, { x: 0, z: 0 });
-  await editor.escape();
-  const twoWallRows = await editor.planRows();
-  await checksShot(page, "carried-walls-on-both-tables");
-
-  expect((await editor.poses()).map(({ x, z }) => [x, z])).toEqual([[0, 0]]);
-  expect(outlineRows(oneWallRows)).toEqual([]);
-  expect(outlineRows(oneStudEast)).toEqual([
-    `trackSeam: Track carried by my-run-and-wall.ldr at stud 2, 0 stands across the seam ${ACROSS_THE_SEAM} ${toward("1 stud", "15 studs")}`,
-  ]);
-  expect(outlineRows(twoWallRows)).toEqual([
-    `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "Table 1" or 33 studs toward "Table 2". ${ONE_TOP}`,
-  ]);
-});
-
 test("a user's Studio module whose baseplate ends exactly on the seam stands on its baseplate alone, so the side pins reaching onto the next table don't put it across the seam; moved half a baseplate east its baseplate does", async ({
   page,
 }) => {

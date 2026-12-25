@@ -27,7 +27,11 @@ const PHONE_VIEWPORTS = [
 
 const POINTERS = [
   { name: "fine", hasTouch: false, viewports: [COMPACT_VIEWPORT, WIDE_VIEWPORT] },
-  { name: "coarse", hasTouch: true, viewports: [COMPACT_VIEWPORT, ...PHONE_VIEWPORTS] },
+  {
+    name: "coarse",
+    hasTouch: true,
+    viewports: [COMPACT_VIEWPORT, WIDE_VIEWPORT, ...PHONE_VIEWPORTS],
+  },
 ] as const;
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
