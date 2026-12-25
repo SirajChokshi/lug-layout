@@ -136,6 +136,7 @@ export interface SmartRoute {
   readonly replaces: Replacements;
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
+  readonly fitGhost?: SmartFit | null;
   readonly goal: Pose16 | null;
 }
 
@@ -171,6 +172,7 @@ interface CrossedAt {
   readonly crossed: Crossed | null;
   readonly missed: SideMiss | null;
   readonly miss: ReadonlyArray<Reason>;
+  readonly ghost: SmartFit | null;
 }
 
 interface Ranked {
@@ -478,10 +480,24 @@ export class SmartRun {
           const noFit = stepped.missed ?? this.noFitAt(kind, through, branched ? leaving : null);
           const miss = stepped.missed ? NO_FIT_MISS : stepped.miss;
           if (moves.length === 0 && kind !== "leave" && goal === null) {
-            const stopped = this.stoppedShort(runStart, segment, base, noFit, miss);
+            const stopped = this.stoppedShort(
+              runStart,
+              segment,
+              base,
+              noFit,
+              miss,
+              stepped.missed ? null : stepped.ghost,
+            );
             if (stopped) return stopped;
           }
-          return this.refused(runStart, segment.blocker, base, noFit, miss);
+          return this.refused(
+            runStart,
+            segment.blocker,
+            base,
+            noFit,
+            miss,
+            stepped.missed ? null : stepped.ghost,
+          );
         }
         if (!fixed) runStart = crossed.start;
         if (kind === "leave") branched = true;
@@ -571,6 +587,7 @@ export class SmartRun {
     base: number,
     noFit: NoFit,
     fitMiss: ReadonlyArray<Reason>,
+    fitGhost: SmartFit | null,
   ): SmartRoute | null {
     if (segment.moves.length === 0 || segment.joined) return null;
     return {
@@ -583,6 +600,7 @@ export class SmartRun {
       replaces: NO_REPLACEMENTS,
       noFit,
       fitMiss,
+      fitGhost,
       goal: null,
     };
   }
@@ -593,6 +611,7 @@ export class SmartRun {
     base: number,
     noFit: NoFit | null,
     fitMiss: ReadonlyArray<Reason>,
+    fitGhost: SmartFit | null = null,
   ): SmartRoute {
     return {
       start,
@@ -604,6 +623,7 @@ export class SmartRun {
       replaces: NO_REPLACEMENTS,
       noFit,
       fitMiss,
+      fitGhost,
       goal: null,
     };
   }
@@ -795,17 +815,24 @@ export class SmartRun {
         },
         missed: null,
         miss: NO_FIT_MISS,
+        ghost: null,
       };
     }
+    const measured = kind === "cross" && from.fixed ? this.fitMiss(from.anchor, tried) : null;
     return {
       crossed: null,
       missed,
-      miss: kind === "cross" && from.fixed ? this.fitMiss(from.anchor, tried) : NO_FIT_MISS,
+      miss: measured?.reasons ?? NO_FIT_MISS,
+      ghost: measured?.fit ?? null,
     };
   }
 
-  private fitMiss(anchor: Pose16, fits: ReadonlyArray<SmartFit>): ReadonlyArray<Reason> {
+  private fitMiss(
+    anchor: Pose16,
+    fits: ReadonlyArray<SmartFit>,
+  ): { readonly reasons: ReadonlyArray<Reason>; readonly fit: SmartFit | null } {
     let best: ReadonlyArray<Reason> = NO_FIT_MISS;
+    let nearest: SmartFit | null = null;
     let bestNudge = Number.POSITIVE_INFINITY;
     for (const fit of fits) {
       for (const connector of fit.carries) {
@@ -828,9 +855,10 @@ export class SmartRun {
           reasons.push({ code, subjects, count: missed.along });
         }
         best = reasons;
+        nearest = fit;
       }
     }
-    return best;
+    return { reasons: best, fit: nearest };
   }
 
   private leadOf(

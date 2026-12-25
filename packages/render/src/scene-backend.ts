@@ -229,6 +229,13 @@ export interface GhostVerdict {
   readonly precise: boolean;
 }
 
+export interface FitGhostPose {
+  readonly x: number;
+  readonly yLdu: number;
+  readonly z: number;
+  readonly rot: number;
+}
+
 export type TrackEndKind = "open" | "gap" | "target" | "joinable";
 
 export interface TrackEndMarker {
@@ -395,6 +402,7 @@ export interface ISceneBackend {
     sides?: GhostSideMarks | null,
   ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
+  placeFitGhost(fit: FitGhostPose | null): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;

@@ -130,6 +130,7 @@ export class AimedBackend implements ISceneBackend {
   placeGhost(): void {
     this.clock.published();
   }
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}

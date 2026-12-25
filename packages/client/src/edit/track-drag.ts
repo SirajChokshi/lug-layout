@@ -34,6 +34,7 @@ import {
   type NoFit,
   type Replacements,
   type SideMiss,
+  type SmartFit,
   type SmartRoute,
   type SmartRun,
 } from "./smart-run.ts";
@@ -214,6 +215,7 @@ export interface DragRoute {
   readonly replaces: Replacements;
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
+  readonly fitGhost: SmartFit | null;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -766,6 +768,7 @@ export class TrackDrag {
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
       noFit: smart?.noFit ?? null,
       fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
+      fitGhost: smart?.fitGhost ?? null,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;

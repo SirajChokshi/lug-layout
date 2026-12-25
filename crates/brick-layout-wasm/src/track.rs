@@ -1,8 +1,8 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
-    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
+    end_fit, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
+    ClosureEnds, EndAt, Frame, KitFrames, ModelAt, Outcome, PieceMove, Placed, Step, Turnout,
     HEADINGS,
 };
 
@@ -10,11 +10,7 @@ use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
 use crate::state::State;
 use crate::STATE;
 
-pub const END_MISS_NONE: i32 = 0;
-pub const END_MISS_HIGHER: i32 = 1;
-pub const END_MISS_LOWER: i32 = 2;
-pub const END_MISS_TURNED: i32 = 3;
-pub const END_MISS_SHORT: i32 = 4;
+pub const END_FIT_NONE: i32 = 0;
 pub const FIT_MISS_NONE: i32 = 0;
 pub const FIT_MISS_FOUND: i32 = 1;
 pub const CLOSURE_EXACT: i32 = 0;
@@ -247,8 +243,8 @@ impl State {
         laid.len() as i32
     }
 
-    pub fn track_end_miss(&mut self, held: [i32; 2], open: [i32; 2]) -> i32 {
-        let (Some(held_at), Some(open_at)) = (
+    pub fn track_end_fit(&mut self, local: [i32; 2], open: [i32; 2], model: [i32; 4]) -> i32 {
+        let (Some(local_at), Some(open_at)) = (
             self.words.get(..POSITION_WORDS).and_then(position_of),
             self.words.get(POSITION_WORDS..).and_then(position_of),
         ) else {
@@ -259,19 +255,39 @@ impl State {
             heading: i64::from(heading),
             plates: i64::from(plates),
         };
-        let (code, count) = match end_miss(&at(held_at, held), &at(open_at, open)) {
-            None => return END_MISS_NONE,
-            Some(EndMiss::Higher(plates)) => (END_MISS_HIGHER, plates),
-            Some(EndMiss::Lower(plates)) => (END_MISS_LOWER, plates),
-            Some(EndMiss::Turned(sixteenths)) => (END_MISS_TURNED, sixteenths),
-            Some(EndMiss::Short(studs)) => (END_MISS_SHORT, studs),
-        };
-        let Ok(count) = u32::try_from(count) else {
+        let [x, z, plates, rot] = model.map(i64::from);
+        if !(0..4).contains(&rot) {
             return BAD_TRACK_STAGING;
+        }
+        let Some(found) = end_fit(
+            &ModelAt { x, z, plates, rot },
+            &at(local_at, local),
+            &at(open_at, open),
+        ) else {
+            return END_FIT_NONE;
         };
+        let fit = found.fit.unwrap_or(ModelAt { x, z, plates, rot });
+        let values = [
+            found.along,
+            found.aside,
+            found.rise,
+            found.turn,
+            found.quarter,
+            i64::from(found.skewed) | (i64::from(found.fit.is_some()) << 1),
+            fit.x,
+            fit.z,
+            fit.plates,
+            fit.rot,
+        ];
         self.out.clear();
-        self.out.push(count);
-        code
+        for value in values {
+            let Ok(value) = i32::try_from(value) else {
+                self.out.clear();
+                return BAD_TRACK_STAGING;
+            };
+            self.out.push(value.cast_unsigned());
+        }
+        FIT_MISS_FOUND
     }
 
     pub fn track_fit_miss(
@@ -596,16 +612,24 @@ pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
 }
 
-#[allow(unsafe_code)]
+#[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
-pub extern "C" fn brr_layout_track_end_miss(
-    held_heading: i32,
-    held_plates: i32,
+pub extern "C" fn brr_layout_track_end_fit(
+    local_heading: i32,
+    local_plates: i32,
     open_heading: i32,
     open_plates: i32,
+    model_x: i32,
+    model_z: i32,
+    model_plates: i32,
+    model_rot: i32,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
-        state.track_end_miss([held_heading, held_plates], [open_heading, open_plates])
+        state.track_end_fit(
+            [local_heading, local_plates],
+            [open_heading, open_plates],
+            [model_x, model_z, model_plates, model_rot],
+        )
     })
 }
 

@@ -53,6 +53,7 @@ import {
   ConsistLayout,
   consistPoseProblem,
   type AppliedEdit,
+  type KernelModelAt,
   type AppliedGroupChange,
   type ConsistHandle,
   type ConsistAnchor,
@@ -459,6 +460,7 @@ import {
   type SupportAfter,
   type TrackBlock,
   type TrackDrawing,
+  type TrackFitMiss,
   type TrackPieceHit,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -8338,6 +8340,13 @@ export class Editor implements IEditor, IEditedWorld {
         ? drawing.openEndsJoining(heldOpenEnds(carried, frame, pose.yPlates))
         : NO_END_TARGETS,
     );
+    const fit =
+      drawing && carried && frame && this.active
+        ? this.carriedTrackMiss(this.active, pose)?.trackFit
+        : null;
+    this.backend.placeFitGhost(
+      fit ? { x: fit.x, yLdu: fit.yPlates * PLATE_LDU, z: fit.z, rot: fit.rot } : null,
+    );
   }
 
   private showJoinTargets(targets: ReadonlyArray<number>): void {
@@ -8350,6 +8359,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private releaseHeldJoins(): void {
+    this.backend.placeFitGhost(null);
     if (this.heldJoinTargets === NO_END_TARGETS) return;
     this.heldJoinTargets = NO_END_TARGETS;
     this.tracks.clearEnds();
@@ -11180,13 +11190,20 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const frame = latticeFrame(pose.x, pose.z, pose.rot);
     if (!frame) return null;
-    let miss: Reason | null = null;
+    let miss: TrackFitMiss | null = null;
+    const model: KernelModelAt = {
+      x: pose.x / STUD_LDU,
+      z: pose.z / STUD_LDU,
+      plates: pose.yPlates,
+      rot: pose.rot,
+    };
     for (const end of carried.openEnds) {
       const placed = composePose16(frame, end.pose);
       const yPlates = pose.yPlates + end.yPlates;
       if (drawing.meetsOpenEnd(placed, yPlates)) continue;
-      miss = drawing.nearMiss(placed, yPlates);
-      if (miss) break;
+      const found = drawing.modelNearMiss(model, end.pose, end.yPlates, placed);
+      if (found && (miss === null || (miss.fit === null && found.fit !== null))) miss = found;
+      if (miss?.fit) break;
     }
     missed.track = carried;
     missed.drawing = drawing;
@@ -11195,7 +11212,7 @@ export class Editor implements IEditor, IEditedWorld {
     missed.z = pose.z;
     missed.yPlates = pose.yPlates;
     missed.rot = pose.rot;
-    missed.miss = miss ? { trackMiss: miss } : null;
+    missed.miss = miss ? { trackMiss: miss.reasons, trackFit: miss.fit } : null;
     return missed.miss;
   }
 

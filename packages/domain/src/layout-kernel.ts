@@ -332,16 +332,28 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
-const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
 }
 
-export interface KernelEndMiss {
-  readonly kind: NonNullable<(typeof END_MISS_KINDS)[number]>;
-  readonly count: number;
+export interface KernelModelAt {
+  x: number;
+  z: number;
+  plates: number;
+  rot: number;
+}
+
+export interface KernelEndFit {
+  along: number;
+  aside: number;
+  rise: number;
+  turn: number;
+  quarter: number;
+  skewed: boolean;
+  fitted: boolean;
+  readonly fit: KernelModelAt;
 }
 
 export interface KernelPieceMove {
@@ -435,7 +447,7 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
-  readonly brr_layout_track_end_miss: Call;
+  readonly brr_layout_track_end_fit: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_closure_begin: Call;
@@ -590,7 +602,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
-  "brr_layout_track_end_miss",
+  "brr_layout_track_end_fit",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
   "brr_layout_closure_begin",
@@ -769,7 +781,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
-    brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
+    brr_layout_track_end_fit: take("brr_layout_track_end_fit"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
@@ -1793,23 +1805,42 @@ export class LayoutKernel {
     this.exports.brr_layout_track_kit_drop(handle);
   }
 
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
+  trackEndFit(
+    model: KernelModelAt,
+    local: KernelZetaPose,
+    localPlates: number,
     open: KernelZetaPose,
     openPlates: number,
-  ): KernelEndMiss | null {
-    this.stagePositions(held, open);
-    const code = this.exports.brr_layout_track_end_miss(
-      held.heading,
-      heldPlates,
+    out: KernelEndFit,
+  ): boolean {
+    this.stagePositions(local, open);
+    const code = this.exports.brr_layout_track_end_fit(
+      local.heading,
+      localPlates,
       open.heading,
       openPlates,
+      model.x,
+      model.z,
+      model.plates,
+      model.rot,
     );
     if (code < 0) throw this.failure(code);
-    const kind = END_MISS_KINDS[code] ?? null;
-    if (kind === null) return null;
-    return { kind, count: this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0 };
+    if (code !== FIT_MISS_FOUND) return false;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const flags = words[at + 5] ?? 0;
+    out.along = words[at] ?? 0;
+    out.aside = words[at + 1] ?? 0;
+    out.rise = words[at + 2] ?? 0;
+    out.turn = words[at + 3] ?? 0;
+    out.quarter = words[at + 4] ?? 0;
+    out.skewed = (flags & 1) !== 0;
+    out.fitted = (flags & 2) !== 0;
+    out.fit.x = words[at + 6] ?? 0;
+    out.fit.z = words[at + 7] ?? 0;
+    out.fit.plates = words[at + 8] ?? 0;
+    out.fit.rot = words[at + 9] ?? 0;
+    return true;
   }
 
   trackFitMiss(
