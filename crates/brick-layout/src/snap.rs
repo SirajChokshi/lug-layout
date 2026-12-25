@@ -8,11 +8,12 @@ use crate::connector::Connector;
 use crate::exact_pose::{Pose, COEFFICIENTS, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, PoseLattice};
-use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
+use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 
 pub const CANDIDATES: usize = 16;
 const CELL_SIXTEENTHS: f64 = (CHUNK_LDU * SIXTEENTHS_PER_LDU) as f64;
 const HALF_TURN: u8 = HEADINGS / 2;
+const FARTHEST_SCREEN_BOUND: f64 = 4096.0 * STUD_SIXTEENTHS as f64;
 
 type Point = (i64, [i64; COEFFICIENTS]);
 type Cell = (i64, i64);
@@ -25,6 +26,40 @@ pub struct SnapQuery {
     pub reach_behind: f64,
     pub rise: i64,
     pub target: Option<(PlacementId, u32)>,
+    pub screen: Option<ScreenReach>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenReach {
+    pub x_to_x: f64,
+    pub z_to_x: f64,
+    pub x_to_y: f64,
+    pub z_to_y: f64,
+    pub px: f64,
+}
+
+impl ScreenReach {
+    fn px_of(&self, dx: f64, dz: f64) -> f64 {
+        planar_length(
+            self.x_to_x * dx + self.z_to_x * dz,
+            self.x_to_y * dx + self.z_to_y * dz,
+        )
+    }
+
+    fn ground_bound(&self) -> f64 {
+        let (a, b, c, d) = (self.x_to_x, self.z_to_x, self.x_to_y, self.z_to_y);
+        let xx = a * a + c * c;
+        let zz = b * b + d * d;
+        let xz = a * b + c * d;
+        let half = (xx + zz) / 2.0;
+        let spread = planar_length((xx - zz) / 2.0, xz);
+        let least = (half - spread).max(0.0).sqrt();
+        if least > 0.0 {
+            (self.px / least).min(FARTHEST_SCREEN_BOUND)
+        } else {
+            FARTHEST_SCREEN_BOUND
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -343,21 +378,17 @@ fn free_pose(cursor: &Pose, anchor: Option<&Connector>) -> Pose {
     let Some(anchor) = anchor else {
         return *cursor;
     };
-    let local = anchor.frame;
-    let heading = i64::from(cursor.heading()) + i64::from(HALF_TURN) - i64::from(local.heading());
-    let turned = zeta16::rotate(&local.position(), heading);
-    Pose::new(
-        zeta16::subtract(&cursor.position(), &turned),
-        heading,
-        cursor.height() - local.height(),
-    )
+    cursor.carrying(anchor.frame, i64::from(HALF_TURN))
 }
 
 impl Snapper<'_> {
     pub(crate) fn solve(&self, query: &SnapQuery, out: &mut Candidates) {
         out.clear();
         let free = free_pose(&query.cursor, query.anchor.and_then(|a| self.held.get(a)));
-        let reach = query.reach.max(query.reach_behind);
+        let reach = match query.screen {
+            Some(screen) => query.reach_behind.max(screen.ground_bound()),
+            None => query.reach.max(query.reach_behind),
+        };
         for (held, connector) in self.held.iter().enumerate() {
             let reaching = Reaching {
                 held: held as u32,
@@ -435,8 +466,7 @@ impl Snapper<'_> {
         if turns.is_empty() {
             return;
         }
-        let local = connector.frame;
-        let height = placed.frame.height() - local.height();
+        let height = placed.frame.height() - connector.frame.height();
         if (height - free.height()).abs() > query.rise {
             return;
         }
@@ -444,26 +474,29 @@ impl Snapper<'_> {
         let (dx, dz) = (at[0] - target[0], at[1] - target[1]);
         let gap = planar_length(dx, dz);
         let outward = self.directions[usize::from(placed.frame.heading())];
-        let limit = if dx * outward[0] + dz * outward[1] >= 0.0 {
-            query.reach
-        } else {
-            query.reach_behind
+        let ahead = dx * outward[0] + dz * outward[1] >= 0.0;
+        let (within, order) = match query.screen {
+            Some(screen) => {
+                let px = screen.px_of(dx, dz);
+                (gap <= query.reach_behind || (ahead && px <= screen.px), px)
+            }
+            None => (
+                gap <= if ahead {
+                    query.reach
+                } else {
+                    query.reach_behind
+                },
+                gap,
+            ),
         };
-        if (query.target.is_none() && gap > limit) || out.ranks_below_every_slot(gap) {
+        if (query.target.is_none() && !within) || out.ranks_below_every_slot(order) {
             return;
         }
         for turn in 0..HEADINGS {
             if !turns.contains(turn) {
                 continue;
             }
-            let heading =
-                i64::from(placed.frame.heading()) + i64::from(turn) - i64::from(local.heading());
-            let turned = zeta16::rotate(&local.position(), heading);
-            let pose = Pose::new(
-                zeta16::subtract(&placed.frame.position(), &turned),
-                heading,
-                height,
-            );
+            let pose = placed.frame.carrying(connector.frame, i64::from(turn));
             if !self.lattice.admits(&pose) {
                 continue;
             }
@@ -473,9 +506,64 @@ impl Snapper<'_> {
                 placement: world.placement[slot],
                 target: world.index[slot],
                 joins: 0,
-                gap,
+                gap: order,
                 turned: turned_by(free.heading(), pose.heading()),
             });
+        }
+    }
+}
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const STREAMS: u64 = 4_000;
+    const OFFERS: u64 = 90;
+    const POSES: u64 = 40;
+    const GAPS: u64 = 6;
+
+    fn offered(seed: u64) -> Candidate {
+        let mixed = (seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let drawn = mixed ^ (mixed >> 29);
+        Candidate {
+            pose: Pose::new([(drawn % POSES) as i64; COEFFICIENTS], 0, 0),
+            gap: (drawn / POSES % GAPS) as f64,
+            turned: (drawn / (POSES * GAPS) % 3) as u8,
+            held: (drawn / (POSES * GAPS * 3) % 4) as u32,
+            ..NO_CANDIDATE
+        }
+    }
+
+    #[test]
+    fn keeps_the_best_offer_of_each_pose_and_the_best_sixteen_poses_in_order() {
+        for stream in 0..STREAMS {
+            let mut kept = Candidates::default();
+            let mut best: HashMap<Pose, Candidate> = HashMap::new();
+            for offer in 0..OFFERS {
+                let candidate = offered(stream * OFFERS + offer);
+                kept.offer(candidate);
+                let known = best.entry(candidate.pose).or_insert(candidate);
+                if rank(&candidate, known).is_lt() {
+                    *known = candidate;
+                }
+            }
+            let mut ranks: Vec<Candidate> = best.into_values().collect();
+            ranks.sort_by(rank);
+            let kept: Vec<_> = kept
+                .as_slice()
+                .iter()
+                .map(|c| (c.gap, c.turned, c.held))
+                .collect();
+            let ranks: Vec<_> = ranks
+                .iter()
+                .map(|c| (c.gap, c.turned, c.held))
+                .take(CANDIDATES)
+                .collect();
+            assert_eq!(kept, ranks, "stream {stream}");
         }
     }
 }

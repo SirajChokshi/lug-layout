@@ -24,7 +24,7 @@ import {
 import { inject, injectable } from "inversify";
 import { LAYOUT_CLOSURES, LAYOUT_LINK } from "../tokens.ts";
 import type { LayoutClosureKernel } from "./layout-closure-kernel.ts";
-import type { LayoutLink } from "./layout-link.ts";
+import type { LayoutLink, LayoutTrackEngine } from "./layout-link.ts";
 
 const ZETA_WORDS = 8;
 const NO_REFS: NetworkRefs = { partner: () => null, pointHolders: () => [] };
@@ -37,6 +37,7 @@ export interface NetworkRefs {
 }
 
 export interface ILaidTrack extends NetworkAmongKernel {
+  trackEngine(): LayoutTrackEngine;
   trackStuddedRest(
     studlessTops: number,
     outline: Float64Array,
@@ -113,6 +114,12 @@ export class LayoutLaidTrack implements ILaidTrack {
     const key = `ladder ${JSON.stringify(ladder, (_name, value: unknown) => (typeof value === "bigint" ? `${value}n` : value))}`;
     const answer = this.link.engineAnswer(key, (ticket) => ({ op: "ladder", ticket, ladder }));
     return answer.kind === "ladder" ? answer.laid : NO_LAID;
+  }
+
+  trackEngine(): LayoutTrackEngine {
+    const engine = this.link.trackEngine();
+    engine.among = this;
+    return engine;
   }
 
   syncLaid(members: ReadonlyArray<NetworkMember>): void {

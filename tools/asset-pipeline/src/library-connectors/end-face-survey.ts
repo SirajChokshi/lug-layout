@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withMeasuredRails } from "../track/native-track.ts";
 
 export const LIBRARY_END_FACES = "tools/asset-pipeline/library-end-faces.json";
 
@@ -21,6 +22,9 @@ interface SurveyRow {
   readonly faceEnds?: number;
   readonly placed?: PlacedCatalogTrack["pieces"];
   readonly error?: string;
+  readonly subplacements?: ReadonlyArray<unknown>;
+  readonly looseRail?: boolean;
+  readonly refusal?: string;
 }
 
 async function partNames(libraryRoot: string): Promise<ReadonlyArray<string>> {
@@ -50,7 +54,7 @@ function surveyShard(
       }
       resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ReadonlyArray<SurveyRow>);
     });
-    child.stdin.end(JSON.stringify({ op: "library-survey", ...request, parts }));
+    child.stdin.end(JSON.stringify(withMeasuredRails({ op: "library-survey", ...request, parts })));
   });
 }
 
@@ -92,6 +96,15 @@ export async function surveyEndFaces(inputs: SurveyInputs): Promise<LibraryEndFa
     parts: rows.filter((row) => (row.faceEnds ?? 0) > 0).map((row) => partId(row.part)),
     unreadable: rows.flatMap((row) =>
       row.error === undefined ? [] : [{ part: partId(row.part), error: row.error }],
+    ),
+    subplacements: rows.flatMap((row) =>
+      row.subplacements === undefined || row.subplacements.length === 0
+        ? []
+        : [{ part: partId(row.part), placements: row.subplacements }],
+    ),
+    looseRails: rows.filter((row) => row.looseRail === true).map((row) => partId(row.part)),
+    refusals: rows.flatMap((row) =>
+      row.refusal === undefined ? [] : [{ part: partId(row.part), reason: row.refusal }],
     ),
     placed: rows.flatMap((row) => {
       const part = partId(row.part);

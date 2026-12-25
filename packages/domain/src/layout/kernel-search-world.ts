@@ -25,6 +25,10 @@ import {
   writeNetworkCoefficient,
   writeNetworkHeading,
   writeNetworkPose,
+  ownedEndsWords,
+  writeOwnedEnds,
+  type KernelModelTable,
+  type ModelJobResult,
   stagedBodyWords,
   stagedRestWords,
   stagedVolumeWords,
@@ -44,6 +48,7 @@ import {
   type WalkSolver,
 } from "./kernel-placement-walk.ts";
 import type { StagedBody, StagedModel } from "./layout-protocol.ts";
+import { withInstanceRotations } from "../instance-rotations.ts";
 
 export const SETTLED_AT_ONCE = 0;
 
@@ -91,6 +96,10 @@ export interface BodyFacts extends PlaceableColumns {
   readonly technic: ReadonlyArray<PartTechnic | null>;
   readonly studParts: StudSources["parts"];
   readonly primitiveBoxes: ReadonlyArray<Float64Array>;
+  readonly table?: KernelModelTable;
+  readonly prebuiltVolumes?: ModelJobResult;
+  readonly prebuiltStuds?: ModelJobResult;
+  readonly prebuiltBoxes?: ModelJobResult;
 }
 
 const NO_PLACEMENT = -1;
@@ -106,6 +115,8 @@ const WORLD_TRACK_RUN = -1;
 const FIRST_RUN_FRAME = 0x20000000;
 const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
+const EDIT_HEADER_WORDS = 4;
+const NO_GENERATION = -1;
 const NOT_STRANDED: Stranding = { kind: "none" };
 
 export function placementChoice(): PlacementChoice {
@@ -418,6 +429,7 @@ export interface WorldBody {
   readonly model: WorldModel;
   readonly staged: StagedBody;
   readonly volumes: StagedBody;
+  readonly studs: { readonly model: object };
 }
 
 interface Placed {
@@ -428,8 +440,19 @@ interface Placed {
   readonly sequence: number;
 }
 
-export function worldModel(staged: StagedModel, transient = false): WorldModel {
+function endsOf(model: WorldModel) {
+  const track = model.staged.track;
   return {
+    trackEndCount: model.trackEndCount,
+    trackHeading: track.endHeading,
+    trackPosition: track.endPosition,
+    trackYPlates: track.endYPlates,
+    trackInstance: track.endInstance,
+  };
+}
+
+export function worldModel(staged: StagedModel, transient = false): WorldModel {
+  const model: WorldModel = {
     staged,
     transient,
     count: staged.count,
@@ -444,6 +467,8 @@ export function worldModel(staged: StagedModel, transient = false): WorldModel {
     trackEndCount: staged.trackEndCount,
     trackPieces: { count: staged.track.pieceCount },
   };
+  if (staged.matrices) withInstanceRotations(model, staged.matrices);
+  return model;
 }
 
 function before(a: Placed, b: Placed): boolean {
@@ -635,7 +660,12 @@ function stagedBodyOf(given: WorldBody | PlacementBody): WorldBody {
     restTops: rest.tops,
     restBlocks: rest.blocks,
   };
-  const body = { model: stagedModelOf(given.model), staged, volumes: staged };
+  const body = {
+    model: stagedModelOf(given.model),
+    staged,
+    volumes: staged,
+    studs: { model: {} },
+  };
   stagedBodies.set(given, body);
   return body;
 }
@@ -833,7 +863,7 @@ export class KernelSearchWorld {
   }
 
   body(staged: StagedBody, model: StagedModel): WorldBody {
-    return { model: worldModel(model), staged, volumes: staged };
+    return { model: worldModel(model), staged, volumes: staged, studs: { model: {} } };
   }
 
   followShapes(source: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {
@@ -868,7 +898,14 @@ export class KernelSearchWorld {
     const key = this.nextKey++;
     if (this.shapeSource) this.shapes.copyFrom(this.shapeSource);
     this.kernel.mirror(this.shapes);
-    this.kernel.volumesBody(this.bodies, key, volumes, body.staged.body, body.staged.body.length);
+    this.kernel.volumesBody(
+      this.bodies,
+      key,
+      volumes,
+      body.staged.body,
+      body.staged.body.length,
+      body,
+    );
     this.bodyKeys.set(body, key);
     return key;
   }
@@ -1148,6 +1185,7 @@ export class KernelSearchWorld {
     this.kernel.restInsert(this.rests, placement, this.restKey(body.staged), at);
     const placed: Placed = { item, body, model: body.model, pose: at, sequence: this.sequence++ };
     this.placed.set(placement, placed);
+    this.ownEnds(placement, body.model);
     while (this.records.length < placement) this.records.push(undefined);
     this.records[placement] = placed;
     this.edits++;
@@ -1167,6 +1205,7 @@ export class KernelSearchWorld {
     this.kernel.networkRemoveOwner(placement);
     this.holes.remove(placement);
     this.placed.delete(placement);
+    this.disownEnds(placement);
     this.records[placement] = undefined;
     this.edits++;
   }
@@ -1184,6 +1223,7 @@ export class KernelSearchWorld {
       sequence: this.sequence++,
     });
     this.fixedOwners.push(owner);
+    this.ownEnds(owner, model);
     this.edits++;
   }
 
@@ -1193,6 +1233,7 @@ export class KernelSearchWorld {
     this.kernel.solverRemove(this.solverHandle, this.modelKey(fixed.model), FIXED_POSE, owner);
     this.kernel.networkRemoveOwner(owner);
     this.fixed.delete(owner);
+    this.disownEnds(owner);
     const at = this.fixedOwners.indexOf(owner);
     if (at >= 0) this.fixedOwners.splice(at, 1);
     this.edits++;
@@ -1216,6 +1257,8 @@ export class KernelSearchWorld {
       this.kernel.restClear(this.rests);
       this.placed.clear();
       this.fixed.clear();
+      this.ownedEnds.clear();
+      this.pendingEnds.clear();
       this.edits++;
     }
     this.records.length = 0;
@@ -1586,6 +1629,87 @@ export class KernelSearchWorld {
     const placed = this.placed.get(placement) ?? this.fixed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
     return placed;
+  }
+
+  slantedOf(body: WorldBody): object {
+    this.bodyKey(body);
+    return body.studs.model;
+  }
+
+  boxSeat(model: WorldModel, rot: number, ray: Float64Array, reach: number, out: Int32Array) {
+    return this.kernel.solverBoxSeat(
+      this.solverHandle,
+      this.modelKey(model),
+      rot,
+      ray,
+      reach,
+      null,
+      out,
+    );
+  }
+
+  recheckNeighbours(owner: number): Int32Array {
+    return this.kernel.volumesRecheck(this.bodies, owner);
+  }
+
+  heldBy(asked: Int32Array): Int32Array {
+    if (this.withheld.size === 0) this.kernel.solverRestore(this.solverHandle);
+    return this.editCheck("support", asked);
+  }
+
+  private readonly ownedEnds = new Map<number, WorldModel>();
+  private readonly pendingEnds = new Set<number>();
+  private endsGeneration = NO_GENERATION;
+
+  private ownEnds(owner: number, model: WorldModel): void {
+    if (model.trackEndCount === 0) {
+      this.disownEnds(owner);
+      return;
+    }
+    this.ownedEnds.set(owner, model);
+    this.pendingEnds.add(owner);
+  }
+
+  private disownEnds(owner: number): void {
+    if (this.ownedEnds.delete(owner)) this.pendingEnds.add(owner);
+  }
+
+  private editCheck(op: "support", payload: Int32Array): Int32Array {
+    let words = EDIT_HEADER_WORDS;
+    for (const owner of this.pendingEnds) {
+      const model = this.ownedEnds.get(owner);
+      words += model === undefined ? 2 : ownedEndsWords(endsOf(model));
+    }
+    const staging = this.kernel.editsStaging(words + payload.length);
+    const view = staging.words;
+    let at = staging.at;
+    view[at++] = this.solverHandle;
+    view[at++] = this.rests;
+    view[at++] = this.bodies;
+    view[at++] = this.pendingEnds.size;
+    for (const owner of this.pendingEnds) {
+      const model = this.ownedEnds.get(owner);
+      if (model === undefined) {
+        view[at++] = owner;
+        view[at++] = 0;
+      } else at = writeOwnedEnds(view, at, owner, endsOf(model));
+    }
+    for (let i = 0; i < payload.length; i++) view[at + i] = payload[i] ?? 0;
+    const answered = this.kernel.edits(op, words + payload.length);
+    const rows = this.kernel.rows(answered);
+    const generation = (rows[0] ?? 0) >>> 0;
+    this.pendingEnds.clear();
+    if (generation !== this.endsGeneration) {
+      const stale = this.endsGeneration !== NO_GENERATION;
+      this.endsGeneration = generation;
+      if (stale && this.ownedEnds.size > 0) {
+        for (const owner of this.ownedEnds.keys()) this.pendingEnds.add(owner);
+        return this.editCheck(op, payload);
+      }
+    }
+    const out = new Int32Array(answered - 1);
+    for (let i = 0; i < out.length; i++) out[i] = rows[i + 1] ?? 0;
+    return out;
   }
 
   holdingMates(placement: number, holders: Set<number> = new Set()): number {

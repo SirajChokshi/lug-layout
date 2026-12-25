@@ -1,3 +1,4 @@
+import { useDraftText } from "./use-draft-text.ts";
 import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
@@ -38,6 +39,7 @@ import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
+import { SelectionJoins } from "./selection-joins.tsx";
 import {
   useEffect,
   useId,
@@ -417,7 +419,9 @@ function AssemblyChildren({
               <span className="assembly-child-meta">
                 {child.kind === "vehicle" ? "vehicle · " : ""}
                 {partsText(child.parts)}
-                {child.pieces > 0 ? ` · ${child.pieces} pieces` : ""}
+                {child.pieces > 0
+                  ? ` · ${child.pieces} ${child.pieces === 1 ? "piece" : "pieces"}`
+                  : ""}
               </span>
             </button>
           </li>
@@ -622,7 +626,7 @@ function ReplaceWith({
   return (
     <form
       className="selection-actions selection-replace"
-      aria-label="Replace with another model"
+      aria-label="Replace with another"
       onSubmit={onReplace}
     >
       <select
@@ -667,7 +671,9 @@ interface LabelFieldsProps {
 }
 
 function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const name = useDraftText(labels.name ?? "", (draft, eventTimeMs) =>
+    editor.labelSelection({ name: draft }, eventTimeMs),
+  );
   const named = labels.target !== "models";
   return (
     <div className="selection-labels">
@@ -678,21 +684,10 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
           </span>
           <input
             type="text"
-            value={draft ?? labels.name ?? ""}
             placeholder={labels.unnamed}
             maxLength={editor.worldNameMaxLength}
             disabled={disabled}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onBlur={(event) => {
-              if (draft !== null && draft !== (labels.name ?? "")) {
-                editor.labelSelection({ name: draft }, event.timeStamp);
-              }
-              setDraft(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setDraft(labels.name ?? "");
-              if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
-            }}
+            {...name}
           />
         </label>
       )}
@@ -798,6 +793,7 @@ export function SelectionPanel({
           )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {snapshot.selectionJoins !== null && <SelectionJoins joins={snapshot.selectionJoins} />}
           {levers.length > 0 && (
             <p className="selection-switch" data-lever={levers.join(" ")}>
               {setLeversText(levers)}
@@ -810,7 +806,7 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
@@ -950,7 +946,7 @@ export function SelectionPanel({
           )}
         </div>
       )}
-      {single && primary.kind === "model" && (
+      {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {placed && (
@@ -977,7 +973,7 @@ export function EditorFooter({
     <footer className="editor-footer">
       {children}
       <p className="status-legal">
-        {`${disclaimer} `}
+        <span className="status-legal-text">{`${disclaimer} `}</span>
         <CreditLinks />
       </p>
     </footer>

@@ -38,10 +38,6 @@ interface Placing {
   readonly owner: number;
 }
 
-function collectSetupGarbage(): void {
-  globalThis.gc?.();
-}
-
 async function queueSettled(editor: IEditor): Promise<void> {
   while (editor.snapshot().queuedPlacement !== null) {
     await new Promise<void>((resolve) => {
@@ -137,7 +133,6 @@ it(
       finder.withdraw(placing.model, placing.pose, placing.owner);
       finder.insert(placing.model, placing.pose, placing.owner);
     };
-    collectSetupGarbage();
     const windows = allocationWindows(withdrawAndReinsert, {
       windowCalls: REINSERTS_PER_WINDOW,
       warmWindows: WARM_WINDOWS,

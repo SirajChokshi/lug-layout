@@ -100,6 +100,12 @@ export function importSkips(
       count: 1,
     });
   }
+  for (const line of report.damagedLines) {
+    list.share(REASON.damagedLine, {
+      subject: { kind: SUBJECT.modelLine, id: `line ${line}`, name: `line ${line}` },
+      count: 1,
+    });
+  }
   for (const part of report.parts) {
     const why = partReason(part);
     if (why === null || part.instances === 0) continue;
@@ -134,6 +140,7 @@ export type ImportedFileResult =
       readonly file: string;
       readonly item: string;
       readonly listedAs: string | null;
+      readonly recognisedAs?: string;
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
     }
@@ -178,9 +185,13 @@ export function fileImportAction(file: string): OutcomeAction {
 
 export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
   const [only] = results;
-  return results.length === 1 && only !== undefined
-    ? fileImportAction(only.file)
-    : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  if (results.length !== 1 || only === undefined) {
+    return { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  }
+  const action = fileImportAction(only.file);
+  return only.kind === "added" && only.recognisedAs !== undefined
+    ? { ...action, done: `${action.done} as ${only.recognisedAs}` }
+    : action;
 }
 
 function realSetUnreadReason(

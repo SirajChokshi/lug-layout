@@ -4,6 +4,7 @@ import {
   type BodyFacts,
   type CellVolumes,
   type ConnectorTable,
+  type KernelModelTable,
   type LatticePose,
   type LayoutCursor,
   type LayoutWords,
@@ -47,6 +48,7 @@ export interface IPlacementSearch {
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces?: ReadonlyArray<ModelTrackPiece>,
+    table?: KernelModelTable,
   ): ModelConnectors;
   add(placement: number, body: PlacementBody, pose: LatticePose, onTable: boolean): void;
   remove(placement: number): void;
@@ -98,6 +100,8 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number, holders?: Set<number>): number;
+  heldBy(asked: Int32Array, count: number, connections: Int32Array): void;
+  recheckNeighbours(placement: number): Int32Array;
   matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
@@ -184,8 +188,9 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+    table?: KernelModelTable,
   ): ModelConnectors {
-    const model = this.mating.model(parts, instances, trackEnds, trackPieces);
+    const model = this.mating.model(parts, instances, trackEnds, trackPieces, table);
     this.link.registerModel(model, {
       tables: parts,
       instances,
@@ -547,6 +552,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const holding = answer.next();
     if (holders) readInto(answer, holders);
     return holding;
+  }
+
+  heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
+    this.link.heldBy(asked, count, connections);
+  }
+
+  recheckNeighbours(placement: number): Int32Array {
+    return this.link.recheckNeighbours(placement);
   }
 
   matedPartners(placement: number, out: Set<number>): void {

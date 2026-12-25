@@ -5,6 +5,18 @@ import {
   LAYOUT_BATCH,
   LAYOUT_EDIT,
   LAYOUT_PROTOCOL,
+  TRACK_ENGINE,
+  readValue,
+  writeValue,
+  TrackDrag,
+  PLAN_PIECE_WORDS,
+  PLAN_PIECE_FLOATS,
+  PLAN_ROOM_FLOATS,
+  TRACK_DRAG_RAMP_KIT,
+  TRACK_DRAG_RAMP_BAND,
+  TRACK_DRAG_RAMP_DRAG,
+  type LayoutKernel,
+  type ModelJob,
   SOLID_MATRIX_WORDS,
   LayoutCursor,
   LayoutWords,
@@ -20,6 +32,16 @@ import {
   type EnvelopeReply,
   type EngineCall,
   type EngineReply,
+  type EditorAnswer,
+  type SlantedOpening,
+  type KernelConnectorModel,
+  type TileAlignInput,
+  type TilingInput,
+  type StagedModelTable,
+  type BoundsGrowth,
+  type KernelRiding,
+  type KernelPose,
+  instanceRotations,
   type RoadCall,
   type CellVolumes,
   type LayoutAskOp,
@@ -65,12 +87,24 @@ function journaled(request: LayoutRequest): boolean {
     case "envelopes":
       return true;
     case "engine":
-      return (
-        request.call.op === "supportSet" ||
-        request.call.op === "supportRemove" ||
-        request.call.op === "supportClear" ||
-        request.call.op === "supportReplace"
-      );
+      switch (request.call.op) {
+        case "supportSet":
+        case "supportRemove":
+        case "supportClear":
+        case "supportReplace":
+        case "heldBy":
+        case "slantedHold":
+        case "slantedRelease":
+        case "slantedParts":
+        case "unseatableWarm":
+        case "unseatableRelease":
+        case "unseatableCopy":
+        case "holdFootprints":
+        case "releaseFootprints":
+          return true;
+        default:
+          return false;
+      }
     case "batch":
     case "recycle":
       return false;
@@ -140,6 +174,7 @@ function stagedModel(model: ModelConnectors): ModelDefinition["staged"] {
       endYPlates: model.trackYPlates,
       endInstance: model.trackInstance,
     },
+    matrices: instanceRotations(model),
   };
 }
 
@@ -151,6 +186,56 @@ export class LayoutPending extends Error {
 }
 
 export const LAYOUT_PENDING = new LayoutPending();
+
+const EDITOR_TICKETS = 256;
+
+function connectorModelCopy(model: KernelConnectorModel): KernelConnectorModel {
+  return {
+    owner: model.owner,
+    pose: {
+      x: model.pose.x,
+      z: model.pose.z,
+      yPlates: model.pose.yPlates,
+      rot: model.pose.rot,
+    },
+    shift: [model.shift[0], model.shift[1], model.shift[2]],
+    connectors: { count: model.connectors.count, floats: model.connectors.floats.slice() },
+    sites: { count: model.sites.count, floats: model.sites.floats.slice() },
+  };
+}
+
+function connectorKey(model: KernelConnectorModel): string {
+  return [
+    model.owner,
+    model.pose.x,
+    model.pose.z,
+    model.pose.yPlates,
+    model.pose.rot,
+    model.shift.join(","),
+    model.connectors.count,
+    model.connectors.floats.join(","),
+    model.sites.count,
+    model.sites.floats.join(","),
+  ].join(";");
+}
+
+function stagedKey(staged: StagedModelTable): string {
+  const jobs = (staged.jobs ?? [])
+    .map(
+      (job) =>
+        `${job.op},${job.a},${job.b},${job.c},${job.words.join(",")},${job.floats.join(",")}`,
+    )
+    .join("|");
+  return [
+    staged.parts,
+    staged.faces,
+    staged.instances,
+    staged.submodels,
+    staged.words.join(","),
+    staged.floats.join(","),
+    jobs,
+  ].join(";");
+}
 
 export function isLayoutPending(error: unknown): boolean {
   return error === LAYOUT_PENDING;
@@ -468,6 +553,10 @@ export class LayoutLink {
   private supportSettling = false;
   private supportChanged = false;
   private nextEngineTicket = 1;
+  private editorEpoch = 0;
+  private readonly editorTickets = new Map<string, number>();
+  private readonly editorAnswers = new Map<number, EditorAnswer>();
+  private editorCachedEpoch = "";
   private readonly engineTickets = new Map<string, number>();
   private readonly engineAnswers = new Map<number, EngineReply>();
   private epoch = 0;
@@ -677,6 +766,9 @@ export class LayoutLink {
     this.turnFollowUp = false;
     this.mainShapeOfWorker.length = 0;
     this.engineTickets.clear();
+    this.editorTickets.clear();
+    this.editorAnswers.clear();
+    this.editorEpoch++;
     this.engineAnswers.clear();
     this.supportAnswer = null;
     this.supportSettling = false;
@@ -764,6 +856,11 @@ export class LayoutLink {
       case "support":
         this.owedReplies--;
         this.supportAnswer = reply;
+        this.arrive();
+        return;
+      case "editor":
+        this.owedReplies--;
+        this.editorAnswers.set(reply.ticket, reply.answer);
         this.arrive();
         return;
       case "studdedRest":
@@ -1295,7 +1392,296 @@ export class LayoutLink {
   supportEdit(call: EngineCall): void {
     if (this.current.state !== "loaded" && !this.recovering) return;
     this.supportChanged = true;
+    this.editorEpoch++;
     this.engine(call);
+  }
+
+  private editorEdit(call: EngineCall): void {
+    this.editorEpoch++;
+    this.engine(call);
+  }
+
+  private editorQuery(key: string, call: (ticket: number) => EngineCall): EditorAnswer {
+    const epoch = `${this.editorEpoch}:${this.worldA}:${this.worldB}`;
+    if (epoch !== this.editorCachedEpoch) {
+      this.editorCachedEpoch = epoch;
+      this.editorTickets.clear();
+      this.editorAnswers.clear();
+    }
+    const known = this.editorTickets.get(key);
+    if (known !== undefined) {
+      const answer = this.editorAnswers.get(known);
+      if (answer) return answer;
+      throw LAYOUT_PENDING;
+    }
+    const ticket = this.nextEngineTicket++;
+    this.editorTickets.set(key, ticket);
+    if (this.editorTickets.size > EDITOR_TICKETS) {
+      const oldest = this.editorTickets.entries().next().value;
+      if (oldest) {
+        this.editorTickets.delete(oldest[0]);
+        this.editorAnswers.delete(oldest[1]);
+      }
+    }
+    this.owedReplies++;
+    this.engine(call(ticket));
+    const landed = this.editorAnswers.get(ticket);
+    if (landed) return landed;
+    throw LAYOUT_PENDING;
+  }
+
+  heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
+    const payload = new Int32Array(count * 2 + 1);
+    payload[0] = count;
+    payload.set(asked.subarray(0, count * 2), 1);
+    const key = `heldBy:${payload.join(",")}`;
+    const known = this.editorTickets.get(key);
+    if (known === undefined) this.supportChanged = true;
+    const answer = this.editorQuery(key, (ticket) => ({ op: "heldBy", ticket, asked: payload }));
+    if (answer.op !== "heldBy") return;
+    for (let k = 0; k < count; k++) connections[k] = answer.connections[k] ?? 0;
+  }
+
+  recheckNeighbours(owner: number): Int32Array {
+    const answer = this.editorQuery(`recheck:${owner}`, (ticket) => ({
+      op: "recheckNeighbours",
+      ticket,
+      owner,
+    }));
+    return answer.op === "recheckNeighbours" ? answer.neighbours : new Int32Array(0);
+  }
+
+  slantedHold(body: PlacementBody, raw: Float64Array, slanted: boolean): void {
+    this.editorEdit({ op: "slantedHold", body: this.bodyId(body), raw: raw.slice(), slanted });
+  }
+
+  slantedRelease(body: PlacementBody): void {
+    this.editorEdit({ op: "slantedRelease", body: this.bodyId(body) });
+  }
+
+  slantedParts(
+    body: PlacementBody,
+    parts: Float64Array,
+    solids: ReadonlyArray<readonly [number, PartSolid]>,
+  ): void {
+    for (const [part, solid] of solids) this.sendSolid(part, solid);
+    this.editorEdit({
+      op: "slantedParts",
+      body: this.bodyId(body),
+      parts: parts.slice(),
+      solids: Int32Array.from(solids, ([part]) => part),
+    });
+  }
+
+  slantedOpen(
+    held: PlacementBody,
+    placed: ReadonlyArray<PlacementBody>,
+  ): ReadonlyArray<SlantedOpening> {
+    const heldId = this.bodyId(held);
+    const placedIds = Int32Array.from(placed, (body) => this.bodyId(body));
+    const answer = this.editorQuery(`slantedOpen:${heldId}:${placedIds.join(",")}`, (ticket) => ({
+      op: "slantedOpen",
+      ticket,
+      held: heldId,
+      placed: placedIds,
+    }));
+    return answer.op === "slantedOpen" ? answer.openings : [];
+  }
+
+  slantedSeat(staged: Float64Array): Float64Array | null {
+    const answer = this.editorQuery(`slantedSeat:${staged.join(",")}`, (ticket) => ({
+      op: "slantedSeat",
+      ticket,
+      staged: staged.slice(),
+    }));
+    return answer.op === "slantedSeat" ? answer.seat : null;
+  }
+
+  slantedSettle(staged: Float64Array): Float64Array {
+    const answer = this.editorQuery(`slantedSettle:${staged.join(",")}`, (ticket) => ({
+      op: "slantedSettle",
+      ticket,
+      staged: staged.slice(),
+    }));
+    return answer.op === "slantedSettle" ? answer.settled : new Float64Array(0);
+  }
+
+  slantedJoints(body: PlacementBody, pose: KernelPose): Float64Array {
+    const id = this.bodyId(body);
+    const { x, z, yPlates, rot } = pose;
+    const answer = this.editorQuery(
+      `slantedJoints:${id}:${x},${z},${yPlates},${rot}`,
+      (ticket) => ({
+        op: "slantedJoints",
+        ticket,
+        body: id,
+        pose: { x, z, yPlates, rot },
+      }),
+    );
+    return answer.op === "slantedJoints" ? answer.joints : new Float64Array(0);
+  }
+
+  boxSeat(
+    model: ModelConnectors,
+    rot: number,
+    ray: ArrayLike<number>,
+    reach: number,
+    out: Int32Array,
+  ): boolean {
+    const id = this.modelId(model);
+    const sight = Float64Array.from({ length: 6 }, (_, k) => ray[k] ?? 0);
+    const answer = this.editorQuery(
+      `boxSeat:${id}:${rot}:${sight.join(",")}:${reach}`,
+      (ticket) => ({
+        op: "boxSeat",
+        ticket,
+        model: id,
+        rot,
+        ray: sight,
+        reach,
+      }),
+    );
+    if (answer.op !== "boxSeat") return false;
+    out.set(answer.answer.subarray(0, out.length));
+    return answer.seated;
+  }
+
+  unseatableWarm(token: number, held: KernelConnectorModel): void {
+    this.editorEdit({ op: "unseatableWarm", token, held: connectorModelCopy(held) });
+  }
+
+  unseatableRelease(token: number): void {
+    this.editorEdit({ op: "unseatableRelease", token });
+  }
+
+  unseatableCopy(copy: number, token: number | null): void {
+    this.editorEdit({ op: "unseatableCopy", copy, token });
+  }
+
+  unseatableOwner(
+    held: KernelConnectorModel,
+    placed: ReadonlyArray<KernelConnectorModel>,
+    count: number,
+  ): number {
+    const heldCopy = connectorModelCopy(held);
+    const placedCopy = placed.slice(0, count).map(connectorModelCopy);
+    const key = `unseatable:${connectorKey(heldCopy)}|${placedCopy.map(connectorKey).join("|")}`;
+    const answer = this.editorQuery(key, (ticket) => ({
+      op: "unseatableOwner",
+      ticket,
+      held: heldCopy,
+      placed: placedCopy,
+    }));
+    return answer.op === "unseatableOwner" ? answer.owner : -1;
+  }
+
+  tileAlign(input: TileAlignInput, into: Int32Array): void {
+    const head = input.head.slice();
+    const neighbours = input.neighbours.slice();
+    const count = input.count;
+    const answer = this.editorQuery(
+      `tileAlign:${count}:${head.join(",")}:${neighbours.join(",")}`,
+      (ticket) => ({ op: "tileAlign", ticket, input: { head, neighbours, count } }),
+    );
+    if (answer.op === "tileAlign") into.set(answer.aligned.subarray(0, into.length));
+  }
+
+  tilingFill(input: TilingInput, into: { bare: number; tiles: Int32Array }): void {
+    const copy: TilingInput = {
+      held: Int32Array.from(input.held),
+      regions: Int32Array.from(input.regions),
+      blocked: Int32Array.from(input.blocked),
+      plates: Int32Array.from(input.plates),
+      excluded: Int32Array.from(input.excluded),
+      limit: input.limit,
+    };
+    const key = `tiling:${[copy.held, copy.regions, copy.blocked, copy.plates, copy.excluded]
+      .map((list) => Array.from(list).join(","))
+      .join("|")}:${copy.limit}`;
+    const answer = this.editorQuery(key, (ticket) => ({ op: "tilingFill", ticket, input: copy }));
+    if (answer.op !== "tilingFill") return;
+    into.bare = answer.bare;
+    into.tiles = answer.tiles;
+  }
+
+  holdFootprints(words: Uint32Array, floats: Float64Array): void {
+    this.editorEdit({ op: "holdFootprints", words: words.slice(), floats: floats.slice() });
+  }
+
+  releaseFootprints(): void {
+    this.editorEdit({ op: "releaseFootprints" });
+  }
+
+  compareFootprints(
+    words: Uint32Array,
+    floats: Float64Array,
+    guideY: number,
+  ): Extract<EditorAnswer, { op: "compareFootprints" }> {
+    const answer = this.editorQuery(
+      `footprints:${words.join(",")}|${floats.join(",")}|${guideY}`,
+      (ticket) => ({
+        op: "compareFootprints",
+        ticket,
+        words: words.slice(),
+        floats: floats.slice(),
+        guideY,
+      }),
+    );
+    if (answer.op !== "compareFootprints") throw LAYOUT_PENDING;
+    return answer;
+  }
+
+  modelBuild(staged: StagedModelTable): Uint32Array {
+    const answer = this.editorQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
+      op: "modelBuild",
+      ticket,
+      staged,
+    }));
+    if (answer.op !== "modelBuild") throw LAYOUT_PENDING;
+    return answer.out;
+  }
+
+  modelTableLater(staged: StagedModelTable): Promise<Uint32Array> {
+    return new Promise((resolve, reject) => {
+      const attempt = (): void => {
+        try {
+          resolve(this.modelBuild(staged));
+        } catch (error) {
+          if (!isLayoutPending(error)) {
+            reject(error);
+            return;
+          }
+          this.flush();
+          void this.idle().then(attempt, reject);
+        }
+      };
+      attempt();
+    });
+  }
+
+  guidewayRiding(
+    request: Omit<Extract<EngineCall, { op: "guidewayRiding" }>, "op" | "ticket">,
+  ): KernelRiding {
+    const key = `guidewayRiding:${JSON.stringify(request, (_, value) =>
+      ArrayBuffer.isView(value) ? Array.from(value as unknown as ArrayLike<number>) : value,
+    )}`;
+    const answer = this.editorQuery(key, (ticket) => ({
+      op: "guidewayRiding",
+      ticket,
+      ...request,
+    }));
+    if (answer.op !== "guidewayRiding") throw LAYOUT_PENDING;
+    return answer.riding;
+  }
+
+  boundsGrow(bounds: Float64Array): BoundsGrowth {
+    const answer = this.editorQuery(`boundsGrow:${bounds.join(",")}`, (ticket) => ({
+      op: "boundsGrow",
+      ticket,
+      bounds: bounds.slice(),
+    }));
+    if (answer.op !== "boundsGrow") throw LAYOUT_PENDING;
+    return answer.growth;
   }
 
   settledSupport(): Extract<EngineReply, { kind: "support" }> | null {
@@ -1721,6 +2107,48 @@ export class LayoutLink {
     });
   }
 
+  private trackEngineOf: LayoutTrackEngine | null = null;
+
+  get restarts(): number {
+    return this.workerEpoch;
+  }
+
+  trackEngine(): LayoutTrackEngine {
+    this.trackEngineOf ??= new LayoutTrackEngine(this);
+    return this.trackEngineOf;
+  }
+
+  modelTrack(jobs: ReadonlyArray<ModelJob>): Uint32Array {
+    const words = this.request();
+    writeValue(words, jobs);
+    const answer = this.ask(LAYOUT_ASK.modelTrack);
+    const out = new Uint32Array(answer.next());
+    for (let k = 0; k < out.length; k++) out[k] = answer.next();
+    return out;
+  }
+
+  trackSeat(
+    model: Uint32Array,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    cells: number,
+    out: Int32Array,
+  ): boolean {
+    const words = this.request();
+    writeValue(words, model);
+    words.push(x);
+    words.push(z);
+    words.push(yPlates);
+    words.push(rot);
+    words.push(cells);
+    const answer = this.ask(LAYOUT_ASK.trackSeat);
+    const found = answer.next() === 1;
+    for (let k = 0; k < out.length; k++) out[k] = answer.next();
+    return found;
+  }
+
   editWords(): LayoutWords {
     return this.editWordsBuffer.reset();
   }
@@ -1955,5 +2383,561 @@ export class LayoutLink {
       }
     }
     return known.count === 0 ? null : this.answerCursor.over(known.answer);
+  }
+}
+
+const DRAG_FOLLOW = 0;
+const DRAG_STUDLESS = 1;
+const KIT_HEADINGS = 16;
+
+type Kernel = LayoutKernel;
+type Arg<K extends keyof Kernel, N extends number> = Parameters<
+  Extract<Kernel[K], (...args: never[]) => unknown>
+>[N];
+type Out<K extends keyof Kernel> = ReturnType<Extract<Kernel[K], (...args: never[]) => unknown>>;
+
+interface RampCall {
+  readonly op: number;
+  readonly kit: number;
+  readonly clearance: number;
+  readonly tops: number;
+  readonly startHeading: number;
+  readonly finalHeading: number;
+  readonly startOwner: number;
+  readonly goalOwner: number;
+  readonly words: Uint32Array;
+  readonly floats: Float64Array;
+}
+
+interface ClientDrag {
+  step: number;
+  answers: number;
+}
+
+function slimKit(kit: Arg<"trackKitNew", 0>): Arg<"trackKitNew", 0> {
+  return {
+    maxStepLdu: kit.maxStepLdu,
+    minLengthLdu: kit.minLengthLdu,
+    basisX: Float64Array.from(kit.basisX),
+    basisZ: Float64Array.from(kit.basisZ),
+    frames: kit.frames.map((frame) => {
+      const entry = frame.move.piece.connectors[frame.move.from];
+      const connectors: Array<{
+        readonly position: ArrayLike<bigint | number>;
+        readonly heading: number;
+      }> = [];
+      if (entry) connectors[frame.move.from] = { position: entry.position, heading: entry.heading };
+      return {
+        delta: Float64Array.from(frame.delta),
+        turn: frame.turn,
+        lengthLdu: frame.lengthLdu,
+        boxes: Float64Array.from(frame.boxes),
+        outlines: Array.from({ length: KIT_HEADINGS }, (_, heading) =>
+          Float64Array.from(frame.outlines[heading] ?? []),
+        ),
+        move: { from: frame.move.from, piece: { connectors } },
+      };
+    }),
+  } as Arg<"trackKitNew", 0>;
+}
+
+export interface TrackEngineAmong {
+  networkAmong(ends: ReadonlyArray<Arg<"networkAmong", 0>[number]>): Out<"networkAmong">;
+}
+
+export class LayoutTrackEngine {
+  private nextId = 1;
+  private revision = 0;
+  private epoch = -1;
+  private readonly kits = new Map<number, Arg<"trackKitNew", 0>>();
+  private readonly clearances = new Map<number, Float64Array[]>();
+  private readonly seamKits = new Map<number, Arg<"trackSeamKitNew", 1>>();
+  private seams: Arg<"trackSeamsSet", 0> | null = null;
+  private outerLoop: Arg<"trackOuterLoop", 0> | null = null;
+  private insertions: Arg<"trackInsertionsPrepare", 0> | null = null;
+  private ramps: RampCall[] = [];
+  private readonly jobs = new Map<number, ClientDrag>();
+  private dragOutput = new Int32Array(64);
+  private planFound = new Int32Array(8);
+  private planOutlines: Arg<"trackPlanOpen", 0> = [];
+  private planOutlineCount = 0;
+  private planPieceCount = 0;
+  private planRegions: Arg<"trackPlanOpen", 3> = [];
+  private planAsk = 0;
+  private readonly roomBits = new Uint32Array(2);
+  private readonly roomValue = new Float64Array(this.roomBits.buffer);
+  trackPlanWords: Uint32Array = new Uint32Array(0);
+  trackPlanFloats: Float64Array = new Float64Array(0);
+  trackPlanPieceWord = 0;
+  trackPlanPieceFloat = 0;
+  among: TrackEngineAmong | null = null;
+  readonly drag: TrackDrag;
+
+  constructor(private readonly link: LayoutLink) {
+    this.drag = new TrackDrag(this as unknown as LayoutKernel);
+  }
+
+  private sync(): void {
+    if (this.epoch === this.link.restarts) return;
+    const fresh = this.epoch === -1;
+    this.epoch = this.link.restarts;
+    if (fresh) return;
+    this.send(TRACK_ENGINE.reset);
+    for (const [id, kit] of this.kits) this.send(TRACK_ENGINE.kitNew, id, kit);
+    for (const [id, outlines] of this.clearances) {
+      this.send(TRACK_ENGINE.clearanceNew, id);
+      for (const outline of outlines) this.send(TRACK_ENGINE.clearanceAdd, id, outline);
+    }
+    for (const [id, frames] of this.seamKits) this.send(TRACK_ENGINE.seamKitNew, id, frames);
+    if (this.seams) this.send(TRACK_ENGINE.seamsSet, this.seams);
+    if (this.outerLoop) this.send(TRACK_ENGINE.outerLoop, this.outerLoop);
+    if (this.insertions) this.send(TRACK_ENGINE.insertionsPrepare, this.insertions);
+    for (const ramp of this.ramps) this.sendRamp(ramp);
+    this.jobs.clear();
+  }
+
+  private send(op: number, ...values: unknown[]): void {
+    const words = this.link.editWords();
+    words.push(op);
+    for (const value of values) {
+      if (typeof value === "number") words.push(value);
+      else writeValue(words, value);
+    }
+    this.link.edit(LAYOUT_EDIT.trackEngine);
+    this.link.flush();
+    this.revision++;
+  }
+
+  private mutate(op: number, ...values: unknown[]): void {
+    this.sync();
+    this.send(op, ...values);
+  }
+
+  private query(op: number, write: (words: LayoutWords) => void): LayoutCursor {
+    this.sync();
+    const words = this.link.request();
+    words.push(op);
+    words.push(this.revision);
+    write(words);
+    return this.link.ask(LAYOUT_ASK.trackEngine);
+  }
+
+  networkAmong(ends: Arg<"networkAmong", 0>): Out<"networkAmong"> {
+    if (!this.among) throw new Error("the track engine has no network");
+    return this.among.networkAmong(ends);
+  }
+
+  trackKitNew(kit: Arg<"trackKitNew", 0>): number {
+    const id = this.nextId++;
+    const slim = slimKit(kit);
+    this.kits.set(id, slim);
+    this.mutate(TRACK_ENGINE.kitNew, id, slim);
+    return id;
+  }
+
+  trackKitDrop(id: number): void {
+    if (!this.kits.delete(id)) return;
+    this.seamKits.delete(id);
+    this.mutate(TRACK_ENGINE.kitDrop, id);
+  }
+
+  clearanceNew(): number {
+    const id = this.nextId++;
+    this.clearances.set(id, []);
+    this.mutate(TRACK_ENGINE.clearanceNew, id);
+    return id;
+  }
+
+  clearanceDrop(id: number): void {
+    if (!this.clearances.delete(id)) return;
+    this.mutate(TRACK_ENGINE.clearanceDrop, id);
+  }
+
+  clearanceTruncate(id: number, count: number): number {
+    const outlines = this.clearances.get(id);
+    if (outlines && count < outlines.length) outlines.length = count;
+    this.mutate(TRACK_ENGINE.clearanceTruncate, id, count);
+    return outlines?.length ?? 0;
+  }
+
+  trackClearanceAppend(id: number, outline: Float64Array): void {
+    const copy = outline.slice();
+    this.clearances.get(id)?.push(copy);
+    this.mutate(TRACK_ENGINE.clearanceAdd, id, copy);
+  }
+
+  trackSeamKitNew(kit: number, frames: Arg<"trackSeamKitNew", 1>): number {
+    this.seamKits.set(kit, frames);
+    this.mutate(TRACK_ENGINE.seamKitNew, kit, frames);
+    return kit;
+  }
+
+  trackSeamsSet(seams: Arg<"trackSeamsSet", 0>): void {
+    this.seams = seams;
+    this.mutate(TRACK_ENGINE.seamsSet, seams);
+  }
+
+  trackSeamRuns(
+    kit: number,
+    start: Arg<"trackSeamRuns", 1>,
+    goal: Arg<"trackSeamRuns", 2>,
+    run: ArrayLike<number>,
+    length: number,
+  ): number {
+    const moves = Int32Array.from({ length }, (_, k) => run[k] ?? 0);
+    return this.query(TRACK_ENGINE.seamRuns, (words) => {
+      words.push(kit);
+      writeValue(words, start);
+      writeValue(words, goal);
+      writeValue(words, moves);
+    }).next();
+  }
+
+  trackEndFit(
+    model: Arg<"trackEndFit", 0>,
+    local: Arg<"trackEndFit", 1>,
+    localPlates: number,
+    open: Arg<"trackEndFit", 3>,
+    openPlates: number,
+    out: Arg<"trackEndFit", 5>,
+  ): boolean {
+    const answer = this.query(TRACK_ENGINE.endFit, (words) => {
+      writeValue(words, model);
+      writeValue(words, local);
+      words.push(localPlates);
+      writeValue(words, open);
+      words.push(openPlates);
+    });
+    if (answer.next() !== 1) return false;
+    const fit = readValue(answer) as Arg<"trackEndFit", 5>;
+    out.along = fit.along;
+    out.aside = fit.aside;
+    out.rise = fit.rise;
+    out.turn = fit.turn;
+    out.quarter = fit.quarter;
+    out.skewed = fit.skewed;
+    out.fitted = fit.fitted;
+    out.fit.x = fit.fit.x;
+    out.fit.z = fit.fit.z;
+    out.fit.plates = fit.fit.plates;
+    out.fit.rot = fit.fit.rot;
+    return true;
+  }
+
+  trackBranchEnd(branched: boolean, aim: Arg<"trackBranchEnd", 1>, finished: boolean): boolean {
+    return (
+      this.query(TRACK_ENGINE.branchEnd, (words) => {
+        words.push(branched ? 1 : 0);
+        writeValue(words, aim);
+        words.push(finished ? 1 : 0);
+      }).next() === 1
+    );
+  }
+
+  trackBranchSide(side: Arg<"trackBranchSide", 0>): Out<"trackBranchSide"> {
+    return readValue(
+      this.query(TRACK_ENGINE.branchSide, (words) => writeValue(words, side)),
+    ) as Out<"trackBranchSide">;
+  }
+
+  trackStraightRun(runs: Arg<"trackStraightRun", 0>, placement: number): Out<"trackStraightRun"> {
+    return readValue(
+      this.query(TRACK_ENGINE.straightRun, (words) => {
+        writeValue(words, runs);
+        words.push(placement);
+      }),
+    ) as Out<"trackStraightRun">;
+  }
+
+  trackBeside(beside: Arg<"trackBeside", 0>): Out<"trackBeside"> {
+    return readValue(
+      this.query(TRACK_ENGINE.beside, (words) => writeValue(words, beside)),
+    ) as Out<"trackBeside">;
+  }
+
+  trackOuterLoop(loop: Arg<"trackOuterLoop", 0>): Out<"trackOuterLoop"> {
+    this.outerLoop = loop;
+    this.mutate(TRACK_ENGINE.outerLoop, loop);
+    return readValue(
+      this.query(TRACK_ENGINE.outerLoop, (words) => writeValue(words, loop)),
+    ) as Out<"trackOuterLoop">;
+  }
+
+  trackOuterLoopAt(x: number, z: number): number {
+    const loop = this.outerLoop;
+    return this.query(TRACK_ENGINE.outerLoopAt, (words) => {
+      writeValue(words, loop);
+      words.push(x);
+      words.push(z);
+    }).next();
+  }
+
+  trackSwap(swap: Arg<"trackSwap", 0>): Out<"trackSwap"> {
+    return readValue(
+      this.query(TRACK_ENGINE.swap, (words) => writeValue(words, swap)),
+    ) as Out<"trackSwap">;
+  }
+
+  trackRailMeetings(rails: Arg<"trackRailMeetings", 0>): Out<"trackRailMeetings"> {
+    return readValue(
+      this.query(TRACK_ENGINE.railMeetings, (words) => writeValue(words, rails)),
+    ) as Out<"trackRailMeetings">;
+  }
+
+  trackInsertionsPrepare(laid: Arg<"trackInsertionsPrepare", 0>): void {
+    this.insertions = laid;
+    this.mutate(TRACK_ENGINE.insertionsPrepare, laid);
+  }
+
+  trackInsertions(
+    held: Arg<"trackInsertions", 0>,
+    liftable: number,
+    through: number,
+  ): Out<"trackInsertions"> {
+    const blueprint = { pieces: held.pieces, ends: held.ends };
+    return readValue(
+      this.query(TRACK_ENGINE.insertions, (words) => {
+        writeValue(words, blueprint);
+        words.push(liftable);
+        words.push(through);
+      }),
+    ) as Out<"trackInsertions">;
+  }
+
+  trackStraightThrough(liftable: number, through: number): Out<"trackStraightThrough"> {
+    return readValue(
+      this.query(TRACK_ENGINE.straightThrough, (words) => {
+        words.push(liftable);
+        words.push(through);
+      }),
+    ) as Out<"trackStraightThrough">;
+  }
+
+  trackPlanOpen(
+    outlines: Arg<"trackPlanOpen", 0>,
+    outlineCount: number,
+    pieceCount: number,
+    regions: Arg<"trackPlanOpen", 3>,
+    ask: number,
+  ): void {
+    this.planOutlines = outlines.slice(0, outlineCount);
+    this.planOutlineCount = outlineCount;
+    this.planPieceCount = pieceCount;
+    this.planRegions = regions;
+    this.planAsk = ask;
+    this.trackPlanWords = new Uint32Array(pieceCount * PLAN_PIECE_WORDS);
+    this.trackPlanFloats = new Float64Array(pieceCount * PLAN_PIECE_FLOATS);
+    this.trackPlanPieceWord = 0;
+    this.trackPlanPieceFloat = 0;
+  }
+
+  private writePlan(words: LayoutWords): void {
+    writeValue(words, this.planOutlines);
+    words.push(this.planOutlineCount);
+    words.push(this.planPieceCount);
+    writeValue(words, this.planRegions);
+    words.push(this.planAsk);
+    writeValue(words, this.trackPlanWords);
+    writeValue(words, this.trackPlanFloats);
+  }
+
+  private readPlan(answer: LayoutCursor): Int32Array {
+    const count = answer.next();
+    if (this.planFound.length < count) this.planFound = new Int32Array(count);
+    const found = this.planFound;
+    for (let k = 0; k < count; k++) found[k] = answer.next();
+    return found;
+  }
+
+  trackPlanRun(): Int32Array {
+    return this.readPlan(this.query(TRACK_ENGINE.planRun, (words) => this.writePlan(words)));
+  }
+
+  trackRoomRun(turnable: boolean): Int32Array {
+    return this.readPlan(
+      this.query(TRACK_ENGINE.roomRun, (words) => {
+        this.writePlan(words);
+        words.push(turnable ? 1 : 0);
+      }),
+    );
+  }
+
+  trackPlanRoom(pieces: number, sizes: Float64Array): void {
+    const words = this.planFound;
+    const bits = this.roomBits;
+    for (let k = 0; k < PLAN_ROOM_FLOATS; k++) {
+      const at = pieces + 2 + k * 2;
+      bits[0] = (words[at] ?? 0) >>> 0;
+      bits[1] = (words[at + 1] ?? 0) >>> 0;
+      sizes[k] = this.roomValue[0] ?? Number.NaN;
+    }
+  }
+
+  private readDrag(answer: LayoutCursor): number {
+    const status = answer.next();
+    const count = answer.next();
+    if (this.dragOutput.length < count) this.dragOutput = new Int32Array(count);
+    for (let k = 0; k < count; k++) this.dragOutput[k] = answer.next();
+    return status;
+  }
+
+  private writeRamp(words: LayoutWords, ramp: RampCall): void {
+    words.push(ramp.op);
+    words.push(ramp.kit);
+    words.push(ramp.clearance);
+    words.push(ramp.tops);
+    words.push(ramp.startHeading);
+    words.push(ramp.finalHeading);
+    words.push(ramp.startOwner);
+    words.push(ramp.goalOwner);
+    writeValue(words, ramp.words);
+    writeValue(words, ramp.floats);
+  }
+
+  private sendRamp(ramp: RampCall): void {
+    const words = this.link.editWords();
+    words.push(TRACK_ENGINE.dragCall);
+    this.writeRamp(words, ramp);
+    this.link.edit(LAYOUT_EDIT.trackEngine);
+    this.link.flush();
+    this.revision++;
+  }
+
+  trackDrag(
+    op: number,
+    kit: number,
+    clearance: number,
+    studlessTops: number,
+    startHeading: number,
+    finalHeading: number,
+    startOwner: number,
+    goalOwner: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const call: RampCall = {
+      op,
+      kit,
+      clearance,
+      tops: studlessTops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      words: words.slice(0, wordCount),
+      floats: floats.slice(0, floatCount),
+    };
+    this.sync();
+    if (op === DRAG_FOLLOW || op === DRAG_STUDLESS) {
+      const id = this.nextId++;
+      this.jobs.set(id, { step: 0, answers: 0 });
+      const edit = this.link.editWords();
+      edit.push(TRACK_ENGINE.dragBegin);
+      edit.push(id);
+      this.writeRamp(edit, call);
+      this.link.edit(LAYOUT_EDIT.trackEngine);
+      this.link.flush();
+    this.link.flush();
+      this.revision++;
+      return id;
+    }
+    if (op === TRACK_DRAG_RAMP_KIT || op === TRACK_DRAG_RAMP_BAND || op === TRACK_DRAG_RAMP_DRAG) {
+      if (op === TRACK_DRAG_RAMP_KIT) this.ramps = [];
+      this.ramps.push(call);
+      this.sendRamp(call);
+      return 0;
+    }
+    return this.readDrag(this.query(TRACK_ENGINE.dragCall, (out) => this.writeRamp(out, call)));
+  }
+
+  trackDragStep(id: number): number {
+    const job = this.jobs.get(id);
+    if (!job) throw new RangeError(`track drag job ${id} isn't running`);
+    const index = job.step + 1;
+    const status = this.readDrag(
+      this.query(TRACK_ENGINE.dragStep, (words) => {
+        words.push(id);
+        words.push(index);
+      }),
+    );
+    job.step = index;
+    return status;
+  }
+
+  closureAnswer(
+    id: number,
+    supported: boolean,
+    skips?: { readonly ids: Int32Array; readonly length: number },
+  ): void {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    job.answers++;
+    const ids = skips ? skips.ids.slice(0, skips.length) : new Int32Array(0);
+    this.mutate(TRACK_ENGINE.dragAnswer, id, job.answers, supported ? 1 : 0, ids);
+  }
+
+  closureDrop(id: number): void {
+    if (!this.jobs.delete(id)) return;
+    this.mutate(TRACK_ENGINE.dragDrop, id);
+  }
+
+  trackDragBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const dragWords = words.slice(0, wordCount);
+    const dragFloats = floats.slice(0, floatCount);
+    return this.readDrag(
+      this.query(TRACK_ENGINE.dragBlocker, (out) => {
+        out.push(clearance);
+        out.push(joinedIn);
+        out.push(heading);
+        writeValue(out, dragWords);
+        writeValue(out, dragFloats);
+      }),
+    );
+  }
+
+  trackDragQuery(
+    op: number,
+    clearance: number,
+    studlessTops: number,
+    floatA: number,
+    floatB: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const dragFloats = floats.slice(0, floatCount);
+    return this.readDrag(
+      this.query(TRACK_ENGINE.dragQuery, (out) => {
+        out.push(op);
+        out.push(clearance);
+        out.push(studlessTops);
+        out.push(floatA);
+        out.push(floatB);
+        writeValue(out, dragFloats);
+      }),
+    );
+  }
+
+  trackDragInts(): Int32Array {
+    return this.dragOutput;
+  }
+
+  trackDragStart(): number {
+    return 0;
+  }
+
+  trackDescent(descent: Arg<"trackDescent", 0>): Out<"trackDescent"> {
+    return readValue(
+      this.query(TRACK_ENGINE.descent, (words) => writeValue(words, descent)),
+    ) as Out<"trackDescent">;
   }
 }

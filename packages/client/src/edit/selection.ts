@@ -214,28 +214,11 @@ export function boxesOf(
   members: ReadonlyArray<SelectionMember>,
   views: SelectionViews,
 ): ReadonlyArray<WorldBox> {
-  return members.flatMap((member): WorldBox[] => {
-    switch (member.kind) {
-      case "model":
-        return [member.model.box];
-      case "child":
-        return [views.child(member.model, member.node).box];
-      case "track":
-        return [views.piece(member.placement).box];
-      case "train": {
-        const train = views.train(member.train);
-        return train ? [train.box] : [];
-      }
-      case "vehicle": {
-        const vehicle = views.vehicle(member.train, member.member);
-        return vehicle ? [vehicle.box] : [];
-      }
-      default: {
-        const unhandled: never = member;
-        throw new Error(`unhandled selection member ${String(unhandled)}`);
-      }
-    }
-  });
+  return members.flatMap((member) =>
+    member.kind === "model"
+      ? [member.model.box]
+      : itemViewsOf([member], views).map((view) => view.box),
+  );
 }
 
 function itemViewsOf(
@@ -353,14 +336,18 @@ export class Selection {
     );
   }
 
-  swap(previous: PlacedModel, next: PlacedModel): boolean {
+  swap(
+    previous: PlacedModel,
+    next: PlacedModel,
+    nodeOf: (node: number) => number = (node) => node,
+  ): boolean {
     const held = (member: SelectionMember): boolean =>
       (member.kind === "model" || member.kind === "child") && member.model === previous;
     if (!this.picked.some(held)) return false;
     this.picked = this.picked.map((member) => {
       if (!held(member)) return member;
       return member.kind === "child"
-        ? { kind: "child", model: next, node: member.node }
+        ? { kind: "child", model: next, node: nodeOf(member.node) }
         : { kind: "model", model: next };
     });
     return true;

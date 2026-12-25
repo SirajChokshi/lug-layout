@@ -145,6 +145,11 @@ function meets(region: KernelRegion, other: KernelRegion): boolean {
   return true;
 }
 
+const released = new FinalizationRegistry<{
+  readonly kernel: LayoutKernel;
+  readonly part: number;
+}>(({ kernel, part }) => kernel.partUnload(part));
+
 export class KernelHoleWorld implements IHoleWorld {
   private active = false;
   private readonly keys = new WeakMap<FaceColumns, number>();
@@ -178,7 +183,7 @@ export class KernelHoleWorld implements IHoleWorld {
   }
 
   open(pins: ReadonlyArray<FaceColumns>): ReadonlyArray<number | null> {
-    const keys = pins.map((pin) => this.keyOf(pin));
+    const keys = pins.map((pin) => this.load(pin));
     this.active = true;
     for (const placement of this.placed.keys()) this.markStale(placement);
     return keys;
@@ -505,11 +510,17 @@ export class KernelHoleWorld implements IHoleWorld {
   private keyOf(model: FaceColumns): number | null {
     const known = this.keys.get(model);
     if (known !== undefined) return known;
+    const key = this.load(model);
+    if (key === null) return null;
+    this.keys.set(model, key);
+    released.register(model, { kernel: this.kernel, part: key });
+    return key;
+  }
+
+  private load(model: FaceColumns): number | null {
     const shapes = this.shapes;
     if (shapes === null) throw new Error("the hole world mirrors no snap shapes yet");
     const key = this.nextKey++;
-    if (this.kernel.partLoad(key, model, shapes).kind !== "loaded") return null;
-    this.keys.set(model, key);
-    return key;
+    return this.kernel.partLoad(key, model, shapes).kind === "loaded" ? key : null;
   }
 }

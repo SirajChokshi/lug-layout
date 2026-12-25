@@ -1,11 +1,13 @@
 import {
   type CellVolumes,
   FrozenVolumes,
+  type ModelJobResult,
   type PlaceableColumns,
   type PlanShape,
   RECT_FLOATS,
 } from "@brr/domain";
 import { STUD_LDU, isRot90, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
+import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import type { PlaceableCells } from "./placeable.ts";
 
 const QUARTER_TURNS = 4;
@@ -144,8 +146,21 @@ function buildShape(
   };
 }
 
+export interface LayoutVolumes {
+  volumes(source: PlaceableColumns): ModelJobResult;
+}
+
 export class PlanShapes {
   private readonly byPlaceable = new Map<string, CachedShapes>();
+
+  constructor(
+    private layout: LayoutVolumes | null = null,
+    private readonly prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
+  ) {}
+
+  useLayoutVolumes(layout: LayoutVolumes): void {
+    this.layout = layout;
+  }
 
   of(
     source: ShapeSource,
@@ -156,7 +171,10 @@ export class PlanShapes {
     let cached = this.byPlaceable.get(source.id);
     if (!cached || cached.without !== without) {
       cached = {
-        volumes: FrozenVolumes.ofPlaceable(source),
+        volumes: FrozenVolumes.ofPlaceable(
+          source,
+          this.prebuilt.of(source)?.volumes ?? this.layout?.volumes(source) ?? null,
+        ),
         without,
         byTurn: Array.from<PlanShape | null | undefined>({ length: QUARTER_TURNS }),
       };
@@ -167,5 +185,9 @@ export class PlanShapes {
     const shape = buildShape(source, cached.volumes, without, rot);
     cached.byTurn[rot] = shape;
     return shape;
+  }
+
+  forget(id: string): void {
+    this.byPlaceable.delete(id);
   }
 }

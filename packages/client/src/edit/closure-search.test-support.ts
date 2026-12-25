@@ -1,21 +1,11 @@
-import {
-  KernelClearClosure,
-  type ClosureKernel,
-  type LayoutKernel,
-  type ResumableClearClosure,
-} from "@brr/domain";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
+import { KernelClearClosure, type ClosureKernel, type ResumableClearClosure } from "@brr/domain";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { withTopsMirror } from "./track-drawing.ts";
-
-export async function layoutKernel(): Promise<LayoutKernel> {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-}
 
 export async function searchingClosures(
   kernel: ClosureKernel | null = null,
 ): Promise<ResumableClearClosure> {
-  const search = new KernelClearClosure(kernel ?? (await layoutKernel()));
+  const search = new KernelClearClosure(kernel ?? (await layoutKernelForTests()));
   return withTopsMirror(
     {
       prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),

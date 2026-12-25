@@ -3,6 +3,7 @@ import {
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -18,8 +19,10 @@ import {
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   RUNNING_GEAR,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
@@ -29,7 +32,7 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
 } from "@brr/client";
-import { AboutPage, CreditsPage, EditorApp } from "@brr/ui";
+import { AboutPage, ArrivalsPage, CreditsPage, EditorApp, MovedPage } from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -57,6 +60,8 @@ const shadowLibraryBaseUrl =
   import.meta.env.VITE_SHADOW_LIBRARY_BASE_URL ?? new URL("shadow-library/", bundleBucketUrl).href;
 const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
+const startPlanWorker = (): Worker =>
+  new Worker(new URL("@brr/sim-worker/plan-entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const startLayoutWorker = (): Worker & { onFailure(listener: (reason: string) => void): void } => {
@@ -77,6 +82,7 @@ const startLayoutWorker = (): Worker & { onFailure(listener: (reason: string) =>
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
+  sim: { url: new URL("@brr/engine-wasm/brick-sim.wasm", import.meta.url).href },
 };
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
@@ -101,6 +107,7 @@ container.load(
     bundleBaseUrl,
     startSimWorker,
     startLayoutWorker,
+    startPlanWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined
@@ -120,16 +127,67 @@ container.load(
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
+const newAddress = import.meta.env.VITE_MOVED_TO;
+const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
 
+let openingDistanceApplied = false;
+
+function dropOpeningDistance(): void {
+  const url = new URL(location.href);
+  url.searchParams.delete("openingDistance");
+  history.replaceState(history.state, "", url);
+}
+
+function openAtDistance(distanceLdu: number): void {
+  if (openingDistanceApplied) return;
+  openingDistanceApplied = true;
+  dropOpeningDistance();
+  const editor = container.get(EDITOR);
+  const applyWhenReady = (): void => {
+    if (editor.snapshot().status !== "ready") return;
+    unsubscribe();
+    const applyOnceFramed = (): void => {
+      if (editor.renderedFrames() === 0) {
+        requestAnimationFrame(applyOnceFramed);
+        return;
+      }
+      editor.setViewDistance(distanceLdu);
+      document.documentElement.setAttribute("data-opening-distance", "applied");
+    };
+    requestAnimationFrame(applyOnceFramed);
+  };
+  const unsubscribe = editor.subscribe(applyWhenReady);
+  applyWhenReady();
+}
+
 function root(): ReactNode {
-  const page = readSitePage(location.search);
+  const page = readSitePage(location.search, newAddress === undefined ? "app" : "moved");
   switch (page) {
     case "credits":
       return <CreditsPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
     case "about":
       return <AboutPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
+    case "moved":
+      if (newAddress === undefined) break;
+      return (
+        <MovedPage
+          move={container.get(LAYOUT_MOVE)}
+          newAddress={newAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
+    case "arrivals":
+      if (formerAddress === undefined) break;
+      return (
+        <ArrivalsPage
+          move={container.get(LAYOUT_MOVE)}
+          formerAddress={formerAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
     case "app":
+      if (params.openingDistanceLdu !== null) openAtDistance(params.openingDistanceLdu);
       break;
     default: {
       const unhandled: never = page;
@@ -142,6 +200,7 @@ function root(): ReactNode {
       camera={container.get(EDITOR_CAMERA)}
       scaleBar={container.get(SCALE_BAR)}
       trackHeights={container.get(PLAN_TRACK_HEIGHTS)}
+      builderColours={container.get(BUILDER_COLOURS)}
       plans={container.get(PLAN_SERVICE)}
       annotations={container.get(ANNOTATION_SERVICE)}
       notes={container.get(NOTE_EDIT_SESSION)}
@@ -158,6 +217,7 @@ function root(): ReactNode {
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
       panels={container.get(PANEL_LAYOUT)}
+      toolTips={container.get(TOOL_TIPS)}
       hotbar={container.get(HOTBAR)}
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
@@ -177,5 +237,9 @@ function root(): ReactNode {
     />
   );
 }
+
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) container.get(EDITOR).dispose();
+});
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);

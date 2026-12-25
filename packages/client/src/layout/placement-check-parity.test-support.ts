@@ -41,7 +41,6 @@ const SEARCH_CELLS = 2;
 const SEARCH_PLATES = 2;
 
 export interface CheckSite {
-  readonly scene: string;
   readonly held: string;
   readonly body: WorldBody;
   readonly pose: LatticePose;
@@ -58,7 +57,6 @@ export interface CheckAnswers {
 }
 
 interface Piece {
-  readonly name: string;
   readonly body: WorldBody;
   readonly item: string;
 }
@@ -95,7 +93,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-function choose<T>(random: () => number, from: ReadonlyArray<T>): T {
+export function choose<T>(random: () => number, from: ReadonlyArray<T>): T {
   const chosen = from[Math.floor(random() * from.length)];
   if (chosen === undefined) throw new Error("chose from nothing");
   return chosen;
@@ -105,7 +103,7 @@ function at(x: number, z: number, yPlates = 0, rot = 0): LatticePose {
   return { x, z, yPlates, rot };
 }
 
-function answer(choice: PlacementChoice): ReadonlyArray<unknown> {
+export function answer(choice: PlacementChoice): ReadonlyArray<unknown> {
   const { overlap } = choice;
   return [
     choice.accepted,
@@ -361,7 +359,15 @@ async function bodyOf(container: Container, placeable: Placeable): Promise<World
     instances: placeable.partTransforms,
     trackEnds: track?.openEnds ?? [],
     trackPieces: track?.modelPieces ?? [],
-    cells: placeable.cells,
+    cells: {
+      ...placeable.cells,
+      parts: {
+        start: placeable.cells.parts.start,
+        instance: placeable.cells.parts.instance,
+        cellBox: placeable.cells.parts.cellBox,
+        heightBox: placeable.cells.parts.heightBox,
+      },
+    },
     slabBoxes: placeable.slabBoxes,
     road: placeable.road,
     partBoxes: placeable.partBoxes,
@@ -378,7 +384,7 @@ async function piecesOf(container: Container, scene: Scene): Promise<Map<string,
     const refId = catalog.itemRefId(item);
     if (refId === null) throw new Error(`no item ${item} for ${name} in ${scene.name}`);
     const placeable = await catalog.load(refId);
-    pieces.set(name, { name, item, body: await bodyOf(container, placeable) });
+    pieces.set(name, { item, body: await bodyOf(container, placeable) });
   };
   for (const [name, item] of scene.items) await loadItem(name, item);
   for (const [name, file, outside] of scene.imports) {
@@ -396,7 +402,7 @@ async function piecesOf(container: Container, scene: Scene): Promise<Map<string,
     await loadItem(name, outcome.item.id);
   }
   const brick = pieces.get("brick");
-  if (brick) pieces.set("custom brick", { ...brick, name: "custom brick", item: "custom:b" });
+  if (brick) pieces.set("custom brick", { ...brick, item: "custom:b" });
   return pieces;
 }
 
@@ -413,7 +419,6 @@ function sitesOf(
   ids: ReadonlyArray<number>,
 ): CheckSite[] {
   const sites: CheckSite[] = scene.fixed.map(([held, pose]) => ({
-    scene: scene.name,
     held,
     body: pieceOf(pieces, held).body,
     pose,
@@ -430,7 +435,7 @@ function sitesOf(
         Math.floor(random() * TURNS),
       );
       const withheld = random() < 0.15 ? [choose(random, ids)] : [];
-      sites.push({ scene: scene.name, held, body, pose, withheld });
+      sites.push({ held, body, pose, withheld });
     }
   }
   return sites;

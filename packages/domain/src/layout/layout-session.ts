@@ -1,5 +1,12 @@
 import {
   CANDIDATE_WORDS,
+  NETWORK_SEAT_WORDS,
+  ENVELOPE_SEGMENT_FLOATS,
+  FootprintColumns,
+  KernelChanges,
+  TILE_ALIGN_OUT_WORDS,
+  FOOTPRINT_SEGMENT_FLOATS,
+  type BoundsGrowth,
   CONNECTOR_WORDS,
   END_MISS_KINDS,
   LAYOUT_PROTOCOL,
@@ -10,6 +17,24 @@ import {
   type KernelProposals,
   type KernelZetaPose,
   type LayoutKernel,
+  type KernelKit,
+  type KernelSeamFrame,
+  type KernelSeamPose,
+  type KernelTableSeam,
+  type KernelOuterLoop,
+  type KernelLaidEnds,
+  type KernelModelAt,
+  type KernelBranchAim,
+  type KernelBranchSide,
+  type KernelLaidRuns,
+  type KernelBeside,
+  type KernelSwap,
+  type KernelPlanOutline,
+  type KernelPlanRegion,
+  type KernelEndRail,
+  type KernelHeldBlueprint,
+  type KernelDescent,
+  type ModelJob,
   type NetworkAmongEnd,
   type SnapAim,
 } from "../layout-kernel.ts";
@@ -38,13 +63,19 @@ import {
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_EDIT,
+  TRACK_ENGINE,
+  readValue,
+  writeValue,
   CONNECTOR_KIND_NAMES,
   SNAP_LATTICE_NAMES,
   SOLID_MATRIX_WORDS,
   type ClosureCall,
   type EngineCall,
+  type EditorAnswer,
+  type SlantedOpening,
   type ConnectorCall,
   type EnvelopeCall,
+  type EnvelopeReply,
   type RoadCall,
   type LayoutAskOp,
   type LayoutEditOp,
@@ -92,6 +123,8 @@ export const ROAD_SIDES = ["minX", "maxX", "minZ", "maxZ"] as const;
 export const ROAD_STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const NO_RUN: ReadonlyArray<number> = [];
 const NO_SEGMENTS = new Float64Array(0);
+const NO_ROUTES = new Uint32Array(0);
+const BOX_SEAT_ANSWER_WORDS = 7;
 const CLEAR_VERDICT: KernelClearance = { kind: "clear" };
 const CANCELLED_VERDICT: KernelClearance = { kind: "cancelled" };
 
@@ -144,6 +177,342 @@ const CARRIED_MODEL_WORDS = 5;
 function carriedWordCount(args: Float64Array, at: number): number {
   const members = args[at] ?? NO_CARRIED;
   return members < 0 ? 1 : 1 + CARRIED_MODEL_WORDS * (members + 1);
+}
+
+interface DragJob {
+  readonly handle: number;
+  step: number;
+  status: number;
+  out: Int32Array;
+  answers: number;
+}
+
+const DRAG_OUT_FLOOR = 64;
+
+class TrackEngineHost {
+  private readonly kits = new Map<number, number>();
+  private readonly clearances = new Map<number, number>();
+  private readonly jobs = new Map<number, DragJob>();
+  private readonly fit = {
+    along: 0,
+    aside: 0,
+    rise: 0,
+    turn: 0,
+    quarter: 0,
+    skewed: false,
+    fitted: false,
+    fit: { x: 0, z: 0, plates: 0, rot: 0 },
+  };
+
+  constructor(private readonly kernel: LayoutKernel) {}
+
+  private kit(id: number): number {
+    return id === 0 ? 0 : (this.kits.get(id) ?? id);
+  }
+
+  private clearance(id: number): number {
+    return id === 0 ? 0 : (this.clearances.get(id) ?? id);
+  }
+
+  private dragOut(status: number): Int32Array {
+    const ints = this.kernel.trackDragInts();
+    const start = this.kernel.trackDragStart();
+    const head = ints[start] ?? 0;
+    const length = Math.min(
+      ints.length - start,
+      DRAG_OUT_FLOOR + 4 * Math.max(0, status) + 4 * Math.max(0, head),
+    );
+    return ints.slice(start, start + length);
+  }
+
+  edit(cursor: LayoutCursor): void {
+    const op = cursor.next();
+    const kernel = this.kernel;
+    switch (op) {
+      case TRACK_ENGINE.reset:
+        for (const handle of this.kits.values()) kernel.trackKitDrop(handle);
+        for (const handle of this.clearances.values()) kernel.clearanceDrop(handle);
+        for (const job of this.jobs.values()) kernel.closureDrop(job.handle);
+        this.kits.clear();
+        this.clearances.clear();
+        this.jobs.clear();
+        return;
+      case TRACK_ENGINE.kitNew: {
+        const id = cursor.next();
+        const known = this.kits.get(id);
+        if (known !== undefined) kernel.trackKitDrop(known);
+        this.kits.set(id, kernel.trackKitNew(readValue(cursor) as KernelKit));
+        return;
+      }
+      case TRACK_ENGINE.kitDrop: {
+        const id = cursor.next();
+        const known = this.kits.get(id);
+        if (known !== undefined) kernel.trackKitDrop(known);
+        this.kits.delete(id);
+        return;
+      }
+      case TRACK_ENGINE.clearanceNew: {
+        const id = cursor.next();
+        if (!this.clearances.has(id)) this.clearances.set(id, kernel.clearanceNew());
+        return;
+      }
+      case TRACK_ENGINE.clearanceDrop: {
+        const id = cursor.next();
+        const known = this.clearances.get(id);
+        if (known !== undefined) kernel.clearanceDrop(known);
+        this.clearances.delete(id);
+        return;
+      }
+      case TRACK_ENGINE.clearanceTruncate: {
+        const id = cursor.next();
+        kernel.clearanceTruncate(this.clearance(id), cursor.next());
+        return;
+      }
+      case TRACK_ENGINE.clearanceAdd: {
+        const id = cursor.next();
+        kernel.trackClearanceAppend(this.clearance(id), readValue(cursor) as Float64Array);
+        return;
+      }
+      case TRACK_ENGINE.seamKitNew: {
+        const id = cursor.next();
+        kernel.trackSeamKitNew(this.kit(id), readValue(cursor) as KernelSeamFrame[]);
+        return;
+      }
+      case TRACK_ENGINE.seamsSet:
+        kernel.trackSeamsSet(readValue(cursor) as KernelTableSeam[]);
+        return;
+      case TRACK_ENGINE.outerLoop:
+        kernel.trackOuterLoop(readValue(cursor) as KernelOuterLoop);
+        return;
+      case TRACK_ENGINE.insertionsPrepare:
+        kernel.trackInsertionsPrepare(readValue(cursor) as KernelLaidEnds[]);
+        return;
+      case TRACK_ENGINE.dragBegin: {
+        const id = cursor.next();
+        const known = this.jobs.get(id);
+        if (known) kernel.closureDrop(known.handle);
+        const handle = this.drag(cursor);
+        this.jobs.set(id, { handle, step: 0, status: 0, out: new Int32Array(0), answers: 0 });
+        return;
+      }
+      case TRACK_ENGINE.dragDrop: {
+        const id = cursor.next();
+        const job = this.jobs.get(id);
+        if (job) kernel.closureDrop(job.handle);
+        this.jobs.delete(id);
+        return;
+      }
+      case TRACK_ENGINE.dragAnswer: {
+        const job = this.jobs.get(cursor.next());
+        const index = cursor.next();
+        const supported = cursor.next() === 1;
+        const skips = readValue(cursor) as Int32Array;
+        if (!job || index <= job.answers) return;
+        job.answers = index;
+        kernel.closureAnswer(job.handle, supported, { ids: skips, length: skips.length });
+        return;
+      }
+      case TRACK_ENGINE.dragCall:
+        this.drag(cursor);
+        return;
+      default:
+        throw new RangeError(`unknown track engine edit ${op}`);
+    }
+  }
+
+  private drag(cursor: LayoutCursor): number {
+    const op = cursor.next();
+    const kit = this.kit(cursor.next());
+    const clearance = this.clearance(cursor.next());
+    const tops = this.clearance(cursor.next());
+    const startHeading = cursor.next();
+    const finalHeading = cursor.next();
+    const startOwner = cursor.next();
+    const goalOwner = cursor.next();
+    const words = readValue(cursor) as Uint32Array;
+    const floats = readValue(cursor) as Float64Array;
+    return this.kernel.trackDrag(
+      op,
+      kit,
+      clearance,
+      tops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      words,
+      words.length,
+      floats,
+      floats.length,
+    );
+  }
+
+  private writeOut(words: LayoutWords, status: number, out: Int32Array): void {
+    words.push(status);
+    words.push(out.length);
+    for (let k = 0; k < out.length; k++) words.push(out[k] ?? 0);
+  }
+
+  private plan(cursor: LayoutCursor): void {
+    const outlines = readValue(cursor) as (KernelPlanOutline | undefined)[];
+    const outlineCount = cursor.next();
+    const pieceCount = cursor.next();
+    const regions = readValue(cursor) as KernelPlanRegion[];
+    const ask = cursor.next();
+    const pieceWords = readValue(cursor) as Uint32Array;
+    const pieceFloats = readValue(cursor) as Float64Array;
+    const kernel = this.kernel;
+    kernel.trackPlanOpen(outlines, outlineCount, pieceCount, regions, ask);
+    kernel.trackPlanWords.set(pieceWords, kernel.trackPlanPieceWord);
+    kernel.trackPlanFloats.set(pieceFloats, kernel.trackPlanPieceFloat);
+  }
+
+  private writeInts(words: LayoutWords, values: Int32Array): void {
+    words.push(values.length);
+    for (let k = 0; k < values.length; k++) words.push(values[k] ?? 0);
+  }
+
+  ask(cursor: LayoutCursor, words: LayoutWords): void {
+    const op = cursor.next();
+    cursor.next();
+    const kernel = this.kernel;
+    switch (op) {
+      case TRACK_ENGINE.endFit: {
+        const model = readValue(cursor) as KernelModelAt;
+        const local = readValue(cursor) as KernelZetaPose;
+        const localPlates = cursor.next();
+        const open = readValue(cursor) as KernelZetaPose;
+        const openPlates = cursor.next();
+        const found = kernel.trackEndFit(model, local, localPlates, open, openPlates, this.fit);
+        words.push(found ? 1 : 0);
+        if (found) writeValue(words, this.fit);
+        return;
+      }
+      case TRACK_ENGINE.branchEnd: {
+        const branched = cursor.next() === 1;
+        const aim = readValue(cursor) as KernelBranchAim;
+        words.push(kernel.trackBranchEnd(branched, aim, cursor.next() === 1) ? 1 : 0);
+        return;
+      }
+      case TRACK_ENGINE.branchSide:
+        writeValue(words, kernel.trackBranchSide(readValue(cursor) as KernelBranchSide));
+        return;
+      case TRACK_ENGINE.straightRun: {
+        const runs = readValue(cursor) as KernelLaidRuns;
+        writeValue(words, kernel.trackStraightRun(runs, cursor.next()));
+        return;
+      }
+      case TRACK_ENGINE.beside:
+        writeValue(words, kernel.trackBeside(readValue(cursor) as KernelBeside));
+        return;
+      case TRACK_ENGINE.outerLoop:
+        writeValue(words, kernel.trackOuterLoop(readValue(cursor) as KernelOuterLoop));
+        return;
+      case TRACK_ENGINE.outerLoopAt: {
+        const loop = readValue(cursor) as KernelOuterLoop | null;
+        if (loop) kernel.trackOuterLoop(loop);
+        const x = cursor.next();
+        words.push(kernel.trackOuterLoopAt(x, cursor.next()));
+        return;
+      }
+      case TRACK_ENGINE.swap:
+        writeValue(words, kernel.trackSwap(readValue(cursor) as KernelSwap));
+        return;
+      case TRACK_ENGINE.planRun:
+        this.plan(cursor);
+        this.writeInts(words, kernel.trackPlanRun());
+        return;
+      case TRACK_ENGINE.roomRun: {
+        this.plan(cursor);
+        const turnable = cursor.next() === 1;
+        this.writeInts(words, kernel.trackRoomRun(turnable));
+        return;
+      }
+      case TRACK_ENGINE.railMeetings:
+        writeValue(words, kernel.trackRailMeetings(readValue(cursor) as KernelEndRail[]));
+        return;
+      case TRACK_ENGINE.seamRuns: {
+        const kit = this.kit(cursor.next());
+        const start = readValue(cursor) as KernelSeamPose;
+        const goal = readValue(cursor) as KernelSeamPose | null;
+        const run = readValue(cursor) as Int32Array;
+        words.push(kernel.trackSeamRuns(kit, start, goal, run, run.length));
+        return;
+      }
+      case TRACK_ENGINE.insertions: {
+        const held = readValue(cursor) as KernelHeldBlueprint;
+        const liftable = cursor.next();
+        writeValue(words, kernel.trackInsertions(held, liftable, cursor.next()));
+        return;
+      }
+      case TRACK_ENGINE.straightThrough: {
+        const liftable = cursor.next();
+        writeValue(words, kernel.trackStraightThrough(liftable, cursor.next()));
+        return;
+      }
+      case TRACK_ENGINE.dragStep: {
+        const job = this.jobs.get(cursor.next());
+        const index = cursor.next();
+        if (!job) throw new RangeError("this track drag job isn't running");
+        if (index > job.step) {
+          job.status = kernel.trackDragStep(job.handle);
+          job.out = this.dragOut(job.status);
+          job.step = index;
+        }
+        this.writeOut(words, job.status, job.out);
+        return;
+      }
+      case TRACK_ENGINE.dragBlocker: {
+        const clearance = this.clearance(cursor.next());
+        const joined = this.clearance(cursor.next());
+        const heading = cursor.next();
+        const dragWords = readValue(cursor) as Uint32Array;
+        const floats = readValue(cursor) as Float64Array;
+        const status = kernel.trackDragBlocker(
+          clearance,
+          joined,
+          heading,
+          dragWords,
+          dragWords.length,
+          floats,
+          floats.length,
+        );
+        this.writeOut(words, status, this.dragOut(status));
+        return;
+      }
+      case TRACK_ENGINE.dragQuery: {
+        const queryOp = cursor.next();
+        const clearance = this.clearance(cursor.next());
+        const tops = this.clearance(cursor.next());
+        const floatA = cursor.next();
+        const floatB = cursor.next();
+        const floats = readValue(cursor) as Float64Array;
+        const status = kernel.trackDragQuery(
+          queryOp,
+          clearance,
+          tops,
+          floatA,
+          floatB,
+          floats,
+          floats.length,
+        );
+        this.writeOut(words, status, this.dragOut(status));
+        return;
+      }
+      case TRACK_ENGINE.dragCall: {
+        const status = this.drag(cursor);
+        this.writeOut(words, status, this.dragOut(status));
+        return;
+      }
+      case TRACK_ENGINE.descent: {
+        const descent = readValue(cursor) as KernelDescent;
+        writeValue(words, kernel.trackDescent({ ...descent, kit: this.kit(descent.kit) }));
+        return;
+      }
+      default:
+        throw new RangeError(`unknown track engine ask ${op}`);
+    }
+  }
 }
 
 export class LayoutSession {
@@ -203,6 +572,12 @@ export class LayoutSession {
     out: placementChoice(),
   };
   private askOp: LayoutAskOp = LAYOUT_ASK.check;
+  private trackEngineHost: TrackEngineHost | null = null;
+
+  private trackEngine(): TrackEngineHost {
+    this.trackEngineHost ??= new TrackEngineHost(this.kernel);
+    return this.trackEngineHost;
+  }
 
   private primitives: ReadonlyArray<StudSolid> = [];
   private readonly solids = new Map<number, PartSolid>();
@@ -359,13 +734,18 @@ export class LayoutSession {
       if (!owed) break;
       if (this.envelopes.get(owed.handle) !== owed.envelope) {
         this.outlinesOwed.shift();
-        this.reply({ kind: "outline", job: owed.call.job, segments: NO_SEGMENTS });
+        this.reply({
+          kind: "outline",
+          job: owed.call.job,
+          segments: NO_SEGMENTS,
+          routes: NO_ROUTES,
+        });
         continue;
       }
       const segments = kernel.envelopeOutline(owed.envelope, owed.call.stepLdu, owed.call.pairs);
       if (segments === null) continue;
       this.outlinesOwed.shift();
-      this.reply({ kind: "outline", job: owed.call.job, segments: segments.slice() });
+      this.reply(outlineReply(kernel, owed.call.job, segments));
     }
   }
 
@@ -624,6 +1004,9 @@ export class LayoutSession {
         this.walk.id = STALE_WALK;
         search.cancel();
         return;
+      case LAYOUT_EDIT.trackEngine:
+        this.trackEngine().edit(cursor);
+        return;
       default: {
         const unhandled: never = op;
         throw new Error(`unhandled layout edit ${String(unhandled)}`);
@@ -865,6 +1248,7 @@ export class LayoutSession {
           words.push(seam.places[k] ?? 0);
           words.push(seam.endsJoined[k] ?? 0);
           words.push(seam.endsMissed[k] ?? 0);
+          words.push(seam.missPinned[k] ?? 0);
           words.push(seam.missAlongLdu[k] ?? 0);
           words.push(seam.missAsideLdu[k] ?? 0);
           words.push(seam.missPlates[k] ?? 0);
@@ -1098,6 +1482,34 @@ export class LayoutSession {
         const z = cursor.next();
         const height = cursor.next();
         words.push(this.kernel.snapJoins(x, z, height, cursor.next()));
+        return;
+      }
+      case LAYOUT_ASK.trackEngine:
+        this.trackEngine().ask(cursor, words);
+        return;
+      case LAYOUT_ASK.modelTrack: {
+        const jobs = readValue(cursor) as ModelJob[];
+        const results = this.kernel.runModelJobs(jobs);
+        const out = results.at(-1)?.out ?? new Uint32Array(0);
+        this.kernel.modelResult();
+        words.push(out.length);
+        for (let k = 0; k < out.length; k++) words.push(out[k] ?? 0);
+        return;
+      }
+      case LAYOUT_ASK.trackSeat: {
+        const model = readValue(cursor) as Uint32Array;
+        const pose = {
+          x: cursor.next(),
+          z: cursor.next(),
+          yPlates: cursor.next(),
+          rot: cursor.next(),
+        };
+        const cells = cursor.next();
+        const seated = this.kernel.networkSeatModel(model).length;
+        const seat = new Int32Array(NETWORK_SEAT_WORDS);
+        const found = seated > 0 && this.kernel.networkSeat(pose, cells, seat);
+        words.push(found ? 1 : 0);
+        for (let k = 0; k < seat.length; k++) words.push(seat[k] ?? 0);
         return;
       }
       case LAYOUT_ASK.trackFitMiss: {
@@ -2155,7 +2567,11 @@ export class LayoutSession {
           return;
         }
         const segments = envelope === null ? NO_SEGMENTS : outlined(kernel, envelope, call);
-        this.reply({ kind: "outline", job: call.job, segments: segments.slice() });
+        this.reply(
+          envelope === null
+            ? { kind: "outline", job: call.job, segments: NO_SEGMENTS, routes: NO_ROUTES }
+            : outlineReply(kernel, call.job, segments),
+        );
         return;
       }
       case "dropGuideway": {
@@ -2185,6 +2601,14 @@ export class LayoutSession {
   private readonly noteSupport = (node: number, support: number): void => {
     this.settledSupport.push(node, support);
   };
+
+  private slantedOf(body: number): object {
+    return this.search.slantedOf(this.body(body));
+  }
+
+  private editorReply(ticket: number, answer: EditorAnswer): void {
+    this.reply({ kind: "editor", ticket, answer });
+  }
 
   private engine(call: EngineCall): void {
     const kernel = this.kernel;
@@ -2231,6 +2655,169 @@ export class LayoutSession {
           laid: [...kernel.trackLadder(call.ladder)],
         });
         return;
+      case "heldBy":
+        this.editorReply(call.ticket, {
+          op: "heldBy",
+          connections: this.search.heldBy(call.asked),
+        });
+        return;
+      case "recheckNeighbours":
+        this.editorReply(call.ticket, {
+          op: "recheckNeighbours",
+          neighbours: this.search.recheckNeighbours(call.owner),
+        });
+        return;
+      case "slantedHold":
+        kernel.mirror(this.search.shapes);
+        kernel.holdSlanted(this.slantedOf(call.body), call.raw, call.slanted);
+        return;
+      case "slantedRelease":
+        kernel.releaseSlanted(this.slantedOf(call.body));
+        return;
+      case "slantedParts":
+        for (const part of call.solids) kernel.ensureSolid(part, this.solid(part));
+        kernel.holdSlantedParts(this.slantedOf(call.body), call.parts);
+        return;
+      case "slantedOpen": {
+        kernel.mirror(this.search.shapes);
+        const openings: SlantedOpening[] = [];
+        const held = this.slantedOf(call.held);
+        const open = kernel.holdSlantedOpen(held);
+        openings.push({
+          body: kernel.slantedBodyOf(held) ?? null,
+          open: open === null ? null : open.slice(),
+          openCount: kernel.slantedOpenCount(held),
+        });
+        for (const body of call.placed) {
+          const placed = this.slantedOf(body);
+          openings.push({
+            body: kernel.slantedBodyOf(placed) ?? null,
+            open: null,
+            openCount: kernel.slantedOpenCount(placed),
+          });
+        }
+        this.editorReply(call.ticket, { op: "slantedOpen", openings });
+        return;
+      }
+      case "slantedSeat": {
+        const seat = kernel.slantedSeat(call.staged);
+        this.editorReply(call.ticket, {
+          op: "slantedSeat",
+          seat: seat === null ? null : seat.slice(),
+        });
+        return;
+      }
+      case "slantedSettle":
+        this.editorReply(call.ticket, {
+          op: "slantedSettle",
+          settled: kernel.slantedSettle(call.staged).slice(),
+        });
+        return;
+      case "slantedJoints": {
+        const joints = kernel.slantedJoints(this.slantedOf(call.body), call.pose);
+        this.editorReply(call.ticket, {
+          op: "slantedJoints",
+          joints: joints.slice(0, kernel.slantedJointLength()),
+        });
+        return;
+      }
+      case "boxSeat": {
+        const answer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
+        const seated = this.search.boxSeat(
+          this.model(call.model),
+          call.rot,
+          call.ray,
+          call.reach,
+          answer,
+        );
+        this.editorReply(call.ticket, { op: "boxSeat", seated, answer });
+        return;
+      }
+      case "unseatableWarm":
+        kernel.unseatableOwner(call.held, [], 0, call.token);
+        return;
+      case "unseatableRelease":
+        kernel.unseatableRelease(call.token);
+        return;
+      case "unseatableCopy":
+        kernel.unseatableCopy(call.copy, call.token);
+        return;
+      case "unseatableOwner":
+        this.editorReply(call.ticket, {
+          op: "unseatableOwner",
+          owner: kernel.unseatableOwner(call.held, call.placed, call.placed.length),
+        });
+        return;
+      case "tileAlign": {
+        const aligned = new Int32Array(TILE_ALIGN_OUT_WORDS);
+        kernel.tileAlign(call.input, aligned);
+        this.editorReply(call.ticket, { op: "tileAlign", aligned });
+        return;
+      }
+      case "tilingFill": {
+        const cover = { bare: 0, tiles: new Int32Array(0) };
+        kernel.tilingFill(call.input, cover);
+        this.editorReply(call.ticket, { op: "tilingFill", bare: cover.bare, tiles: cover.tiles });
+        return;
+      }
+      case "holdFootprints":
+        kernel.holdFootprints(footprintsOf(call.words, call.floats));
+        return;
+      case "releaseFootprints":
+        kernel.releaseFootprints();
+        return;
+      case "compareFootprints": {
+        const changes = new KernelChanges();
+        kernel.compareFootprints(footprintsOf(call.words, call.floats), call.guideY, changes);
+        this.editorReply(call.ticket, {
+          op: "compareFootprints",
+          added: changes.added,
+          removed: changes.removed,
+          moved: changes.moved,
+          segments: changes.segments.slice(0, changes.segmentCount * FOOTPRINT_SEGMENT_FLOATS),
+        });
+        return;
+      }
+      case "modelBuild":
+        kernel.mirror(this.search.shapes);
+        this.editorReply(call.ticket, { op: "modelBuild", out: kernel.modelTable(call.staged) });
+        return;
+      case "boundsGrow": {
+        const b = call.bounds;
+        const growth: BoundsGrowth = kernel.boundsGrow(
+          b[0] ?? 0,
+          b[1] ?? 0,
+          b[2] ?? 0,
+          b[3] ?? 0,
+          b[4] ?? 0,
+          b[5] ?? 0,
+          b[6] ?? 0,
+          b[7] ?? 0,
+          b[8] ?? 0,
+        );
+        this.editorReply(call.ticket, { op: "boundsGrow", growth });
+        return;
+      }
+      case "guidewayRiding": {
+        const { handle } = kernel.guidewayNew(call.guideway);
+        try {
+          const riding = kernel.guidewayRiding(
+            handle,
+            call.rails,
+            call.identified,
+            call.edges,
+            call.chosen,
+            call.models,
+            call.vehicles,
+            this.search.shapes,
+            call.bands,
+          );
+          this.editorReply(call.ticket, { op: "guidewayRiding", riding });
+        } finally {
+          kernel.guidewayDrop(handle);
+        }
+        return;
+      }
       default: {
         const unhandled: never = call;
         throw new Error(`unhandled engine call ${String(unhandled)}`);
@@ -2354,6 +2941,20 @@ function outlined(
   let segments = kernel.envelopeOutline(envelope, call.stepLdu, call.pairs);
   while (segments === null) segments = kernel.envelopeOutline(envelope, call.stepLdu, call.pairs);
   return segments;
+}
+
+function footprintsOf(words: Uint32Array, floats: Float64Array): FootprintColumns {
+  const columns = new FootprintColumns();
+  columns.words = words.slice();
+  columns.floats = floats.slice();
+  columns.wordCount = words.length;
+  columns.floatCount = floats.length;
+  return columns;
+}
+
+function outlineReply(kernel: LayoutKernel, job: number, segments: Float64Array): EnvelopeReply {
+  const routes = kernel.envelopeOutlineRoutes(segments.length / ENVELOPE_SEGMENT_FLOATS);
+  return { kind: "outline", job, segments: segments.slice(), routes };
 }
 
 function handleOf(handles: ReadonlyMap<number, number>, handle: number): number {

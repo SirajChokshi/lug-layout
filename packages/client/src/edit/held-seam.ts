@@ -5,6 +5,7 @@ export interface HeldSeamRows {
   places: Int32Array;
   endsJoined: Int32Array;
   endsMissed: Int32Array;
+  missPinned: Uint8Array;
   missAlongLdu: Int32Array;
   missAsideLdu: Int32Array;
   missPlates: Int32Array;
@@ -23,6 +24,7 @@ export class HeldSeam {
     places: new Int32Array(0),
     endsJoined: new Int32Array(0),
     endsMissed: new Int32Array(0),
+    missPinned: new Uint8Array(0),
     missAlongLdu: new Int32Array(0),
     missAsideLdu: new Int32Array(0),
     missPlates: new Int32Array(0),
@@ -47,6 +49,7 @@ export class HeldSeam {
       seam.places = new Int32Array(count);
       seam.endsJoined = new Int32Array(count);
       seam.endsMissed = new Int32Array(count);
+      seam.missPinned = new Uint8Array(count);
       seam.missAlongLdu = new Int32Array(count);
       seam.missAsideLdu = new Int32Array(count);
       seam.missPlates = new Int32Array(count);
@@ -57,6 +60,7 @@ export class HeldSeam {
       seam.places[k] = answer.next();
       seam.endsJoined[k] = answer.next();
       seam.endsMissed[k] = answer.next();
+      seam.missPinned[k] = answer.next();
       seam.missAlongLdu[k] = answer.next();
       seam.missAsideLdu[k] = answer.next();
       seam.missPlates[k] = answer.next();

@@ -56,7 +56,15 @@ import {
   STATUS_VERIFIED,
   StudSolids,
   TRACK_FAMILY,
+  REGION_FLOATS,
+  REGION_MAX_X,
+  REGION_MAX_Y,
+  REGION_MAX_Z,
+  REGION_MIN_X,
+  REGION_MIN_Y,
+  REGION_MIN_Z,
   type TrackEnd,
+  withInstanceRotations,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
@@ -73,11 +81,14 @@ import {
   type Rot90,
 } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { Container } from "inversify";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { importedFile, loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { catalogBody, studless } from "../layout/boxed-volumes.test-support.ts";
+import { lcg } from "../plan/plan-sync.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
 import { connectorKind, mateCounts } from "../edit/placement-hover-view.ts";
@@ -92,7 +103,6 @@ import {
   SNAP_SHAPES,
 } from "../tokens.ts";
 import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
-import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   bindTestLayoutLoader,
@@ -153,7 +163,7 @@ interface Fixture {
 
 interface Parts {
   readonly boxes: PartBoxes;
-  readonly technic: FrozenTechnic;
+  readonly technic: PlacementBody["technic"];
 }
 
 interface Piece {
@@ -170,6 +180,8 @@ function freshLayoutKernel(): LayoutKernel {
 }
 
 const searches = new WeakMap<Container, EngineSearch>();
+
+const tableKernel = freshLayoutKernel();
 
 function searchContainer(): Container {
   const container = new Container();
@@ -206,7 +218,7 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
           partIndex: parts.map((_, i) => i),
           matrices: Float64Array.from(parts.flatMap(() => IDENTITY)),
         },
-        mating,
+        { kernel: tableKernel, shapes: mating.shapes },
         trackEnds,
       ),
     stud: shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [4]),
@@ -332,10 +344,13 @@ function boxVolumes(
     columnBottom[c] = Math.floor(bottom / PLATE_LDU);
     columnTop[c] = Math.ceil(top / PLATE_LDU);
   }
-  return FrozenVolumes.ofPlaceable({
-    cells: { cellX0, cellZ0, width, depth, columnBottom, columnTop, parts },
-    slabBoxes: new Float32Array(0),
-  });
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: { cellX0, cellZ0, width, depth, columnBottom, columnTop, parts },
+      slabBoxes: new Float32Array(0),
+    },
+    tableKernel,
+  );
 }
 
 function columns(
@@ -347,44 +362,47 @@ function columns(
   z0 = 0,
 ): FrozenVolumes {
   const count = width * depth;
-  return FrozenVolumes.ofPlaceable({
-    cells: {
-      cellX0: x0,
-      cellZ0: z0,
-      width,
-      depth,
-      columnBottom: new Int16Array(count),
-      columnTop: new Int16Array(count).fill(top / PLATE_LDU),
-      parts: boxCells(x0, z0, width, depth, [
-        [
-          x0 * STUD_LDU,
-          bottom,
-          z0 * STUD_LDU,
-          (x0 + width) * STUD_LDU,
-          top,
-          (z0 + depth) * STUD_LDU,
-        ],
-      ]),
-    },
-    slabBoxes:
-      bottom < 0
-        ? Float32Array.of(
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: {
+        cellX0: x0,
+        cellZ0: z0,
+        width,
+        depth,
+        columnBottom: new Int16Array(count),
+        columnTop: new Int16Array(count).fill(top / PLATE_LDU),
+        parts: boxCells(x0, z0, width, depth, [
+          [
             x0 * STUD_LDU,
             bottom,
             z0 * STUD_LDU,
             (x0 + width) * STUD_LDU,
-            0,
+            top,
             (z0 + depth) * STUD_LDU,
-          )
-        : new Float32Array(0),
-  });
+          ],
+        ]),
+      },
+      slabBoxes:
+        bottom < 0
+          ? Float32Array.of(
+              x0 * STUD_LDU,
+              bottom,
+              z0 * STUD_LDU,
+              (x0 + width) * STUD_LDU,
+              0,
+              (z0 + depth) * STUD_LDU,
+            )
+          : new Float32Array(0),
+    },
+    tableKernel,
+  );
 }
 
 function partsOf(
   boxes: ReadonlyArray<Box>,
   technic: ReadonlyArray<PartTechnic | null> = [],
 ): Parts {
-  const measured = partBoxes(boxes.flat());
+  const measured = partBoxes(boxes.flat(), tableKernel);
   return {
     boxes: measured,
     technic: FrozenTechnic.ofParts(
@@ -406,13 +424,7 @@ function studsOf(piece: Piece): StudSolids {
   if (piece.studs) return piece.studs;
   let studs = studsOfModel.get(piece.connectors);
   if (!studs) {
-    studs = StudSolids.of({
-      instances: NO_INSTANCES,
-      parts: [],
-      tables: [],
-      primitiveBoxes: [],
-      model: piece.connectors,
-    });
+    studs = studless(piece.connectors);
     studsOfModel.set(piece.connectors, studs);
   }
   return studs;
@@ -542,27 +554,9 @@ function window(x: number, z: number, cells: number, yPlates = 0, plates = 1): P
 }
 
 function world(f: Fixture): Piece {
-  place(f, BASEPLATE, {
-    connectors: f.connectors([grid(4, 4, f.stud, GENDER_MALE, 0, AXIS_POS_Y)]),
-    volumes: columns(4, 4, -SLAB_LDU, 0),
-    parts: partsOf([[0, -SLAB_LDU, 0, 4 * STUD_LDU, 0, 4 * STUD_LDU]]),
-  });
-  place(f, BRICK, {
-    connectors: f.connectors([
-      grid(1, 1, f.stud, GENDER_MALE, BRICK_LDU, AXIS_POS_Y),
-      grid(1, 1, f.receptor(BRICK_LDU - 4), GENDER_FEMALE, 0, AXIS_NEG_Y),
-    ]),
-    volumes: columns(1, 1, 0, BRICK_LDU),
-    parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
-  });
-  return {
-    connectors: f.connectors([
-      grid(2, 2, f.stud, GENDER_MALE, PLATE_LDU, AXIS_POS_Y),
-      grid(2, 2, f.receptor(4), GENDER_FEMALE, 0, AXIS_NEG_Y),
-    ]),
-    volumes: columns(2, 2, 0, PLATE_LDU),
-    parts: partsOf([[0, 0, 0, 2 * STUD_LDU, PLATE_LDU, 2 * STUD_LDU]]),
-  };
+  place(f, BASEPLATE, studdedSlab(f, 4, 4));
+  place(f, BRICK, block(f, 1, 1, BRICK_LDU));
+  return block(f, 2, 2, PLATE_LDU);
 }
 
 function bore(fromZ: number, lineX = LINE_X): PartTechnic {
@@ -735,18 +729,21 @@ describe("KernelSearchWorld", () => {
     const solidBoxes = [[...baseplate], [...overhangingPlate]];
     const solid: Piece = {
       connectors: f.connectors([null, null]),
-      volumes: FrozenVolumes.ofPlaceable({
-        cells: {
-          cellX0: 0,
-          cellZ0: 0,
-          width: 2,
-          depth: 1,
-          columnBottom: Int16Array.of(0, 0),
-          columnTop: Int16Array.of(6, 0),
-          parts: boxCells(0, 0, 2, 1, solidBoxes),
+      volumes: FrozenVolumes.ofPlaceable(
+        {
+          cells: {
+            cellX0: 0,
+            cellZ0: 0,
+            width: 2,
+            depth: 1,
+            columnBottom: Int16Array.of(0, 0),
+            columnTop: Int16Array.of(6, 0),
+            parts: boxCells(0, 0, 2, 1, solidBoxes),
+          },
+          slabBoxes: Float32Array.from(baseplate),
         },
-        slabBoxes: Float32Array.from(baseplate),
-      }),
+        tableKernel,
+      ),
       parts: partsOf(solidBoxes),
     };
     place(f, OTHER, solid);
@@ -754,18 +751,21 @@ describe("KernelSearchWorld", () => {
       const boxes = [[0, 0, 0, STUD_LDU, pinTop * PLATE_LDU, STUD_LDU], ...slab];
       return {
         connectors: f.connectors(boxes.map(() => null)),
-        volumes: FrozenVolumes.ofPlaceable({
-          cells: {
-            cellX0: 0,
-            cellZ0: 0,
-            width: cells,
-            depth: 1,
-            columnBottom: new Int16Array(cells),
-            columnTop: Int16Array.from({ length: cells }, (_, c) => (c === 0 ? pinTop : 0)),
-            parts: boxCells(0, 0, cells, 1, boxes),
+        volumes: FrozenVolumes.ofPlaceable(
+          {
+            cells: {
+              cellX0: 0,
+              cellZ0: 0,
+              width: cells,
+              depth: 1,
+              columnBottom: new Int16Array(cells),
+              columnTop: Int16Array.from({ length: cells }, (_, c) => (c === 0 ? pinTop : 0)),
+              parts: boxCells(0, 0, cells, 1, boxes),
+            },
+            slabBoxes: Float32Array.from(slab.flat()),
           },
-          slabBoxes: Float32Array.from(slab.flat()),
-        }),
+          tableKernel,
+        ),
         parts: partsOf(boxes),
       };
     };
@@ -916,14 +916,7 @@ describe("KernelSearchWorld", () => {
 
   it("stacks a brick on a brick through stud mates that name no partner, since columns stop at the body top below the studs", () => {
     const f = fixture();
-    const brick: Piece = {
-      connectors: f.connectors([
-        grid(2, 2, f.stud, GENDER_MALE, BRICK_LDU, AXIS_POS_Y),
-        grid(2, 2, f.receptor(BRICK_LDU - 4), GENDER_FEMALE, 0, AXIS_NEG_Y),
-      ]),
-      volumes: columns(2, 2, 0, BRICK_LDU),
-      parts: partsOf([[0, 0, 0, 2 * STUD_LDU, BRICK_LDU, 2 * STUD_LDU]]),
-    };
+    const brick = block(f, 2, 2, BRICK_LDU);
     place(f, BRICK, brick);
     const choice = choose(f, brick, window(0, 0, 0, 3, 1));
     expect([choice.accepted, choice.x, choice.z, choice.yPlates, choice.votes]).toEqual([
@@ -938,26 +931,7 @@ describe("KernelSearchWorld", () => {
   it("blocks one placeable's own cells at every pose it is placed at, through removals and re-adds", () => {
     const f = fixture();
     const [first, raised, turned, moved] = [11, 12, 13, 14];
-    const ellBoxes = [
-      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
-      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
-    ];
-    const ell: Piece = {
-      connectors: f.connectors([null, null]),
-      volumes: FrozenVolumes.ofPlaceable({
-        cells: {
-          cellX0: 0,
-          cellZ0: 0,
-          width: 2,
-          depth: 2,
-          columnBottom: new Int16Array(4),
-          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-          parts: boxCells(0, 0, 2, 2, ellBoxes),
-        },
-        slabBoxes: new Float32Array(0),
-      }),
-      parts: partsOf(ellBoxes),
-    };
+    const ell = ellPiece(f);
     const column: Piece = {
       connectors: f.connectors([null]),
       volumes: columns(1, 1, 0, 3 * BRICK_LDU),
@@ -1074,26 +1048,7 @@ describe("KernelSearchWorld mate zones", () => {
   it("names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands", () => {
     const f = fixture();
     const owner = 31;
-    const ellBoxes = [
-      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
-      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
-    ];
-    const ell: Piece = {
-      connectors: f.connectors([null, null]),
-      volumes: FrozenVolumes.ofPlaceable({
-        cells: {
-          cellX0: 0,
-          cellZ0: 0,
-          width: 2,
-          depth: 2,
-          columnBottom: new Int16Array(4),
-          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-          parts: boxCells(0, 0, 2, 2, ellBoxes),
-        },
-        slabBoxes: new Float32Array(0),
-      }),
-      parts: partsOf(ellBoxes),
-    };
+    const ell = ellPiece(f);
     const [heldWidth, heldDepth] = [3, 2];
     const held: Piece = {
       connectors: f.connectors([null]),
@@ -1200,16 +1155,7 @@ describe("KernelSearchWorld mate zones", () => {
 
   it("lands a pin held where it clears a sliding bore on the stud lattice, not at the nearest depth the slide allows", () => {
     const f = fixture();
-    place(f, BORED, {
-      connectors: f.connectors([
-        table([
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, 0, AXIS_NEG_Z],
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, STUD_LDU, AXIS_POS_Z],
-        ]),
-      ]),
-      volumes: columns(2, 1, 0, BRICK_LDU),
-      parts: partsOf([BLOCK], [bore(0)]),
-    });
+    place(f, BORED, slidingBoredBlock(f));
     const freePin = [LINE_X - 6, LINE_Y - 6, -HALF, LINE_X + 6, LINE_Y + 6, STUD_LDU + HALF];
     const held = {
       connectors: f.connectors([
@@ -1232,16 +1178,7 @@ describe("KernelSearchWorld mate zones", () => {
 
   it("seats a free pin through a through bore, whose two end faces pair with the bore's two openings as one joint", () => {
     const f = fixture();
-    place(f, BORED, {
-      connectors: f.connectors([
-        table([
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, 0, AXIS_NEG_Z],
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, STUD_LDU, AXIS_POS_Z],
-        ]),
-      ]),
-      volumes: columns(2, 1, 0, BRICK_LDU),
-      parts: partsOf([BLOCK], [bore(0)]),
-    });
+    place(f, BORED, slidingBoredBlock(f));
     const throughPin: PartTechnic = {
       stepsPerLdu: STEPS,
       holes: [],
@@ -1275,21 +1212,8 @@ describe("KernelSearchWorld mate zones", () => {
 
   it("counts each joint once across kinds: a pin whose two faces are different kinds is one joint in its bore, beside held receptors each a joint on its own stud", () => {
     const f = fixture();
-    place(f, BASEPLATE, {
-      connectors: f.connectors([grid(4, 4, f.stud, GENDER_MALE, 0, AXIS_POS_Y)]),
-      volumes: columns(4, 4, -SLAB_LDU, 0),
-      parts: partsOf([[0, -SLAB_LDU, 0, 4 * STUD_LDU, 0, 4 * STUD_LDU]]),
-    });
-    place(f, BORED, {
-      connectors: f.connectors([
-        table([
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, 0, AXIS_NEG_Z],
-          [f.slidingBoreEnd, GENDER_FEMALE, LINE_X, LINE_Y, STUD_LDU, AXIS_POS_Z],
-        ]),
-      ]),
-      volumes: columns(2, 1, 0, BRICK_LDU),
-      parts: partsOf([BLOCK], [bore(0)]),
-    });
+    place(f, BASEPLATE, studdedSlab(f, 4, 4));
+    place(f, BORED, slidingBoredBlock(f));
     const held = f.connectors([
       table([
         [f.freePin, GENDER_MALE, LINE_X, LINE_Y, -HALF, AXIS_POS_Z],
@@ -1336,16 +1260,7 @@ describe("KernelSearchWorld mate zones", () => {
   it("names the later cell's overlap at the cursor when the first overlap sits inside another part's zone of the same placement", () => {
     const f = fixture();
     const lineX = HALF;
-    place(f, BORED, {
-      connectors: f.connectors([
-        table([
-          [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, 0, AXIS_NEG_Z],
-          [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, STUD_LDU, AXIS_POS_Z],
-        ]),
-      ]),
-      volumes: columns(2, 1, 0, BRICK_LDU),
-      parts: partsOf([BLOCK], [bore(0, lineX)]),
-    });
+    place(f, BORED, slidingBoredBlock(f, lineX));
     const overBlock = [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU];
     const freePin = [lineX - 6, LINE_Y - 6, -HALF, lineX + 6, LINE_Y + 6, STUD_LDU + HALF];
     const choice = choose(
@@ -1707,15 +1622,47 @@ function lowerFirst(
   return differing === undefined ? item < otherItem : differing < 0;
 }
 
-const LCG_MULTIPLIER = 1664525;
-const LCG_INCREMENT = 1013904223;
-const UINT32_RANGE = 2 ** 32;
-
 function seeded(seed: number): (below: number) => number {
-  let state = seed >>> 0;
-  return (below) => {
-    state = (Math.imul(state, LCG_MULTIPLIER) + LCG_INCREMENT) >>> 0;
-    return Math.floor((state / UINT32_RANGE) * below);
+  const random = lcg(seed);
+  return (below) => Math.floor(random() * below);
+}
+
+function ellPiece(f: Fixture): Piece {
+  const ellBoxes = [
+    [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
+    [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+  ];
+  return {
+    connectors: f.connectors([null, null]),
+    volumes: FrozenVolumes.ofPlaceable(
+      {
+        cells: {
+          cellX0: 0,
+          cellZ0: 0,
+          width: 2,
+          depth: 2,
+          columnBottom: new Int16Array(4),
+          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+          parts: boxCells(0, 0, 2, 2, ellBoxes),
+        },
+        slabBoxes: new Float32Array(0),
+      },
+      tableKernel,
+    ),
+    parts: partsOf(ellBoxes),
+  };
+}
+
+function slidingBoredBlock(f: Fixture, lineX = LINE_X): Piece {
+  return {
+    connectors: f.connectors([
+      table([
+        [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, 0, AXIS_NEG_Z],
+        [f.slidingBoreEnd, GENDER_FEMALE, lineX, LINE_Y, STUD_LDU, AXIS_POS_Z],
+      ]),
+    ]),
+    volumes: columns(2, 1, 0, BRICK_LDU),
+    parts: partsOf([BLOCK], [bore(0, lineX)]),
   };
 }
 
@@ -1776,10 +1723,11 @@ function sideStudded(f: Fixture): Piece {
   };
 }
 
-function studdedTrack(f: Fixture, end: TrackEnd): Piece {
+function studdedTrack(f: Fixture, end: TrackEnd, studded = true): Piece {
   const body = [0, 0, 0, 2 * STUD_LDU, PLATE_LDU, 2 * STUD_LDU];
+  const studs = studded ? grid(2, 2, f.stud, GENDER_MALE, PLATE_LDU, AXIS_POS_Y) : null;
   return {
-    connectors: f.connectors([grid(2, 2, f.stud, GENDER_MALE, PLATE_LDU, AXIS_POS_Y)], [end]),
+    connectors: f.connectors([studs], [end]),
     volumes: boxVolumes(0, 0, 2, 2, [body]),
     parts: partsOf([body]),
   };
@@ -2251,7 +2199,7 @@ describe("KernelSearchWorld stranding by removal", () => {
     ]);
   });
 
-  it("evaluates only the model a removed model holds, once, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
+  it("strands the model a removed model holds, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
     const f = fixture();
     const live = new LiveWorld(f.search);
     live.place(50, block(f, 2, 1, BRICK_LDU), ORIGIN);
@@ -2315,6 +2263,10 @@ const OFFICIAL_BRICK = "generated:brick-2x4";
 const OFFICIAL_JUMPER = "generated:jumper";
 const ON_THE_TABLE_FAR_AWAY = 50 * STUD_LDU;
 
+function pieceOfBody({ model, volumes, boxes, technic }: PlacementBody) {
+  return { connectors: model, volumes, parts: { boxes, technic } };
+}
+
 async function officialParts() {
   const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
@@ -2327,22 +2279,8 @@ async function officialParts() {
     const { tables: parts } = await tables.load(placeable);
     return { placeable, parts };
   };
-  const piece = async (item: string): Promise<Piece> => {
-    const { placeable, parts } = await loaded(item);
-    const boxes = partBoxes(placeable.partBoxes);
-    return {
-      connectors: search.mating.model(parts, placeable.partTransforms, []),
-      volumes: FrozenVolumes.ofPlaceable(placeable),
-      parts: {
-        boxes,
-        technic: FrozenTechnic.ofParts(
-          catalog.parts().map((part) => part.technic),
-          placeable.partTransforms,
-          boxes,
-        ),
-      },
-    };
-  };
+  const piece = async (item: string): Promise<Piece> =>
+    pieceOfBody(await catalogBody(container, item));
   const officialBrick = await piece(OFFICIAL_BRICK);
   const officialBaseplate = await piece(OFFICIAL_BASEPLATE);
   const baseplate = await loaded(OFFICIAL_BASEPLATE);
@@ -2953,15 +2891,6 @@ function studdedBore(f: Fixture): Piece {
   };
 }
 
-function bareTrack(f: Fixture, end: TrackEnd): Piece {
-  const body = [0, 0, 0, 2 * STUD_LDU, PLATE_LDU, 2 * STUD_LDU];
-  return {
-    connectors: f.connectors([null], [end]),
-    volumes: boxVolumes(0, 0, 2, 2, [body]),
-    parts: partsOf([body]),
-  };
-}
-
 function longAndShortPins(f: Fixture): Piece {
   return {
     connectors: f.connectors([
@@ -2999,10 +2928,6 @@ function contentKey(f: Fixture, piece: Piece): string {
     [...model.trackPosition],
     [...model.trackYPlates],
   ]);
-}
-
-function flat(x: number, z: number, yPlates = 0): LatticePose {
-  return { x, z, yPlates, rot: 0 };
 }
 
 function reinsertedAs(
@@ -3047,7 +2972,7 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
     CANONICAL_SITES,
   );
   const probes: Probe[] = [];
-  const duplicates = flat(WITNESS_X, 0);
+  const duplicates = poseAt(WITNESS_X, 0);
   recorded.place(next(), boredBlock(f), duplicates);
   recorded.place(next(), studdedBore(f), duplicates);
   probes.push({
@@ -3055,7 +2980,7 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
     piece: pinnedBlock(f, STUD_LDU),
     pose: duplicates,
   });
-  const classes = flat(WITNESS_X + 10 * STUD_LDU, 0);
+  const classes = poseAt(WITNESS_X + 10 * STUD_LDU, 0);
   recorded.place(
     next(),
     singleConnector(
@@ -3082,22 +3007,22 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
     piece: singleConnector(f, [f.stud, GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y], CELL),
     pose: classes,
   });
-  const holders = flat(WITNESS_X + 20 * STUD_LDU, 0);
+  const holders = poseAt(WITNESS_X + 20 * STUD_LDU, 0);
   recorded.place(next(), studdedTrack(f, straightEnd(2, 0)), holders);
-  recorded.place(next(), bareTrack(f, straightEnd(2, 0)), holders);
+  recorded.place(next(), studdedTrack(f, straightEnd(2, 0), false), holders);
   probes.push({
     name: "track end on two holders",
     piece: studdedTrack(f, straightEnd(0, 8)),
     pose: { ...holders, x: holders.x + 2 * STUD_LDU },
   });
-  const instances = flat(WITNESS_X + 30 * STUD_LDU, 0);
+  const instances = poseAt(WITNESS_X + 30 * STUD_LDU, 0);
   recorded.place(next(), twoBorePartner(f), instances);
   probes.push({
     name: "long and short pin through a two-part partner",
     piece: longAndShortPins(f),
     pose: instances,
   });
-  const slab = flat(WITNESS_X + 40 * STUD_LDU, 0);
+  const slab = poseAt(WITNESS_X + 40 * STUD_LDU, 0);
   recorded.place(next(), studdedSlab(f, LARGE_SLAB, LARGE_SLAB), slab);
   probes.push({
     name: "a large plate on a slab",
@@ -3108,7 +3033,7 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
   for (let field = 0; field < FIELDS; field++) {
     const rows: LatticePose[] = [];
     for (let row = 0; row < FIELD_ROWS; row++) {
-      const pose = flat(
+      const pose = poseAt(
         FIELD_X + field * FIELD_SPACING + pick(FIELD_SPREAD) * HALF,
         pick(FIELD_SPREAD) * STUD_LDU,
       );
@@ -3117,7 +3042,7 @@ function canonicalRecipe(f: Fixture, seed: number): CanonicalRecipe {
     }
     for (let walk = 0; walk < FIELD_PIN_ROWS; walk++) {
       const steps: Probe[] = [];
-      const start = rows[pick(rows.length)] ?? flat(FIELD_X, 0);
+      const start = rows[pick(rows.length)] ?? poseAt(FIELD_X, 0);
       let pose = { ...start, x: start.x + pick(3) * STUD_LDU, z: start.z + STUD_LDU };
       const piece = pinRow(f);
       for (let s = 0; s < FIELD_WALK; s++) {
@@ -3626,7 +3551,6 @@ interface Overlap {
 }
 
 const NOT_BLOCKED = "not blocked";
-const IMPORT_HASH = "sha256";
 const realBundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 
 function realBundleFetcher(): IAssetFetcher {
@@ -3779,13 +3703,9 @@ const noStuds = new WeakMap<SnapMating, StudSolids>();
 function studlessFor(mating: SnapMating): StudSolids {
   let studs = noStuds.get(mating);
   if (!studs) {
-    studs = StudSolids.of({
-      instances: NO_INSTANCES,
-      parts: [],
-      tables: [],
-      primitiveBoxes: [],
-      model: ModelConnectors.fromParts([], NO_INSTANCES, mating),
-    });
+    studs = studless(
+      ModelConnectors.fromParts([], NO_INSTANCES, { kernel: tableKernel, shapes: mating.shapes }),
+    );
     noStuds.set(mating, studs);
   }
   return studs;
@@ -3802,32 +3722,35 @@ function oneCell(local: FrozenVolumes, c: number): FrozenVolumes {
   const onPlates = bottom % PLATE_LDU === 0;
   const slice = (values: ArrayLike<number>, stride: number) =>
     Array.from({ length: (to - from) * stride }, (_, k) => values[from * stride + k] ?? 0);
-  return FrozenVolumes.ofPlaceable({
-    cells: {
-      cellX0: cellX,
-      cellZ0: cellZ,
-      width: 1,
-      depth: 1,
-      columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
-      columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
-      parts: {
-        start: Int32Array.of(0, to - from),
-        instance: Uint32Array.from(slice(parts.instance, 1)),
-        cellBox: Int16Array.from(slice(parts.cellBox, 4)),
-        heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: {
+        cellX0: cellX,
+        cellZ0: cellZ,
+        width: 1,
+        depth: 1,
+        columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
+        columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
+        parts: {
+          start: Int32Array.of(0, to - from),
+          instance: Uint32Array.from(slice(parts.instance, 1)),
+          cellBox: Int16Array.from(slice(parts.cellBox, 4)),
+          heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+        },
       },
+      slabBoxes: onPlates
+        ? new Float32Array(0)
+        : Float32Array.of(
+            cellX * STUD_LDU,
+            bottom,
+            cellZ * STUD_LDU,
+            (cellX + 1) * STUD_LDU,
+            0,
+            (cellZ + 1) * STUD_LDU,
+          ),
     },
-    slabBoxes: onPlates
-      ? new Float32Array(0)
-      : Float32Array.of(
-          cellX * STUD_LDU,
-          bottom,
-          cellZ * STUD_LDU,
-          (cellX + 1) * STUD_LDU,
-          0,
-          (cellZ + 1) * STUD_LDU,
-        ),
-  });
+    tableKernel,
+  );
 }
 
 function cellBody(body: PlacementBody, c: number, mating: SnapMating): PlacementBody {
@@ -4111,29 +4034,15 @@ class MainMirror {
   }
 }
 
-async function namedPieceLoader(container: Container) {
+function namedPieceLoader(container: Container) {
   const catalog = container.get(PLACEABLE_CATALOG);
-  const tables = container.get(CONNECTOR_TABLES);
-  const search = searchIn(container);
   return async (item: string, as: string = item): Promise<NamedPiece> => {
-    const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
-    const { tables: parts } = await tables.load(placeable);
-    const boxes = partBoxes(placeable.partBoxes);
-    const { partTransforms } = placeable;
+    const { partIndex } = (await loadCatalogItem(catalog, item)).partTransforms;
     return {
+      ...pieceOfBody(await catalogBody(container, item)),
       item: as,
-      connectors: search.mating.model(parts, partTransforms, []),
-      volumes: FrozenVolumes.ofPlaceable(placeable),
-      parts: {
-        boxes,
-        technic: FrozenTechnic.ofParts(
-          catalog.parts().map((part) => part.technic),
-          partTransforms,
-          boxes,
-        ),
-      },
       partOf: (instance) => {
-        const part = catalog.parts()[partTransforms.partIndex[instance] ?? -1];
+        const part = catalog.parts()[partIndex[instance] ?? -1];
         return part ? `${part.id} ${part.title}` : `no part ${instance}`;
       },
     };
@@ -4147,7 +4056,7 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
   const shapes = container.get(SNAP_SHAPES);
   if (reinterned) shapes.intern(CAP_FAR, true, [SECTION_AXLE], [9], [9]);
-  const load = await namedPieceLoader(container);
+  const load = namedPieceLoader(container);
   const order: ReadonlyArray<readonly [string, string, string]> = [
     ["brick", OFFICIAL_BRICK, OFFICIAL_BRICK],
     ["jumper", OFFICIAL_JUMPER, OFFICIAL_JUMPER],
@@ -4162,17 +4071,6 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
     mating: container.get(SNAP_MATING),
     shapes,
     pieces,
-  };
-}
-
-function importedFile(name: string, lines: ReadonlyArray<string>) {
-  const text = [`0 ${name}`, `0 Name: ${name}`, "0 Author: Brick Railroad tests", ...lines, ""];
-  const bytes = new TextEncoder().encode(text.join("\n"));
-  return {
-    name,
-    bytes,
-    sha256: createHash(IMPORT_HASH).update(bytes).digest("hex"),
-    number: PLAIN_NUMBER,
   };
 }
 
@@ -4192,7 +4090,7 @@ async function technicNamingParts(): Promise<NamingParts> {
   container.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await loader.loadIndex("standard"));
-  const load = await namedPieceLoader(container);
+  const load = namedPieceLoader(container);
   const imported = async (name: string, lines: ReadonlyArray<string>): Promise<NamedPiece> => {
     const file = importedFile(name, lines);
     const outcome = await catalog.addImported(file);
@@ -4680,6 +4578,7 @@ function sideStudPost(f: Fixture): Piece {
     volumes: columns(1, 1, 0, BRICK_LDU),
     parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
     studs: StudSolids.of({
+      kernel: tableKernel,
       instances: { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
       parts: [{ studPrimitiveIndex: Uint8Array.of(0), studMatrices: STUD_FACING_POS_X }],
       tables: [studs],
@@ -4738,4 +4637,49 @@ describe("KernelSearchWorld stud clearance", () => {
       },
     });
   });
+});
+
+const BOX_SECTION = COMPILER_WIRE.section.box;
+const WINDOW_GROUP = "myCoachWindow";
+const ROLL_ALONG_X = 0;
+const ROLL_AGAINST_X = 1;
+const HALF_TURN_ABOUT_Y = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0];
+const HANDLE_STUDS_AWAY = 3;
+
+it("finds the door a builder's half-turned glass sits in from only the glass's connectors within reach, the glass's box turned as its instance is", () => {
+  const f = fixture();
+  const windowBox = (roll: number) =>
+    f.shapes.intern(0, false, [BOX_SECTION], [roll], [0], WINDOW_GROUP);
+  const door = singleConnector(
+    f,
+    [windowBox(ROLL_AGAINST_X), GENDER_FEMALE, HALF, PLATE_LDU, HALF, AXIS_POS_X],
+    CELL,
+  );
+  const glass: Piece = {
+    connectors: f.connectors([
+      table([
+        [windowBox(ROLL_ALONG_X), GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_NEG_X],
+        [f.stud, GENDER_MALE, HANDLE_STUDS_AWAY * STUD_LDU + HALF, PLATE_LDU, HALF, AXIS_POS_Y],
+      ]),
+    ]),
+    volumes: boxVolumes(0, 0, 1, 1, [CELL]),
+    parts: partsOf([CELL]),
+  };
+  withInstanceRotations(glass.connectors, Float64Array.from(HALF_TURN_ABOUT_Y));
+  place(f, 1, door);
+  place(f, 2, glass);
+  const whereTheyMeet = new Float64Array(REGION_FLOATS);
+  whereTheyMeet[REGION_MIN_X] = 0;
+  whereTheyMeet[REGION_MIN_Y] = 0;
+  whereTheyMeet[REGION_MIN_Z] = 0;
+  whereTheyMeet[REGION_MAX_X] = STUD_LDU * SIXTEENTHS_PER_LDU;
+  whereTheyMeet[REGION_MAX_Y] = 2 * PLATE_LDU * SIXTEENTHS_PER_LDU;
+  whereTheyMeet[REGION_MAX_Z] = STUD_LDU * SIXTEENTHS_PER_LDU;
+  const whole = new Set<number>();
+  const reached = new Set<number>();
+
+  f.search.partnersOfConnectors(glass.connectors, ORIGIN, whole);
+  f.search.partnersReaching(2, whereTheyMeet, reached);
+
+  expect({ whole: [...whole], reached: [...reached] }).toEqual({ whole: [1], reached: [1] });
 });

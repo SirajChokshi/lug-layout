@@ -50,7 +50,7 @@ export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 export async function layoutEngine(): Promise<EngineModuleSources> {
-  return { layout: { bytes: await layoutModuleBytes() }, compiler: null };
+  return { layout: { bytes: await layoutModuleBytes() }, compiler: null, sim: null };
 }
 
 export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
@@ -69,13 +69,6 @@ export interface LoopbackLayout {
   readonly start: () => RpcPort;
   readonly drive: ILayoutDrive;
   readonly session: () => LayoutSession | null;
-}
-
-let sharedTestKernel: Promise<LayoutKernel> | null = null;
-
-export function sharedLayoutKernelForTests(): Promise<LayoutKernel> {
-  sharedTestKernel ??= layoutKernelForTests();
-  return sharedTestKernel;
 }
 
 const sessions = new WeakMap<RpcPort, () => LayoutSession | null>();
@@ -165,6 +158,7 @@ export function bindTestLayoutLoader(container: Container): void {
   container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
     layout: { bytes: testLayoutBytes },
     compiler: null,
+    sim: null,
   });
 }
 
@@ -246,4 +240,4 @@ export function sessionBody(container: Container, item: string, facts: BodyFacts
   return sessionOf(container)["body"](link.bodyId(body));
 }
 
-export const testRoads: LayoutKernel = await sharedLayoutKernelForTests();
+export const testRoads: LayoutKernel = await layoutKernelForTests();

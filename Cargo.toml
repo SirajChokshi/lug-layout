@@ -16,6 +16,7 @@ members = [
   "crates/brick-plugin",
   "crates/brick-roads",
   "crates/brick-rolling",
+  "crates/brick-sim-wasm",
   "crates/brick-solid",
   "crates/brick-studio",
   "crates/brick-tablegen",
@@ -55,6 +56,10 @@ quick-xml = "0.42.0"
 schemars = "1.2.3"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std"] }
 
+[profile.test]
+opt-level = 1
+debug = "line-tables-only"
+
 [profile.wasi-test]
 inherits = "test"
 opt-level = 2
@@ -67,6 +72,7 @@ strip = true
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

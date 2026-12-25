@@ -1,6 +1,7 @@
 import type { SimPathSegment, TrackGraphTopology, TrackLift } from "@brr/domain";
 import type { SimCommand, SimFrameLayout, SimTrainLoad } from "./sim-session.ts";
 import type { OpenEndRule, SimCapacity } from "./simulation.ts";
+import type { SimEngineModule } from "./sim-engine.ts";
 import type { SimObstacles } from "./train-clearance.ts";
 
 export interface SimLoad {
@@ -12,13 +13,19 @@ export interface SimLoad {
   readonly autopilotSeed: number | null;
   readonly openEnds: OpenEndRule;
   readonly obstacles?: SimObstacles;
+  readonly layout?: unknown;
+}
+
+export interface SimTrainRoute {
+  readonly kind: "loop" | "shuttle";
+  readonly behind: boolean;
+  readonly lengthLdu: number;
+  readonly edges: Int32Array;
 }
 
 export interface SimLoaded {
   readonly layout: SimFrameLayout;
-  readonly tickHz: number;
-  readonly maxEndResidualLdu: number;
-  readonly maxEndHeadingResidualRadians: number;
+  readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
 }
 
 export interface SimFrameMessage {
@@ -28,7 +35,7 @@ export interface SimFrameMessage {
 }
 
 export type SimRequest =
-  | { readonly kind: "load"; readonly load: SimLoad }
+  | { readonly kind: "load"; readonly load: SimLoad; readonly engine: SimEngineModule | null }
   | { readonly kind: "run"; readonly running: boolean }
   | { readonly kind: "command"; readonly command: SimCommand }
   | { readonly kind: "recycle"; readonly buffer: Float64Array };

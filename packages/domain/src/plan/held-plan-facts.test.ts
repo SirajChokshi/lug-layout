@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { expect, it } from "vitest";
 import type { LduRect, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
 import {
@@ -11,6 +12,9 @@ import {
 } from "./plan-rules.ts";
 import type { PlanShape } from "./plan-shape.ts";
 
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
+
 const CASES = 4000;
 const STUD = 20;
 const ROOM_MM = 4000;
@@ -21,8 +25,8 @@ const FRACTIONS: ReadonlyArray<number> = [0, 0, 0, 0.5, 0.0625, 0.1, 1 / 3];
 function random(seed: number): () => number {
   let state = seed;
   return () => {
-    state = (state * 1103515245 + 12345) % 2 ** 31;
-    return state / 2 ** 31;
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return state / 2 ** 32;
   };
 }
 
@@ -69,6 +73,18 @@ function obstaclesOf(next: () => number, tables: ReadonlyArray<PlanTable>): Plan
   ];
 }
 
+const ROOM_CUTS_MM: ReadonlyArray<number> = [800, 1200, 1560];
+
+function roomsOf(next: () => number): PlanRegion["footprint"]["rooms"] {
+  if (next() < 0.5) return [];
+  const cutX = pick(next, ROOM_CUTS_MM);
+  const cutZ = pick(next, ROOM_CUTS_MM);
+  return [
+    { id: "a", name: "Hall", rect: { x: 0, z: 0, width: ROOM_MM, depth: cutZ } },
+    { id: "b", name: "Wing", rect: { x: 0, z: cutZ, width: cutX, depth: ROOM_MM - cutZ } },
+  ];
+}
+
 function regionOf(next: () => number): PlanRegion {
   const tables = tablesOf(next);
   return {
@@ -79,7 +95,7 @@ function regionOf(next: () => number): PlanRegion {
     footprint: {
       roomWidthMm: ROOM_MM,
       roomDepthMm: ROOM_MM,
-      rooms: [],
+      rooms: roomsOf(next),
       tables,
       obstacles: obstaclesOf(next, tables),
       aisles: [],
@@ -139,10 +155,25 @@ function relativeRects(rects: ReadonlyArray<LduRect>, x: number, z: number): Flo
   );
 }
 
-function boxShape(box: LduRect, x: number, z: number, footing: Footing): PlanShape {
+function cornerRects(box: LduRect): ReadonlyArray<LduRect> {
+  const armX = box.minX + FOOT_STUDS * STUD;
+  const armZ = box.minZ + FOOT_STUDS * STUD;
+  return [
+    { ...box, maxZ: armZ },
+    { ...box, minZ: armZ, maxX: armX },
+  ];
+}
+
+function boxShape(
+  box: LduRect,
+  x: number,
+  z: number,
+  footing: Footing,
+  corner: boolean,
+): PlanShape {
   return {
     footing: relativeRects(footingRects(box, footing), x, z),
-    occupancy: relativeRects([box], x, z),
+    occupancy: relativeRects(corner ? cornerRects(box) : [box], x, z),
   };
 }
 
@@ -166,7 +197,7 @@ function factsOfIssues(issues: ReadonlyArray<PlanIssue>): HeldPlanFacts {
   };
 }
 
-it("says what the plan's own issues say about a held box standing on its whole footprint, on two feet or on an inset footing, on generated tables, seams, pillars, overhang and reach limits, whole, sixteenth and decimal coordinates, or leaves it to the issues", () => {
+it("says what the plan's own issues say about a held box standing on its whole footprint, on two feet or on an inset footing, of a whole or an L-shaped model, on generated tables, seams, open floors and L-shaped rooms, pillars, overhang and reach limits, whole, sixteenth and decimal coordinates, or leaves it to the issues", () => {
   const next = random(20261203);
   const scratch = new CoverageScratch();
   const box = new Float64Array(BOX_STRIDE);
@@ -174,11 +205,11 @@ it("says what the plan's own issues say about a held box standing on its whole f
   let decided = 0;
   for (let c = 0; c < CASES; c++) {
     const region = regionOf(next);
-    const ctx = regionContext(region);
+    const ctx = regionContext(region, ON_KERNEL);
     const rect = boxOf(next, region);
     const x = Math.round((rect.minX + rect.maxX) / 2);
     const z = Math.round((rect.minZ + rect.maxZ) / 2);
-    const shape = next() < 0.5 ? null : boxShape(rect, x, z, pick(next, FOOTINGS));
+    const shape = next() < 0.5 ? null : boxShape(rect, x, z, pick(next, FOOTINGS), next() < 0.5);
     box[0] = rect.minX;
     box[2] = rect.minZ;
     box[3] = rect.maxX;

@@ -3,7 +3,13 @@ import { ConnectorTable, SnapShapes } from "@brr/domain";
 import { CONNECTOR_SOURCE, type ConnectorRecordFile } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import type { PartConnectorRecord } from "../catalog/placeable-catalog.ts";
-import { ConnectorTables, type ConnectedPlaceable } from "./connector-tables.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { ModelTables, inThreadModelTables } from "../layout/model-tables.ts";
+import {
+  ConnectorTables,
+  type ConnectedPlaceable,
+  type ConnectorRecordSource,
+} from "./connector-tables.ts";
 
 const MATRIX_FLOATS = 12;
 const WITH_FACES = "ldraw:3023b";
@@ -60,6 +66,16 @@ function recordSource(asked: string[] = []) {
   };
 }
 
+const kernelLoader = new TestLayoutKernelLoader();
+
+function connectorTables(source: ConnectorRecordSource, shapes: SnapShapes): ConnectorTables {
+  return new ConnectorTables(
+    source,
+    shapes,
+    new ModelTables(shapes, inThreadModelTables(kernelLoader)),
+  );
+}
+
 function placeable(id: string, partIndex: ReadonlyArray<number>): ConnectedPlaceable {
   return {
     id,
@@ -73,7 +89,7 @@ function placeable(id: string, partIndex: ReadonlyArray<number>): ConnectedPlace
 
 it("gives each part index a placeable uses its record's table, a zero-face table to a part whose record has no faces, and null to a part without a usable record, listed with the reason", async () => {
   const shapes = new SnapShapes();
-  const tables = new ConnectorTables(recordSource(), shapes);
+  const tables = connectorTables(recordSource(), shapes);
 
   const loaded = await tables.load(placeable("test:model", [3, 0, 2, 1, 0]));
 
@@ -95,7 +111,7 @@ it("gives each part index a placeable uses its record's table, a zero-face table
 
 it("serves a placeable replaced by one with the same id from the same result at once, and builds one table per record however many placeables share it", async () => {
   const asked: string[] = [];
-  const tables = new ConnectorTables(recordSource(asked), new SnapShapes());
+  const tables = connectorTables(recordSource(asked), new SnapShapes());
   const pending = placeable("import:abc", [0, 2]);
   const checked = placeable("import:abc", [0, 2]);
 
@@ -111,7 +127,7 @@ it("serves a placeable replaced by one with the same id from the same result at 
 it("rejects, and keeps nothing, when a part's record can't be read, so the next load reads it again", async () => {
   let unreachable = true;
   const source = recordSource();
-  const tables = new ConnectorTables(
+  const tables = connectorTables(
     {
       parts: source.parts,
       partConnectorRecord: async (placeableId, partIndex) => {
@@ -167,7 +183,7 @@ async function shapesWhenReleased(
   load: (tables: ConnectorTables) => Promise<ReadonlyArray<Uint16Array | undefined>>,
 ): Promise<ReadonlyArray<ReadonlyArray<number>>> {
   const { held, source } = heldRecords();
-  const tables = new ConnectorTables(source, new SnapShapes());
+  const tables = connectorTables(source, new SnapShapes());
   const loading = load(tables);
   await expect.poll(() => held.size).toBe(SIZED.length);
   for (const partIndex of order) held.get(partIndex)?.();

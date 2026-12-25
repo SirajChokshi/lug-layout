@@ -13,6 +13,8 @@ import { expect, it } from "vitest";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { relativePose } from "../edit/group-transform.ts";
 
+const tableKernel = await layoutKernelForTests();
+
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
 const WINDOWS = 20;
@@ -39,7 +41,7 @@ async function placementPathShapes(): Promise<{
   const model = ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel: tableKernel, shapes: mating.shapes },
   );
 
   const member = relativePose(HELD_MEMBER, HALF_TURNED_FRAME);

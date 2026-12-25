@@ -1,18 +1,25 @@
 import * as v from "valibot";
 import { Count, FiniteNumber, WorldName, strictMessage } from "./fields.ts";
 
-export const WorldIndexEntry = v.strictObject(
+export const WorldIndexEntry = v.object({
+  id: v.pipe(v.string(), v.minLength(1, "is empty")),
+  name: v.string(),
+  placements: Count,
+  track: Count,
+  shards: Count,
+  savedAt: FiniteNumber,
+});
+export type WorldIndexEntry = v.InferOutput<typeof WorldIndexEntry>;
+
+export const WorldVersionEntry = v.strictObject(
   {
-    id: v.pipe(v.string(), v.minLength(1, "is empty")),
-    name: v.string(),
-    placements: Count,
-    track: Count,
-    shards: Count,
+    version: Count,
+    name: WorldName,
     savedAt: FiniteNumber,
   },
   strictMessage,
 );
-export type WorldIndexEntry = v.InferOutput<typeof WorldIndexEntry>;
+export type WorldVersionEntry = v.InferOutput<typeof WorldVersionEntry>;
 
 const KIT_LIBRARIES = ["personal", "club"] as const;
 export type KitLibrary = (typeof KIT_LIBRARIES)[number];

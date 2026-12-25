@@ -47,6 +47,31 @@ export function trackRampFootTone(): TrackLevelTone {
   return toneAt(0);
 }
 
+export const EVERY_LEVEL_FROM = Number.NEGATIVE_INFINITY;
+export const EVERY_LEVEL_TO = Number.POSITIVE_INFINITY;
+export const DIMMED_LEVEL_OPACITY = 0.3;
+
+export class LevelBand {
+  fromLdu = EVERY_LEVEL_FROM;
+  toLdu = EVERY_LEVEL_TO;
+
+  get active(): boolean {
+    return this.fromLdu !== EVERY_LEVEL_FROM || this.toLdu !== EVERY_LEVEL_TO;
+  }
+
+  set(fromLdu: number, toLdu: number): boolean {
+    if (fromLdu === this.fromLdu && toLdu === this.toLdu) return false;
+    this.fromLdu = fromLdu;
+    this.toLdu = toLdu;
+    return true;
+  }
+
+  holds(bottomLdu: number): boolean {
+    const lifted = bottomLdu + RAISED_TRACK_MIN_LDU;
+    return lifted >= this.fromLdu && lifted < this.toLdu;
+  }
+}
+
 export function srgbHex(srgb: number): string {
   return `#${srgb.toString(16).padStart(6, "0")}`;
 }

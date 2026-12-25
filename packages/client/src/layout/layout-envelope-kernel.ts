@@ -34,6 +34,12 @@ export interface EnvelopeKernel {
   ): KernelClearance | null;
   envelopeCheckResume(handle: number, units: number): KernelClearance | null;
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null;
+  envelopeOutlineRoutes(count: number): Uint32Array;
+}
+
+interface Outlined {
+  readonly segments: Float64Array;
+  readonly routes: Uint32Array;
 }
 
 interface Job<T> {
@@ -48,7 +54,8 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
   private readonly guideways = new Map<number, GuidewayResult | null>();
   private readonly envelopes = new Map<number, EnvelopeResult | null>();
   private readonly checks = new Map<number, Job<KernelClearance>>();
-  private readonly outlines = new Map<number, Job<Float64Array>>();
+  private readonly outlines = new Map<number, Job<Outlined>>();
+  private routes: Uint32Array = new Uint32Array(0);
 
   constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {
     link.onEnvelopeReply(this.replied);
@@ -74,7 +81,8 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
         return;
       case "outline":
         for (const job of this.outlines.values()) {
-          if (job.job === reply.job) job.answer = reply.segments;
+          if (job.job === reply.job)
+            job.answer = { segments: reply.segments, routes: reply.routes };
         }
         return;
       default: {
@@ -147,6 +155,11 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     }
     if (outline.answer === null) return null;
     this.outlines.delete(handle);
-    return outline.answer;
+    this.routes = outline.answer.routes;
+    return outline.answer.segments;
+  }
+
+  envelopeOutlineRoutes(count: number): Uint32Array {
+    return this.routes.subarray(0, count);
   }
 }

@@ -127,7 +127,7 @@ export class KernelBodyIndex implements IBodyIndex {
     key = this.nextKey++;
     const words = stagedBodyWords(body);
     this.kernel.mirror(this.mating.shapes);
-    this.kernel.volumesBody(this.world, key, volumes, words, words.length);
+    this.kernel.volumesBody(this.world, key, volumes, words, words.length, body);
     this.bodyKeys.set(body, key);
     this.releasedBodies.register(body, key);
     return key;

@@ -1,5 +1,6 @@
 import {
   ENVELOPE_BOX_FLOATS,
+  ENVELOPE_SEGMENT_FLOATS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   posedBoxBounds,
@@ -220,6 +221,12 @@ function freed(built: Built): void {
   built.guideway = null;
 }
 
+interface DrawnOutline {
+  readonly built: Built;
+  readonly segments: Float64Array;
+  readonly routes: Uint32Array;
+}
+
 function namedSection(section: SectionName, named: ReadonlyArray<string>): string {
   const label = named[section.train] ?? "";
   return section.vehicle === null ? label : `the ${section.vehicle} of ${label}`;
@@ -288,6 +295,7 @@ export class ClearanceEnvelopes {
   private seenKernel: EnvelopeKernel | null = null;
   private seenRails: RailTrack | null = null;
   private seenTrains = -1;
+  private drawn: DrawnOutline | null = null;
   private seenNames = -1;
 
   constructor(private readonly sources: ClearanceSources) {}
@@ -378,7 +386,34 @@ export class ClearanceEnvelopes {
   outline(stepLdu: number): Float64Array | null {
     const built = this.current();
     if (!built || built.envelope === null) return NO_SEGMENTS;
-    return built.kernel.envelopeOutline(built.envelope, stepLdu, OUTLINE_PAIRS_PER_CALL);
+    if (this.drawn?.built !== built) {
+      const segments = built.kernel.envelopeOutline(
+        built.envelope,
+        stepLdu,
+        OUTLINE_PAIRS_PER_CALL,
+      );
+      if (segments) {
+        const routes = built.kernel.envelopeOutlineRoutes(
+          segments.length / ENVELOPE_SEGMENT_FLOATS,
+        );
+        this.drawn = { built, segments, routes };
+      }
+      if (this.drawn?.built !== built) return null;
+    }
+    const { segments, routes } = this.drawn;
+    const rails = built.rails;
+    if (!rails.anyHidden()) return segments;
+    const kept = new Float64Array(segments.length);
+    let used = 0;
+    for (let s = 0; s < routes.length; s++) {
+      if (rails.placementHidden(rails.placementOf(2 * (routes[s] ?? 0)))) continue;
+      kept.set(
+        segments.subarray(s * ENVELOPE_SEGMENT_FLOATS, (s + 1) * ENVELOPE_SEGMENT_FLOATS),
+        used,
+      );
+      used += ENVELOPE_SEGMENT_FLOATS;
+    }
+    return kept.subarray(0, used);
   }
 
   dispose(): void {

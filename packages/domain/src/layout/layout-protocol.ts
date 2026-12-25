@@ -1,6 +1,14 @@
 import type { ModelTrackPiece } from "../connect/model-connectors.ts";
 import type { PartInstances } from "../connect/submodel-frames.ts";
 import type {
+  BoundsGrowth,
+  KernelAuthoredVehicle,
+  KernelModelFrame,
+  KernelRiding,
+  KernelConnectorModel,
+  StagedModelTable,
+  TileAlignInput,
+  TilingInput,
   KernelClosureBegin,
   KernelClearance,
   KernelClosureStatus,
@@ -34,6 +42,7 @@ export const LAYOUT_EDIT = {
   settleWithdrawn: 8,
   cancelWalk: 9,
   ownerTop: 10,
+  trackEngine: 11,
 } as const;
 
 export type LayoutEditOp = (typeof LAYOUT_EDIT)[keyof typeof LAYOUT_EDIT];
@@ -79,7 +88,262 @@ export const LAYOUT_ASK = {
   seam: 36,
   roadStreetSides: 37,
   roadsParts: 38,
+  trackEngine: 39,
+  modelTrack: 40,
+  trackSeat: 41,
 } as const;
+
+export const TRACK_ENGINE = {
+  kitNew: 1,
+  kitDrop: 2,
+  clearanceNew: 3,
+  clearanceDrop: 4,
+  clearanceTruncate: 5,
+  clearanceAdd: 6,
+  seamKitNew: 7,
+  seamsSet: 8,
+  outerLoop: 9,
+  outerLoopAt: 10,
+  insertionsPrepare: 11,
+  insertions: 12,
+  straightThrough: 13,
+  endFit: 14,
+  branchEnd: 15,
+  branchSide: 16,
+  straightRun: 17,
+  beside: 18,
+  swap: 19,
+  planRun: 20,
+  roomRun: 21,
+  railMeetings: 22,
+  seamRuns: 23,
+  dragBegin: 24,
+  dragStep: 25,
+  dragDrop: 26,
+  dragAnswer: 27,
+  dragBlocker: 28,
+  dragQuery: 29,
+  dragCall: 30,
+  descent: 31,
+  reset: 32,
+} as const;
+
+const VALUE = {
+  undefined: 0,
+  null: 1,
+  false: 2,
+  true: 3,
+  number: 4,
+  bigint: 5,
+  string: 6,
+  array: 7,
+  object: 8,
+  float64: 9,
+  float32: 10,
+  int32: 11,
+  uint32: 12,
+  int16: 13,
+  uint16: 14,
+  int8: 15,
+  uint8: 16,
+  bigint64: 17,
+  biguint64: 18,
+  map: 19,
+  set: 20,
+} as const;
+
+export interface ValueSink {
+  push(value: number): void;
+}
+
+export interface ValueSource {
+  next(): number;
+}
+
+function pushText(sink: ValueSink, text: string): void {
+  sink.push(text.length);
+  for (let k = 0; k < text.length; k++) sink.push(text.charCodeAt(k));
+}
+
+function readText(source: ValueSource): string {
+  const length = source.next();
+  let text = "";
+  for (let k = 0; k < length; k++) text += String.fromCharCode(source.next());
+  return text;
+}
+
+function pushNumbers(sink: ValueSink, values: ArrayLike<number>): void {
+  sink.push(values.length);
+  for (let k = 0; k < values.length; k++) sink.push(values[k] ?? 0);
+}
+
+export function writeValue(sink: ValueSink, value: unknown): void {
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+    sink.push(VALUE.undefined);
+    return;
+  }
+  if (value === null) {
+    sink.push(VALUE.null);
+    return;
+  }
+  switch (typeof value) {
+    case "boolean":
+      sink.push(value ? VALUE.true : VALUE.false);
+      return;
+    case "number":
+      sink.push(VALUE.number);
+      sink.push(value);
+      return;
+    case "bigint":
+      sink.push(VALUE.bigint);
+      pushText(sink, value.toString());
+      return;
+    case "string":
+      sink.push(VALUE.string);
+      pushText(sink, value);
+      return;
+    case "object":
+      break;
+  }
+  if (Array.isArray(value)) {
+    sink.push(VALUE.array);
+    sink.push(value.length);
+    for (const item of value) writeValue(sink, item);
+    return;
+  }
+  if (ArrayBuffer.isView(value)) {
+    if (value instanceof BigInt64Array || value instanceof BigUint64Array) {
+      sink.push(value instanceof BigInt64Array ? VALUE.bigint64 : VALUE.biguint64);
+      sink.push(value.length);
+      for (let k = 0; k < value.length; k++) pushText(sink, (value[k] ?? 0n).toString());
+      return;
+    }
+    const typed = value as Float64Array;
+    const tag =
+      value instanceof Float64Array
+        ? VALUE.float64
+        : value instanceof Float32Array
+          ? VALUE.float32
+          : value instanceof Int32Array
+            ? VALUE.int32
+            : value instanceof Uint32Array
+              ? VALUE.uint32
+              : value instanceof Int16Array
+                ? VALUE.int16
+                : value instanceof Uint16Array
+                  ? VALUE.uint16
+                  : value instanceof Int8Array
+                    ? VALUE.int8
+                    : VALUE.uint8;
+    sink.push(tag);
+    pushNumbers(sink, typed);
+    return;
+  }
+  if (value instanceof Map) {
+    sink.push(VALUE.map);
+    sink.push(value.size);
+    for (const [key, item] of value) {
+      writeValue(sink, key);
+      writeValue(sink, item);
+    }
+    return;
+  }
+  if (value instanceof Set) {
+    sink.push(VALUE.set);
+    sink.push(value.size);
+    for (const item of value) writeValue(sink, item);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => typeof record[key] !== "function");
+  sink.push(VALUE.object);
+  sink.push(keys.length);
+  for (const key of keys) {
+    pushText(sink, key);
+    writeValue(sink, record[key]);
+  }
+}
+
+function readNumbers(source: ValueSource): number[] {
+  const length = source.next();
+  const values: number[] = Array.from({ length }, () => 0);
+  for (let k = 0; k < length; k++) values[k] = source.next();
+  return values;
+}
+
+export function readValue(source: ValueSource): unknown {
+  const tag = source.next();
+  switch (tag) {
+    case VALUE.undefined:
+      return undefined;
+    case VALUE.null:
+      return null;
+    case VALUE.false:
+      return false;
+    case VALUE.true:
+      return true;
+    case VALUE.number:
+      return source.next();
+    case VALUE.bigint:
+      return BigInt(readText(source));
+    case VALUE.string:
+      return readText(source);
+    case VALUE.array: {
+      const length = source.next();
+      const values: unknown[] = Array.from({ length });
+      for (let k = 0; k < length; k++) values[k] = readValue(source);
+      return values;
+    }
+    case VALUE.object: {
+      const length = source.next();
+      const record: Record<string, unknown> = {};
+      for (let k = 0; k < length; k++) {
+        const key = readText(source);
+        record[key] = readValue(source);
+      }
+      return record;
+    }
+    case VALUE.float64:
+      return Float64Array.from(readNumbers(source));
+    case VALUE.float32:
+      return Float32Array.from(readNumbers(source));
+    case VALUE.int32:
+      return Int32Array.from(readNumbers(source));
+    case VALUE.uint32:
+      return Uint32Array.from(readNumbers(source));
+    case VALUE.int16:
+      return Int16Array.from(readNumbers(source));
+    case VALUE.uint16:
+      return Uint16Array.from(readNumbers(source));
+    case VALUE.int8:
+      return Int8Array.from(readNumbers(source));
+    case VALUE.uint8:
+      return Uint8Array.from(readNumbers(source));
+    case VALUE.bigint64:
+    case VALUE.biguint64: {
+      const length = source.next();
+      const values = Array.from({ length }, () => BigInt(readText(source)));
+      return tag === VALUE.bigint64 ? BigInt64Array.from(values) : BigUint64Array.from(values);
+    }
+    case VALUE.map: {
+      const length = source.next();
+      const map = new Map<unknown, unknown>();
+      for (let k = 0; k < length; k++) {
+        const key = readValue(source);
+        map.set(key, readValue(source));
+      }
+      return map;
+    }
+    case VALUE.set: {
+      const length = source.next();
+      const set = new Set<unknown>();
+      for (let k = 0; k < length; k++) set.add(readValue(source));
+      return set;
+    }
+    default:
+      throw new RangeError(`unknown layout value ${tag}`);
+  }
+}
 
 export const CONNECTOR_KIND_NAMES = ["track.end"] as const;
 export const SNAP_LATTICE_NAMES = ["track", "quarter-turn"] as const;
@@ -115,6 +379,7 @@ export interface StagedModel {
   readonly instanceStart: Int32Array;
   readonly trackEndCount: number;
   readonly track: StagedTrack;
+  readonly matrices?: Float64Array;
 }
 
 export interface StagedTrack {
@@ -286,7 +551,12 @@ export type EnvelopeReply =
       readonly failed: string | null;
     }
   | { readonly kind: "clearance"; readonly job: number; readonly verdict: KernelClearance }
-  | { readonly kind: "outline"; readonly job: number; readonly segments: Float64Array };
+  | {
+      readonly kind: "outline";
+      readonly job: number;
+      readonly segments: Float64Array;
+      readonly routes: Uint32Array;
+    };
 
 export interface ClosureStepped {
   readonly kind: "closureStep";
@@ -378,7 +648,78 @@ export type EngineCall =
       readonly outline: Float64Array;
       readonly cells: Uint32Array;
     }
-  | { readonly op: "ladder"; readonly ticket: number; readonly ladder: KernelLadder };
+  | { readonly op: "ladder"; readonly ticket: number; readonly ladder: KernelLadder }
+  | { readonly op: "heldBy"; readonly ticket: number; readonly asked: Int32Array }
+  | { readonly op: "recheckNeighbours"; readonly ticket: number; readonly owner: number }
+  | {
+      readonly op: "slantedHold";
+      readonly body: number;
+      readonly raw: Float64Array;
+      readonly slanted: boolean;
+    }
+  | { readonly op: "slantedRelease"; readonly body: number }
+  | {
+      readonly op: "slantedParts";
+      readonly body: number;
+      readonly parts: Float64Array;
+      readonly solids: Int32Array;
+    }
+  | {
+      readonly op: "slantedOpen";
+      readonly ticket: number;
+      readonly held: number;
+      readonly placed: Int32Array;
+    }
+  | { readonly op: "slantedSeat"; readonly ticket: number; readonly staged: Float64Array }
+  | { readonly op: "slantedSettle"; readonly ticket: number; readonly staged: Float64Array }
+  | {
+      readonly op: "slantedJoints";
+      readonly ticket: number;
+      readonly body: number;
+      readonly pose: KernelPose;
+    }
+  | {
+      readonly op: "boxSeat";
+      readonly ticket: number;
+      readonly model: number;
+      readonly rot: number;
+      readonly ray: Float64Array;
+      readonly reach: number;
+    }
+  | { readonly op: "unseatableWarm"; readonly token: number; readonly held: KernelConnectorModel }
+  | { readonly op: "unseatableRelease"; readonly token: number }
+  | { readonly op: "unseatableCopy"; readonly copy: number; readonly token: number | null }
+  | {
+      readonly op: "unseatableOwner";
+      readonly ticket: number;
+      readonly held: KernelConnectorModel;
+      readonly placed: ReadonlyArray<KernelConnectorModel>;
+    }
+  | { readonly op: "tileAlign"; readonly ticket: number; readonly input: TileAlignInput }
+  | { readonly op: "tilingFill"; readonly ticket: number; readonly input: TilingInput }
+  | { readonly op: "holdFootprints"; readonly words: Uint32Array; readonly floats: Float64Array }
+  | { readonly op: "releaseFootprints" }
+  | {
+      readonly op: "compareFootprints";
+      readonly ticket: number;
+      readonly words: Uint32Array;
+      readonly floats: Float64Array;
+      readonly guideY: number;
+    }
+  | { readonly op: "modelBuild"; readonly ticket: number; readonly staged: StagedModelTable }
+  | { readonly op: "boundsGrow"; readonly ticket: number; readonly bounds: Float64Array }
+  | {
+      readonly op: "guidewayRiding";
+      readonly ticket: number;
+      readonly guideway: KernelGuideway;
+      readonly rails: Uint32Array;
+      readonly identified: Uint32Array;
+      readonly edges: Float64Array;
+      readonly chosen: Uint32Array;
+      readonly models: ReadonlyArray<KernelModelFrame>;
+      readonly vehicles: ReadonlyArray<KernelAuthoredVehicle>;
+      readonly bands: ReadonlyArray<readonly [string, string] | null>;
+    };
 
 export type EngineReply =
   | {
@@ -391,4 +732,33 @@ export type EngineReply =
       readonly kind: "ladder";
       readonly ticket: number;
       readonly laid: ReadonlyArray<KernelLaidPiece>;
-    };
+    }
+  | { readonly kind: "editor"; readonly ticket: number; readonly answer: EditorAnswer };
+
+export interface SlantedOpening {
+  readonly body: readonly [number, number] | null;
+  readonly open: Float64Array | null;
+  readonly openCount: number;
+}
+
+export type EditorAnswer =
+  | { readonly op: "heldBy"; readonly connections: Int32Array }
+  | { readonly op: "recheckNeighbours"; readonly neighbours: Int32Array }
+  | { readonly op: "slantedOpen"; readonly openings: ReadonlyArray<SlantedOpening> }
+  | { readonly op: "slantedSeat"; readonly seat: Float64Array | null }
+  | { readonly op: "slantedSettle"; readonly settled: Float64Array }
+  | { readonly op: "slantedJoints"; readonly joints: Float64Array }
+  | { readonly op: "boxSeat"; readonly seated: boolean; readonly answer: Int32Array }
+  | { readonly op: "unseatableOwner"; readonly owner: number }
+  | { readonly op: "tileAlign"; readonly aligned: Int32Array }
+  | { readonly op: "tilingFill"; readonly bare: number; readonly tiles: Int32Array }
+  | {
+      readonly op: "compareFootprints";
+      readonly added: number;
+      readonly removed: number;
+      readonly moved: number;
+      readonly segments: Float64Array;
+    }
+  | { readonly op: "modelBuild"; readonly out: Uint32Array }
+  | { readonly op: "boundsGrow"; readonly growth: BoundsGrowth }
+  | { readonly op: "guidewayRiding"; readonly riding: KernelRiding };
