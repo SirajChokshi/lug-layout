@@ -270,6 +270,7 @@ import {
   type KitLibrary,
   type LeftOutPieceV2,
   type PlacementRecordV2,
+  type ContributorRecordV2,
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
@@ -744,6 +745,7 @@ import {
 } from "./fill-tool.ts";
 import type {
   ExportedWorld,
+  CarriedShards,
   HeldMemberFile,
   LdrawExportOutcome,
   UnloadedItems,
@@ -2148,6 +2150,7 @@ interface GroupEdit extends ModelCheck {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
   readonly landing: HeldLanding | null;
+  readonly builders?: ReadonlyArray<ContributorRecordV2>;
 }
 
 interface RulerAnchor {
@@ -2261,6 +2264,8 @@ interface Copied {
   readonly models: ReadonlyArray<ModelMember>;
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly pivot: LatticePoint;
+  readonly groups?: GroupTable;
+  readonly builders?: ReadonlyArray<ContributorRecordV2>;
 }
 
 interface SupportRider {
@@ -3269,6 +3274,13 @@ function railSeatOf(aim: RailAim): RailSeat | null {
 }
 
 type ReplayDirection = "undo" | "redo";
+
+function withBuilder(pose: TaggedPose, builders: ReadonlyMap<number, number> | null): TaggedPose {
+  if (!builders || pose.owner === undefined) return pose;
+  const { owner: arrived, ...unowned } = pose;
+  const owner = arrived === null ? undefined : builders.get(arrived);
+  return owner === undefined ? unowned : { ...unowned, owner };
+}
 
 function reselected(
   added: ReadonlyArray<PlacedModel>,
@@ -4692,7 +4704,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
-    private readonly roster: Pick<IContributorRoster, "contributor">,
+    private readonly roster: Pick<IContributorRoster, "contributor" | "contributors" | "adopt">,
     @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
     @inject(BUILDER_COLOURS) builderColours: Pick<IBuilderColours, "follow">,
   ) {
@@ -15141,6 +15153,7 @@ export class Editor implements IEditor, IEditedWorld {
       })),
       pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
+      groups: this.groupTable,
     };
     const copied = this.copied.models.length + this.copied.pieces.length;
     const trainsLeft = this.trainsLeftOutOfCopy();
@@ -15235,13 +15248,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(name: string, { shards, builders }: CarriedShards): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
     const stored = await this.storedMembers(shards);
-    return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
+    return stored.ok ? this.holdStored(name, stored.value, builders) : stored.issues;
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+  async holdMemberFile(name: string, { shards, builders }: CarriedShards): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
@@ -15250,7 +15263,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
     const stored = await this.storedMembers(laid);
     return {
-      issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
+      issues: stored.ok ? this.holdStored(name, stored.value, builders) : stored.issues,
       unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
       unloadedTrack: unloadedItems(unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref)))),
     };
@@ -15286,12 +15299,13 @@ export class Editor implements IEditor, IEditedWorld {
   private holdStored(
     name: string,
     { models, pieces }: Omit<Copied, "pivot">,
+    builders: ReadonlyArray<ContributorRecordV2>,
   ): ReadonlyArray<Issue> {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
+      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }, builders));
       return [];
     }
     const targets = {
@@ -15300,7 +15314,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
-    this.holdCopied({ models, pieces, pivot }, name);
+    this.holdCopied({ models, pieces, pivot, builders }, name);
     return [];
   }
 
@@ -15311,6 +15325,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdGroup({
       kind: "paste",
       ...this.pasteEdit(copied.models, copied.pieces),
+      ...(copied.builders ? { builders: copied.builders } : {}),
       frameModel: copied.models.length > 0 ? 0 : null,
       frame: copied.models[0]?.pose ?? WORLD_FRAME,
       grabX: grab.x,
@@ -17212,6 +17227,12 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...pose, layer: this.layers.activeLayer(), group };
   }
 
+  private buildersHere({ builders, models }: GroupEdit): ReadonlyMap<number, number> | null {
+    if (!builders) return null;
+    const used = new Set(models.map(({ pose }) => pose.owner));
+    return this.roster.adopt(builders.filter(({ id }) => used.has(id)));
+  }
+
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
     if (edit.landing !== null) return null;
     const added = edit.models.find(isNewMember);
@@ -17661,12 +17682,13 @@ export class Editor implements IEditor, IEditedWorld {
       placement: model.placement,
       to: null,
     }));
+    const builders = this.buildersHere(edit);
     const moves: PlacementRequest[] = edit.models.map((member, index) => {
       const to = placement.modelPoses[index];
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
       if (member.model) return { placement: member.model.placement, to };
       const layer = landed?.modelLayers[index];
-      const tagged = this.asNewPlacement(to, group);
+      const tagged = withBuilder(this.asNewPlacement(to, group), builders);
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
     const pins =
@@ -18579,6 +18601,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private copiedElsewhere(copied: Copied): Copied {
+    const { builders, groups } = copied;
+    if (builders || !groups) return copied;
+    return {
+      ...copied,
+      models: copied.models.map((member) => {
+        const owner = builderOf(member.pose.owner, member.pose.group, groups);
+        return owner === null ? member : { ...member, pose: { ...member.pose, owner } };
+      }),
+      builders: this.roster.contributors(),
+    };
+  }
+
   private async loadContents(
     stored: StoredContents,
     opening: "opened" | "reloaded",
@@ -18590,6 +18625,7 @@ export class Editor implements IEditor, IEditedWorld {
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
+    this.copied = this.copied && this.copiedElsewhere(this.copied);
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value, opening);
