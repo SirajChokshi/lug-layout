@@ -112,6 +112,12 @@ const FAST_EVERY_POINT = 8;
 const TWIN_LINE_GAP_STUDS = 32;
 const PLATES_OFF_THE_DRAWING_HEIGHT = [1, 2];
 const RAISED_LEVEL_PLATES = 2;
+const RAMP_TOP_PLATES = 6;
+const RAMP_RISE_PLATES = 2;
+const ACROSS_THE_RAMPS_TOP_PIECE: ReadonlyArray<StudPoint> = [
+  [72, 40],
+  [72, -40],
+];
 const STROKES_AT_A_LINE: ReadonlyArray<ReadonlyArray<StudPoint>> = [
   [
     [40, 44],
@@ -1992,6 +1998,40 @@ it(
       expect(outcome.change.lift.length).toBeGreaterThan(0);
       expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a Smart stroke across a ramp puts its crossing only into level track at the drawing height: across the ramp's top piece it goes into the level track beside it, and across that piece drawn at the height of its low end, with the level track two plates up, it lifts nothing and stops short",
+  () => {
+    const drawnAt = (plates: number) => {
+      const layout = drawing(false);
+      layLine(layout, [0, 0], 0, 2);
+      layout.setRampPlates(RAMP_RISE_PLATES);
+      layout.setDrawingPlates(RAMP_TOP_PLATES);
+      stroke(
+        layout,
+        polyline([
+          [32, 0],
+          [180, 0],
+        ]),
+      );
+      layout.setDrawingPlates(plates);
+      layout.setSmart(true);
+      const openEnds = layout.endPoses().length;
+      const { view, outcome } = stroke(layout, polyline(ACROSS_THE_RAMPS_TOP_PIECE));
+      return { layout, openEnds, view, outcome };
+    };
+    const top = drawnAt(RAMP_TOP_PLATES);
+    const lowEnd = drawnAt(RAMP_TOP_PLATES - RAMP_RISE_PLATES);
+
+    expect(top.view?.smart?.inserted.map(({ kind }) => kind)).toEqual(["crossing"]);
+    expect(top.outcome.change.lift.map(({ yPlates }) => yPlates)).toEqual([RAMP_TOP_PLATES]);
+    expect(top.layout.endPoses()).toHaveLength(top.openEnds + 2);
+    expect(lowEnd.outcome.change.lift).toEqual([]);
+    expect(lowEnd.view?.blocked).toMatchObject({ code: TRACK_REASON.crossesPiece });
+    expect(lowEnd.layout.endPoses()).toHaveLength(lowEnd.openEnds + 2);
   },
   TIMEOUT_MS,
 );

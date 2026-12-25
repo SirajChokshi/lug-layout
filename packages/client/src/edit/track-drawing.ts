@@ -3038,12 +3038,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const placement = field.placementOf(blocker);
     if (placement === null) return null;
     if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
-    if (this.smartOn || !this.level(placement)) return null;
+    if (this.smartOn || !this.atDragHeight(placement)) return null;
     return liftRefusal(placement) === null ? SMART_OFF : null;
   }
 
-  private level(placement: number): boolean {
-    return this.layout.yPlates(placement) === this.dragPlates;
+  private atDragHeight(placement: number): boolean {
+    const { endStart, endYPlates } = this.graph;
+    const last = endStart[placement + 1] ?? 0;
+    for (let end = endStart[placement] ?? 0; end < last; end++) {
+      if ((endYPlates[end] ?? GROUND_PLATES) === this.dragPlates) return true;
+    }
+    return false;
+  }
+
+  private levelWithDrag(placement: number): boolean {
+    return this.layout.rise(placement) === 0 && this.layout.yPlates(placement) === this.dragPlates;
   }
 
   private carrierSkip(placement: number): SmartSkip | null {
@@ -3072,7 +3081,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         endAhead: (placement, x, z) => this.endAhead(placement, x, z),
         curved: (placement) => this.curved(placement),
-        level: (placement) => this.level(placement),
+        atDragHeight: (placement) => this.atDragHeight(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
       },
@@ -3208,7 +3217,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const fits: SmartFit[] = [];
     for (const through of this.runNeighbours(placement)) {
       const along = this.straightLineOf(through);
-      if (!along || !onLine(line, along)) continue;
+      if (!along || !onLine(line, along) || !this.levelWithDrag(through)) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
         const key = this.fitKey(fit);
         if (seen.has(key)) continue;
