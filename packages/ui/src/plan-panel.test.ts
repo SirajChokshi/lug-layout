@@ -16,6 +16,7 @@ import {
   type PlanIssue,
   type IPlanService,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
@@ -33,6 +34,8 @@ function field(label: string): HTMLInputElement {
   return input;
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function clientContainer(): Container {
   const container = new Container();
   container.load(
@@ -42,6 +45,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -371,7 +375,7 @@ it("numbers a room added after another was removed with the lowest number no roo
   expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
 });
 
-it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+it("greys out Fill tables with no tooltip when nothing is held and no baseplate is available, and enables it once one is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -380,7 +384,7 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
   renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
 
   expect({ empty, holding: fillTables() }).toEqual({
-    empty: { disabled: true, tooltip: "Hold a baseplate" },
+    empty: { disabled: true, tooltip: "" },
     holding: { disabled: false, tooltip: "" },
   });
 });

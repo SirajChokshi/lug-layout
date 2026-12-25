@@ -12,11 +12,11 @@ use brick_layout::solid_contact::{
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
-    Probes, Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
-    WorldError, CANDIDATES,
+    Probes, Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable,
+    StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 36;
+pub const PROTOCOL: u32 = 45;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -66,6 +66,7 @@ pub struct State {
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
     pub(crate) support: brick_layout::support::SupportChains,
+    pub(crate) covers: crate::cover::Covers,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
@@ -213,6 +214,7 @@ impl State {
             network: Network::default(),
             rests: crate::rest::Rests::default(),
             support: brick_layout::support::SupportChains::default(),
+            covers: crate::cover::Covers::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
@@ -364,7 +366,10 @@ impl State {
             group_units,
         };
         match self.shapes.extend(&staged) {
-            Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
+            Ok(()) => {
+                crate::faces::twin_profiles(&self.shapes.all()[held..], &mut self.out);
+                i32::try_from(self.shapes.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
@@ -703,7 +708,29 @@ impl State {
         LOADED
     }
 
+    fn staged_screen(&self) -> Option<ScreenReach> {
+        const SCREEN_FLOATS: usize = 5;
+        let &[x_to_x, z_to_x, x_to_y, z_to_y, px] = self.floats.get(..SCREEN_FLOATS)? else {
+            return None;
+        };
+        let finite = [x_to_x, z_to_x, x_to_y, z_to_y, px]
+            .iter()
+            .all(|v| v.is_finite());
+        (finite && px > 0.0).then_some(ScreenReach {
+            x_to_x,
+            z_to_x,
+            x_to_y,
+            z_to_y,
+            px,
+        })
+    }
+
     pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let screen = if aim.reach < 0.0 {
+            self.staged_screen()
+        } else {
+            None
+        };
         let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
@@ -713,13 +740,14 @@ impl State {
         let query = SnapQuery {
             cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
             anchor: usize::try_from(aim.anchor).ok(),
-            reach: aim.reach,
+            reach: aim.reach.abs(),
             reach_behind: aim.reach_behind,
             rise: i64::from(aim.rise),
             target: u32::try_from(aim.target_placement)
                 .ok()
                 .zip(u32::try_from(aim.target).ok())
                 .map(|(placement, target)| (PlacementId(placement), target)),
+            screen,
         };
         let mut written = 0;
         for candidate in layout.snap(&query) {
@@ -795,8 +823,8 @@ pub(crate) mod tests {
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
     #[cfg(feature = "track")]
     use crate::track::{
-        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
-        NO_RUN, ODD_OUTLINE,
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, ENTRY_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT,
+        KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::REACH_SIXTEENTHS;
@@ -1372,8 +1400,8 @@ pub(crate) mod tests {
         let refused = |code: StagingError| (FACES_REFUSED, code.code(), 0);
         for (what, edit, expected) in [
             (
-                "caps past root and far",
-                Edit::Word(second_shape, 4),
+                "caps past the known bits",
+                Edit::Word(second_shape, 16),
                 refused(StagingError::Caps { shape: 1 }),
             ),
             (
@@ -1383,7 +1411,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 7),
+                Edit::Word(second_code, 8),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (
@@ -1450,9 +1478,9 @@ pub(crate) mod tests {
                 StagingError::Gender { face: 1 },
             ),
             (
-                "an axis past negative z",
+                "an axis past the directionless axes",
                 second + 3,
-                6,
+                8,
                 StagingError::Axis { face: 1 },
             ),
             (
@@ -2175,7 +2203,7 @@ pub(crate) mod tests {
         state.words(lengths);
         state.words[..lengths].fill(0);
         state.words[0] = first_outline as u32;
-        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * (FRAME_FLOATS + ENTRY_FLOATS) + first_outline;
         state.floats(floats);
         state.floats[..floats].fill(0.0);
         floats

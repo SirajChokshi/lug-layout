@@ -1,7 +1,8 @@
+import { outlineLiesOn } from "../kernel-track-plan.ts";
 import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
+import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
-import { tableEdgesOf } from "./plan-table-edges.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
@@ -108,7 +109,7 @@ export interface PlanContents {
 }
 
 const BOM_SUMS = 2;
-const SANDBOX = regionContext(SANDBOX_REGION);
+const SANDBOX = regionContext(SANDBOX_REGION, NO_COVERAGE_KERNEL);
 const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 function asWarning(issue: PlanIssue): PlanIssue {
@@ -510,13 +511,18 @@ function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   return true;
 }
 
-function trackLiesOn(outline: TrackOutline, surface: LduRect): boolean {
-  const table = Float64Array.of(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
-  if (!outline.meetsOpenRect(table, 0)) return false;
-  return !tableEdgesOf(surface).some(({ axis, line, from, to, outward }) => {
-    const facing = outline.endFacingOff(Float64Array.of(axis, line, from, to), 0);
-    return facing !== 0 && facing !== outward;
-  });
+const liesOnTable = new Float64Array(RECT_FLOATS);
+
+function trackLiesOn(
+  engine: PlanRegionContext["coverage"],
+  outline: TrackOutline,
+  surface: LduRect,
+): boolean {
+  liesOnTable[0] = surface.minX;
+  liesOnTable[1] = surface.minZ;
+  liesOnTable[2] = surface.maxX;
+  liesOnTable[3] = surface.maxZ;
+  return outlineLiesOn(engine, outline, liesOnTable);
 }
 
 export class PlanEvaluation {
@@ -566,7 +572,10 @@ export class PlanEvaluation {
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
   private leftOut: ReadonlyArray<UnloadedPoint> = [];
 
-  constructor() {
+  private kernel: CoverageKernel;
+
+  constructor(kernel: CoverageKernel) {
+    this.kernel = kernel;
     this.fit();
   }
 
@@ -603,7 +612,7 @@ export class PlanEvaluation {
       .tables.filter(
         ({ surface }) =>
           footing.some((rect) => rectsOverlap(rect, surface)) ||
-          tracks.some((track) => trackLiesOn(track, surface)),
+          tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
       )
       .map((table) => table.id);
   }
@@ -861,11 +870,18 @@ export class PlanEvaluation {
       if (row === NO_ROW) throw new Error("plan delta removes a row that isn't there");
       this.removeRow(row);
     }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
-    }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+    const batched = delta.writeCount > 1 && this.regions.length > 0;
+    if (!batched) this.scratch.dropPrefetch();
+    try {
+      if (batched) this.scratch.prefetchDelta(this.regions, this.rows, delta);
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
+      }
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+      }
+    } finally {
+      if (batched) this.scratch.dropPrefetch();
     }
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
@@ -1143,7 +1159,7 @@ export class PlanEvaluation {
   }
 
   addRegion(region: PlanRegion): void {
-    const state = new RegionState(regionContext(region), this.capacity);
+    const state = new RegionState(regionContext(region, this.kernel), this.capacity);
     this.regions.push(state);
     if (this.before.length < this.regions.length)
       this.before = new Uint32Array(this.before.length * 2);
@@ -1158,7 +1174,7 @@ export class PlanEvaluation {
     const state = this.state(index);
     this.withdrawRegion(state);
     this.withdrawTrack(state);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     this.evaluateRegion(state);
     this.evaluateTrack(state);
     this.rebuildLists(state);
@@ -1168,7 +1184,7 @@ export class PlanEvaluation {
 
   renameRegion(index: number, region: PlanRegion): void {
     const state = this.state(index);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     state.issueVersion++;
     this.version++;
   }
@@ -1377,6 +1393,7 @@ export class PlanEvaluation {
     const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     const held = this.unsupportedOf(segment, source);
     if (held !== HELD) {
       this.rows.unsupported[row] = held;
@@ -1450,6 +1467,7 @@ export class PlanEvaluation {
     if (row === NO_ROW) throw new Error("plan delta updates a row that isn't there");
     const wasUnreadable = this.beginRewrite(row);
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     this.endRewrite(row, wasUnreadable);
   }
 
@@ -1579,21 +1597,26 @@ export class PlanEvaluation {
   private evaluateRegion(state: RegionState): void {
     const rows = this.rows;
     const box = rows.box;
-    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
-      const at = row * BOX_STRIDE;
-      if (!placementInside(state.ctx, box, at)) continue;
-      state.inside[row] = 1;
-      state.insideCount++;
-      state.addSums(rows, row, 1);
-      const regionsIn = this.regionsIn[row] ?? 0;
-      if (regionsIn === 0) this.sandboxCount--;
-      this.regionsIn[row] = regionsIn + 1;
-      const count = this.issueCountOf(state, row);
-      if (count === 0) continue;
-      state.issues[row] = count;
-      state.rowIssueCount += count;
-      this.flagged[row] = (this.flagged[row] ?? 0) + count;
+    try {
+      this.scratch.prefetch(state.ctx, rows);
+      for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+        if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
+        const at = row * BOX_STRIDE;
+        if (!placementInside(state.ctx, box, at)) continue;
+        state.inside[row] = 1;
+        state.insideCount++;
+        state.addSums(rows, row, 1);
+        const regionsIn = this.regionsIn[row] ?? 0;
+        if (regionsIn === 0) this.sandboxCount--;
+        this.regionsIn[row] = regionsIn + 1;
+        const count = this.issueCountOf(state, row);
+        if (count === 0) continue;
+        state.issues[row] = count;
+        state.rowIssueCount += count;
+        this.flagged[row] = (this.flagged[row] ?? 0) + count;
+      }
+    } finally {
+      this.scratch.dropPrefetch();
     }
   }
 

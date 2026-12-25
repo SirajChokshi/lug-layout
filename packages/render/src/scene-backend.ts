@@ -101,6 +101,7 @@ export interface StudInstances {
   readonly primitiveIndex: Uint8Array;
   readonly colorIndex: Uint16Array;
   readonly matrices: Float32Array;
+  readonly part?: Uint32Array;
 }
 
 export interface FarModelPlacement {

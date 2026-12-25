@@ -142,6 +142,7 @@ pub struct Frame {
     payload: Vec<u8>,
     library: Option<Value>,
     records: Option<Value>,
+    flexible_donors: Option<Value>,
 }
 
 impl Frame {
@@ -188,6 +189,9 @@ impl Frame {
         }
         if let Some(records) = &self.records {
             envelope["records"] = records.clone();
+        }
+        if let Some(donors) = &self.flexible_donors {
+            envelope["flexibleDonors"] = donors.clone();
         }
         envelope
     }
@@ -320,6 +324,7 @@ pub struct Compiler {
     sent_absent: BTreeSet<String>,
     pub requested: Vec<Vec<String>>,
     pub last_envelope: Value,
+    flexible_donors: Option<Value>,
 }
 
 impl Compiler {
@@ -334,7 +339,13 @@ impl Compiler {
             sent_absent: BTreeSet::new(),
             requested: Vec::new(),
             last_envelope: Value::Null,
+            flexible_donors: None,
         }
+    }
+
+    pub fn with_flexible_donors(mut self, donors: Value) -> Self {
+        self.flexible_donors = Some(donors);
+        self
     }
 
     pub fn with_file(mut self, path: &str, text: &str) -> Self {
@@ -352,6 +363,11 @@ impl Compiler {
         self.rekey(key);
         self.held.clear();
         self.absent.clear();
+    }
+
+    pub fn hold_parts(&mut self, paths: &[&str]) {
+        let paths: Vec<String> = paths.iter().map(|path| (*path).to_string()).collect();
+        self.hold(&paths);
     }
 
     fn hold(&mut self, paths: &[String]) {
@@ -389,6 +405,7 @@ impl Compiler {
         if let Some(records) = records {
             frame = frame.records(records.key, &records.files, &records.references);
         }
+        frame.flexible_donors.clone_from(&self.flexible_donors);
         self.last_envelope = frame.envelope(request);
         let reply = Reply::parse(&self.session.handle(&frame.encode(request)));
         self.sent_files = self.held.len();

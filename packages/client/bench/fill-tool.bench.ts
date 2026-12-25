@@ -193,7 +193,7 @@ async function measure(
   held: string,
   side: number,
 ): Promise<Row> {
-  const reach = editor.snapshot().fillGridStuds * STUD_LDU * side - STUD_LDU;
+  const reach = editor.snapshot().fillGridStuds * STUD_LDU * (side - 1) - STUD_LDU;
   press(editor, backend, 0, 0);
   for (let i = 0; i < PREVIEW_WARMUP; i++) {
     const sign = i % 2 === 0 ? 1 : -1;
