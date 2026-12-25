@@ -77,6 +77,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "connectorPacks",
       "joiningParts",
       "catalogPack",
+      "meshPacks",
       "partTable",
       "creditTable",
       "thumbnails",
