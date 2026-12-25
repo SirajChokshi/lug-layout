@@ -1,12 +1,13 @@
 import {
   GEOMETRY_FIELDS,
   NO_EDGE,
-  RAIL_SPOT_FLOATS,
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RailRun,
   RunningGearPoser,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
-  SPOT_DISTANCE,
   SPOT_EDGE,
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
@@ -104,6 +105,7 @@ export type RailAim =
 
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
+const HELD_IN_HAND = "It";
 const OFF_THE_RAILS = { kind: "off" } as const;
 const STRETCH_EDGE = 0;
 const STRETCH_LO = 1;
@@ -455,7 +457,7 @@ export class RailYard implements IRailYard {
   private run: RailRun | null = null;
   private otherRun: RailRun | null = null;
   private readonly poser = new RunningGearPoser();
-  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly spot = new Float64Array(RAIL_AIM_FLOATS);
   private movedPoses = new Float64Array(0);
   private movedMatrices = new Float64Array(0);
   private movedBoxes = new Float64Array(0);
@@ -536,7 +538,7 @@ export class RailYard implements IRailYard {
     const rails = this.track;
     if (!rails) return OFF_THE_RAILS;
     const held = [{ model, reversed: false }];
-    const aimed = this.seatAt(held, model.label, ray, reversed, rails);
+    const aimed = this.seatAt(held, HELD_IN_HAND, ray, reversed, rails);
     if (aimed.kind !== "seat") return aimed;
     const holder = this.clashing(aimed.seat, NO_PARKED, rails);
     return holder ? this.couple(held, aimed.seat, holder, null, rails) : aimed;
@@ -564,15 +566,10 @@ export class RailYard implements IRailYard {
     reversed: boolean,
     rails: RailTrack,
   ): SeatAim {
-    const directionY = ray[RAY_DIRECTION + 1] ?? 0;
-    if (directionY >= 0) return OFF_THE_RAILS;
-    const t = (rails.railTopY - (ray[RAY_ORIGIN + 1] ?? 0)) / directionY;
-    const x = (ray[RAY_ORIGIN] ?? 0) + (ray[RAY_DIRECTION] ?? 0) * t;
-    const z = (ray[RAY_ORIGIN + 2] ?? 0) + (ray[RAY_DIRECTION + 2] ?? 0) * t;
     const network = rails.network;
-    if (!network.nearest(x, z, this.spot)) return OFF_THE_RAILS;
-    if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return OFF_THE_RAILS;
-    rails.preferSetLeg(x, z, this.spot);
+    const within = rails.play.halfWidthLdu;
+    if (!network.nearestUnderRay(ray, rails.railTopY, within, this.spot)) return OFF_THE_RAILS;
+    rails.preferSetLeg(this.spot[AIM_X] ?? 0, this.spot[AIM_Z] ?? 0, this.spot);
     const forward = this.spot[SPOT_EDGE] ?? 0;
     const edge = reversed ? forward ^ 1 : forward;
     const along = this.spot[SPOT_OFFSET] ?? 0;
@@ -608,7 +605,7 @@ export class RailYard implements IRailYard {
   ): RailAim {
     const standing = holder.seat;
     const label = trainLabel(holder.members);
-    const heldLabel = trainLabel(held);
+    const heldLabel = dragged === null ? HELD_IN_HAND : trainLabel(held);
     const blocked = `${heldLabel} would stand on track that ${label} already stands on. Put it on a free stretch of track, or right behind or in front of it on the same line to couple it.`;
     if (!standing) return { kind: "refused", reason: blocked, seat: stood };
     const sameWay = this.runsSameWay(stood, standing);
@@ -663,7 +660,7 @@ export class RailYard implements IRailYard {
     const trailing = behind.vehicles[0]?.couplers.front ?? false;
     const side = end === "rear" ? "behind" : "in front of";
     if (end === "rear" ? !leading : !trailing) {
-      return `${standing} has no coupler at its ${end}, so ${heldLabel} can't couple ${side} it.`;
+      return `${standing} has no coupler at its ${end}, so nothing can couple ${side} it.`;
     }
     if (end === "rear" ? !trailing : !leading) {
       const own = end === "rear" ? "front" : "rear";

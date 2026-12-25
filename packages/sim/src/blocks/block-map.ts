@@ -8,7 +8,7 @@ export type BlockTopology = Pick<
   | "edgeCount"
   | "switchCount"
   | "edgePlacement"
-  | "edgeRoute"
+  | "edgeFromEnd"
   | "endPlacement"
   | "endPartner"
   | "switchEnd"
@@ -45,7 +45,8 @@ function findRoot(parent: Int32Array, node: number): number {
 export class BlockMap {
   readonly blockCount: number;
   readonly placementBlock: Int32Array;
-  readonly placementSwitch: Int32Array;
+  readonly edgeLeg: Int32Array;
+  private readonly endSwitch: Int32Array;
   readonly blockIsJunction: Uint8Array;
   readonly blockLengthLdu: Float64Array;
 
@@ -88,9 +89,15 @@ export class BlockMap {
       const block = this.edgeBlock(edge);
       this.blockLengthLdu[block] = (this.blockLengthLdu[block] ?? 0) + (edgeLengthLdu[edge] ?? 0);
     }
-    this.placementSwitch = new Int32Array(placements).fill(NO_SWITCH);
-    for (let s = 0; s < graph.switchCount; s++) {
-      this.placementSwitch[graph.endPlacement[graph.switchEnd[s] ?? 0] ?? 0] = s;
+    this.endSwitch = new Int32Array(graph.endPlacement.length).fill(NO_SWITCH);
+    for (let s = 0; s < graph.switchCount; s++) this.endSwitch[graph.switchEnd[s] ?? 0] = s;
+    this.edgeLeg = new Int32Array(graph.edgeCount);
+    const legs = new Int32Array(graph.endPlacement.length);
+    for (let edge = 0; edge < graph.edgeCount; edge++) {
+      const end = graph.edgeFromEnd[edge] ?? 0;
+      const leg = legs[end] ?? 0;
+      this.edgeLeg[edge] = leg;
+      legs[end] = leg + 1;
     }
   }
 
@@ -98,7 +105,7 @@ export class BlockMap {
     return this.placementBlock[this.graph.edgePlacement[edge] ?? 0] ?? NO_BLOCK;
   }
 
-  edgeSwitchSetting(edge: number): number {
-    return this.placementSwitch[this.graph.edgePlacement[edge] ?? 0] ?? NO_SWITCH;
+  switchLeaving(edge: number): number {
+    return this.endSwitch[this.graph.edgeFromEnd[edge] ?? 0] ?? NO_SWITCH;
   }
 }

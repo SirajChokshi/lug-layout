@@ -39,7 +39,7 @@
     "packages/client/src/edit/pier-ground.ts": 112,
     "packages/client/src/edit/pier-kit.ts": 219,
     "packages/client/src/edit/pier-sites.ts": 383,
-    "packages/client/src/edit/placeable.ts": 881,
+    "packages/client/src/edit/placeable.ts": 878,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 396,
     "packages/client/src/edit/track-piers.ts": 397,
@@ -101,7 +101,7 @@
     "packages/domain/src/track/track-blueprints.ts": 230,
     "packages/domain/src/track/track-clearance.ts": 688,
     "packages/domain/src/track/track-graph.ts": 297,
-    "packages/domain/src/track/track-insertion.ts": 421,
+    "packages/domain/src/track/track-insertion.ts": 418,
     "packages/domain/src/track/track-layout.ts": 341,
     "packages/domain/src/track/track-link-blocks.ts": 238,
     "packages/domain/src/track/track-network.ts": 123,
@@ -129,13 +129,11 @@
   "imports": {
     "packages/client/src/bom/bom-service.ts": ["packages/client/src/edit/placeable.ts#partItemId"],
     "packages/client/src/bom/shopping-list.ts": [
-      "packages/client/src/edit/placeable.ts#partItemId",
-      "packages/client/src/edit/placeable.ts#partTitle"
+      "packages/client/src/edit/placeable.ts#partItemId"
     ],
     "packages/client/src/catalog/catalog-listing.ts": [
       "packages/client/src/edit/frame-variant.ts#FRAME_ORIGIN_META",
-      "packages/client/src/edit/placeable.ts#partItemId",
-      "packages/client/src/edit/placeable.ts#partTitle"
+      "packages/client/src/edit/placeable.ts#partItemId"
     ],
     "packages/client/src/catalog/library-part-placer.ts": [
       "packages/client/src/edit/placeable.ts#partItemId"
@@ -786,7 +784,6 @@
     ],
     "packages/sim/src/blocks/block-keeper.ts": [
       "packages/domain/src/track/track-graph.ts#NO_EDGE",
-      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
       "packages/math/src/cyclotomic.ts#UNROUNDED_TOLERANCE_LDU"
     ],
     "packages/sim/src/blocks/block-map.ts": [

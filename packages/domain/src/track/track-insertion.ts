@@ -63,6 +63,10 @@ function listed(lists: Map<string, number[]>, key: string, value: number): void 
   else lists.set(key, [value]);
 }
 
+function heldAt(yPlates: number, pose: Pose16): string {
+  return `${yPlates}:${poseKey(pose)}`;
+}
+
 function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   const known = exactIndexes.get(graph);
   if (known) return known;
@@ -71,7 +75,7 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   for (let end = 0; end < graph.endPlacement.length; end++) {
     const pose = layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
     poses.push(pose);
-    listed(endsAt, poseKey(pose), end);
+    listed(endsAt, heldAt(graph.endYPlates[end] ?? 0, pose), end);
   }
   const piecesAlong = new Map<string, number[]>();
   for (let placement = 0; placement < graph.placementCount; placement++) {
@@ -124,7 +128,7 @@ export function trackInsertions(
         const exit = links[last]?.exit ?? NO_END;
         const along = replacedBy(links, first, last);
         if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
-        const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
+        const others = otherRunsReplaced(graph, layout, liftable, yPlates, placement, connectors, [
           held,
           other,
         ]);
@@ -175,25 +179,25 @@ interface OtherRuns {
   readonly runs: number;
 }
 
-const NO_OTHER_RUNS: OtherRuns = { replaces: new Set(), joins: 0, runs: 0 };
-
 function otherRunsReplaced(
   graph: TrackGraph,
   layout: TrackLayout,
   liftable: number,
+  yPlates: number,
   placement: Pose16,
   connectors: ReadonlyArray<Pose16>,
   matched: ReadonlyArray<number>,
 ): OtherRuns | null {
+  const { endsAt } = exactIndex(graph, layout);
   const unmatched: number[] = [];
   for (let c = 0; c < connectors.length; c++) {
     if (matched.includes(c)) continue;
     const local = connectors[c];
     if (!local) return null;
-    const end = laidEndAt(graph, layout, liftable, composePose16(placement, local));
-    if (end !== NO_END) unmatched.push(end);
+    const laid = endsAt.get(heldAt(yPlates, composePose16(placement, local))) ?? NOTHING;
+    const end = laid.find((e) => (graph.endPlacement[e] ?? 0) < liftable);
+    if (end !== undefined) unmatched.push(end);
   }
-  if (unmatched.length === 0) return NO_OTHER_RUNS;
   const replaces = new Set<number>();
   let joins = 0;
   let runs = 0;
@@ -313,13 +317,6 @@ function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | n
   if (zeta16RealSign(at) <= 0 || zeta16RealSign(subtractZeta16(span, at)) <= 0) return null;
   const studs = zeta16ToStuds(at).x;
   return Math.min(studs, zeta16ToStuds(span).x - studs);
-}
-
-function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
-  for (const end of exactIndex(graph, layout).endsAt.get(poseKey(pose)) ?? NOTHING) {
-    if ((graph.endPlacement[end] ?? 0) < liftable) return end;
-  }
-  return NO_END;
 }
 
 function stretchFrom(

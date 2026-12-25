@@ -1,5 +1,6 @@
 export const SUBJECT = {
   placement: "core:placement",
+  loosePart: "lug:loose-part",
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
@@ -39,6 +40,7 @@ export const CHANGE = {
   opened: "lug:opened",
   saved: "lug:saved",
   loopClosed: "lug:loop-closed",
+  pinned: "lug:pinned",
   tableResized: "lug:table-resized",
   tableTurned: "lug:table-turned",
 } as const;
@@ -55,8 +57,12 @@ export const REASON = {
   partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
+  nothingSnaps: "lug:nothing-snaps",
+  connectorsUnread: "lug:connectors-unread",
+  connectorsUnreadHere: "lug:connectors-unread-here",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
+  leftStanding: "lug:left-standing",
   leftOffTables: "lug:left-off-tables",
   dragToLay: "lug:drag-to-lay",
   alreadyThereMove: "lug:already-at-position",
@@ -92,6 +98,7 @@ export const REASON = {
   noHeldSwitch: "lug:no-held-switch",
   noHeldTrack: "lug:no-held-track",
   noOpenEnd: "lug:no-open-end",
+  noOpenEndsLaid: "lug:no-open-ends-laid",
   noTrackChoice: "lug:no-track-choice",
   notDrawingTrack: "lug:not-drawing-track",
   noGap: "lug:no-gap",
@@ -148,6 +155,9 @@ export const REMEDY = {
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
   unlockLayer: "lug:unlock-layer",
+  showLayer: "lug:show-layer",
 } as const;
+
+export type LayerReasonCode = typeof REASON.layerLocked | typeof REASON.layerHidden;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

@@ -3,12 +3,16 @@ import type { PoseStatus } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import { NO_FIT_MISS } from "./smart-run.ts";
 import {
+  CANDIDATE_HEIGHT,
   CANDIDATE_HELD,
+  CANDIDATE_JOINS,
   CANDIDATE_PLACEMENT,
   CANDIDATE_TARGET,
   CANDIDATE_WORDS,
+  MAX_CANDIDATES,
   NO_TARGET,
   arrangementSpan,
+  type HeldBody,
   type InsertionEnds,
   type LayerTable,
   type TrackArrangement,
@@ -16,7 +20,9 @@ import {
 } from "@brr/domain";
 import {
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   QUARTER_TURN_16,
+  SIXTEENTHS_PER_LDU,
   STUD_LDU,
   ZETA16_ORDER,
   zeta16ToStuds,
@@ -60,6 +66,7 @@ import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import type { LayerReason } from "../layers/layer-service.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -353,7 +360,7 @@ export interface ITrackEditSession {
   buildsPiers(): boolean;
   setBuildPiers(on: boolean): void;
   abandonLay(): void;
-  refuseOnLayer(): void;
+  refuseOnLayer(reason: LayerReason): void;
   refuseWithoutPiers(): void;
   raise(plates: number): number | null;
   setRampPlates(plates: number): boolean;
@@ -414,6 +421,9 @@ const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   crossover: "Crossover",
   "reversing-loop": "Reversing loop",
   "yard-ladder": "Yard ladder",
+};
+const PIECE_ALIASES: Readonly<Partial<Record<KitPart["piece"]["kind"], ReadonlyArray<string>>>> = {
+  switch: ["points", "turnout"],
 };
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
@@ -509,6 +519,7 @@ function pieceToolOf(track: TrackDrawing, catalogIndex: number): string | null {
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
 const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
+const CLOSED_JOINS = 2;
 const JOINABLE_REACH_LDU = Number.POSITIVE_INFINITY;
 const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
@@ -720,6 +731,22 @@ export class TrackEditSession implements ITrackEditSession {
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
   };
+  private readonly heldBodies = new WeakMap<TrackArrangement, HeldBody>();
+  private readonly overAim = {
+    xSixteenths: 0,
+    zSixteenths: 0,
+    heightSixteenths: 0,
+    heading: 0,
+    anchor: 0,
+  };
+  private readonly bodyWords = new Int32Array(MAX_CANDIDATES * CANDIDATE_WORDS);
+  private bodyCount = 0;
+  private readonly bodyVerdicts = new Map<number, boolean>();
+  private bodiesArrangement: TrackArrangement | null = null;
+  private bodiesVersion = -1;
+  private bodiesBands = -1;
+  private bodiesLayers: LayerTable | null = null;
+  private jointUnder = false;
   private joint: SnapJoint | null = null;
   private jointTrack: TrackDrawing | null = null;
   private jointVersion = -1;
@@ -1172,8 +1199,15 @@ export class TrackEditSession implements ITrackEditSession {
       words = this.candidateWords;
       if (count > 0 && words[CANDIDATE_HELD] !== anchor) count = 0;
     }
-    const atCursor = count > 0 && words[CANDIDATE_HELD] === anchor;
     const { prefer } = held;
+    const turned =
+      prefer !== null && count > 0 && candidateOn(words, 0, prefer.placement, prefer.target);
+    this.jointUnder = !turned && this.bodyAimedOver(track, held, latticeX, latticeZ, count);
+    if (this.jointUnder) {
+      count = this.bodyCount;
+      words = this.bodyWords;
+    }
+    const atCursor = !this.jointUnder && count > 0 && words[CANDIDATE_HELD] === anchor;
     if (prefer && count > 0 && candidateOn(words, 0, prefer.placement, prefer.target)) {
       count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU, prefer);
       words = this.candidateWords;
@@ -1204,6 +1238,92 @@ export class TrackEditSession implements ITrackEditSession {
     return this.joint;
   }
 
+  private bodyAimedOver(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+    near: number,
+  ): boolean {
+    const nearJoins = near === 0 ? 0 : (this.candidateWords[CANDIDATE_JOINS] ?? 0);
+    if (nearJoins >= CLOSED_JOINS) return false;
+    const count = this.aimBody(track, held, latticeX, latticeZ);
+    if (count === 0) return false;
+    if (near === 0) return true;
+    const level = this.bodyWords[CANDIDATE_HEIGHT] === this.candidateWords[CANDIDATE_HEIGHT];
+    return level && (this.bodyWords[CANDIDATE_JOINS] ?? 0) >= CLOSED_JOINS;
+  }
+
+  private aimBody(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+  ): number {
+    this.bodyCount = 0;
+    const { arrangement } = held;
+    if (arrangement.ends.length === 0) return 0;
+    const connectors = this.heldConnectorsOf(arrangement);
+    const kernel = this.connectorSnap.synced(track, connectors);
+    if (!kernel) return 0;
+    let body = this.heldBodies.get(arrangement);
+    if (!body) {
+      body = track.bodyOf(arrangement);
+      this.heldBodies.set(arrangement, body);
+    }
+    const aim = this.overAim;
+    aim.xSixteenths = latticeX * SIXTEENTHS_PER_LDU;
+    aim.zSixteenths = latticeZ * SIXTEENTHS_PER_LDU;
+    aim.heightSixteenths = track.drawingPlates * PLATE_SIXTEENTHS;
+    aim.heading = held.heading;
+    aim.anchor = normalized(held.connector, arrangement.ends.length);
+    const found = kernel.trackSnapOver(aim, body);
+    const words = this.connectorSnap.candidates();
+    for (let w = 0; w < found * CANDIDATE_WORDS; w++) this.bodyWords[w] = words[w] ?? 0;
+    this.bodyCount = this.clearBodies(track, held, found);
+    return this.bodyCount;
+  }
+
+  private clearBodies(track: TrackDrawing, held: HeldPiece, count: number): number {
+    const words = this.bodyWords;
+    const layers = this.layers.table();
+    const { arrangement } = held;
+    if (
+      arrangement !== this.bodiesArrangement ||
+      track.version !== this.bodiesVersion ||
+      track.bandsVersion !== this.bodiesBands ||
+      layers !== this.bodiesLayers
+    ) {
+      this.bodyVerdicts.clear();
+      this.bodiesArrangement = arrangement;
+      this.bodiesVersion = track.version;
+      this.bodiesBands = track.bandsVersion;
+      this.bodiesLayers = layers;
+    }
+    let clear = 0;
+    for (let i = 0; i < count; i++) {
+      const at = i * CANDIDATE_WORDS;
+      const end = track.openEndAt(
+        words[at + CANDIDATE_PLACEMENT] ?? -1,
+        words[at + CANDIDATE_TARGET] ?? -1,
+      );
+      if (end === null || !track.endMayJoin(end)) continue;
+      const key = end * arrangement.ends.length + (words[at + CANDIDATE_HELD] ?? 0);
+      let fits = this.bodyVerdicts.get(key);
+      if (fits === undefined) {
+        const joint = this.jointOf(words, i, end, false);
+        fits =
+          joint !== null &&
+          this.snapBlock(track, held, track.jointSnap(arrangement, joint)) === null;
+        this.bodyVerdicts.set(key, fits);
+      }
+      if (!fits) continue;
+      words.copyWithin(clear * CANDIDATE_WORDS, at, at + CANDIDATE_WORDS);
+      clear++;
+    }
+    return clear;
+  }
+
   private nextPreference(
     track: TrackDrawing,
     held: HeldPiece,
@@ -1212,15 +1332,11 @@ export class TrackEditSession implements ITrackEditSession {
     const { aim } = held;
     if (!aim) return held.prefer;
     const shownJoint = held.snap?.connector ?? 0;
-    const near = this.aimAt(
-      track,
-      held,
-      aim.latticeX,
-      aim.latticeZ,
-      track.endReachLdu,
-      END_PICK_FLOOR_LDU,
-    );
-    const nearWords = this.candidateWords;
+    const under = this.jointUnder;
+    const near = under
+      ? this.bodyCount
+      : this.aimAt(track, held, aim.latticeX, aim.latticeZ, track.endReachLdu, END_PICK_FLOOR_LDU);
+    const nearWords = under ? this.bodyWords : this.candidateWords;
     const shown = chosenCandidate(nearWords, near, held.prefer);
     if (shown < 0) return held.prefer;
     const at = shown * CANDIDATE_WORDS;
@@ -1700,8 +1816,9 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = "refused-changed";
   }
 
-  refuseOnLayer(): void {
+  refuseOnLayer(reason: LayerReason): void {
     this.lastCommit = "refused-layer";
+    this.lastBlock = reason;
   }
 
   refuseWithoutPiers(): void {
@@ -2054,6 +2171,8 @@ export class TrackEditSession implements ITrackEditSession {
       const part = parts[kit.partIndex];
       const brushes = track.brushes().filter((brush) => brush.pieces.includes(catalogIndex));
       const drawsWith = pieceToolOf(track, catalogIndex);
+      const thrown = track.pieceSet.thrown(catalogIndex);
+      const forms = thrown === null ? [kit] : [kit, track.pieceByIndex(thrown)];
       return {
         id: `${TRACK_PIECE_PREFIX}${kit.piece.id}`,
         label: track.pieceSet.label(catalogIndex),
@@ -2067,7 +2186,7 @@ export class TrackEditSession implements ITrackEditSession {
         studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
         size: trackPieceSize(kit),
         thumbnail: null,
-        aliases: [],
+        aliases: PIECE_ALIASES[kit.piece.kind] ?? [],
         elements: [],
         displayColor: false,
         draggable: false,
@@ -2077,6 +2196,7 @@ export class TrackEditSession implements ITrackEditSession {
         shelf: null,
         ...(kit.piece.thirdParty ? { thirdPartyVendor: kit.piece.thirdParty.vendor } : {}),
         ...(kit.piece.status === "unverified" ? { unverified: true as const } : {}),
+        laysParts: forms.map(({ piece }) => piece.part),
         ...(brushes.length > 0 ? { trackBrushes: brushes.map((brush) => brush.key) } : {}),
       };
     });

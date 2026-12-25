@@ -114,6 +114,15 @@ function notMeasuredYet(contents: PlanContents): Gap {
     : { count: contents.unmeasured, why: "not measured yet" };
 }
 
+function supportGap(contents: PlanContents): Gap {
+  const unknown = contents.holdUnknownModels;
+  if (contents.unmeasured > 0 || unknown === 0) return notMeasuredYet(contents);
+  return {
+    count: unknown,
+    why: "with no studs, holes or clips found, so nothing says what holds them",
+  };
+}
+
 function noTrainMeasured(contents: PlanContents): Gap {
   return contents.clearanceMeasured
     ? NO_GAP
@@ -146,7 +155,7 @@ const CHECKED_RULES = {
     label: "Supported",
     failing: "Unsupported",
     scope: placementScope,
-    gap: notMeasuredYet,
+    gap: supportGap,
   },
   clearance: {
     label: "Headroom under raised track",

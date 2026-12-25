@@ -7,7 +7,7 @@ use lug_engine::track::{
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
-use crate::state::State;
+use crate::state::{OverAim, State};
 use crate::STATE;
 
 pub const END_MISS_NONE: i32 = 0;
@@ -542,6 +542,27 @@ impl State {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_ladder(sidings, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_snap_over(
+    x: i32,
+    z: i32,
+    height: i32,
+    heading: i32,
+    anchor: i32,
+    outlines: usize,
+    floats: usize,
+) -> i32 {
+    let aim = OverAim {
+        x,
+        z,
+        height,
+        heading,
+        anchor,
+    };
+    STATE.with_borrow_mut(|state| state.track_snap_over(&aim, outlines, floats))
 }
 
 #[allow(unsafe_code)]

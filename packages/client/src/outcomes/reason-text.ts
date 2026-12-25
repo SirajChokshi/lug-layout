@@ -93,6 +93,16 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
 }
 
+function standingText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length === 1) return nameOf(subjects[0], "a track piece");
+  const pieces = subjects.filter(({ kind }) => kind === SUBJECT.trackPiece).length;
+  const models = subjects.length - pieces;
+  return [
+    ...(models > 0 ? [counted(models, "model", "models")] : []),
+    ...(pieces > 0 ? [counted(pieces, "track piece", "track pieces")] : []),
+  ].join(" and ");
+}
+
 const LISTED_NAMES = 3;
 
 function namesOf(subjects: ReadonlyArray<Subject>): string {
@@ -209,8 +219,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  [REASON.nothingSnaps]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)}, because no studs, holes or clips were found in ${subjects.length === 1 ? "its shape" : "their shapes"}`,
+  [REASON.connectorsUnread]: ({ subjects }) =>
+    `the part library didn't send what ${namesOf(subjects)} ${subjects.length === 1 ? "needs" : "need"} to snap to other parts`,
+  [REASON.connectorsUnreadHere]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
+  [REASON.leftStanding]: ({ subjects }) =>
+    `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
   [REASON.leftOffTables]: ({ subjects }) =>
     `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
   [REASON.dragToLay]:
@@ -257,6 +275,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noOpenEndsLaid]:
+    "there's no open track end yet: in Draw track (T), drag on the table to lay track",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -281,7 +301,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partMeshUnloaded]: ({ subjects }) =>
     `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
-    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.importRunning]: "an import is still running",
@@ -311,7 +331,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
-  [CORE_REASON.noSupport]: "nothing here to rest on",
+  [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
@@ -437,7 +457,8 @@ function turnText(turn: number | undefined): string {
 
 const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
-  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
+  [CORE_REMEDY.clear]: ({ subjects }) =>
+    `move or delete ${subjects.length === 0 ? "it" : builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
@@ -455,6 +476,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
+  [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 

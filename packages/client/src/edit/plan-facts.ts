@@ -14,6 +14,7 @@ import {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
+  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
@@ -36,8 +37,12 @@ import {
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
+  SUPPORT_ASSUMED,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
+  SUPPORT_STANDING,
+  SUPPORT_UNANCHORED,
+  type SupportAnchor,
   TRACK_SEGMENT,
   meetingStretches,
   sameMeetings,
@@ -544,17 +549,22 @@ export class PlanFacts {
     const kernel = this.kernel() ?? layoutEngineMissing();
     const holders = this.holders;
     holders.clear();
-    let anchored = this.stands(model, id);
-    if (!anchored) this.search.holdingMates(id, holders);
+    let anchor = this.anchorOf(model, id);
+    if (anchor === SUPPORT_UNANCHORED) this.search.holdingMates(id, holders);
     if (this.holderNodes.length < holders.size) this.holderNodes = new Uint32Array(holders.size);
     let count = 0;
     for (const holder of holders) {
       if (holder === id) continue;
-      if (!this.searched.modelAt(holder)) anchored = true;
-      else this.holderNodes[count++] = holder;
+      if (!this.searched.modelAt(holder)) anchor = SUPPORT_ASSUMED;
+      this.holderNodes[count++] = holder;
     }
     this.supportNodes.set(model.id, id);
-    kernel.supportSet(id, anchored, this.holderNodes, count);
+    kernel.supportSet(id, anchor, this.holderNodes, count);
+  }
+
+  private anchorOf(model: PlacedModel, id: number): SupportAnchor {
+    if (this.stands(model, id)) return SUPPORT_STANDING;
+    return this.search.connectorCount(id) === 0 ? SUPPORT_ASSUMED : SUPPORT_UNANCHORED;
   }
 
   private forgetSupport(model: PlacedModel): void {
@@ -608,8 +618,12 @@ export class PlanFacts {
     const elements = this.elements?.(model.placeable) ?? null;
     const unmeasured = searchable && unmapped !== null && elements !== null ? 0 : FLAG_UNMEASURED;
     const skipped = model.placeable.skippedRoadParts > 0 ? FLAG_ROAD_PART_SKIPPED : 0;
+    const holdUnknown =
+      searchable && this.search.connectorCount(id) === 0 && !this.stands(model, id)
+        ? FLAG_HOLD_UNKNOWN
+        : 0;
     const offGrid = this.track.offGrid(model) ? FLAG_TRACK_OFF_GRID : 0;
-    facts[FACT_FLAGS] = unmeasured | skipped | offGrid;
+    facts[FACT_FLAGS] = unmeasured | skipped | holdUnknown | offGrid;
     let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);

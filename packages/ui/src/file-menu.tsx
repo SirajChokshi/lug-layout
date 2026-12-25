@@ -213,7 +213,7 @@ function WorldRow({
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
       <span className="world-row-name">{item.name}</span>
       <span className="world-row-meta">
-        {current ? "Open now" : plural(item.placements, "placement", "placements")}
+        {current ? "Open now" : plural(item.placements, "piece", "pieces")}
       </span>
       {current ? (
         <span />

@@ -41,6 +41,7 @@ import type {
 } from "../edit/track-drawing.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
+import { countedNoun, placedNoun } from "../outcomes/count-nouns.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import type { NoFit } from "../edit/smart-run.ts";
 import { noFitText } from "../edit/track-drag.ts";
@@ -121,7 +122,9 @@ function counted(count: number, one: string, many: string): string {
 
 export function tallyText(tally: SelectionTally): string {
   const parts = [
-    tally.models > 0 ? counted(tally.models, "model", "models") : null,
+    tally.models > 0
+      ? countedNoun(tally.models, placedNoun(tally.models, tally.looseParts ?? 0))
+      : null,
     tally.pieces > 0 ? counted(tally.pieces, "track piece", "track pieces") : null,
     tally.trains > 0 ? counted(tally.trains, "train", "trains") : null,
   ].filter((part) => part !== null);
@@ -219,6 +222,10 @@ function selectionJoinsNote(snapshot: EditorSnapshot): string | null {
   return notes.filter((note) => note !== null).join(" · ") || null;
 }
 
+function ridersText(riders: number | undefined): string {
+  return riders === undefined ? "" : `, +${riders} on it`;
+}
+
 function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
   switch (drag.kind) {
     case "box":
@@ -231,13 +238,16 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
     case "move":
       return {
         tone: hintTone(tone, "select"),
-        title: `Moving ${tallyText(drag)}`,
+        title: `Moving ${tallyText(drag)}${ridersText(drag.riders)}`,
         detail:
           drag.refusal ??
           `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
+          ...(drag.riders !== undefined
+            ? [gesture("Ctrl- or Cmd-drag", "leave what's on it")]
+            : []),
           key("cancel", "cancel"),
         ],
       };
@@ -246,7 +256,11 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
         tone: hintTone(tone, "place"),
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
-        hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
+        hints: [
+          gesture("Click", drag.refusal === null ? "drop" : clickText("refused")),
+          key("rotate", "rotate"),
+          key("cancel", "cancel"),
+        ],
       };
     case "train": {
       const drops = drag.onRails && drag.refusal === null;
@@ -546,6 +560,10 @@ function withheldDragView(
     : withTableFit({ tone: "warn", title, detail: `${reason}; end left open` }, fit);
 }
 
+export function refusedLayerText(block: TrackBlock | null): string {
+  return block === null ? "the layer is locked or hidden" : reasonText(block);
+}
+
 function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
@@ -570,7 +588,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
     case "refused-changed":
       return { tone: "warn", title: "Nothing laid", detail: LAYOUT_CHANGED };
     case "refused-layer":
-      return { tone: "warn", title: "Nothing laid", detail: "layer locked or hidden" };
+      return { tone: "warn", title: "Nothing laid", detail: refusedLayerText(block) };
     case "refused-piers":
       return { tone: "warn", title: "Nothing laid", detail: "piers can't be built" };
     case "laid":
@@ -1004,10 +1022,10 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,
-    gesture("Drag", "fill an area"),
-    key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
     rotate,
     key("toggle-placement-mode", other),
+    gesture("Drag", "fill an area"),
+    key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
     holdAlt(`${other} while held`, false),
     key("open-palette", "another part"),
     key("select-tool", "done"),
