@@ -3,7 +3,8 @@ import { constants as zlib, gzip } from "node:zlib";
 import type { ObjectStore } from "./r2.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
-const COMPRESSED_TYPES = /^(?:application\/json|text\/)/u;
+export const RECORD_PACK_TYPE = "application/vnd.brr.record-pack";
+const COMPRESSED_TYPES = /^(?:application\/(?:json|vnd\.brr\.record-pack)$|text\/)/u;
 const SMALLEST_COMPRESSED_BYTES = 2048;
 const gzipped = promisify(gzip);
 

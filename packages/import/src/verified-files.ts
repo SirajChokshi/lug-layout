@@ -43,7 +43,7 @@ export class VerifiedFiles {
     this.baseUrl = baseUrl.replace(TRAILING_SLASHES, "");
   }
 
-  async addressed(file: string): Promise<Uint8Array> {
+  async addressed(file: string): Promise<Uint8Array<ArrayBuffer>> {
     const known = this.recent.get(file);
     if (known !== undefined) {
       const bytes = await known;
@@ -60,6 +60,16 @@ export class VerifiedFiles {
       this.recent.delete(file);
       throw error;
     }
+  }
+
+  keep(files: Iterable<readonly [string, Uint8Array]>): void {
+    let added = 0;
+    for (const [file, bytes] of files) {
+      if (this.recent.has(file)) continue;
+      this.recent.set(file, Promise.resolve(bytes));
+      added += bytes.length;
+    }
+    this.keepRecent(added);
   }
 
   private keepRecent(added: number): void {

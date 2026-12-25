@@ -1,15 +1,19 @@
 import {
+  decodeCatalogPack,
   LIBRARY_BAKE_INDEX_FILE,
+  LIBRARY_BAKE_PACK_LISTING,
   LibraryBakeBucket,
   LibraryBakeIndex,
+  LibraryBakePack,
   libraryBakeBucket,
   RollingDiagnosticsFile,
   type LibraryBakePart,
   type PrimitiveConnectorTable,
+  type RecordPackRef,
   type RollingDiagnosticsRef,
   type UnreadBandDiagnostic,
 } from "@brr/schema/bundle";
-import { decode } from "@brr/schema/decode";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { sameSource, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
 import { VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
 
@@ -45,6 +49,9 @@ interface ListedBucket {
   readonly rollingDiagnostics: RollingDiagnosticsRef | null;
 }
 
+type ListedParts = ReadonlyMap<string, LibraryBakePart>;
+
+const LEAST_WANTED_SHARE = 0.25;
 const EMPTY_BUCKET: ListedBucket = { parts: new Map(), rollingDiagnostics: null };
 
 function json(bytes: Uint8Array): unknown {
@@ -73,6 +80,7 @@ export class LibraryBakeStore implements IPartRecords {
   readonly key: string;
   private readonly files: VerifiedFiles;
   private index: Promise<LibraryBakeIndex | null> | null = null;
+  private readonly packs = new Map<string, Promise<ListedParts | null>>();
   private readonly buckets = new Map<number, Promise<ListedBucket>>();
 
   constructor(
@@ -100,9 +108,12 @@ export class LibraryBakeStore implements IPartRecords {
       return new Map();
     }
     const wanted = new Set(partIds);
+    const found = new Map<string, LibraryBakePart>();
+    for (const parts of await Promise.all(this.packsFor(index.packs ?? [], wanted))) {
+      for (const [id, part] of parts ?? []) if (wanted.delete(id)) found.set(id, part);
+    }
     const buckets = [...new Set([...wanted].map(libraryBakeBucket))];
     const listed = await Promise.all(buckets.map((bucket) => this.bucket(index, bucket)));
-    const found = new Map<string, LibraryBakePart>();
     for (const { parts } of listed) {
       for (const [id, part] of parts) if (wanted.has(id)) found.set(id, part);
     }
@@ -151,6 +162,49 @@ export class LibraryBakeStore implements IPartRecords {
     if (bytes === null) return null;
     const decoded = decode(LibraryBakeIndex, json(bytes));
     return decoded.ok ? decoded.value : null;
+  }
+
+  private packsFor(
+    refs: ReadonlyArray<RecordPackRef>,
+    partIds: ReadonlySet<string>,
+  ): ReadonlyArray<Promise<ListedParts | null>> {
+    const wanted = new Set(partIds);
+    const chosen: Array<Promise<ListedParts | null>> = [];
+    const held = ({ parts }: RecordPackRef) => parts.filter((id) => wanted.has(id));
+    const take = (ref: RecordPackRef): void => {
+      for (const id of ref.parts) wanted.delete(id);
+      chosen.push(this.pack(ref.file));
+    };
+    for (const ref of refs) if (this.packs.has(ref.file) && held(ref).length > 0) take(ref);
+    for (;;) {
+      const [best] = refs
+        .map((ref) => ({ ref, count: held(ref).length }))
+        .filter(({ ref, count }) => count > 0 && count >= ref.parts.length * LEAST_WANTED_SHARE)
+        .toSorted((a, b) => b.count - a.count || a.ref.parts.length - b.ref.parts.length);
+      if (best === undefined) return chosen;
+      take(best.ref);
+    }
+  }
+
+  private pack(file: string): Promise<ListedParts | null> {
+    let loading = this.packs.get(file);
+    if (loading === undefined) {
+      loading = this.readPack(file).catch(() => {
+        this.packs.delete(file);
+        return null;
+      });
+      this.packs.set(file, loading);
+    }
+    return loading;
+  }
+
+  private async readPack(file: string): Promise<ListedParts> {
+    const files = decodedOrThrow(decodeCatalogPack(await this.files.addressed(file)), file);
+    const listing = files.get(LIBRARY_BAKE_PACK_LISTING);
+    if (listing === undefined) throw new Error(`${file} lists no parts`);
+    const { parts } = decodedOrThrow(decode(LibraryBakePack, json(listing)), file);
+    this.files.keep(files);
+    return new Map(Object.entries(parts));
   }
 
   private bucket(index: LibraryBakeIndex, bucket: number): Promise<ListedBucket> {

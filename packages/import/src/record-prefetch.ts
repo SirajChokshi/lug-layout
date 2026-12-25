@@ -81,10 +81,12 @@ export class RecordPrefetch {
   }
 
   async models(texts: ReadonlyArray<string>): Promise<void> {
+    const ids: string[] = [];
     for (const text of texts) {
       await this.turn();
-      await this.parts(this.unseenParts(text));
+      ids.push(...this.unseenParts(text));
     }
+    await this.parts(ids);
   }
 
   private unseenParts(text: string): string[] {

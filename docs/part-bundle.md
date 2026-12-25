@@ -350,6 +350,7 @@ Normals, hard edges and file headers aren't recorded, because the bake doesn't r
 The index is two levels, so a reader fetches only what its parts need:
 - **`library-bake.json`** (about 4 KB compressed) holds the LDraw source, the compile options, the licences in use, the failed parts with their errors, and the content-addressed names of 256 bucket files.
 - **Each bucket** (about 3 KB compressed) maps the part ids whose FNV-1a hash of the id's UTF-16 code units falls in it (`libraryBakeBucket` in `@brr/schema/bundle`) to their content-addressed record, GLB and glyph files (or `glyphIssue`).
+- **`packs`** in the index lists record packs, each one file holding everything an import of one starter world reads: `parts.json` (what the buckets say of its parts), each part's record, and the GLB of each part the bundle doesn't hold (`encodeCatalogPack`). `tools/asset-pipeline/record-packs.json` names each pack's parts, and `starter-inputs record-packs` writes it from the shipped starters. It may go stale: a part no pack holds is read from its bucket as before, so changing a starter never forces new pins or a new bundle.
 
 `tools/asset-pipeline/library-bake.json` is committed and pins the index's SHA-256 together with the counts of parts, records and failures. A part is filed whatever licence its sources name.
 
@@ -395,6 +396,8 @@ The import worker reads records from a base URL:
 - every bucket, record and GLB against its content address.
 
 It keeps verified files in the asset cache it shares with the main thread (`brr-assets`, *Browser cache* above), and verifies every cached file again when it reads it.
+
+**Packs first.** A lookup reads a pack in one request when it wants at least a quarter of the pack's parts, or when the pack is already loading. It reads the rest from buckets, and all of it when no pack fits or the pack can't be read. `RecordPrefetch` looks up every waiting file's parts together, so a starter's 85 buckets, 98 records and 28 GLBs are one file.
 
 **What comes from records.** For every official reference the index lists:
 - **GLB:** the standard GLB, and its header, come from the GLB's `extras` instead of the compile op. That's at the standard LOD only.

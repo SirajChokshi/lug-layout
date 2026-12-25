@@ -2912,6 +2912,12 @@ export const SectionVocabularyFile = v.strictObject({
 });
 export type SectionVocabularyFile = v.InferOutput<typeof SectionVocabularyFile>;
 
+export const RecordPackRef = v.strictObject({
+  file: v.string(),
+  parts: v.pipe(v.array(v.string()), v.minLength(1), v.readonly()),
+});
+export type RecordPackRef = v.InferOutput<typeof RecordPackRef>;
+
 export const LIBRARY_CONNECTORS_FORMAT = 1;
 export const LIBRARY_CONNECTORS_INDEX_FILE = "library-connectors.json";
 
@@ -3021,6 +3027,13 @@ export const LibraryBakeBucket = v.strictObject({
 });
 export type LibraryBakeBucket = v.InferOutput<typeof LibraryBakeBucket>;
 
+export const LIBRARY_BAKE_PACK_LISTING = "parts.json";
+
+export const LibraryBakePack = v.strictObject({
+  parts: v.record(v.string(), LibraryBakePart),
+});
+export type LibraryBakePack = v.InferOutput<typeof LibraryBakePack>;
+
 export const LibraryBakeIndex = v.strictObject({
   format: v.literal(LIBRARY_BAKE_FORMAT),
   source: GithubMirror,
@@ -3028,6 +3041,7 @@ export const LibraryBakeIndex = v.strictObject({
   licenses: StringList,
   buckets: v.pipe(v.array(v.string()), v.length(LIBRARY_BAKE_BUCKETS), v.readonly()),
   failed: v.record(v.string(), v.string()),
+  packs: v.optional(v.pipe(v.array(RecordPackRef), v.readonly())),
 });
 export type LibraryBakeIndex = v.InferOutput<typeof LibraryBakeIndex>;
 
