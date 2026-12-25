@@ -1,12 +1,13 @@
-import { STUD_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
+import type { IEditorCamera } from "../camera/editor-camera.ts";
 import { placeAt, startAimedEditor } from "../edit/aimed-editor.test-support.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { EDITOR_CAMERA, SIM_CLIENT, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR_CAMERA, RAIL_YARD, SIM_CLIENT, TRAIN_PLAY } from "../tokens.ts";
 
 const TRACK = trackToolId("ldraw:74746");
 const LOCOMOTIVE = "omr:10133-1";
@@ -20,18 +21,26 @@ const LEFT_VIEW = {
   pitch: 0.8,
 };
 const GLIDE_MS = 5000;
+const FRAME_MS = 1000 / 60;
+const FULL_SPEED_LDU_PER_S = 400;
+const VIADUCT_PLATES = 45;
+const CLOSE_LDU = 1500;
+const FRAMES_TO_SETTLE = 180;
 const TIMEOUT_MS = 120_000;
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function playableWorld() {
+async function playableWorld(raisedPlates = 0) {
+  const sim = new InThreadSim();
   const { container, editor, backend } = await startAimedEditor((bound) => {
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-    bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    bound.rebind(SIM_CLIENT).toConstantValue(sim);
   });
   await chosen(editor, TRACK);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(raisedPlates);
   backend.aim(-HALF_LINE_LDU, 0);
   editor.pointerMove(0, 0);
   expect(editor.dragStart(0, 0)).toBe(true);
@@ -45,7 +54,25 @@ async function playableWorld() {
     expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
   );
   const world = editor.snapshot().world?.id ?? "";
-  return { editor, world, play: container.get(TRAIN_PLAY), camera: container.get(EDITOR_CAMERA) };
+  const play = container.get(TRAIN_PLAY);
+  const camera = container.get(EDITOR_CAMERA);
+  return { sim, editor, world, play, camera, yard: container.get(RAIL_YARD) };
+}
+
+function drawnFrames(sim: InThreadSim, camera: IEditorCamera): (count: number) => void {
+  let due: FrameRequestCallback[] = [];
+  let nowMs = performance.now();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => due.push(callback));
+  return (count) => {
+    for (let frame = 0; frame < count; frame++) {
+      sim.advance(1);
+      nowMs += FRAME_MS;
+      const callbacks = due;
+      due = [];
+      for (const callback of callbacks) callback(nowMs);
+      camera.frame(nowMs);
+    }
+  };
 }
 
 it(
@@ -84,6 +111,57 @@ it(
     });
     await play.start();
     expect(play.snapshot()).toMatchObject({ status: "running", trains: [{}] });
+  },
+  TIMEOUT_MS,
+);
+
+it.each(["cab", "chase"] as const)(
+  "keeps the %s camera looking the way the train runs when it runs off an open end at full speed",
+  async (mode) => {
+    const { sim, play, camera } = await playableWorld();
+    const draw = drawnFrames(sim, camera);
+    await play.start();
+    play.setDerailAtOpenEnds(true);
+    play.setCamera(mode);
+    play.drive(FULL_SPEED_LDU_PER_S);
+    draw(1);
+    const setOff = Math.sign(Math.cos(camera.savedView().yaw));
+    const lookedBack: number[] = [];
+    for (let tick = 0; tick < 600; tick++) {
+      draw(1);
+      if (Math.sign(Math.cos(camera.savedView().yaw)) !== setOff) lookedBack.push(tick);
+    }
+    play.chooseDriven(0);
+    expect({ derailed: play.snapshot().bogiesOffTrack > 0, lookedBack }).toEqual({
+      derailed: true,
+      lookedBack: [],
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "follows a zoomed-in train along a viaduct at the height of its rails, not over the ground below them",
+  async () => {
+    const { sim, play, camera, yard } = await playableWorld(VIADUCT_PLATES);
+    const draw = drawnFrames(sim, camera);
+    await play.start();
+    draw(FRAMES_TO_SETTLE);
+    camera.restoreView({ ...camera.savedView(), distance: CLOSE_LDU });
+    play.drive(FULL_SPEED_LDU_PER_S);
+    draw(FRAMES_TO_SETTLE);
+    play.drive(0);
+    draw(FRAMES_TO_SETTLE);
+    play.chooseDriven(0);
+    const { trainXLdu } = play.snapshot();
+    const { targetX, targetY } = camera.savedView();
+    expect({
+      followed: trainXLdu > CLOSE_LDU / 4 && targetX > trainXLdu / 2,
+      targetY,
+    }).toEqual({
+      followed: true,
+      targetY: (yard.rails()?.railTopY ?? 0) + VIADUCT_PLATES * PLATE_LDU,
+    });
   },
   TIMEOUT_MS,
 );
