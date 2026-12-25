@@ -1,44 +1,23 @@
 import {
   Box3,
   Frustum,
-  Group,
+  InstancedBufferGeometry,
   Matrix4,
+  Mesh,
   StandardDrawingPipeline,
   Vector3,
+  type BufferGeometry,
   type Camera,
+  type GeometryGroup,
+  type Material,
   type Object3D,
 } from "three/webgpu";
+import { ChunkGroup } from "./chunk-group.ts";
+import { ColorIndexedMesh } from "./plastic-materials.ts";
 
 const OUTSIDE = 0;
 const CROSSING = 1;
 const INSIDE = 2;
-
-export class ChunkGroup extends Group {
-  readonly rowBox = new Box3();
-
-  override updateMatrixWorld(force?: boolean): void {
-    if (this.matrixAutoUpdate) this.updateMatrix();
-    if (!this.matrixWorldNeedsUpdate && force !== true) return;
-    const parent = this.parent;
-    if (parent) this.matrixWorld.multiplyMatrices(parent.matrixWorld, this.matrix);
-    else this.matrixWorld.copy(this.matrix);
-    this.matrixWorldNeedsUpdate = false;
-  }
-
-  holdSphere(spheres: Float64Array, at: number): void {
-    const x = spheres[at] ?? 0;
-    const y = spheres[at + 1] ?? 0;
-    const z = spheres[at + 2] ?? 0;
-    const radius = spheres[at + 3] ?? 0;
-    const { min, max } = this.rowBox;
-    min.x = Math.min(min.x, x - radius);
-    min.y = Math.min(min.y, y - radius);
-    min.z = Math.min(min.z, z - radius);
-    max.x = Math.max(max.x, x + radius);
-    max.y = Math.max(max.y, y + radius);
-    max.z = Math.max(max.z, z + radius);
-  }
-}
 
 function translatedOnly({ elements: e }: Matrix4): boolean {
   return (
@@ -80,16 +59,68 @@ function placeInFrustum(frustum: Frustum, box: Box3): number {
 
 type ClippingContext = Parameters<StandardDrawingPipeline["project"]>[4];
 
+interface PushedBundle {
+  readonly bundleGroup: Object3D;
+}
+
+function pushedBundles(renderList: unknown): PushedBundle[] {
+  if (typeof renderList === "object" && renderList !== null && "bundles" in renderList) {
+    if (Array.isArray(renderList.bundles)) return renderList.bundles;
+  }
+  throw new Error("this three.js render list keeps no bundles to order");
+}
+
+function eyeDistanceSqOf({ bundleGroup }: PushedBundle): number {
+  return bundleGroup instanceof ChunkGroup ? bundleGroup.eyeDistanceSq : 0;
+}
+
+function nearestFirst(a: PushedBundle, b: PushedBundle): number {
+  return eyeDistanceSqOf(a) - eyeDistanceSqOf(b);
+}
+
+function drawsPerView(row: Object3D): boolean {
+  if (row instanceof ColorIndexedMesh && row.transparentOrder !== null) return true;
+  return row instanceof Mesh && !Array.isArray(row.material) && row.material.transparent === true;
+}
+
+function instancesOf(row: Mesh): number {
+  const { geometry } = row;
+  if (geometry instanceof InstancedBufferGeometry) return geometry.instanceCount;
+  return row.count ?? 1;
+}
+
+function indicesOf(geometry: BufferGeometry): number {
+  return geometry.index?.count ?? geometry.getAttribute("position").count;
+}
+
+export interface ChunkBundling {
+  readonly shadowCamera: Camera;
+}
+
 const placedBox = new Box3();
 const offset = new Vector3();
+const boxCentre = new Vector3();
+const eye = new Vector3();
 
 export class ChunkCullingPipeline extends StandardDrawingPipeline {
   private insideChunks = 0;
+  private insideBundle = false;
+  private recordingRows = false;
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
+  private readonly contexts = new WeakMap<Camera, unknown>();
+
+  constructor(private readonly bundling: ChunkBundling | null = null) {
+    super();
+  }
+
+  contextOf(camera: Camera): unknown {
+    return this.contexts.get(camera);
+  }
 
   override begin(camera: Camera, renderContext: unknown): void {
     super.begin(camera, renderContext);
+    this.contexts.set(camera, renderContext);
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(
       this.viewProjection,
@@ -98,8 +129,40 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     );
   }
 
+  override finishRenderList(renderList: unknown): void {
+    super.finishRenderList(renderList);
+    if (this.bundling) pushedBundles(renderList).sort(nearestFirst);
+  }
+
   override isCulled(object: Object3D, camera: Camera): boolean {
+    if (this.insideBundle) {
+      this.recordingRows = true;
+      return drawsPerView(object);
+    }
     return this.insideChunks === 0 && super.isCulled(object, camera);
+  }
+
+  override pushRenderItem(
+    renderList: unknown,
+    object: Object3D,
+    geometry: BufferGeometry,
+    material: Material,
+    groupOrder: number,
+    z: number,
+    group: GeometryGroup | null,
+    clippingContext: ClippingContext,
+  ): void {
+    const depth = this.insideBundle ? 0 : z;
+    super.pushRenderItem(
+      renderList,
+      object,
+      geometry,
+      material,
+      groupOrder,
+      depth,
+      group,
+      clippingContext,
+    );
   }
 
   override project(
@@ -109,11 +172,61 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     renderList: unknown,
     clippingContext: ClippingContext,
   ): void {
-    const where = object instanceof ChunkGroup ? this.placeOf(object, camera) : CROSSING;
+    if (!(object instanceof ChunkGroup)) {
+      super.project(object, camera, groupOrder, renderList, clippingContext);
+      return;
+    }
+    if (!object.visible) return;
+    const where = this.placeOf(object, camera);
     if (where === OUTSIDE) return;
     if (where === INSIDE) this.insideChunks++;
-    super.project(object, camera, groupOrder, renderList, clippingContext);
+    const bundled = this.bundling !== null && object.keepsStill;
+    if (bundled) this.projectBundle(object, camera, groupOrder, renderList, clippingContext);
+    const rows = object.children;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || (bundled && !drawsPerView(row))) continue;
+      super.project(row, camera, object.renderOrder, renderList, clippingContext);
+    }
     if (where === INSIDE) this.insideChunks--;
+  }
+
+  private projectBundle(
+    group: ChunkGroup,
+    camera: Camera,
+    groupOrder: number,
+    renderList: unknown,
+    clippingContext: ClippingContext,
+  ): void {
+    this.measureEyeDistance(group, camera);
+    this.recordingRows = false;
+    this.insideBundle = true;
+    super.project(group, camera, groupOrder, renderList, clippingContext);
+    this.insideBundle = false;
+    if (this.recordingRows) group.uniformsChanged();
+    else if (this.renderer?.opaque) this.countReplayed(group, camera);
+  }
+
+  private countReplayed(group: ChunkGroup, camera: Camera): void {
+    const info = this.renderer?.info;
+    const shadowsOnly = camera === this.bundling?.shadowCamera;
+    const rows = group.children;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!(row instanceof Mesh) || !row.visible || drawsPerView(row)) continue;
+      if (shadowsOnly && !row.castShadow) continue;
+      const instances = instancesOf(row);
+      if (instances > 0) info?.update(row, indicesOf(row.geometry), instances);
+    }
+  }
+
+  private measureEyeDistance(group: ChunkGroup, camera: Camera): void {
+    offset.setFromMatrixPosition(group.matrixWorld);
+    if (group.rowBox.isEmpty()) boxCentre.copy(offset);
+    else group.rowBox.getCenter(boxCentre).add(offset);
+    group.eyeDistanceSq = boxCentre.distanceToSquared(
+      eye.setFromMatrixPosition(camera.matrixWorld),
+    );
   }
 
   private placeOf(group: ChunkGroup, camera: Camera): number {

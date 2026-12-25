@@ -107,7 +107,9 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB, PLAN_TABLE_RIM_SRGB } from "../design-tokens.ts";
-import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
+import { ChunkBundleSlot, replayBundles } from "./chunk-bundle-slot.ts";
+import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import { ChunkGroup } from "./chunk-group.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -1292,7 +1294,7 @@ class ChunkRecord {
   owners: ReadonlyArray<number> = [];
   ownedParts: ReadonlyArray<number> = [];
   maskedMatrices: Float32Array | null = null;
-  readonly group = new ChunkGroup();
+  readonly group: ChunkGroup;
   readonly rows = new PooledMeshRows();
   readonly meshes: Array<ColorIndexedMesh | StudMesh> = [];
   readonly swapColumns = new SwapColumns();
@@ -1302,6 +1304,7 @@ class ChunkRecord {
     public page: InstancePage,
     public needs: ChunkNeeds,
   ) {
+    this.group = new ChunkGroup(storage !== null);
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrix();
   }
@@ -1313,6 +1316,7 @@ class ChunkRecord {
     const swaps = this.swaps;
     const name = TIER_NAMES[tier];
     if (!swaps || name === undefined) return;
+    this.group.rowsChanged();
     let ordinal = 0;
     for (let row = 0; row < this.meshCount; row++) {
       const mesh = this.meshes[row];
@@ -1337,6 +1341,7 @@ class ChunkRecord {
       mesh.matrixWorld = group.matrixWorld;
     }
     children.length = this.meshCount;
+    group.rowsChanged();
   }
 
   detachRows(): void {
@@ -1986,6 +1991,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private maskStandIns(record: ChunkRecord): void {
     if (this.renderer === undefined || record.storage === null || this.meshesWait()) return;
+    record.group.rowsChanged();
     const page = record.page;
     const waiting = this.waitingOwners;
     const rows = record.rows.meshes;
@@ -2097,7 +2103,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline();
+    if (this.isWebGpu(renderer)) this.bundleChunks(renderer);
+    else renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
@@ -2145,6 +2152,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     };
   }
 
+  private bundleChunks(renderer: WebGPURenderer): void {
+    const pipeline = new ChunkCullingPipeline({ shadowCamera: this.sun.shadow.camera });
+    renderer.drawingPipeline = pipeline;
+    this.scene.add(
+      new ChunkBundleSlot((camera) => replayBundles(renderer.backend, pipeline.contextOf(camera))),
+    );
+  }
+
+  private everyRowChanged(): void {
+    for (let i = 0; i < this.chunkList.length; i++) this.chunkList[i]?.group.rowsChanged();
+  }
+
   private light(renderer: WebGPURenderer, look: LookSettings, software: boolean): void {
     const sun = this.sun;
     sun.intensity = look.plastic ? PLASTIC_SUN_INTENSITY : SUN_INTENSITY;
@@ -2176,6 +2195,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   setShadows(on: boolean): void {
     if (this.sun.castShadow === on) return;
     this.sun.castShadow = on;
+    this.everyRowChanged();
     this.shadowFit.clear();
     this.shadowFitStale = true;
     this.shadowStale = true;
@@ -2543,6 +2563,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.studLookups.linearGlowTexture,
       opaqueLookup(glowOf(this.linearColors, colors.luminance), colorCount),
     );
+    this.everyRowChanged();
   }
 
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
@@ -2732,6 +2753,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
+      this.everyRowChanged();
     }
   }
 
@@ -4449,6 +4471,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const bufferHeight = this.renderer?.domElement.height ?? height;
     this.focalLengthPx = bufferHeight / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
     this.studLookups.studPitchPxAtUnitDistance.value = STUD_PITCH_LDU * this.focalLengthPx;
+    for (let i = 0; i < this.chunkList.length; i++) this.chunkList[i]?.group.uniformsChanged();
     this.pipeline?.resize(bufferWidth, bufferHeight, this.focalLengthPx);
     this.applyTiers();
     this.positionTrackEnds();

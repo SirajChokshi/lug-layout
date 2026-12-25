@@ -12,6 +12,7 @@ import {
   type MRTNode,
   type Node,
   type NodeBuilder,
+  type NodeMaterialObserver,
   type Texture,
   type TextureNode,
   type UniformNode,
@@ -38,6 +39,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import { ChunkRowObserver } from "./chunk-row-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
@@ -187,6 +189,10 @@ function outputsJoiningPass(builder: NodeBuilder, outputs: MRTNode | null): MRTN
 class LookStandardMaterial extends MeshStandardNodeMaterial {
   lookOutputs: MRTNode | null = null;
 
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return new ChunkRowObserver(builder);
+  }
+
   override setup(builder: NodeBuilder): void {
     this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
     super.setup(builder);
@@ -195,6 +201,10 @@ class LookStandardMaterial extends MeshStandardNodeMaterial {
 
 class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
   lookOutputs: MRTNode | null = null;
+
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return new ChunkRowObserver(builder);
+  }
 
   override setup(builder: NodeBuilder): void {
     this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);

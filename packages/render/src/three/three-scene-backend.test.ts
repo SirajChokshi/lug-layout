@@ -3708,7 +3708,7 @@ function projected(
 ): number[] {
   const scene: Scene = backend["scene"];
   const drawn: number[] = [];
-  pipeline.renderer = { sortObjects: false } as unknown as WebGPURenderer;
+  pipeline.renderer = { sortObjects: false, backend: {} } as unknown as WebGPURenderer;
   scene.updateMatrixWorld();
   camera.updateMatrixWorld();
   pipeline.begin(camera, { frustumArray: null });
