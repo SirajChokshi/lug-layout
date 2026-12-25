@@ -25,8 +25,15 @@ function openChannel(id: string): WorldSavedChannel | null {
 @injectable()
 export class BroadcastWorldSaves implements IWorldSaves {
   private sender: { readonly id: string; readonly channel: WorldSavedChannel | null } | null = null;
+  private closed = false;
 
   announce(id: string): void {
+    if (this.closed) {
+      const channel = openChannel(id);
+      channel?.postMessage(null, NO_TRANSFER);
+      channel?.close();
+      return;
+    }
     if (this.sender?.id !== id) {
       this.sender?.channel?.close();
       this.sender = { id, channel: openChannel(id) };
@@ -35,6 +42,7 @@ export class BroadcastWorldSaves implements IWorldSaves {
   }
 
   close(): void {
+    this.closed = true;
     this.sender?.channel?.close();
     this.sender = null;
   }
