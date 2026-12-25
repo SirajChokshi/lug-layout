@@ -1,0 +1,59 @@
+0 FILE my-hose-yard.mpd
+0 My hose yard, a user's own model with LDCad hoses, a cable and a rubber band
+0 Name: my-hose-yard.mpd
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
+
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 4 -100 -24 -60 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 100 -24 -60 1 0 0 0 1 0 0 0 1 3003.dat
+1 2 -100 -24 60 1 0 0 0 1 0 0 0 1 3003.dat
+1 2 100 -24 60 1 0 0 0 1 0 0 0 1 3003.dat
+1 0 -100 -60 -60 1 0 0 0 1 0 0 0 1 my-curved-hose.ldr
+1 0 -100 -60 60 1 0 0 0 1 0 0 0 1 my-cable.ldr
+1 15 0 -40 0 1 0 0 0 1 0 0 0 1 my-band.ldr
+0 NOFILE
+0 FILE my-curved-hose.ldr
+0 Curved LDCad hose saved without fallback geometry
+0 Name: my-curved-hose.ldr
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false] [displayKind=mm] [curveStep=0] [displayLenCor=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=100 -30 0 1 0 0 0 1 0 0 0 1] [prevCPDist=30] [nextCPDist=30] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=200 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=0] [donOri=-1 0 0 0 -1 0 0 0 1] [donPart=ldcRigid3mmHoseCap.dat] [donYSize=100%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=1] [segsGrp=0] [segsMaxMerge=1] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD PATH_SKIN [donCol=0] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRigid3mmHoseSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD PATH_SKIN [donCol=0] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRigid3mmHoseCap.dat] [donYSize=100%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=1] [segsGrp=0] [segsMaxMerge=1] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 NOFILE
+0 FILE my-cable.ldr
+0 Curved LDCad cable whose fallback is a mesh
+0 Name: my-cable.ldr
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false] [displayKind=mm] [curveStep=0] [displayLenCor=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=50] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=200 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=50] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcTechFlexSysCableSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD GENERATED [generator=LDCad 1.6c]
+4 16 0 -2 -2 0 -2 2 200 -2 2 200 -2 -2
+4 16 0 2 -2 0 2 2 200 2 2 200 2 -2
+0 NOFILE
+0 FILE my-band.ldr
+0 Looped LDCad rubber band saved without fallback geometry
+0 Name: my-band.ldr
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=true] [displayKind=mm] [curveStep=0] [displayLenCor=0]
+0 !LDCAD PATH_POINT [type=circle] [posOri=-60 0 0 1 0 0 0 0 -1 0 1 0] [prevCPDist=25] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=circle] [posOri=60 0 0 1 0 0 0 0 -1 0 1 0] [prevCPDist=25] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=15] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRubberBandSqSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 NOFILE

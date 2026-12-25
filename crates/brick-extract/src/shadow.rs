@@ -15,6 +15,7 @@ use super::{
 use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
+const INLINE_SNAP: &str = "0 !LDCAD ";
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -99,6 +100,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
     pub fn patched(mut self, patches: ShadowPatches<'a, S>) -> Self {
         self.patches = Some(patches);
         self
+    }
+
+    pub fn is_path_part(&self, path: &str) -> bool {
+        self.library.source(path).is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == brick_ldraw::model::PATH_PART_META)
+        })
     }
 
     pub fn snaps(&mut self, path: &str) -> Extraction {
@@ -299,6 +307,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
+        if let Some(text) = self.library.source(path) {
+            if text.contains(INLINE_SNAP) {
+                let inline = Tier {
+                    source: Source::Shadow,
+                    status: Status::Unverified,
+                };
+                self.read_tier(path, text, inline, depth, &mut out);
+            }
+        }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);
         }
