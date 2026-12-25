@@ -11827,19 +11827,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.placeTable(planId, tableId, to);
       return;
     }
-    const layers = this.layers.table();
-    const locked = standing.filter((member) => {
-      const layer = this.memberLayer(member);
-      return layer !== null && layers.isLocked(layer);
-    }).length;
-    const edit = keys === null || locked > 0 ? null : this.groupEdit(standing, "move");
+    const locked = this.lockedStanding(standing);
+    const edit = keys === null || locked !== null ? null : this.groupEdit(standing, "move");
     const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
     const refusal = placement?.refusal ?? null;
     if (!edit || !placement || refusal) {
-      const unplaced =
-        keys === null
-          ? STANDING_UNKNOWN
-          : `${counted(locked, "placement on it is", "placements on it are")} on a locked layer`;
+      const unplaced = locked ?? STANDING_UNKNOWN;
       const why = refusal?.cause ?? explained(refusal ? refusal.reason || DOESNT_FIT : unplaced);
       this.outcomes.report(
         MOVE_TABLE_AND_LAYOUT,
@@ -11867,6 +11860,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.tableLayout = null;
     }
   };
+
+  private lockedStanding(standing: ReadonlyArray<SelectionMember>): string | null {
+    for (const member of standing) {
+      const locked = this.lockedSelectionRefusal(member);
+      if (locked !== null) return locked;
+    }
+    return null;
+  }
 
   private notesEdited(change: NoteChange): void {
     this.show(this.history.annotate(change), performance.now());

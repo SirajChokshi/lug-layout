@@ -25412,7 +25412,7 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   expect({ ...state(), redo: editor.snapshot().history.redo }).toEqual({ ...removed, redo: null });
 }, 120_000);
 
-it("moves what stands on a dragged table alone with it as one undo step, leaves a model across the seam and the next table's track where they are and says how many joins open, refuses the drag when a carried model would land on another, and moves the table alone once that's switched off", async () => {
+it("moves what stands on a dragged table alone with it as one undo step, leaves a model across the seam and the next table's track where they are and says how many joins open, refuses the drag when a carried model would land on another or is on a locked layer, and moves the table alone once that's switched off", async () => {
   const { editor, backend, container } = await startEditor([]);
   const outcomes = container.get(OUTCOMES);
   const plans = container.get(PLAN_SERVICE);
@@ -25461,6 +25461,10 @@ it("moves what stands on a dragged table alone with it as one undo step, leaves 
   plans.takeLayoutWithTables(false);
   drag(-640);
   const alone = state();
+  plans.takeLayoutWithTables(true);
+  container.get(LAYER_SERVICE).setLocked(BASE_LAYER_ID, true);
+  drag(640);
+  const locked = { ...state(), said: saidLast(outcomes) };
 
   expect(start.track).toHaveLength(6);
   expect(taken).toEqual({
@@ -25491,6 +25495,16 @@ it("moves what stands on a dragged table alone with it as one undo step, leaves 
     },
   });
   expect(alone).toEqual({ ...redone, table: -1280, undoDepth: redone.undoDepth + 1 });
+  expect(locked).toEqual({
+    ...alone,
+    undoDepth: alone.undoDepth + 1,
+    said: {
+      status: "refused",
+      headline: "Move the table and what stands on it",
+      detail:
+        'Layer "Parts" is locked · click its lock in Layers to unlock it; untick "Dragging a table moves what stands on it" to move the table alone',
+    },
+  });
 }, 120_000);
 
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
