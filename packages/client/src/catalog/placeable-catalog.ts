@@ -40,6 +40,7 @@ import type {
   LsynthElementLine,
   ModelBake,
   OriginFrame,
+  PartReach,
   PlacedImport,
   PlacementBake,
   ImportProgressListener,
@@ -345,7 +346,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   load(refId: number): Promise<Placeable>;
   itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null>;
   instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
-  warmImports(): void;
+  warmImports(reach: PartReach): void;
   prepareImport(file: ImportedFile): void;
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   cancelImports(): void;
@@ -833,7 +834,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly finishedImports = new WeakSet<StartedImport>();
   private readonly importing = new Set<string>();
   private preparing: Promise<unknown> | null = null;
-  private warmed = false;
+  private readonly warmed = new Set<PartReach>();
   private nextPrepared: ImportedFile | null = null;
   private farReady = false;
 
@@ -1338,11 +1339,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importedTracks.get(placeable) ?? null;
   }
 
-  warmImports(): void {
-    if (this.warmed) return;
-    this.warmed = true;
-    this.importer.warmCompiler().catch(() => {
-      this.warmed = false;
+  warmImports(reach: PartReach): void {
+    if (this.warmed.has(reach)) return;
+    this.warmed.add(reach);
+    this.importer.warmCompiler(reach).catch(() => {
+      this.warmed.delete(reach);
     });
   }
 

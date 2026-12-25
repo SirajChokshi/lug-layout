@@ -589,8 +589,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   async importContext(lod: BundleLod): Promise<ImportContext> {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
-    const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
-    const flexibleDonors = await this.flexibleDonorsFile(lod);
+    const [sectionVocabulary, flexibleDonors] = await Promise.all([
+      this.pinnedSectionVocabulary(lod),
+      this.flexibleDonorsFile(lod),
+    ]);
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,

@@ -35,6 +35,8 @@ import {
   type MirrorSource,
   type ModelImportEngine,
   type PartConnectorSource,
+  openRecordIndexes,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
@@ -63,6 +65,7 @@ export interface IImportWorkerService {
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
+  openRecords(request: OpenRecordsRequest): Promise<void>;
   prefetchRecords(request: PrefetchRecordsRequest): Promise<void>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
@@ -188,6 +191,15 @@ export class ImportWorkerService implements IImportWorkerService {
     return listing;
   }
 
+  openRecords(request: OpenRecordsRequest): Promise<void> {
+    return openRecordIndexes(
+      this.partRecords(request.libraryBake),
+      this.partConnectors(request, request.job.source),
+      request.job,
+      request.reach,
+    );
+  }
+
   async prefetchRecords(request: PrefetchRecordsRequest): Promise<void> {
     const { compiler } = await this.compilers.load();
     const prefetch = new RecordPrefetch(
@@ -202,10 +214,7 @@ export class ImportWorkerService implements IImportWorkerService {
       request.job,
       () => new Promise((resolve) => setTimeout(resolve, 0)),
     );
-    await Promise.allSettled([
-      prefetch.studs(),
-      request.texts.length === 0 ? prefetch.indexes() : prefetch.models(request.texts),
-    ]);
+    await Promise.allSettled([prefetch.studs(), prefetch.models(request.texts)]);
   }
 
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {

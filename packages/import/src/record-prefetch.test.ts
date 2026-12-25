@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { ModelRead } from "./brick-compiler.ts";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { PartConnectorSource } from "./model-import.ts";
-import { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
+import { openRecordIndexes, RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
 
 const JOB = {
   lod: "standard",
@@ -76,6 +76,32 @@ it("fetches the files every pick's studs need, before any part is picked", async
     probed: ["p/stud.dat", "p/none.dat"],
     records: [],
   });
+});
+
+it("opens the library's records alone for packed parts, and its connector indexes too for any library part", async () => {
+  const packed = new Asked();
+  const library = new Asked();
+  await openRecordIndexes(packed.records, packed, JOB, "packed");
+  await openRecordIndexes(library.records, library, JOB, "library");
+
+  expect([packed, library].map(({ lookups, connectors }) => ({ lookups, connectors }))).toEqual([
+    { lookups: [[]], connectors: [] },
+    { lookups: [[]], connectors: [""] },
+  ]);
+});
+
+it("asks for the parts' connectors while the library's records are still on their way", async () => {
+  const asked = new Asked();
+  const arrives = Promise.withResolvers<Awaited<ReturnType<IPartRecords["lookup"]>>>();
+  const records = { ...asked.records, lookup: () => arrives.promise } as IPartRecords;
+  const prefetch = new RecordPrefetch(compiler, mirror, records, asked, JOB, async () => undefined);
+
+  const reading = prefetch.models(["bundled.dat broken.dat"]);
+  await vi.waitFor(() => expect(asked.connectors).toEqual(["ldraw:bundled", "ldraw:broken"]));
+  arrives.resolve(new Map());
+  await reading;
+
+  expect(asked.files).toEqual([]);
 });
 
 it("asks once for the records an import of each model reads, in the models' order and for small models together, whatever fails", async () => {

@@ -20,6 +20,7 @@ import type {
   WriteLayoutRequest,
   PlacementListener,
   PostedCompiler,
+  OpenRecordsRequest,
   PrefetchRecordsRequest,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
@@ -80,6 +81,7 @@ export interface IImportWorkerPool {
   writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
+  openRecords(request: Omit<OpenRecordsRequest, "kind">): void;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
@@ -103,6 +105,7 @@ interface Primary {
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | OpenRecordsRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff,
     ImportWorkerMessage
@@ -461,6 +464,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   warmCompiler(): void {
     this.withCompiler().catch(() => undefined);
+  }
+
+  openRecords(request: Omit<OpenRecordsRequest, "kind">): void {
+    const primary = this.primary ?? this.startPrimary();
+    primary.endpoint.post({ ...request, kind: "openRecords" }, []);
   }
 
   async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {

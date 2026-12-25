@@ -6,7 +6,9 @@ import type {
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  OpenRecordsRequest,
   PlacedImport,
+  PrefetchRecordsRequest,
   ThumbnailRequest,
   UseCompilerRequest,
 } from "@brr/import";
@@ -27,6 +29,8 @@ type Sent = RpcEnvelope<
   | ThumbnailRequest
   | UseCompilerRequest
   | FlushBakesRequest
+  | OpenRecordsRequest
+  | PrefetchRecordsRequest
   | BakeHelperHandoff
 >;
 
@@ -310,6 +314,25 @@ it("never starts an import cancelled while the app's compiler is still downloadi
 
   await expect(cancelled).rejects.toThrow("the import was cancelled");
   expect(started.flatMap((worker) => worker.imports())).toEqual([]);
+});
+
+it("opens the library's records while the app's compiler is still downloading, and reads the models once the same worker has it", async () => {
+  const { download, asked } = heldDownload();
+  const { pool, started, primary } = poolOfFakes({ url: COMPILER_URL });
+  const kinds = () => primary().received.map(({ body }) => body.kind);
+
+  pool.openRecords({} as Omit<OpenRecordsRequest, "kind">);
+  const prefetching = pool.prefetchRecords({} as Omit<PrefetchRecordsRequest, "kind">);
+  await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
+  const beforeCompiler = kinds();
+  download.resolve(new Response(EMPTY_MODULE));
+  await prefetching;
+
+  expect({ beforeCompiler, after: kinds(), workers: started.length }).toEqual({
+    beforeCompiler: ["openRecords"],
+    after: ["openRecords", "useCompiler", "prefetchRecords"],
+    workers: 1,
+  });
 });
 
 it("never sends a layout or Studio request cancelled while the app's compiler is still downloading", async () => {

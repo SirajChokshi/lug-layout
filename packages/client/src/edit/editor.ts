@@ -237,6 +237,7 @@ import type {
   LayoutFramePiece,
   LayoutFrames,
   LayoutPart,
+  PartReach,
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
@@ -1420,7 +1421,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
-  warmModelImports(): void;
+  warmModelImports(reach: PartReach): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
   openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
@@ -6870,8 +6871,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.catalog.frameSource(file, copyOf);
   }
 
-  warmModelImports(): void {
-    if (!this.state.readOnly) this.catalog.warmImports();
+  warmModelImports(reach: PartReach): void {
+    if (!this.state.readOnly) this.catalog.warmImports(reach);
   }
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {

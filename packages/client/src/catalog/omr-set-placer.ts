@@ -85,7 +85,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
   }
 
   warm(): void {
-    this.editor.warmModelImports();
+    this.editor.warmModelImports("library");
   }
 
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
