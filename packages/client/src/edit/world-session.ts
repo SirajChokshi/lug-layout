@@ -803,8 +803,10 @@ class OpeningModels {
     return { models: this.awaited.size, imported: this.settled.size };
   }
 
-  waiting(): ReadonlySet<string> {
-    return new Set([...this.awaited].filter((sha256) => !this.settled.has(sha256)));
+  missing(): ReadonlySet<string> {
+    return new Set(
+      [...this.awaited].filter((sha256) => !this.settled.has(sha256) || this.refused.has(sha256)),
+    );
   }
 }
 
@@ -812,15 +814,15 @@ function lostGroupsText(name: string): string {
   return `Some parts in "${name}" belonged to a group the file no longer lists, so they opened ungrouped.`;
 }
 
-function withoutRulersOn(stored: StoredContents, notIn: ReadonlySet<string>): StoredContents {
-  const onOneNotIn = (ref: string): boolean => {
+function withoutRulersOn(stored: StoredContents, missing: ReadonlySet<string>): StoredContents {
+  const onMissing = (ref: string): boolean => {
     const sha256 = importedSha256(ref);
-    return sha256 !== null && notIn.has(sha256);
+    return sha256 !== null && missing.has(sha256);
   };
   const notes = stored.notes.filter(
     (note) =>
       note.kind !== "ruler" ||
-      ![note.from, note.to].some((end) => end.on === "model" && onOneNotIn(end.ref)),
+      ![note.from, note.to].some((end) => end.on === "model" && onMissing(end.ref)),
   );
   return notes.length === stored.notes.length ? stored : { ...stored, notes };
 }
@@ -1211,6 +1213,7 @@ export class WorldSession implements IWorldSession {
   private readonly refusedStorage = new Set<string>();
   private ungrouped: ReadonlyArray<SuperChunk> = [];
   private savesDuringAction: Promise<void> | null = null;
+  private readonly foundFileNames = new Map<string, string>();
   private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
   private readonly deletedWorlds = new Set<string>();
@@ -1330,7 +1333,7 @@ export class WorldSession implements IWorldSession {
   }
 
   modelFileName(sha256: string): string | null {
-    return (this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256))?.name ?? null;
+    return this.importedFiles.get(sha256)?.name ?? this.foundFileNames.get(sha256) ?? null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -2583,19 +2586,17 @@ export class WorldSession implements IWorldSession {
       }
     };
     const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models);
-    const inTime =
-      placedWaiting.length === 0 ||
-      (await Promise.race([
-        importing.then(
-          () => true,
-          () => true,
-        ),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
-      ]));
-    if (inTime) {
-      await importing;
-    }
-    const shown = withoutRulersOn(contents, opened.waiting());
+    const allIn = importing.then(
+      () => opened.refusals.length === 0,
+      () => false,
+    );
+    const inTime = await (placedWaiting.length === 0
+      ? allIn
+      : Promise.race([
+          allIn,
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
+        ]));
+    const shown = inTime ? contents : withoutRulersOn(contents, opened.missing());
     await this.loadShards(id, stored.value, shown, started, opening, held, underlay);
     if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
     this.keptModels = kept;
@@ -2670,6 +2671,7 @@ export class WorldSession implements IWorldSession {
       const file = this.importedFiles.get(sha256) ?? (await fileOf(sha256));
       if (file) {
         found.push(file);
+        this.foundFileNames.set(sha256, file.name);
         continue;
       }
       const unstored = `it places an imported file (sha256 ${sha256}) that isn't stored here`;

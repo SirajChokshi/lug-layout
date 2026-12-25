@@ -5392,6 +5392,7 @@ function heldEditor(
   imports: Promise<void>,
   holds: (fileName: string) => boolean = () => true,
   drawsNothing: (fileName: string) => boolean = () => false,
+  rebind: (container: Container) => void = () => undefined,
 ) {
   return startEditor(
     [USER_BRICK],
@@ -5403,6 +5404,7 @@ function heldEditor(
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new HeldImporter(inThread, imports, holds, drawsNothing));
       bound.rebind(INDEXED_DB).toConstantValue(factory);
+      rebind(bound);
       bound.get(NOTICES);
     },
     false,
@@ -5768,7 +5770,83 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
-  it("keeps the open world's own models when opening another world fails once that world's models are in", async () => {
+  it("opens a world whose own model joins the library while the rest of the world is being read, and places the model once it's ready", async () => {
+    const factory = new IDBFactory();
+    const { cottage, authored } = await authoredWorld(factory);
+    const imports = Promise.withResolvers<void>();
+    const listed = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const { editor } = await heldEditor(factory, imports.promise, undefined, undefined, (bound) => {
+      const tables = bound.get(CONNECTOR_TABLES);
+      bound.rebind(CONNECTOR_TABLES).toConstantValue({
+        loaded: (placeable) => tables.loaded(placeable),
+        load: async (placeable) => {
+          if (placeable.id === cottage) {
+            listed.resolve();
+            await ready.promise;
+          } else if (placeable.id === BASEPLATE) {
+            imports.resolve();
+            await listed.promise;
+          }
+          return tables.load(placeable);
+        },
+      });
+    });
+    const atOnce = { world: editor.snapshot().world?.name, shown: layeredPoses(editor) };
+    ready.resolve();
+    await modelsIn(editor);
+
+    expect(atOnce).toEqual({
+      world: "World 1",
+      shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+    });
+    expect(layeredPoses(editor)).toEqual(authored);
+    expect(editor.snapshot()).toMatchObject({ readOnly: false, unloaded: [], fileError: null });
+  }, 240_000);
+
+  it("opens a world on the parts it can read when a model's import breaks off at once or a part's connections can't be read, naming what's missing and leaving the stored world whole", async () => {
+    const factory = new IDBFactory();
+    const { authored } = await authoredWorld(factory);
+    const broken = Promise.reject(new Error("the import worker stopped"));
+    broken.catch(() => undefined);
+    const stopped = await heldEditor(factory, broken);
+    await vi.waitFor(() => expect(stopped.editor.snapshot().fileError).not.toBeNull());
+    const { world, readOnly, fileError, unloaded } = stopped.editor.snapshot();
+    const unread = await heldEditor(factory, Promise.resolve(), undefined, undefined, (bound) => {
+      const tables = bound.get(CONNECTOR_TABLES);
+      bound.rebind(CONNECTOR_TABLES).toConstantValue({
+        loaded: (placeable) => tables.loaded(placeable),
+        load: (placeable) =>
+          placeable.id === BASEPLATE
+            ? Promise.reject(new TypeError("Failed to fetch"))
+            : tables.load(placeable),
+      });
+    });
+    await modelsIn(unread.editor);
+    const partly = {
+      world: unread.editor.snapshot().world?.name,
+      missing: unread.editor.snapshot().unloaded.length,
+      shown: layeredPoses(unread.editor),
+    };
+    const reopened = await storingEditor(factory);
+
+    expect({ world: world?.name, readOnly, shown: layeredPoses(stopped.editor) }).toEqual({
+      world: "World 1",
+      readOnly: true,
+      shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+    });
+    expect(fileError).toContain("my-cottage.mpd: the import worker stopped");
+    expect(unloaded.map(({ what }) => what)).toEqual([expect.stringContaining("my-cottage.mpd")]);
+    expect(partly).toEqual({
+      world: "World 1",
+      missing: 1,
+      shown: authored.filter((pose) => !pose.startsWith(BASEPLATE)),
+    });
+    expect(layeredPoses(reopened.editor)).toEqual(authored);
+    expect(reopened.editor.snapshot().worlds.map(({ name }) => name)).toEqual(["World 1"]);
+  }, 240_000);
+
+  it("opens a world without the one model that can't be placed any more, naming it and keeping it in the file, and carries none of that world's models into the next world opened", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
     const place = placer(authoring.editor, authoring.backend);
@@ -5785,7 +5863,7 @@ describe("a reopened world whose own models are still importing", () => {
     await place(cottage, -200, 1280);
     await place(shed, 400, 1280);
     authoring.editor.chooseItem(null);
-    const failing = authoring.editor.snapshot().world?.id;
+    const refusing = authoring.editor.snapshot().world?.id;
     expect(await authoring.editor.newWorld("Kept")).toBe(true);
     await place(BASEPLATE, 0, 1280);
     authoring.editor.chooseItem(null);
@@ -5802,19 +5880,39 @@ describe("a reopened world whose own models are still importing", () => {
       shedImport,
       (fileName) => fileName === "my-shed.mpd",
     );
-    const opened = await editor.openWorld(failing ?? "");
-    const archive = await container
-      .get(WORLD_REPOSITORY)
-      .readArchive((await editor.exportWorld()).bytes);
-    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const kept = editor.snapshot().world?.id ?? "";
+    const exported = async () => {
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      const { manifest, shards, imports } = archive.value;
+      return {
+        world: manifest.name,
+        models: manifest.models ?? [],
+        placed: shards.flatMap((shard) => shard.placements).length,
+        files: imports.map((file) => `import:${file.sha256}`).toSorted(),
+      };
+    };
+    const opened = await editor.openWorld(refusing ?? "");
+    const drawn = layeredPoses(editor).length;
+    const notLoaded = editor.snapshot().unloaded.map(({ what }) => what);
+    const whole = await exported();
+    const back = await editor.openWorld(kept);
 
-    expect({
-      opened,
-      world: editor.snapshot().world?.name,
-      cottageImported: editor.snapshot().catalog.some((item) => item.id === cottage),
-      kept: archive.value.manifest.models ?? [],
-      exported: archive.value.imports.length,
-    }).toEqual({ opened: false, world: "Kept", cottageImported: true, kept: [], exported: 0 });
+    expect({ opened, drawn, notLoaded, whole, back, after: await exported() }).toEqual({
+      opened: true,
+      drawn: 1,
+      notLoaded: [expect.stringContaining("my-shed.mpd")],
+      whole: {
+        world: "World 1",
+        models: [cottage, shed].map((id) => id.slice("import:".length)).toSorted(),
+        placed: 2,
+        files: [cottage, shed].toSorted(),
+      },
+      back: true,
+      after: { world: "Kept", models: [], placed: 1, files: [] },
+    });
   }, 240_000);
 
   it("names a model refused while the world opens once, by its file, in the world's reopen outcome once every model is in, and exports its file with the world so it isn't lost", async () => {
