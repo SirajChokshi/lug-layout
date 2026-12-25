@@ -108,6 +108,7 @@ import {
   type TrackChange,
   MateReport,
   type LatticePose,
+  type LiftVerdict,
   type OverlapHit,
   type SnapMating,
   type SnapShapes,
@@ -2433,6 +2434,7 @@ class LiftOffered implements LiftOffer {
   withheld: Reason | null = null;
   refills = 0;
   waits = false;
+  clear = false;
 }
 
 interface RefillPlates {
@@ -8346,7 +8348,7 @@ export class Editor implements IEditor, IEditedWorld {
     const baseTopLdu = tops[BASE_TOP] ?? 0;
     const topLdu = tops[HIGHEST_TOP] ?? 0;
     if (topLdu <= baseTopLdu) {
-      return this.offerOf(pose, this.liftUnder(placeable, connected, pose, this.cursorLift));
+      return this.flatOffer(placeable, connected, window, pose, baseTopLdu);
     }
     if (window.cells === 0) {
       const lift = this.liftUnder(placeable, connected, pose, this.cursorLift);
@@ -8375,6 +8377,39 @@ export class Editor implements IEditor, IEditedWorld {
       cursorLift ?? this.liftUnder(placeable, connected, pose, this.cursorLift),
       window,
       steps,
+    );
+  }
+
+  private flatOffer(
+    placeable: Placeable,
+    connected: Connected,
+    window: PlacementWindow,
+    pose: LatticePose,
+    baseTopLdu: number,
+  ): LiftOffer {
+    const cursorLift = this.liftUnder(placeable, connected, pose, this.cursorLift);
+    if (cursorLift.kind === "lifts" || window.cells === 0) return this.offerOf(pose, cursorLift);
+    const steps = this.measureLiftCover(placeable, connected, pose, window, baseTopLdu);
+    for (let s = 0; s < steps; s++) {
+      const cover = this.stepCover(s + 1);
+      if (cover === "exposed") continue;
+      const at = this.liftStepAt(pose, s, window);
+      if (cover === "covered") {
+        const swap = this.liftUnder(placeable, connected, at, this.stepLift);
+        if (swap.kind === "lifts") return this.offerOf(at, swap);
+      } else if (this.fitsClear(placeable, connected, at)) {
+        const offer = this.offerOf(at, NO_LIFT);
+        offer.clear = true;
+        return offer;
+      }
+    }
+    return this.offerOf(pose, cursorLift);
+  }
+
+  private fitsClear(placeable: Placeable, connected: Connected, pose: LatticePose): boolean {
+    return (
+      this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice.overlap) &&
+      this.heldPoseRefusal(placeable, pose) === null
     );
   }
 
@@ -8575,6 +8610,7 @@ export class Editor implements IEditor, IEditedWorld {
     offer.pose = pose;
     offer.refills = 0;
     offer.waits = false;
+    offer.clear = false;
     switch (lift.kind) {
       case "lifts":
         offer.lifts = this.liftViews.of(lift.lifted, lift.lifted.size, this.viewOfPlaced);
@@ -8664,13 +8700,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private mayLiftCleanly(step: number): boolean {
-    let covered = false;
+    return this.stepCover(step) === "covered";
+  }
+
+  private stepCover(step: number): LiftVerdict {
+    let cover: LiftVerdict = "apart";
     for (let f = 0; f < this.liftNearbyCount; f++) {
       const verdict = this.liftCover.verdict(f, step);
-      if (verdict === "exposed") return false;
-      if (verdict === "covered") covered = true;
+      if (verdict === "exposed") return verdict;
+      if (verdict === "covered") cover = verdict;
     }
-    return covered;
+    return cover;
   }
 
   private liftCovered(lifted: LiftedModels, step: number): boolean {

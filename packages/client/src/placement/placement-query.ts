@@ -62,6 +62,7 @@ export interface LiftOffer {
   readonly withheld: Reason | null;
   readonly refills: number;
   readonly waits: boolean;
+  readonly clear: boolean;
 }
 
 export interface GroupVerdict<Group> {
@@ -571,8 +572,9 @@ export class PlacementQuery<Group> {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap);
-    const shownPose = offer && lifting ? offer.pose : chosen;
+    const fits = lifting || offer?.clear === true;
+    const hit = choice.accepted || fits ? null : this.host.refusalHit(choice.overlap);
+    const shownPose = offer && fits ? offer.pose : chosen;
     const offered = {
       x: shownPose.x,
       z: shownPose.z,
@@ -588,7 +590,7 @@ export class PlacementQuery<Group> {
     kept.connectorJoints = this.mates.jointCount - offeredTrack.trackJoins;
     kept.trackJoins = choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0;
     const joining =
-      lifting ||
+      fits ||
       stage === "provisional" ||
       mode !== "assist" ||
       kept.trackJoins >= offeredTrack.trackEnds
@@ -611,8 +613,8 @@ export class PlacementQuery<Group> {
     this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
-      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
-      hit: joining || lifting ? null : hit,
+      accepted: joining !== null || fits || (choice.accepted && blocked === null),
+      hit: joining || fits ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -635,7 +637,7 @@ export class PlacementQuery<Group> {
     };
     this.shown = shown;
     this.shownReason =
-      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+      joining || fits ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 

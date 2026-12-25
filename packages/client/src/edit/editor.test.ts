@@ -14004,6 +14004,7 @@ const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
   [0, -280],
   [300, -260],
 ].map(([dx = 0, dz = 0]) => [THE_GAP[0] + dx, THE_GAP[1] + dz]);
+const PAST_REACH_OF_THE_GAP: Ground = [1100, 420];
 const ON_MY_ROAD: Ground = [960, 880];
 
 async function besideMyRoadAmongGrass() {
@@ -14016,7 +14017,7 @@ async function besideMyRoadAmongGrass() {
   return started;
 }
 
-it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, or a cursor on the user's road, leaves it refused at the cursor", async () => {
+it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, it settles in the gap only from within magnetic reach, and past that, or with the cursor on the user's road, it's refused at the cursor", async () => {
   const { editor, backend, frame } = await besideMyRoadAmongGrass();
   const hovered = [];
   for (const [x, z] of OFF_THE_GRID_IN_THE_GAP) {
@@ -14033,13 +14034,14 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   const [offX = 0, offZ = 0] = OFF_THE_GRID_IN_THE_GAP[0] ?? [];
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
+  const snapOffPastReach = await settledAt(editor, backend, frame, ...PAST_REACH_OF_THE_GAP);
   editor.setSnapRoads(true);
   await placer(editor, backend)(GREY_ROAD, 3200, 320);
   editor.chooseItem(null);
   expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
-  expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
+  expect({ hovered, clicked, onMyRoad, snapOff, snapOffPastReach }).toEqual({
     hovered: OFF_THE_GRID_IN_THE_GAP.map(() => ({ pose: [...THE_GAP], snap: "snapped" })),
     clicked: {
       placed: [GAP_ON_THE_GRID],
@@ -14047,7 +14049,8 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
       roads: expect.objectContaining({ joinedCells: 32, mismatchedCells: 0, overlaps: 0 }),
     },
     onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
-    snapOff: { pose: [offX, offZ], snap: null },
+    snapOff: { pose: [...THE_GAP], snap: null },
+    snapOffPastReach: { pose: [...PAST_REACH_OF_THE_GAP], snap: null },
   });
   expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
 }, 240_000);
@@ -24381,6 +24384,65 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
   );
   return { editor, held, place, table, hint: { tone, detail }, lifts };
 }
+
+it.each([
+  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "my own one-plate file, a white 3811 in an .ldr,",
+    hold: (editor: IEditor) =>
+      importUserFile(
+        editor,
+        MY_ONE_PLATE_FILE,
+        new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
+      ),
+  },
+])(
+  "$name held a stud or two off a filled table's 3811, or off a hole the size of one, settles on it in magnetic placement, while one that covers plates only in part within reach, one placed precisely and one beside the table stay at the cursor",
+  async ({ hold }) => {
+    const { editor, backend, frame } = await startImportingEditor();
+    const held = await hold(editor);
+    const place = placer(editor, backend);
+    for (const [x, z] of FILLED_TABLE) if (x !== 640 || z !== 0) await place(BASEPLATE, x, z);
+    const table = posesOf(editor);
+    await chosen(editor, held);
+    const hovered = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const shown = (await settledHover(editor, frame))?.placement;
+      return {
+        at: [shown?.pose.x, shown?.pose.z],
+        accepted: shown?.accepted,
+        lifts: (shown?.lifts ?? []).map(({ pose }) => [pose.x, pose.z]),
+      };
+    };
+
+    const offAPlate = await hovered(20, 40);
+    const offAHole = await hovered(600, 20);
+    const coversInPart = await hovered(-320, 0);
+    const besideTheTable = await hovered(1620, 0);
+    editor.setPlacementMode("precise");
+    const precise = await hovered(20, 40);
+    editor.setPlacementMode("assist");
+    await place(held, 20, 40);
+    await place(held, 600, 20);
+
+    expect({ offAPlate, offAHole, coversInPart, besideTheTable, precise }).toEqual({
+      offAPlate: { at: [0, 0], accepted: true, lifts: [[0, 0]] },
+      offAHole: { at: [640, 0], accepted: true, lifts: [] },
+      coversInPart: { at: [-320, 0], accepted: false, lifts: [] },
+      besideTheTable: { at: [1620, 0], accepted: true, lifts: [] },
+      precise: { at: [20, 40], accepted: false, lifts: [] },
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${held} 0,0 y0`,
+        `${held} 640,0 y0`,
+        ...table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`),
+      ].toSorted(),
+    );
+  },
+  120_000,
+);
 
 it.each([
   {
