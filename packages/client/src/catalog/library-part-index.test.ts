@@ -359,6 +359,46 @@ describe("library part search", () => {
     expect(matches("street", PARTS)).toEqual([["44343", "named", [71]]]);
   });
 
+  it("lifts a named part that is also filed under the word by its category or group, and not one whose keyword or printed pattern repeats its name", () => {
+    const filed: Part = {
+      id: "2878",
+      title: "Train Wheel RC",
+      category: "Wheel",
+      uses: 10,
+      colors: [15],
+    };
+    const grouped: Part = {
+      id: "4180",
+      title: "Train Wheel Holder",
+      category: "Train",
+      group: "Wheels",
+      uses: 5,
+      colors: [15],
+    };
+    const keyworded: Part = {
+      id: "2926",
+      title: "Plate  1 x  4 with Wheel Holders",
+      category: "Plate",
+      keywords: ["Wheel"],
+      uses: 900,
+      colors: [15],
+    };
+    const printed: Part = {
+      id: "3068p1",
+      title: "Tile  2 x  2 Wheel Cover with Wheel Pattern",
+      category: "Tile",
+      uses: 800,
+      colors: [15],
+    };
+
+    expect(ids("wheel", NOTHING, [keyworded, printed, grouped, filed])).toEqual([
+      "2878",
+      "4180",
+      "2926",
+      "3068p1",
+    ]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);
