@@ -1200,6 +1200,7 @@
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.xLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame.zLdu: number",
     "trackGeometry import-pieces geometry reply.result[].piece.partFrame: object",
+    "trackGeometry import-pieces geometry reply.result[].piece.railTopY: string",
     "trackGeometry import-pieces geometry reply.result[].piece.routes: array",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].from: number",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].lengthLdu: number",
@@ -1646,5 +1647,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 26
+  "protocol": 27
 }
