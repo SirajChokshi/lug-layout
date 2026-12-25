@@ -163,6 +163,12 @@ it.each<[Reason, string]>([
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
   [
+    reason(STUDIO_REASON.zip64, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "the Studio file is packed as ZIP64, which can't be read · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
     reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
     "the Studio file is damaged · download or copy it again",
   ],
