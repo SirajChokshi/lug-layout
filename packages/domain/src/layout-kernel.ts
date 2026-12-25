@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 31;
+export const LAYOUT_PROTOCOL = 32;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -375,6 +375,7 @@ export interface KernelFitMiss {
   readonly nearer: boolean;
 }
 const WORD_SHIFT = 2;
+const FLOAT_SHIFT = 3;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -438,6 +439,7 @@ export interface LayoutExports {
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
+  readonly brr_layout_track_snap_over: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -593,6 +595,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
+  "brr_layout_track_snap_over",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -772,6 +775,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
+    brr_layout_track_snap_over: take("brr_layout_track_snap_over"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1378,6 +1382,16 @@ export interface KernelProposals {
 
 const ALREADY_LOADED: PartLoad = { kind: "already-loaded" };
 
+export type SnapOverAim = Pick<
+  SnapAim,
+  "xSixteenths" | "zSixteenths" | "heightSixteenths" | "heading" | "anchor"
+>;
+
+export interface HeldBody {
+  readonly points: Float64Array;
+  readonly lengths: Uint32Array;
+}
+
 export interface SnapAim {
   xSixteenths: number;
   zSixteenths: number;
@@ -1630,6 +1644,24 @@ export class LayoutKernel {
       aim.riseSixteenths,
       aim.targetPlacement,
       aim.target,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  trackSnapOver(aim: SnapOverAim, { points, lengths }: HeldBody): number {
+    const at = this.exports.brr_layout_floats(points.length) >>> FLOAT_SHIFT;
+    const floats = this.memoryFloats();
+    for (let f = 0; f < points.length; f++) floats[at + f] = points[f] ?? 0;
+    this.stageLeadingWords(lengths, lengths.length);
+    const count = this.exports.brr_layout_track_snap_over(
+      aim.xSixteenths,
+      aim.zSixteenths,
+      aim.heightSixteenths,
+      aim.heading,
+      aim.anchor,
+      lengths.length,
+      points.length,
     );
     if (count < 0) throw this.failure(count);
     return count;

@@ -257,6 +257,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noOpenEndsLaid]:
+    "there's no open track end yet: in Draw track (T), drag on the table to lay track",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",

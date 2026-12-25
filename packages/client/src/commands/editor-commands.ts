@@ -1285,6 +1285,10 @@ function armsAnEnd(snapshot: EditorSnapshot): boolean {
   );
 }
 
+function noEndPicked(snapshot: EditorSnapshot): CommandBlock {
+  return refused(snapshot.track?.openEnds === 0 ? REASON.noOpenEndsLaid : REASON.noOpenEnd);
+}
+
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -1499,14 +1503,12 @@ export function commandBlocker(
         : refused(REASON.noHeldTrack);
     case "extend-left":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null ? null : noEndPicked(snapshot);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null || armsAnEnd(snapshot)
-        ? null
-        : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null || armsAnEnd(snapshot) ? null : noEndPicked(snapshot);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);

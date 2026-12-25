@@ -188,7 +188,7 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
-import { SUBJECT } from "../outcomes/outcome-codes.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
 import { inheritedColorOf, type FileColored } from "../scene/file-colors.ts";
 import type { Reason } from "@brr/schema/outcome";
@@ -204,6 +204,7 @@ import {
   type AimedBackend,
 } from "./headless-editor.test-support.ts";
 import {
+  commandBlocker,
   commandEnabled,
   commandForKey,
   pickPlacement,
@@ -34463,6 +34464,39 @@ function laidState(editor: IEditor) {
     undo: editor.snapshot().history.undoLabel,
   };
 }
+
+it("refills a one-straight gap between two of a user's own track files with the straight pointed anywhere over the gap, joining both ends, and leaves it at the cursor once the cursor is off where it would lie", async () => {
+  const { editor, backend } = await startImportingEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  const nothingLaid = commandBlocker("extend-straight", editor.snapshot())?.reason;
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(file, -1.5 * ONE_STRAIGHT_LDU, 0);
+  await place(file, 1.5 * ONE_STRAIGHT_LDU, 0);
+  const before = laidState(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const snappedAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return heldSnap(editor).snapped;
+  };
+  const beside = snappedAt(0, 10 * STUD);
+  const over = [-6, -3, 0, 3, 6].map((x) => snappedAt(x * STUD, 0));
+  snappedAt(0, 0);
+  editor.click(0, 0, 0);
+
+  expect(nothingLaid?.code).toBe(REASON.noOpenEndsLaid);
+  expect({ beside, over }).toEqual({ beside: false, over: [true, true, true, true, true] });
+  expect(laidState(editor)).toMatchObject({ laid: before.laid + 1, ends: before.ends - 2 });
+}, 120_000);
 
 it("drops track blueprints as one undo step each: a passing siding in place of the straights laid off a user's own track file, clear of its baseplate and one straight longer on '.', a reversing loop on the run's open end, and an oval on open ground", async () => {
   const { editor, backend, container } = await startImportingEditor();
