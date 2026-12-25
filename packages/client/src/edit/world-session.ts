@@ -808,6 +808,12 @@ function skippedModelsText(name: string, refusals: ReadonlyArray<string>): strin
   return `"${name}" opened without some of its models: ${refusals.join("; ")}. They stay in the world, and what they place is listed as not loaded in the World section.`;
 }
 
+function failedModelsText(name: string, failed: ReadonlyArray<string>): string {
+  const [models, they] =
+    failed.length === 1 ? ["1 model", "It stays"] : [`${failed.length} models`, "They stay"];
+  return `"${name}" opened without ${models} that couldn't be loaded this time (${failed.join("; ")}). ${they} in the world, listed as not loaded. Reload the page to try again.`;
+}
+
 function lostModelsText(name: string, count: number): string {
   const [models, them] = count === 1 ? ["1 model", "it"] : [`${count} models`, "them"];
   return `"${name}" keeps ${models} it doesn't place, whose file this browser no longer has, so Your models opened without ${them}. Import the file again to bring ${them} back.`;
@@ -2565,7 +2571,8 @@ export class WorldSession implements IWorldSession {
         this.update({ opening: opened.view() });
       }
     };
-    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models, "settled");
+    const failed: string[] = [];
+    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models, failed);
     const imported = importing.then(
       () => true,
       () => false,
@@ -2580,14 +2587,14 @@ export class WorldSession implements IWorldSession {
     if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
     this.keptModels = kept;
     if (inTime && keptWaiting.length === 0) {
-      this.reportSkippedModels(manifest.name, opened.refusals);
+      this.reportSkippedModels(manifest.name, opened.refusals, failed);
       await this.storeNumbers(await importing, manifest.name);
       return;
     }
     this.openingModels = opened;
     this.update({ opening: opened.view() });
     this.modelsIn = this.inFileQueue(() =>
-      this.finishOpening(opened, manifest, importing, !inTime, async () => {
+      this.finishOpening(opened, manifest, importing, !inTime, failed, async () => {
         const numbered = await this.ensureImports(
           {
             shards: [],
@@ -2598,7 +2605,7 @@ export class WorldSession implements IWorldSession {
           kept,
           settle,
           NO_SOURCES,
-          "settled",
+          failed,
         );
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
         if (lost > 0 && this.openingModels === opened) {
@@ -2618,6 +2625,7 @@ export class WorldSession implements IWorldSession {
     manifest: WorldManifestV2,
     importing: Promise<ReadonlyArray<LibraryImport>>,
     placedLate: boolean,
+    failed: ReadonlyArray<string>,
     importKept: () => Promise<ReadonlyArray<LibraryImport>>,
   ): Promise<void> {
     const numbered = await importing;
@@ -2630,7 +2638,7 @@ export class WorldSession implements IWorldSession {
     if (this.openingModels !== opened) return;
     this.openingModels = null;
     this.update({ opening: null });
-    this.reportSkippedModels(manifest.name, opened.refusals);
+    this.reportSkippedModels(manifest.name, opened.refusals, failed);
     const waiting = this.openedWhenIn;
     this.openedWhenIn = null;
     waiting?.report();
@@ -2639,8 +2647,13 @@ export class WorldSession implements IWorldSession {
     await this.storeNumbers([...numbered, ...keptNumbered], manifest.name);
   }
 
-  private reportSkippedModels(name: string, refusals: ReadonlyArray<string>): void {
+  private reportSkippedModels(
+    name: string,
+    refusals: ReadonlyArray<string>,
+    failed: ReadonlyArray<string> = [],
+  ): void {
     if (refusals.length > 0) this.update({ fileError: skippedModelsText(name, refusals) });
+    if (failed.length > 0) this.warnWhileOpen(failedModelsText(name, failed));
   }
 
   private async ensureImports(
@@ -2649,7 +2662,7 @@ export class WorldSession implements IWorldSession {
     kept: Set<string> | null,
     settledEach?: (sha256: string, refusal: string | null) => void,
     sources: ReadonlyArray<string> = NO_SOURCES,
-    failures: "thrown" | "settled" = "thrown",
+    failed: string[] | null = null,
   ): Promise<ReadonlyArray<LibraryImport>> {
     const placed = referencedImports(stored.shards, stored.consists);
     const found: StoredImport[] = [];
@@ -2690,7 +2703,8 @@ export class WorldSession implements IWorldSession {
         ({ kind }) =>
           kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
         (error: unknown) => {
-          if (failures === "thrown") throw error;
+          if (failed === null) throw error;
+          failed.push(errorText(error));
           return `${errorText(error)} (tried again the next time it opens)`;
         },
       );

@@ -5895,7 +5895,7 @@ describe("a reopened world whose own models are still importing", () => {
     broken.catch(() => undefined);
     const partly = await heldEditor(factory, broken, (fileName) => fileName === "my-cottage.mpd");
     await modelsIn(partly.editor);
-    const { readOnly, fileError, unloaded } = partly.editor.snapshot();
+    const { readOnly, fileError, unloaded, storageWarnings } = partly.editor.snapshot();
     const shown = layeredPoses(partly.editor).length;
     await placer(partly.editor, partly.backend)(BASEPLATE, 1280, 1280);
     partly.editor.chooseItem(null);
@@ -5920,6 +5920,8 @@ describe("a reopened world whose own models are still importing", () => {
       files: archive.value.imports.map((file) => `import:${file.sha256}`).toSorted(),
       reopened: layeredPoses(reopened.editor).length,
       missing: reopened.editor.snapshot().unloaded.length,
+      warned: storageWarnings,
+      warnedOnceLoaded: reopened.editor.snapshot().storageWarnings,
     }).toEqual({
       readOnly: false,
       shown: 2,
@@ -5928,6 +5930,10 @@ describe("a reopened world whose own models are still importing", () => {
       files: [cottage, shed].toSorted(),
       reopened: 4,
       missing: 0,
+      warned: [
+        '"World 1" opened without 1 model that couldn\'t be loaded this time (my-cottage.mpd: the import worker stopped). It stays in the world, listed as not loaded. Reload the page to try again.',
+      ],
+      warnedOnceLoaded: [],
     });
     expect(fileError).toContain("my-cottage.mpd: the import worker stopped");
   }, 240_000);
