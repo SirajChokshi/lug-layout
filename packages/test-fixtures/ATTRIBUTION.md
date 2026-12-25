@@ -135,9 +135,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/2-8sphe.dat` | Sphere 0.25 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16chrd.dat` | Chord 0.1875 | Niels Karsdorp [nielsk] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16con1.dat` | Cone 1 x 0.1875 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
-| `p/3-16con19.dat` | Cone 19 x 0.1875 | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16con2.dat` | Cone 2 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
-| `p/3-16con3.dat` | Cone 3 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16con5.dat` | Cone 5 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16cyli.dat` | Cylinder 0.1875 | Mark Kennedy [mkennedy] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16cylo.dat` | Cylinder Open 0.1875 | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1778,7 +1776,6 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/92593.dat` | Plate 1 x 4 with Two Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92690.dat` | Bar 1L with Top Stud and Two Side Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92695.dat` | Technic Linear Actuator 4 x 1 x 1 Axle Actuator | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
-| `parts/92906.dat` | Technic Steering Constant Velocity 4.8mm Joint Female | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92926.dat` | Container 2 x 2 Rubbish Bin with 4 Cover Holders | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92946.dat` | Slope Plate 45.73 2 x 1 | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92947.dat` | Brick 2 x 2 Round with Grille | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
