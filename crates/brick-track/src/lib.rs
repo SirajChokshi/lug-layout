@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod branch_side;
 pub mod clear_closure;
 pub mod clearance;
 pub mod kit;
@@ -8,16 +9,22 @@ pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
+pub mod plan_track;
 pub mod polygon;
+pub mod rails;
+pub mod run_frame;
 pub mod studded_top;
+pub mod swap;
 pub mod wide;
 
 #[cfg(feature = "layout")]
 mod layout;
 
-pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
+pub use clear_closure::{
+    Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
+};
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
-pub use kit::{Frame, KitFrames, HEADINGS};
+pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
 pub use miss::{end_gap, end_miss, fit_miss, EndAt, EndGap, EndMiss, FitMiss};
@@ -26,7 +33,9 @@ pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, PieceEnd, SeamEnd,
     TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
+pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
 pub use studded_top::rests_on_studded_top;
+pub use swap::{Exchange, LaidAt};
 pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]

@@ -229,6 +229,10 @@ impl Real {
         self.lo == self.hi
     }
 
+    pub fn is_bounded(self) -> bool {
+        self.lo.is_finite() && self.hi.is_finite()
+    }
+
     pub fn plus(self, other: Real) -> Real {
         Real::between(sum_down(self.lo, other.lo), sum_up(self.hi, other.hi))
     }

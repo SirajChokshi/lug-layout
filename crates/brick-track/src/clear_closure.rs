@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+
 use brick_math::trig::plane_hypot;
 use rustc_hash::FxHashMap;
 
 use crate::clearance::{
     studless_top_blocker, Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING,
 };
-use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
+use crate::kit::{add_rotated, normalize_heading, KitFrames, Placement, COEFFICIENTS, HEADINGS};
 use crate::polygon::{boxes_overlap, polygons_overlap};
 
 const TABLE_DEPTH: u32 = 7;
@@ -72,15 +74,35 @@ pub struct SupportQuery {
     pub coefficients: [i64; COEFFICIENTS],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClearQuery {
+    pub piece: SupportQuery,
+    pub blocker: i32,
+}
+
+impl ClearQuery {
+    pub fn placement(&self, kit: &KitFrames, ends: &ClosureEnds) -> Placement {
+        kit.placement(
+            self.piece.frame as usize,
+            i32::from(self.piece.heading),
+            &self.piece.coefficients.map(|c| c as f64),
+            ends.origin_x,
+            ends.origin_z,
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Done(Outcome),
     NeedSupport(SupportQuery),
+    NeedClearing(ClearQuery),
     Pending,
 }
 
 enum Halt {
     Need(SupportQuery),
+    Clear(ClearQuery),
     Refused(ClearanceError),
 }
 
@@ -104,6 +126,8 @@ struct Site<'a> {
     studless_tops: &'a Clearance,
     ends: &'a ClosureEnds,
     answers: &'a FxHashMap<SupportQuery, bool>,
+    clears: Option<&'a FxHashMap<ClearQuery, bool>>,
+    skipped: RefCell<Vec<i32>>,
 }
 
 impl Site<'_> {
@@ -114,6 +138,38 @@ impl Site<'_> {
 
     fn is_final(&self, coefficients: &Coefficients, heading: usize) -> bool {
         heading == self.ends.final_heading && *coefficients == self.ends.final_coefficients
+    }
+
+    fn solid_blocker(
+        &self,
+        placed: Placed<'_>,
+        joined: [i32; 2],
+        frame: usize,
+        heading: usize,
+        at: &Coefficients,
+    ) -> Result<i32, Halt> {
+        let Some(clears) = self.clears else {
+            return Ok(self.clearance.blocker(placed, joined)?);
+        };
+        let piece = SupportQuery {
+            frame: frame as u8,
+            heading: heading as u8,
+            coefficients: at.map(|c| c as i64),
+        };
+        let mut skipped = self.skipped.borrow_mut();
+        skipped.clear();
+        loop {
+            let blocker = self.clearance.blocker_except(placed, joined, &skipped)?;
+            if blocker == NO_OBSTACLE {
+                return Ok(NO_OBSTACLE);
+            }
+            let query = ClearQuery { piece, blocker };
+            match clears.get(&query) {
+                None => return Err(Halt::Clear(query)),
+                Some(true) => skipped.push(blocker),
+                Some(false) => return Ok(blocker),
+            }
+        }
     }
 
     fn laid_blocker(
@@ -147,7 +203,7 @@ impl Site<'_> {
             z,
         };
         let joined = [start_owner, goal_owner];
-        let solid = self.clearance.blocker(placed, joined)?;
+        let solid = self.solid_blocker(placed, joined, frame, heading, at)?;
         if solid != NO_OBSTACLE {
             return Ok(solid);
         }
@@ -712,11 +768,18 @@ enum Phase {
     Done(Outcome),
 }
 
+#[derive(Clone, Copy)]
+enum Asked {
+    Support(SupportQuery),
+    Clearing(ClearQuery),
+}
+
 pub struct ClearClosure {
     ends: ClosureEnds,
     algebraic: Algebraic,
     answers: FxHashMap<SupportQuery, bool>,
-    asked: Option<SupportQuery>,
+    clears: Option<FxHashMap<ClearQuery, bool>>,
+    asked: Option<Asked>,
     phase: Phase,
 }
 
@@ -726,6 +789,7 @@ impl ClearClosure {
             ends,
             algebraic,
             answers: FxHashMap::default(),
+            clears: None,
             asked: None,
             phase: Phase::Prepare(Box::new(Preparing {
                 stage: Stage::Run,
@@ -738,10 +802,30 @@ impl ClearClosure {
         }
     }
 
-    pub fn answer(&mut self, supported: bool) -> bool {
+    pub fn placement(&self, kit: &KitFrames, query: &ClearQuery) -> Placement {
+        query.placement(kit, &self.ends)
+    }
+
+    pub fn ask_clearing(&mut self) {
+        self.clears.get_or_insert_with(FxHashMap::default);
+    }
+
+    pub fn answer(&mut self, yes: bool, skips: &[u32]) -> bool {
         match self.asked.take() {
-            Some(query) => {
-                self.answers.insert(query, supported);
+            Some(Asked::Support(query)) => {
+                self.answers.insert(query, yes);
+                true
+            }
+            Some(Asked::Clearing(query)) => {
+                if let Some(clears) = self.clears.as_mut() {
+                    clears.insert(query, yes);
+                    if yes {
+                        for &blocker in skips {
+                            let blocker = blocker as i32;
+                            clears.insert(ClearQuery { blocker, ..query }, true);
+                        }
+                    }
+                }
                 true
             }
             None => false,
@@ -755,8 +839,10 @@ impl ClearClosure {
         studless_tops: &Clearance,
         budget: &mut u32,
     ) -> Step {
-        if let Some(query) = self.asked {
-            return Step::NeedSupport(query);
+        match self.asked {
+            Some(Asked::Support(query)) => return Step::NeedSupport(query),
+            Some(Asked::Clearing(query)) => return Step::NeedClearing(query),
+            None => {}
         }
         if *budget == 0 && !matches!(self.phase, Phase::Done(_)) {
             return Step::Pending;
@@ -767,6 +853,8 @@ impl ClearClosure {
             studless_tops,
             ends: &self.ends,
             answers: &self.answers,
+            clears: self.clears.as_ref(),
+            skipped: RefCell::default(),
         };
         let phase = std::mem::replace(&mut self.phase, Phase::Done(Outcome::Limit));
         let (phase, step) = match phase {
@@ -774,6 +862,9 @@ impl ClearClosure {
             Phase::Prepare(mut preparing) => {
                 match prepare(&site, &self.algebraic, &mut preparing, budget) {
                     Err(Halt::Need(query)) => (Phase::Prepare(preparing), Step::NeedSupport(query)),
+                    Err(Halt::Clear(query)) => {
+                        (Phase::Prepare(preparing), Step::NeedClearing(query))
+                    }
                     Err(Halt::Refused(error)) => {
                         let outcome = Outcome::Refused(error);
                         (Phase::Done(outcome.clone()), Step::Done(outcome))
@@ -799,8 +890,12 @@ impl ClearClosure {
             }
             Phase::Searching(prepared, search) => search_step(&site, prepared, search, budget),
         };
-        if let Step::NeedSupport(query) = step {
-            self.asked = Some(query);
+        self.asked = match step {
+            Step::NeedSupport(query) => Some(Asked::Support(query)),
+            Step::NeedClearing(query) => Some(Asked::Clearing(query)),
+            Step::Done(_) | Step::Pending => None,
+        };
+        if self.asked.is_some() {
             spend(budget, SUPPORT_QUESTION_WORK);
         }
         self.phase = phase;
@@ -816,6 +911,10 @@ fn search_step(
 ) -> (Phase, Step) {
     match search.advance(site, budget) {
         Err(Halt::Need(query)) => (Phase::Searching(prepared, search), Step::NeedSupport(query)),
+        Err(Halt::Clear(query)) => (
+            Phase::Searching(prepared, search),
+            Step::NeedClearing(query),
+        ),
         Err(Halt::Refused(error)) => {
             let outcome = Outcome::Refused(error);
             (Phase::Done(outcome.clone()), Step::Done(outcome))
