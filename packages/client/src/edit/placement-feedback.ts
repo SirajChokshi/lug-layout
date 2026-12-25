@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
+import { andList, reasonText } from "../outcomes/reason-text.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -503,8 +503,7 @@ const PLAN_WORDS: Readonly<Record<ScreenSide, string>> = {
 export function streetText({ sides, plan }: StreetFacing): string {
   const words = plan ? PLAN_WORDS : SCREEN_WORDS;
   const named = sides.map((side) => words[side]);
-  const listed =
-    named.length < 2 ? (named[0] ?? "") : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
+  const listed = andList(named);
   return sides.length < 2 ? `Street side faces ${listed}` : `Street sides face ${listed}`;
 }
 

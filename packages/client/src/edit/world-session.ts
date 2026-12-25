@@ -140,7 +140,7 @@ import {
 } from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
+import { andList, counted, reasonText } from "../outcomes/reason-text.ts";
 import { planSubject } from "../outcomes/reason-subjects.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import type {
@@ -755,11 +755,6 @@ function quotedName(name: string): string {
   return `"${name}"`;
 }
 
-function listedNames(names: ReadonlyArray<string>): string {
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-}
-
 type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
@@ -968,25 +963,16 @@ function planFileName(fileName: string, plan: PlanRecordV2): string {
   return decode(WorldName, stem, "name").ok ? stem : plan.name;
 }
 
-function countedText(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
-function joinedList(items: ReadonlyArray<string>): string {
-  const last = items.at(-1) ?? "";
-  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
-}
-
 function planLeftBehind({ name, tables }: CarriedPlan): string {
   return tables === 0
     ? `the room of ${name}`
-    : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
+    : `the room and ${counted(tables, "table", "tables")} of ${name}`;
 }
 
 function cantLoad(items: UnloadedItems | null, one: string, many: string): ReadonlyArray<string> {
   return items === null
     ? []
-    : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
+    : [`${counted(items.count, one, many)} this app can't load (${items.parts})`];
 }
 
 function leftBehindText(
@@ -999,8 +985,8 @@ function leftBehindText(
     ...cantLoad(unloadedTrack, "track piece", "track pieces"),
     ...(trains.length === 0
       ? []
-      : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
-    ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
+      : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${andList(trains)}`]),
+    ...(member.notes === 0 ? [] : [`its ${counted(member.notes, "note", "notes")}`]),
     ...member.plans.map(planLeftBehind),
   ];
   if (left.length === 0) return null;
@@ -1008,7 +994,7 @@ function leftBehindText(
     trains.length === 0
       ? ""
       : ` Set ${trains.length === 1 ? "the train" : "the trains"} on the rails again once it's placed.`;
-  return `${member.name} is held without ${joinedList(left)}.${reset}`;
+  return `${member.name} is held without ${andList(left)}.${reset}`;
 }
 
 function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
@@ -3324,7 +3310,7 @@ export class WorldSession implements IWorldSession {
             {
               code: REASON.planFileLeavesOut,
               subjects: [],
-              detail: `it leaves out ${listedNames(leftOut)}`,
+              detail: `it leaves out ${andList(leftOut)}`,
             },
           ];
     this.reportDone(

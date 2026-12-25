@@ -295,6 +295,7 @@ import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import { andList } from "../outcomes/reason-text.ts";
 import type { ItemSize } from "./size-labels.ts";
 
 export type {
@@ -1354,11 +1355,6 @@ function thirdPartyReason(piece: TrackPiece, provenance: ThirdPartyProvenance): 
 interface UnallowedPiece {
   readonly label: string;
   readonly vendor: string;
-}
-
-function andList(items: ReadonlyArray<string>): string {
-  const last = items.at(-1) ?? "";
-  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
 
 function unallowedThirdPartyText(laid: ReadonlyArray<UnallowedPiece>): string {

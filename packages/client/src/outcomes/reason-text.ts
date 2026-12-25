@@ -70,7 +70,7 @@ function notLdrawText(count: number | undefined): string {
   return count === 1 ? "one of its lines isn't LDraw" : `${count} of its lines aren't LDraw`;
 }
 
-function counted(count: number, one: string, many: string): string {
+export function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
@@ -100,8 +100,12 @@ function namesOf(subjects: ReadonlyArray<Subject>): string {
   const shown = names.slice(0, LISTED_NAMES);
   const more = names.length - shown.length;
   if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
-  if (shown.length <= 1) return shown[0] ?? "";
-  return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
+  return andList(shown);
+}
+
+export function andList(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
 
 function partsInColours(subjects: ReadonlyArray<Subject>): ReadonlyArray<string> {
