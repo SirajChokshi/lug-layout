@@ -37,7 +37,7 @@ import {
   pinnedArchive,
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
-import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
+import { importJob, blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -677,21 +677,8 @@ export class InThreadModelImporter implements IModelImporter {
       null,
     );
     const result = await engine.importText({
-      fileName,
+      ...importJob(context, fileName, lod),
       text,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      colors: context.compilerColors,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
       ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };

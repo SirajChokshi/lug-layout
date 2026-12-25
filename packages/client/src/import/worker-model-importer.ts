@@ -94,6 +94,29 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
   };
 }
 
+export function importJob(
+  context: ImportContext,
+  fileName: string,
+  lod: BundleLod,
+): Omit<ImportJob, "text"> {
+  return {
+    fileName,
+    lod,
+    source: context.source,
+    studPrimitives: context.studPrimitiveNames,
+    unofficialAllowlist: context.unofficialAllowlist,
+    primitives: context.primitives,
+    sectionVocabulary: context.sectionVocabulary.vocabulary,
+    cavityProbe: context.cavityProbe,
+    bundlePartIds: context.partIds,
+    ldconfigCodes: context.ldconfigCodes,
+    colors: context.compilerColors,
+    tableDepthLdu: context.tableDepthLdu,
+    vehicles: context.vehicles,
+    track: context.track,
+  };
+}
+
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
   constructor(
@@ -228,23 +251,7 @@ export class WorkerModelImporter implements IModelImporter {
   }
 
   private async job(fileName: string, lod: BundleLod): Promise<Omit<ImportJob, "text">> {
-    const context = await this.loader.importContext(lod);
-    return {
-      fileName,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      colors: context.compilerColors,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
-    };
+    return importJob(await this.loader.importContext(lod), fileName, lod);
   }
 
   private async request(
