@@ -77,6 +77,29 @@ describe("one ranked catalog list", () => {
     ]);
   });
 
+  it("puts a set with a model whose whole name was typed above parts that match as well, but below the builder's own items, and a set with no model or a longer name behind those parts", () => {
+    const whole: OmrSetHit = { ...set("10261-1", true, "named"), namedInFull: true };
+    const bare: OmrSetHit = {
+      ...set("970-1", false, "named"),
+      identified: true,
+      namedInFull: true,
+    };
+    const rows = rankedRows({
+      items: [{ row: item("omr:7936-1"), quality: "named" }],
+      unplaceable: [],
+      parts: [part("26021", "named")],
+      sets: [whole, set("31084-1", true, "named"), bare],
+    });
+
+    expect(rows.map((row) => row.key)).toEqual([
+      "item:omr:7936-1",
+      "set:10261-1",
+      "part:26021",
+      "set:31084-1",
+      "set:970-1",
+    ]);
+  });
+
   it("lists everything a builder can place before anything it can't, and within each, exact matches above partial ones, and within those, what places now before sets with a model to download", () => {
     const rows = rankedRows({
       items: [

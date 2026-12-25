@@ -94,6 +94,23 @@ function listedLast(row: CatalogRow): number {
   return standing(row) === NO_MODEL && !identifiedSet(row) ? 1 : 0;
 }
 
+function behindSetsNamedInFull(row: CatalogRow): number {
+  switch (row.kind) {
+    case "item":
+    case "assembly":
+      return 0;
+    case "set":
+      return row.set.namedInFull === true && row.set.models.length > 0 ? 0 : 1;
+    case "part":
+    case "unplaceable":
+      return 1;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled catalog row ${String(unhandled)}`);
+    }
+  }
+}
+
 export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
   const rows: CatalogRow[] = [
     ...sources.items.map(({ row, quality }): CatalogRow => ({
@@ -132,6 +149,7 @@ export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
     (a, b) =>
       listedLast(a) - listedLast(b) ||
       qualityRank(b.quality) - qualityRank(a.quality) ||
+      behindSetsNamedInFull(a) - behindSetsNamedInFull(b) ||
       standing(a) - standing(b) ||
       SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] ||
       (position.get(a) ?? 0) - (position.get(b) ?? 0),

@@ -39,6 +39,7 @@ export interface OmrSetView {
 export interface OmrSetHit extends OmrSetView {
   readonly quality: MatchQuality;
   readonly identified?: true;
+  readonly namedInFull?: true;
 }
 
 export interface OmrSetMatches {
@@ -82,6 +83,8 @@ interface Ranked {
   readonly score: number;
   readonly quality: MatchQuality;
   readonly models: ReadonlyArray<OmrModelView>;
+  readonly identified: boolean;
+  readonly namedInFull: boolean;
 }
 
 interface RankedSets {
@@ -92,6 +95,7 @@ interface RankedSets {
 interface Scored {
   readonly score: number;
   readonly quality: MatchQuality;
+  readonly byName: boolean;
 }
 
 export const OMR_SETS_LOD: BundleLod = "standard";
@@ -264,11 +268,18 @@ export class OmrSetIndex {
         ? asTyped
         : this.respelt(query.terms, inCatalog, filter);
     return {
-      hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
+      hits: ranked.slice(0, limit).flatMap(({ set, models, quality, identified, namedInFull }) => {
         const view = this.sets[set];
         if (view === undefined) return [];
-        const identified = quality === "named" && this.identifies(set, query.terms);
-        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
+        return [
+          {
+            ...view,
+            models,
+            quality,
+            ...(identified ? { identified } : {}),
+            ...(namedInFull ? { namedInFull } : {}),
+          },
+        ];
       }),
       total: ranked.length,
       withoutModel,
@@ -281,6 +292,9 @@ export class OmrSetIndex {
     filter: OmrSetFilter,
   ): RankedSets {
     const ranked: Ranked[] = [];
+    const words = terms.filter((term) => !term.negated).flatMap(termWords);
+    const typed = new Set(words);
+    const repeated = typed.size < words.length;
     let withoutModel = 0;
     const included = terms.filter((term) => !term.negated);
     for (const i of this.words.rowsWithEvery(included.map(lookup))) {
@@ -294,11 +308,16 @@ export class OmrSetIndex {
         withoutModel++;
         continue;
       }
-      ranked.push({ set: i, ...scored, models });
+      const { score, quality, byName } = scored;
+      const namedInFull = byName && !repeated && typed.size === this.nameWords[i];
+      const identified =
+        quality === "named" && ((namedInFull && typed.size > 1) || this.numbered(i, typed));
+      ranked.push({ set: i, score, quality, models, identified, namedInFull });
     }
     ranked.sort(
       (a, b) =>
         Number(b.models.length > 0) - Number(a.models.length > 0) ||
+        Number(b.namedInFull) - Number(a.namedInFull) ||
         b.score - a.score ||
         (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
         a.set - b.set,
@@ -324,13 +343,9 @@ export class OmrSetIndex {
     return { ranked: [...ranked.values()], withoutModel };
   }
 
-  private identifies(index: number, terms: ReadonlyArray<QueryTerm>): boolean {
-    const typed = terms.filter((term) => !term.negated).flatMap(termWords);
+  private numbered(index: number, typed: ReadonlySet<string>): boolean {
     const number = this.numberText[index] ?? "";
-    return (
-      typed.some((word) => DIGIT.test(word) && number.startsWith(spaced([word]))) ||
-      (typed.length > 1 && typed.length === this.nameWords[index])
-    );
+    return [...typed].some((word) => DIGIT.test(word) && number.startsWith(spaced([word])));
   }
 
   private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
@@ -363,6 +378,7 @@ export class OmrSetIndex {
   private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
     let quality: MatchQuality = "named";
+    let byName = true;
     for (const term of terms) {
       const scores = this.termScore(index, term);
       const own = totalScore(scores, term);
@@ -371,7 +387,23 @@ export class OmrSetIndex {
       score += own;
       const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
       quality = weaker(quality, ownOrFiledQuality(scores, words, NAME_WORD, TAG));
+      byName &&= this.inName(index, term);
     }
-    return score > 0 ? { score, quality } : null;
+    return score > 0 ? { score, quality, byName } : null;
+  }
+
+  private inName(index: number, term: QueryTerm): boolean {
+    switch (term.kind) {
+      case "word":
+        return textScore(this.nameStems[index] ?? "", term.word, NAME_WORD) === NAME_WORD.exact;
+      case "phrase":
+        return phraseScore(this.nameText[index] ?? "", term.words, NAME_WORD) > 0;
+      case "number":
+        return false;
+      default: {
+        const unhandled: never = term;
+        throw new Error(`unhandled query term ${String(unhandled)}`);
+      }
+    }
   }
 }

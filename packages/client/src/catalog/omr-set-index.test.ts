@@ -235,6 +235,41 @@ describe("OmrSetIndex", () => {
     expect(found(index, "inter city").sets).toEqual([["7740-1", "named"]]);
   });
 
+  it("lists a set whose whole name was typed ahead of a longer name its theme repeats, and marks it as named in full by its name only, never by its number, a word it starts or a word typed twice", () => {
+    const stations = new OmrSetIndex({
+      ...FILE,
+      themes: [["Station"], ["City"]],
+      sets: {
+        number: ["7822-1", "2150-1", "4554-1"],
+        name: ["Station Platform", "Station", "Metro Station"],
+        year: [1980, 1996, 1991],
+        theme: [0, 1, 1],
+        parts: [400, 615, 592],
+      },
+      models: {
+        file: ["7822-1.mpd", "2150-1.mpd", "4554-1.mpd"],
+        variant: ["", "", ""],
+        sha256: [sha("a"), sha("b"), sha("c")],
+        bytes: [100, 100, 100],
+        set: [0, 1, 2],
+      },
+    });
+    const full = (text: string) =>
+      stations
+        .search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG)
+        .hits.filter((set) => set.namedInFull)
+        .map((set) => set.number);
+
+    expect(numbers(stations, "station")).toEqual(["2150-1", "7822-1", "4554-1"]);
+    expect(full("station")).toEqual(["2150-1"]);
+    expect(full("metro station")).toEqual(["4554-1"]);
+    expect(full('"metro station"')).toEqual(["4554-1"]);
+    expect(full("metro sta")).toEqual([]);
+    expect(full("station station")).toEqual([]);
+    expect(full("2150")).toEqual([]);
+    expect(full("station 2150")).toEqual([]);
+  });
+
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);
