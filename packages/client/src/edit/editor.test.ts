@@ -1742,7 +1742,7 @@ it("warns without failing a plan that a user's file holds two straights of the u
     [
       "trackUnverified",
       "warning",
-      "My-printed-run.mpd at stud 20, 20 holds 2 × My printed straight, a custom part whose joins are only as exact as its file draws them",
+      "my-printed-run.mpd at stud 20, 20 holds 2 × My printed straight, a custom part whose joins are only as exact as its file draws them",
     ],
   ]);
 }, 120_000);
