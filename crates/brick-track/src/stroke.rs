@@ -5,6 +5,7 @@ use crate::clearance::{
 };
 use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS};
 use crate::polygon::{plane_hypot, HEADING_RADIANS};
+use crate::ramp_rest::{piece_heights, ramp_rises, RampBands, RampDrag, RampPose, RampScene};
 use crate::seams::SeamLine;
 use crate::seams::{exit_of, scene_key, SeamKit};
 use brick_math::zeta16::Pose16;
@@ -216,6 +217,13 @@ pub struct StrokeSite<'a> {
     pub clearance: &'a mut Clearance,
     pub studless_tops: &'a Clearance,
     pub seams: Option<SeamScene<'a>>,
+    pub ramps: Option<RampSite<'a>>,
+}
+
+pub struct RampSite<'a> {
+    pub scene: &'a RampScene,
+    pub clearances: &'a [Option<Clearance>],
+    pub drag: RampDrag,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -290,6 +298,10 @@ pub struct Follow {
     chosen: Vec<usize>,
     chosen_progress: Vec<f64>,
     skips: Vec<i32>,
+    plan: Vec<usize>,
+    plan_straights: Vec<bool>,
+    plan_rises: Vec<i32>,
+    covering: Vec<i32>,
     phase: Phase,
     travel: Pose16,
 }
@@ -337,6 +349,10 @@ impl Follow {
             chosen: Vec::new(),
             chosen_progress: Vec::new(),
             skips: Vec::new(),
+            plan: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            plan_straights: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            plan_rises: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            covering: Vec::with_capacity(8),
             phase: Phase::Choose,
             travel: Pose16::new(from.start.map(|c| c as i64), from.heading as i64),
         };
@@ -471,6 +487,130 @@ impl Follow {
         }
     }
 
+    fn placement_pose(&self, frame: usize) -> RampPose {
+        let entry = self.entries[frame];
+        let heading = normalize_heading(self.heading as i32 + HALF_TURN - entry.heading);
+        let mut position = self.start;
+        for k in 0..COEFFICIENTS {
+            position[k] += self.coefficients[k];
+        }
+        add_rotated(&entry.connector, heading as i32, &mut position, -1.0);
+        RampPose {
+            position,
+            heading: heading as i32,
+        }
+    }
+
+    fn step_cursor(&mut self, kit: &KitFrames, frame: usize) {
+        let piece = &kit.frames[frame];
+        add_rotated(
+            &piece.delta,
+            self.heading as i32,
+            &mut self.coefficients,
+            1.0,
+        );
+        self.heading = normalize_heading(self.heading as i32 + piece.turn);
+        let (sx, sz) = kit.coefficients_ldu(&self.coefficients);
+        self.at = [self.origin[0] + sx, self.origin[1] + sz];
+        self.progress = self.progress_of(self.at, self.progress);
+        self.laid += piece.length_ldu;
+    }
+
+    fn plan_along(&mut self, site: &StrokeSite<'_>, frame: usize) {
+        let kit = site.kit;
+        let saved = (
+            self.coefficients,
+            self.heading,
+            self.at,
+            self.progress,
+            self.laid,
+        );
+        self.plan.clear();
+        self.plan.extend_from_slice(&self.chosen);
+        self.plan.push(frame);
+        self.step_cursor(kit, frame);
+        while self.plan.len() < MAX_FOLLOWED_PIECES {
+            if let Some(goal) = &self.goal {
+                if self.heading == goal.heading && self.coefficients == goal.coefficients {
+                    break;
+                }
+            }
+            let Some(next) = self.choose(site) else {
+                break;
+            };
+            let piece_length = kit.frames[next].length_ldu;
+            let length = self.stroke.length();
+            if length - self.progress < piece_length / 2.0
+                || self.laid + piece_length > length + self.max_length
+            {
+                break;
+            }
+            self.plan.push(next);
+            self.step_cursor(kit, next);
+        }
+        (
+            self.coefficients,
+            self.heading,
+            self.at,
+            self.progress,
+            self.laid,
+        ) = saved;
+    }
+
+    fn rests_on(&mut self, site: &StrokeSite<'_>, frame: usize, hit: i32) -> bool {
+        let Some(ramps) = &site.ramps else {
+            return false;
+        };
+        let scene = ramps.scene;
+        let bands = RampBands {
+            scene,
+            kit: site.kit,
+            clearances: ramps.clearances,
+            here_handle: ramps.drag.clearance,
+            here: &*site.clearance,
+        };
+        let owner = bands.owner_of(ramps.drag.clearance, hit);
+        if owner == NO_OBSTACLE {
+            return false;
+        }
+        let Some(&piece) = scene.frame_pieces.get(frame) else {
+            return false;
+        };
+        let pose = self.placement_pose(frame);
+        let at = self.chosen.len();
+        self.plan_along(site, frame);
+        self.plan_straights.clear();
+        self.plan_straights
+            .extend(self.plan.iter().map(|&f| site.kit.frames[f].turn == 0));
+        ramp_rises(
+            ramps.drag.from,
+            ramps.drag.toward,
+            ramps.drag.rise_per_piece,
+            &self.plan_straights,
+            &mut self.plan_rises,
+        );
+        let plan = &self.plan;
+        let (y_plates, rise) = piece_heights(
+            ramps.drag.from,
+            &self.plan_rises,
+            |i| scene.frame_enters_low.get(plan[i]).copied().unwrap_or(true),
+            at,
+        );
+        let carried = if rise == 0 && y_plates > ramps.drag.from {
+            bands.level_rests_on(piece, pose, y_plates, owner, &mut self.covering)
+        } else {
+            bands.rests_on(piece, pose, y_plates, rise, owner, &mut self.covering)
+        };
+        if !carried {
+            return false;
+        }
+        if !self.skips.contains(&hit) {
+            self.skips.push(hit);
+        }
+        bands.owner_ids(ramps.drag.clearance, owner, &mut self.skips);
+        true
+    }
+
     fn blocker(
         &self,
         site: &StrokeSite<'_>,
@@ -538,6 +678,15 @@ impl Follow {
                     (frame, except, hit)
                 }
             };
+            if hit != NO_OBSTACLE && (hit as usize) < self.mark && self.rests_on(site, frame, hit) {
+                let next = self.blocker(site, frame, except)?;
+                self.phase = Phase::Retry {
+                    frame,
+                    except,
+                    hit: next,
+                };
+                continue;
+            }
             if hit != NO_OBSTACLE && (hit as usize) < self.mark && self.clears {
                 self.phase = Phase::Retry { frame, except, hit };
                 return Ok(Some(Asked::Clear {
@@ -912,6 +1061,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut goal = [0.0; COEFFICIENTS];
         goal[0] = 2.0 * LENGTH / 20.0;
@@ -948,6 +1098,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -974,6 +1125,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -1000,6 +1152,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -1025,6 +1178,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         assert!(follow.advance(&mut site).unwrap().is_some());
@@ -1049,6 +1203,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut scan = StudlessScan::new(
             &site,
@@ -1208,6 +1363,7 @@ mod tests {
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut from = start(false, None);
         from.entries.push(Entry {
