@@ -56,6 +56,8 @@ fn a_closed_synth_block_is_one_hose_however_many_synthesized_runs_it_holds_and_a
         LsynthGroups {
             labels: labels(&["TECHNIC_RIBBED_HOSE"]),
             colors: vec![BLACK],
+            unverified: vec![false],
+            provenance: vec![Vec::new()],
             instance_element: vec![NO_ELEMENT, 0, 0, 0, NO_ELEMENT, NO_ELEMENT],
         }
     );
@@ -84,6 +86,8 @@ fn a_run_of_the_files_own_lsynth_parts_is_one_string_a_real_part_ends_a_run_and_
         LsynthGroups {
             labels: labels(&["Short Straight String Segment"; 4]),
             colors: vec![BLACK; 4],
+            unverified: vec![false; 4],
+            provenance: vec![Vec::new(); 4],
             instance_element: vec![0, 0, NO_ELEMENT, 1, 2, 2, NO_ELEMENT, 3],
         }
     );
@@ -140,6 +144,8 @@ fn my_fuel_pumps_lsynth_hose_is_its_block_of_50_segments_and_its_hose_ends_stay_
         LsynthGroups {
             labels: labels(&["HOSE_FLEXIBLE_8.5L"]),
             colors: vec![BLACK],
+            unverified: vec![false],
+            provenance: vec![Vec::new()],
             instance_element: expected,
         }
     );
