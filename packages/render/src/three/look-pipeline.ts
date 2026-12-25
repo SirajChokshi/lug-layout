@@ -82,15 +82,6 @@ const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
 
 const SINGLE_SAMPLE = { samples: 0 };
 
-interface EdgeUniforms {
-  readonly texel: Node<"vec2">;
-  readonly near: Node<"float">;
-  readonly far: Node<"float">;
-  readonly focalPx: Node<"float">;
-  readonly projectionInverse: Node<"mat4">;
-  readonly sunView: Node<"vec3">;
-}
-
 interface Neighbour {
   readonly x: number;
   readonly y: number;
@@ -197,25 +188,13 @@ export class LookPipeline {
     return vec4(color.rgb.mul(mix(float(1), occlusion, AO_STRENGTH)), color.a);
   }
 
-  private uniforms(): EdgeUniforms {
-    return {
-      texel: this.texel,
-      near: this.near,
-      far: this.far,
-      focalPx: this.focalPx,
-      projectionInverse: this.projectionInverse,
-      sunView: this.sunView,
-    };
-  }
-
   private withEdges(color: Node<"vec4">, gbuffer: GBuffer, look: LookSettings): Node<"vec4"> {
-    const u = this.uniforms();
     const viewDepth = (uv: Node<"vec2">): Node<"float"> =>
-      perspectiveDepthToViewZ(gbuffer.depth.sample(uv).r, u.near, u.far).negate();
+      perspectiveDepthToViewZ(gbuffer.depth.sample(uv).r, this.near, this.far).negate();
     const viewPosition = (uv: Node<"vec2">): Node<"vec3"> =>
-      getViewPosition(uv, gbuffer.depth.sample(uv).r, u.projectionInverse);
+      getViewPosition(uv, gbuffer.depth.sample(uv).r, this.projectionInverse);
 
-    const studPitchPxAtUnitDistance = u.focalPx.mul(STUD_PITCH_LDU);
+    const studPitchPxAtUnitDistance = this.focalPx.mul(STUD_PITCH_LDU);
     const detailAt = (uv: Node<"vec2">, p: Node<"vec3">, facing: Node<"float">): Node<"float"> =>
       max(
         max(
@@ -237,14 +216,14 @@ export class LookPipeline {
     const outlineFade = smoothstep(OUTLINE_FADE_START_PX, OUTLINE_FADE_END_PX, studPitchPx);
     const creaseFade = smoothstep(CREASE_FADE_START_PX, CREASE_FADE_END_PX, studPitchPx);
     const viewDir = normalize(pC.negate());
-    const halfVector = normalize(u.sunView.add(viewDir));
+    const halfVector = normalize(this.sunView.add(viewDir));
 
     let silhouette: Node<"float"> = float(0);
     let seam: Node<"float"> = float(0);
     let crease: Node<"float"> = float(0);
     let glint: Node<"float"> = float(0);
     for (const neighbour of NEIGHBOURS) {
-      const uvN = uvC.add(vec2(neighbour.x, neighbour.y).mul(u.texel));
+      const uvN = uvC.add(vec2(neighbour.x, neighbour.y).mul(this.texel));
       const zN = viewDepth(uvN);
       const idN = gbuffer.id.sample(uvN).xy;
       const idDiffers = abs(idN.x.sub(idC.x))

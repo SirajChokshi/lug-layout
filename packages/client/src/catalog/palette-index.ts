@@ -5,6 +5,7 @@ import { sizeText } from "../edit/size-labels.ts";
 import {
   continuesNumber,
   normalizedSearchText,
+  qualityRank,
   scoredQuality,
   searchWords,
   stem,
@@ -386,12 +387,15 @@ export class PaletteIndex {
     this.indexed = sorted.map((entry, order) => {
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
-      const named = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
-        .map(searchWords)
-        .map(withSpellings);
-      const ownWords = [...withStems(named.flat()), ...(first ? sizeWords(first) : [])];
+      const named = [
+        entry.title,
+        CATEGORY_LABEL[entry.category],
+        ...(extra.get(entry.key) ?? []),
+      ].map(searchWords);
+      const spelt = named.map(withSpellings);
+      const ownWords = [...withStems(spelt.flat()), ...(first ? sizeWords(first) : [])];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
-      const phrases = [...named, ...filed];
+      const phrases = [...named, ...spelt, ...filed];
       return {
         entry,
         order,
@@ -505,12 +509,27 @@ export class PaletteIndex {
     }
     const hits: Array<PaletteHit & { readonly order: number }> = [];
     for (const indexed of pool) {
-      const hit = this.match(indexed, terms);
+      const hit = this.bestMatch(indexed, query);
       if (hit) hits.push({ ...hit, order: indexed.order });
     }
     return hits
-      .toSorted((a, b) => b.score - a.score || a.order - b.order)
+      .toSorted(
+        (a, b) =>
+          b.score - a.score ||
+          PALETTE_CATEGORIES.indexOf(a.entry.category) -
+            PALETTE_CATEGORIES.indexOf(b.entry.category) ||
+          a.order - b.order,
+      )
       .map(({ entry, items, score, quality }) => ({ entry, items, score, quality }));
+  }
+
+  private bestMatch(indexed: IndexedEntry, query: LibraryQuery): PaletteHit | null {
+    let best = this.match(indexed, query.terms);
+    for (const terms of query.compounds) {
+      const hit = this.match(indexed, terms);
+      if (hit && (!best || qualityRank(hit.quality) > qualityRank(best.quality))) best = hit;
+    }
+    return best;
   }
 
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {
