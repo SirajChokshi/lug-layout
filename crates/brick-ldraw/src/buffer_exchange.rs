@@ -72,7 +72,15 @@ fn never_drawn_again(lines: &[&str], hidden: &[usize], retrieve: usize) -> Vec<u
         .collect()
 }
 
+fn retrieves_a_buffer(body: &str) -> bool {
+    body.lines()
+        .any(|line| matches!(step(line), Step::Retrieve(_)))
+}
+
 pub(crate) fn without_step_previews(body: String) -> String {
+    if !retrieves_a_buffer(&body) {
+        return body;
+    }
     let lines: Vec<&str> = body.lines().collect();
     let mut shown: BTreeSet<usize> = BTreeSet::new();
     let mut buffers: HashMap<String, BTreeSet<usize>> = HashMap::new();
