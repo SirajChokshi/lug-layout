@@ -238,6 +238,47 @@ class RecordingStorage implements PersistentStorage {
   }
 }
 
+it("carries model files under the names their owners saved them, in world and plan files, changing only what a file name can't hold", async () => {
+  const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
+  const names = [
+    "Häuserzeile.ldr",
+    "Ha\u0308userzeile.ldr",
+    "Bob's Diner (v2) [2025] & co, 100% #1.mpd",
+    "Вокзал.ldr",
+    "駅.ldr",
+    "駅".repeat(251) + ".ldr",
+    "\u{1f682}.io",
+    "aux.ldr",
+    "yard.",
+    " yard 2.ldr ",
+    'a/b\\c:d*e?f"g<h>i|j\tk\u0085l.ldr',
+    "\u3000",
+  ];
+  const files = await Promise.all(names.map((name, i) => modelFile(name, `0 Model ${i}\n`)));
+  const nameless = files.at(-1)?.sha256 ?? "";
+  const carriedNames = [
+    ...names.slice(0, 9),
+    "yard 2.ldr",
+    "a_b_c_d_e_f_g_h_i_j_k_l.ldr",
+    nameless,
+  ];
+
+  const world = await repository.readArchive(repository.packArchive(archivePlacing(files, files)));
+  const plan = await repository.readPlanArchive(
+    repository.packPlanArchive(planPlacing(files, files)),
+  );
+
+  const readNames = (read: typeof world | typeof plan) => {
+    if (!read.ok) return read.issues;
+    const bySha256 = new Map(read.value.imports.map((file) => [file.sha256, file.name]));
+    return files.map((file) => bySha256.get(file.sha256));
+  };
+  expect({ world: readNames(world), plan: readNames(plan) }).toEqual({
+    world: carriedNames,
+    plan: carriedNames,
+  });
+});
+
 it("asks for persistent storage once, on the first save that changes a world's content", async () => {
   const storage = new RecordingStorage();
   const container = new Container();

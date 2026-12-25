@@ -52,7 +52,7 @@ const COPY_OF = "of";
 const COPIED_SET_NAME = /^[A-Za-z0-9_-]+$/u;
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
-const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
+const UNSAFE_FILE_NAME_CHARACTERS = /[\p{Cc}\\/:*?"<>|]/gu;
 const IMPORT_PATH = /^imports\/(?<sha256>[0-9a-f]{64})\/(?<name>[^/]+)$/u;
 const NOT_PART_OF_A_WORLD = "is not part of a world";
 

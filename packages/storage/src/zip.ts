@@ -179,7 +179,6 @@ function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[
   }
   const count = view.getUint16(end + 10, true);
   let at = view.getUint32(end + 16, true);
-  const names = new TextDecoder("utf-8", { fatal: true });
   const entries: CentralEntry[] = [];
   for (let i = 0; i < count; i++) {
     if (at + CENTRAL_HEADER_BYTES > end || view.getUint32(at, true) !== CENTRAL_HEADER_SIGNATURE) {
@@ -193,11 +192,13 @@ function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);
+    const flags = view.getUint16(at + 8, true);
+    const names = new TextDecoder("utf-8", { fatal: (flags & UTF8_NAMES_FLAG) !== 0 });
     entries.push({
       name: names.decode(
         bytes.subarray(at + CENTRAL_HEADER_BYTES, at + CENTRAL_HEADER_BYTES + nameLength),
       ),
-      flags: view.getUint16(at + 8, true),
+      flags,
       method: view.getUint16(at + 10, true),
       crc: view.getUint32(at + 16, true),
       compressedSize: view.getUint32(at + 20, true),
