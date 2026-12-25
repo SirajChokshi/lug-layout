@@ -403,7 +403,6 @@ export {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -802,3 +801,16 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  addRunIssues,
+  carriedRuns,
+  decodeRunVerdict,
+  encodeRunInput,
+  runScene,
+  type CarriedRuns,
+  type RunFrameInput,
+  type RunFrameLookup,
+  type RunMove,
+  type RunScene,
+  type RunVerdict,
+} from "./plan/carried-runs.ts";

@@ -287,6 +287,7 @@ import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import { runJudge } from "./run-frame-judge.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf } from "../scene/file-colors.ts";
@@ -3899,6 +3900,8 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private shownHeld: (() => GestureView) | null = null;
+  private shownHeldOf: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
@@ -4263,7 +4266,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly planTrack: PlanTrackFacts = {
     overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
     tableCovered: (model) => this.tableCoveredUnder(model),
-    offGrid: (model) => this.trackWorld.tracksOffGrid(model),
   };
   private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
@@ -4600,6 +4602,7 @@ export class Editor implements IEditor, IEditedWorld {
         void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
+    runJudge.subscribe(this, Editor.runsJudged);
     plans.onEdit((change) => this.planEdited(change));
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
@@ -4717,6 +4720,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.showGhostVerdict();
     for (const listener of this.listeners) listener();
+  }
+
+  private static runsJudged(editor: Editor): void {
+    if (editor.active && editor.hovering) editor.update({ hover: editor.hoverView() });
+    if (
+      editor.shownHeld !== null &&
+      editor.gesture !== null &&
+      editor.gesture === editor.shownHeldOf
+    )
+      editor.update({ gesture: editor.shownHeld() });
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
@@ -15469,7 +15482,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     const trackJoins = this.groupTrackJoins(held, shift, groupRise(held, placement));
-    this.update({ gesture: this.heldGroupView(held, placement, cursor, trackJoins) });
+    const shown = this.gesture;
+    this.shownHeld = () => this.heldGroupView(held, placement, cursor, trackJoins);
+    this.shownHeldOf = shown;
+    this.update({ gesture: this.shownHeld() });
   }
 
   private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {

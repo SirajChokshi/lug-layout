@@ -1,3 +1,4 @@
+import type { RunPieceSource } from "./carried-run-input.ts";
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type { FootprintItems } from "./version-marks.ts";
 import {
@@ -1965,6 +1966,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private tallest: TallestTrain | null = null;
   private readonly crossingShapes = new Map<number, CrossingShape>();
   private readonly planEdges = new Map<number, OutlineEdges>();
+  private readonly runSources = new Map<number, RunPieceSource>();
   private readonly supportPartList: SupportPart[] = [];
   private crossingOutlines = new Map<string, PlacedOutline>();
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
@@ -7953,6 +7955,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private planOutline(piece: number): TrackOutline {
     return this.outlineAt(this.layout.piece(piece), this.layout.pose(piece));
+  }
+
+  runPieceSource(catalogIndex: number): RunPieceSource | null {
+    const edges = this.planEdges.get(catalogIndex);
+    const connectors = this.pieces[catalogIndex]?.connectors;
+    if (!edges || !connectors) return null;
+    const known = this.runSources.get(catalogIndex);
+    if (known) return known;
+    const vertices = new Float64Array(edges.x.length * 2);
+    for (let i = 0; i < edges.x.length; i++) {
+      vertices[2 * i] = edges.x[i] ?? 0;
+      vertices[2 * i + 1] = edges.z[i] ?? 0;
+    }
+    const links = new Int32Array(edges.from.length * 3);
+    for (let e = 0; e < edges.from.length; e++) {
+      links[3 * e] = edges.from[e] ?? 0;
+      links[3 * e + 1] = edges.to[e] ?? 0;
+      links[3 * e + 2] = edges.weight[e] ?? 0;
+    }
+    const source = { vertices, edges: links, ends: connectors.map((connector) => connector.pose) };
+    this.runSources.set(catalogIndex, source);
+    return source;
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {
