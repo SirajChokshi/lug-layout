@@ -28436,10 +28436,6 @@ async function brickBesideRun() {
 
 const RUN_PLAN_ORIGIN_CHUNK = -2;
 
-function runPlanMm(ldu: number): number {
-  return (ldu - RUN_PLAN_ORIGIN_CHUNK * CHUNK_LDU) / LDU_PER_MM;
-}
-
 describe("selection groups with laid track", () => {
   it("shows plan listeners only the track rows a group nudge or delete of a user's brick and laid track leaves", async () => {
     const { editor, backend, container } = await brickBesideRun();
@@ -28467,8 +28463,8 @@ describe("selection groups with laid track", () => {
     editor.deleteSelection(0);
 
     const runEnds = (zLdu: number) => [
-      `Open end at (${runPlanMm(-24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #1`,
-      `Open end at (${runPlanMm(24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #3`,
+      `Open end at stud -24, ${zLdu / STUD} on Train Track 9V Straight #1`,
+      `Open end at stud 24, ${zLdu / STUD} on Train Track 9V Straight #3`,
     ];
 
     expect(before).toEqual(runEnds(0));
@@ -45450,11 +45446,14 @@ it("names the selection by the keys the plan's issues use, and follows a placeme
   const selectedBefore = editor.selectedPlacements();
   editor.moveSelectionBy(CHUNK_LDU, 0, 0);
   const after = issued();
+  const selectedAfter = editor.selectedPlacements();
+  const layers = container.get(LAYER_SERVICE);
+  for (const { id } of layers.table().layers) layers.setVisible(id, false);
+  editor.selectPlacements(after);
 
-  expect({ before: selectedBefore, after: editor.selectedPlacements() }).toEqual({
-    before,
-    after,
-  });
+  expect({ before: selectedBefore, after: selectedAfter }).toEqual({ before, after });
+  expect(editor.snapshot().selectionRefusal).toBe("1 part on hidden layers left out.");
+  expect(editor.placementsBox(after)).not.toBeNull();
   expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
 });
 
@@ -45564,7 +45563,7 @@ const AFTER_OVAL_SEAM: LduRect = {
   maxX: 200 * STUD,
   maxZ: 96 * STUD,
 };
-const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
+const SEAM_MOVE = /Move (?:the whole run )?(\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -45852,6 +45851,35 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision("builder")).not.toBe(revisionBefore);
     expect(regrouped.placements).toBe(2);
+  });
+
+  it("keeps a group's builder on copies of its models and says whose the group was when it is ungrouped", async () => {
+    const { editor, backend, owner } = await placedCottages();
+    boxSelect(editor, backend, [-200, -200], [600, 200]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Street", owner }, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(200, 800);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.cancelGesture();
+    const pasted = [0, 400].map((x) => {
+      selectAt(editor, backend, x, 800);
+      return editor.snapshot().selection?.labels;
+    });
+    editor.undo(0);
+    editor.cancelGesture();
+    selectAt(editor, backend, 0, 0);
+    editor.ungroupSelection(0);
+
+    expect({ pasted, note: editor.snapshot().selectionNote }).toEqual({
+      pasted: [
+        expect.objectContaining({ target: "model", owner }),
+        expect.objectContaining({ target: "model", owner }),
+      ],
+      note: "Street was Maria's. Set the owner again if the models still are.",
+    });
   });
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {

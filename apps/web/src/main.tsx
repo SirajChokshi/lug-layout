@@ -20,6 +20,7 @@ import {
   PANEL_LAYOUT,
   RUNNING_GEAR,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
@@ -127,6 +128,7 @@ function root(): ReactNode {
       camera={container.get(EDITOR_CAMERA)}
       scaleBar={container.get(SCALE_BAR)}
       trackHeights={container.get(PLAN_TRACK_HEIGHTS)}
+      builderColours={container.get(BUILDER_COLOURS)}
       plans={container.get(PLAN_SERVICE)}
       annotations={container.get(ANNOTATION_SERVICE)}
       notes={container.get(NOTE_EDIT_SESSION)}

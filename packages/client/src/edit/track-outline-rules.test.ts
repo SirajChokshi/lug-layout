@@ -232,7 +232,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
       straightsFrom(SEAM_STUDS - 32n),
       straightsFrom(SEAM_STUDS - 16n),
     ]).toEqual([
-      [across("Train Track 9V Straight #2", 'Move 3 studs toward "A" or 13 toward "B".')],
+      [
+        across(
+          "Train Track 9V Straight #2",
+          'Move the whole run 3 studs toward "A" or 13 toward "B".',
+        ),
+      ],
       [],
       [],
     ]);
@@ -250,7 +255,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
       turn([CURVE, CURVE, CURVE, CURVE, ...straights]),
       turn([CURVE, CURVE, STRAIGHT, CURVE, CURVE, ...straights]),
     ]).toEqual([
-      [across("Train Track 9V Straight #6", 'Move 6 studs toward "B" or 10 toward "A".')],
+      [
+        across(
+          "Train Track 9V Straight #6",
+          'Move the whole run 6 studs toward "B" or 10 toward "A".',
+        ),
+      ],
       [
         across(
           "Train Track 9V Straight #6",
@@ -282,12 +292,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
         acrossTables(
           "Train Track 9V Straight #1",
           '"A" and "B"',
-          'Move 3 studs toward "B" or 13 toward "A".',
+          'Move the whole run 3 studs toward "B" or 13 toward "A".',
         ),
         acrossTables(
           "Train Track 9V Straight #11",
           '"B" and "C"',
-          'Move 3 studs toward "C" or 13 toward "B".',
+          'Move the whole run 3 studs toward "C" or 13 toward "B".',
         ),
       ],
       [],
@@ -313,7 +323,7 @@ describe("how far track across a seam must move to put a joint on it, from its e
     plan.plans.apply(joined);
     expect([apart, outlineRows(plan)]).toEqual([
       [across("Train Track 9V Straight #1", EIGHT_EITHER_WAY)],
-      [across("Train Track 9V Straight #1", 'Move 8 studs toward "A".')],
+      [across("Train Track 9V Straight #1", 'Move the whole run 8 studs toward "A".')],
     ]);
   });
 
@@ -331,7 +341,7 @@ describe("how far track across a seam must move to put a joint on it, from its e
         ),
       );
     expect([narrow(0), narrow(SEAM_LDU - 600)]).toEqual([
-      [across("Train Track 9V Straight #2", 'Move 3 studs toward "A".')],
+      [across("Train Track 9V Straight #2", 'Move the whole run 3 studs toward "A".')],
       [
         across(
           "Train Track 9V Straight #2",
@@ -550,6 +560,18 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       footing: wall,
     });
     expect(outlineRows(plan)).toEqual([carriedAcross('Move 8 studs toward "A".')]);
+  });
+
+  it("a move that would stand the model's own footing across the seam is dropped, though its track would be clear", () => {
+    const wall = wallAt(SEAM_LDU + 150);
+    const plan = carriedIn(ABUTTING, {
+      label: "my-run.ldr",
+      start: studPose(SEAM_STUDS - 24n, 50n, EAST),
+      track: [STRAIGHT, STRAIGHT],
+      body: wall,
+      footing: wall,
+    });
+    expect(outlineRows(plan)).toEqual([carriedAcross('Move 8 studs toward "B".')]);
   });
 
   it("a wall standing past the run's end, in the cell its joiner reaches into, is judged by its own footing", () => {

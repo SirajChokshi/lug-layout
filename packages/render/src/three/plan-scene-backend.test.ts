@@ -781,6 +781,42 @@ describe("the plan scene", () => {
     });
   });
 
+  it("washes each placement's glyph with its owner's tint, leaves an owner with none as it is, and drops every wash when tints are cleared", () => {
+    const RED_TINT = 0xff0000;
+    const TINTED_OWNER = 1;
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, laidGlyphSprite());
+    backend.plan.setPlacements(0, {
+      originX: 0,
+      originZ: 0,
+      count: 2,
+      sprite: Uint32Array.of(0, 0),
+      pose: Float32Array.of(0, 0, 8, 0, 100, 0, 8, 0),
+      rest: Float32Array.of(0, 0),
+      owner: Uint32Array.of(TINTED_OWNER, 2),
+      partStarts: Uint32Array.of(0, 0, 0),
+      parts: Uint32Array.of(),
+    });
+    const washes = () => {
+      backend.plan.prepare(planScale(1, 1));
+      const tints = meshesOf(backend).flatMap((mesh) => {
+        const tint = mesh.geometry.getAttribute("spriteTint");
+        return tint ? [Array.from(tint.array)] : [];
+      });
+      return tints.flat();
+    };
+    const before = washes();
+    backend.plan.setOwnerTints({ tintOf: (owner) => (owner === TINTED_OWNER ? RED_TINT : null) });
+    const washed = washes();
+    backend.plan.setOwnerTints(null);
+
+    expect(before).toEqual(Array.from({ length: 8 }, () => 0));
+    expect(washed.slice(0, 3)).toEqual([1, 0, 0]);
+    expect(washed[3]).toBeGreaterThan(0);
+    expect(washed.slice(4)).toEqual([0, 0, 0, 0]);
+    expect(washes()).toEqual(before);
+  });
+
   it("draws a raised part over a deck tinted for its own height level, or mixed between the two nearest levels, under casing strokes outside its edges, colours its centreline by height, and leaves a part on the table as before", () => {
     const backend = backendWithPalette();
     backend.plan.setPartLines(0, raisedTestLines());

@@ -15,13 +15,11 @@ import {
   type TrackChange,
 } from "@brr/domain";
 import {
-  CHUNK_LDU,
   STUD_LDU,
   attachPose16,
   chunkKey,
   chunkOf,
   composePose16,
-  mmFromLdu,
   pose16,
   zeta16,
   zeta16ToStuds,
@@ -260,12 +258,12 @@ function lifted(change: TrackChange): TrackChange {
   return { lift: change.lay, lay: [] };
 }
 
-function planMm(ldu: number): number {
-  return Math.round(mmFromLdu(ldu - ORIGIN_CHUNK * CHUNK_LDU));
+function tenthOfAStud(ldu: number): number {
+  return Math.round((10 * ldu) / STUD_LDU) / 10;
 }
 
 function planAt(xLdu: number, zLdu: number): string {
-  return `(${planMm(xLdu)} mm, ${planMm(zLdu)} mm)`;
+  return `stud ${tenthOfAStud(xLdu)}, ${tenthOfAStud(zLdu)}`;
 }
 
 function endLabels(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<string> {

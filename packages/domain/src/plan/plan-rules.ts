@@ -1401,6 +1401,7 @@ interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
+  readonly verb: string;
 }
 
 function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
@@ -1581,8 +1582,14 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
     under: under.length,
     apartStuds,
     pitchStuds,
-    ...nearestMoves(ctx, axis, body, candidates, true, (move) =>
-      clearedByMove(edges, axis, outlines, move),
+    ...nearestMoves(
+      ctx,
+      axis,
+      body,
+      candidates,
+      true,
+      (move) =>
+        clearedByMove(edges, axis, outlines, move) && footingClearedByMove(edges, axis, body, move),
     ),
   };
 }
@@ -1590,9 +1597,10 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
 function footingClearedByMove(
   edges: Float64Array,
   axis: number,
-  footing: Float64Array,
+  body: MovingBody,
   move: number,
 ): boolean {
+  const footing = body.footing ?? new Float64Array(0);
   const count = footing.length / RECT_FLOATS;
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (edges[seam + EDGE_AXIS] !== axis) continue;
@@ -1624,11 +1632,10 @@ function footingClearances(
 }
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
-  const footing = body.footing ?? new Float64Array(0);
-  const candidates = footingClearances(ctx.coverage, axis, footing);
-  return nearestMoves(ctx, axis, body, candidates, false, (move) =>
-    footingClearedByMove(ctx.seams.edges, axis, footing, move),
-  );
+  const edges = ctx.seams.edges;
+  const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
+  const clears = (move: number): boolean => footingClearedByMove(edges, axis, body, move);
+  return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
 const knownMoves = new WeakMap<
@@ -1654,12 +1661,7 @@ function studsText(studs: number): string {
   return `${studs} ${studs === 1 ? "stud" : "studs"}`;
 }
 
-interface SeamMove {
-  readonly studs: number;
-  readonly table: string;
-}
-
-function noMoveText(lines: number, offTables: boolean, disconnects: boolean): string {
+function noMoveText({ lines, offTables, disconnects }: AxisMoves): string {
   if (disconnects && offTables) {
     return "no move of the model alone keeps its connections and track on the tables";
   }
@@ -1670,12 +1672,15 @@ function noMoveText(lines: number, offTables: boolean, disconnects: boolean): st
     : "no move lands a joint on the seam";
 }
 
-function movesText(
-  [nearest, other]: ReadonlyArray<SeamMove>,
-  { lines, offTables, disconnects }: AxisMoves,
-): string {
-  if (nearest === undefined) return noMoveText(lines, offTables, disconnects);
-  const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
+function movesText(verb: string, moves: NearestMoves, sides: SeamSides): string | null {
+  const [nearest, other] = [
+    { studs: -moves.towardLow / STUD_LDU, table: sides.low },
+    { studs: moves.towardHigh / STUD_LDU, table: sides.high },
+  ]
+    .filter((move) => Number.isFinite(move.studs))
+    .toSorted((a, b) => a.studs - b.studs);
+  if (nearest === undefined) return null;
+  const first = `${verb} ${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
   return `${first} or ${studs} toward "${other.table}"`;
@@ -1686,6 +1691,12 @@ function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
   return `no single move puts joints on ${seams} ${apartStuds} studs apart, and its joints are every ${pitchStuds}`;
 }
 
+function modelNoMoveText({ disconnects }: NearestMoves): string {
+  return disconnects
+    ? "moving it just clear of the seam breaks its connections"
+    : "no move keeps it on the tables";
+}
+
 function modelMoveClause(
   ctx: PlanRegionContext,
   seam: number,
@@ -1693,21 +1704,7 @@ function modelMoveClause(
   sides: SeamSides,
 ): string {
   const moves = footingMoves(ctx, ctx.seams.edges[seam + EDGE_AXIS] ?? ALONG_X, body);
-  const [nearest, other] = [
-    { studs: -moves.towardLow / STUD_LDU, table: sides.low },
-    { studs: moves.towardHigh / STUD_LDU, table: sides.high },
-  ]
-    .filter((move) => Number.isFinite(move.studs))
-    .toSorted((a, b) => a.studs - b.studs);
-  if (nearest === undefined) {
-    return moves.disconnects
-      ? "moving it just clear of the seam breaks its connections"
-      : "no move keeps it on the tables";
-  }
-  const first = `move it ${studsText(nearest.studs)} toward "${nearest.table}"`;
-  if (other === undefined) return first;
-  const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
-  return `${first} or ${studs} toward "${other.table}"`;
+  return movesText(body.verb, moves, sides) ?? modelNoMoveText(moves);
 }
 
 function seamMoveClause(
@@ -1728,15 +1725,7 @@ function seamMoveClause(
     return "no move of whole studs puts a joint on the seam: its ends across it are off the stud grid";
   }
   if (moves.apartStuds > 0) return apartText(moves);
-  return movesText(
-    [
-      { studs: -moves.towardLow / STUD_LDU, table: sides.low },
-      { studs: moves.towardHigh / STUD_LDU, table: sides.high },
-    ]
-      .filter((move) => Number.isFinite(move.studs))
-      .toSorted((a, b) => a.studs - b.studs),
-    moves,
-  );
+  return movesText(body.verb, moves, sides) ?? noMoveText(moves);
 }
 
 function sentence(clause: string): string {
@@ -1924,6 +1913,7 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
+    verb: (placement.run?.length ?? 0) > 1 ? "move the whole run" : "move",
   });
 }
 
@@ -2006,6 +1996,7 @@ export function placementIssues(
         outlines: NO_OUTLINES,
         footing,
         keepsConnections,
+        verb: "move it",
       });
       if (crossing) out.push(crossing);
     }
@@ -2014,6 +2005,7 @@ export function placementIssues(
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,
+        verb: "move",
       });
       if (crossing) out.push(crossing);
     }

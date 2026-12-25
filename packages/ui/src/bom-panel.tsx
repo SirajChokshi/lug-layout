@@ -425,7 +425,7 @@ export function BomPanel({
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
-  const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
+  const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? `${planVersion} ${builders.map((found) => `${found.id}:${found.name}`).join(",")}` : ""}`;
   const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(
@@ -554,8 +554,8 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model nobody
-            owns.
+            Laid track and trains have no owner yet, so they are listed here with every model and
+            table nobody owns.
           </p>
         )}
         {member !== null && bom && bom.brought.length > 0 && (
@@ -564,6 +564,19 @@ export function BomPanel({
               <li key={`${model.name}\u0000${model.model}`}>
                 {integer.format(model.quantity)}× {model.name}{" "}
                 <span className="bom-meta">{model.model}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {member !== null && bom && bom.broughtTables.length > 0 && (
+          <ul
+            className="member-named"
+            aria-label={builder === null ? "Tables nobody brings yet" : "Tables to bring"}
+          >
+            {bom.broughtTables.map(({ what, names }) => (
+              <li key={what}>
+                {integer.format(names.length)}× table, {what}{" "}
+                <span className="bom-meta">{names.join(", ")}</span>
               </li>
             ))}
           </ul>

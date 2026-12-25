@@ -1,5 +1,6 @@
 import {
   CHUNK_LDU,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   lduFromMm,
@@ -85,6 +86,7 @@ function renderPanel(
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
@@ -105,6 +107,21 @@ it("opens the Plan section in a world with no plan yet, so New plan here and the
     newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
     tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
   }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
+it("keeps a read-only world's marked track ends as they are, with every mark button disabled", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.markEnd(planId, { x: 137, z: 211 }, "continues");
+  const before = plans.markedEnds(planId);
+  renderPanel(container, null, true);
+
+  const marks = [...document.querySelectorAll<HTMLButtonElement>("[data-marked-end] button")];
+  marks.forEach((button) => fireEvent.click(button));
+
+  expect(marks.map((button) => button.matches(":disabled"))).toEqual([true, true]);
+  expect(plans.markedEnds(planId)).toEqual(before);
 });
 
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
@@ -728,6 +745,7 @@ it.each([
           held: null,
           fillGridStuds: 8,
           plans: container.get(PLAN_SERVICE),
+          roster: container.get(CONTRIBUTOR_ROSTER),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
           underlay: container.get(UNDERLAY_SERVICE),
@@ -803,6 +821,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -850,6 +869,7 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),

@@ -8,6 +8,8 @@ import {
   type LduRect,
   type OutlineRing,
   type PlanIssue,
+  type PlanRegion,
+  type TableTop,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
@@ -32,9 +34,11 @@ import {
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
+import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   BOM_SERVICE,
+  CONTRIBUTOR_ROSTER,
   EVENT_DETAILS,
   NEXT_TASK,
   PDF_SHEET_WRITER,
@@ -51,6 +55,7 @@ import type {
   SheetNote,
   SheetPlacement,
   SheetProblem,
+  SheetTable,
   SheetVerdict,
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
@@ -211,7 +216,14 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(NEXT_TASK) private readonly nextTask: NextTask,
+    @inject(CONTRIBUTOR_ROSTER) private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {}
+
+  private sheetTable(region: PlanRegion, table: TableTop): SheetTable {
+    const owner = region.footprint.tables.find(({ id }) => id === table.id)?.owner;
+    const builder = owner === undefined ? undefined : this.roster.contributor(owner);
+    return builder ? { ...table, broughtBy: builder.name } : table;
+  }
 
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string {
     const sheet = this.sheetOf(source, planId, this.checked(planId) ? partsList : null);
@@ -384,7 +396,7 @@ export class PlanSheetService implements IPlanSheetService {
       originZ: regionOriginZ(region),
       room: view.room,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
-      tables: view.tables,
+      tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
         name,
         rect: mmRectInWorld(region, rect),

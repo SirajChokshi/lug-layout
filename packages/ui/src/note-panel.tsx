@@ -208,6 +208,7 @@ function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
             />
           </div>
           <OwnerField
+            key={`owner ${id}`}
             roster={roster}
             owner={zone.owner ?? null}
             mixed={false}
