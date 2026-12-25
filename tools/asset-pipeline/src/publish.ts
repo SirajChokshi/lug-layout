@@ -1,4 +1,5 @@
 import {
+  type BundleCompiler,
   BundleIndex,
   ConnectorIndexFile,
   ConnectorRecordFile,
@@ -16,7 +17,6 @@ import {
   LibraryBakePin,
   LibraryConnectorsPin,
   LibraryFilesFile,
-  type LibraryFilesRef,
   ShadowLibraryPin,
   LibraryPartsFile,
   ModelFile,
@@ -26,9 +26,7 @@ import {
   PartTableFile,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
-  type RollingDiagnosticsRef,
   SectionVocabularyFile,
-  type SectionVocabularyRef,
 } from "@brr/schema/bundle";
 import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
@@ -113,106 +111,96 @@ export function contentAddressedName(file: string, digest: string): string {
   return `${file.slice(0, -extension.length)}.${digest.slice(0, CONTENT_HASH_HEX_DIGITS)}${extension}`;
 }
 
-function connectorPackFile(pkg: ConnectorPackage): string {
-  return `${pkg}-pack.json`;
-}
-
 function publishedName(renamed: ReadonlyMap<string, string>, file: string): string {
   const name = renamed.get(file);
   if (name === undefined) throw new Error(`${file} has not been published`);
   return name;
 }
 
-function requiredPack(packs: ReadonlyMap<ConnectorPackage, string>, pkg: ConnectorPackage): string {
-  const pack = packs.get(pkg);
-  if (pack === undefined) throw new Error(`the bundle published no ${pkg} pack`);
-  return pack;
-}
-
-async function attachCompilerPin(
+async function editManifest(
   directory: string,
-  field: "libraryBake" | "libraryConnectors" | "shadowLibrary",
-  index: { readonly file: string; readonly sha256: string },
+  edit: (
+    compiled: Readonly<Record<string, unknown>>,
+    manifestPath: string,
+  ) => Promise<Readonly<Record<string, unknown>>>,
 ): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  const { compiler } = compiled;
-  if (compiler === null) return;
-  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, compiler: { ...compiler, [field]: index } }, null, 2)}\n`,
-  );
+  const fields = await edit(compiled, manifestPath);
+  await writeFile(manifestPath, `${JSON.stringify({ ...compiled, ...fields }, null, 2)}\n`);
+}
+
+async function editCompiler(
+  directory: string,
+  edit: (
+    compiled: Readonly<Record<string, unknown>>,
+    manifestPath: string,
+  ) => Promise<Partial<BundleCompiler>>,
+): Promise<void> {
+  await editManifest(directory, async (compiled, manifestPath) => {
+    const { compiler } = compiled;
+    if (compiler === null) return {};
+    if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+    return { compiler: { ...compiler, ...(await edit(compiled, manifestPath)) } };
+  });
+}
+
+async function writeHashed(
+  directory: string,
+  file: string,
+  bytes: Uint8Array | string,
+): Promise<HashedFileRef> {
+  await writeFile(join(directory, file), bytes);
+  return { file, sha256: sha256(bytes) };
+}
+
+async function pinnedIndex(
+  schema: typeof LibraryBakePin | typeof LibraryConnectorsPin | typeof ShadowLibraryPin,
+  pinPath: string,
+): Promise<HashedFileRef> {
+  const pin: unknown = JSON.parse(await readFile(pinPath, "utf8"));
+  return decodedOrThrow(decode(schema, pin), pinPath).index;
 }
 
 export async function attachLibraryBake(directory: string, pinPath: string): Promise<void> {
-  const pin = decodedOrThrow(
-    decode(LibraryBakePin, JSON.parse(await readFile(pinPath, "utf8"))),
-    pinPath,
-  );
-  await attachCompilerPin(directory, "libraryBake", pin.index);
+  const libraryBake = await pinnedIndex(LibraryBakePin, pinPath);
+  await editCompiler(directory, async () => ({ libraryBake }));
 }
 
 export async function attachLibraryConnectors(directory: string, pinPath: string): Promise<void> {
-  const pin = decodedOrThrow(
-    decode(LibraryConnectorsPin, JSON.parse(await readFile(pinPath, "utf8"))),
-    pinPath,
-  );
-  await attachCompilerPin(directory, "libraryConnectors", pin.index);
+  const libraryConnectors = await pinnedIndex(LibraryConnectorsPin, pinPath);
+  await editCompiler(directory, async () => ({ libraryConnectors }));
 }
 
 export async function attachShadowLibrary(directory: string, pinPath: string): Promise<void> {
-  const pin = decodedOrThrow(
-    decode(ShadowLibraryPin, JSON.parse(await readFile(pinPath, "utf8"))),
-    pinPath,
-  );
-  await attachCompilerPin(directory, "shadowLibrary", pin.index);
+  const shadowLibrary = await pinnedIndex(ShadowLibraryPin, pinPath);
+  await editCompiler(directory, async () => ({ shadowLibrary }));
 }
 
 export async function attachLibraryFiles(
   directory: string,
   listing: LibraryFilesFile,
 ): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  const { compiler } = compiled;
-  if (compiler === null) return;
-  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
-  const bytes = JSON.stringify(listing);
-  await writeFile(join(directory, LIBRARY_FILES_FILE), bytes);
-  const libraryFiles: LibraryFilesRef = { file: LIBRARY_FILES_FILE, sha256: sha256(bytes) };
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, compiler: { ...compiler, libraryFiles } }, null, 2)}\n`,
-  );
-}
-
-export async function attachCrosswalk(directory: string, crosswalk: unknown): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (typeof compiled !== "object" || compiled === null) {
-    throw new Error(`${manifestPath} is not a compiled bundle`);
-  }
-  await writeFile(join(directory, CROSSWALK_FILE), JSON.stringify(crosswalk));
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, crosswalk: { file: CROSSWALK_FILE } }, null, 2)}\n`,
-  );
+  await editCompiler(directory, async () => ({
+    libraryFiles: await writeHashed(directory, LIBRARY_FILES_FILE, JSON.stringify(listing)),
+  }));
 }
 
 async function attachSearchFile(
   directory: string,
-  entry: "libraryParts" | "omrSets" | "realSetInputs",
+  entry: "crosswalk" | "libraryParts" | "omrSets" | "realSetInputs",
   file: string,
   contents: unknown,
 ): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  await writeFile(join(directory, file), JSON.stringify(contents));
-  await writeFile(manifestPath, `${JSON.stringify({ ...compiled, [entry]: { file } }, null, 2)}\n`);
+  await editManifest(directory, async () => {
+    await writeFile(join(directory, file), JSON.stringify(contents));
+    return { [entry]: { file } };
+  });
+}
+
+export function attachCrosswalk(directory: string, crosswalk: unknown): Promise<void> {
+  return attachSearchFile(directory, "crosswalk", CROSSWALK_FILE, crosswalk);
 }
 
 export function attachLibraryParts(directory: string, libraryParts: unknown): Promise<void> {
@@ -231,24 +219,17 @@ export async function attachElementExistence(
   directory: string,
   elementExistence: unknown,
 ): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
   const bytes = JSON.stringify(elementExistence);
-  await writeFile(join(directory, ELEMENT_EXISTENCE_FILE), bytes);
-  const ref: HashedFileRef = { file: ELEMENT_EXISTENCE_FILE, sha256: sha256(bytes) };
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, elementExistence: ref }, null, 2)}\n`,
-  );
+  await editManifest(directory, async () => ({
+    elementExistence: await writeHashed(directory, ELEMENT_EXISTENCE_FILE, bytes),
+  }));
 }
 
-async function publishHashedJson(
+async function readHashedJson<const TSchema extends v.GenericSchema>(
   directory: string,
-  schema: v.GenericSchema,
+  schema: TSchema,
   ref: HashedFileRef,
-  publish: (file: string) => Promise<Buffer>,
-): Promise<void> {
+): Promise<v.InferOutput<TSchema>> {
   const bytes = await readFile(join(directory, ref.file));
   const digest = sha256(bytes);
   if (digest !== ref.sha256) {
@@ -256,8 +237,7 @@ async function publishHashedJson(
       `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
     );
   }
-  decodeDeclared(schema, JSON.parse(bytes.toString("utf8")), ref.file);
-  await publish(ref.file);
+  return decodeDeclared(schema, JSON.parse(bytes.toString("utf8")), ref.file);
 }
 
 function addressedFiles(raw: unknown, renamed: ReadonlyMap<string, string>): unknown {
@@ -296,41 +276,25 @@ export async function attachSectionVocabulary(
   directory: string,
   vocabularyPath: string,
 ): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  const { compiler } = compiled;
-  if (compiler === null) return;
-  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
-  const bytes = await readFile(vocabularyPath);
-  await writeFile(join(directory, SECTION_VOCABULARY_FILE), bytes);
-  const sectionVocabulary: SectionVocabularyRef = {
-    file: SECTION_VOCABULARY_FILE,
-    sha256: sha256(bytes),
-  };
-  const connectors = compiled["connectors"];
-  if (!isRecord(connectors) || typeof connectors["file"] !== "string") {
-    throw new Error(`${manifestPath} names no connectors package`);
-  }
-  await stampSectionVocabulary(directory, connectors["file"], sectionVocabulary.sha256);
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, compiler: { ...compiler, sectionVocabulary } }, null, 2)}\n`,
-  );
+  await editCompiler(directory, async ({ connectors }, manifestPath) => {
+    const sectionVocabulary = await writeHashed(
+      directory,
+      SECTION_VOCABULARY_FILE,
+      await readFile(vocabularyPath),
+    );
+    if (!isRecord(connectors) || typeof connectors["file"] !== "string") {
+      throw new Error(`${manifestPath} names no connectors package`);
+    }
+    await stampSectionVocabulary(directory, connectors["file"], sectionVocabulary.sha256);
+    return { sectionVocabulary };
+  });
 }
 
 export async function attachRollingDiagnostics(directory: string): Promise<void> {
-  const manifestPath = join(directory, MANIFEST_FILE);
-  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
-  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
-  const rollingDiagnostics: RollingDiagnosticsRef = {
-    file: ROLLING_DIAGNOSTICS_FILE,
-    sha256: sha256(await readFile(join(directory, ROLLING_DIAGNOSTICS_FILE))),
-  };
-  await writeFile(
-    manifestPath,
-    `${JSON.stringify({ ...compiled, rollingDiagnostics }, null, 2)}\n`,
-  );
+  const bytes = await readFile(join(directory, ROLLING_DIAGNOSTICS_FILE));
+  await editManifest(directory, async () => ({
+    rollingDiagnostics: { file: ROLLING_DIAGNOSTICS_FILE, sha256: sha256(bytes) },
+  }));
 }
 
 function rollingDiagnosticsIssues(
@@ -398,22 +362,9 @@ export async function publishBundle(
   }
   const diagnosticsRef = manifest.rollingDiagnostics;
   if (diagnosticsRef === undefined) throw new Error(`${manifestPath} names no rolling diagnostics`);
-  const diagnosticsBytes = await readFile(join(directory, diagnosticsRef.file));
-  const diagnosticsIssues: string[] = [];
-  if (sha256(diagnosticsBytes) !== diagnosticsRef.sha256) {
-    diagnosticsIssues.push(
-      `its SHA-256 is ${sha256(diagnosticsBytes)}, but the manifest references ${diagnosticsRef.sha256}`,
-    );
-  }
-  diagnosticsIssues.push(
-    ...rollingDiagnosticsIssues(
-      decodeDeclared(
-        RollingDiagnosticsFile,
-        JSON.parse(diagnosticsBytes.toString("utf8")),
-        diagnosticsRef.file,
-      ),
-      servedParts,
-    ),
+  const diagnosticsIssues = rollingDiagnosticsIssues(
+    await readHashedJson(directory, RollingDiagnosticsFile, diagnosticsRef),
+    servedParts,
   );
   if (diagnosticsIssues.length > 0) {
     throw new Error(`${diagnosticsRef.file}: ${diagnosticsIssues.join("; ")}`);
@@ -438,20 +389,8 @@ export async function publishBundle(
   }
   const listingRef = manifest.compiler?.libraryFiles;
   if (listingRef !== undefined) {
-    const bytes = await readFile(join(directory, listingRef.file));
-    const digest = sha256(bytes);
-    if (digest !== listingRef.sha256) {
-      throw new Error(
-        `${listingRef.file}: its SHA-256 is ${digest}, but the manifest references ${listingRef.sha256}`,
-      );
-    }
-    const listing = decodeDeclared(
-      LibraryFilesFile,
-      JSON.parse(bytes.toString("utf8")),
-      listingRef.file,
-    );
+    const { source: listed } = await readHashedJson(directory, LibraryFilesFile, listingRef);
     const { source } = manifest;
-    const listed = listing.source;
     if (
       listed.repo !== source.repo ||
       listed.commit !== source.commit ||
@@ -461,23 +400,6 @@ export async function publishBundle(
     }
     await publish(listingRef.file);
   }
-  const publishSectionVocabulary = async (
-    ref: SectionVocabularyRef,
-    connectivity: v.InferOutput<typeof ConnectorIndexFile>,
-  ): Promise<void> => {
-    const bytes = await readFile(join(directory, ref.file));
-    const digest = sha256(bytes);
-    const vocabulary = decodedOrThrow(
-      decode(SectionVocabularyFile, JSON.parse(bytes.toString("utf8"))),
-      ref.file,
-    );
-    const issues = sectionVocabularyIssues(vocabulary, connectivity);
-    if (digest !== ref.sha256) {
-      issues.push(`its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`);
-    }
-    if (issues.length > 0) throw new Error(`${ref.file}: ${issues.join("; ")}`);
-    await publish(ref.file);
-  };
   decodeDeclared(
     CrosswalkFile,
     JSON.parse((await publish(manifest.crosswalk.file)).toString("utf8")),
@@ -493,7 +415,8 @@ export async function publishBundle(
     decodeDeclared(schema, JSON.parse((await publish(ref.file)).toString("utf8")), ref.file);
   }
   if (manifest.elementExistence !== undefined) {
-    await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
+    await readHashedJson(directory, ElementExistenceFile, manifest.elementExistence);
+    await publish(manifest.elementExistence.file);
   }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
   const catalogContents = await Promise.all(
@@ -509,15 +432,8 @@ export async function publishBundle(
     gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
   );
   await publish(CATALOG_PACK_FILE);
-  const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [
-    ["connectors", manifest.connectors.file],
-    ["connectivity", manifest.connectivity.file],
-  ];
-  const indexes = new Map<ConnectorPackage, v.InferOutput<typeof ConnectorIndexFile>>();
-  const packs = new Map<ConnectorPackage, string>();
-  for (const [expected, file] of packages) {
+  const publishConnectorPackage = async (pkg: ConnectorPackage, file: string) => {
     const { raw: rawIndex, value: index } = await readJson(ConnectorIndexFile, file);
-    indexes.set(expected, index);
     const records = new Map<string, v.InferOutput<typeof ConnectorRecordFile>>();
     const packed = new Map<string, unknown>();
     for (const [partId, record] of Object.entries(index.parts)) {
@@ -528,7 +444,7 @@ export async function publishBundle(
       packed.set(publishedName(renamed, record.file), raw);
     }
     const issues = connectorPackageIssues(
-      expected,
+      pkg,
       index,
       records,
       manifest.compiler?.sectionVocabulary.sha256 ?? null,
@@ -536,15 +452,20 @@ export async function publishBundle(
     if (issues.length > 0) throw new Error(`${file}: ${issues.join("; ")}`);
     await publishJson(ConnectorIndexFile, file);
     packed.set(publishedName(renamed, file), addressedFiles(rawIndex, renamed));
-    const pack = connectorPackFile(expected);
-    const contents: ConnectorPackFile = { package: expected, files: Object.fromEntries(packed) };
+    const pack = `${pkg}-pack.json`;
+    const contents: ConnectorPackFile = { package: pkg, files: Object.fromEntries(packed) };
     await writeFile(join(directory, pack), JSON.stringify(contents));
     await publish(pack);
-    packs.set(expected, publishedName(renamed, pack));
-  }
-  const connectivity = indexes.get("connectivity");
-  if (manifest.compiler !== null && connectivity !== undefined) {
-    await publishSectionVocabulary(manifest.compiler.sectionVocabulary, connectivity);
+    return { index, pack: { file: publishedName(renamed, pack) } };
+  };
+  const connectors = await publishConnectorPackage("connectors", manifest.connectors.file);
+  const connectivity = await publishConnectorPackage("connectivity", manifest.connectivity.file);
+  if (manifest.compiler !== null) {
+    const ref = manifest.compiler.sectionVocabulary;
+    const vocabulary = await readHashedJson(directory, SectionVocabularyFile, ref);
+    const issues = sectionVocabularyIssues(vocabulary, connectivity.index);
+    if (issues.length > 0) throw new Error(`${ref.file}: ${issues.join("; ")}`);
+    await publish(ref.file);
   }
   await publishJson(CreditTableFile, manifest.creditTable.file);
   const published = new Set(renamed.values());
@@ -557,8 +478,8 @@ export async function publishBundle(
   const addressed = addressedFiles(compiled, renamed);
   if (!isRecord(addressed)) throw new Error(`${manifestPath} is not a bundle index`);
   const connectorPacks: ConnectorPacks = {
-    connectivity: { file: requiredPack(packs, "connectivity") },
-    connectors: { file: requiredPack(packs, "connectors") },
+    connectivity: connectivity.pack,
+    connectors: connectors.pack,
   };
   const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
   const body = { ...addressed, connectorPacks, catalogPack, inputs };

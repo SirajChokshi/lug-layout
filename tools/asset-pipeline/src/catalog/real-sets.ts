@@ -54,18 +54,12 @@ export interface RealSets {
 
 export function realSets(inputs: RealSetInputs): RealSets {
   const families = new RelaxedFamilies(inputs.relationships);
-  const ldrawOf = new Map<string, string | null>();
   return {
     setOf: inputs.setOf,
     inventories: new SetInventories(inputs.tables),
     crosswalk: crosswalkMaps(inputs.crosswalk, []),
     familyOf: (part) => families.root(part),
-    ldrawOf: (part) => {
-      if (!ldrawOf.has(part)) {
-        ldrawOf.set(part, ldrawPartOf(inputs.crosswalk, inputs.ldrawParts, part));
-      }
-      return ldrawOf.get(part) ?? null;
-    },
+    ldrawOf: (part) => ldrawPartOf(inputs.crosswalk, inputs.ldrawParts, part),
     categoryOf: (part) => {
       const category = inputs.partCategories.get(part);
       return category === undefined || category === "" ? null : Number(category);
