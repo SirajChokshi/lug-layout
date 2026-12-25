@@ -5,7 +5,6 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
-  type ClearedBlock,
   type ClosureResult,
   type ObstacleSkips,
   type ClosureSite,
@@ -77,7 +76,10 @@ export interface RailMismatch {
   readonly run: string;
   readonly pieceRailsLdu: string | null;
   readonly runRailsLdu: string | null;
+  readonly mixedSystems: boolean;
 }
+
+export const NO_RAIL_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 
 export interface SmartPieces {
   readonly inserted: ReadonlyArray<NamedPieceCount>;
@@ -123,6 +125,7 @@ export interface TrackDragView {
   readonly straights: number;
   readonly curves: number;
   readonly smart: SmartPieces | null;
+  readonly mixedJoins: ReadonlyArray<RailMismatch>;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlock | null;
@@ -216,7 +219,6 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_CLEARING = (): ClearedBlock | null => null;
 const LOOP_BACK_PIECES = 4;
 
 interface MovedStroke {
@@ -256,6 +258,7 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
+      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
@@ -452,7 +455,6 @@ export class TrackDrag {
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
     private readonly skipOf: SmartSkipOf | null = null,
-    private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
     private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
@@ -476,10 +478,7 @@ export class TrackDrag {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
     const { clearance, support } = field;
     const startOwner = field.pieceOwner(start);
-    const cleared = this.clearedIn(field);
-    return cleared
-      ? { clearance, support, startOwner, cleared }
-      : { clearance, support, startOwner };
+    return { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
@@ -817,6 +816,7 @@ export class TrackDrag {
         straights,
         curves: moves.length - straights,
         smart: null,
+        mixedJoins: NO_RAIL_MISMATCHES,
         closure: this.closure,
         blocked: route.blocked,
         withheld: this.withheld,
