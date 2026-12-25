@@ -1087,6 +1087,10 @@ export const PalettePanel = memo(function PalettePanel({
   useEffect(() => {
     if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
   }, [libraryPlacer, snapshot.readOnly, offersParts]);
+  const offersSets = ranked.some((row) => row.kind === "set" && row.set.models.length > 0);
+  useEffect(() => {
+    if (!snapshot.readOnly && offersSets) palette.omrSetPlacer.warm();
+  }, [palette.omrSetPlacer, snapshot.readOnly, offersSets]);
 
   const runRow = (row: CatalogRow | undefined): boolean => {
     if (row === undefined) return false;
