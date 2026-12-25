@@ -1,4 +1,5 @@
 import { CHUNK_LDU, MM_PER_STUD, STUD_LDU, lduFromMm, mmFromLdu } from "@brr/math";
+import type { BoundsGrowth } from "../layout-kernel.ts";
 import type {
   AisleSide,
   EndMark,
@@ -189,23 +190,17 @@ export function mmRectFromWorld(region: PlanRegion, rect: LduRect): MmRect {
   };
 }
 
-function chunksToCover(gapLdu: number): number {
-  return gapLdu > 0 ? Math.ceil(gapLdu / CHUNK_LDU) : 0;
-}
+export type BoundsGrower = (room: LduRect, wanted: LduRect, step: number) => BoundsGrowth;
 
-export function regionAround(region: PlanRegion, rect: LduRect): PlanRegion {
-  const room = roomRect(region);
-  const shiftX = chunksToCover(room.minX - rect.minX);
-  const shiftZ = chunksToCover(room.minZ - rect.minZ);
-  if (shiftX === 0 && shiftZ === 0 && rect.maxX <= room.maxX && rect.maxZ <= room.maxZ) {
-    return region;
-  }
-  const shiftMmX = mmFromLdu(shiftX * CHUNK_LDU);
-  const shiftMmZ = mmFromLdu(shiftZ * CHUNK_LDU);
+function grownRegion(region: PlanRegion, rect: LduRect, growth: BoundsGrowth): PlanRegion {
+  const { lowStepsX, lowStepsZ, farPastX, farPastZ } = growth;
+  if (lowStepsX === 0 && lowStepsZ === 0 && !farPastX && !farPastZ) return region;
+  const shiftMmX = mmFromLdu(lowStepsX * CHUNK_LDU);
+  const shiftMmZ = mmFromLdu(lowStepsZ * CHUNK_LDU);
   const shifted: PlanRegion = {
     ...region,
-    originChunkX: region.originChunkX - shiftX,
-    originChunkZ: region.originChunkZ - shiftZ,
+    originChunkX: region.originChunkX - lowStepsX,
+    originChunkZ: region.originChunkZ - lowStepsZ,
   };
   const move = <T extends { readonly rect: MmRect }>(item: T): T => ({
     ...item,
@@ -232,11 +227,19 @@ export function regionAround(region: PlanRegion, rect: LduRect): PlanRegion {
   };
 }
 
-export function regionAroundEach(region: PlanRegion, list: "rooms" | "tables"): PlanRegion {
+export function regionAround(region: PlanRegion, rect: LduRect, grow: BoundsGrower): PlanRegion {
+  return grownRegion(region, rect, grow(roomRect(region), rect, CHUNK_LDU));
+}
+
+export function regionAroundEach(
+  region: PlanRegion,
+  list: "rooms" | "tables",
+  grow: BoundsGrower,
+): PlanRegion {
   let grown = region;
   for (let i = 0; i < region.footprint[list].length; i++) {
     const item = grown.footprint[list][i];
-    if (item) grown = regionAround(grown, mmRectInWorld(grown, item.rect));
+    if (item) grown = regionAround(grown, mmRectInWorld(grown, item.rect), grow);
   }
   return grown;
 }

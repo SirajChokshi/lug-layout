@@ -39,7 +39,29 @@
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 1,
     "resumedParts": 0,
-    "status": "baked"
+    "status": "baked",
+    "unseatable": {
+      "sites": [
+        {
+          "axis": [0.0,0.9659258262890684,0.25881904510252074],
+          "caps": 1,
+          "group": "peg",
+          "male": true,
+          "origin": [0.0,24.0,0.0],
+          "sections": [{"code":0,"length":6.0,"size":2.0}],
+          "slide": false
+        },
+        {
+          "axis": [0.0,0.9659258262890684,0.25881904510252074],
+          "caps": 1,
+          "group": "peg",
+          "male": true,
+          "origin": [0.0,48.0,0.0],
+          "sections": [{"code":0,"length":6.0,"size":2.0}],
+          "slide": false
+        }
+      ]
+    }
   },
   "request": {
     "library": {
@@ -78,6 +100,18 @@
     "request": {
       "authoredPoseParts": ["74746"],
       "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
+      "freeConnectors": [
+        {
+          "axis": [0.0,0.9659258262890683,0.25881904510252074],
+          "caps": 1,
+          "group": "peg",
+          "male": true,
+          "origin": [0.0,0.0,0.0],
+          "part": 0,
+          "sections": [{"code":0,"length":6.0,"size":2.0}],
+          "slide": false
+        }
+      ],
       "glyph": true,
       "keepParts": true,
       "omrAuthoringIdentification": true,

@@ -173,6 +173,8 @@ function freshLayoutKernel(): LayoutKernel {
   return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
 }
 
+const tableKernel = freshLayoutKernel();
+
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -203,7 +205,7 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
           partIndex: parts.map((_, i) => i),
           matrices: Float64Array.from(parts.flatMap(() => IDENTITY)),
         },
-        mating,
+        { kernel: tableKernel, shapes: mating.shapes },
         trackEnds,
       ),
     stud: shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [4]),
@@ -329,10 +331,13 @@ function boxVolumes(
     columnBottom[c] = Math.floor(bottom / PLATE_LDU);
     columnTop[c] = Math.ceil(top / PLATE_LDU);
   }
-  return FrozenVolumes.ofPlaceable({
-    cells: { cellX0, cellZ0, width, depth, columnBottom, columnTop, parts },
-    slabBoxes: new Float32Array(0),
-  });
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: { cellX0, cellZ0, width, depth, columnBottom, columnTop, parts },
+      slabBoxes: new Float32Array(0),
+    },
+    tableKernel,
+  );
 }
 
 function columns(
@@ -344,44 +349,47 @@ function columns(
   z0 = 0,
 ): FrozenVolumes {
   const count = width * depth;
-  return FrozenVolumes.ofPlaceable({
-    cells: {
-      cellX0: x0,
-      cellZ0: z0,
-      width,
-      depth,
-      columnBottom: new Int16Array(count),
-      columnTop: new Int16Array(count).fill(top / PLATE_LDU),
-      parts: boxCells(x0, z0, width, depth, [
-        [
-          x0 * STUD_LDU,
-          bottom,
-          z0 * STUD_LDU,
-          (x0 + width) * STUD_LDU,
-          top,
-          (z0 + depth) * STUD_LDU,
-        ],
-      ]),
-    },
-    slabBoxes:
-      bottom < 0
-        ? Float32Array.of(
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: {
+        cellX0: x0,
+        cellZ0: z0,
+        width,
+        depth,
+        columnBottom: new Int16Array(count),
+        columnTop: new Int16Array(count).fill(top / PLATE_LDU),
+        parts: boxCells(x0, z0, width, depth, [
+          [
             x0 * STUD_LDU,
             bottom,
             z0 * STUD_LDU,
             (x0 + width) * STUD_LDU,
-            0,
+            top,
             (z0 + depth) * STUD_LDU,
-          )
-        : new Float32Array(0),
-  });
+          ],
+        ]),
+      },
+      slabBoxes:
+        bottom < 0
+          ? Float32Array.of(
+              x0 * STUD_LDU,
+              bottom,
+              z0 * STUD_LDU,
+              (x0 + width) * STUD_LDU,
+              0,
+              (z0 + depth) * STUD_LDU,
+            )
+          : new Float32Array(0),
+    },
+    tableKernel,
+  );
 }
 
 function partsOf(
   boxes: ReadonlyArray<Box>,
   technic: ReadonlyArray<PartTechnic | null> = [],
 ): Parts {
-  const measured = partBoxes(boxes.flat());
+  const measured = partBoxes(boxes.flat(), tableKernel);
   return {
     boxes: measured,
     technic: FrozenTechnic.ofParts(
@@ -708,18 +716,21 @@ describe("PlacementSearch", () => {
     const solidBoxes = [[...baseplate], [...overhangingPlate]];
     const solid: Piece = {
       connectors: f.connectors([null, null]),
-      volumes: FrozenVolumes.ofPlaceable({
-        cells: {
-          cellX0: 0,
-          cellZ0: 0,
-          width: 2,
-          depth: 1,
-          columnBottom: Int16Array.of(0, 0),
-          columnTop: Int16Array.of(6, 0),
-          parts: boxCells(0, 0, 2, 1, solidBoxes),
+      volumes: FrozenVolumes.ofPlaceable(
+        {
+          cells: {
+            cellX0: 0,
+            cellZ0: 0,
+            width: 2,
+            depth: 1,
+            columnBottom: Int16Array.of(0, 0),
+            columnTop: Int16Array.of(6, 0),
+            parts: boxCells(0, 0, 2, 1, solidBoxes),
+          },
+          slabBoxes: Float32Array.from(baseplate),
         },
-        slabBoxes: Float32Array.from(baseplate),
-      }),
+        tableKernel,
+      ),
       parts: partsOf(solidBoxes),
     };
     place(f, OTHER, solid);
@@ -727,18 +738,21 @@ describe("PlacementSearch", () => {
       const boxes = [[0, 0, 0, STUD_LDU, pinTop * PLATE_LDU, STUD_LDU], ...slab];
       return {
         connectors: f.connectors(boxes.map(() => null)),
-        volumes: FrozenVolumes.ofPlaceable({
-          cells: {
-            cellX0: 0,
-            cellZ0: 0,
-            width: cells,
-            depth: 1,
-            columnBottom: new Int16Array(cells),
-            columnTop: Int16Array.from({ length: cells }, (_, c) => (c === 0 ? pinTop : 0)),
-            parts: boxCells(0, 0, cells, 1, boxes),
+        volumes: FrozenVolumes.ofPlaceable(
+          {
+            cells: {
+              cellX0: 0,
+              cellZ0: 0,
+              width: cells,
+              depth: 1,
+              columnBottom: new Int16Array(cells),
+              columnTop: Int16Array.from({ length: cells }, (_, c) => (c === 0 ? pinTop : 0)),
+              parts: boxCells(0, 0, cells, 1, boxes),
+            },
+            slabBoxes: Float32Array.from(slab.flat()),
           },
-          slabBoxes: Float32Array.from(slab.flat()),
-        }),
+          tableKernel,
+        ),
         parts: partsOf(boxes),
       };
     };
@@ -1607,18 +1621,21 @@ function ellPiece(f: Fixture): Piece {
   ];
   return {
     connectors: f.connectors([null, null]),
-    volumes: FrozenVolumes.ofPlaceable({
-      cells: {
-        cellX0: 0,
-        cellZ0: 0,
-        width: 2,
-        depth: 2,
-        columnBottom: new Int16Array(4),
-        columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-        parts: boxCells(0, 0, 2, 2, ellBoxes),
+    volumes: FrozenVolumes.ofPlaceable(
+      {
+        cells: {
+          cellX0: 0,
+          cellZ0: 0,
+          width: 2,
+          depth: 2,
+          columnBottom: new Int16Array(4),
+          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+          parts: boxCells(0, 0, 2, 2, ellBoxes),
+        },
+        slabBoxes: new Float32Array(0),
       },
-      slabBoxes: new Float32Array(0),
-    }),
+      tableKernel,
+    ),
     parts: partsOf(ellBoxes),
   };
 }
@@ -3663,7 +3680,9 @@ const noStuds = new WeakMap<SnapMating, StudSolids>();
 function studlessFor(mating: SnapMating): StudSolids {
   let studs = noStuds.get(mating);
   if (!studs) {
-    studs = studless(ModelConnectors.fromParts([], NO_INSTANCES, mating));
+    studs = studless(
+      ModelConnectors.fromParts([], NO_INSTANCES, { kernel: tableKernel, shapes: mating.shapes }),
+    );
     noStuds.set(mating, studs);
   }
   return studs;
@@ -3680,32 +3699,35 @@ function oneCell(local: FrozenVolumes, c: number): FrozenVolumes {
   const onPlates = bottom % PLATE_LDU === 0;
   const slice = (values: ArrayLike<number>, stride: number) =>
     Array.from({ length: (to - from) * stride }, (_, k) => values[from * stride + k] ?? 0);
-  return FrozenVolumes.ofPlaceable({
-    cells: {
-      cellX0: cellX,
-      cellZ0: cellZ,
-      width: 1,
-      depth: 1,
-      columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
-      columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
-      parts: {
-        start: Int32Array.of(0, to - from),
-        instance: Uint32Array.from(slice(parts.instance, 1)),
-        cellBox: Int16Array.from(slice(parts.cellBox, 4)),
-        heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+  return FrozenVolumes.ofPlaceable(
+    {
+      cells: {
+        cellX0: cellX,
+        cellZ0: cellZ,
+        width: 1,
+        depth: 1,
+        columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
+        columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
+        parts: {
+          start: Int32Array.of(0, to - from),
+          instance: Uint32Array.from(slice(parts.instance, 1)),
+          cellBox: Int16Array.from(slice(parts.cellBox, 4)),
+          heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+        },
       },
+      slabBoxes: onPlates
+        ? new Float32Array(0)
+        : Float32Array.of(
+            cellX * STUD_LDU,
+            bottom,
+            cellZ * STUD_LDU,
+            (cellX + 1) * STUD_LDU,
+            0,
+            (cellZ + 1) * STUD_LDU,
+          ),
     },
-    slabBoxes: onPlates
-      ? new Float32Array(0)
-      : Float32Array.of(
-          cellX * STUD_LDU,
-          bottom,
-          cellZ * STUD_LDU,
-          (cellX + 1) * STUD_LDU,
-          0,
-          (cellZ + 1) * STUD_LDU,
-        ),
-  });
+    tableKernel,
+  );
 }
 
 function cellBody(body: PlacementBody, c: number, mating: SnapMating): PlacementBody {
@@ -4540,6 +4562,7 @@ function sideStudPost(f: Fixture): Piece {
     volumes: columns(1, 1, 0, BRICK_LDU),
     parts: partsOf([[0, 0, 0, STUD_LDU, BRICK_LDU, STUD_LDU]]),
     studs: StudSolids.of({
+      kernel: tableKernel,
       instances: { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
       parts: [{ studPrimitiveIndex: Uint8Array.of(0), studMatrices: STUD_FACING_POS_X }],
       tables: [studs],

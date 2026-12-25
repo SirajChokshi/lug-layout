@@ -92,7 +92,12 @@ async function modelPair(name: string): Promise<ModelPair> {
 }
 
 class GeneratedWorld {
-  readonly chunks = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  readonly chunks = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   readonly live: LiveHandle[] = [];
 
   constructor(private readonly placeableOf: (refId: number) => Placeable) {}

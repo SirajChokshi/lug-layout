@@ -85,11 +85,18 @@ export interface TrackJoinCount {
 }
 
 export interface PlacementHost<Group> {
-  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
+  mateCounts(
+    report: MateReport,
+    held: ModelConnectors,
+    connected?: Connected,
+    pose?: LatticePose,
+  ): ReadonlyArray<HoverMateCount>;
+  slantedJoints(held: Connected, pose: LatticePose): number;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
+  unseatableRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
@@ -601,8 +608,8 @@ export class PlacementQuery<Group> {
       this.host.trackJoins(placeable, pose, track);
     }
     const magnet = magnetOffset(this.pick, pose);
-    const mates = this.host.mateCounts(this.mates, connected.model);
-    const joints = this.mates.jointCount;
+    const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
+    const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
     const blocked = joining ? null : offeredBlocked;
     const seam = this.host.seam(connected, pose, null);
     const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
@@ -635,8 +642,15 @@ export class PlacementQuery<Group> {
       ...(track.trackJoins > 0 ? this.host.mixedRails(placeable, pose) : null),
     };
     this.shown = shown;
+    const unseated =
+      joining || lifting || choice.accepted || joints > 0
+        ? null
+        : (this.host.unseatableRefusal(placeable, pose) ??
+          this.host.unseatableRefusal(placeable, this.pick));
     this.shownReason =
-      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+      joining || lifting
+        ? null
+        : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
     return shown.magnetised ? shown : null;
   }
 
@@ -658,8 +672,8 @@ export class PlacementQuery<Group> {
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
     this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates, connected.model);
-    const joints = this.mates.jointCount;
+    const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
+    const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const seam = this.movedSeam(subject, pose);
     const settled = stage !== "provisional" && !verdict.waits;
