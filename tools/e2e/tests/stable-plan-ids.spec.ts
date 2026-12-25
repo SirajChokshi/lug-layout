@@ -43,7 +43,10 @@ async function shownPlan(page: Page): Promise<ShownPlan> {
   const choice = page
     .getByRole("region", { name: "Print sheets" })
     .locator("select[name=sheet-set]");
-  const name = await panel.locator("> select option:checked").textContent();
+  const name = await panel
+    .getByRole("combobox", { name: "Active plan" })
+    .locator("option:checked")
+    .textContent();
   return {
     active: `${name} · ${await panel.getAttribute("data-active-plan")}`,
     sheets: await choice.locator("option").allTextContents(),
@@ -57,7 +60,7 @@ async function shownPlan(page: Page): Promise<ShownPlan> {
 }
 
 async function viewPlan(page: Page, name: string): Promise<ShownPlan> {
-  const choice = planPanel(page).locator("> select");
+  const choice = planPanel(page).getByRole("combobox", { name: "Active plan" });
   await choice.selectOption({ label: name });
   await expect(choice.locator("option:checked")).toHaveText(name);
   return shownPlan(page);
