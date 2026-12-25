@@ -1491,37 +1491,41 @@ fn wheel_sides<'p>(
 ) -> [SideWheels<'p>; 2] {
     let centre = line.centre_ldu();
     let mut sides: [Vec<(usize, &Piece)>; 2] = [Vec::new(), Vec::new()];
+    let mut spanning = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
         let triangles = y_up_triangles(&piece.triangles);
-        let along = |above: bool| {
-            triangles.iter().all(|triangle| {
-                triangle.points.iter().all(|point| {
-                    if above {
-                        point[line.axis] > centre
-                    } else {
-                        point[line.axis] < centre
-                    }
-                })
-            })
-        };
-        let side = if along(true) {
-            0
-        } else if along(false) {
-            1
-        } else {
-            continue;
-        };
         let surfaces = read_rolling(&triangles, roundness).surfaces;
-        if !surfaces.is_empty() && surfaces.iter().all(|surface| line.holds(surface)) {
-            sides[side].push((index, piece));
+        if surfaces.is_empty() || !surfaces.iter().all(|surface| line.holds(surface)) {
+            continue;
+        }
+        let mut along = triangles
+            .iter()
+            .flat_map(|triangle| triangle.points.map(|point| point[line.axis]));
+        if along.clone().all(|at| at > centre) {
+            sides[0].push((index, piece));
+        } else if along.all(|at| at < centre) {
+            sides[1].push((index, piece));
+        } else {
+            spanning.push((index, piece));
         }
     }
-    sides.map(|found| SideWheels {
-        first: found.first().map_or(usize::MAX, |&(index, _)| index),
-        reference: found.first().map_or([0.0; 3], |(_, first)| {
+    let one_side_bare = sides.iter().any(Vec::is_empty);
+    let in_one = one_side_bare && !spanning.is_empty();
+    let [above, below] = sides;
+    [(above, 1.0), (below, -1.0)].map(|(mut wheels, sign)| {
+        let mut reference = wheels.first().map_or([0.0; 3], |(_, first)| {
             line.onto(ldraw_point_to_y_up(origin(&first.matrix)))
-        }),
-        pieces: found.into_iter().map(|(_, piece)| piece).collect(),
+        });
+        if in_one {
+            reference = line.onto([0.0; 3]);
+            reference[line.axis] = centre + sign;
+            wheels.extend(&spanning);
+        }
+        SideWheels {
+            first: wheels.first().map_or(usize::MAX, |&(index, _)| index),
+            reference,
+            pieces: wheels.into_iter().map(|(_, piece)| piece).collect(),
+        }
     })
 }
 
@@ -1538,7 +1542,7 @@ fn measure_axle<L: Library>(
         Some(pieces) => Rc::new(pieces),
         None => geometry.pieces(&placed.part)?,
     };
-    let sides = wheel_sides(&pieces, line, roundness);
+    let mut sides = wheel_sides(&pieces, line, roundness);
     if sides.iter().any(|side| side.pieces.is_empty()) {
         return Err(VehicleError::UnseparatedWheels {
             part: placed.part.clone(),
@@ -1552,12 +1556,8 @@ fn measure_axle<L: Library>(
             part: placed.part.clone(),
         });
     }
-    let [leading, trailing] = &sides;
-    let (left, right) = if leading.first < trailing.first {
-        (leading, trailing)
-    } else {
-        (trailing, leading)
-    };
+    sides.sort_by_key(|side| side.first);
+    let [left, right] = &sides;
     let (a, b) = (
         placed.matrix.apply(left.reference),
         placed.matrix.apply(right.reference),
