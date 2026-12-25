@@ -29160,13 +29160,16 @@ it("keeps the hover and never restarts its search while the pointer moves within
   const settled = start?.placement ?? null;
   const published = publishedHovers(editor);
   const cells = new Set<string>([`${start?.x},${start?.z}`]);
+  const shown: Array<PlacementHover | null> = [];
   const clock = slowClock();
   try {
     for (const [rightPx, upPx] of SUB_CELL_OFFSETS_PX) {
       editor.pointerMove(rightPx * NDC_PER_PX_X, upPx * NDC_PER_PX_Y);
       const hover = editor.snapshot().hover;
       cells.add(`${hover?.x},${hover?.z}`);
+      shown.push(hover?.placement ?? null);
       await frame();
+      shown.push(editor.snapshot().hover?.placement ?? null);
     }
   } finally {
     clock.mockRestore();
@@ -29178,9 +29181,12 @@ it("keeps the hover and never restarts its search while the pointer moves within
     insideTheClamp: true,
   });
   expect({
-    published: published.length > 0,
-    allTheSettledHover: published.every((hover) => hover === settled),
-  }).toEqual({ published: true, allTheSettledHover: true });
+    shownTheSettledHover: shown.every((hover) => hover === settled),
+    publishedTheSettledHover: published.every((hover) => hover === settled),
+  }).toEqual({
+    shownTheSettledHover: true,
+    publishedTheSettledHover: true,
+  });
 }, 240_000);
 
 it("counts Technic, side-stud and track votes only where those finders propose a pose, over real modulars, a module and a set with track", async () => {
