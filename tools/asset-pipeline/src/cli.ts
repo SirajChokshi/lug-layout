@@ -1604,16 +1604,17 @@ async function bundleCommand(): Promise<void> {
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
   const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
   const libraryFiles = libraryFilesFile(
     lock.source,
-    await readLibraryPaths(libraryArchive, lock.source),
+    libraryPaths,
     await geometryClosure(
       studPrimitives(await readPrimitiveTable(primitiveTablePath)),
       new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
     ),
   );
   process.stdout.write(
-    `library files: ${libraryFiles.files.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+    `library files: ${libraryPaths.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
   );
   const outlines = await catalogPlanOutlines();
   const shared = {

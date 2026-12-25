@@ -1251,12 +1251,12 @@ export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
 
-export const LIBRARY_FILES_FORMAT = 2;
+export const LIBRARY_FILES_FORMAT = 3;
 
 export const LibraryFilesFile = v.strictObject({
   format: v.literal(LIBRARY_FILES_FORMAT),
   source: v.strictObject(BundleSource.entries),
-  files: v.pipe(v.array(v.string()), v.readonly()),
+  files: v.string(),
   texts: v.pipe(v.record(v.string(), v.string()), v.readonly()),
 });
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
@@ -3133,6 +3133,7 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+export { packSortedPaths, unpackSortedPaths } from "./sorted-paths.ts";
 export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
 
 export { ElementExistence, NO_ELEMENT_FAMILY, REBRICKABLE_ANY_COLOR } from "./element-existence.ts";
