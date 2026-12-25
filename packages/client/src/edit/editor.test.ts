@@ -11448,9 +11448,7 @@ it("constructs no typed array once warm while a group drag carries a builder's o
 it("box-selects a builder's own train by the layer of the track it stands on: taken while Base is locked, left out while its track's layer is locked", async () => {
   const { editor, backend, container, wagons } = await startTrainEditor([], null);
   const layers = container.get(LAYER_SERVICE);
-  const created = layers.create("Rails", "parts");
-  if (!created.ok) throw new Error("the layer wasn't created");
-  const rails = created.value;
+  const rails = createdLayer(layers, "Rails");
   layers.setActiveLayer(rails);
   drawOval(editor, backend);
   layers.setActiveLayer(BASE_LAYER_ID);
@@ -23173,15 +23171,14 @@ it("a group of my own models, one of them stopped from replacing the plates unde
 it("a group of my own modules held over plates on a locked layer is refused naming the locked plate after its overlap", async () => {
   const { editor, backend, frame, module, place, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
-  const created = layers.create("Locked", "parts");
-  if (!created.ok) throw new Error("the layer wasn't created");
-  layers.setActiveLayer(created.value);
+  const locked = createdLayer(layers, "Locked");
+  layers.setActiveLayer(locked);
   await place(BASEPLATE, -1280, 0);
   await place(BASEPLATE, -1920, 0);
   layers.setActiveLayer(BASE_LAYER_ID);
   await place(module, MODULE_AWAY_X, 0);
   await place(module, MODULE_AWAY_X - 640, 0);
-  layers.setLocked(created.value, true);
+  layers.setLocked(locked, true);
   const before = posesOf(editor);
   selectAt(editor, backend, MODULE_AWAY_X, 0);
   backend.aim(MODULE_AWAY_X - 640, 0);
@@ -23214,9 +23211,7 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
   const table = itemsOnLayers(editor);
-  const created = layers.create("Modules", "parts");
-  if (!created.ok) throw new Error("the layer wasn't created");
-  const modules = created.value;
+  const modules = createdLayer(layers, "Modules");
   layers.setLocked(BASE_LAYER_ID, true);
   const lockedPlatesHint = await hintAtCentre();
   const lockedPlates = await place(module, 0, 0);
