@@ -4,7 +4,6 @@ export const STUDIO_REASON = {
   ldrawText: "brick-studio:ldraw-text",
   notStudio: "brick-studio:not-studio",
   damaged: "brick-studio:damaged",
-  zip64: "brick-studio:zip64",
   encrypted: "brick-studio:encrypted",
   noModel: "brick-studio:no-model",
 } as const;

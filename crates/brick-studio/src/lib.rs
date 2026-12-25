@@ -14,7 +14,6 @@ use brick_ldraw::ldraw::{self, normalize_reference, Line};
 pub const STUDIO: PluginId = PluginId::new("brick-studio");
 pub const EMPTY: Code = Code::new(STUDIO, "empty");
 pub const INCOMPLETE: Code = Code::new(STUDIO, "incomplete");
-pub const ZIP64: Code = Code::new(STUDIO, "zip64");
 pub const LDRAW_TEXT: Code = Code::new(STUDIO, "ldraw-text");
 pub const NOT_STUDIO: Code = Code::new(STUDIO, "not-studio");
 pub const DAMAGED: Code = Code::new(STUDIO, "damaged");
@@ -75,9 +74,6 @@ impl StudioError {
                 Reason::new(LDRAW_TEXT).remedied(Remedy::new(IMPORT_AS_LDRAW))
             }
             StudioError::NotZip(ZipError::NotZip) => Reason::new(NOT_STUDIO),
-            StudioError::NotZip(ZipError::Zip64) => {
-                Reason::new(ZIP64).remedied(Remedy::new(RESAVE))
-            }
             StudioError::NotZip(_) => Reason::new(DAMAGED).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::Encrypted => Reason::new(ENCRYPTED).remedied(Remedy::new(RESAVE)),
             StudioError::NoModel { .. } => Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
@@ -87,9 +83,6 @@ impl StudioError {
     fn unreadable(bytes: &[u8], error: ZipError) -> StudioError {
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return StudioError::Empty;
-        }
-        if error == ZipError::Zip64 {
-            return StudioError::NotZip(error);
         }
         if error == ZipError::Truncated || bytes.starts_with(ZIP_LOCAL_HEADER) {
             return StudioError::Incomplete;
@@ -410,20 +403,6 @@ mod tests {
                 Reason::new(DAMAGED).remedied(Remedy::new(COPY_AGAIN)),
                 Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
             ]
-        );
-    }
-    #[test]
-    fn a_whole_zip64_archive_asks_for_a_resave_instead_of_a_new_copy() {
-        const DIRECTORY_OFFSET_FROM_THE_END: usize = 6;
-        let mut whole = archive(
-            &[("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],
-            0,
-        );
-        let offset = whole.len() - DIRECTORY_OFFSET_FROM_THE_END;
-        whole[offset..offset + 4].fill(0xff);
-        assert_eq!(
-            read_io(&whole).unwrap_err().reason(),
-            Reason::new(ZIP64).remedied(Remedy::new(RESAVE))
         );
     }
 
