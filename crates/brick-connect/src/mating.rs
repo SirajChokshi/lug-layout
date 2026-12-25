@@ -299,6 +299,22 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
     engaged.then_some(offset)
 }
 
+pub fn separate_receptors(a: &MatingFace, b: &MatingFace) -> bool {
+    let plain = |face: &MatingFace| {
+        face.gender == Gender::Female
+            && face.group.as_deref().is_none_or(str::is_empty)
+            && face
+                .sections
+                .iter()
+                .all(|section| matches!(section.code, ROUND | AXLE | SQUARE))
+    };
+    let open = |face: &MatingFace| SnapShape::new(0, false, None, &face.sections);
+    let (true, true, Ok(a), Ok(b)) = (plain(a), plain(b), open(a), open(b)) else {
+        return false;
+    };
+    !Mate::new(&a, &b).contains(0.0) && !Mate::new(&b, &a).contains(0.0)
+}
+
 pub struct Mate<'s> {
     male: &'s SnapShape,
     female: &'s SnapShape,

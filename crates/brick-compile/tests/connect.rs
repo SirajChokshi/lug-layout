@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use brick_compile::compile::stud_primitives_from_table;
 use brick_connect::{
-    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
-    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    mating_faces, Caps, Connector, FaceSection, Gender, Grid, Mate, MatingFace, Section,
+    SectionShape, Shape, SnapShape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
+    FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -1981,6 +1981,80 @@ fn a_face_already_held_gets_no_second_receptor() {
             ..
         }
     )));
+}
+
+#[test]
+fn a_bore_inside_a_wider_socket_is_a_receptor_of_its_own_and_a_second_reading_of_one_bore_is_not() {
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/socketed.dat", custom_plate(2, 2, &[])),
+            ("parts/reread.dat", custom_plate(2, 2, &[])),
+        ],
+    );
+    let centre = |sections: &str| {
+        format!("0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs={sections}] [pos=0 8 0]\n")
+    };
+    let shadow = with_parts(
+        pinned("ldcad-shadow"),
+        &[
+            ("parts/socketed.dat", centre("S 16 4")),
+            ("parts/reread.dat", centre("S 6 4")),
+        ],
+    );
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, tube_table()),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the pinned stud measures"),
+    );
+    let mut at_the_centre = |path: &str| -> Vec<MatingFace> {
+        let records = PartRecords::of(&extractor.extract(path));
+        records
+            .connectivity
+            .faces
+            .into_iter()
+            .chain(records.connectors.faces)
+            .filter(|face| face.gender == Gender::Female && face.origin == [0.0, -8.0, 0.0])
+            .collect()
+    };
+    let read = |faces: &[MatingFace]| -> Vec<(Source, u8, f64)> {
+        faces
+            .iter()
+            .map(|face| (face.source, face.sections[0].code, face.sections[0].size))
+            .collect()
+    };
+    let socketed = at_the_centre("parts/socketed.dat");
+    assert_eq!(
+        read(&socketed),
+        vec![
+            (Source::Shadow, SQUARE, 16.0),
+            (Source::Inferred, ROUND, 6.0)
+        ]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/reread.dat")),
+        vec![(Source::Shadow, SQUARE, 6.0)]
+    );
+    let stud = SnapShape::new(
+        CAP_ROOT,
+        false,
+        None,
+        &[FaceSection {
+            code: ROUND,
+            size: 6.0,
+            length: 4.0,
+        }],
+    )
+    .expect("a stud");
+    let grips: Vec<bool> = socketed
+        .iter()
+        .map(|face| {
+            let receptor = SnapShape::of_face(face).expect("a readable receptor");
+            Mate::new(&stud, &receptor).offsets().contains(0)
+        })
+        .collect();
+    assert_eq!(grips, vec![false, true]);
 }
 
 #[test]

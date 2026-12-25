@@ -19,8 +19,8 @@ pub mod technic;
 use std::collections::{HashMap, HashSet};
 
 use brick_connect::{
-    column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
-    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
+    column, direction_code, joined_pieces, mating_faces, separate_receptors, Bounding, Connector,
+    Gender, Grid, MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
 };
 use brick_ldraw::library::Library;
 use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
@@ -442,27 +442,50 @@ fn anchor_and_face_keys(connector: &Connector) -> Vec<SlotKey> {
     keys
 }
 
+fn a_receptor_of_its_own(holder: &Connector, candidate: &Connector) -> bool {
+    let (Ok(held), Ok(found)) = (mating_faces(holder), mating_faces(candidate)) else {
+        return false;
+    };
+    let mut sharing = found
+        .iter()
+        .flat_map(|face| {
+            held.iter()
+                .filter(move |holder| face_slot(holder) == face_slot(face))
+                .map(move |holder| (holder, face))
+        })
+        .peekable();
+    sharing.peek().is_some() && sharing.all(|(holder, face)| separate_receptors(holder, face))
+}
+
 fn merge(
     extraction: &mut Extraction,
     candidates: Vec<Connector>,
     keys: fn(&Connector) -> Vec<SlotKey>,
 ) {
-    let mut occupied: HashMap<SlotKey, Occupant> = HashMap::new();
+    let mut occupied: HashMap<SlotKey, Vec<Occupant>> = HashMap::new();
     for (index, connector) in extraction.connectors.iter().enumerate() {
         for key in keys(connector) {
-            occupied.entry(key).or_insert(Occupant::Tier(index));
+            occupied.entry(key).or_default().push(Occupant::Tier(index));
         }
     }
     for connector in &extraction.suppressed {
         for key in keys(connector) {
-            occupied.entry(key).or_insert(Occupant::Cleared);
+            occupied.entry(key).or_default().push(Occupant::Cleared);
         }
     }
     for candidate in candidates {
         let candidate_keys = keys(&candidate);
         let holder = candidate_keys
             .iter()
-            .find_map(|key| occupied.get(key).copied());
+            .filter_map(|key| occupied.get(key))
+            .flatten()
+            .copied()
+            .find(|occupant| match occupant {
+                Occupant::Tier(index) => {
+                    !a_receptor_of_its_own(&extraction.connectors[*index], &candidate)
+                }
+                Occupant::Cleared => true,
+            });
         match holder {
             Some(Occupant::Tier(index)) => {
                 let kept = &mut extraction.connectors[index];
@@ -482,7 +505,7 @@ fn merge(
             None => {
                 let index = extraction.connectors.len();
                 for key in candidate_keys {
-                    occupied.insert(key, Occupant::Tier(index));
+                    occupied.entry(key).or_default().push(Occupant::Tier(index));
                 }
                 extraction.connectors.push(candidate);
             }
