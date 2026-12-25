@@ -170,3 +170,33 @@ fn every_truncation_of_a_bake_request_is_refused_without_trapping() {
         );
     }
 }
+
+#[cfg(feature = "studio")]
+#[test]
+fn a_studio_file_whose_text_outgrows_the_reply_header_is_refused_as_too_large() {
+    let sent = |header_bytes: usize| {
+        let archive = brick_studio::StudioArchive {
+            entry: "model.ldr".to_string(),
+            ldraw: "\u{1}".repeat(100),
+            studio_version: None,
+            converted_lines: 0,
+            unconverted_lines: Vec::new(),
+            bricklink_ids: std::collections::BTreeMap::new(),
+            custom_parts: Vec::new(),
+            custom_files: Vec::new(),
+        };
+        Reply::parse(&crate::frame::respond(
+            &crate::session::studio_read(archive, header_bytes),
+            &[],
+        ))
+    };
+    let read = sent(1024);
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let refused = sent(512);
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    assert_eq!(
+        refused.header["reason"]["code"], "brick-studio:too-large",
+        "{}",
+        refused.header
+    );
+}

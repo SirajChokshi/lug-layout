@@ -64,12 +64,15 @@ pub enum StudioError {
     NotZip(ZipError),
     Encrypted,
     NoModel { entries: Vec<String> },
+    TooLong,
 }
 
 impl StudioError {
     pub fn reason(&self) -> Reason {
         match self {
-            StudioError::NotZip(ZipError::TooLarge { .. }) => Reason::new(TOO_LARGE),
+            StudioError::NotZip(ZipError::TooLarge { .. }) | StudioError::TooLong => {
+                Reason::new(TOO_LARGE)
+            }
             StudioError::Empty => Reason::new(EMPTY).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::Incomplete => Reason::new(INCOMPLETE).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::LdrawText => {
@@ -123,6 +126,10 @@ impl std::fmt::Display for StudioError {
                 "the .io file has no {} (entries: {})",
                 MODEL_ENTRIES.join(" or "),
                 entries.join(", ")
+            ),
+            StudioError::TooLong => write!(
+                f,
+                "the .io file's model and custom parts are too long to hand to the importer"
             ),
         }
     }
