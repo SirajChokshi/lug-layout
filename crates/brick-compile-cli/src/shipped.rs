@@ -175,6 +175,7 @@ pub fn palette_model<'a>(
         errata,
         options: BakeOptions {
             omr_authoring_identification,
+            flexible_donors: Some(crate::flexible_donors()),
             ..BakeOptions::default()
         },
     })
