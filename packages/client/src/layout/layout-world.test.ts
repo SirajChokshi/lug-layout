@@ -10,9 +10,8 @@ import {
 import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const bundle = new URL("../../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const TECHNIC_BRICK = "ldraw:3701";
@@ -65,13 +64,9 @@ function changed(
   return { count, shape, gender, origin, axis, [column]: copy };
 }
 
-async function kernel() {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-}
-
 describe("faces through the brick-layout module's world", () => {
   it("loads the faces with an origin of official parts and of a model built from them", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const shapes = new SnapShapes();
     const brick = await table(TECHNIC_BRICK, shapes);
     const short = await table(TECHNIC_BRICK_SHORT, shapes);
@@ -102,7 +97,7 @@ describe("faces through the brick-layout module's world", () => {
   });
 
   it("places and unplaces loaded parts, refuses what the world can't hold, and proposes and counts nothing with no bridge, for the world or a held part at one pose or many", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const shapes = new SnapShapes();
     const brick = await table(TECHNIC_BRICK, shapes);
     const short = await table(TECHNIC_BRICK_SHORT, shapes);
@@ -132,7 +127,7 @@ describe("faces through the brick-layout module's world", () => {
   });
 
   it("refuses a pose past its reach when placing any part, faceless or not, holding or counting, and a face past it when loading, where a part at the last stud in reach is placed and counted", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const shapes = new SnapShapes();
     const brick = await table(TECHNIC_BRICK, shapes);
     layout.partLoad(1, brick, shapes);

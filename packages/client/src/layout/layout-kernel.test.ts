@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EngineModuleUnreachable, type EngineModuleSources } from "../engine/engine-modules.ts";
 import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
-import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutExportsOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const NO_SUCH_SOLVER = 99;
 const SPARSE_PART = 3;
@@ -42,10 +43,6 @@ function twoConnectorsStarting(starts: readonly number[]) {
   };
 }
 
-async function kernel() {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-}
-
 function installer(engine?: EngineModuleSources) {
   const container = new Container();
   container.load(
@@ -59,17 +56,8 @@ function installer(engine?: EngineModuleSources) {
 }
 
 describe("the brick-layout module through its driver", () => {
-  it("lists the plugins the module registers", async () => {
-    const layout = await kernel();
-    expect(layout.plugins).toEqual([
-      { id: "pins", format: 1 },
-      { id: "roads", format: 1 },
-      { id: "track", format: 1 },
-    ]);
-  });
-
   it("refuses a part key past 2^53 - 1 before the module sees it", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const shapes = new SnapShapes();
     expect(() => layout.partLoad(2 ** 53, NO_FACES, shapes)).toThrow(RangeError);
     expect(() => layout.partLoad(-1, NO_FACES, shapes)).toThrow(RangeError);
@@ -78,7 +66,7 @@ describe("the brick-layout module through its driver", () => {
   });
 
   it("names a volume world it has dropped or never made, rather than a stud lattice status", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const dropped = layout.volumesNew();
     const neverMade = dropped + 1;
     layout.volumesDrop(dropped);
@@ -105,7 +93,7 @@ describe("the brick-layout module through its driver", () => {
   });
 
   it("refuses a connection solver it never made", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     layout.solverNew(["studs", "sparse"]);
 
     expect(() => layout.solverVotes(NO_SUCH_SOLVER, SPARSE_PART, ORIGIN, ALL_VOTES)).toThrow(
@@ -114,7 +102,7 @@ describe("the brick-layout module through its driver", () => {
   });
 
   it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const solver = layout.solverNew(["sparse"]);
     layout.mirror(oneRoundShape());
     const load = (starts: readonly number[]) => () =>
@@ -131,7 +119,7 @@ describe("the brick-layout module through its driver", () => {
   });
 
   it("refuses a rest pose past the module's reach, where a part at the origin is placed and rested on", async () => {
-    const layout = await kernel();
+    const layout = await layoutKernelForTests();
     const index = layout.restNew();
     const far = { x: PAST_REACH_LDU, z: 0, yPlates: 1, rot: 0 };
     const refusal = "the layout module's rest faces refused a pose past their reach";
@@ -160,7 +148,7 @@ describe("the brick-layout module through its driver", () => {
   it("loads the module again on the next install after a load that couldn't reach it, and keeps it once loaded", async () => {
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-    const loaded = await kernel();
+    const loaded = await layoutKernelForTests();
     let loads = 0;
     container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({
       load: async () => {

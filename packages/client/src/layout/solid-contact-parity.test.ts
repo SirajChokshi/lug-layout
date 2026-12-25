@@ -10,14 +10,13 @@ import {
   type LayoutKernel,
   type PartSolid,
 } from "@brr/domain";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { PLACEABLE_CATALOG } from "../tokens.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const TRACK_PARTS: ReadonlyArray<string> = ["ldraw:74746", "ldraw:53401"];
 const MODEL = "omr:10133-1";
@@ -392,10 +391,7 @@ function judged(kernel: LayoutKernel, cases: ReadonlyArray<Case>) {
 }
 
 it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test does", async () => {
-  const [{ solids, parts }, kernel] = await Promise.all([
-    realSolids(),
-    engineModuleBytes("layout").then((bytes) => layoutKernelOf(new WebAssembly.Module(bytes))),
-  ]);
+  const [{ solids, parts }, kernel] = await Promise.all([realSolids(), layoutKernelForTests()]);
   const random = seeded(SEED);
   const cases: Case[] = [];
   for (const a of parts) {

@@ -1,19 +1,12 @@
 import { expect, it } from "vitest";
 import { MODEL_SEGMENT, NO_ROW, PlanRows } from "./plan-rows.ts";
+import { lcg } from "../random.test-support.ts";
 
 const OPERATIONS = 120_000;
 const PHASE = 20_000;
 const LOW_LIVE = 2000;
 const HIGH_LIVE = 8000;
 const FULL_CHECK_EVERY = 997;
-
-function lcg(seed: number): (n: number) => number {
-  let state = seed >>> 0;
-  return (n) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % n;
-  };
-}
 
 it("finds every live model row, and no removed one, through long probe clusters near the load limit", () => {
   const rows = new PlanRows();
@@ -30,7 +23,7 @@ it("finds every live model row, and no removed one, through long probe clusters 
       rowOf.set(id, rows.add(MODEL_SEGMENT, id, id));
       continue;
     }
-    const at = next(keys.length);
+    const at = next() % keys.length;
     const id = keys[at] ?? 0;
     keys[at] = keys[keys.length - 1] ?? 0;
     keys.pop();

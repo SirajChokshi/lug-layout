@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { setTimeout as wait } from "node:timers/promises";
 import { git, output } from "./git.ts";
 
 export interface PullRequest {
@@ -6,13 +7,8 @@ export interface PullRequest {
   readonly state: string;
   readonly draft: boolean;
   readonly title: string;
-  readonly body: string | null;
-  readonly head: {
-    readonly sha: string;
-    readonly ref: string;
-    readonly repo: { readonly full_name: string } | null;
-  };
-  readonly base: { readonly ref: string; readonly repo: { readonly full_name: string } };
+  readonly head: { readonly sha: string };
+  readonly base: { readonly ref: string };
 }
 
 interface CheckRun {
@@ -20,7 +16,29 @@ interface CheckRun {
   readonly started_at: string;
 }
 
+export interface WorkflowRun {
+  readonly id: number;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly html_url: string;
+}
+
+interface Job {
+  readonly name: string;
+  readonly conclusion: string | null;
+}
+
+interface Label {
+  readonly name: string;
+}
+
+export type RunEvent = "push" | "pull_request";
+
 const CHECK = "check";
+const WORKFLOW = "pr.yml";
+const MAIN_STILL_SETTLING = /Base branch was modified|not mergeable/i;
+const MERGE_ATTEMPTS = 8;
+const MERGE_RETRY_MS = 4_000;
 const SLUG = /([^/:]+\/[^/]+?)(?:\.git)?$/;
 
 function slug(): string {
@@ -33,12 +51,13 @@ function read<T>(path: string): T {
   return JSON.parse(output("gh", ["api", `repos/${slug()}/${path}`])) as T;
 }
 
-function send(method: "PATCH" | "PUT", path: string, body: object): void {
+function send(method: "PUT" | "POST" | "DELETE", path: string, body: object): string {
   const sent = spawnSync("gh", ["api", "-X", method, `repos/${slug()}/${path}`, "--input", "-"], {
     encoding: "utf8",
     input: JSON.stringify(body),
   });
   if (sent.status !== 0) throw new Error(`${method} ${path} failed: ${sent.stdout}${sent.stderr}`);
+  return sent.stdout;
 }
 
 export function openPullRequestOf(branch: string): PullRequest | undefined {
@@ -50,16 +69,60 @@ export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
 }
 
-export function setBody(number: number, body: string): void {
-  send("PATCH", `pulls/${number}`, { body });
-}
+export type MergeMethod = "squash" | "merge";
 
-export function squash(number: number, sha: string, title: string, message: string): void {
-  send("PUT", `pulls/${number}/merge`, {
+export async function merge(
+  number: number,
+  sha: string,
+  method: MergeMethod,
+  title: string,
+  message: string,
+): Promise<string> {
+  const body = {
     sha,
-    merge_method: "squash",
+    merge_method: method,
     commit_title: `${title} (#${number})`,
     commit_message: message,
+  };
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const answer = send("PUT", `pulls/${number}/merge`, body);
+      return (JSON.parse(answer) as { readonly sha: string }).sha;
+    } catch (error) {
+      const settling = error instanceof Error && MAIN_STILL_SETTLING.test(error.message);
+      if (!settling || attempt === MERGE_ATTEMPTS) throw error;
+      await wait(MERGE_RETRY_MS);
+    }
+  }
+}
+
+export function labelAgain(number: number, label: string): void {
+  const labels = read<ReadonlyArray<Label>>(`issues/${number}/labels?per_page=100`);
+  if (labels.some(({ name }) => name === label)) {
+    send("DELETE", `issues/${number}/labels/${encodeURIComponent(label)}`, {});
+  }
+  send("POST", `issues/${number}/labels`, { labels: [label] });
+}
+
+export function newestRun(commit: string, event: RunEvent): WorkflowRun | undefined {
+  const { workflow_runs: runs } = read<{ readonly workflow_runs: ReadonlyArray<WorkflowRun> }>(
+    `actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&event=${event}&per_page=100`,
+  );
+  return runs.toSorted((a, b) => b.id - a.id)[0];
+}
+
+export function failedJobs(run: number): ReadonlyArray<string> {
+  const { jobs } = read<{ readonly jobs: ReadonlyArray<Job> }>(
+    `actions/runs/${run}/jobs?filter=latest&per_page=100`,
+  );
+  return jobs
+    .filter(({ conclusion }) => conclusion === "failure" || conclusion === "timed_out")
+    .map(({ name }) => name);
+}
+
+export function stop(run: number): void {
+  spawnSync("gh", ["api", "-X", "POST", `repos/${slug()}/actions/runs/${run}/cancel`], {
+    stdio: "ignore",
   });
 }
 

@@ -36,11 +36,6 @@ function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array 
 export const NO_CELL = -1;
 
 export class FrozenVolumes implements RestModel {
-  readonly #cellX: Int32Array;
-  readonly #cellZ: Int32Array;
-  readonly #bottomLdu: Int32Array;
-  readonly #topLdu: Int32Array;
-  readonly #partsAt: Int32Array;
   #cellAt: Int32Array | null = null;
   readonly turn = 0;
   readonly sixteenthsUp = 0;
@@ -51,40 +46,14 @@ export class FrozenVolumes implements RestModel {
     readonly maxCellX: number,
     readonly maxCellZ: number,
     readonly count: number,
-    cellX: Int32Array,
-    cellZ: Int32Array,
-    bottomLdu: Int32Array,
-    topLdu: Int32Array,
-    partsAt: Int32Array,
+    readonly cellX: ArrayLike<number>,
+    readonly cellZ: ArrayLike<number>,
+    readonly bottomLdu: ArrayLike<number>,
+    readonly topLdu: ArrayLike<number>,
+    readonly partsAt: ArrayLike<number>,
     readonly parts: CellParts,
     readonly road: RoadSurface | null,
-  ) {
-    this.#cellX = cellX;
-    this.#cellZ = cellZ;
-    this.#bottomLdu = bottomLdu;
-    this.#topLdu = topLdu;
-    this.#partsAt = partsAt;
-  }
-
-  get cellX(): ArrayLike<number> {
-    return this.#cellX;
-  }
-
-  get cellZ(): ArrayLike<number> {
-    return this.#cellZ;
-  }
-
-  get bottomLdu(): ArrayLike<number> {
-    return this.#bottomLdu;
-  }
-
-  get topLdu(): ArrayLike<number> {
-    return this.#topLdu;
-  }
-
-  get partsAt(): ArrayLike<number> {
-    return this.#partsAt;
-  }
+  ) {}
 
   cellAt(cellX: number, cellZ: number): number {
     const width = this.maxCellX - this.minCellX + 1;
@@ -97,7 +66,7 @@ export class FrozenVolumes implements RestModel {
 
   private cellGrid(width: number): Int32Array {
     const grid = new Int32Array(width * (this.maxCellZ - this.minCellZ + 1)).fill(NO_CELL);
-    for (let n = 0; n < this.count; n++) grid[this.#partsAt[n] ?? 0] = n;
+    for (let n = 0; n < this.count; n++) grid[this.partsAt[n] ?? 0] = n;
     return grid;
   }
 

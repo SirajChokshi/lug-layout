@@ -57,7 +57,6 @@ export interface PaletteTerms {
 
 interface IndexedEntry {
   readonly entry: PaletteEntry;
-  readonly order: number;
   readonly numbers: ReadonlyArray<string>;
   readonly words: ReadonlyArray<string>;
   readonly phrases: ReadonlyArray<ReadonlyArray<string>>;
@@ -383,7 +382,7 @@ export class PaletteIndex {
       ...entry,
       items: entry.items.toSorted((a, b) => rankOf(a) - rankOf(b)),
     }));
-    this.indexed = sorted.map((entry, order) => {
+    this.indexed = sorted.map((entry) => {
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
       const named = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
@@ -394,7 +393,6 @@ export class PaletteIndex {
       const phrases = [...named, ...filed];
       return {
         entry,
-        order,
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...(first?.aliases ?? []).map(normalizedSearchText),
@@ -503,14 +501,9 @@ export class PaletteIndex {
     if (terms.length === 0) {
       return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0, quality: "exact" }));
     }
-    const hits: Array<PaletteHit & { readonly order: number }> = [];
-    for (const indexed of pool) {
-      const hit = this.match(indexed, terms);
-      if (hit) hits.push({ ...hit, order: indexed.order });
-    }
-    return hits
-      .toSorted((a, b) => b.score - a.score || a.order - b.order)
-      .map(({ entry, items, score, quality }) => ({ entry, items, score, quality }));
+    return pool
+      .flatMap((indexed) => this.match(indexed, terms) ?? [])
+      .toSorted((a, b) => b.score - a.score);
   }
 
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {

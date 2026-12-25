@@ -1,13 +1,12 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import type { CellVolumes, LatticePose } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
 import type { HeldCells, IBodyIndex } from "../connect/body-index.ts";
 import { KernelBodyIndex } from "./kernel-body-index.ts";
 import { PosedCells } from "../connect/posed-cells.ts";
 import { BARE_MATING, bareBody, cellVolumes } from "./boxed-volumes.test-support.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const QUERY_WINDOWS = { windowCalls: 2_000, warmWindows: 2, windows: 12 };
 const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
@@ -50,7 +49,7 @@ function standingQueries(index: IBodyIndex) {
 }
 
 it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath", async () => {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  const kernel = await layoutKernelForTests();
   const quiet = Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET);
 
   expect(standingQueries(new KernelBodyIndex(kernel, BARE_MATING))).toEqual({

@@ -21,8 +21,6 @@ export interface OmrSetSearchView {
   readonly sets: number;
   readonly modelled: number;
   readonly withoutModel: number;
-  readonly filter: OmrSetFilter;
-  readonly browsing: boolean;
   readonly themes: ReadonlyArray<OmrThemeChoice>;
   readonly subthemes: ReadonlyArray<OmrThemeChoice>;
   readonly error: string | null;
@@ -59,8 +57,6 @@ export class OmrSetSearch implements IOmrSetSearch {
     sets: 0,
     modelled: 0,
     withoutModel: 0,
-    filter: ANY_OMR_SET,
-    browsing: false,
     themes: NO_THEMES,
     subthemes: NO_THEMES,
     error: null,
@@ -149,21 +145,20 @@ export class OmrSetSearch implements IOmrSetSearch {
     const known = {
       sets: index?.size ?? 0,
       modelled: index?.modelled ?? 0,
-      filter,
       themes: index?.themes([]) ?? NO_THEMES,
       subthemes: index !== null && root !== undefined ? index.themes([root]) : NO_THEMES,
       error: null,
     };
     const idle = { query: text, status: "idle", hits: [], total: 0, withoutModel: 0 } as const;
-    if (index === null) return { ...idle, ...known, browsing: false };
+    if (index === null) return { ...idle, ...known };
     if (text.length >= MIN_QUERY_LENGTH) {
-      if (!index.searchable) return { ...idle, ...known, status: "loading", browsing: false };
+      if (!index.searchable) return { ...idle, ...known, status: "loading" };
       const found = index.search(this.query, OMR_SET_RESULT_LIMIT, this.inCatalog, filter);
-      return { query: text, status: "ready", ...found, ...known, browsing: false };
+      return { query: text, status: "ready", ...found, ...known };
     }
-    if (filter.theme.length === 0) return { ...idle, ...known, browsing: false };
+    if (filter.theme.length === 0) return { ...idle, ...known };
     const browsed = index.browse(filter, OMR_SET_RESULT_LIMIT, this.inCatalog);
-    return { query: text, status: "ready", ...browsed, ...known, browsing: true };
+    return { query: text, status: "ready", ...browsed, ...known };
   }
 
   private set(next: OmrSetSearchView): void {

@@ -249,8 +249,7 @@ export class OmrSetIndex {
       (a, b) =>
         Number(b.models.length > 0) - Number(a.models.length > 0) ||
         b.score - a.score ||
-        (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
-        a.set - b.set,
+        (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0),
     );
     return {
       hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {

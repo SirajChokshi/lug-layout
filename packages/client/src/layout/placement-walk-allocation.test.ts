@@ -70,73 +70,36 @@ async function walksOverTheScene() {
 }
 
 it(
-  "aims the assist walk of a held Technic brick by real pins, a user's siding by laid track and a user's road layout at a new window every call, held turn and turn probe alike, allocating nothing once warm",
-  async () => {
-    const { search, window, aimNext } = await walksOverTheScene();
-    const choice = placementChoice();
-    let walking = 0;
-    const windows = allocationWindows(
-      () => {
-        const body = aimNext();
-        if (search.begin(body, window, TABLE_Y_PLATES, null, choice) !== SETTLED_AT_ONCE) {
-          walking++;
-        }
-      },
-      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-    );
-    expect({ windows, walkedSome: walking > 0 }).toEqual({
-      windows: Array.from({ length: WINDOWS }, () => NOTHING),
-      walkedSome: true,
-    });
-  },
-  ALLOCATION_TIMEOUT_MS,
-);
-
-it(
-  "advances those walks a few pauses at a time until each settles, the cover and the walk alike, allocating nothing once warm",
-  async () => {
-    const { search, window, aimNext } = await walksOverTheScene();
-    const choice = placementChoice();
-    let steps = 0;
-    let moved = 0;
-    const windows = allocationWindows(
-      () => {
-        const body = aimNext();
-        const ticket = search.begin(body, window, TABLE_Y_PLATES, null, choice);
-        if (ticket === SETTLED_AT_ONCE) return;
-        while (search.step(ticket, PAUSES) === "running") steps++;
-        if (choice.x !== window.x || choice.z !== window.z) moved++;
-      },
-      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-    );
-    expect({ windows, slicedSome: steps > 0, movedSome: moved > 0 }).toEqual({
-      windows: Array.from({ length: WINDOWS }, () => NOTHING),
-      slicedSome: true,
-      movedSome: true,
-    });
-  },
-  ALLOCATION_TIMEOUT_MS,
-);
-
-it(
-  "advances those walks against a deadline already past, asking the host at every pause whether to stop, until each settles, allocating nothing once warm on a whole-number clock, since Node's performance.now() boxes each read",
+  "walks a held Technic brick, a user's siding and a user's road layout at a new window every call until each settles, a few pauses at a time and against a passed deadline in turn, allocating nothing once warm on a whole-number clock, since Node's performance.now() boxes each read",
   async () => {
     const { search, window, aimNext } = await walksOverTheScene();
     Object.defineProperty(performance, "now", { configurable: true, value: () => WHOLE_CLOCK_MS });
     const choice = placementChoice();
+    let call = 0;
+    let steps = 0;
     let slices = 0;
+    let moved = 0;
     const windows = allocationWindows(
       () => {
-        const body = aimNext();
-        const ticket = search.begin(body, window, TABLE_Y_PLATES, null, choice);
+        const byDeadline = (call++ >> 1) % 2 === 1;
+        const ticket = search.begin(aimNext(), window, TABLE_Y_PLATES, null, choice);
         if (ticket === SETTLED_AT_ONCE) return;
-        while (search.advance(ticket, DEADLINE_PASSED) === "running") slices++;
+        if (byDeadline) while (search.advance(ticket, DEADLINE_PASSED) === "running") slices++;
+        else while (search.step(ticket, PAUSES) === "running") steps++;
+        if (choice.x !== window.x || choice.z !== window.z) moved++;
       },
       { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
     );
-    expect({ windows, slicedSome: slices > 0 }).toEqual({
+    expect({
+      windows,
+      steppedSome: steps > 0,
+      slicedSome: slices > 0,
+      movedSome: moved > 0,
+    }).toEqual({
       windows: Array.from({ length: WINDOWS }, () => NOTHING),
+      steppedSome: true,
       slicedSome: true,
+      movedSome: true,
     });
   },
   ALLOCATION_TIMEOUT_MS,

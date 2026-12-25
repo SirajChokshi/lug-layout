@@ -1,5 +1,3 @@
-import { STUD_LDU } from "@brr/math";
-import type { ItemSize } from "../edit/size-labels.ts";
 import { LINK_PROGRESS_SHARE } from "@brr/catalog";
 import type { BundleSearchHit } from "@brr/schema/catalog-api";
 import { Container } from "inversify";
@@ -8,14 +6,11 @@ import { mainThreadModules } from "../client.module.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import { CATALOG_SEARCH } from "../tokens.ts";
 import type { ICatalogSearch } from "./catalog-search.ts";
+import { catalogItemView } from "./catalog-item-view.test-support.ts";
 import { LibraryQuery } from "./library-query.ts";
 import { PaletteIndex } from "./palette-index.ts";
 import { paletteResults } from "./palette-results.ts";
 import { silentPeers } from "./silent-peers.test-support.ts";
-
-function studField(wide: number, deep: number): ItemSize {
-  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
-}
 
 const workerBase = "https://catalog.test";
 const bundleBase = "https://bundle.test";
@@ -25,7 +20,7 @@ const TAN = { code: 19, name: "Tan", rgb: "#E4CD9E" };
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 
 function baseplate(color: CatalogItemView["color"] & object): CatalogItemView {
-  return {
+  return catalogItemView(32, 32, {
     id: `ldraw:3811@${color.code}`,
     label: `3811 Baseplate 32 x 32, ${color.name}`,
     group: "ldraw:3811",
@@ -33,23 +28,10 @@ function baseplate(color: CatalogItemView["color"] & object): CatalogItemView {
     groupLabel: "3811 Baseplate 32 x 32",
     color,
     kind: "baseplate",
-    parts: 1,
-    studsWide: 32,
-    studsDeep: 32,
-    size: studField(32, 32),
-    thumbnail: null,
-    aliases: [],
-    elements: [],
-    displayColor: false,
-    draggable: true,
-    toggleable: false,
-    listedUnder: null,
-    customParts: 0,
-    shelf: null,
-  };
+  });
 }
 
-const crossroads: CatalogItemView = {
+const crossroads: CatalogItemView = catalogItemView(48, 48, {
   id: "ldraw:2358p02@72",
   label: "2358p02 Baseplate 48 x 48 Road Crossroads, Dark_Bluish_Grey",
   group: "ldraw:2358p02",
@@ -57,20 +39,7 @@ const crossroads: CatalogItemView = {
   groupLabel: "2358p02 Baseplate 48 x 48 Road Crossroads",
   color: { code: 72, name: "Dark_Bluish_Grey", rgb: "#6C6E68" },
   kind: "road-plate",
-  parts: 1,
-  studsWide: 48,
-  studsDeep: 48,
-  size: studField(48, 48),
-  thumbnail: null,
-  aliases: [],
-  elements: [],
-  displayColor: false,
-  draggable: true,
-  toggleable: false,
-  listedUnder: null,
-  customParts: 0,
-  shelf: null,
-};
+});
 
 const index = new PaletteIndex([baseplate(TAN), baseplate(GREEN), crossroads]);
 
@@ -161,7 +130,6 @@ describe("palette search through the catalog Worker", () => {
       ["ldraw:3811", ["ldraw:3811@19", "ldraw:3811@2"]],
       ["ldraw:2358p02", ["ldraw:2358p02@72"]],
     ]);
-    expect(results.remoteOnly.map((hit) => hit.id)).toEqual(["ldraw:44336p03@72"]);
     expect(results.counts.get("all")).toBe(2);
     expect(results.counts.get("road")).toBe(1);
     const road = paletteResults(index, LibraryQuery.parse("tan 32"), "road", search.view());
