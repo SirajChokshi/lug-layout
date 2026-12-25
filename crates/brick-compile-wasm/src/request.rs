@@ -81,7 +81,7 @@ pub enum Operation {
         unofficial_allowlist: Vec<String>,
         connectors: ConnectorInputs,
         parts: Vec<String>,
-        inline_checks: Vec<InlineCheck>,
+        inline_checks: Vec<InlinePair>,
         #[serde(default)]
         records: bool,
         #[serde(default)]
@@ -232,9 +232,9 @@ impl From<LodName> for Lod {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct InlineCheck {
+pub struct InlinePair {
     pub inline: String,
     pub official: String,
 }

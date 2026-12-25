@@ -14,8 +14,8 @@ use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePo
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
-    conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
-    to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
+    conjugate, direction, js_round, normalize_heading, scale, step_radians, subtract, to_studs,
+    unit, Zeta16, HALF_TURN, ORDER, ZERO,
 };
 
 const ROUTE_HEADING_DIFFERENCES: [i64; 3] = [HALF_TURN - 1, HALF_TURN, HALF_TURN + 1];
@@ -196,8 +196,12 @@ fn residual_ldu(position: &Zeta16, end: &RelativeEnd) -> f64 {
         * LDU_PER_STUD
 }
 
-pub fn unit(steps: i64) -> Zeta16 {
-    rotate(&ONE, steps)
+pub fn arc_exit(radius_studs: f64, turn: i64) -> Zeta16 {
+    let quarter = ORDER / 4;
+    scale(
+        &subtract(&unit(quarter), &unit(quarter + turn)),
+        turn.signum() * radius_studs as i64,
+    )
 }
 
 pub fn signed_turn(heading: i64) -> i64 {
@@ -294,9 +298,7 @@ fn arc_from_help(
     if !fits {
         return None;
     }
-    let quarter = ORDER / 4;
-    let chord = subtract(&unit(quarter), &unit(quarter + turn));
-    let position = scale(&chord, turn * radius_studs as i64);
+    let position = arc_exit(radius_studs, turn);
     Some(ExactEnd {
         residual_ldu: residual_ldu(&position, exit),
         position,

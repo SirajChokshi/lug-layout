@@ -337,22 +337,7 @@ pub fn wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
-        RollingSurface {
-            axis: 0,
-            at: [-544, 0],
-            from,
-            to,
-            radii,
-        }
-    }
-
-    fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
-        half.iter()
-            .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
-            .collect()
-    }
+    use crate::vehicle::tests::{band, mirrored};
 
     fn wheel(tread: (i32, i32, [i32; 2]), flange: (i32, i32, i32)) -> Wheel {
         Wheel {
