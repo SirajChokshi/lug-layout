@@ -773,6 +773,8 @@ export {
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   writeNetworkPose,
+  NETWORK_POSE_WORDS,
+  NETWORK_SEAT_WORDS,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
   RAILS_MIXED,

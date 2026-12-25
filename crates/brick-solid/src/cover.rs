@@ -928,6 +928,7 @@ pub struct CellLattice {
     pub framed: bool,
     pub base_studs: Option<[u32; 2]>,
     pub seats_at_underside: bool,
+    pub own_floor: bool,
 }
 
 impl CellLattice {
@@ -938,12 +939,13 @@ impl CellLattice {
             framed: false,
             base_studs: None,
             seats_at_underside: false,
+            own_floor: false,
         }
     }
 }
 
 fn column_floor_y(underside_y: f64, lattice: CellLattice, table_depth: f64) -> f64 {
-    if lattice.framed {
+    if lattice.framed && !lattice.own_floor {
         let underside = sixteenth(underside_y).unwrap_or(underside_y);
         return (underside / PLATE_LDU).floor() * PLATE_LDU + 0.0;
     }
