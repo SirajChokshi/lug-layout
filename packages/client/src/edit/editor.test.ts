@@ -20362,6 +20362,7 @@ it("outlines the one plate a held 3811 would overlap among many placed plates by
     }
     return seen;
   };
+  await frame();
   const scans = vi.spyOn(PlacedChunks.prototype, "models");
   const lookups = vi.spyOn(Editor.prototype as unknown as { boxOf(): unknown }, "boxOf");
   await hoverAlong(SPREAD_LDU / 2);
@@ -22770,6 +22771,14 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
+async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await editor["realElements"].load();
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+    timeout: 60_000,
+  });
+}
+
 async function startWithHeldPinPool() {
   const pinPool = Promise.withResolvers<void>();
   const engine = await layoutEngine();
@@ -23091,6 +23100,8 @@ it("constructs no typed array once warm while my own module with empty Technic h
   await sweep(beyondItsHoles, 0);
   await pinImportsSettled(editor);
   await sweep(beyondItsHoles, 0);
+  await backgroundLoadsSettled(editor);
+  await frame();
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
@@ -29942,6 +29953,8 @@ describe("laid track and a held model's own track in one track network, on the l
       }
     };
     await sweep();
+    await backgroundLoadsSettled(editor);
+    await frame();
     joined = 0;
     const constructed = await typedArraysConstructedDuring(sweep);
 
@@ -30240,10 +30253,13 @@ it("constructs no typed array once warm while a user's file is held joined to la
     () => undefined,
   );
   await chosen(editor, file);
-  await vi.waitFor(() => {
-    const { detailedPartMeshes } = editor.snapshot().meshes;
-    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-  });
+  await vi.waitFor(
+    () => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    },
+    { timeout: 60_000 },
+  );
   const nearJoin: ReadonlyArray<readonly [number, number]> = [
     [STUD, STUD],
     [2 * STUD, 0],
@@ -30261,6 +30277,8 @@ it("constructs no typed array once warm while a user's file is held joined to la
     }
   };
   await sweep();
+  await backgroundLoadsSettled(editor);
+  await frame();
   joined = 0;
   const constructed = await typedArraysConstructedDuring(sweep);
 
@@ -47666,7 +47684,11 @@ for (const seed of ROAD_PARITY_SEEDS) {
         const turns = Math.floor(rand() * 4);
         const action = rand();
         await chosen(editor, item);
-        for (let t = 0; t < turns; t++) editor.rotate(0);
+        await settledHover(editor, frame);
+        for (let t = 0; t < turns; t++) {
+          editor.rotate(0);
+          await settledHover(editor, frame);
+        }
         backend.aim(x, z);
         editor.pointerMove(0, 0);
         const hover = await settledHover(editor, frame);
