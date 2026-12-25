@@ -16504,7 +16504,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   });
 }, 120_000);
 
-it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr stops short without cutting into it", async () => {
+it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr joins it exactly at an open end without cutting into it", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
     bound
@@ -16535,6 +16535,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
   const before = laidRefs(editor).length;
+  const yardEnds = editor.dump().trackEnds.filter((end) => end.zLdu < -1600);
   dragTrack(
     editor,
     backend,
@@ -16542,6 +16543,12 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
     [west.xLdu + 60 * STUD, west.zLdu + 8],
   );
   const ontoYard = { laid: laidRefs(editor), track: editor.snapshot().track };
+  const endsAfter = editor.dump().trackEnds;
+  const yardStillOpen = yardEnds.filter((end) =>
+    endsAfter.some(
+      (now) => now.xLdu === end.xLdu && now.zLdu === end.zLdu && now.heading === end.heading,
+    ),
+  );
 
   expect(lines.laidTrack).toHaveLength(16);
   expect(crossover.refs.filter((ref) => SWITCHES.has(ref))).toHaveLength(2);
@@ -16554,11 +16561,9 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(undone).toEqual(lines);
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
-  expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({
-    lastBlock: { code: TRACK_REASON.crossesPiece },
-    lastNoFit: null,
-  });
+  expect(ontoYard.laid.length).toBeGreaterThan(before);
+  expect(ontoYard.track).toMatchObject({ lastBlock: null, lastNoFit: null });
+  expect(yardStillOpen.length).toBeLessThan(yardEnds.length);
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -16594,11 +16599,8 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const after = editor.snapshot().track;
   const laid = laidRefs(editor);
 
-  expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({
-    lastBlock: { code: TRACK_REASON.crossesPiece },
-    lastNoFit: null,
-  });
+  expect(acrossYard.laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(acrossYard.track).toMatchObject({ lastBlock: null, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -16717,7 +16719,7 @@ it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart trac
   ]);
 }, 120_000);
 
-it("with Smart track on, names the user's own .ldr whose track, placed as a model, stops a stroke across or pressed on it, and with it off names neither the file nor Smart track", async () => {
+it("with Smart track on, lays a crossing or a switch joined exactly to the track of a user's own .ldr placed as a model, names that file only when nothing joins exactly, and with it off names neither the file nor Smart track", async () => {
   const store = new MemorySmartTrackStore(true);
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
@@ -16733,9 +16735,9 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
   await placer(editor, backend)(yard, 0, 0);
-  const west = editor
-    .dump()
-    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+  const modelEnds = editor.dump().trackEnds;
+  const west = modelEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
     .toSorted((a, b) => b.zLdu - a.zLdu)[0];
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
@@ -16744,6 +16746,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     [west.xLdu + 40 * STUD, west.zLdu + 24 * STUD],
   ] as const;
   const across = strokeHints(editor, backend, ...crossing);
+  const crossed = editor.dump();
   editor.undo(0);
   const pressed = strokeHints(
     editor,
@@ -16751,20 +16754,93 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     [west.xLdu + 40 * STUD, west.zLdu],
     [west.xLdu + 60 * STUD, west.zLdu - 20 * STUD],
   );
+  const branched = editor.dump();
+  editor.undo(0);
   editor.setSmartTrack(false);
   const off = strokeHints(editor, backend, ...crossing);
   const named = /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it$/u;
+  const modelOpen = (ends: typeof modelEnds) =>
+    modelEnds.filter((end) =>
+      ends.some(
+        (now) => now.xLdu === end.xLdu && now.zLdu === end.zLdu && now.heading === end.heading,
+      ),
+    ).length;
 
-  expect(across).toEqual({
-    during: expect.stringMatching(named),
-    released: expect.stringMatching(named),
-  });
-  expect(pressed.during).toMatch(named);
+  expect(across.during ?? "").not.toMatch(named);
+  expect(crossed.laidTrack.filter(({ ref }) => ref === "ldraw:32087")).toHaveLength(1);
+  expect(modelOpen(crossed.trackEnds)).toBe(modelEnds.length - 1);
+  expect(pressed.during ?? "").not.toMatch(named);
+  expect(
+    branched.laidTrack.filter(({ ref }) => ref === "ldraw:75541-f1" || ref === "ldraw:75542-f1"),
+  ).toHaveLength(1);
+  expect(modelOpen(branched.trackEnds)).toBe(modelEnds.length - 1);
   expect(off).toEqual({
     during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
     released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
   });
   expect(off.released).toContain("crosses the Train Track 9V Straight laid there");
+}, 240_000);
+
+const USERS_HALT = new URL("../../../import/test-data/my-halt-with-switch.ldr", import.meta.url);
+
+it("with Smart track on, branches from and crosses a user's own halt line that holds a switch and a crossing, joining it exactly without moving it", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const place = placer(editor, backend);
+  for (const x of [-1440, -480, 480, 1440]) {
+    for (const z of [-1440, -480, 480, 1440]) await place(BASEPLATE, x, z);
+  }
+  const halt = await importUserFile(editor, "my-halt-with-switch.ldr", await readFile(USERS_HALT));
+  editor.setPlacementMode("precise");
+  await place(halt, 0, 0);
+  const haltEnds = editor.dump().trackEnds;
+  const placements = editor.dump().placements.x.length;
+  const switchLine = haltEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  const crossingLine = haltEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => a.zLdu - b.zLdu)[0];
+  if (!switchLine || !crossingLine) throw new Error("the user's halt has no open ends facing west");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stillOpen = () => {
+    const now = editor.dump().trackEnds;
+    return haltEnds.filter((end) =>
+      now.some((at) => at.xLdu === end.xLdu && at.zLdu === end.zLdu && at.heading === end.heading),
+    ).length;
+  };
+  dragTrack(
+    editor,
+    backend,
+    [switchLine.xLdu + 13 * STUD, switchLine.zLdu],
+    [switchLine.xLdu + 73 * STUD, switchLine.zLdu + 33 * STUD],
+  );
+  const branched = laidRefs(editor);
+  const branchOpen = stillOpen();
+  editor.undo(0);
+  dragTrack(
+    editor,
+    backend,
+    [crossingLine.xLdu + 58 * STUD, crossingLine.zLdu + 20 * STUD],
+    [crossingLine.xLdu + 58 * STUD, crossingLine.zLdu - 30 * STUD],
+  );
+  const crossed = laidRefs(editor);
+  const crossOpen = stillOpen();
+
+  expect(branched.length).toBeGreaterThan(0);
+  expect(branchOpen).toBe(haltEnds.length - 1);
+  expect(crossed).toContain(NINE_VOLT_CROSSING);
+  expect(crossOpen).toBeLessThan(haltEnds.length);
+  expect(editor.dump().placements.x.length).toBe(placements);
 }, 240_000);
 
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
@@ -33565,7 +33641,7 @@ function outwardFrom(
   return [end.xLdu + reach * Math.cos(radians), end.zLdu + reach * Math.sin(radians)] as const;
 }
 
-it("lets a run start from or close onto the open end of a user's track model and stops one short at its track", async () => {
+it("lets a run start from or close onto the open end of a user's track model and crosses its track with a crossing joined exactly to it", async () => {
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     USER_TRACK,
   ]);
@@ -33595,7 +33671,9 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(stillOpen).not.toContainEqual(
     expect.objectContaining({ xLdu: onto.xLdu, zLdu: onto.zLdu }),
   );
-  expect(crossing.lastBlock).toMatchObject({ code: TRACK_REASON.crossesPiece });
+  expect(crossing.lastBlock).toBeNull();
+  expect(crossing.pieces).toBeGreaterThan(closed.pieces + 1);
+  expect(editor.dump().laidTrack.map(({ ref }) => ref)).toContain("ldraw:32087");
 }, 120_000);
 
 describe("laid track and a held model's own track in one track network, on the layout module's track network", () => {

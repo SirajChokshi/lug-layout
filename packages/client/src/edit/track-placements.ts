@@ -30,6 +30,10 @@ export class TrackPlacements {
     this.laidCount--;
   }
 
+  replace(index: number, entry: TrackPlacement): void {
+    this.entries[index] = entry;
+  }
+
   laid(index: number, entry: TrackPlacement): void {
     if (index < 0 || index > this.laidCount) {
       throw new RangeError(`laid track placement ${index} is outside 0-${this.laidCount}`);
