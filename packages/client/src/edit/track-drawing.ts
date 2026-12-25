@@ -2132,6 +2132,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     null;
   private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
+  serveClearances(...clearances: TrackClearance[]): void {
+    for (const clearance of clearances)
+      clearance.mirror.serveFrom(() => this.clearanceEngineOf(clearance));
+  }
+
+  private clearanceEngineOf(clearance: TrackClearance): KernelClearClosure["engine"] {
+    clearance.bind(this.clearanceSupply().engine);
+    return this.clearanceSupply().engine;
+  }
+
+  private readonly clearanceSupply = (): KernelClearClosure => this.kernelClosures();
+
   private kernelClosures(): KernelClearClosure {
     const kernel = this.kernel();
     if (this.closures?.kernel !== kernel) {
@@ -2247,7 +2259,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           : Number.NaN,
       raised: (p) => this.framedSurfaces[p]?.raisedHull ?? null,
     };
-    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn);
+    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn, (field) =>
+      this.serveClearances(field.clearance, field.flatTops, field.support.studlessTops),
+    );
     this.bands.clearing = (field, yPlates) => this.clearedBlock(field, yPlates);
     this.extension = new TrackExtension(this);
     this.closer = new LoopCloser(this);
@@ -3372,19 +3386,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates,
         skips,
       );
-    field.support.place = (frame, originX, originZ, coefficients, heading) => {
-      const outlines = this.outlinesOfFrame.get(frame);
-      if (!outlines) throw new RangeError(`${frame.move.piece.id} is in no track kit`);
-      const engine = this.kernelClosures();
-      return engine.kernel.trackPlacement(
-        engine.kitHandle(outlines),
-        outlines.frames.indexOf(frame),
-        heading,
-        originX,
-        originZ,
-        coefficients,
-      );
-    };
   }
 
   private clearsModel(
@@ -4734,10 +4735,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           const group = `${bottomLdu}:${topLdu}`;
           let layer = groups.get(group);
           if (!layer) {
+            const clearance = new TrackClearance();
+            this.serveClearances(clearance);
             layer = {
               bottomLdu,
               topLdu,
-              clearance: new TrackClearance(),
+              clearance,
               placement: [],
               x16: [],
               z16: [],
