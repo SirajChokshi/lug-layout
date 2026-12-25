@@ -48216,7 +48216,7 @@ describe("imported models kept with the world", () => {
     });
   }, 240_000);
 
-  it("credits an imported model the world keeps without placing it in the exported world's CREDITS.txt, with its author, licence and own part, the same as the model it places", async () => {
+  it("credits an imported model the world keeps without placing it in the exported world's CREDITS.txt, with its author, licence and own part, the same as the model it places, and leaves it out of the LDraw export's credits, whose file doesn't hold it", async () => {
     const { editor, backend, container } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -48258,6 +48258,10 @@ describe("imported models kept with the world", () => {
       files: ["my-corner.mpd", "my-straight.mpd"],
       credited: [...creditOf("my-corner.mpd", corner), ...creditOf("my-straight.mpd", straight)],
     });
+
+    const asLdraw = new TextDecoder().decode((await editor.exportLdraw()).bytes);
+    expect(asLdraw).toContain(importedSha256(straight));
+    expect(asLdraw).not.toContain(importedSha256(corner));
   }, 240_000);
 });
 

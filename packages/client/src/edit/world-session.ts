@@ -3282,7 +3282,7 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const imported = this.importedModelCredits(edited.importedCredits());
+      const imported = this.importedModelCredits(edited.importedCredits([]));
       const credits = this.credits.exportText(
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
