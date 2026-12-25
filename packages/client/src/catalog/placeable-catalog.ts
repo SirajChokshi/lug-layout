@@ -869,7 +869,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     for (const color of index.colors) colors.indexOfCode(color.code);
     this.colorTable = colors;
     const { studPrimitives, shapes } = files ?? (await this.readStartFiles(index));
-    const palette = new MergedParts(shapes.map(undrawnPart));
+    const palette = new MergedParts(shapes.map(undrawnPart), (added) =>
+      this.backend.addParts(added),
+    );
     this.palette = palette;
     this.trackPieceParts = trackPieceParts(index);
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
@@ -1071,7 +1073,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const palette = this.requirePalette();
     const colors = this.colors();
     const { entry, model } = record;
-    const before = palette.parts.length;
     const parts = record.parts.map(undrawnPart);
     const merged = palette.remap(model, parts);
     for (const part of record.parts) this.meshes?.register(palette.indexOf(part.id), part.meshFile);
@@ -1098,7 +1099,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         playModel(identity, model, { parts }, palette, colors, this.studBoxes),
       );
     }
-    this.installMerged(palette, before);
+    this.installMerged(palette);
     this.notDrawnSections.set(placeable, entry.notDrawn ?? []);
     this.modelNames.set(placeable, entry.name);
     const source = pinnedSource(entry);
@@ -1107,9 +1108,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return placeable;
   }
 
-  private installMerged(palette: MergedParts, before: number): void {
+  private installMerged(palette: MergedParts): void {
     if (this.palette !== palette || this.installedColors === 0) return;
-    this.backend.addParts(palette.parts.slice(before));
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
@@ -1638,7 +1638,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         playModel(identity, model, set, palette, this.colors(), this.studBoxes),
       );
     }
-    this.installMerged(palette, before);
+    this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
     this.importPartsById.set(placeable.id, null);
     this.placeablesByRefId.push(placeable);
@@ -2190,7 +2190,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       );
     }
     this.noteVehicleIssue(placeable, bake);
-    this.installMerged(palette, before);
+    this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
     this.importedTracks.set(placeable, result.track);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
