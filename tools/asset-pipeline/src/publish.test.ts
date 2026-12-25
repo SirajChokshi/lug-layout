@@ -233,6 +233,13 @@ function glb(document: unknown): Buffer {
   return Buffer.concat([header, json]);
 }
 
+function glbJson(bytes: Uint8Array): unknown {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const start = GLB_HEADER_BYTES + CHUNK_HEADER_BYTES;
+  const end = start + view.getUint32(GLB_HEADER_BYTES, true);
+  return JSON.parse(new TextDecoder().decode(bytes.subarray(start, end)));
+}
+
 interface CompiledBundle {
   readonly manifest: ReturnType<typeof compiledManifest>;
   readonly gltf: ReturnType<typeof studGltf>;
@@ -580,6 +587,24 @@ describe("publishBundle", () => {
       [shape.file, await published(shape.file)],
       [glyph.file, await published(glyph.file)],
     ]);
+  });
+
+  it("packs a catalog part's mesh, without the records its GLB carries, into a gzipped content-addressed file the manifest names, and still publishes the whole GLB", async () => {
+    const { directory } = await publish(withCatalogPart);
+    const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
+    const [part] = manifest.catalogParts;
+    const pack = manifest.meshPacks.find(({ atStart }: { atStart?: boolean }) => atStart);
+    const files = decodeCatalogPack(
+      new Uint8Array(gunzipSync(await readFile(join(directory, pack.file)))),
+    );
+    const { extras, ...mesh } = studGltf();
+
+    expect(pack.file).toMatch(/^mesh-pack-start\.[0-9a-f]{16}\.bin$/u);
+    expect(pack.meshes).toEqual([part.file]);
+    expect(files.ok && [...files.value].map(([name, bytes]) => [name, glbJson(bytes)])).toEqual([
+      [part.file, mesh],
+    ]);
+    expect(glbJson(await readFile(join(directory, part.file)))).toMatchObject({ extras });
   });
 
   it("points every record at the content-addressed GLB of its parts", async () => {
