@@ -109,11 +109,8 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
       </label>
       {roads.toLookAt.length > 0 && (
         <ol className="road-issues" aria-label="Road edges to look at">
-          {roads.toLookAt.map((issue) => (
-            <li
-              key={`${issue.item}-${issue.side}-${issue.line}-${issue.from}`}
-              data-status={issue.status}
-            >
+          {roads.toLookAt.map((issue, index) => (
+            <li key={index} data-status={issue.status}>
               <CueGlyph cue={EDGE_CUES[issue.status]} />
               <span>{issueText(snapshot, issue)}</span>
               <button type="button" onClick={() => camera.focus(issue.frame)}>
