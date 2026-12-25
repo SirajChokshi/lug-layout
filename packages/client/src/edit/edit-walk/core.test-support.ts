@@ -12,7 +12,7 @@ import {
   servedConnectors,
 } from "../../import/in-thread-importer.test-support.ts";
 import { EDITOR, ENGINE_MODULE_SOURCES, HOLE_PINS, MODEL_IMPORTER } from "../../tokens.ts";
-import type { EditorSnapshot, IEditor } from "../editor.ts";
+import type { EditorDump, EditorSnapshot, IEditor } from "../editor.ts";
 import {
   BundleDirectoryFetcher,
   HeadlessBackend,
@@ -220,6 +220,43 @@ function drawn(backend: HeadlessBackend): ReadonlyArray<string> {
   return rows.toSorted();
 }
 
+const PLACEMENT_CELL_INTS = 2;
+
+function roadsOf(dump: EditorDump) {
+  const { roads } = dump;
+  const names = dump.roadPlacements.map(
+    (road) => `${road.item} ${road.x} ${road.z} ${road.yPlates} ${road.rot}`,
+  );
+  const named = (rank: number): string => names[rank] ?? `no road ${rank}`;
+  return {
+    placements: names
+      .map((name, rank) => {
+        const from = rank * PLACEMENT_CELL_INTS;
+        return `${name}: ${roads.placementCells.subarray(from, from + PLACEMENT_CELL_INTS).join(",")}`;
+      })
+      .toSorted(),
+    joinedCells: roads.joinedCells,
+    openCells: roads.openCells,
+    flushCells: roads.flushCells,
+    mismatchedCells: roads.mismatchedCells,
+    overlaps: roads.overlaps
+      .map(([a, b]) => [named(a), named(b)].toSorted().join(" + "))
+      .toSorted(),
+    segments: roads.segments
+      .map((segment, index) =>
+        sortedJson({
+          ...segment,
+          placement: named(segment.placement),
+          ended: roads.endedSegments[index],
+        }),
+      )
+      .toSorted(),
+    crossings: dump.crossings
+      .map((crossing) => sortedJson({ ...crossing, roads: crossing.roads.map(named).toSorted() }))
+      .toSorted(),
+  };
+}
+
 function liveLayout(session: WalkSession, families: ReadonlyArray<WalkFamily>) {
   const { editor, backend } = session;
   const dump = editor.dump();
@@ -242,9 +279,7 @@ function liveLayout(session: WalkSession, families: ReadonlyArray<WalkFamily>) {
     laidTrack: dump.laidTrack,
     groups: dump.groups,
     trackEnds: dump.trackEnds,
-    roads: dump.roads,
-    roadPlacements: dump.roadPlacements,
-    crossings: dump.crossings,
+    roads: roadsOf(dump),
     studs: dump.studs,
     track: snapshot.track
       ? {
