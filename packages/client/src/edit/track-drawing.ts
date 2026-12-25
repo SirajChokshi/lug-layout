@@ -3038,7 +3038,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const placement = field.placementOf(blocker);
     if (placement === null) return null;
     if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
-    return !this.smartOn && liftRefusal(placement) === null ? SMART_OFF : null;
+    if (this.smartOn || !this.level(placement)) return null;
+    return liftRefusal(placement) === null ? SMART_OFF : null;
+  }
+
+  private level(placement: number): boolean {
+    return this.layout.yPlates(placement) === this.dragPlates;
   }
 
   private carrierSkip(placement: number): SmartSkip | null {
@@ -3066,6 +3071,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
+        level: (placement) => this.level(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
       },
