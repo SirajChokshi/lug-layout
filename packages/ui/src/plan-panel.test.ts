@@ -13,6 +13,7 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
+  type PlanIssue,
   type IPlanService,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -295,6 +296,79 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
   });
 });
 
+const MY_SPUR = { chunkKey: 7, slot: 0 };
+const MY_LOOP_PIECES = [[0, 0, 0, 320, 8, 160]] as const;
+
+function trackIssue(found: Pick<PlanIssue, "rule" | "end" | "loop">): PlanIssue {
+  return {
+    severity: "error",
+    placements: [MY_SPUR],
+    message: `my yard has a ${found.rule}`,
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+    ...found,
+  };
+}
+
+function withTrackFound(plans: IPlanService): IPlanService {
+  const found = [
+    trackIssue({ rule: "trackOpenEnd", end: { x: 640, z: 320 } }),
+    trackIssue({ rule: "trackReversing", loop: { pieces: MY_LOOP_PIECES, isolated: false } }),
+  ];
+  return new Proxy(plans, {
+    get: (target, key) => (key === "issues" ? () => found : Reflect.get(target, key, target)),
+  });
+}
+
+it.each([
+  { readOnly: true, marked: 0, selectable: 2 },
+  { readOnly: false, marked: 6, selectable: 2 },
+])(
+  "changes track-end and loop marks from the plan's rows only in a world it can edit, and selects a row's placements in either (read-only: $readOnly)",
+  ({ readOnly, marked, selectable }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 160, z: 160 }, "continues");
+    plans.markLoopIsolated(planId, [[640, 0, 0, 960, 8, 160]], true);
+    container.rebind(PLAN_SERVICE).toConstantValue(withTrackFound(plans));
+    renderPanel(container, null, readOnly);
+    const rows = screen.getByRole("region", { name: "Plan issues" });
+    const buttons = [...rows.querySelectorAll<HTMLButtonElement>(".plan-end-actions button")];
+    const usable = buttons.filter((button) => !button.disabled);
+    const frames = within(rows)
+      .getAllByRole<HTMLButtonElement>("button", { name: /my yard/u })
+      .filter((button) => !button.disabled);
+
+    expect({ offered: buttons.length, usable: usable.length, frames: frames.length }).toEqual({
+      offered: 6,
+      usable: marked,
+      frames: selectable,
+    });
+  },
+);
+
+function addRoom(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+}
+
+it("numbers a room added after another was removed with the lowest number no room has", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  addRoom();
+  addRoom();
+  const [first] = plans.plans()[0]?.footprint.rooms ?? [];
+  act(() => plans.removeVenueItem(plans.activePlanId() ?? "", "rooms", first?.id ?? ""));
+  addRoom();
+
+  expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
+});
+
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -471,6 +545,23 @@ it("names each table, table type, obstacle and aisle's group after its own headi
     clubTableOwned: true,
     openPlanFile: true,
   });
+});
+
+it("says under each table how many whole studs on the lattice it holds, so two tables of one size drawn back to back off the stud grid don't read as two sizes", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1828);
+  const deep = lduFromMm(762);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep });
+  renderPanel(container);
+
+  expect(
+    ["1 · Table 1", "2 · Table 2"].map(
+      (table) =>
+        within(screen.getByRole("group", { name: table })).getByText(/ studs\b/u).textContent,
+    ),
+  ).toEqual(["228 × 95 studs on the lattice", "228 × 94 studs on the lattice"]);
 });
 
 it("names the plan picker that appears once there are two plans", () => {
