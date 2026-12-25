@@ -2870,8 +2870,8 @@ it("names a train led by one piece picked out of a builder's own file by that fi
     ref: pieceRef(importedSha256(consist.ref) ?? "", { keep: "s1", without: [], seat: "own" }),
   }));
 
-  const added = await editor.addKitFile(
-    repository.packArchive({ ...archive.value, manifest: { ...manifest, consists } }),
+  const added = await editor.addKitFiles(
+    oneKitFile(repository.packArchive({ ...archive.value, manifest: { ...manifest, consists } })),
   );
 
   expect({ added, trains: consists.length, refusal: editor.snapshot().fileError }).toEqual({
