@@ -3596,6 +3596,10 @@ const HEAVY_ROW_CHUNKS_APART_LDU = CHUNK_LDU / 8;
 const HEAVY_ROW_LEAVES_MID_LDU = 11 * CHUNK_LDU;
 const HEAVY_SQUARE_CHUNKS = 5;
 const HEAVY_SQUARE_VIEW_RISE = 3_000;
+const HALF_FITTING_CHUNKS = 16;
+const SMALL_ROW_CHUNKS_PAST_BIG_SHARE = 17;
+const HEAVY_NEIGHBOUR_LDU = 4.5 * CHUNK_LDU;
+const CLOSE_TO_HEAVY_CHUNK_LDU = 300;
 const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
 
 const CLEAR_RED = 36;
@@ -4066,6 +4070,67 @@ describe("a mid or far chunk whose rows have rested", () => {
     expect(big).toBeLessThanOrEqual(MOST_MERGED_BYTES * 0.75);
     expect(withSmall).toBeGreaterThan(MOST_MERGED_BYTES * 0.9);
     expect(withSmall).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+  });
+
+  it("merges the rows a chunk had to leave out once there is room for all of them", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    const chunk = chunkWith(
+      parts.flatMap((_, i) => (i < HEAVY_PARTS / 2 ? [{ part: i }, { part: i }] : [{ part: i }])),
+    );
+    const keys = Array.from({ length: HALF_FITTING_CHUNKS }, (_, key) => key);
+    const drawnBy = (key: number) => {
+      const kinds = drawnKinds(shownMeshes(placedRecord(backend, key).group));
+      return { merged: kinds.merged, rows: kinds.plainRows };
+    };
+    for (const key of keys) backend.setChunk(key, chunk);
+    rest(backend);
+    const crowded = keys.map(drawnBy).filter(({ merged, rows }) => merged > 0 && rows > 0);
+    const first = keys.slice(0, HALF_FITTING_CHUNKS / 2);
+    const left = keys.slice(HALF_FITTING_CHUNKS / 2);
+
+    for (const key of first) backend.deleteChunk(key);
+    rest(backend);
+
+    expect(crowded.length).toBeGreaterThan(1);
+    expect(left.map(drawnBy)).toEqual(left.map(() => ({ merged: 1, rows: 0 })));
+  });
+
+  it("keeps a hidden merged mesh when dropping it wouldn't make room for a big row", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    backend.forceTier(null);
+    const smallRows = chunkWith(parts.map((_, i) => ({ part: i })));
+    const bigRows = chunkWith([0, 0, 1, 1].map((shape) => ({ part: shape })));
+    const lookFrom = (x: number, y: number) => {
+      showView(backend, x, y, 1, x, 0, 0);
+      rest(backend);
+    };
+    const kept = () => {
+      const { group, tier } = placedRecord(backend, 0);
+      return { tier, held: group.children.filter(isMergedMesh) };
+    };
+    backend.setChunk(0, smallRows);
+    for (let key = 1; key <= SMALL_ROW_CHUNKS_PAST_BIG_SHARE; key++) {
+      backend.setChunk(key, { ...smallRows, originX: HEAVY_NEIGHBOUR_LDU });
+    }
+    lookFrom(HEAVY_NEIGHBOUR_LDU / 2, HEAVY_NEIGHBOUR_LDU / 2);
+    const atMid = kept();
+    lookFrom(0, CLOSE_TO_HEAVY_CHUNK_LDU);
+    const near = kept();
+
+    backend.setChunk(SMALL_ROW_CHUNKS_PAST_BIG_SHARE + 1, {
+      ...bigRows,
+      originX: HEAVY_NEIGHBOUR_LDU,
+    });
+    rest(backend);
+
+    expect(near.tier).not.toBe(atMid.tier);
+    expect(atMid.held).toHaveLength(1);
+    expect(kept()).toEqual(near);
+    expect(near.held).toEqual(expect.arrayContaining(atMid.held));
+    const added = placedRecord(backend, SMALL_ROW_CHUNKS_PAST_BIG_SHARE + 1).group;
+    expect(added.children.filter(isMergedMesh)).toEqual([]);
   });
 
   it("merges a chunk that found no room once chunks that had it leave mid", () => {
