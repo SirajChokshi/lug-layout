@@ -12998,11 +12998,20 @@ it("keeps a road-snapped plate where it snapped while the cursor jitters within 
 }, 120_000);
 
 it.each([
-  ["the placement mode", (editor: IEditor) => editor.setPlacementMode("precise")],
-  ["the held precise override", (editor: IEditor) => editor.setPlacementModeOverride(true)],
+  [
+    "switching to precise through the placement mode",
+    (editor: IEditor) => editor.setPlacementMode("precise"),
+    "free",
+  ],
+  [
+    "switching to precise through the held precise override",
+    (editor: IEditor) => editor.setPlacementModeOverride(true),
+    "free",
+  ],
+  ["turning road snap off", (editor: IEditor) => editor.setSnapRoads(false), null],
 ] as const)(
-  "switching to precise through %s after a road snap shows the cursor's pose, and the click takes it",
-  async (_, toPrecise) => {
+  "%s after a road snap shows the cursor's pose, and the click takes it",
+  async (_, leaveTheSnap, snap) => {
     const { editor, backend, frame } = await startEditor([]);
     await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
     await chosen(editor, RECESSED_ROAD_PLATE);
@@ -13010,15 +13019,15 @@ it.each([
       pose: [640, 320],
       snap: "snapped",
     });
-    toPrecise(editor);
+    leaveTheSnap(editor);
     const hover = await settledHover(editor, frame);
     const pose = hover?.placement?.pose;
     editor.click(0, 0, 0);
     expect({
       shown: pose && [pose.x, pose.z],
-      snap: editor.snapshot().snap?.state,
+      snap: editor.snapshot().snap?.state ?? null,
       placed: placedXs(editor),
-    }).toEqual({ shown: [660, 320], snap: "free", placed: [320, 660] });
+    }).toEqual({ shown: [660, 320], snap, placed: [320, 660] });
   },
   120_000,
 );
@@ -13040,34 +13049,6 @@ it("a road-snapped plate whose pointer leaves the canvas and comes back to the s
   expect({ placed: placedXs(editor), refused: editor.refusedClicks }).toEqual({
     placed: [320, 640],
     refused: 0,
-  });
-}, 120_000);
-
-it("turning road snap off after a snap shows the cursor's pose, and the click takes it", async () => {
-  const { editor, backend, frame } = await startEditor([]);
-  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
-  await chosen(editor, RECESSED_ROAD_PLATE);
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
-    pose: [640, 320],
-    snap: "snapped",
-  });
-  editor.setSnapRoads(false);
-  const pose = (await settledHover(editor, frame))?.placement?.pose;
-  editor.click(0, 0, 0);
-  expect({ shown: pose && [pose.x, pose.z], placed: placedXs(editor) }).toEqual({
-    shown: [660, 320],
-    placed: [320, 660],
-  });
-}, 120_000);
-
-it("never pulls or turns a road plate in precise mode: a hover just clear of a road end stays at the cursor", async () => {
-  const { editor, backend, frame } = await startEditor([]);
-  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
-  await chosen(editor, RECESSED_ROAD_PLATE);
-  editor.setPlacementMode("precise");
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
-    pose: [660, 320],
-    snap: "free",
   });
 }, 120_000);
 
@@ -13693,9 +13674,10 @@ const MY_ROAD_AMONG_GRASS = [
   "1 2 -640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 2 640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
 ];
+const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const GREY_ROAD = "ldraw:44336p04@72";
 const THE_GAP: Ground = [960, 320];
-const GAP_ON_THE_GRID = `${GREY_ROAD} ${THE_GAP[0]},${THE_GAP[1]} y0`;
+const GAP_ON_THE_GRID = `${ROAD_STRAIGHT} ${THE_GAP[0]},${THE_GAP[1]} y0`;
 const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
   [40, 40],
   [-60, 80],
@@ -13712,7 +13694,7 @@ async function besideMyRoadAmongGrass() {
   const file = userRoadFile("my-road-among-grass.ldr", MY_ROAD_AMONG_GRASS);
   const street = await importUserFile(editor, "my-road-among-grass.ldr", file);
   await placer(editor, backend)(street, 960, 640);
-  await chosen(editor, GREY_ROAD);
+  await chosen(editor, ROAD_STRAIGHT);
   return started;
 }
 
@@ -13724,7 +13706,7 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   }
   editor.click(0, 0, 0);
   const clicked = {
-    placed: posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD)),
+    placed: posesOf(editor).filter((pose) => pose.startsWith(ROAD_STRAIGHT)),
     refusedClicks: editor.refusedClicks,
     roads: editor.snapshot().roads,
   };
@@ -13734,9 +13716,9 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
   editor.setSnapRoads(true);
-  await placer(editor, backend)(GREY_ROAD, 3200, 320);
+  await placer(editor, backend)(ROAD_STRAIGHT, 3200, 320);
   editor.chooseItem(null);
-  expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
+  expect(selectAt(editor, backend, 3200, 320)?.item).toBe(ROAD_STRAIGHT);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
   expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
@@ -13749,7 +13731,9 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
     onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
     snapOff: { pose: [offX, offZ], snap: null },
   });
-  expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
+  expect(posesOf(editor).filter((pose) => pose.startsWith(ROAD_STRAIGHT))).toEqual([
+    GAP_ON_THE_GRID,
+  ]);
 }, 240_000);
 
 async function besideTheLevelCrossing() {
@@ -14354,32 +14338,16 @@ class HeldElsewhereLocks implements IWorldLocks {
 }
 
 it("offers none of the world's editing commands in a world another tab holds, and shows its saved tables without drawing more", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   const locks = new HeldElsewhereLocks();
-  container.rebind(WORLD_LOCKS).toConstantValue(locks);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
   const selectBaseplate = () => {
     editor.chooseItem(null);
     backend.aim(0, 0);
@@ -14464,7 +14432,6 @@ function layoutState(editor: IEditor) {
 }
 
 const HALF_TURN_CURVES = 8;
-const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 
@@ -14571,14 +14538,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
 it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr stops short without cutting into it", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
@@ -14598,7 +14558,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
     .toSorted((a, b) => b.zLdu - a.zLdu)[0];
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
-  const before = laidRefs(editor).length;
+  const before = laidRefs(editor);
   dragTrack(
     editor,
     backend,
@@ -14616,8 +14576,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   });
   expect(label).toBe(`lay ${crossover.refs.length - 12} pieces in place of 4`);
   expect(undone).toEqual(lines);
-  expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
-  expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
+  expect(ontoYard.laid.slice(0, before.length)).toEqual(before);
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
   expect(ontoYard.track).toMatchObject({
     lastBlock: { code: TRACK_REASON.crossesPiece },
@@ -14628,14 +14587,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
@@ -14696,15 +14648,14 @@ function strokeHints(
   return { during, released: toolHints(editor.snapshot()).detail };
 }
 
+function startSmartTrackEditor(on = true) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(on));
+  });
+}
+
 it('says what Smart track does as S turns it off and on, says "Smart track is off (S)" when that is what stops a stroke across or pressed on a laid 6 Studs Wide run, and names Smart track when it finds no part that fits', async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    },
-  );
+  const { editor, backend, container } = await startSmartTrackEditor();
   const camera = container.get(EDITOR_CAMERA);
   const notices = container.get(NOTICES);
   const said = () => notices.notices().map((notice) => notice.text);
@@ -14741,9 +14692,7 @@ const NO_EXACT_CROSSING =
   "Smart track: no part fits there exactly: the nearest Train Track 9V Crossing sits 5 studs to the left of this run's line; this run starts 8 studs too far from it to meet it with whole straights";
 
 it("a Smart run drawn from an open end that no exact run takes across a laid line stops short there and says, while drawn and once let go, how far the nearest crossing sits from its line and from whole straights", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-  });
+  const { editor, backend } = await startSmartTrackEditor();
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   dragTrack(editor, backend, [67 * STUD, -48 * STUD], [67 * STUD, -32 * STUD]);
@@ -14754,14 +14703,7 @@ it("a Smart run drawn from an open end that no exact run takes across a laid lin
 }, 120_000);
 
 it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
-    },
-  );
+  const { editor, backend, container } = await startSmartTrackEditor(false);
   const camera = container.get(EDITOR_CAMERA);
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
@@ -14784,14 +14726,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
   const store = new MemorySmartTrackStore(true);
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
@@ -14881,14 +14816,7 @@ function heldTrackStroke(
 }
 
 it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, names the 9V piece and both rail head widths, and its ghost marks those laid straights as lifted, as release then lifts them and names the 9V piece again", async () => {
-  const { editor, backend, catalog } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    },
-  );
+  const { editor, backend, catalog } = await startSmartTrackEditor();
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -14988,9 +14916,7 @@ const RIGHT_SWITCH_IN_THE_WAY =
   "Smart track: a right switch toward the stroke crosses the Train Track 9V Straight laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-  });
+  const { editor, backend } = await startSmartTrackEditor();
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   dragTrack(
