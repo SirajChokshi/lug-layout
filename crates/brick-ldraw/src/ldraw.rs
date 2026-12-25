@@ -215,11 +215,11 @@ fn parse_numbers<const N: usize>(tokens: &[&str]) -> Option<[f64; N]> {
 
 fn exact_numbers<const N: usize>(tokens: &[&str]) -> Option<[Decimal; N]> {
     let tokens = tokens.get(..N)?;
-    let parsed: Vec<Decimal> = tokens
+    let parsed: [Option<Decimal>; N] = std::array::from_fn(|k| Decimal::parse(tokens[k]));
+    parsed
         .iter()
-        .map(|t| Decimal::parse(t))
-        .collect::<Option<_>>()?;
-    parsed.try_into().ok()
+        .all(Option::is_some)
+        .then(|| parsed.map(Option::unwrap_or_default))
 }
 
 fn exact_line(kind: &str, rest: &[&str]) -> ExactNumbers {
@@ -405,8 +405,10 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut foreign = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
+    let mut tokens: Vec<&str> = Vec::new();
     for (index, raw) in source.lines().enumerate() {
-        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        tokens.clear();
+        tokens.extend(raw.split_whitespace());
         let Some((kind, rest)) = tokens.split_first() else {
             continue;
         };
