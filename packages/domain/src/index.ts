@@ -62,6 +62,7 @@ export {
 export {
   attachedEnds,
   followPlacements,
+  withSettledEnds,
   modelEnd,
   noteAt,
   rulerEndPoint,
