@@ -2589,6 +2589,8 @@ class MemberHit {
   }
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
+const ANOTHER_WORLD_OPENED =
+  "another world was opened while its parts were loading, so none of it was placed: import it again";
 const FOLDER_DROPPED =
   "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
 
@@ -6771,7 +6773,9 @@ export class Editor implements IEditor, IEditedWorld {
     file: ModelFileInput,
     layout: BlueBrickLayout,
   ): Promise<{ readonly reason: string | null }> {
+    const madeWorld = this.worldsLoaded;
     const { group, reason } = await this.blueBrickGroup(file, layout);
+    if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
       group,
