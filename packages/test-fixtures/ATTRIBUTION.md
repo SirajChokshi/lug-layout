@@ -2212,6 +2212,7 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 | 7819-1 | 7 | Robert Paciorek [bercik] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/7819-1.mpd (retrieved 2026-12-07) |
 | my-flatbed-wagon | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand (retrieved 2026-12-03) |
 | my-articulated-turntable-train | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand (retrieved 2026-12-07) |
+| my-kiosk-with-chimney | 2 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own kiosk file written for tests (packages/import/test-data): a 3001 base, a 3001 side wall in its own submodel and a custom chimney of a 3005 and a 3024 among its loose parts, printed a little off its stud (retrieved 2026-12-22) |
 
 ### Modified from OMR
 
@@ -2411,6 +2412,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-hose-yard.mpd` | `my-curved-hose.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-cable.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-band.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `my-kiosk-with-chimney.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `kiosk-wall.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-kiosk-with-chimney.mpd` | `90001 - 3005.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |

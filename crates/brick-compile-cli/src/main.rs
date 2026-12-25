@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError};
+use brick_compile::bake::{
+    translated, BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError,
+};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
@@ -31,7 +33,7 @@ use brick_extract::{
 };
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
-use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
+use brick_ldraw::ldraw::{normalize_reference, parse as parse_ldraw, Header};
 use brick_ldraw::model::{
     bake_model_with, official_reference, submodel_index, AuthoredColumns, BakeOptions,
     ModelInstance, RationalText, UndrawnSections,
@@ -242,6 +244,145 @@ fn part_sites<L: Library, S: Library>(
         .map(|published| published.face)
         .collect();
     sites_of(&faces)
+}
+
+fn mpd_section_texts(text: &str) -> Vec<(String, String)> {
+    let mut sections: Vec<(String, String)> = Vec::new();
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let mut tokens = line.split_whitespace();
+        let opens = tokens.next() == Some("0")
+            && tokens
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("FILE"));
+        if opens {
+            let name = normalize_reference(&tokens.collect::<Vec<_>>().join(" "));
+            sections.push((name, String::new()));
+        }
+        if let Some((_, body)) = sections.last_mut() {
+            body.push_str(raw);
+        }
+    }
+    sections
+}
+
+fn path_part_references(line: &str) -> Vec<String> {
+    let mut tokens = line.split_whitespace();
+    let ldcad = tokens.next() == Some("0")
+        && tokens
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("!LDCAD"));
+    if !ldcad {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find(']') else {
+            break;
+        };
+        let attribute = &rest[..close];
+        let named = attribute
+            .strip_prefix("part=")
+            .or_else(|| attribute.strip_prefix("donPart="));
+        if let Some(name) = named.filter(|name| !name.is_empty()) {
+            found.push(normalize_reference(name.trim()));
+        }
+        rest = &rest[close + 1..];
+    }
+    found
+}
+
+fn referenced_sections(body: &str) -> Vec<String> {
+    body.lines()
+        .flat_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if tokens.first() == Some(&"1") && tokens.len() > 14 {
+                vec![normalize_reference(&tokens[14..].join(" "))]
+            } else {
+                path_part_references(line)
+            }
+        })
+        .collect()
+}
+
+fn undrawn_section_texts(text: &str, custom: &BTreeSet<String>) -> String {
+    let sections = mpd_section_texts(text);
+    let bodies: HashMap<&str, &str> = sections
+        .iter()
+        .map(|(name, body)| (name.as_str(), body.as_str()))
+        .collect();
+    let mut reached: HashSet<String> = HashSet::new();
+    let mut pending: Vec<String> = custom.iter().cloned().collect();
+    while let Some(name) = pending.pop() {
+        let Some(body) = bodies.get(name.as_str()) else {
+            continue;
+        };
+        if reached.insert(name) {
+            pending.extend(referenced_sections(body));
+        }
+    }
+    sections
+        .iter()
+        .filter(|(name, _)| reached.contains(name))
+        .map(|(_, body)| body.as_str())
+        .collect()
+}
+
+struct UndrawnOverlay {
+    library: FsLibrary,
+    allowlist: Vec<String>,
+    instances: Vec<ModelInstance>,
+}
+
+fn undrawn_overlay(
+    library: &FsLibrary,
+    text: &str,
+    whole: &[ModelInstance],
+    is_drawn: &dyn Fn(&ModelInstance) -> bool,
+    base_allowlist: &[String],
+) -> UndrawnOverlay {
+    let sections = mpd_section_texts(text);
+    let inline_names: BTreeSet<String> = sections.iter().map(|(name, _)| name.clone()).collect();
+    let alias = |name: &str| format!("brr-undrawn/{}.dat", name.replace(['/', ' '], "_"));
+    let mut files = library.files.clone();
+    let mut allowlist = base_allowlist.to_vec();
+    for (name, body) in &sections {
+        let rewritten: String = body
+            .lines()
+            .map(|line| {
+                let tokens: Vec<&str> = line.split_whitespace().collect();
+                if tokens.first() == Some(&"1") && tokens.len() > 14 {
+                    let reference = normalize_reference(&tokens[14..].join(" "));
+                    if inline_names.contains(&reference) {
+                        return format!("{} {}\n", tokens[..14].join(" "), alias(&reference));
+                    }
+                }
+                format!("{line}\n")
+            })
+            .collect();
+        let path = format!("parts/{}", alias(name));
+        files.insert(path.clone(), rewritten);
+        allowlist.push(path);
+    }
+    let instances = whole
+        .iter()
+        .map(|instance| {
+            let mut moved = instance.clone();
+            if !is_drawn(instance) {
+                if let Some(inline) = &instance.inline {
+                    moved.part = alias(inline);
+                }
+            }
+            moved
+        })
+        .collect();
+    UndrawnOverlay {
+        library: FsLibrary { files },
+        allowlist,
+        instances,
+    }
 }
 
 fn cover_json(cover: &ModelCover) -> Value {
@@ -975,6 +1116,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some("generated") => (
                 &args.fixtures,
                 BakeOptions {
+                    omr_authoring_identification: entry["identifyAuthored"] == json!(true),
                     flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
@@ -1319,12 +1461,136 @@ fn run(args: &Args) -> Result<(), String> {
                 }))
                 .collect::<Vec<_>>());
         }
+        let whole_instances = if not_drawn
+            .iter()
+            .any(|section| section["kind"] == "customPart")
+        {
+            let whole = translated(&baked.instances, seat_offset);
+            let custom: BTreeSet<String> = whole
+                .iter()
+                .filter(|instance| !is_drawn(instance))
+                .filter_map(|instance| instance.inline.clone())
+                .collect();
+            let names: Vec<String> = custom.iter().cloned().collect();
+            let mut at = Vec::new();
+            let mut part = Vec::new();
+            let mut color = Vec::new();
+            let mut matrix = Vec::new();
+            let mut transform = Vec::new();
+            let mut submodel = Vec::new();
+            for (index, instance) in whole.iter().enumerate() {
+                if is_drawn(instance) {
+                    continue;
+                }
+                let inline = instance.inline.as_deref().unwrap_or_default();
+                at.push(index);
+                part.push(names.iter().position(|name| name == inline).unwrap_or(0));
+                color.push(instance.color);
+                matrix.extend(instance.matrix.m.map(|v| v as f32));
+                transform.extend(instance.matrix.m);
+                submodel.push(submodel_index(instance.submodel));
+            }
+            let overlay = undrawn_overlay(
+                &library,
+                &text,
+                &whole,
+                &is_drawn,
+                &part_options.unofficial_allowlist,
+            );
+            let mut overlay_baker = ModelBaker::new(
+                &overlay.library,
+                stud_primitives.clone(),
+                overlay.allowlist,
+                ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
+                table_depth,
+            )
+            .map_err(|e| format!("{file}: {e}"))?;
+            let whole = overlay.instances;
+            let whole_cover = overlay_baker
+                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .map_err(|e| format!("{file}: {e}"))?;
+            let mut whole_lattice = lattice_json.clone();
+            if let Some(lattice) = &lattice {
+                let mut min = lattice.aabb_min;
+                let mut max = lattice.aabb_max;
+                for instance in whole.iter().filter(|instance| !is_drawn(instance)) {
+                    let shape = overlay_baker
+                        .lattice_shape(&instance.part)
+                        .map_err(|e| format!("{file}: {e}"))?;
+                    for corner in 0..8 {
+                        let local = [
+                            shape.bounds[corner & 1][0],
+                            shape.bounds[(corner >> 1) & 1][1],
+                            shape.bounds[(corner >> 2) & 1][2],
+                        ];
+                        let m = instance.matrix.m;
+                        for axis in 0..3 {
+                            let value = m[axis * 4] * local[0]
+                                + m[axis * 4 + 1] * local[1]
+                                + m[axis * 4 + 2] * local[2]
+                                + m[axis * 4 + 3];
+                            min[axis] = min[axis].min(value);
+                            max[axis] = max[axis].max(value);
+                        }
+                    }
+                }
+                whole_lattice["aabb"] = json!({ "min": min, "max": max });
+            }
+            let mut rest = Vec::new();
+            for name in &names {
+                let reference = whole
+                    .iter()
+                    .find(|instance| instance.inline.as_deref() == Some(name.as_str()))
+                    .map(|instance| instance.part.clone())
+                    .ok_or_else(|| format!("{file}: its undrawn part {name} has no instance"))?;
+                let compiled = overlay_baker
+                    .standard_part(&reference)
+                    .map_err(|e| format!("{file}: {e}"))?;
+                let [min, max] = compiled.mesh.bounds().ok_or_else(|| {
+                    format!("{file}: its undrawn part {name} has no mesh to rest the model on")
+                })?;
+                rest.push(json!({
+                    "bounds": { "min": min, "max": max },
+                    "studs": compiled
+                        .studs
+                        .iter()
+                        .flat_map(|stud| stud.matrix.m)
+                        .collect::<Vec<_>>(),
+                }));
+            }
+            model["undrawnSource"] = json!(std::str::from_utf8(&source).map_err(|e| format!(
+                "{file}: its text can't be carried for its undrawn parts: {e}"
+            ))?);
+            model["undrawn"] = json!({
+                "sections": undrawn_section_texts(&text, &custom),
+                "names": names,
+                "at": at,
+                "part": part,
+                "color": color,
+                "matrix": matrix,
+                "transform": transform,
+                "submodel": submodel,
+                "rest": rest,
+                "lattice": whole_lattice,
+                "cover": cover_json(&whole_cover),
+            });
+            overlay_baker
+                .glyph(&whole, &baked.file_colours)
+                .map(Some)
+                .map_err(|e| format!("{file}: {e}"))?
+        } else {
+            None
+        };
         if let Some(issue) = vehicle_issue {
             model["vehicleIssue"] = json!(issue);
         }
         if let Some(authored) = &baked.authored_identification {
+            let published = |line: usize| match whole_instances {
+                Some(_) => Some(line),
+                None => drawn_index[line],
+            };
             model["authoredIdentification"] =
-                authored_identification_json(&authored.columns(|line| drawn_index[line]));
+                authored_identification_json(&authored.columns(published));
         }
         fs::write(
             args.out.join(&model_file),
@@ -1351,7 +1617,10 @@ fn run(args: &Args) -> Result<(), String> {
             "glyph": glyph_file(
                 &args.out,
                 format!("model-{}.glyph", stem(name)),
-                baker.glyph(&drawn, &baked.file_colours),
+                match whole_instances {
+                    Some(glyph) => Ok(glyph),
+                    None => baker.glyph(&drawn, &baked.file_colours),
+                },
             )?,
         });
         if !not_drawn.is_empty() {

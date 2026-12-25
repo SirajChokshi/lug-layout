@@ -213,6 +213,11 @@ export class HeldPlanCheck {
     if (kernel) this.shapes.useKernel(kernel);
   }
 
+  forget(id: string): void {
+    this.shapes.forget(id);
+    this.placeable = null;
+  }
+
   hintsFor(
     placeable: Placeable,
     x: number,
