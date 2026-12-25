@@ -1,0 +1,17 @@
+name: Line test
+
+on:
+  push:
+    branches: ["siraj/project-thread-yhbwbo-line"]
+
+concurrency:
+  group: ci-${{ startsWith(github.ref, 'refs/heads/siraj/project-thread-yhbwbo-line') && 'line-test' || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/siraj/project-thread-yhbwbo-line') && github.event_name == 'push' }}
+  queue: ${{ startsWith(github.ref, 'refs/heads/siraj/project-thread-yhbwbo-line') && 'max' || 'single' }}
+
+jobs:
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: sleep 10
