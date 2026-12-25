@@ -2911,8 +2911,7 @@ footer a {
 .minimap-legend,
 .play-throttle,
 .play-option,
-.own-vs-buy label,
-.bom-region label {
+.own-vs-buy label {
   color: var(--text-secondary);
 }
 
@@ -3374,8 +3373,7 @@ footer a {
   font-size: var(--text-small);
 }
 
-.own-vs-buy label,
-.bom-region label {
+.own-vs-buy label {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -3402,18 +3400,6 @@ footer a {
 
 .own-buy-lines tr[data-buy]:not([data-buy="0"]) td:last-child {
   font-weight: var(--weight-strong);
-}
-
-.bom-region {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-
-.bom-region input {
-  width: 100%;
-  font-variant-numeric: tabular-nums;
 }
 
 .play-panel,

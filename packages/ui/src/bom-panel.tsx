@@ -15,7 +15,6 @@ import {
   type IOwnedParts,
   type LeftOutLine,
   type PartNames,
-  type PlacementRegion,
   type PlanRegion,
   type UnmappedLine,
   type UnloadedLine,
@@ -44,40 +43,10 @@ interface BomPanelProps {
   readonly ownedParts: IOwnedParts;
   readonly source: IBomSource;
   readonly roster: IContributorRoster;
-  readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
   readonly thumbnails: IPaletteThumbnails | null;
   readonly defaultOpen?: boolean;
-}
-
-const REGION_FIELDS = ["minX", "minZ", "maxX", "maxZ"] as const;
-type RegionField = (typeof REGION_FIELDS)[number];
-type RegionDraft = Record<RegionField, string>;
-
-function draftOf(region: PlacementRegion | null): RegionDraft {
-  return {
-    minX: String(region?.minX ?? 0),
-    minZ: String(region?.minZ ?? 0),
-    maxX: String(region?.maxX ?? 0),
-    maxZ: String(region?.maxZ ?? 0),
-  };
-}
-
-function regionOf(draft: RegionDraft): PlacementRegion | string {
-  const [minX, minZ, maxX, maxZ] = REGION_FIELDS.map((field) => Number(draft[field]));
-  if (
-    minX === undefined ||
-    minZ === undefined ||
-    maxX === undefined ||
-    maxZ === undefined ||
-    ![minX, minZ, maxX, maxZ].every(Number.isInteger) ||
-    minX >= maxX ||
-    minZ >= maxZ
-  ) {
-    return "Region bounds must be integer LDU with min < max on both axes";
-  }
-  return { minX, minZ, maxX, maxZ };
 }
 
 function counted(count: number, one: string, many: string): string {
@@ -186,14 +155,13 @@ function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): str
   return notes.length === 0 ? inFile : `${inFile} · ${notes.join(" · ")}`;
 }
 
-type PanelScope = Exclude<BomScope["kind"], "builder"> | "builders";
+type PanelScope = Exclude<BomScope["kind"], "builder" | "region"> | "builders";
 
 function scopeOf(
   kind: PanelScope,
-  draft: RegionDraft,
   planId: string | null,
   builder: number | null | undefined,
-): BomScope | string {
+): BomScope {
   switch (kind) {
     case "builders":
       return builder === undefined ? { kind: "world" } : { kind: "builder", builder };
@@ -201,10 +169,6 @@ function scopeOf(
       return { kind: "world" };
     case "selection":
       return { kind: "selection" };
-    case "region": {
-      const parsed = regionOf(draft);
-      return typeof parsed === "string" ? parsed : { kind: "region", region: parsed };
-    }
     case "plan":
       return planId === null ? { kind: "world" } : { kind: "plan", planId };
     default: {
@@ -216,7 +180,6 @@ function scopeOf(
 
 function scopeKeyOf(
   kind: PanelScope,
-  draft: RegionDraft,
   plan: PlanRegion | null,
   selectionLabel: string | null,
   builder: number | null | undefined,
@@ -228,8 +191,6 @@ function scopeKeyOf(
       return kind;
     case "selection":
       return `${kind}:${selectionLabel ?? ""}`;
-    case "region":
-      return `${kind}:${REGION_FIELDS.map((field) => draft[field]).join(",")}`;
     case "plan":
       return planScopeKey(plan?.id ?? "");
     default: {
@@ -259,13 +220,12 @@ interface LiveView {
 function useLiveList(
   service: IBomService,
   source: IBomSource,
-  scope: BomScope | string,
+  scope: BomScope,
   scopeKey: string,
   key: string,
 ): LiveView {
   const [list, setList] = useState<LiveList | null>(null);
   useEffect(() => {
-    if (typeof scope === "string") return;
     let current = true;
     service.billOfMaterials(source, scope).then(
       (bom) => current && setList({ scopeKey, key, bom, error: null }),
@@ -275,7 +235,6 @@ function useLiveList(
       current = false;
     };
   }, [service, source, scope, scopeKey, key]);
-  if (typeof scope === "string") return { bom: null, error: scope, updating: false };
   const shown = list?.scopeKey === scopeKey ? list : null;
   return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
 }
@@ -383,17 +342,15 @@ export function BomPanel({
   ownedParts,
   source,
   roster,
-  region,
   selectionLabel,
   plans,
   thumbnails,
   defaultOpen = true,
 }: BomPanelProps) {
   const plan = useActivePlan(plans);
-  const offersRegion = region !== undefined;
   const builders = useRoster(roster);
   const offersBuilders = builders.length > 0;
-  const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
+  const [chosenKind, setScopeKind] = useState<PanelScope>("world");
   const scopeKind =
     (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
       ? "world"
@@ -409,16 +366,12 @@ export function BomPanel({
   const byBuilder = scopeKind === "builders";
   const overview = byBuilder && builder === undefined;
   const member = byBuilder && builder !== undefined ? memberName(builders, builder) : null;
-  const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
-  const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
+  const scopeKey = scopeKeyOf(scopeKind, plan, selectionLabel, builder);
   const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
   const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
   const planId = plan?.id ?? null;
-  const scope = useMemo(
-    () => scopeOf(scopeKind, draft, planId, builder),
-    [scopeKind, draft, planId, builder],
-  );
+  const scope = useMemo(() => scopeOf(scopeKind, planId, builder), [scopeKind, planId, builder]);
   const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
@@ -459,18 +412,6 @@ export function BomPanel({
             />
             World
           </label>
-          {offersRegion && (
-            <label>
-              <input
-                type="radio"
-                name="bom-scope"
-                value="region"
-                checked={scopeKind === "region"}
-                onChange={() => setScopeKind("region")}
-              />
-              Region (LDU, placement origins)
-            </label>
-          )}
           {selectionLabel !== null && (
             <label>
               <input
@@ -554,21 +495,6 @@ export function BomPanel({
               </li>
             ))}
           </ul>
-        )}
-        {scopeKind === "region" && (
-          <div className="bom-region">
-            {REGION_FIELDS.map((field) => (
-              <label key={field}>
-                {field}
-                <input
-                  name={field}
-                  inputMode="numeric"
-                  value={draft[field]}
-                  onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
-                />
-              </label>
-            ))}
-          </div>
         )}
         {error && <p className="error">{error}</p>}
         {bom && <UnloadedLines lines={bom.unloaded} />}
