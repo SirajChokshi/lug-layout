@@ -105,6 +105,22 @@ const CROSSED_STRAIGHT_STUDS = 16;
 const TOO_CLOSE_BESIDE_STUDS = [-7, -6, -5];
 const CLEAR_BESIDE_STUDS = 8;
 const FAST_EVERY_POINT = 8;
+const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
+  [
+    [15, 28],
+    [2, 10],
+  ],
+  [
+    [40, 40],
+    [10, 10],
+  ],
+  [
+    [40, 40],
+    [14, 14],
+  ],
+];
+const STOPPED_SHORT_OF_STUDS = 72;
+const USERS_YARD_OUTER_LINE = -16;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
 const PENDING_STROKES = 24;
@@ -1599,6 +1615,65 @@ it(
         smart: { inserted: [{ kind: "crossing" }] },
       });
       expect(endsJoinedOrOpen(across.layout, allPieces(across.layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke drawn toward laid track at an angle and stopped short of it lays its run on the side it was drawn on, never past the crossing on the far side, from either side and either way along the track, on a generated line, a 6 Studs Wide line and a user's own layout",
+  async () => {
+    const lines: ReadonlyArray<{
+      readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+      readonly x: number;
+      readonly z: number;
+      readonly sides: ReadonlyArray<number>;
+    }> = [
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      { lay: usersYardLaid, x: MIDWAY_STUDS, z: USERS_YARD_OUTER_LINE, sides: [-1] },
+    ];
+    for (const { lay, x, z, sides } of lines) {
+      for (const side of sides) {
+        for (const way of [-1, 1]) {
+          for (const [from, to] of STOPPED_SHORT_STROKES) {
+            const layout = drawing(true);
+            await lay(layout);
+            const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+            const { view } = stroke(
+              layout,
+              linePoints(
+                [x - way * from[0], z + side * from[1]],
+                [x - way * to[0], z + side * to[1]],
+              ),
+            );
+            const past = layout
+              .openEnds()
+              .filter((end) => !before.has(`${end.xLdu},${end.zLdu}`))
+              .filter((end) => side * (end.zLdu / STUD_LDU - z) < -CROSSED_STRAIGHT_STUDS / 2);
+
+            expect(view?.pieces, `${to[1]} studs short`).toBeGreaterThan(0);
+            expect(past, `from side ${side}, way ${way}, ${to[1]} studs short`).toEqual([]);
+            expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+          }
+        }
+      }
     }
   },
   TIMEOUT_MS,

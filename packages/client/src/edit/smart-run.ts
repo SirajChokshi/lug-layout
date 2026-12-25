@@ -326,6 +326,13 @@ function headingError(kind: StepKind, outward: number, tangent: number): number 
   }
 }
 
+function headsAlong(from: Pose16, to: Pose16, tangent: number): boolean {
+  if (Number.isNaN(tangent)) return true;
+  const a = poseLdu(from);
+  const b = poseLdu(to);
+  return (b.x - a.x) * Math.cos(tangent) + (b.z - a.z) * Math.sin(tangent) >= 0;
+}
+
 function sameMoves(a: ReadonlyArray<TrackMove>, b: ReadonlyArray<TrackMove>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -927,7 +934,10 @@ export class SmartRun {
     const poseB = this.connectorPose(fit, b);
     const arcA = this.arcOf(stroke, poseA, window);
     const arcB = this.arcOf(stroke, poseB, window);
-    const forward = kind === "leave" || (kind === "cross" && arcA <= arcB);
+    const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
+    const forward =
+      kind === "leave" ||
+      (kind === "cross" && (arcA === arcB ? headsAlong(poseA, poseB, tangent) : arcA < arcB));
     return forward
       ? { entry: a, exit: b, entryPose: poseA, entryArc: arcA, exitArc: arcB }
       : { entry: b, exit: a, entryPose: poseB, entryArc: arcB, exitArc: arcA };
