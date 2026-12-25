@@ -13,6 +13,7 @@ const SUBFILE_REFERENCE_TOKEN = 14;
 const PARTS_DIRECTORY = /^parts\/(?=.)/u;
 const END_OF_FILE = /^\s*0\s+NOFILE(?:\s|$)/iu;
 const utf8 = new TextEncoder();
+const BLANK_OR_END_OF_FILE = /^\s*(?:0\s+NOFILE\s*)?$/iu;
 
 export interface CustomSource {
   readonly name: string;
@@ -128,6 +129,12 @@ export function withoutReservedPaths(text: string): string {
   return text.replaceAll(RESERVED_PATH_PREFIX, "");
 }
 
+function ownLines(text: string): string {
+  const lines = text.split(/\r?\n/u);
+  while (lines.length > 0 && BLANK_OR_END_OF_FILE.test(lines.at(-1) ?? "")) lines.pop();
+  return [...lines, ""].join("\n");
+}
+
 function cycleFrom(
   root: string,
   sources: ReadonlyMap<string, string>,
@@ -159,15 +166,11 @@ export async function customClosure(
   if (cycle !== null) return { kind: "cycle", reference: name, through: cycle };
   const files = new Map<string, string>();
   const reserved = new Map<string, Promise<Reserved>>();
-  const reserveFile = async (file: string, text: string): Promise<Reserved> => {
-    const children = [...new Set(subfileReferences(text))].flatMap((child) => {
-      const childText = sources.get(child);
-      return childText === undefined ? [] : [[child, childText] as const];
-    });
+  const reserveFile = async (file: string): Promise<Reserved> => {
+    const text = ownLines(sources.get(file) ?? "");
+    const children = [...new Set(subfileReferences(text))].filter((child) => sources.has(child));
     const paths = await Promise.all(
-      children.map(
-        async ([child, childText]) => [child, (await reserve(child, childText)).path] as const,
-      ),
+      children.map(async (child) => [child, (await reserve(child)).path] as const),
     );
     const renamed = renameReferences(text, new Map(paths));
     const hex = (await sha256Hex(utf8.encode(renamed))).slice(0, DIGEST_HEX_DIGITS);
@@ -175,15 +178,12 @@ export async function customClosure(
     files.set(path, renamed);
     return { path, hex };
   };
-  const reserve = (file: string, text: string): Promise<Reserved> => {
-    let entry = reserved.get(file);
-    if (entry === undefined) {
-      entry = reserveFile(file, text);
-      reserved.set(file, entry);
-    }
+  const reserve = (file: string): Promise<Reserved> => {
+    const entry = reserved.get(file) ?? reserveFile(file);
+    reserved.set(file, entry);
     return entry;
   };
-  const root = await reserve(name, rootText);
+  const root = await reserve(name);
   return {
     kind: "closure",
     reference: name,

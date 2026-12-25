@@ -656,12 +656,6 @@ describe("world schema v2", () => {
       "names contributor 9, whom the manifest doesn't list",
     ],
     [
-      "a placement in a group the manifest doesn't list",
-      withJson(RICH_V2, "shards/0_0.json", () => placementWith({ group: 5 })),
-      "shards/0_0.json.placements.0.group",
-      "names group 5, which the manifest doesn't list",
-    ],
-    [
       "a note on a parts layer",
       withJson(RICH_V2, "notes/0_0.json", () => noteWith(0, { layer: 3 })),
       "notes/0_0.json.notes.0.layer",
@@ -755,4 +749,16 @@ describe("world schema v2", () => {
       ).toBe(RICH_V2.get(MANIFEST_FILE));
     });
   });
+});
+
+it("opens a world file whose part is in a group the manifest doesn't list with that part loose, naming its super-chunk", () => {
+  const read = readWorldFiles(
+    withJson(RICH_V2, "shards/0_0.json", () => placementWith({ group: 5 })),
+  );
+  if (!read.ok) throw new Error(JSON.stringify(read.issues));
+  const placed = read.value.shards.flatMap((shard) => shard.placements);
+
+  expect(read.value.ungrouped).toEqual([[0, 0]]);
+  expect(placed.filter(({ group }) => group === 5)).toEqual([]);
+  expect(placed).toHaveLength(read.value.manifest.placements);
 });

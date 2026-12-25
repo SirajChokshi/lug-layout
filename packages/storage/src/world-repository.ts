@@ -24,6 +24,7 @@ import {
   shardEntry,
   shardName,
   shardReferenceIssues,
+  withoutLostGroups,
   shardToV3,
   worldArchiveFiles,
   worldManifest,
@@ -82,6 +83,7 @@ export interface StoredWorld {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+  readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 
 export interface LibraryImport extends ImportedFile {
@@ -90,6 +92,15 @@ export interface LibraryImport extends ImportedFile {
 
 export interface StoredImport extends ImportedFile {
   readonly number?: number;
+}
+
+export type ImportName = Pick<ImportedFile, "sha256" | "name">;
+
+export type StoredName = Pick<StoredImport, "name" | "number">;
+
+export interface StoredNames {
+  readonly stored: ReadonlyMap<string, StoredName>;
+  readonly taken: ReadonlyMap<string, ReadonlyArray<number>>;
 }
 
 export interface WorldChange {
@@ -144,7 +155,7 @@ export interface IWorldRepository {
   putSheetSets(id: string, sets: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
-  importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
+  importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames>;
   kits(): Promise<ReadonlyArray<KitIndexEntry>>;
   kitArchive(id: string): Promise<Uint8Array | undefined>;
   putKit(kit: KitIndexEntry, archive: Uint8Array): Promise<void>;
@@ -220,6 +231,10 @@ export function storedImport(value: unknown): StoredImport | null {
   const { sha256, name, bytes } = value;
   const number = storedNumber(value);
   return number === null ? { sha256, name, bytes } : { sha256, name, bytes, number };
+}
+
+function storedName({ name, number }: StoredImport): StoredName {
+  return number === undefined ? { name } : { name, number };
 }
 
 function storedNumbers(values: ReadonlyArray<unknown>): ReadonlyArray<number> {
@@ -688,10 +703,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       const shard = storedText(texts.shards, shardName(entry.superChunk), path, decodeWorldShard);
       if (shard.ok) {
         shards.push(shard.value);
-        issues.push(...shardReferenceIssues(index, shard.value, path));
       } else {
         issues.push(...shard.issues);
       }
+    }
+    const mended = withoutLostGroups(index, shards);
+    for (const shard of mended.shards) {
+      const path = `shard ${shardName(shard.superChunk)}`;
+      issues.push(...shardReferenceIssues(index, shard, path));
     }
     const notes: NoteShardV2[] = [];
     for (const entry of manifest.value.noteShards) {
@@ -705,7 +724,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       }
     }
     if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { id, manifest: manifest.value, shards, notes } };
+    return { ok: true, value: { id, manifest: manifest.value, ...mended, notes } };
   }
 
   async remove(id: string): Promise<void> {
@@ -872,19 +891,33 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return stored?.sha256 === sha256 ? stored : undefined;
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const distinct = [...new Set(names)];
-    if (distinct.length === 0) return new Map();
-    const found: ReadonlyArray<ReadonlyArray<unknown>> = await this.withImports((db) => {
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    if (files.length === 0) return { stored: new Map(), taken: new Map() };
+    return this.withImports(async (db) => {
+      const stored = new Map<string, StoredName>();
+      const records = await Promise.all(
+        files.map(({ sha256 }) =>
+          requestResult(db.transaction(IMPORT_STORE).objectStore(IMPORT_STORE).get(sha256)),
+        ),
+      );
+      for (const record of records) {
+        const file = storedImport(record);
+        if (file) stored.set(file.sha256, storedName(file));
+      }
+      const names = [
+        ...new Set([
+          ...files.map(({ name }) => name),
+          ...[...stored.values()].map(({ name }) => name),
+        ]),
+      ];
       const byName = db
         .transaction(IMPORT_STORE)
         .objectStore(IMPORT_STORE)
         .index(IMPORT_NAME_INDEX);
-      return Promise.all(distinct.map((name) => requestResult(byName.getAll(name))));
+      const sameName = await Promise.all(names.map((name) => requestResult(byName.getAll(name))));
+      const taken = new Map(names.map((name, i) => [name, storedNumbers(sameName[i] ?? [])]));
+      return { stored, taken };
     });
-    return new Map(distinct.map((name, i) => [name, storedNumbers(found[i] ?? [])]));
   }
 
   private async withKits<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {

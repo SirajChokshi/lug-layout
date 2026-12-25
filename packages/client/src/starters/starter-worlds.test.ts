@@ -497,6 +497,27 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
   });
 }, 120_000);
 
+it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
+  const manifest = starterFilePath(LOOP, MANIFEST_FILE);
+  const { container, starters } = await startEditor(starterFiles);
+  const warmCompiler = vi.spyOn(container.get(MODEL_IMPORTER), "warmCompiler");
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const whileShown = warmCompiler.mock.calls.length;
+  const arrives = Promise.withResolvers<Uint8Array>();
+  const files = container.get(STARTER_FILES);
+  const read = files.read.bind(files);
+  vi.spyOn(files, "read").mockImplementation((path) =>
+    path === manifest ? arrives.promise : read(path),
+  );
+
+  const opening = starters.open(LOOP);
+  const beforeFiles = warmCompiler.mock.calls.length;
+  arrives.resolve(await read(manifest));
+
+  expect(await opening).toBe(true);
+  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: 1 });
+}, 120_000);
+
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
