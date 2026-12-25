@@ -7691,7 +7691,9 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     },
     480_000,
   );
+});
 
+describe("a palette set whose recorded identification counts fewer instances than its file or no longer fits it", () => {
   it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
     const set = "10218-1";
     declarePinnedSetParts(set);
