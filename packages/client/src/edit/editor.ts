@@ -1442,6 +1442,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
+const OPENING_VIEW_INTERVAL_MS = 250;
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -3618,6 +3619,23 @@ function changesAny<T extends object>(state: T, patch: Partial<T>): boolean {
   return false;
 }
 
+const CHANGED_BY_ARRIVING_MODELS: ReadonlySet<string> = new Set<keyof EditorSnapshot>([
+  "opening",
+  "catalog",
+  "credits",
+  "importReports",
+  "studChecks",
+  "studs",
+]);
+
+function onlyModelsArrived(state: EditorSnapshot, patch: Partial<EditorSnapshot>): boolean {
+  for (const key in patch) {
+    if (CHANGED_BY_ARRIVING_MODELS.has(key)) continue;
+    if (!Object.is(Reflect.get(patch, key), Reflect.get(state, key))) return false;
+  }
+  return true;
+}
+
 function sameHover(a: HoverView | null, b: HoverView | null): boolean {
   if (a === null || b === null) return a === b;
   return a.x === b.x && a.z === b.z && a.yPlates === b.yPlates;
@@ -4604,6 +4622,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly ids: ReadonlySet<number>;
   } | null = null;
   private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -4815,6 +4834,18 @@ export class Editor implements IEditor, IEditedWorld {
       this.state = { ...this.state, hoverPick: null };
     }
     this.showGhostVerdict();
+    if (
+      before.opening !== null &&
+      this.state.opening !== null &&
+      onlyModelsArrived(before, patch)
+    ) {
+      this.notifyLater();
+      return;
+    }
+    if (this.notifyTimer !== null) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -4826,6 +4857,14 @@ export class Editor implements IEditor, IEditedWorld {
       editor.gesture === editor.shownHeldOf
     )
       editor.update({ gesture: editor.shownHeld() });
+  }
+
+  private notifyLater(): void {
+    if (this.notifyTimer !== null) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      for (const listener of this.listeners) listener();
+    }, OPENING_VIEW_INTERVAL_MS);
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
@@ -5939,9 +5978,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.facts.noteTrackChanged();
       this.queueFactFlush();
     }
-    this.refreshTrains();
+    const inLayout = view.added.length > 0 || carriedTrackChanged || this.pulled(checked.id);
+    if (inLayout) this.refreshTrains();
     if (this.active === pending) this.holdChecked(checked);
     this.placeGhost();
+    if (!inLayout) return;
     const delta = this.planDelta;
     delta.reset();
     writeModelUpdates(delta, view.added, view.added.length);
@@ -12894,6 +12935,14 @@ export class Editor implements IEditor, IEditedWorld {
       })),
       notRunning: this.notRunningModels(),
     });
+  }
+
+  private pulled(item: string): boolean {
+    const refId = this.catalog.itemRefId(item);
+    return (
+      refId !== null &&
+      this.consists.consists().some(({ pose }) => vehicleRefs(pose).includes(refId))
+    );
   }
 
   private notRunningModels(): ReadonlyArray<NotRunningModelView> {

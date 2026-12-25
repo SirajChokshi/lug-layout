@@ -5452,6 +5452,42 @@ function heldEditor(
   );
 }
 
+interface StagedImport {
+  readonly place: () => void;
+  readonly finish: () => void;
+}
+
+class StagedImporter extends InThreadModelImporter {
+  private readonly begun: StagedImport[] = [];
+
+  override async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const placing = Promise.withResolvers<void>();
+    const finishing = Promise.withResolvers<void>();
+    this.begun.push({ place: placing.resolve, finish: finishing.resolve });
+    await placing.promise;
+    const result = await super.importText(fileName, text, lod);
+    onPlaced?.(placementOf(result));
+    await finishing.promise;
+    return result;
+  }
+
+  async next(): Promise<StagedImport> {
+    await turnsUntil(() => this.begun.length > 0);
+    const staged = this.begun.shift();
+    if (staged === undefined) throw new Error("no import has begun");
+    return staged;
+  }
+}
+
+async function turnsUntil(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((next) => setImmediate(next));
+}
+
 async function modelsIn(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull(), { timeout: 60_000 });
 }
@@ -5979,6 +6015,71 @@ describe("a reopened world whose own models are still importing", () => {
       missing: editor.snapshot().unloaded.length,
       rulers: rulersIn(container),
     }).toEqual({ worlds: ["World 1"], missing: 1, rulers: ["model"] });
+  }, 240_000);
+
+  it("tells its views of arriving models a few times a second, not once for each, but of a viewer's own change at once, and leaves the layout alone while studs land on models it doesn't place yet", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    const place = placer(authoring.editor, authoring.backend);
+    for (const [name, x] of [
+      ["my-cottage.mpd", -200],
+      ["my-shed.mpd", 400],
+    ] as const) {
+      await place(
+        await importUserFile(authoring.editor, name, userFileWithOwnPart(name, CC_BY_4)),
+        x,
+        1280,
+      );
+    }
+    authoring.editor.chooseItem(null);
+    await vi.waitFor(() =>
+      expect(authoring.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 2 },
+      }),
+    );
+    let importer: StagedImporter | null = null;
+    const { editor } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        importer = new StagedImporter(bound.get(PART_BUNDLE_LOADER));
+        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      },
+    );
+    const staged = importer as StagedImporter | null;
+    if (staged === null) throw new Error("the editor took no staged importer");
+    const arrived = () => editor.snapshot().opening?.imported ?? null;
+    let told = arrived();
+    editor.subscribe(() => {
+      told = arrived();
+    });
+    const first = await staged.next();
+    first.place();
+    await turnsUntil(() => arrived() === 1);
+    const toldOfArrival = told;
+    editor.setShowGrid(!editor.snapshot().showGrid);
+    const toldOfOwnChange = told;
+    const layoutBefore = editor.bomRevision("world");
+    const checking = editor.snapshot().studChecks;
+    first.finish();
+    await turnsUntil(() => editor.snapshot().studChecks === 0);
+    const layoutAfter = editor.bomRevision("world");
+    const second = await staged.next();
+    second.place();
+    second.finish();
+    await modelsIn(editor);
+
+    expect({ toldOfArrival, toldOfOwnChange, checking, layoutAfter, told }).toEqual({
+      toldOfArrival: 0,
+      toldOfOwnChange: 1,
+      checking: 1,
+      layoutAfter: layoutBefore,
+      told: null,
+    });
+    expect(layeredPoses(editor)).toEqual(layeredPoses(authoring.editor));
   }, 240_000);
 
   it("doesn't say it saved a world again when the file of one of its models was never stored here", async () => {

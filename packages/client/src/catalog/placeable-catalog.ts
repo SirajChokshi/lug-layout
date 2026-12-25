@@ -443,6 +443,7 @@ const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
 const PREPARED_IMPORTS_KEPT = 8;
+const IMPORTS_LOOKED_AHEAD = 8;
 
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
@@ -551,6 +552,15 @@ function refusedFile(error: unknown): RefusedImport {
 
 function isRefusedImport(value: object): value is RefusedImport {
   return "refusal" in value;
+}
+
+type OnGrid<Bake extends PlacementBake> = Bake & {
+  readonly lattice: NonNullable<Bake["lattice"]>;
+  readonly cells: NonNullable<Bake["cells"]>;
+};
+
+function onGrid<Bake extends PlacementBake>(bake: Bake | null): bake is OnGrid<Bake> {
+  return bake !== null && bake.lattice !== null && bake.cells !== null;
 }
 
 function latticeRefusal(
@@ -765,11 +775,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly broughtRecords = new Map<string, PartConnectors>();
   private readonly prepared = new Map<string, StartedImport>();
   private readonly adoptionCancels = new Set<AdoptionCancel>();
-  private readonly finishedImports = new WeakSet<StartedImport>();
+  private readonly finishedImports = new WeakMap<StartedImport, ImportResult>();
   private readonly importing = new Set<string>();
+  private readonly lookedAhead = new Set<string>();
   private preparing: Promise<unknown> | null = null;
   private warmed = false;
   private nextPrepared: ImportedFile | null = null;
+  private waitingImports: ImportedFile[] = [];
   private farReady = false;
 
   constructor(
@@ -1264,6 +1276,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   cancelImports(): void {
     this.nextPrepared = null;
+    this.waitingImports = [];
     this.importer.cancelImports();
     for (const adoption of this.adoptionCancels) adoption.cancel();
   }
@@ -1271,39 +1284,76 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   prefetchImports(files: ReadonlyArray<ImportedFile>): void {
     const waiting = files.filter(({ sha256 }) => this.itemRefId(importRef(sha256)) === null);
     this.importer.prefetchRecords(waiting, this.lod).catch(() => undefined);
+    const wanted = new Set(waiting.map(({ sha256 }) => sha256));
+    for (const sha256 of this.lookedAhead) {
+      if (wanted.has(sha256)) continue;
+      this.lookedAhead.delete(sha256);
+      this.prepared.delete(sha256);
+    }
+    this.waitingImports = waiting;
+    this.prepareNext();
   }
 
   prepareImport(file: ImportedFile): void {
-    if (
-      this.prepared.has(file.sha256) ||
-      this.importing.has(file.sha256) ||
-      this.itemRefId(importRef(file.sha256)) !== null
-    ) {
-      return;
-    }
-    if (this.preparing !== null) {
-      this.nextPrepared = file;
+    if (this.importBegun(file)) return;
+    this.nextPrepared = file;
+    this.prepareNext();
+  }
+
+  private importBegun({ sha256 }: ImportedFile): boolean {
+    return (
+      this.prepared.has(sha256) ||
+      this.importing.has(sha256) ||
+      this.itemRefId(importRef(sha256)) !== null
+    );
+  }
+
+  private prepareNext(): void {
+    if (this.preparing !== null) return;
+    const file = this.nextPrepared ?? this.nextLookedAhead();
+    this.nextPrepared = null;
+    if (file === null) return;
+    if (this.importBegun(file)) {
+      this.prepareNext();
       return;
     }
     const started = this.startImport(file);
     this.prepared.set(file.sha256, started);
-    for (const sha256 of this.prepared.keys()) {
-      if (this.prepared.size <= PREPARED_IMPORTS_KEPT) break;
-      this.prepared.delete(sha256);
-    }
+    this.dropOldPrepared();
     const settled = started.imported.then(
       () => undefined,
       () => {
-        if (this.prepared.get(file.sha256) === started) this.prepared.delete(file.sha256);
+        if (this.prepared.get(file.sha256) !== started) return;
+        this.prepared.delete(file.sha256);
+        this.lookedAhead.delete(file.sha256);
       },
     );
     this.preparing = settled;
     void settled.then(() => {
       this.preparing = null;
-      const next = this.nextPrepared;
-      this.nextPrepared = null;
-      if (next !== null) this.prepareImport(next);
+      this.prepareNext();
     });
+  }
+
+  private nextLookedAhead(): ImportedFile | null {
+    if (this.lookedAhead.size >= IMPORTS_LOOKED_AHEAD) return null;
+    for (
+      let file = this.waitingImports.shift();
+      file !== undefined;
+      file = this.waitingImports.shift()
+    ) {
+      if (this.importBegun(file)) continue;
+      this.lookedAhead.add(file.sha256);
+      return file;
+    }
+    return null;
+  }
+
+  private dropOldPrepared(): void {
+    for (const sha256 of this.prepared.keys()) {
+      if (this.prepared.size - this.lookedAhead.size <= PREPARED_IMPORTS_KEPT) return;
+      if (!this.lookedAhead.has(sha256)) this.prepared.delete(sha256);
+    }
   }
 
   private startImport(file: ImportedFile): StartedImport {
@@ -1318,13 +1368,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       progress.report,
       (partIds) => void this.loader.loadPartSet(this.lod, partIds, []).catch(() => undefined),
     );
-    return { placement, imported, progress };
+    const started = { placement, imported, progress };
+    imported.then(
+      (result) => this.finishedImports.set(started, result),
+      () => undefined,
+    );
+    return started;
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
     const prepared = this.prepared.get(file.sha256);
     if (prepared === undefined) return this.startImport(file);
     this.prepared.delete(file.sha256);
+    if (this.lookedAhead.delete(file.sha256)) this.prepareNext();
     return prepared;
   }
 
@@ -1336,10 +1392,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const started = this.takePrepared(file);
     if (onProgress !== undefined) started.progress.watch(onProgress);
-    started.imported.then(
-      () => this.finishedImports.add(started),
-      () => undefined,
-    );
     try {
       return await this.adoptImport(file, started);
     } catch (error) {
@@ -1386,11 +1438,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await adoption
-      .until(Promise.race([placement, imported.then(() => null)]))
-      .catch((error: unknown) => refusedFile(error));
+    const finished = this.finishedImports.get(started)?.bake ?? null;
+    const first = onGrid(finished)
+      ? null
+      : await adoption
+          .until(Promise.race([placement, imported.then(() => null)]))
+          .catch((error: unknown) => refusedFile(error));
     if (first !== null && isRefusedImport(first)) return first;
-    if (first === null || first.bake.lattice === null || first.bake.cells === null) {
+    if (first === null || !onGrid(first.bake)) {
       const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
       if (isRefusedImport(result)) return result;
       return this.completeImport(file, result, await adoption.until(naming), adoption);
@@ -1459,7 +1514,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       instanceReference: result.instanceReference,
     };
     const { bake } = result;
-    if (!bake || bake.lattice === null || bake.cells === null) {
+    if (!onGrid(bake)) {
       const { bakeIssue } = result.report;
       if (bakeIssue !== null)
         return { ...reports, kind: "refused", refusal: bakeIssue, lattice: false };
@@ -1968,7 +2023,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       recorded?.identification,
     );
     const { bake } = result;
-    if (!bake || bake.lattice === null || bake.cells === null) {
+    if (!onGrid(bake)) {
       const refusal =
         result.report.bakeIssue ?? latticeRefusal(bake) ?? noLatticeReason(result.report);
       return { kind: "refused", reason: reasonText(refusal) };
