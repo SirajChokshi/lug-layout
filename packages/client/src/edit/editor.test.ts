@@ -19233,6 +19233,7 @@ it("turns a user's held modular beside its own copy through every facing in six 
   const offers = reads.flatMap((before, k) =>
     before.offered === null ? [] : [{ offered: before.offered, took: reads[k + 1]?.rot }],
   );
+  await pinImportsSettled(editor);
 
   expect({
     facings: [...new Set(reads.map((step) => step.rot))].toSorted((a, b) => a - b),
