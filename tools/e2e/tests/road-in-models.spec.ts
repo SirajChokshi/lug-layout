@@ -295,10 +295,11 @@ test("in the 2D plan the table is the only grid, and a user's own road and white
   await page.mouse.move(0, 0);
   const top = await editor.tableTopY();
   const centreZ = (box.minZ + box.maxZ) / 2;
-  const at = (x: number) => editor.screenOfPoint(x, top, centreZ);
+  const at = (x: number, z = centreZ) => editor.screenOfPoint(x, top, z);
 
   const road = await patchAt(page, await at(box.maxX - STUD));
-  const ground = await patchAt(page, await at(box.maxX + 4.5 * STUD), 1);
+  const betweenLines = centreZ + 4 * STUD;
+  const ground = await patchAt(page, await at(box.maxX + 4.5 * STUD, betweenLines), 1);
   const tableGrid = await patchAt(page, await at(box.maxX + 4 * STUD), 24);
   const floorStart = box.maxX + (STAGE_BORDER_STUDS + 6) * STUD;
   const floor = await patchAt(page, await at(floorStart), 24);

@@ -105,7 +105,7 @@ test("exports the whole layout as one LDraw .mpd, and reopening that file lays e
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
   await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: -600 }, { x: 400, z: -600 });
+  await editor.dragTrack({ x: -400, z: -600 }, { x: 560, z: -600 });
   await editor.escape();
   const laid = await editor.trackCounts();
 

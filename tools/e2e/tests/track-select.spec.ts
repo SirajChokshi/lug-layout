@@ -63,7 +63,7 @@ test("clicking a laid track piece selects it, Delete removes it, undo puts it ba
   await editor.escape();
 
   await editor.choose(TRACK_ITEM);
-  const laid = await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  const laid = await editor.dragTrack({ x: -400, z: 0 }, { x: 560, z: 0 });
   expect(laid.pieces).toBeGreaterThan(1);
   await editor.escape();
 

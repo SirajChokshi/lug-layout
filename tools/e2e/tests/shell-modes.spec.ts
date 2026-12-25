@@ -43,7 +43,7 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
   await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 560, z: 0 });
   const ends = await editor.trackEnds();
   const east = ends.find((end) => end.heading === EAST);
   const west = ends.find((end) => end.heading === WEST);

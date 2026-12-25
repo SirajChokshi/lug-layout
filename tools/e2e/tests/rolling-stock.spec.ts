@@ -35,7 +35,7 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
   await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 560, z: 0 });
   const ends = await editor.trackEnds();
   const east = ends.find((end) => end.heading === EAST);
   const west = ends.find((end) => end.heading === WEST);
@@ -112,7 +112,7 @@ test("a train or a user's own wagons dropped away from the track is refused as n
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
   await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 560, z: 0 });
   await editor.escape();
   const wagons = await editor.importModel(MY_WAGONS);
   expect(wagons.status, wagons.text).toBe("placeable");
