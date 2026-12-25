@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 50;
+export const LAYOUT_PROTOCOL = 51;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -1448,6 +1448,7 @@ const SEAM_MISSED = 4;
 const SEAM_ALONG = 5;
 const SEAM_ASIDE = 6;
 const SEAM_PLATES = 7;
+const SEAM_MISSED_COUNT = 0x7fffffff;
 
 export class KernelSeam {
   count = 0;
@@ -1456,6 +1457,7 @@ export class KernelSeam {
   places = new Int32Array(0);
   endsJoined = new Int32Array(0);
   endsMissed = new Int32Array(0);
+  missPinned = new Uint8Array(0);
   missAlongLdu = new Int32Array(0);
   missAsideLdu = new Int32Array(0);
   missPlates = new Int32Array(0);
@@ -1468,7 +1470,9 @@ export class KernelSeam {
       this.met[k] = rows[at + SEAM_MET] ?? 0;
       this.places[k] = rows[at + SEAM_PLACES] ?? 0;
       this.endsJoined[k] = rows[at + SEAM_JOINED] ?? 0;
-      this.endsMissed[k] = rows[at + SEAM_MISSED] ?? 0;
+      const missed = rows[at + SEAM_MISSED] ?? 0;
+      this.endsMissed[k] = missed & SEAM_MISSED_COUNT;
+      this.missPinned[k] = missed < 0 ? 1 : 0;
       this.missAlongLdu[k] = rows[at + SEAM_ALONG] ?? 0;
       this.missAsideLdu[k] = rows[at + SEAM_ASIDE] ?? 0;
       this.missPlates[k] = rows[at + SEAM_PLATES] ?? 0;
@@ -1482,6 +1486,7 @@ export class KernelSeam {
     this.places = new Int32Array(capacity);
     this.endsJoined = new Int32Array(capacity);
     this.endsMissed = new Int32Array(capacity);
+    this.missPinned = new Uint8Array(capacity);
     this.missAlongLdu = new Int32Array(capacity);
     this.missAsideLdu = new Int32Array(capacity);
     this.missPlates = new Int32Array(capacity);
