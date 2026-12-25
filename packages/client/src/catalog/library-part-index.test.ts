@@ -503,6 +503,21 @@ describe("library part search", () => {
     expect(matches("lamp -post", parts).map(([id]) => id)).toEqual(["2039"]);
   });
 
+  it("lists a part titled by the two words as typed ahead of a more used part that joins them into one word, and still lists the joined one ahead of parts the words only start to match", () => {
+    const parts: ReadonlyArray<Part> = [
+      { id: "2039", title: "Support Lamppost", category: "Support", uses: 900, colors: [4] },
+      { id: "9003", title: "Lamp Post Base", category: "Support", uses: 10, colors: [4] },
+      { id: "9001", title: "Lampshade Poster", category: "Tile", uses: 500, colors: [4] },
+    ];
+
+    expect(matches("lamp post", parts)).toEqual([
+      ["9003", "named", [4]],
+      ["2039", "named", [4]],
+      ["9001", "named-prefix", [4]],
+    ]);
+    expect(matches("lamppost", parts)).toEqual([["2039", "named", [4]]]);
+  });
+
   it("ranks a part whose title and category both name the word above a more used part whose title only mentions it", () => {
     const treeTile: Part = {
       id: "98138p0n",
