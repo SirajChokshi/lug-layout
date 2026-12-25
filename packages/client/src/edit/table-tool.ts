@@ -679,10 +679,6 @@ function outline(rect: LduRect, y: number, out: GuideSegment[]): void {
 
 function edgeGuides(handle: TableHandle, y: number, out: GuideSegment[]): void {
   const { rect, edges } = handle;
-  if (isMove(edges)) {
-    outline(rect, y, out);
-    return;
-  }
   const { minX, minZ, maxX, maxZ } = rect;
   if (edges.minZ) out.push({ kind: "draft", ax: minX, ay: y, az: minZ, bx: maxX, by: y, bz: minZ });
   if (edges.maxX) out.push({ kind: "draft", ax: maxX, ay: y, az: minZ, bx: maxX, by: y, bz: maxZ });
