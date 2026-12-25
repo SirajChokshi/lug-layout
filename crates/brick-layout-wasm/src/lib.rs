@@ -702,6 +702,27 @@ pub extern "C" fn brr_layout_solver_load(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_solver_load_rotated(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    count: u32,
+    instances: u32,
+    transient: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_load_rotated(
+            handle,
+            part_key(part_low, part_high),
+            count as usize,
+            instances as usize,
+            transient != 0,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_solver_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.solver_unload(handle, part_key(part_low, part_high)))
 }
@@ -772,6 +793,26 @@ pub extern "C" fn brr_layout_solver_restore(handle: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_solver_revision(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.solver_revision(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_box_seat(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    rot: u32,
+    skip_owner: i32,
+    skips: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_box_seat(
+            handle,
+            part_key(part_low, part_high),
+            rot as u8,
+            (skips != 0).then_some(skip_owner),
+        )
+    })
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
