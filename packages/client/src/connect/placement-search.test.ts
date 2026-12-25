@@ -882,6 +882,21 @@ describe("PlacementSearch", () => {
     expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
   });
 
+  it("takes a removed model's track end out with it when its connections were just weighed as if moved", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const beside: LatticePose = { x: TRACK_STUDS * STUD_LDU, z: 0, yPlates: 0, rot: 0 };
+    const report = new MateReport();
+    const joins = () => {
+      f.search.evaluate(next.connectors, beside, report);
+      return report.count;
+    };
+    expect(joins()).toBe(1);
+    f.search.keepsConnectionsMoved(LAID, STUD_LDU, 0);
+    f.search.remove(LAID);
+    expect(joins()).toBe(0);
+  });
+
   it("gives exactly precise's verdict wherever assist ends at the cursor pose: nothing mated in reach, or the cursor pose itself mated and free", () => {
     const f = fixture();
     const plate = world(f);
