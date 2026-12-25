@@ -1539,6 +1539,13 @@ export const PierCourses = v.pipe(
 );
 export type PierCourses = v.InferOutput<typeof PierCourses>;
 
+export const MeshPackRef = v.object({
+  file: v.string(),
+  meshes: v.pipe(v.array(v.string()), v.minLength(1)),
+  atStart: v.optional(v.boolean()),
+});
+export type MeshPackRef = v.InferOutput<typeof MeshPackRef>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1570,6 +1577,7 @@ export const BundleIndex = v.object({
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
   catalogPack: v.optional(FileRef),
+  meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
   creditTable: FileRef,
   thumbnails: v.array(BundleThumbnail),
@@ -2812,6 +2820,9 @@ export const GltfDocument = v.object({
 });
 export type GltfDocument = v.InferOutput<typeof GltfDocument>;
 
+export const MeshGltfDocument = v.omit(GltfDocument, ["extras"]);
+export type MeshGltfDocument = v.InferOutput<typeof MeshGltfDocument>;
+
 const FarMeshExtras = v.object({
   unit: v.literal("LDU"),
   upAxis: v.literal("+Y"),
@@ -3122,6 +3133,6 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
-export { decodeCatalogPack, encodeCatalogPack } from "./catalog-pack.ts";
+export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
 
 export { ElementExistence, NO_ELEMENT_FAMILY, REBRICKABLE_ANY_COLOR } from "./element-existence.ts";

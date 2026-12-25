@@ -181,6 +181,8 @@ class BaseplateWorld implements IEditedWorld {
   allowThirdParty = false;
   readonly heldKits: Array<{ name: string; shards: ReadonlyArray<WorldShardV2> }> = [];
 
+  prefetchImportedModels(): void {}
+
   get placements(): number {
     return this.world.size;
   }

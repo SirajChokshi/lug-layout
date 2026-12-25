@@ -479,6 +479,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     onFiles?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
@@ -2680,6 +2681,7 @@ export class WorldSession implements IWorldSession {
       ...pulled.map((file) => ({ file, forPlacement: false })),
       ...unplaced.map((file) => ({ file, forPlacement: false })),
     ]);
+    if (queue.length > 1) this.editedWorld().prefetchImportedModels(queue.map(({ file }) => file));
     for (const { file: each, forPlacement } of queue) {
       const file = this.numberedImport(each, storedNumbers);
       if ((await this.addWorldModel(file, forPlacement)).kind === "refused") {
