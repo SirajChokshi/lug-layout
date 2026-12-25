@@ -307,19 +307,6 @@ impl Railway {
         self.clearance = Some(clearance);
     }
 
-    fn sync_in(&mut self, t: usize) {
-        let s = &self.state;
-        let train = &mut self.trains[t];
-        train.edge = s.train_edge[t];
-        train.offset = s.train_offset[t];
-        train.speed = s.train_speed[t];
-        train.throttle = s.train_throttle[t];
-        train.derail_speed = s.train_derail_speed[t];
-        train.blocked_by = s.train_blocked_by[t];
-        train.trail.edge = train.edge;
-        train.trail.offset = train.offset;
-    }
-
     fn sync_out(&mut self, t: usize) {
         let train = self.trains[t];
         let s = &mut self.state;
@@ -331,12 +318,6 @@ impl Railway {
         s.train_braking[t] = train.braking;
         s.train_derail_speed[t] = train.derail_speed;
         s.train_blocked_by[t] = train.blocked_by;
-    }
-
-    fn sync_all_in(&mut self) {
-        for t in 0..self.trains.len() {
-            self.sync_in(t);
-        }
     }
 
     pub fn add_train(
@@ -401,7 +382,6 @@ impl Railway {
     }
 
     pub fn set_throttle(&mut self, t: usize, speed: f64) {
-        self.sync_in(t);
         let train = &mut self.trains[t];
         train.turn_pending = false;
         train.throttle = speed.clamp(0.0, train.max_speed);
@@ -409,7 +389,6 @@ impl Railway {
     }
 
     pub fn drive(&mut self, t: usize, signed: f64) {
-        self.sync_in(t);
         let train = &mut self.trains[t];
         let wanted_backward = signed < 0.0;
         let speed = signed.abs();
@@ -425,7 +404,6 @@ impl Railway {
     }
 
     pub fn top_speed(&mut self, t: usize) {
-        self.sync_in(t);
         self.trains[t].throttle = self.trains[t].max_speed;
         self.sync_out(t);
     }
@@ -443,7 +421,6 @@ impl Railway {
     }
 
     pub fn rerail(&mut self, t: usize) {
-        self.sync_in(t);
         let edge = self.trains[t].edge as usize;
         let length = self.track.edge_length[edge];
         let train = &mut self.trains[t];
@@ -497,7 +474,6 @@ impl Railway {
     }
 
     pub fn solve_body(&mut self, t: usize) {
-        self.sync_in(t);
         if self.trains[t].solved_tick != i64::from(self.tick) {
             self.pose_train(t, false, false);
         }
@@ -521,7 +497,6 @@ impl Railway {
     }
 
     pub fn write_poses(&mut self) {
-        self.sync_all_in();
         for t in 0..self.trains.len() {
             self.pose_train(t, true, true);
             self.sync_out(t);
@@ -533,7 +508,6 @@ impl Railway {
     }
 
     pub fn reverse(&mut self, t: usize) -> Result<(), MotionError> {
-        self.sync_in(t);
         self.pose_train(t, false, false);
         let train = self.trains[t];
         let length = train.body_length;
@@ -573,13 +547,11 @@ impl Railway {
     }
 
     pub fn complete_turn(&mut self, t: usize) -> Result<bool, MotionError> {
-        self.sync_in(t);
         let train = self.trains[t];
         if train.speed != 0.0 || train.derail_speed > 0.0 {
             return Ok(false);
         }
         self.reverse(t)?;
-        self.sync_in(t);
         let train = &mut self.trains[t];
         train.turn_pending = false;
         train.throttle = train.turn_speed.clamp(0.0, train.max_speed);
@@ -731,7 +703,6 @@ impl Railway {
     }
 
     pub fn advance(&mut self, t: usize) {
-        self.sync_in(t);
         let before = self.trains[t];
         let mut crossed = 0;
         if self.clearance.is_none() || before.derail_speed > 0.0 {
@@ -845,7 +816,6 @@ impl Railway {
         let Some(edges) = self.edge_placement.take() else {
             return;
         };
-        self.sync_all_in();
         for t in 0..self.trains.len() {
             self.pose_train(t, true, false);
             self.sync_out(t);
@@ -906,7 +876,6 @@ impl Railway {
     }
 
     pub fn state_hash(&mut self) -> u32 {
-        self.sync_all_in();
         let mut hash = 0x811c_9dc5_u32;
         hash = mix(hash, self.tick);
         for train in &self.trains {
