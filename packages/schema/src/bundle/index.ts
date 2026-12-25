@@ -300,6 +300,7 @@ export const TrackPiece = v.pipe(
     ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
+    railJoint: v.optional(v.literal(true)),
   }),
   v.check(
     (piece) =>
@@ -451,6 +452,8 @@ const TrackGate = v.pipe(
     railwayWheelsets: v.array(v.object({ part: v.string(), wheelset: Count })),
     endFaceParts: v.optional(v.array(v.string())),
     unsurveyedParts: v.optional(v.array(v.string())),
+    subplacements: v.optional(v.array(v.unknown())),
+    looseRails: v.optional(v.array(v.string())),
   }),
   v.description(
     "the railway wheelsets of the bundle closure, by part and wheelset index; a part is track when one rides an end's rail heads, read from that part's own compiled rolling surfaces. endFaceParts lists every pinned library part whose own geometry has an end face, and unsurveyedParts every one the survey could not read: an import tries those, and every custom part, as track",
@@ -473,6 +476,9 @@ export const LibraryEndFaces = v.strictObject({
   parts: v.array(v.string()),
   unreadable: v.array(v.strictObject({ part: v.string(), error: v.string() })),
   placed: v.array(PlacedCatalogTrack),
+  subplacements: v.optional(v.array(v.unknown())),
+  looseRails: v.optional(v.array(v.string())),
+  refusals: v.optional(v.array(v.strictObject({ part: v.string(), reason: v.string() }))),
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
@@ -2198,7 +2204,21 @@ export const TrackGeometryQuery = v.pipe(
     v.strictObject({
       op: v.literal("import-pieces"),
       parts: StringList,
+      subplacements: v.optional(v.array(v.unknown())),
       catalogParts: StringList,
+      catalogCarriers: v.optional(
+        v.array(
+          v.strictObject({
+            part: v.string(),
+            kind: v.string(),
+            radiusStuds: v.nullable(Count),
+            turnSteps: v.nullable(Count),
+            straightStuds: v.nullable(Count),
+            railColors: v.array(v.nullable(Integer)),
+            railJoint: v.optional(v.literal(true)),
+          }),
+        ),
+      ),
       contactColors: ContactColorList,
       rails: v.array(
         v.strictObject({
@@ -2960,6 +2980,7 @@ export const ImportedTrackPart = v.pipe(
       v.array(v.strictObject({ riders: v.array(Count), reason: v.nullable(v.string()) })),
     ),
     refusal: v.optional(v.string()),
+    looseRail: v.optional(v.literal(true)),
     piece: v.optional(ImportedTrackPiece),
     system: v.optional(
       v.union([
