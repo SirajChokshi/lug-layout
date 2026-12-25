@@ -804,7 +804,7 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
