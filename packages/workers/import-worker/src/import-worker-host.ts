@@ -153,10 +153,17 @@ export class ImportWorkerHost {
           this.compilers
             .load()
             .then(({ compiler }) =>
-              framedLayoutParts(compiler, layoutParts(compiler, message.fileName, message.text)),
+              message.frames === undefined
+                ? {
+                    parts: framedLayoutParts(
+                      compiler,
+                      layoutParts(compiler, message.fileName, message.text),
+                    ),
+                  }
+                : { parts: [], frames: compiler.layoutFrames(message.frames) },
             )
             .then(
-              (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (reply) => this.endpoint.reply(id, { kind: "layoutParts", ...reply }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
