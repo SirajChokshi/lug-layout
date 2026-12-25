@@ -8,6 +8,7 @@ import {
   type BillOfMaterials,
   type OwnVsBuyReport,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -19,6 +20,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function clientContainer(): Container {
   const container = new Container();
   container.load(
@@ -28,6 +31,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
