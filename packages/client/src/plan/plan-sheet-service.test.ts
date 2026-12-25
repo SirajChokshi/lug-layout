@@ -72,6 +72,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     bomRevision: () => "0",
     bomWorld: () => 0,
     worldName: () => "Show",
+    exportName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({
       partsOf: () => 1,

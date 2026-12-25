@@ -11425,6 +11425,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
     }),
     bomRevision: () => "0",
     bomWorld: () => 0,
+    exportName: () => "",
   };
 
   const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });

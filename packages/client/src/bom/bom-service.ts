@@ -220,6 +220,7 @@ export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(kind: BomScope["kind"]): string;
   bomWorld(): number;
+  exportName(): string;
 }
 
 export interface BomFiles {
