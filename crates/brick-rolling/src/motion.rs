@@ -248,7 +248,6 @@ pub struct Railway {
     pub bogies_off: Vec<f64>,
     upcoming: Vec<i32>,
     switches_before: Vec<u8>,
-    switches_after: Vec<u8>,
 }
 
 impl Railway {
@@ -290,7 +289,6 @@ impl Railway {
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
             switches_before: vec![0; track_switches],
-            switches_after: vec![0; track_switches],
             upcoming: Vec::with_capacity(PATH_CAPACITY),
         }
     }
@@ -760,8 +758,6 @@ impl Railway {
         let mut clear_at = 0.0;
         let inside = self.owner_met(t);
         let mut hit: Option<(f64, i32)> = (inside != NOBODY).then_some((0.0, inside));
-        self.switches_after
-            .copy_from_slice(&self.state.switch_states);
         while hit.is_none() {
             let step = self.safe_step(t);
             let next = (clear_at + step).min(total);
@@ -807,6 +803,9 @@ impl Railway {
     }
 
     fn restore_switches(&mut self, start: Trail, distance: f64) {
+        if !self.drive_chain.keeper {
+            return;
+        }
         self.state
             .switch_states
             .copy_from_slice(&self.switches_before);
@@ -821,11 +820,6 @@ impl Railway {
             }
             edge = held.edge;
             k += 1;
-        }
-        if !self.drive_chain.keeper {
-            self.state
-                .switch_states
-                .copy_from_slice(&self.switches_after);
         }
     }
 
