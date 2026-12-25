@@ -7228,6 +7228,7 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
 
 const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
 const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
+const LEVEL_CROSSING_SET = "7936-1 Level Crossing (2010)";
 const MY_GANTRY_YARD = "my-gantry-yard.mpd";
 const MY_FIGURE = "my-figure.ldr";
 
@@ -7349,7 +7350,7 @@ describe("a piece that something else depends on stays in its set", () => {
 
     const tookOut = await editor.takeOutSelected(0);
 
-    const reason = `Worker (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`;
+    const reason = `Worker (${LEVEL_CROSSING_SET}): ${train} stands on ${LEVEL_CROSSING_SET}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`;
     expect({
       tookOut,
       refusal: editor.snapshot().selectionRefusal,
@@ -7370,7 +7371,7 @@ describe("a piece that something else depends on stays in its set", () => {
 
     const refusal = await pieceDeleteRefusal(editor);
 
-    const reason = `Track (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
+    const reason = `Track (${LEVEL_CROSSING_SET}): ${train} stands on ${LEVEL_CROSSING_SET}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
     expect({ refusal, said: saidLast(container.get(OUTCOMES)), world: worldOf(editor) }).toEqual({
       refusal: `Can't delete. ${reason}`,
       said: { status: "refused", headline: "Delete", detail: reason },
@@ -13841,6 +13842,25 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 120_000);
 
+function paletteShape(sets: OmrSetsFile, sha256: string): string | null {
+  return sets.palette.shape[sets.palette.sha256.indexOf(sha256)] ?? null;
+}
+
+function withoutPalette(palette: OmrSetsFile["palette"], sha256: string): OmrSetsFile["palette"] {
+  const keep = <T>(column: ReadonlyArray<T>): T[] =>
+    column.filter((_, at) => palette.sha256[at] !== sha256);
+  return {
+    file: keep(palette.file),
+    variant: keep(palette.variant),
+    set: keep(palette.set),
+    sha256: keep(palette.sha256),
+    shape: keep(palette.shape),
+    name: keep(palette.name),
+    year: keep(palette.year),
+    theme: keep(palette.theme),
+  };
+}
+
 class MoreSetsLoader extends ModelSubsetLoader {
   constructor(
     private readonly palette: IPartBundleLoader,
@@ -13872,7 +13892,9 @@ class MoreSetsLoader extends ModelSubsetLoader {
         sha256: [...sets.models.sha256, entry.sha256],
         bytes: [...sets.models.bytes, this.fileBytes],
         set: [...sets.models.set, set],
+        shape: [...sets.models.shape, paletteShape(sets, entry.sha256)],
       },
+      palette: withoutPalette(sets.palette, entry.sha256),
     };
   }
 }
@@ -13942,12 +13964,12 @@ it("gives an official set's file the Real set match the bundle gives its model w
   }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
 }, 240_000);
 
-function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
+function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string, at: string) {
   return issues
     .filter(
       (issue) =>
         (issue.rule === "realElements" || issue.rule === "realElementsUnverifiable") &&
-        issue.message.startsWith(`${label} at stud `),
+        issue.message.startsWith(`${label} at stud ${at} `),
     )
     .map((issue) => [
       issue.rule,
@@ -13957,7 +13979,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different, though that copy is recognised as the same set: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -14005,8 +14027,8 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
 
   expect({
     differingBytes: [...copy].filter((char, i) => char !== official[i]).length,
-    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)"),
-    own: ruleFiveIssuesOf(issues, "my-train-station.mpd"),
+    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 100"),
+    own: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 300"),
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
@@ -14068,7 +14090,7 @@ it("says so when an official set's import can't read the real-set inputs, naming
     notices: [
       [
         "warn",
-        "official-7936.mpd added: its Real set check can't read set 7936-1's inventory (real-set inputs: network down), so it shows no Real set match; the next official set you import tries again",
+        "official-7936.mpd added as 7936-1 Level Crossing (2010): its Real set check can't read set 7936-1's inventory (real-set inputs: network down), so it shows no Real set match; the next official set you import tries again",
       ],
     ],
   });
@@ -17702,6 +17724,7 @@ function refusedBake(fileName: string): ImportResult {
     fileColors: [],
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
+    shape: null,
     submodels: {
       count: 0,
       parent: new Int32Array(),
@@ -22222,6 +22245,7 @@ class BakedRecordImporter implements IModelImporter {
       fileColors: [],
       matrices: model.matrices,
       partTransforms: model.partTransforms,
+      shape: null,
       submodels: model.submodels,
       compiled: [],
       connectors: [],

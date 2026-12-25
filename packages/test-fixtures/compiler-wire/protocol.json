@@ -908,6 +908,7 @@
     "readModel read reply.sections[].name: string",
     "readModel read reply.sections[].title: string",
     "readModel read reply.sections[]: object",
+    "readModel read reply.shape: string",
     "readModel read reply.status: string",
     "readModel read reply.submodelNames: array",
     "readModel read reply.submodelNames[]: string",
@@ -1645,5 +1646,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 25
+  "protocol": 26
 }

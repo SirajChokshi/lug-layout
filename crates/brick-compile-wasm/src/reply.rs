@@ -136,6 +136,7 @@ pub enum Reply {
         damaged_lines: Vec<usize>,
         file_colors: Vec<FileColor>,
         instances: usize,
+        shape: Option<String>,
         lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,

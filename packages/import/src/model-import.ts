@@ -328,6 +328,7 @@ export interface ImportResult {
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
+  readonly shape: string | null;
   readonly submodels: ImportedSubmodels;
   readonly compiled: ReadonlyArray<CompiledGlb>;
   readonly connectors: ReadonlyArray<PartConnectors | null>;
@@ -2180,6 +2181,7 @@ function assemble(
       fileColors: read.fileColors,
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
+      shape: job.piece === undefined ? read.shape : null,
       submodels,
       compiled,
     },
