@@ -4715,6 +4715,49 @@ describe("kits", () => {
     expect(session.view().fileNote).toBe(LEFT_BEHIND);
   });
 
+  it("places a member's world added as a club kit when that world also keeps a model it never placed: the placed model's file is stored with no warning, and the unplaced one stays out of the library", async () => {
+    const edited = new PlanOpeningWorld(() => 0);
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const [station, wall] = await Promise.all([
+      customModel("my-station.ldr", 3),
+      customModel("my-wall.ldr", 4),
+    ]);
+    const shards = worldShards(
+      [{ ref: importRef(station.sha256), color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }],
+      [],
+    );
+    const membersWorld = repository.packArchive({
+      manifest: worldManifest(
+        { ...SHOW, name: "Ada's world", models: [station.sha256, wall.sha256].toSorted() },
+        shards.map(shardEntry),
+      ),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [station, wall],
+    });
+
+    const added = await session.addKitFile(membersWorld);
+    const [kit] = session.view().kits;
+    const placed = kit ? await session.placeKit(kit.id) : false;
+
+    expect({
+      added,
+      placed,
+      error: session.view().fileError,
+      held: edited.heldKits.map(({ name }) => name),
+      stationStored: (await repository.importedFile(station.sha256))?.name,
+      wallStored: (await repository.importedFile(wall.sha256))?.name,
+    }).toEqual({
+      added: true,
+      placed: true,
+      error: null,
+      held: ["Ada's world"],
+      stationStored: "my-station.ldr",
+      wallStored: undefined,
+    });
+  });
+
   it("refuses to place a kit whose stored copy was damaged, saying the file is damaged and to copy it again, and holds nothing", async () => {
     const { session, repository, edited, container } = await sessionOnIndexedDb();
     edited.place(0);
