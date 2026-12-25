@@ -93,6 +93,7 @@ import {
   tableTypeSize,
   loopKey,
   type PieceBox,
+  type RulerChange,
   TILING_TILE_WORDS,
   MODEL_BOXES,
   ModelJobs,
@@ -797,6 +798,7 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { stepEditsWorld } from "../outcomes/history-steps.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -4591,6 +4593,10 @@ function editLabel(edit: EditSummary | null): string | null {
       return layerEditLabel(edit.action, edit.name);
     case "group":
       return groupEditLabel(edit.action, edit.names);
+    case "ruler":
+      return edit.removed === 0
+        ? "lay ruler"
+        : `remove ${counted(edit.removed, "ruler", "rulers")}`;
     default: {
       const unhandled: never = edit;
       throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);
@@ -5072,7 +5078,8 @@ function changesDocumentOnly(edit: AppliedEdit): boolean {
       edit.event !== null ||
       edit.stations !== undefined ||
       edit.layers !== null ||
-      edit.groups !== null) &&
+      edit.groups !== null ||
+      edit.rulers !== undefined) &&
     edit.changes.length === 0 &&
     !changesTrack(edit)
   );
@@ -11238,8 +11245,7 @@ export class Editor implements IEditor, IEditedWorld {
     const measure = this.measure;
     if (measure?.drafting) {
       if (this.groundHit(ndcX, ndcY)) measure.drag(this.hoverX, this.hoverZ);
-      measure.end();
-      this.showGuides();
+      this.rulersEdited(measure.end(), eventTimeMs);
       return;
     }
     if (this.state.mode === "table") {
@@ -19727,6 +19733,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationList = edit.stations.after;
       this.stationRouteList = edit.stations.routesAfter;
     }
+    if (edit.rulers) {
+      this.measure?.restore(edit.rulers.after);
+      this.showGuides();
+    }
     const trackChanged = changesTrack(edit);
     const documentOnly = changesDocumentOnly(edit);
     applyData(() => this.applyConsists(edit));
@@ -20527,8 +20537,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   clearRulers(): void {
-    this.measure?.clear();
-    this.showGuides();
+    const measure = this.measure;
+    if (!measure) return;
+    const removal = measure.withoutAny();
+    measure.cancel();
+    this.rulersEdited(removal, performance.now());
+  }
+
+  private rulersEdited(change: RulerChange | null, eventTimeMs: number): void {
+    if (change === null) this.showGuides();
+    else this.show(this.history.measure(change), eventTimeMs);
   }
 
   setNoteTool(tool: NoteToolKind | null): void {
@@ -23937,9 +23955,9 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const measure = this.measure;
       if (this.state.mode === "measure" && measure) {
-        if (measure.drafting) measure.cancel();
-        else measure.removeLast();
-        this.showGuides();
+        const removal = measure.drafting ? null : measure.withoutLast();
+        measure.cancel();
+        this.rulersEdited(removal, eventTimeMs);
         return;
       }
       if (this.state.mode === "table") {
@@ -27857,7 +27875,7 @@ export class Editor implements IEditor, IEditedWorld {
     next: EditSummary | null,
     empty: ReasonCode,
   ): boolean {
-    if (this.state.readOnly) {
+    if (this.state.readOnly && stepEditsWorld(next?.kind ?? null)) {
       reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
       return true;
     }
@@ -29963,7 +29981,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
-    this.clearRulers();
+    this.measure?.clear();
+    this.showGuides();
     this.placed.clear();
     this.railYard.clear();
     this.carriedKey = null;

@@ -56,7 +56,8 @@ export type EditKind =
   | "layer"
   | "group"
   | "label"
-  | "move-to-layer";
+  | "move-to-layer"
+  | "ruler";
 export type HistoryStep = "do" | "undo" | "redo";
 
 export interface TrackPieceAt {
@@ -120,6 +121,18 @@ export interface StationsChange {
   readonly routesAfter: ReadonlyArray<StationRouteV1>;
 }
 
+export interface Ruler {
+  readonly ax: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly bz: number;
+}
+
+export interface RulerChange {
+  readonly before: ReadonlyArray<Ruler>;
+  readonly after: ReadonlyArray<Ruler>;
+}
+
 export type EditSummary =
   | {
       readonly kind:
@@ -144,6 +157,7 @@ export type EditSummary =
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
   | { readonly kind: "move-to-layer"; readonly members: number }
+  | { readonly kind: "ruler"; readonly laid: number; readonly removed: number }
   | {
       readonly kind: "group";
       readonly action: GroupAction;
@@ -230,6 +244,7 @@ export interface AppliedEdit {
   readonly leftOut?: LeftOutChange;
   readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
+  readonly rulers?: RulerChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -274,6 +289,7 @@ interface Edit {
   readonly leftOut?: LeftOutChange;
   readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
+  readonly rulers?: RulerChange;
 }
 
 export function labelsOf(
@@ -384,6 +400,12 @@ function summary(edit: Edit): EditSummary {
         names: change.groups.map((id) => named.group(id)?.name ?? ""),
         members: change.placements.length + change.pieces.length,
       };
+    }
+    case "ruler": {
+      const change = edit.rulers;
+      if (!change) throw new Error("a ruler edit carries no ruler change");
+      const more = change.after.length - change.before.length;
+      return { kind: edit.kind, laid: Math.max(more, 0), removed: Math.max(-more, 0) };
     }
     default: {
       const unhandled: never = edit.kind;
@@ -505,6 +527,10 @@ function newestSteps<T>(
   const keptUndone = undone.slice(Math.max(0, undone.length - KEPT_HISTORY_STEPS));
   const room = KEPT_HISTORY_STEPS - keptUndone.length;
   return { done: done.slice(Math.max(0, done.length - room)), undone: keptUndone };
+}
+
+function isKept({ kind }: { readonly kind: EditKind }): boolean {
+  return kind !== "ruler";
 }
 
 function poseKey(pose: unknown): string {
@@ -809,6 +835,21 @@ export class EditHistory {
     });
   }
 
+  measure(rulers: RulerChange): AppliedEdit {
+    return this.record({
+      kind: "ruler",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+      rulers,
+    });
+  }
+
   get revision(): number {
     return this.changes;
   }
@@ -892,7 +933,7 @@ export class EditHistory {
         ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
         stations: edit.stations ?? null,
       });
-      const kept = newestSteps(this.done, this.undone);
+      const kept = newestSteps(this.done.filter(isKept), this.undone.filter(isKept));
       const done = kept.done.map(encode);
       const undone = kept.undone.map(encode);
       for (const [ref, index] of refs) {
@@ -915,7 +956,7 @@ export class EditHistory {
   }
 
   restoreStored(stored: StoredHistory, names: HistoryNames, binding: HistoryBinding): boolean {
-    if (this.done.length > 0 || this.undone.length > 0) return false;
+    if (this.done.some(isKept) || this.undone.some(isKept)) return false;
     try {
       const consistHandles = byKey(
         keyed(binding.consists(), (handle) => poseKey(namedConsist(handle.pose, names))),
@@ -999,8 +1040,8 @@ export class EditHistory {
       for (const [edit, serial] of serials) this.serials.set(edit, serial);
       this.recorded = stored.recorded;
       this.changes += 1;
-      this.done.push(...done);
-      this.undone.push(...undone);
+      this.done.splice(0, Infinity, ...done);
+      this.undone.splice(0, Infinity, ...undone);
       return true;
     } catch {
       return false;
@@ -1176,6 +1217,10 @@ export class EditHistory {
             routesAfter: edit.stations.routesBefore,
           }
         : edit.stations;
+    const rulers =
+      backwards && edit.rulers
+        ? { before: edit.rulers.after, after: edit.rulers.before }
+        : edit.rulers;
     return {
       kind: edit.kind,
       step,
@@ -1190,6 +1235,7 @@ export class EditHistory {
       ...(leftOut ? { leftOut } : {}),
       ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
       ...(stations ? { stations } : {}),
+      ...(rulers ? { rulers } : {}),
     };
   }
 
