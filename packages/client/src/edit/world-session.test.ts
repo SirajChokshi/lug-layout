@@ -4623,7 +4623,11 @@ describe("kits", () => {
     };
     const adas = kitFile([PLATE]);
     const bobs = kitFile([PLATE, { ...PLATE, x: PLATE.x + BASEPLATE_LDU }]);
-    const listed = () => session.view().kits.map(({ name, library }) => [library, name]);
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => [library, name])
+        .toSorted();
 
     await session.addKitFile(adas);
     const first = latestSaid(outcomes);
