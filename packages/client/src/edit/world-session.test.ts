@@ -59,9 +59,11 @@ import {
   type IAssetCache,
   type IWorldRepository,
   type IWorldSaves,
+  type ImportName,
   type LibraryImport,
   type PersistentStorage,
   type StoredImport,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -503,16 +505,24 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.imports.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.imports.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.imports.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 
   async shardFiles(): Promise<never[]> {
@@ -3520,6 +3530,46 @@ describe("plan files", () => {
     });
   });
 
+  it("keeps the name and number this device gave a model file when an opened plan carries that file again, under the same name or another, and numbers a file it hasn't seen after them, all over one connection", async () => {
+    const indexedDb = new CountingIndexedDb();
+    const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
+    const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    const [station, yard, depot, unseen] = await Promise.all([
+      customModel("my-module.ldr", 3),
+      customModel("my-module.ldr", 4),
+      customModel("my-depot.ldr", 5),
+      customModel("my-module.ldr", 6),
+    ]);
+    await repository.putImportedFiles([
+      { ...station, number: 1 },
+      { ...yard, number: 2 },
+      { ...depot, number: 1 },
+    ]);
+    const carried = [yard, { ...depot, name: "adas-depot.ldr" }, unseen];
+
+    const importOpensBefore = indexedDb.opens(IMPORT_DATABASE);
+    const opened = await session.openPlan({
+      name: "my-plan.brrplan.zip",
+      bytes: repository.packPlanArchive(planCarrying(carried)),
+    });
+    const importOpensToLookUp = edited.importOpensWhenPlaced - importOpensBefore;
+    const stored = await Promise.all(
+      [station, yard, depot, unseen].map((file) => repository.importedFile(file.sha256)),
+    );
+
+    expect({
+      opened,
+      fileError: session.view().fileError,
+      importOpensToLookUp,
+      numbered: stored.map((file) => `${file?.name} ${file?.number}`),
+    }).toEqual({
+      opened: true,
+      fileError: null,
+      importOpensToLookUp: 1,
+      numbered: ["my-module.ldr 1", "my-module.ldr 2", "my-depot.ldr 1", "my-module.ldr 3"],
+    });
+  });
+
   it("refuses a plan file carrying a builder's own model that arrives cut short, saying it was cut short and to copy it again, and opens nothing", async () => {
     const edited = new PlanOpeningWorld(() => 0);
     const { session, repository, container } = await sessionOnIndexedDb({ edited });
@@ -4464,7 +4514,9 @@ describe("kits", () => {
     await Promise.all([importing, saving]);
     await vi.waitFor(async () =>
       expect(
-        (await repository.importNumbers([MY_SIGNAL_HUT.name])).get(MY_SIGNAL_HUT.name),
+        (await repository.importNames([{ sha256: "", name: MY_SIGNAL_HUT.name }])).taken.get(
+          MY_SIGNAL_HUT.name,
+        ),
       ).toHaveLength(1),
     );
 

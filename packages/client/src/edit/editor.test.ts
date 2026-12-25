@@ -168,8 +168,10 @@ import {
   type IWorldLocks,
   type IWorldRepository,
   type IWorldSaves,
+  type ImportName,
   type LibraryImport,
   type StoredImport,
+  type StoredNames,
   type WorldLease,
   type StoredWorld,
   type StoredWorldCheck,
@@ -13023,16 +13025,24 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.imports.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.imports.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.imports.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 }
 
@@ -17973,9 +17983,11 @@ it("keeps the number each file was listed with when it joined the library, after
   await placer(saving.editor, saving.backend)(second, 0, 0);
   await vi.waitFor(async () => {
     expect(repository.storedPlacements()).toBe(1);
-    expect((await repository.importNumbers([MY_TRACK_MODULE])).get(MY_TRACK_MODULE)).toHaveLength(
-      2,
-    );
+    expect(
+      (await repository.importNames([{ sha256: "", name: MY_TRACK_MODULE }])).taken.get(
+        MY_TRACK_MODULE,
+      ),
+    ).toHaveLength(2);
   });
   const imported = [listedLabel(saving.editor, first), listedLabel(saving.editor, second)];
 
@@ -40048,7 +40060,7 @@ async function storedPierNumbers(
   repository: MemoryRepository,
   name: string,
 ): Promise<ReadonlyArray<number> | undefined> {
-  return (await repository.importNumbers([name])).get(name);
+  return (await repository.importNames([{ sha256: "", name }])).taken.get(name);
 }
 
 function studPierTitle(plates: number): string {

@@ -510,7 +510,7 @@ async function seedUnnumberedImport(factory: IDBFactory, file: ImportedFile): Pr
   imports.close();
 }
 
-it("keeps the number each model file is listed under with its stored file, finds the numbers a name has, and reads a file an earlier version stored without one as not numbered yet", async () => {
+it("keeps the number each model file is listed under with its stored file, finds the numbers a name has and what this device calls a file that arrives under another name, and reads a file an earlier version stored without one as not numbered yet", async () => {
   const factory = new IDBFactory();
   const name = "my-track-module.ldr";
   const file = async (text: string): Promise<ImportedFile> => {
@@ -524,10 +524,17 @@ it("keeps the number each model file is listed under with its stored file, finds
   ]);
   await seedUnnumberedImport(factory, earlier);
   const imports = repositoryOn(factory);
+  const names = async (sha256: string) => {
+    const { stored, taken } = await imports.importNames([{ sha256, name }]);
+    return {
+      stored: [...stored],
+      taken: [...taken].map(([each, numbers]) => [each, numbers.toSorted()]),
+    };
+  };
 
   const before = {
     earlier: await imports.importedFile(earlier.sha256),
-    numbers: (await imports.importNumbers([name])).get(name),
+    names: await names(earlier.sha256),
   };
   await imports.putImportedFiles([
     { ...edited, number: 2 },
@@ -537,11 +544,17 @@ it("keeps the number each model file is listed under with its stored file, finds
 
   expect({
     before,
-    numbers: [...((await imports.importNumbers([name])).get(name) ?? [])].toSorted(),
+    names: await names(other.sha256),
     edited: await imports.importedFile(edited.sha256),
   }).toEqual({
-    before: { earlier, numbers: [] },
-    numbers: [1, 2],
+    before: { earlier, names: { stored: [[earlier.sha256, { name }]], taken: [[name, []]] } },
+    names: {
+      stored: [[other.sha256, { name: "my-station.ldr", number: 1 }]],
+      taken: [
+        [name, [1, 2]],
+        ["my-station.ldr", [1]],
+      ],
+    },
     edited: { ...edited, number: 2 },
   });
 });
