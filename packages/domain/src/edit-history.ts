@@ -377,6 +377,17 @@ export function layOnLayer(change: TrackChange, layer: number): TrackChange {
   return { lift: change.lift, lay: change.lay.map((piece) => ({ ...piece, layer, group: null })) };
 }
 
+const EMPTY_EDIT = {
+  changes: [],
+  consists: [],
+  track: NO_TRACK_CHANGE,
+  plan: null,
+  notes: null,
+  event: null,
+  layers: null,
+  groups: null,
+} satisfies Omit<Edit, "kind">;
+
 export class EditHistory {
   private readonly done: Edit[] = [];
   private readonly undone: Edit[] = [];
@@ -438,15 +449,9 @@ export class EditHistory {
 
   placeConsist(pose: ConsistPose): AppliedEdit {
     return this.record({
+      ...EMPTY_EDIT,
       kind: "place",
-      changes: [],
       consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
     });
   }
 
@@ -458,15 +463,9 @@ export class EditHistory {
     const ref = this.ownConsist(consist);
     if (!ref.handle?.live) throw new Error("consist is not on the layout");
     return this.record({
+      ...EMPTY_EDIT,
       kind,
-      changes: [],
       consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
     });
   }
 
@@ -474,30 +473,14 @@ export class EditHistory {
     const ref = this.ownConsist(consist);
     if (!ref.handle?.live) throw new Error("consist is not on the layout");
     return this.record({
+      ...EMPTY_EDIT,
       kind: "remove",
-      changes: [],
       consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
     });
   }
 
   layerEdit(change: LayerChange): AppliedEdit {
-    return this.record({
-      kind: "layer",
-      changes: [],
-      consists: [],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: change,
-      groups: null,
-    });
+    return this.record({ ...EMPTY_EDIT, kind: "layer", layers: change });
   }
 
   regroup(change: GroupChange<PlacementRef>): AppliedEdit {
@@ -517,17 +500,7 @@ export class EditHistory {
     const owned: GroupChange<Ref> = { ...change, placements };
     const locked = lockedRetagLayer(this.locks, owned);
     if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
-    return this.record({
-      kind: "group",
-      changes: [],
-      consists: [],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: owned,
-    });
+    return this.record({ ...EMPTY_EDIT, kind: "group", groups: owned });
   }
 
   rotate(placement: PlacementRef): AppliedEdit {
@@ -582,6 +555,7 @@ export class EditHistory {
     const locked = lockedLayerOf(this.locks, changes, track);
     if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
     return this.record({
+      ...EMPTY_EDIT,
       kind,
       changes,
       consists: this.consistChanges(consists),
@@ -591,36 +565,15 @@ export class EditHistory {
       event: document?.event ?? null,
       layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
-      ...(leftOut ? { leftOut } : {}),
     });
   }
 
   annotate(notes: NoteChange): AppliedEdit {
-    return this.record({
-      kind: "note",
-      changes: [],
-      consists: [],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes,
-      event: null,
-      layers: null,
-      groups: null,
-    });
+    return this.record({ ...EMPTY_EDIT, kind: "note", notes });
   }
 
   editEvent(change: EventChange): AppliedEdit {
-    return this.record({
-      kind: "event",
-      changes: [],
-      consists: [],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: change,
-      layers: null,
-      groups: null,
-    });
+    return this.record({ ...EMPTY_EDIT, kind: "event", event: change });
   }
 
   private record(edit: Edit): AppliedEdit {

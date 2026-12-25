@@ -200,17 +200,6 @@ const ROAD_PLACED_BOX_FLOATS = 4;
 const ROAD_FIXED_HEIGHT = 1;
 const ROAD_RESTING_HEIGHT = 0;
 
-export interface RoadSurfaceCells {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly columns: number;
-  readonly rows: number;
-  readonly topSixteenths: ArrayLike<number>;
-  readonly studSixteenths: ArrayLike<number>;
-  readonly road: ArrayLike<number>;
-  readonly occupied: ArrayLike<number>;
-}
-
 export interface RoadCellVolumes {
   readonly count: number;
   readonly cellX: ArrayLike<number>;
@@ -390,12 +379,10 @@ const BAD_ENVELOPE_STAGING = -82;
 const BAD_SECTION = -83;
 const WORK_PENDING = -84;
 const NO_CHECK = -85;
-const MAX_UNITS = 0xffff_ffff;
 const ROUTE_WORDS = 2 * (ZETA_COEFFICIENTS + 1) + 2;
 const ROUTE_FLOATS = 5;
 const SEGMENT_FLOATS = 3;
 const SEGMENT_ARC = 1;
-const SECTION_WORDS = 7;
 const GUIDE_FLOATS = 4;
 const BOGIE_FLOATS = 5;
 export const ENVELOPE_BOX_FLOATS = 6;
@@ -2049,24 +2036,11 @@ export class LayoutKernel {
         f += bogie.boxes.length;
       }
     }
-    if (words.length < trains.length * SECTION_WORDS) throw new Error("envelope staging is short");
     this.stageWords(Uint32Array.from(words));
     const handle = this.exports.brr_layout_envelope_new(guideway, trains.length);
     if (handle === BAD_SECTION) return "refused";
     if (handle < 0) throw this.failure(handle);
     return handle;
-  }
-
-  envelopeSize(handle: number): number {
-    const size = this.exports.brr_layout_envelope_size(handle);
-    if (size < 0) throw this.failure(size);
-    return size;
-  }
-
-  envelopeCheck(handle: number, boxes: Float64Array, budget: number): KernelClearance {
-    const verdict = this.envelopeCheckStart(handle, boxes, boxCount(boxes), budget, MAX_UNITS);
-    if (!verdict) throw this.failure(WORK_PENDING);
-    return verdict;
   }
 
   envelopeCheckStart(
@@ -2268,10 +2242,6 @@ export class LayoutKernel {
 
   solverRestore(handle: number): void {
     this.solver(this.exports.brr_layout_solver_restore(handle));
-  }
-
-  solverRevision(handle: number): number {
-    return this.solver(this.exports.brr_layout_solver_revision(handle));
   }
 
   solverVotes(handle: number, part: number, pose: KernelPose, which: number): number {
@@ -2502,10 +2472,6 @@ export class LayoutKernel {
 
   restNew(): number {
     return this.rest(this.exports.brr_layout_rest_new());
-  }
-
-  restDrop(index: number): void {
-    this.exports.brr_layout_rest_drop(index);
   }
 
   restLoad(index: number, part: number, words: Uint32Array, tops: number, blocks: number): void {
@@ -3186,7 +3152,7 @@ export class LayoutKernel {
     this.exports.brr_layout_roads_drop(world);
   }
 
-  roadsSurface(key: number, surface: RoadSurfaceCells): void {
+  roadsSurface(key: number, surface: RoadSurface): void {
     const cells = surface.columns * surface.rows;
     const at = this.reserveWords(cells * ROAD_SURFACE_CELL_WORDS);
     const words = this.wordView;

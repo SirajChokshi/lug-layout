@@ -78,11 +78,6 @@ export class ConnectionSolver {
     return this.installed ?? this.missing();
   }
 
-  get revision(): number {
-    const installed = this.installed;
-    return installed ? installed.kernel.solverRevision(installed.handle) : 0;
-  }
-
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
     const { kernel, handle, keys } = this.engine;

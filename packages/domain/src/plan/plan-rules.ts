@@ -1,6 +1,8 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
 import type { Reason } from "@brr/schema/outcome";
 import {
+  bigMax,
+  bigMin,
   ExactFrame,
   exactArea,
   exactCoveredWithin,
@@ -324,32 +326,13 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   return issues;
 }
 
-const frameValues: number[] = [];
-
-function pushRectValues(rect: LduRect): void {
-  frameValues.push(rect.minX, rect.minZ, rect.maxX, rect.maxZ);
-}
-
-function frameFor(box: LduRect, tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
-  frameValues.length = 0;
-  pushRectValues(box);
-  return frameWithTables(tables, extra);
-}
-
-function frameForAll(
+function frameFor(
   rects: ReadonlyArray<LduRect>,
   tables: ReadonlyArray<LduRect>,
   extra: number,
 ): ExactFrame {
-  frameValues.length = 0;
-  for (const rect of rects) pushRectValues(rect);
-  return frameWithTables(tables, extra);
-}
-
-function frameWithTables(tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
-  for (const table of tables) pushRectValues(table);
-  frameValues.push(extra);
-  return new ExactFrame(frameValues);
+  const edges = [...rects, ...tables].flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]);
+  return new ExactFrame([...edges, extra]);
 }
 
 function insideOneSurface(box: LduRect, surfaces: ReadonlyArray<LduRect>): boolean {
@@ -405,14 +388,6 @@ function offTableMessage(
     : `${reach} It is entirely off the tables, ${shown.nearestTenths} mm from the nearest one along x or z (the larger of the two axis gaps).`;
 }
 
-function bigMax(a: bigint, b: bigint): bigint {
-  return a > b ? a : b;
-}
-
-function bigMin(a: bigint, b: bigint): bigint {
-  return a < b ? a : b;
-}
-
 function offTableIssue(
   key: PlacementKey,
   label: string,
@@ -422,7 +397,7 @@ function offTableIssue(
 ): PlanIssue | null {
   if (limitMm >= 0 && eachInsideOneSurface(standing.rects, surfaces)) return null;
   const limitLdu = lduFromMm(limitMm);
-  const frame = frameForAll(standing.rects, surfaces, limitLdu);
+  const frame = frameFor(standing.rects, surfaces, limitLdu);
   const rects = standing.rects.map((rect) => frame.rect(rect));
   const tables = surfaces.map((t) => frame.rect(t));
   const grow = frame.of(limitLdu);
@@ -453,7 +428,7 @@ function offTableIssue(
 }
 
 function fitsExactly(box: LduRect, surfaces: ReadonlyArray<LduRect>, reachLdu: number): boolean {
-  const frame = frameFor(box, surfaces, reachLdu);
+  const frame = frameFor([box], surfaces, reachLdu);
   return exactCoveredWithin(
     frame.rect(box),
     surfaces.map((t) => frame.rect(t)),
@@ -869,7 +844,7 @@ function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline
     maxZ: Math.min(outline.maxZ, tabClip[TAB_MAX_Z] ?? Number.NaN),
   };
   if (!(box.minX < box.maxX && box.minZ < box.maxZ)) return false;
-  const frame = frameFor(box, coverage.surfaces, coverage.reachLdu);
+  const frame = frameFor([box], coverage.surfaces, coverage.reachLdu);
   const grow = frame.of(coverage.reachLdu);
   const pieces = exactUncovered(
     frame.rect(box),

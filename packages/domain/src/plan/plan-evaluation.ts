@@ -73,12 +73,7 @@ import {
   trackIssue,
   TrackIssueRows,
 } from "./track-issue-rows.ts";
-import {
-  leftOutIssuesInRoom,
-  pointInRoom,
-  unloadedIssuesInRoom,
-  type UnloadedPoint,
-} from "./unloaded-placements.ts";
+import { countInRoom, pointIssuesInRoom, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -291,8 +286,8 @@ class RegionState {
     }
     const issues = [...this.ctx.footprintIssues];
     if (trainGap !== null) issues.push(trainClearanceGapIssue(trainGap));
-    unloadedIssuesInRoom(this.ctx.room, unloaded, issues);
-    leftOutIssuesInRoom(this.ctx.room, leftOut, issues);
+    pointIssuesInRoom(this.ctx.room, unloaded, "unloaded", issues);
+    pointIssuesInRoom(this.ctx.room, leftOut, "leftOut", issues);
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
@@ -631,25 +626,11 @@ export class PlanEvaluation {
   }
 
   unloadedCount(region: number): number {
-    const { room } = this.state(region).ctx;
-    const unloaded = this.unloaded;
-    let count = 0;
-    for (let i = 0; i < unloaded.length; i++) {
-      const point = unloaded[i];
-      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
-    }
-    return count;
+    return countInRoom(this.state(region).ctx.room, this.unloaded);
   }
 
   leftOutCount(region: number): number {
-    const { room } = this.state(region).ctx;
-    const leftOut = this.leftOut;
-    let count = 0;
-    for (let i = 0; i < leftOut.length; i++) {
-      const point = leftOut[i];
-      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
-    }
-    return count;
+    return countInRoom(this.state(region).ctx.room, this.leftOut);
   }
 
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
@@ -760,10 +741,6 @@ export class PlanEvaluation {
 
   regionsInOf(row: number): number {
     return this.regionsIn[row] ?? 0;
-  }
-
-  flaggedOf(row: number): number {
-    return this.flagged[row] ?? 0;
   }
 
   firstFlagged(): number {
