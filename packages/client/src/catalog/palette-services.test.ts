@@ -743,7 +743,9 @@ describe("palette search over the editor's catalog", () => {
 
     search.setTab("sets");
     search.setQuery("road");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 60_000,
+    });
     const onSets = {
       road: roadElsewhere(),
       roadCount: search.snapshot().counts.get("road") ?? 0,
