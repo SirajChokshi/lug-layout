@@ -20537,111 +20537,22 @@ it("keeps a click queued while the held item's tables load through another impor
   expect(editor.snapshot().placements).toBe(2);
 }, 120_000);
 
-class BakedRecordImporter implements IModelImporter {
-  cancelImports(): void {}
-
-  async warmCompiler(): Promise<void> {}
-
-  constructor(private readonly record: ModelRecord) {}
-
-  private imported(fileName: string): ImportResult {
-    const { model, parts } = this.record;
-    return {
-      report: importReport(fileName, model.instanceCount, null),
-      partIds: parts.map((part) => part.id),
-      instanceCount: model.instanceCount,
-      partIndex: Uint32Array.from(model.partIndex),
-      instanceReference: new Uint32Array(model.instanceCount),
-      ldrawColor: model.ldrawColor,
-      fileColors: [],
-      matrices: model.matrices,
-      partTransforms: model.partTransforms,
-      submodels: model.submodels,
-      compiled: [],
-      connectors: [],
-      track: { parts: [], pieces: [], placed: [] },
-      lsynth: [],
-      bake: {
-        lattice: model.lattice,
-        latticeIssue: null,
-        latticeReason: null,
-        seatRefusals: [],
-        studCover: model.studCover,
-        cells: model.cells,
-        vehicles: model.vehicles,
-        vehicleIssue: null,
-        glyph: null,
-        glyphIssue: null,
-      },
-    };
-  }
-
-  async importText(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  async importPiece(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  async importStudio(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return {};
-  }
-
-  layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
-    return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
-  }
-
-  blueBrickLayout(): Promise<BlueBrickLayout> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<BlueBrickPartPlacements> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-}
-
 it("draws nothing in place of a part whose mesh fails to load and names it, and counts a part an import brings with its mesh as loaded", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
   const baseplatePart = BASEPLATE.split("@")[0] ?? "";
   const baseplateMesh = (await partMeshPaths("standard")).get(baseplatePart);
   const userModel = "brick-2x4";
   const record = await fixtureBundleLoader().loadModelRecord("standard", userModel);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
+  const { editor, backend } = await startEditor(
+    [],
+    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === baseplateMesh),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new RefusingModelImporter((name) => importedRecord(name, record)));
+    },
   );
-  container
-    .rebind(ASSET_FETCHER)
-    .toConstantValue(
-      new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === baseplateMesh),
-    );
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-  container.rebind(MODEL_IMPORTER).toConstantValue(new BakedRecordImporter(record));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
   const imported = await editor.importModelFile({
     name: `${userModel}.ldr`,
     bytes: new TextEncoder().encode(`0 ${userModel}\n`),
@@ -20674,35 +20585,16 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
 }, 120_000);
 
 it("shows only the world that is open: no studs or far models after New World, the placed ones again on reopening", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container
-    .rebind(PART_BUNDLE_LOADER)
-    .toConstantValue(new ModelSubsetLoader(realLoader, [PLACEABLE_SET]));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend, catalog } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(WORLD_REPOSITORY).toConstantValue(repository),
+  );
   expect((await farTierSettled(editor)).farTier).toBe("ready");
   const set = `omr:${PLACEABLE_SET}`;
-  await loadCatalogItem(container.get(PLACEABLE_CATALOG), set);
+  await loadCatalogItem(catalog, set);
   const shown = () => ({
     studs: editor.snapshot().studs,
     farModels: [...backend.farModels.values()],
