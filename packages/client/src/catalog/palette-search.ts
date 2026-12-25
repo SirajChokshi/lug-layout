@@ -17,8 +17,9 @@ import {
   type RankedItem as PaletteRow,
   type RankedSources,
 } from "./catalog-results.ts";
+import { closestRows, ENOUGH_MATCHES } from "./closest-matches.ts";
 import { understoodQuery } from "./understood-query.ts";
-import { catalogIndexes, wordSources } from "./catalog-words.ts";
+import { catalogIndexes, wordSources, stillLoading } from "./catalog-words.ts";
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
@@ -89,6 +90,7 @@ export interface PaletteSearchSnapshot {
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
   readonly ranked: ReadonlyArray<CatalogRow>;
+  readonly closest: ReadonlyArray<CatalogRow>;
   readonly elsewhereRows: ReadonlyArray<ElsewhereMatches>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
@@ -148,6 +150,23 @@ function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
 
 function ownRow(tab: PaletteTab, row: CatalogRow): boolean {
   return tab === "parts" ? row.kind === "part" : row.kind === "item" || row.kind === "unplaceable";
+}
+
+function shownOn(tab: PaletteTab, row: CatalogRow): boolean {
+  switch (row.kind) {
+    case "item":
+      return tab === "all" || row.row.entry.category === tab;
+    case "part":
+      return listsLibraryParts(tab);
+    case "assembly":
+    case "set":
+    case "unplaceable":
+      return listsOnDemandSets(tab);
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled catalog row ${String(unhandled)}`);
+    }
+  }
 }
 
 function libraryCount(library: LibrarySearchView, searching: boolean): number | null {
@@ -344,6 +363,10 @@ export class PaletteSearch implements IPaletteSearch {
     return theme.every((name, depth) => item?.theme?.[depth] === name);
   }
 
+  private ofTheme(row: CatalogRow): boolean {
+    return row.kind === "item" ? this.themed(row.row.entry.items[0]) : row.kind === "set";
+  }
+
   chooseColor(code: number | null): void {
     this.change(this.filters.withColor(code));
   }
@@ -531,6 +554,28 @@ export class PaletteSearch implements IPaletteSearch {
             }))
             .filter((group) => group.rows.length > 0)
         : [];
+    const everythingLoaded = !stillLoading(this.library) && !stillLoading(this.omrSets);
+    const foundAnywhere = counts.get("all") ?? 0;
+    const closest =
+      searching &&
+      ownSettled &&
+      everythingLoaded &&
+      tab !== "favorites" &&
+      foundAnywhere < ENOUGH_MATCHES
+        ? closestRows(
+            parsed,
+            {
+              ...catalogIndexes(catalog, this.library, this.omrSets),
+              items: (found) => rankedItems(index, color, names, found),
+              accepts: (row) => shownOn(tab, row) && (!themedSets || this.ofTheme(row)),
+              rowOfPart: catalog.rowOfPart,
+              offeredParts: catalog.offeredParts,
+              itemIds: catalog.itemIds,
+              setFilter: this.omrFilter(),
+            },
+            ranked,
+          )
+        : [];
     return {
       query,
       searching,
@@ -540,6 +585,7 @@ export class PaletteSearch implements IPaletteSearch {
       hits: rows.map(({ row }) => row),
       unplaceable: unplaceableHere,
       ranked,
+      closest,
       elsewhereRows,
       counts,
       elsewhere: searching && !listsOwn ? tabsMatching(counts, tab) : [],
