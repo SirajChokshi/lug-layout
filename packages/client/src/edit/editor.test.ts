@@ -44417,6 +44417,34 @@ it("leaves the placement search unchanged while laid track with no model on it i
   });
 }, 240_000);
 
+it("keeps laid track's connector owners below 2^30 so they stay small integers, and reuses the owners a deleted piece freed when track is laid again", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const search = container.get(PLACEMENT_SEARCH);
+  const inserted = vi.spyOn(search, "insertFixed");
+  const removed = vi.spyOn(search, "removeFixed");
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  editor.chooseItem(null);
+  const laid = inserted.mock.calls.map(([owner]) => owner);
+  expect(selectAt(editor, backend, 8 * STUD, 0)?.item).toBe(STRAIGHT_PIECE);
+  editor.deleteSelection(0);
+  const freed = new Set(removed.mock.calls.map(([owner]) => owner));
+  inserted.mockClear();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  const relaid = inserted.mock.calls.map(([owner]) => owner);
+
+  expect({
+    laid: laid.length > 0,
+    relaid: relaid.length > 0,
+    belowSmallIntegerLimit: [...laid, ...relaid].every((owner) => owner < 2 ** 30),
+    reusesFreed: relaid.some((owner) => freed.has(owner)),
+  }).toEqual({ laid: true, relaid: true, belowSmallIntegerLimit: true, reusesFreed: true });
+}, 120_000);
+
 it("holds the middle of three straights in a row, a user's own 9V straight and two laid ones, one stud off and drops it back joining both ends it left, and 16 studs off opens both joins", async () => {
   const { editor, backend } = await startImportingEditor();
   const siding = await importUserFile(
