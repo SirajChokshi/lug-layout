@@ -47860,7 +47860,7 @@ async function placedCottages() {
 }
 
 describe("names and owners", () => {
-  it("credits a user's own models that arrive from another world, by adding that world, placing a club kit file or pasting a copy, to builders of the same name or new ones with their colours, adds nobody until the drop, and still saves and exports after undo and redo", async () => {
+  it("credits a user's own models that arrive from another world, by adding that world, placing a club kit file or pasting a copy, to builders of the same name or new ones with a colour nobody here has, adds nobody until the drop, and still saves and exports after undo and redo", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     const roster = container.get(CONTRIBUTOR_ROSTER);
     const repository = container.get(WORLD_REPOSITORY);
@@ -47937,7 +47937,7 @@ describe("names and owners", () => {
       redone: byBuilder,
       roster: [
         { id: 0, name: "Zoe", color: CONTRIBUTOR_COLORS[0] },
-        { id: 1, name: "Bob", color: CONTRIBUTOR_COLORS[0] },
+        { id: 1, name: "Bob", color: CONTRIBUTOR_COLORS[1] },
       ],
       reopened: byBuilder,
     };

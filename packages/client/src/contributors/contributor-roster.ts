@@ -108,12 +108,23 @@ export class ContributorRoster implements IContributorRoster {
         here.set(id, known.id);
       }
     }
+    const colored = [...this.roster];
+    const keepsColor = new Set<Contributor>();
+    for (const builder of arriving) {
+      if (here.has(builder.id) || colored.some(({ color }) => color === builder.color)) continue;
+      colored.push(builder);
+      keepsColor.add(builder);
+    }
     const added: Contributor[] = [];
     for (const builder of arriving) {
       if (here.has(builder.id)) continue;
       const id = freeId([...this.roster, ...added]);
       if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
-      added.push({ ...builder, id });
+      const joined = keepsColor.has(builder)
+        ? { ...builder, id }
+        : { ...builder, id, color: nextColor(colored) };
+      if (!keepsColor.has(builder)) colored.push(joined);
+      added.push(joined);
       here.set(builder.id, id);
     }
     if (added.length > 0) this.edit([...this.roster, ...added]);

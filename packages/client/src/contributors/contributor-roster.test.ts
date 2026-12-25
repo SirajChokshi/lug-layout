@@ -43,3 +43,30 @@ it("credits a builder whose colour differs here to the builder of the same name"
   expect([...roster.adopt([{ id: 0, name: "Bob", color: RED }])]).toEqual([[0, 4]]);
   expect(roster.contributors()).toHaveLength(1);
 });
+
+it("gives an arriving builder whose colour a builder here already has the next colour nobody has, keeps an arriving colour nobody has, and credits the same builders when the file is added again", () => {
+  const roster = new ContributorRoster();
+  roster.restore([{ id: 0, name: "Alice", color: BLUE }]);
+  const bobsWorld = [{ id: 0, name: "Bob", color: BLUE }];
+  const cleosWorld = [
+    { id: 0, name: "Cleo", color: BLUE },
+    { id: 1, name: "Dev", color: GREEN },
+  ];
+
+  const here = (arriving: typeof bobsWorld) => Object.fromEntries(roster.adopt(arriving));
+  const bob = here(bobsWorld);
+  const cleo = here(cleosWorld);
+  const again = [here(bobsWorld), here(cleosWorld)];
+
+  expect(roster.contributors()).toEqual([
+    { id: 0, name: "Alice", color: BLUE },
+    { id: 1, name: "Bob", color: RED },
+    { id: 2, name: "Cleo", color: "#ff7f0e" },
+    { id: 3, name: "Dev", color: GREEN },
+  ]);
+  expect({ bob, cleo, again }).toEqual({
+    bob: { 0: 1 },
+    cleo: { 0: 2, 1: 3 },
+    again: [{ 0: 1 }, { 0: 2, 1: 3 }],
+  });
+});
