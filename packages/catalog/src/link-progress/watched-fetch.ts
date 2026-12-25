@@ -17,11 +17,11 @@ export function watchedFetch(
   link: ILinkProgress,
 ): (url: string) => Promise<Response> {
   return (url) =>
-    silenceBounded(url, link, async (signal) => {
-      const response = await fetchUrl(url, signal);
+    silenceBounded(url, link, async (watch) => {
+      const response = await fetchUrl(url, watch.signal);
       link.markProgress();
       if (response.body === null) return response;
-      const { chunks } = await markedBody(response.body, link);
+      const { chunks } = await markedBody(response.body, link, watch);
       return new Response(streamTaking(chunks), {
         status: response.status,
         statusText: response.statusText,

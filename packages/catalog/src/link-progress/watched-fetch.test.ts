@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { AssetStalledError } from "../asset-stalled-error.ts";
 import { LinkProgress } from "./link-progress.ts";
 import { Peers } from "./link-progress.test-support.ts";
+import { LINK_SILENCE_LIMIT_MS } from "./silence-limit.ts";
 import { watchedFetch } from "./watched-fetch.ts";
 
 afterEach(() => {
@@ -67,4 +69,59 @@ it("answers once the whole body is in, with the server's status, status text, he
     "raw",
   ]);
   await expect(response.text()).resolves.toBe(chunks.join(""));
+});
+
+const STALLED_PACK = "https://bucket.test/standard/mesh-pack-start.bin";
+const FLOWING_PACK = "https://bucket.test/standard/mesh-pack-model.bin";
+
+it("fails a body that gets nothing of its own for 55 s after its first bytes while another download keeps arriving, names its file, aborts its request and lets the other finish", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const link = new LinkProgress(new Peers());
+  const firstBytesMs = 3_000;
+  const flowing = ["one ", "two ", "three ", "four ", "five ", "six ", "seven"];
+  const flowEveryMs = 10_000;
+  const requests = new Map<string, AbortSignal>();
+  const bodies: Record<string, () => ReadableStream<Uint8Array>> = {
+    [STALLED_PACK]: () =>
+      new ReadableStream({
+        start(controller) {
+          setTimeout(() => controller.enqueue(encoder.encode("first bytes")), firstBytesMs);
+        },
+      }),
+    [FLOWING_PACK]: () =>
+      new ReadableStream({
+        start(controller) {
+          flowing.forEach((chunk, i) =>
+            setTimeout(
+              () => {
+                controller.enqueue(encoder.encode(chunk));
+                if (i === flowing.length - 1) controller.close();
+              },
+              flowEveryMs * (i + 1),
+            ),
+          );
+        },
+      }),
+  };
+  const read = watchedFetch(async (url, signal) => {
+    requests.set(url, signal);
+    return new Response(bodies[url]?.());
+  }, link);
+  let stall: unknown;
+  read(STALLED_PACK).catch((error: unknown) => (stall = error));
+  const other = read(FLOWING_PACK);
+
+  await vi.advanceTimersByTimeAsync(firstBytesMs + LINK_SILENCE_LIMIT_MS - 1);
+  expect(stall).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+
+  expect(stall).toBeInstanceOf(AssetStalledError);
+  expect(stall).toMatchObject({ url: STALLED_PACK, silenceLimitMs: LINK_SILENCE_LIMIT_MS });
+  expect([requests.get(STALLED_PACK)?.aborted, requests.get(FLOWING_PACK)?.aborted]).toEqual([
+    true,
+    false,
+  ]);
+  await vi.advanceTimersByTimeAsync(flowing.length * flowEveryMs);
+  await expect((await other).text()).resolves.toBe(flowing.join(""));
+  expect(vi.getTimerCount()).toBe(0);
 });
