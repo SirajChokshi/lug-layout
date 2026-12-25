@@ -31,7 +31,7 @@ function nodesUnder(root: Node): ReadonlySet<Node> {
   return seen;
 }
 
-function texelReadsOfTheEdgePass(look: LookSettings): Record<string, number> {
+function postProcessTargets(look: LookSettings): ReadonlyArray<RTTNode> {
   const pipeline = new LookPipeline(
     {} as WebGPURenderer,
     new Scene(),
@@ -40,10 +40,13 @@ function texelReadsOfTheEdgePass(look: LookSettings): Record<string, number> {
     new Vector3(-0.8, 1, 0.4),
     2,
   );
+  return [...nodesUnder(pipeline["pipeline"].outputNode)].filter((node) => node instanceof RTTNode);
+}
+
+function texelReadsOfTheEdgePass(look: LookSettings): Record<string, number> {
   const reads: Record<string, number> = {};
-  for (const node of nodesUnder(pipeline["pipeline"].outputNode)) {
-    if (!(node instanceof RTTNode)) continue;
-    for (const read of nodesUnder(node.node)) {
+  for (const target of postProcessTargets(look)) {
+    for (const read of nodesUnder(target.node)) {
       if (!(read instanceof TextureNode) || read.uvNode === null) continue;
       reads[read.value.name] = (reads[read.value.name] ?? 0) + 1;
     }
@@ -58,4 +61,11 @@ it("reads the depth and normal of a pixel and its four neighbours, the ids of th
     id: 3,
     edge: 1,
   });
+});
+
+it("keeps no depth buffer on the full-screen target the anti-aliasing reads", () => {
+  const depthBuffers = postProcessTargets(OUTLINES_AND_BEVEL).map(
+    (target) => target.renderTarget?.depthBuffer,
+  );
+  expect(depthBuffers).toEqual([false]);
 });
