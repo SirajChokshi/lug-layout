@@ -511,6 +511,23 @@ it("names each table, table type, obstacle and aisle's group after its own headi
   });
 });
 
+it("says under each table how many whole studs on the lattice it holds, so two tables of one size drawn back to back off the stud grid don't read as two sizes", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1828);
+  const deep = lduFromMm(762);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep });
+  renderPanel(container);
+
+  expect(
+    ["1 · Table 1", "2 · Table 2"].map(
+      (table) =>
+        within(screen.getByRole("group", { name: table })).getByText(/ studs\b/u).textContent,
+    ),
+  ).toEqual(["228 × 95 studs on the lattice", "228 × 94 studs on the lattice"]);
+});
+
 it("names the plan picker that appears once there are two plans", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);

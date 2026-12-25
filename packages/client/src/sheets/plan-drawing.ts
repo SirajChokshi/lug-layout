@@ -13,7 +13,7 @@ import {
 import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { studGridSteps } from "./drawing-scale.ts";
 import { inject, injectable } from "inversify";
-import { cmText, lengthText } from "../edit/size-labels.ts";
+import { cmText, latticeStudsText, lengthText } from "../edit/size-labels.ts";
 import {
   LEGEND_GAP_EM,
   LEGEND_PAD_EM,
@@ -1425,7 +1425,7 @@ export class PlanDrawing implements IPlanDrawing {
   ): LabelSpot[] {
     const { surface, studs, name, broughtBy } = table;
     const inset = frame.type.mm(TABLE_TEXT_INSET_MM);
-    const size = `${cmText(lduFromMm(table.heightMm))} cm high · ${studs.studsWide} × ${studs.studsDeep} studs on the lattice`;
+    const size = `${cmText(lduFromMm(table.heightMm))} cm high · ${latticeStudsText(studs)}`;
     const details = `${name} · ${size}`;
     const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
     return [

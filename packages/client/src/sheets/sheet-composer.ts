@@ -1,7 +1,7 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { areaText, cmText, lengthText } from "../edit/size-labels.ts";
+import { areaText, cmText, latticeStudsText, lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PLAN_DRAWING, SHEET_TILER, SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
@@ -340,12 +340,11 @@ function nextScaleDown(denominator: number): number | null {
 function tableLine(sheet: PlanSheet, table: TableTop): string {
   const { surface } = table;
   const size = `${cmText(surface.maxX - surface.minX)} × ${cmText(surface.maxZ - surface.minZ)} cm`;
-  const studs = `${table.studs.studsWide} × ${table.studs.studsDeep} studs`;
   const high = `${cmText(lduFromMm(table.heightMm))} cm high`;
   const walls = finiteRect(sheet.room)
     ? ` · from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`
     : "";
-  return `${size} · ${studs} · ${high}${walls}`;
+  return `${size} · ${latticeStudsText(table.studs)} · ${high}${walls}`;
 }
 
 interface SideBlock {

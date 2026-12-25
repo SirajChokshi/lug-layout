@@ -2742,6 +2742,52 @@ describe("table setup sheets", () => {
     });
   });
 
+  it("say on a table's own sheet that its stud count is of whole studs on the lattice, so two tables of one size clamped back to back off the stud grid read the same in cm and a stud apart in what they hold", () => {
+    const backToBack: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        tables: [
+          {
+            id: "t1",
+            name: "Table 1",
+            number: 1,
+            rect: { x: 832, z: 832, width: 1829, depth: 762 },
+            heightMm: 737,
+          },
+          {
+            id: "t2",
+            name: "Table 2",
+            number: 2,
+            rect: { x: 832, z: 1594, width: 1829, depth: 762 },
+            heightMm: 737,
+          },
+        ],
+      },
+    };
+    const sheet: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 4000, 3000),
+      tables: tableTops(backToBack),
+    };
+    const titled = sheet.tables.map((table) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "fit", paper: "a3", orientation: "landscape" },
+        selection({ kind: "table", tableId: table.id }),
+      ).pages;
+      if (!page) throw new Error(`${table.name} has a page`);
+      return titleLines(page)[2];
+    });
+
+    expect(titled).toEqual([
+      "182.9 × 76.2 cm · 228 × 95 studs on the lattice · 73.7 cm high · from the left wall 104 studs · 83.2 cm, from the back wall 104 studs · 83.2 cm",
+      "182.9 × 76.2 cm · 228 × 94 studs on the lattice · 73.7 cm high · from the left wall 104 studs · 83.2 cm, from the back wall 199.3 studs · 159.4 cm",
+    ]);
+  });
+
   it("fit the tables to the page rather than the room, so tables in a corner of a hall print at a larger scale and the far walls aren't measured", () => {
     const hall: PlanSheet = {
       ...sheetWith([MY_MODULE]),
