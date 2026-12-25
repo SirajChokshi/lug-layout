@@ -1,7 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, tableCentre } from "./editor-page.ts";
 import { downloadedList } from "./parts-list-files.ts";
 
 const OWNED_PARTS_CSV = fileURLToPath(
@@ -31,29 +31,6 @@ function customModel(): string {
   ].join("\n");
 }
 
-interface TableSurface {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxZ: number;
-}
-
-function onLattice(ldu: number): number {
-  return Math.round(ldu / STUD) * STUD;
-}
-
-async function tableCentre(page: Page): Promise<LatticePoint> {
-  const state: {
-    readonly checks: ReadonlyArray<{ readonly tables: ReadonlyArray<{ surface: TableSurface }> }>;
-  } = JSON.parse((await page.locator("#plan-state").textContent()) ?? "");
-  const surface = state.checks[0]?.tables[0]?.surface;
-  if (!surface) throw new Error("the plan has no table");
-  return {
-    x: onLattice((surface.minX + surface.maxX) / 2),
-    z: onLattice((surface.minZ + surface.maxZ) / 2),
-  };
-}
-
 test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids and lists by name, the list follows undo and redo with nothing to rebuild, and the owned parts survive a reload", async ({
   page,
 }) => {
@@ -66,7 +43,7 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
   await editor.chooseMode("plan");
   await page.locator('[data-action="new-plan"]').click();
   await page.locator('[data-action="add-table"]').click();
-  const centre = await tableCentre(page);
+  const centre = await tableCentre(page, 0);
   await page.locator(".plan-panel > summary").click();
   await editor.goTo(centre);
   await editor.placeAt(imported.item, centre);

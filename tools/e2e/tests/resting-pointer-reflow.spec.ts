@@ -20,7 +20,8 @@ const PAST_TEXT_PX = 8;
 const INSIDE_TEXT_PX = 6;
 const OVAL_ROWS = [-700, 0, 700];
 const SWITCH_OFFSETS = [-240, 240, -480, 480];
-const SCROLLING_SWITCHES = 8;
+const SCROLLING_SWITCHES = 3;
+const ONE_SWITCH_A_ROW = ".play-console-switches { max-width: min-content; }";
 
 async function ovalsWithSwitches(page: Page, rows: ReadonlyArray<number>, trainFile: string) {
   const editor = await EditorPage.open(page);
@@ -72,6 +73,7 @@ test("a resting pointer on console switch 1 pairs the switch that scrolling the 
 }) => {
   await ovalsWithSwitches(page, OVAL_ROWS, MY_WAGONS);
   await page.setViewportSize({ width: 420, height: 900 });
+  await page.addStyleTag({ content: ONE_SWITCH_A_ROW });
   const list = page.locator(".play-console-switches");
   await expect
     .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))

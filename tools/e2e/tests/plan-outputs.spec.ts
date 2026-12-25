@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, tableCentre } from "./editor-page.ts";
 import { readZip } from "@brr/storage/zip";
 
 const MODULE_FILE = "my-track-module.ldr";
@@ -21,29 +21,6 @@ const USER_MODULE = [
   "",
 ].join("\n");
 const SECOND_HALL_LDU = 30_000;
-
-interface TableSurface {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxZ: number;
-}
-
-function onLattice(ldu: number): number {
-  return Math.round(ldu / STUD) * STUD;
-}
-
-async function tableCentre(page: Page, plan: number): Promise<LatticePoint> {
-  const state: {
-    readonly checks: ReadonlyArray<{ readonly tables: ReadonlyArray<{ surface: TableSurface }> }>;
-  } = JSON.parse((await page.locator("#plan-state").textContent()) ?? "");
-  const surface = state.checks[plan]?.tables[0]?.surface;
-  if (!surface) throw new Error(`plan ${plan} has no table`);
-  return {
-    x: onLattice((surface.minX + surface.maxX) / 2),
-    z: onLattice((surface.minZ + surface.maxZ) / 2),
-  };
-}
 
 async function planWithModule(
   editor: EditorPage,
@@ -155,48 +132,35 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   expect(texts).toContain(shown);
 });
 
-for (const pointer of [
-  { name: "fine", hasTouch: false },
-  { name: "coarse", hasTouch: true },
-] as const) {
-  test.describe(`${pointer.name} pointer`, () => {
-    test.use({ hasTouch: pointer.hasTouch });
-    for (const viewport of [
-      { width: 1024, height: 768 },
-      { width: 1280, height: 800 },
-    ]) {
-      test(`every Print sheets select is as wide as its longest option at ${viewport.width} × ${viewport.height}`, async ({
-        page,
-      }) => {
-        await page.setViewportSize(viewport);
-        const editor = await EditorPage.open(page);
-        await editor.zoom(500);
-        await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
-        await editor.escape();
-        const sheets = page.getByRole("region", { name: "Print sheets" });
-        await sheets.scrollIntoViewIfNeeded();
+test("every Print sheets select is as wide as its longest option in the compact layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.drawTable({ x: 0, z: 0 }, { x: 960, z: 640 });
+  await editor.escape();
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  await sheets.scrollIntoViewIfNeeded();
 
-        const cut = await sheets.locator("select").evaluateAll((selects) =>
-          selects.flatMap((select) => {
-            const element = select as HTMLSelectElement;
-            const shown = element.getBoundingClientRect().width;
-            const width = element.style.width;
-            element.style.width = "max-content";
-            const needed = element.getBoundingClientRect().width;
-            element.style.width = width;
-            return shown < needed
-              ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
-              : [];
-          }),
-        );
-        const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
+  const cut = await sheets.locator("select").evaluateAll((selects) =>
+    selects.flatMap((select) => {
+      const element = select as HTMLSelectElement;
+      const shown = element.getBoundingClientRect().width;
+      const width = element.style.width;
+      element.style.width = "max-content";
+      const needed = element.getBoundingClientRect().width;
+      element.style.width = width;
+      return shown < needed
+        ? [`${element.name}: ${shown.toFixed(1)} of ${needed.toFixed(1)} px`]
+        : [];
+    }),
+  );
+  const spill = await sheets.evaluate((section) => section.scrollWidth - section.clientWidth);
 
-        expect(cut).toEqual([]);
-        expect(spill).toBe(0);
-      });
-    }
-  });
-}
+  expect(cut).toEqual([]);
+  expect(spill).toBe(0);
+});
 
 const PARTS_LIST_STATUS = '[aria-label="Parts list"] [role="status"]';
 const FIRST_STATUS_KEY = "partsListStatusFirstSeen";

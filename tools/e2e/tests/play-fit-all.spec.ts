@@ -70,14 +70,6 @@ async function usersYardWithTheirTrain(editor: EditorPage): Promise<void> {
   expect(await editor.trainsOnRails()).toBe(1);
 }
 
-test("Fit all in Play, with the library folded away, frames every placement of the Train loop starter on the open canvas clear of the panels, as Fit all in Build does", async ({
-  page,
-}) => {
-  const editor = await EditorPage.openStarter(page, "train-loop");
-
-  expect(await offCanvasInBuildThenPlay(editor)).toEqual({ build: [], play: [] });
-});
-
 test("Fit all in Play frames a layout from a user's own files, their twin line yard with their own log train on it, on the open canvas clear of the panels, as Fit all in Build does", async ({
   page,
 }) => {

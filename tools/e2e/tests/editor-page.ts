@@ -489,6 +489,29 @@ export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLib
   return { served: () => served };
 }
 
+interface TableSurface {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+function onLattice(ldu: number): number {
+  return Math.round(ldu / STUD) * STUD;
+}
+
+export async function tableCentre(page: Page, plan: number): Promise<LatticePoint> {
+  const state: {
+    readonly checks: ReadonlyArray<{ readonly tables: ReadonlyArray<{ surface: TableSurface }> }>;
+  } = JSON.parse((await page.locator("#plan-state").textContent()) ?? "");
+  const surface = state.checks[plan]?.tables[0]?.surface;
+  if (!surface) throw new Error(`plan ${plan} has no table`);
+  return {
+    x: onLattice((surface.minX + surface.maxX) / 2),
+    z: onLattice((surface.minZ + surface.maxZ) / 2),
+  };
+}
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;

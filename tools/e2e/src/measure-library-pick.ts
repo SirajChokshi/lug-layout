@@ -49,7 +49,6 @@ const { values } = parseArgs({
 
 interface Marks {
   start: number;
-  importing: number | null;
   settled: number | null;
   status: string | null;
   held: number | null;
@@ -173,7 +172,7 @@ const WORKER_TIMINGS = `
 
 const OBSERVE = `
 (({ part, item }) => {
-  const marks = { start: performance.now(), importing: null, settled: null, status: null, held: null, ghost: null, meshes: null };
+  const marks = { start: performance.now(), settled: null, status: null, held: null, ghost: null, meshes: null };
   window.brrPickMarks = marks;
   document.addEventListener("pointerdown", (event) => { marks.start = event.timeStamp; }, { capture: true, once: true });
   const editor = document.querySelector(".editor");
@@ -182,7 +181,6 @@ const OBSERVE = `
     const row = [...document.querySelectorAll(".model-import")].find((el) =>
       (el.getAttribute("data-file") || "").startsWith(part + " "));
     const status = row ? row.getAttribute("data-status") : null;
-    if (status === "importing" && marks.importing === null) marks.importing = now;
     if (status && status !== "importing" && marks.settled === null) {
       marks.settled = now;
       marks.status = status;

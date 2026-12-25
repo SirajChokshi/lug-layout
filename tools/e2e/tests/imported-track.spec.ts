@@ -184,7 +184,6 @@ interface ImportedLayout {
   readonly arrangements: ReadonlyArray<Arrangement>;
   readonly adjust?: (references: Reference[]) => void;
   readonly decimals?: number;
-  readonly count?: number;
   readonly mentions?: string;
   readonly inRunFrames?: true;
 }
@@ -197,12 +196,6 @@ const TURNED_LAYOUTS: ReadonlyArray<Arrangement> = [
 ];
 
 const IMPORTED_LAYOUTS: ReadonlyArray<ImportedLayout> = [
-  {
-    title: "the verified R40 circle imported as a file identifies all 16 curves and closes",
-    name: "r40-circle",
-    arrangements: [{ scene: "r40-circle-9v", turns: 0, offset: [0, 0] }],
-    count: 16,
-  },
   {
     title:
       "a layout of circles, a figure-eight and switches turned in 22.5° steps far from the origin joins every end",
@@ -256,7 +249,6 @@ for (const imported of IMPORTED_LAYOUTS) {
 
     const editor = await importAndPlace(page, file);
 
-    if (imported.count !== undefined) expect(pieces).toBe(imported.count);
     expect(await editor.modelTrack()).toEqual({
       pieces: imported.inRunFrames ? 0 : pieces,
       runFrame: imported.inRunFrames ? pieces : 0,

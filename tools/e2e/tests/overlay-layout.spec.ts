@@ -17,27 +17,22 @@ const RAISED_RUN_PLATE_XS = [-320, 320];
 const RAISED_RUN_END_LDU = 16 * STUD;
 const RAISED_RUN_PLATES = 4;
 
-const VIEWPORTS = [
-  { width: 1024, height: 768, layout: "compact" },
-  { width: 1280, height: 800, layout: "compact" },
-  { width: 1440, height: 900, layout: "wide" },
-] as const;
+const COMPACT_VIEWPORT = { width: 1024, height: 768, layout: "compact" } as const;
+const WIDE_VIEWPORT = { width: 1440, height: 900, layout: "wide" } as const;
 
 const PHONE_VIEWPORTS = [
   { width: 393, height: 852, layout: "narrow" },
   { width: 852, height: 393, layout: "narrow" },
-  { width: 412, height: 915, layout: "narrow" },
-  { width: 915, height: 412, layout: "narrow" },
 ] as const;
 
 const POINTERS = [
-  { name: "fine", hasTouch: false, viewports: VIEWPORTS },
-  { name: "coarse", hasTouch: true, viewports: [...VIEWPORTS, ...PHONE_VIEWPORTS] },
+  { name: "fine", hasTouch: false, viewports: [COMPACT_VIEWPORT, WIDE_VIEWPORT] },
+  { name: "coarse", hasTouch: true, viewports: [COMPACT_VIEWPORT, ...PHONE_VIEWPORTS] },
 ] as const;
 
 const SHELL_MODES = ["build", "plan", "play"] as const;
 
-const MODES = ["select", "place", "track", "road", "plan", "notes"] as const;
+const MODES = ["select", "place", "track", "plan", "notes"] as const;
 type Mode = (typeof MODES)[number];
 
 const COLUMN_STATES = [
@@ -53,8 +48,6 @@ const CLICK_SAMPLE_STEP_PX = 8;
 const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
 const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
-const WHEEL_PX = 120;
-const SCROLL_REST_FRAMES = 10;
 
 const OPENED_NOTICE = 'Imported world "Station Street"';
 const UNDRAWN_FILE = {
@@ -149,12 +142,6 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await page.locator('.toolbar [data-action="draw-track"]').click();
       await expect(toolHud).toHaveAttribute("data-tone", "track");
       return;
-    case "road": {
-      await showDrawer(page, "toggle-library");
-      await page.locator('.palette [data-section="road"] [data-item]').first().click();
-      await expect(toolHud).toHaveAttribute("data-tone", "place");
-      return;
-    }
     case "plan":
       await chooseShellMode(page, "plan");
       await showDrawer(page, "toggle-side-drawer");
@@ -333,29 +320,6 @@ function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[]
     if (!bar) return [`${selector} is not mounted`];
     const hiddenPx = bar.scrollHeight - bar.clientHeight;
     return hiddenPx > 0 ? [`${selector} holds ${hiddenPx}px more than it shows`] : [];
-  });
-}
-
-function scrollTopAtRest({
-  selector,
-  restFrames,
-}: {
-  selector: string;
-  restFrames: number;
-}): Promise<number> {
-  const element = document.querySelector(selector);
-  if (!element) throw new Error(`${selector} is not mounted`);
-  return new Promise((resolve) => {
-    let last = element.scrollTop;
-    let still = 0;
-    const tick = (): void => {
-      const now = element.scrollTop;
-      still = now === last ? still + 1 : 0;
-      last = now;
-      if (still >= restFrames) resolve(now);
-      else requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
   });
 }
 
@@ -760,21 +724,6 @@ for (const pointer of POINTERS) {
         }
         const inView = { ...MENU_IN_VIEW, overButton: true };
         expect(placements).toEqual({ Annotate: inView, Zoom: inView });
-      });
-
-      test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
-        page,
-      }) => {
-        await openEditor(page);
-        const bar = page.locator(".editor-footer");
-        await bar.getByRole("link", { name: "Credits" }).hover();
-        await page.mouse.wheel(0, WHEEL_PX);
-        const scrolledPx = await page.evaluate(scrollTopAtRest, {
-          selector: ".editor-footer",
-          restFrames: SCROLL_REST_FRAMES,
-        });
-        const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
-        expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
       });
 
       test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({

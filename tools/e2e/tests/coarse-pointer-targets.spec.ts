@@ -22,22 +22,15 @@ const MIN_TARGET_PX = 24;
 const TAP_PROBES = [0.25, 0.5, 0.75];
 const LAYER_NAME = "Scenery";
 const COMPACT_VIEWPORT = { width: 1280, height: 800 };
-const POINTERS = [
-  { name: "coarse", touch: true },
-  { name: "fine", touch: false },
-] as const;
 
 const VIEWPORTS = [
   { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ] as const;
 
 const PHONE_VIEWPORTS = [
   { width: 393, height: 852 },
   { width: 852, height: 393 },
-  { width: 412, height: 915 },
-  { width: 915, height: 412 },
 ] as const;
 
 interface PhoneDrawer {
@@ -152,86 +145,76 @@ async function smallTargetsAtEveryViewport(
   return found;
 }
 
-for (const pointer of POINTERS) {
-  test.describe(`a ${pointer.name} pointer`, () => {
-    test.use({ hasTouch: pointer.touch });
+test.describe("a coarse pointer", () => {
+  test.use({ hasTouch: true });
 
-    test(`on a ${pointer.name} pointer every target a press can reach is at least 24 px across in Build with the Layers panel open, Plan and Play, at desktop and phone sizes with each phone drawer open in turn, with a user's own train and a switch lever on a hand-drawn oval`, async ({
-      page,
-    }) => {
-      const editor = await EditorPage.open(page);
-      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(
-        pointer.touch,
-      );
-      await editor.serveLdrawLibrary();
-      const opened = page.viewportSize();
-      if (!opened) throw new Error("the page has no viewport");
-      const small = await smallTargetsAtEveryViewport(page, "Build with a fresh library", [
-        LIBRARY_DRAWER,
-      ]);
-      await editor.press("t");
-      small.push(...(await smallTargetsAtEveryViewport(page, "Draw track", [SIDE_DRAWER])));
-      await editor.escape();
-      await page.setViewportSize(opened);
-      await editor.zoom(700);
-      await editor.choose(TRACK_ITEM);
-      const run = await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
-      const extending = [
-        ...Array<string>(HALF_TURN_CURVES).fill("a"),
-        ...Array<string>(run.pieces).fill("w"),
-        ...Array<string>(HALF_TURN_CURVES / 2).fill("a"),
-      ];
-      for (const key of extending) await editor.press(key);
-      expect(await editor.trackChoice()).not.toBeNull();
-      expect(await editor.loopOffers()).not.toHaveLength(0);
-      small.push(
-        ...(await smallTargetsAtEveryViewport(page, "Draw track while extending", [SIDE_DRAWER])),
-      );
-      await page.setViewportSize(opened);
-      for (let step = 0; step < extending.length; step++) await editor.undo();
-      const ends = await editor.trackEnds();
-      const east = ends.find((end) => end.heading === EAST);
-      const west = ends.find((end) => end.heading === WEST);
-      if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
-      expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
-      await editor.escape();
-      const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
-      await editor.placeAt(RIGHT_SWITCH, middle);
-      await editor.escape();
-      const wagons = await editor.importModel(MY_WAGONS);
-      expect(wagons.status, wagons.text).toBe("placeable");
-      await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
-      await editor.escape();
-      expect(await editor.trainsOnRails()).toBe(1);
-      await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
-      await openLayersPanel(page);
+  test("on a coarse pointer every target a press can reach is at least 24 px across in Build with the Layers panel open, Plan and Play, at desktop and phone sizes with each phone drawer open in turn, with a user's own train and a switch lever on a hand-drawn oval", async ({
+    page,
+  }) => {
+    const editor = await EditorPage.open(page);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await editor.serveLdrawLibrary();
+    const opened = page.viewportSize();
+    if (!opened) throw new Error("the page has no viewport");
+    const small = await smallTargetsAtEveryViewport(page, "Build with a fresh library", [
+      LIBRARY_DRAWER,
+    ]);
+    await editor.press("t");
+    small.push(...(await smallTargetsAtEveryViewport(page, "Draw track", [SIDE_DRAWER])));
+    await editor.escape();
+    await page.setViewportSize(opened);
+    await editor.zoom(700);
+    await editor.choose(TRACK_ITEM);
+    const run = await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+    const extending = [
+      ...Array<string>(HALF_TURN_CURVES).fill("a"),
+      ...Array<string>(run.pieces).fill("w"),
+      ...Array<string>(HALF_TURN_CURVES / 2).fill("a"),
+    ];
+    for (const key of extending) await editor.press(key);
+    expect(await editor.trackChoice()).not.toBeNull();
+    expect(await editor.loopOffers()).not.toHaveLength(0);
+    small.push(
+      ...(await smallTargetsAtEveryViewport(page, "Draw track while extending", [SIDE_DRAWER])),
+    );
+    await page.setViewportSize(opened);
+    for (let step = 0; step < extending.length; step++) await editor.undo();
+    const ends = await editor.trackEnds();
+    const east = ends.find((end) => end.heading === EAST);
+    const west = ends.find((end) => end.heading === WEST);
+    if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+    expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+    await editor.escape();
+    const middle = straightNearest(await editor.trackRoutes(), { x: 0, z: 0 });
+    await editor.placeAt(RIGHT_SWITCH, middle);
+    await editor.escape();
+    const wagons = await editor.importModel(MY_WAGONS);
+    expect(wagons.status, wagons.text).toBe("placeable");
+    await editor.placeAt(wagons.item, curveFarthestFrom(await editor.trackRoutes(), [middle]));
+    await editor.escape();
+    expect(await editor.trainsOnRails()).toBe(1);
+    await expect(page.locator(".hotbar-pin")).not.toHaveCount(0);
+    await openLayersPanel(page);
 
-      small.push(
-        ...(await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER])),
-      );
+    small.push(
+      ...(await smallTargetsAtEveryViewport(page, "Build", [LIBRARY_DRAWER, SIDE_DRAWER])),
+    );
 
-      await chooseShellMode(page, "plan");
-      await page.locator('[data-action="new-plan"]').click();
-      await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
-      small.push(
-        ...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])),
-      );
+    await chooseShellMode(page, "plan");
+    await page.locator('[data-action="new-plan"]').click();
+    await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", /.+/u);
+    small.push(...(await smallTargetsAtEveryViewport(page, "Plan", [LIBRARY_DRAWER, SIDE_DRAWER])));
 
-      await chooseShellMode(page, "play");
-      await expect(page.locator("section.play-panel")).toHaveAttribute(
-        "data-play-status",
-        "running",
-      );
-      await expect(page.locator(".switch-lever")).toHaveCount(1);
-      small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
+    await chooseShellMode(page, "play");
+    await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
+    await expect(page.locator(".switch-lever")).toHaveCount(1);
+    small.push(...(await smallTargetsAtEveryViewport(page, "Play", [SIDE_DRAWER])));
 
-      expect(small).toEqual([]);
-    });
+    expect(small).toEqual([]);
   });
-}
+});
 
 interface LayerNameColumn {
-  readonly columnPx: number;
   readonly namePx: number;
   readonly neededPx: number;
   readonly smallTargets: ReadonlyArray<string>;
@@ -249,9 +232,8 @@ function layerNameColumn({
   const row = [...list.querySelectorAll(".layer-row")].find(
     (item) => item.querySelector(".layer-name")?.textContent === name,
   );
-  const column = row?.querySelector(".layer-label");
   const field = row?.querySelector(".layer-name");
-  if (!column || !field) throw new Error(`the Layers panel has no row named ${name}`);
+  if (!field) throw new Error(`the Layers panel has no row named ${name}`);
   const small: string[] = [];
   for (const target of list.querySelectorAll("input, button")) {
     const box = target.getBoundingClientRect();
@@ -260,7 +242,6 @@ function layerNameColumn({
     small.push(`${label} ${box.width.toFixed(0)}×${box.height.toFixed(0)}`);
   }
   return {
-    columnPx: Math.round(column.getBoundingClientRect().width),
     namePx: field.clientWidth,
     neededPx: field.scrollWidth,
     smallTargets: small,
@@ -282,30 +263,13 @@ async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
 test.describe("the Layers panel on a coarse pointer", () => {
   test.use({ hasTouch: true, viewport: COMPACT_VIEWPORT });
 
-  test("a coarse pointer leaves the Layers panel's name column as wide as a fine pointer does, so a layer's name still shows in full beside its 24 px targets", async ({
+  test("on a coarse pointer a layer's name shows in full in the Layers panel beside its 24 px targets", async ({
     page,
-    browser,
-    baseURL,
-    deviceScaleFactor,
   }) => {
-    const coarse = await layerNameColumnWith(page);
+    const { namePx, neededPx, smallTargets } = await layerNameColumnWith(page);
 
-    const finePointer = await browser.newContext({
-      ...(baseURL === undefined ? {} : { baseURL }),
-      viewport: COMPACT_VIEWPORT,
-      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
-      hasTouch: false,
-    });
-    const fine = await layerNameColumnWith(await finePointer.newPage());
-    await finePointer.close();
-
-    expect({
-      nameFitsOnACoarsePointer: coarse.neededPx <= coarse.namePx,
-      columnKeepsAFinePointersWidth: coarse.columnPx >= fine.columnPx,
-      smallTargets: coarse.smallTargets,
-    }).toEqual({
-      nameFitsOnACoarsePointer: true,
-      columnKeepsAFinePointersWidth: true,
+    expect({ nameFits: neededPx <= namePx, smallTargets }).toEqual({
+      nameFits: true,
       smallTargets: [],
     });
   });

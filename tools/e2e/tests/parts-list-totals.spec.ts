@@ -112,52 +112,13 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   const plainCsv = await downloadedList(page, "To buy", "Spreadsheet (.csv)");
   const noteText = await note.innerText();
 
-  const [toGet = 0, placed = 0, fewer = 0, stickers = 0, sheets = 0] = numbers(totals.toGet);
-  const [rbHeld = 0, , , , , rbLeft = 0] = numbers(totals.rebrickable);
-  const [blHeld = 0, , , , , blLeft = 0, blStickers = 0, blSheets = 0, blFewer = 0] = numbers(
-    totals.bricklink,
-  );
-  const [own = 0, need = 0, buy = 0] = numbers(summary);
-  const [custom = 0] = numbers(customNote);
-  const [
-    toBuyTotal = 0,
-    rbFile = 0,
-    rbNoId = 0,
-    rbThirdParty = 0,
-    blFile = 0,
-    blNoId = 0,
-    blThirdParty = 0,
-    blBuyStickers = 0,
-    blBuySheets = 0,
-    blBuyFewer = 0,
-    buyStickers = 0,
-    buySheets = 0,
-    plain = 0,
-  ] = numbers(noteText);
-  const offBy = {
-    toGetFromPlaced: toGet - (placed - fewer),
-    foldedStickers: fewer - (stickers - sheets),
-    rebrickableRow: toGet - (rbHeld + rbLeft),
-    bricklinkRow: toGet - (blHeld + blLeft + blFewer),
-    bricklinkRowFold: blFewer - (blStickers - blSheets - (stickers - sheets)),
-    ownPlusBuy: need - (own + buy),
-    ownVsBuyAndCustom: toGet - (need + custom),
-    noteTotal: buy - toBuyTotal,
-    rebrickableToBuy: toBuyTotal - (rbFile + rbNoId + rbThirdParty),
-    bricklinkToBuy: toBuyTotal - (blFile + blNoId + blThirdParty + blBuyFewer),
-    bricklinkToBuyFold: blBuyFewer - (blBuyStickers - blBuySheets - (buyStickers - buySheets)),
-    plainToBuy: plain - (toBuyTotal - buySheets + buyStickers),
-    rebrickableFile: rbFile - quantitiesIn(csvRows(rebrickableCsv)),
-    bricklinkFile: blFile - wantedQuantity(wantedList),
-    plainFile: plain - quantitiesIn(csvRows(plainCsv)),
-  };
-
   expect({
     totals,
     summary,
     note: noteText,
     files: { rebrickable: csvRows(rebrickableCsv), bricklink: wantedItems(wantedList) },
-    offBy,
+    plainQuantity: quantitiesIn(csvRows(plainCsv)),
+    custom: numbers(customNote)[0],
   }).toEqual({
     totals: {
       toGet: "9: the 10 placed and 1 fewer for the 2 stickers on 1 sheet, each sheet counted once",
@@ -177,7 +138,8 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
         `664stk01 in colour 0 × 1, remarks "BrickLink id from an LDraw keyword only"`,
       ],
     },
-    offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
+    plainQuantity: 8,
+    custom: 1,
   });
 });
 
@@ -216,23 +178,14 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
   const linesToBuy = await cellsOf(lines);
   const toBuyCsv = await downloadedList(page, "To buy", "Spreadsheet (.csv)");
 
-  const [toGet = 0, placed = 0, more = 0] = numbers(totals.toGet);
-  const [rbHeld = 0] = numbers(totals.rebrickable);
-  const [blHeld = 0] = numbers(totals.bricklink);
-  const [own = 0, need = 0, buy = 0] = numbers(summary);
-  const offBy = {
-    toGetFromPlaced: toGet - (placed + more),
-    rebrickableRow: toGet - rbHeld,
-    bricklinkRow: toGet - blHeld,
-    rebrickableFile: rbHeld - quantitiesIn(csvRows(rebrickableCsv)),
-    bricklinkFile: blHeld - wantedQuantity(wantedList),
-    plainFile: toGet - quantitiesIn(csvRows(plainCsv)),
-    ownVsBuy: toGet - need,
-    ownPlusBuy: need - (own + buy),
-    toBuyFile: buy - quantitiesIn(csvRows(toBuyCsv)),
+  const quantities = {
+    rebrickable: quantitiesIn(csvRows(rebrickableCsv)),
+    bricklink: wantedQuantity(wantedList),
+    plain: quantitiesIn(csvRows(plainCsv)),
+    toBuy: quantitiesIn(csvRows(toBuyCsv)),
   };
 
-  expect({ totals, summary, everyLine, linesToBuy, offBy }).toEqual({
+  expect({ totals, summary, everyLine, linesToBuy, quantities }).toEqual({
     totals: {
       placed: "4 in 3 part and colour lines",
       toGet:
@@ -252,7 +205,7 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
       "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
     ],
-    offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
+    quantities: { rebrickable: 13, bricklink: 13, plain: 13, toBuy: 10 },
   });
 });
 

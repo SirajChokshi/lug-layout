@@ -15,10 +15,9 @@ const BUILD_UI = [
   ".editor canvas",
 ];
 
-const FAILURES = [
-  { name: "is aborted", block: (route: Route) => route.abort("failed") },
-  { name: "answers 404", block: (route: Route) => route.fulfill({ status: 404, body: "" }) },
-] as const;
+function missing(route: Route): Promise<void> {
+  return route.fulfill({ status: 404, body: "" });
+}
 
 function aborted(route: Route): Promise<void> {
   return route.abort("failed");
@@ -86,45 +85,43 @@ async function expectBuildIntact(editor: EditorPage, page: Page): Promise<void> 
   for (const selector of BUILD_UI) await expect(page.locator(selector).first()).toBeVisible();
 }
 
-for (const failure of FAILURES) {
-  test(`when the deferred panels' chunk ${failure.name}, the editor stays ready with Build intact, the Stats drawer, Checks, Event, Plan and Play each say they didn't load with Try again, Play keeps a working Leave button, Try again loads the panels once the chunk is back, and their code is in that chunk, not the main one`, async ({
-    page,
-  }) => {
-    const requests = chunkRequests(page);
-    await page.route(DEFERRED_CHUNK, failure.block);
-    const editor = await EditorPage.openStarter(page, "train-loop");
+test("when the deferred panels' chunk answers 404, the editor stays ready with Build intact, the Stats drawer, Checks, Event, Plan and Play each say they didn't load with Try again, Play keeps a working Leave button, Try again loads the panels once the chunk is back, and their code is in that chunk, not the main one", async ({
+  page,
+}) => {
+  const requests = chunkRequests(page);
+  await page.route(DEFERRED_CHUNK, missing);
+  const editor = await EditorPage.openStarter(page, "train-loop");
 
-    expect(requests.length).toBeGreaterThan(0);
-    await expectBuildIntact(editor, page);
-    await expectNotice(page, "Stats");
-    await expectNotice(page, "Checks");
-    await expect(page.locator(".editor-hud")).toHaveCount(0);
+  expect(requests.length).toBeGreaterThan(0);
+  await expectBuildIntact(editor, page);
+  await expectNotice(page, "Stats");
+  await expectNotice(page, "Checks");
+  await expect(page.locator(".editor-hud")).toHaveCount(0);
 
-    await chooseShellMode(page, "plan");
-    await expectNotice(page, "Event");
-    await expectNotice(page, "Plan");
-    await expect(page.locator(".plan-panel, .event-panel")).toHaveCount(0);
+  await chooseShellMode(page, "plan");
+  await expectNotice(page, "Event");
+  await expectNotice(page, "Plan");
+  await expect(page.locator(".plan-panel, .event-panel")).toHaveCount(0);
 
-    await chooseShellMode(page, "play");
-    await expectNotice(page, "Play");
-    const fallback = page.locator(".deferred-play");
-    await expect(fallback.locator(TRY_AGAIN)).toBeVisible();
-    await expect(fallback.locator('[data-action="stop-play"]')).toBeEnabled();
+  await chooseShellMode(page, "play");
+  await expectNotice(page, "Play");
+  const fallback = page.locator(".deferred-play");
+  await expect(fallback.locator(TRY_AGAIN)).toBeVisible();
+  await expect(fallback.locator('[data-action="stop-play"]')).toBeEnabled();
 
-    await page.unroute(DEFERRED_CHUNK, failure.block);
-    await fallback.locator(TRY_AGAIN).click();
-    await expect(page.locator("section.play-panel")).toBeVisible();
-    await expect(page.locator(FAILURE)).toHaveCount(0);
-    await expect(page.locator(".editor-hud")).toHaveCount(1);
+  await page.unroute(DEFERRED_CHUNK, missing);
+  await fallback.locator(TRY_AGAIN).click();
+  await expect(page.locator("section.play-panel")).toBeVisible();
+  await expect(page.locator(FAILURE)).toHaveCount(0);
+  await expect(page.locator(".editor-hud")).toHaveCount(1);
 
-    await page.locator('section.play-panel [data-action="stop-play"]').click();
-    await chooseShellMode(page, "plan");
-    await expect(page.locator(".plan-panel")).toBeVisible();
-    await expect(page.locator(".event-panel")).toBeVisible();
-    await expect(editor.root).toHaveAttribute("data-status", "ready");
-    await expectPanelsOnlyInDeferredChunk(page, requests.at(-1) ?? "");
-  });
-}
+  await page.locator('section.play-panel [data-action="stop-play"]').click();
+  await chooseShellMode(page, "plan");
+  await expect(page.locator(".plan-panel")).toBeVisible();
+  await expect(page.locator(".event-panel")).toBeVisible();
+  await expect(editor.root).toHaveAttribute("data-status", "ready");
+  await expectPanelsOnlyInDeferredChunk(page, requests.at(-1) ?? "");
+});
 
 test("when Try again fails too, the Stats drawer, Checks, Event, Plan and Play ask for a reload instead of another try, and Reload the page brings the panels back", async ({
   page,

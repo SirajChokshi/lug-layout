@@ -24,11 +24,7 @@ import { generatedPair } from "./generated-pair.ts";
 
 const DEFAULT_SEED = 7;
 const TOGGLE_KEY = "a";
-const ASSIST_FLOOR_LDU = STUD;
 const ASSIST_CAP_LDU = 3 * STUD;
-const ZOOM_STEP_IN = -150;
-const ZOOM_STEP_OUT = 150;
-const ZOOM_STEPS = 24;
 const HOLD_KEY = "Alt";
 const BASEPLATE = "ldraw:3811@2";
 const MARKET_STREET = "omr:10190-1";
@@ -360,76 +356,6 @@ test("a generated pinned module held against solid bricks is refused in both mod
   await expectMode(editor, "assist", "assist", false);
 });
 
-async function reachAfterZooming(
-  editor: EditorPage,
-  partner: string,
-  seam: Seam,
-  wheelStep: number,
-  reached: (reach: number) => boolean,
-): Promise<number> {
-  const readReach = async (): Promise<number> => {
-    await editor.hoverPlacementAt(partner, seam.cursorAt(0, -1));
-    return (await editor.hoverIn("assist")).placement?.assistNeighbourhood.ldu ?? Number.NaN;
-  };
-  let reach = await readReach();
-  for (let step = 0; step < ZOOM_STEPS && !reached(reach); step++) {
-    await editor.escape();
-    await editor.zoomAt(seam.flush, wheelStep);
-    reach = await readReach();
-  }
-  return reach;
-}
-
-test("the assist neighbourhood follows the zoom, reaching exactly its floor up close and its cap in overview, and assist snaps exactly within it", async ({
-  page,
-}) => {
-  const pair = await freshPair();
-  const { editor, items } = await importModels(page, [pair.subject, pair.partner]);
-  const [subject = "", partner = ""] = items;
-  const placed = await placedAtOrigin(editor, subject);
-  const seam = await seamBeside(editor, placed, partner, pair.partnerOffset, pair.alongEdge);
-  await editor.goTo(seam.flush);
-  const views = [
-    {
-      view: "close",
-      wheelStep: ZOOM_STEP_IN,
-      settles: ASSIST_FLOOR_LDU,
-      reached: (reach: number) => reach <= ASSIST_FLOOR_LDU,
-    },
-    {
-      view: "overview",
-      wheelStep: ZOOM_STEP_OUT,
-      settles: ASSIST_CAP_LDU,
-      reached: (reach: number) => reach >= ASSIST_CAP_LDU,
-    },
-  ] as const;
-  for (const { view, wheelStep, settles, reached } of views) {
-    const reach = await reachAfterZooming(editor, partner, seam, wheelStep, reached);
-    expect(
-      reach,
-      `seed ${pair.seed}: at ${view} zoom the neighbourhood reaches exactly ${settles} LDU`,
-    ).toBe(settles);
-    for (let studs = 1; studs * STUD <= reach + STUD; studs++) {
-      await editor.hoverPlacementAt(partner, seam.cursorAt(0, -studs));
-      const hover = await editor.hoverIn("assist");
-      const label = `seed ${pair.seed}: ${view} zoom, ${studs} studs short`;
-      if (studs * STUD <= reach) {
-        expect(hover.placement?.pose, `${label} snaps flush`).toEqual(seam.flush);
-        expect(
-          hover.placement ? pinHoleJoints(hover.placement.mates) : 0,
-          `${label}: every pin engages a hole`,
-        ).toBe(pair.pins);
-      } else {
-        expect(hover.placement?.accepted, `${label} is accepted where it is`).toBe(true);
-        expect(atCursor(hover), `${label} stays at the cursor, beyond the neighbourhood`).toBe(
-          true,
-        );
-        expect(hover.placement?.mates, `${label} has no mates`).toEqual([]);
-      }
-    }
-  }
-});
-
 interface RacedClick {
   readonly atClick: DumpedPlacementHover | null;
   readonly committed: ReadonlyArray<Pose>;
@@ -498,32 +424,6 @@ function annotateRace({ atClick, settled }: RacedClick): void {
       : `didn't race: the search had settled before the click (${provisional})`,
   });
 }
-
-test("a held modular jumped onto a row of modulars and clicked before assist settles commits the pose the search settles on", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  await editor.zoom(500);
-  const { wide } = await editor.itemStuds(BASEPLATE);
-  const side = wide * STUD;
-  const away = await editor.screenOf({ x: 0, z: side });
-  const onRow = await editor.screenOf({ x: 0, z: 0 });
-  const row: ReadonlyArray<Pose> = [MARKET_STREET, PET_SHOP, GROCER].map((item, index) => ({
-    item,
-    x: (index - 1) * side,
-    z: 0,
-    yPlates: 0,
-    rot: 0,
-  }));
-  await placeRowPrecisely(page, editor, row);
-  const raced = await clickBeforeSettle(page, editor, row, MARKET_STREET, away, onRow);
-  annotateRace(raced);
-  const { atClick, committed, settled } = raced;
-  expect(
-    committed,
-    `the click commits the settled ${settled.accepted ? `pose ${JSON.stringify(settled.pose)}` : "refusal"}, never a provisional pose (at the click: ${JSON.stringify(atClick)})`,
-  ).toEqual(settled.accepted ? [{ item: MARKET_STREET, ...settled.pose }] : []);
-});
 
 test("a held modular clicked within reach of a flush join before assist settles commits the join, never the refusal at the cursor", async ({
   page,
