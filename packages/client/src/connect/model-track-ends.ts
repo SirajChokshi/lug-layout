@@ -75,9 +75,10 @@ export interface FramedTrackPiece extends HeldTrackPiece {
   readonly frame: TrackFrame;
 }
 
-interface TrackRun {
+type RunOrigin = PlaneStuds & Readonly<Record<"lowX" | "highX" | "lowZ" | "highZ", number>>;
+export interface TrackRun {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
-  readonly originStuds: PlaneStuds;
+  readonly originStuds: RunOrigin;
 }
 
 type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
@@ -111,7 +112,7 @@ interface Placements {
 interface RunFrame {
   readonly members: ReadonlyArray<number>;
   readonly relative: ReadonlyArray<Pose16>;
-  readonly originStuds: PlaneStuds;
+  readonly originStuds: RunOrigin;
 }
 
 interface PieceOfPart {
@@ -265,9 +266,8 @@ function candidateOf(
   return { instance, partId: part.id, piece, heading, plates, placement, ends };
 }
 
-function withinLimit(dx: number, dz: number): boolean {
-  return Math.abs(dx) <= RESIDUAL_LIMIT_STUDS && Math.abs(dz) <= RESIDUAL_LIMIT_STUDS;
-}
+const withinLimit = (dx: number, dz: number): boolean =>
+  Math.abs(dx) <= RESIDUAL_LIMIT_STUDS && Math.abs(dz) <= RESIDUAL_LIMIT_STUDS;
 
 function endsMatch(candidate: Candidate, placement: Pose16): boolean {
   return candidate.piece.connectors.every((connector, c) => {
@@ -616,7 +616,7 @@ function runFrames(
     runs.push({
       members,
       relative: members.map((i) => relative[i] ?? pose16(latticePoint(0, 0), 0)),
-      originStuds: { x: (box.lowX + box.highX) / 2, z: (box.lowZ + box.highZ) / 2 },
+      originStuds: { ...box, x: (box.lowX + box.highX) / 2, z: (box.lowZ + box.highZ) / 2 },
     });
   });
   return { runs, contradicted };
