@@ -1,6 +1,6 @@
 import { isCustomPartId, type ElementExistence } from "@brr/schema/bundle";
 import type { BomLine } from "./bom-counter.ts";
-import { resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
+import { catalogColor, resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
 
 export type UnverifiableReason =
   | "custom"
@@ -62,8 +62,9 @@ export function realElementsOf(
       unverifiable.push({ ...line, reason: "third-party" });
       continue;
     }
-    const rebrickablePart = crosswalk.parts.get(line.part)?.rebrickable ?? null;
-    const rebrickableColor = crosswalk.colors.get(line.ldrawColor)?.rebrickable ?? null;
+    const entry = crosswalk.parts.get(line.part);
+    const rebrickablePart = entry?.rebrickable ?? null;
+    const rebrickableColor = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
     if (rebrickablePart === null || rebrickableColor === null) {
       unverifiable.push({ ...line, reason: unmappedReason(rebrickablePart, rebrickableColor) });
       continue;

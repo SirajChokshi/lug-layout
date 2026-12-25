@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER } from "@brr/catalog";
 import { allocationWindows, MIN_WARM_CALLS, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import {
@@ -10,7 +10,6 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
@@ -22,8 +21,8 @@ import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { placementChoice, type PlacementChoice } from "../src/connect/placement-search.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_MS = 50;
 const ITEM = "ldraw:44336p04@72";
@@ -78,16 +77,6 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const YOUNG: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
-
-class Fetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class Backend implements ISceneBackend {
   private aimX = 0;
@@ -248,7 +237,7 @@ container.load(
     engine: await layoutEngine(),
   }),
 );
-container.rebind(ASSET_FETCHER).toConstantValue(new Fetcher());
+container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 await editor.start(
@@ -346,6 +335,18 @@ await time(
 editor.undo(0);
 if (editor.dump().roadPlacements.length !== FIELD * FIELD) throw new Error("hole not refilled");
 
+async function startFill(item: string, side: number, pressX: number, pressZ: number) {
+  await hold(item);
+  const reach = grid * STUD_LDU * side - STUD_LDU;
+  move(pressX, pressZ);
+  editor.dragStart(0, 0);
+  return (i: number) => {
+    const sign = i % 2 === 0 ? 1 : -1;
+    move(pressX + sign * reach, pressZ + sign * reach);
+    editor.dragMove(0, 0);
+  };
+}
+
 async function fill(
   name: string,
   side: number,
@@ -353,15 +354,7 @@ async function fill(
   pressZ: number,
   moves: number,
 ): Promise<void> {
-  await hold(ITEM);
-  const reach = grid * STUD_LDU * side - STUD_LDU;
-  move(pressX, pressZ);
-  editor.dragStart(0, 0);
-  const flip = (i: number) => {
-    const sign = i % 2 === 0 ? 1 : -1;
-    move(pressX + sign * reach, pressZ + sign * reach);
-    editor.dragMove(0, 0);
-  };
+  const flip = await startFill(ITEM, side, pressX, pressZ);
   await time(name, moves, flip, () => {
     const d = editor.snapshot().fillDraft;
     return `wanted=${d?.wanted ?? 0} refused=${d?.refused ?? "-"}`;
@@ -426,13 +419,6 @@ async function groupMove(
   );
   editor.cancelGesture();
   editor.chooseItem(null);
-  for (let r = 0; r < block; r++) {
-    for (let c = 0; c < block; c++) {
-      const at = centreOf(c, r);
-      backend.aim(at.x, at.z);
-      editor.toggleSelected(0, 0);
-    }
-  }
 }
 
 await groupMove("move gesture: 4 x 4 road plates dragged over the field", 4, half, 200);
@@ -665,15 +651,7 @@ async function sampledFill({
   mustRun,
   atZero,
 }: SampledFill): Promise<void> {
-  await hold(item);
-  const reach = grid * STUD_LDU * side - STUD_LDU;
-  move(pressX, pressZ);
-  editor.dragStart(0, 0);
-  const flip = (i: number) => {
-    const sign = i % 2 === 0 ? 1 : -1;
-    move(pressX + sign * reach, pressZ + sign * reach);
-    editor.dragMove(0, 0);
-  };
+  const flip = await startFill(item, side, pressX, pressZ);
   for (let i = 0; i < GATE_WARMUP; i++) flip(i);
   const recorded = recordedChecks(flip);
   const { replay, replayedChoices, solverReplaced } = choiceReplay(recorded);

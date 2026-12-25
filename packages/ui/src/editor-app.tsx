@@ -37,6 +37,7 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IBuilderColours,
   type IPlanTrackHeights,
   type IShowcase,
   type IStarterWorlds,
@@ -136,6 +137,7 @@ interface EditorAppProps {
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
   readonly trackHeights: IPlanTrackHeights;
+  readonly builderColours: IBuilderColours;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -370,6 +372,7 @@ function EditorShell({
   camera,
   scaleBar,
   trackHeights,
+  builderColours,
   plans,
   annotations,
   notes,
@@ -609,7 +612,12 @@ function EditorShell({
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>
-            <CanvasKey snapshot={live} shellMode={mode} trackHeights={trackHeights} />
+            <CanvasKey
+              snapshot={live}
+              shellMode={mode}
+              trackHeights={trackHeights}
+              builderColours={builderColours}
+            />
             <PlacementChip snapshot={live} />
           </>
         )}
@@ -681,7 +689,7 @@ function EditorShell({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
+          <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (
@@ -763,6 +771,7 @@ function EditorShell({
                 held={heldItem(snapshot)}
                 fillGridStuds={snapshot.fillGridStuds}
                 plans={plans}
+                roster={roster}
                 sheets={sheets}
                 sheetSets={sheetSets}
                 underlay={underlay}

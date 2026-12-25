@@ -139,8 +139,8 @@ export function LayoutChecks({
   const currentRow = useRef<HTMLButtonElement>(null);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
-    const selection = editor.snapshot().selection;
-    if (selection) camera.focus(selection.box);
+    const box = editor.placementsBox(placements);
+    if (box) camera.focus(box);
   };
   return (
     <details
