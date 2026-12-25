@@ -27,7 +27,7 @@ export interface WorkspaceCheck {
   readonly violations: ReadonlyArray<GraphViolation>;
 }
 
-function run(command: string, args: ReadonlyArray<string>, cwd: string): string {
+export function run(command: string, args: ReadonlyArray<string>, cwd: string): string {
   return execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: OUTPUT_LIMIT_BYTES });
 }
 

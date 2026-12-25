@@ -69,6 +69,7 @@ import { TrackWorld } from "./edit/track-world.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { UnderlayService } from "./underlay/underlay-service.ts";
+import { BuilderColours } from "./contributors/builder-colours.ts";
 import { ContributorRoster } from "./contributors/contributor-roster.ts";
 import { LayoutSizeMeter } from "./event/layout-size.ts";
 import { TableGround } from "./ground/table-ground.ts";
@@ -137,6 +138,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   TABLE_GROUND,
   IMPORT_BAKE_HELPERS,
@@ -239,6 +241,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TRACK_PATH_SELECTION).to(TrackPathSelection).inSingletonScope();
   bind(EDITOR_CAMERA).to(EditorCamera).inSingletonScope();
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
+  bind(BUILDER_COLOURS).to(BuilderColours).inSingletonScope();
   bind(PLAN_TRACK_HEIGHTS).to(PlanTrackHeights).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();

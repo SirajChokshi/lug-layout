@@ -20,7 +20,7 @@ import { httpReader, pinnedArchive, restoreLibrary } from "../library/ldraw-libr
 import { readLock } from "../palette.ts";
 import { readDecoded, reportPin } from "../pin-file.ts";
 import { bundleBaseUrl, liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
-import { restoreShadowArchive } from "../section-vocabulary.ts";
+import { restoreShadowArchive, type PinnedShadowArchive } from "../section-vocabulary.ts";
 import {
   reusablePublication,
   runPointerCommand,
@@ -32,6 +32,7 @@ import {
   LIBRARY_CONNECTORS_OUT,
   LIBRARY_CONNECTORS_PIN,
 } from "./assemble.ts";
+import { phaseRun, selectedPhases, ONLY_FLAG, type CheckPhase } from "./check-phases.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
 import { LIBRARY_SEATS, surveySeats } from "./seats-survey.ts";
@@ -65,9 +66,13 @@ function runShard(args: ReadonlyArray<string>): Promise<void> {
   });
 }
 
-async function precomputeRecords(lock: InputLock, check: boolean): Promise<void> {
+async function restoreInputs(lock: InputLock): Promise<PinnedShadowArchive> {
   await restoreLibrary(lock, catalogRoot, ldrawLibraryRoot);
-  const shadow = await restoreShadowArchive(lock, catalogRoot, shadowLibraryRoot);
+  return restoreShadowArchive(lock, catalogRoot, shadowLibraryRoot);
+}
+
+async function precomputeRecords(lock: InputLock, check: boolean): Promise<void> {
+  const shadow = await restoreInputs(lock);
   const shards = availableParallelism();
   const started = performance.now();
   const pin = await withRunDirectory(buildPrefix, async (build) => {
@@ -110,13 +115,13 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
   });
 }
 
-async function precompute(check: boolean): Promise<void> {
+async function precompute(check: boolean, phases: ReadonlyArray<CheckPhase>): Promise<void> {
   const lock = await readLock(lockPath);
-  buildCompilerBins("library-connectors", "track-geometry", "library-seats");
-  await precomputeRecords(lock, check);
-  await surveyOrCheckEndFaces(lock, availableParallelism(), check);
-  await surveyOrCheckMoves(lock, check);
-  await surveyOrCheckSeats(lock, check);
+  const run = phaseRun(phases);
+  buildCompilerBins(...run.binaries);
+  if (run.restoresInputsFirst) await restoreInputs(lock);
+  if (run.ensuresPinnedRecordsFirst) await ensureRecords();
+  for (const phase of run.phases) await PHASE_CHECKS[phase](lock, check);
 }
 
 const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
@@ -202,6 +207,15 @@ async function ensureRecords(): Promise<void> {
   );
 }
 
+const PHASE_CHECKS: Readonly<
+  Record<CheckPhase, (lock: InputLock, check: boolean) => Promise<void>>
+> = {
+  records: precomputeRecords,
+  "end-faces": (lock, check) => surveyOrCheckEndFaces(lock, availableParallelism(), check),
+  moves: surveyOrCheckMoves,
+  seats: surveyOrCheckSeats,
+};
+
 const commands = {
   publication: libraryConnectorsPublication,
   storeConfigPath,
@@ -242,14 +256,15 @@ switch (process.argv[2]) {
     break;
   case undefined:
   case "--check":
-    await precompute(process.argv.includes("--check"));
+  case ONLY_FLAG:
+    await precompute(process.argv.includes("--check"), selectedPhases(process.argv.slice(2)));
     break;
   case "records":
     await ensureRecords();
     break;
   default:
     process.stderr.write(
-      "usage: library-connectors [--check] | records | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: library-connectors [--check [--only <phase>[,<phase>...]]] | records | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 1;
 }

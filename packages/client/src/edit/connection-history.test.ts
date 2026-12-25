@@ -10,24 +10,20 @@ import { expect, it } from "vitest";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
-import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { HolePins } from "./hole-pins.ts";
 import {
+  BASEPLATE_LDU,
+  SPACING_Z_LDU,
+  centreOf,
+  displayBase,
   importUsersBricks,
+  placeAt,
+  siteOf,
   startAimedEditor,
-  type AimedBackend,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
-const COLUMNS = 3;
-const BASEPLATE_LDU = 640;
-const BASEPLATES_ACROSS = 4;
-const BASEPLATES_DEEP = 2;
-const SPACING_X_LDU = 2800;
-const SPACING_Z_LDU = 1400;
-const BASE_CENTRE_X_LDU = 960;
-const BASE_CENTRE_Z_LDU = 320;
 const STUD_LDU = 20;
 const BRICK_LDU = 24;
 const MODULE_SITE = { x: 0, z: 2 * SPACING_Z_LDU + BASEPLATE_LDU };
@@ -60,18 +56,6 @@ function seeded(seed: number): (below: number) => number {
     state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
     return state % below;
   };
-}
-
-function displayBase(k: number): ReadonlyArray<string> {
-  const lines: string[] = [];
-  for (let i = 0; i < BASEPLATES_ACROSS; i++) {
-    for (let j = 0; j < BASEPLATES_DEEP; j++) {
-      lines.push(
-        `1 ${k + 1} ${i * BASEPLATE_LDU} 0 ${j * BASEPLATE_LDU} 1 0 0 0 1 0 0 0 1 3811.dat`,
-      );
-    }
-  }
-  return lines;
 }
 
 function cell(layer: number, x: number, z: number): number {
@@ -112,25 +96,6 @@ function myModule(): ReadonlyArray<string> {
     );
   }
   return lines;
-}
-
-function siteOf(k: number): { readonly x: number; readonly z: number } {
-  return {
-    x: ((k % COLUMNS) - 1) * SPACING_X_LDU,
-    z: (Math.floor(k / COLUMNS) - 1) * SPACING_Z_LDU,
-  };
-}
-
-function centreOf(k: number): { readonly x: number; readonly z: number } {
-  const site = siteOf(k);
-  return { x: site.x + BASE_CENTRE_X_LDU, z: site.z + BASE_CENTRE_Z_LDU };
-}
-
-async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
-  await chosen(editor, item);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
 }
 
 function selectEverything(editor: Editor): void {
