@@ -83,6 +83,7 @@ import {
   type LayerAction,
   type LayerChange,
   type LayerLocks,
+  type LayerTable,
   type TaggedPose,
   type TrackPieceAt,
   type TrackPieceRef,
@@ -699,7 +700,7 @@ import {
   type NotePointer,
   type NoteToolKind,
 } from "../notes/note-tool.ts";
-import type { IPlanService } from "../plan/plan-service.ts";
+import type { IPlanService, PlanLayers } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import {
   appendTrackChange,
@@ -4560,6 +4561,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
   private rampPreview: ReadonlyArray<SuggestedCrossing> | null = null;
+  private rampPreviewLayers: LayerTable | null = null;
   private rampPreviewParts = 0;
   private rampPreviewChunks: ReadonlyArray<number> = [];
   private rampTicks: ReadonlyArray<EdgeMarker> = NO_RAMP_TICKS;
@@ -4959,7 +4961,30 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     this.placed.showLayers(table);
     this.trackWorld.showLayers(table);
+    this.railYard.showLayers(table);
     this.tracks.layersChanged();
+    this.plans.showLayers(this.planLayersOf(table));
+    this.labelsReusable = false;
+    this.shownEnvelope = -1;
+    this.reshowRailGhost();
+    this.showMarkers();
+    this.showGuides();
+    this.reselectShown();
+    this.update({ ...this.tracks.view(), labels: this.labelsOf(this.state) });
+  }
+
+  private planLayersOf(table: LayerTable): PlanLayers {
+    const placed = this.placed;
+    const trackWorld = this.trackWorld;
+    return {
+      tablesShown: !table.layers.some((layer) => layer.kind === "plan" && !layer.visible),
+      modelShown: (id) => !table.isHidden(placed.layerOfModel(id)),
+      pieceShown: (piece) => {
+        const track = trackWorld.drawing();
+        return !track || piece >= track.pieceCount || !table.isHidden(track.pieceLayer(piece));
+      },
+      layerShown: (layer) => !table.isHidden(layer),
+    };
   }
 
   private dropGoneFilterLayer(): void {
@@ -10199,6 +10224,20 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  private reshowRailGhost(): void {
+    const gesture = this.gesture;
+    const seat =
+      gesture?.kind === "train"
+        ? railSeatOf(gesture.aim)
+        : this.ghostOnRails && this.trainAim && this.trainAim.kind !== "off"
+          ? this.trainAim.seat
+          : null;
+    if (!seat) return;
+    const ghost = this.railYard.ghost(seat);
+    this.backend.setGhost(ghost.instances);
+    this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
+  }
+
   private holdChecked(checked: Placeable): void {
     this.active = checked;
     if (!this.ghostOnRails && !this.fillTool?.previewing) this.showHeldGhost(checked);
@@ -12925,8 +12964,9 @@ export class Editor implements IEditor, IEditedWorld {
       case "track":
         return this.selectablePiece(member.placement);
       case "train":
+        return !this.railYard.trainHidden(member.train);
       case "vehicle":
-        return true;
+        return !this.railYard.vehicleHidden(member.train, member.member);
       default: {
         const unhandled: never = member;
         throw new Error(`unhandled selection member ${String(unhandled)}`);
@@ -12955,7 +12995,11 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.seatOf(handle);
     const rails = this.railYard.rails();
     if (!seat || !rails) return null;
-    const placement = rails.placementOf(seat.head.edge);
+    const head = seat.head.edge;
+    const shown = this.railYard.shownEdgeOf(handle);
+    const placement = rails.placementOf(
+      rails.placementHidden(rails.placementOf(head)) && shown >= 0 ? shown : head,
+    );
     const laid = this.trackWorld.pieceCount;
     if (placement < laid) return this.trackWorld.drawing()?.pieceLayer(placement) ?? null;
     for (const model of this.placed.models()) {
@@ -13000,7 +13044,9 @@ export class Editor implements IEditor, IEditedWorld {
       if (group !== null && member.kind !== "train" && !this.selectable(member)) blocked.add(group);
     }
     return whole.filter((member) => {
-      if (member.kind === "train") return this.trainView(member.train) !== null;
+      if (member.kind === "train") {
+        return this.trainView(member.train) !== null && this.selectable(member);
+      }
       const group = this.grouping.outermostOf(member);
       return this.selectable(member) && (group === null || !blocked.has(group));
     });
@@ -13438,20 +13484,40 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showMarkers(): void {
+    const layers = this.layers.table();
     const joins: EdgeMarker[] =
       this.state.showJoins && !this.playView
-        ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
+        ? this.liveRoads.report.segments
+            .filter((segment) => !this.roadHidden(segment.placement, layers))
+            .map((segment) => this.joinMarkerOf(segment))
         : [];
-    this.showRampPreview();
+    this.showRampPreview(layers);
     const ticks = this.rampTicks;
     this.backend.setMarkers(ticks.length === 0 ? joins : [...joins, ...ticks]);
   }
 
-  private showRampPreview(): void {
+  private roadHidden(placement: number, layers: LayerTable): boolean {
+    const model = this.liveRoads.modelOf(placement) ?? this.kernelRoads.modelOf(placement);
+    return model !== undefined && layers.isHidden(model.handle.layer);
+  }
+
+  private crossingHidden(crossing: SuggestedCrossing, layers: LayerTable): boolean {
+    const track = this.trackWorld.drawing();
+    return (
+      (track !== null &&
+        crossing.trackPlacements.some((p) => layers.isHidden(track.placementLayer(p)))) ||
+      crossing.crossing.roads.some((road) => this.roadHidden(road, layers))
+    );
+  }
+
+  private showRampPreview(layers: LayerTable): void {
     const crossings = this.playView ? NO_CROSSINGS : this.trackWorld.crossings();
-    if (this.rampPreview === crossings) return;
+    if (this.rampPreview === crossings && this.rampPreviewLayers === layers) return;
     this.rampPreview = crossings;
-    const suggested = crossings.flatMap((crossing) => crossing.ramps);
+    this.rampPreviewLayers = layers;
+    const suggested = crossings
+      .filter((crossing) => !this.crossingHidden(crossing, layers))
+      .flatMap((crossing) => crossing.ramps);
     this.rampTicks =
       suggested.length === 0
         ? NO_RAMP_TICKS
@@ -15125,6 +15191,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.showSelection();
   }
 
+  private reselectShown(): void {
+    const members = this.selection.members;
+    if (members.length === 0) return;
+    const kept = this.selectableWhole(members);
+    if (kept.length !== members.length) this.selection.replace(kept, null);
+    this.showSelection();
+  }
+
   private showSelection(): void {
     this.selectionRevision++;
     const selection = this.selection.view(this.views);
@@ -15283,7 +15357,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trainView(handle: ConsistHandle): TrainSelectionView | null {
-    const box = this.railYard.box(handle);
+    const box = this.railYard.shownBox(handle);
     const train = this.railYard.trains().find((candidate) => candidate.handle === handle);
     if (!box || !train) return null;
     const lead = this.placeableAt(handle.pose.refId);
@@ -17345,7 +17419,8 @@ export class Editor implements IEditor, IEditedWorld {
       else inside.push(member);
     };
     for (const { handle } of this.railYard.trains()) {
-      const box = this.railYard.box(handle);
+      if (this.railYard.trainHidden(handle)) continue;
+      const box = this.railYard.shownBox(handle);
       if (box && contains(box)) take({ kind: "train", train: handle });
     }
     for (const model of this.placed.models()) {
@@ -19133,7 +19208,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private railsChanged(): void {
     const rails = this.trackWorld.playRails();
-    this.railYard.setTrack(rails.track, rails.carriers);
+    this.railYard.setTrack(rails.track, rails.carriers, rails.layers);
     this.railsRevision++;
     this.refreshTrains();
   }
