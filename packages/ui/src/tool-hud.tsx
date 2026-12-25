@@ -310,7 +310,7 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
   );
 }
 
-export function HotbarDock({export function HotbarDock({
+export function HotbarDock({
   editor,
   snapshot,
   hotbar,
