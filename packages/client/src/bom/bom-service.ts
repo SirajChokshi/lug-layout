@@ -407,10 +407,6 @@ function quantityOf(lines: ReadonlyArray<{ readonly quantity: number }>): number
   return parts;
 }
 
-function catalogParts(catalog: CatalogBom): number {
-  return quantityOf(catalog.lines);
-}
-
 function leftOutOf(catalog: CatalogBom): LeftOutOfFile {
   return { noId: quantityOf(catalog.unmapped), thirdParty: quantityOf(catalog.thirdParty) };
 }
@@ -526,8 +522,8 @@ export class BomService implements IBomService {
       own: buyable(bom.rebrickable) - buy,
       buy,
       inFiles: {
-        rebrickable: catalogParts(shortfall.rebrickable),
-        bricklink: catalogParts(shortfall.bricklink),
+        rebrickable: quantityOf(shortfall.rebrickable.lines),
+        bricklink: quantityOf(shortfall.bricklink.lines),
       },
       leftOut: {
         rebrickable: leftOutOf(shortfall.rebrickable),

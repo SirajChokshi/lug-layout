@@ -259,7 +259,7 @@ function turnedMembers(members: ReadonlyArray<TrainMember>): ReadonlyArray<Train
   return members.toReversed().map((member) => ({ ...member, reversed: !member.reversed }));
 }
 
-export function membersOfTrain(
+function membersOfTrain(
   members: ReadonlyArray<TrainMember>,
   train: Pick<ConsistHandle, "pose">,
 ): ReadonlyArray<TrainMember> {

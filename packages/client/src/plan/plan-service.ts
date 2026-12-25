@@ -1066,8 +1066,8 @@ export class PlanService implements IPlanService {
     this.replace(state, true);
   }
 
-  private replace(state: PlanState, announceFirst = false): PlanRenames | null {
-    if (this.sameState(state)) return null;
+  private replace(state: PlanState, announceFirst = false): void {
+    if (this.sameState(state)) return;
     const renames = sameRegionIds(this.regions, state.regions)
       ? null
       : this.renamesTo(state.regions);
@@ -1088,7 +1088,6 @@ export class PlanService implements IPlanService {
     this.active = state.activePlanId;
     if (announceFirst && renames) this.announce(renames);
     this.afterChange(true);
-    return renames;
   }
 
   addition(plan: PlanRecordV2): PlanChange {
