@@ -162,6 +162,7 @@ import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
   WORLD_LOCKS,
   WORLD_SAVES,
+  IMPORT_DATABASE,
   INDEXED_DB,
   WORLD_REPOSITORY,
   contentSha256,
@@ -5327,6 +5328,22 @@ function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   });
 }
 
+async function loseStoredImport(factory: IDBFactory, sha256: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const opening = factory.open(IMPORT_DATABASE);
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const transaction = db.transaction("files", "readwrite");
+      transaction.objectStore("files").delete(sha256);
+      transaction.addEventListener("complete", () => {
+        db.close();
+        resolve();
+      });
+    });
+  });
+}
+
 function heldEditor(
   factory: IDBFactory,
   imports: Promise<void>,
@@ -5351,6 +5368,25 @@ function heldEditor(
 
 async function modelsIn(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull(), { timeout: 60_000 });
+}
+
+async function addRulerOnto(container: Container, item: string) {
+  const repository = container.get(WORLD_REPOSITORY);
+  const [world] = await repository.list();
+  const stored = await repository.read(world?.id ?? "");
+  if (!stored.ok) throw new Error(issueText(stored.issues));
+  const placed = stored.value.shards
+    .flatMap((shard) => shard.placements)
+    .find((placement) => placement.ref === item);
+  if (!placed) throw new Error(`${item} wasn't placed`);
+  const ruled = container.get(ANNOTATION_SERVICE).add({
+    kind: "ruler",
+    layer: NOTES_LAYER.id,
+    from: modelEnd(placed, { x: placed.x + 7, z: placed.z - 3 }),
+    to: { on: "point", x: 300, z: 1280 },
+    color: "#ff0000",
+  });
+  if (!ruled.ok) throw new Error(issueText(ruled.issues));
 }
 
 describe("a reopened world whose own models are still importing", () => {
@@ -5380,7 +5416,13 @@ describe("a reopened world whose own models are still importing", () => {
         world: { save: "saved", placements: 2 },
       }),
     );
-    return { cottage, planId, authored: layeredPoses(authoring.editor) };
+    return {
+      cottage,
+      planId,
+      authored: layeredPoses(authoring.editor),
+      editor: authoring.editor,
+      container: authoring.container,
+    };
   }
 
   it("is ready at once, carries their placements as not loaded so the plan blocks on them and the parts list leaves them uncounted, then adds them as they land without saving the world in part", async () => {
@@ -5450,6 +5492,45 @@ describe("a reopened world whose own models are still importing", () => {
     expect(countedOnceIn).toEqual({ notLoaded: 0, blocking: [], uncounted: [] });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
   }, 240_000);
+
+  it.each([{ ruled: false }, { ruled: true }])(
+    "opens without a model whose file this browser lost, keeps its placement through later saves, and shows it again once the file is back (with a ruler on it: $ruled)",
+    async ({ ruled }) => {
+      const factory = new IDBFactory();
+      const { cottage, authored, container, editor: authoring } = await authoredWorld(factory);
+      const repository = container.get(WORLD_REPOSITORY);
+      if (ruled) await addRulerOnto(container, cottage);
+      await vi.waitFor(() => expect(authoring.snapshot().unsavedEdits).toBe(false));
+      const sha256 = importedSha256(cottage);
+      const file = await repository.importedFile(sha256);
+      if (!file) throw new Error("the cottage's file wasn't stored");
+      await loseStoredImport(factory, sha256);
+
+      const { editor, backend } = await storingEditor(factory);
+      const opened = {
+        world: editor.snapshot().world?.name,
+        shown: layeredPoses(editor),
+        fileError: editor.snapshot().fileError,
+      };
+      const place = placer(editor, backend);
+      await place(BASEPLATE, 1280, 1280);
+      await editor.keepStoredWorld();
+      await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+      const afterCheck = editor.snapshot().fileError;
+      await repository.putImportedFiles([file]);
+      const reopened = await storingEditor(factory);
+
+      expect(opened).toEqual({
+        world: "World 1",
+        shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+        fileError: expect.stringContaining("opened without some of its models"),
+      });
+      expect(afterCheck).not.toContain("cleared the saved copy");
+      expect(layeredPoses(reopened.editor)).toEqual(expect.arrayContaining([...authored]));
+      expect(reopened.editor.snapshot().placements).toBe(3);
+    },
+    240_000,
+  );
 
   it("opens a world with a ruler on one of its own models still importing, and shows the ruler once the model is in", async () => {
     const factory = new IDBFactory();
@@ -5671,10 +5752,11 @@ describe("a reopened world whose own models are still importing", () => {
         world: { name: "Kept", save: "saved", placements: 1 },
       }),
     );
+    const shedImport = Promise.reject(new Error("the import worker stopped"));
+    shedImport.catch(() => undefined);
     const { editor, container } = await heldEditor(
       factory,
-      Promise.resolve(),
-      () => false,
+      shedImport,
       (fileName) => fileName === "my-shed.mpd",
     );
     const opened = await editor.openWorld(failing ?? "");

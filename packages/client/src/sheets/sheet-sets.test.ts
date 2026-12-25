@@ -375,6 +375,28 @@ it("writes each sheet's area into its plan's record, the room left out and one t
   });
 });
 
+it("saves no sheet sets over the stored ones when reading them failed, and says why at each change", async () => {
+  const services = container();
+  const planId = services.get(PLAN_SERVICE).createPlan({ name: "Hall", ...NEW_PLAN });
+  const sets = services.get(SHEET_SETS);
+  const saved: StoredSheetSets[] = [];
+  const failure = new Error("the disk failed");
+  const refusals: unknown[] = [];
+  sets.showWorld({
+    load: () => Promise.reject(failure),
+    save: (record) => saved.push(record),
+    refused: (unreadable) => refusals.push(unreadable),
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+
+  sets.add(planId);
+
+  expect({ saved, refusals }).toEqual({
+    saved: [],
+    refusals: [{ error: failure }, { error: failure }],
+  });
+});
+
 it("a table's own sheet set still names that table after it is renamed, saved and reopened", async () => {
   const services = container();
   const plans = services.get(PLAN_SERVICE);
