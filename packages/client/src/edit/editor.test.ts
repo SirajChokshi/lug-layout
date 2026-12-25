@@ -224,7 +224,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
-import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
+import { checksHeldWarning, toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns } from "./notices.ts";
 import { frameOffsetSixteenths } from "./module-update.ts";
@@ -15740,6 +15740,11 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   editor.chooseItem(TRACK_ITEM_ID);
   const lineToLine = strokeHints(editor, backend, [20 * STUD, 8], [100 * STUD, apart - 8]);
   editor.undo(0);
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, -16 * STUD], [128 * STUD, -16 * STUD]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const towardNear = strokeHints(editor, backend, [20 * STUD, -8], [100 * STUD, -16 * STUD + 8]);
+  editor.undo(0);
   const quiet = said();
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOff = said();
@@ -15749,7 +15754,8 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toMatch(
+  expect(lineToLine.released).toMatch(/9V Switch Right 75541/u);
+  expect(towardNear.released).toMatch(
     /(^|; )Smart track: [a-z][^;]*; 9V meets 6 Studs Wide \(rails 6\.25 vs 6\.2 LDU wide\)$/u,
   );
   expect(quiet).toEqual([]);
@@ -26714,6 +26720,103 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     tone: "caution",
     detail: "by 75, -45 studs · would stand across a table seam",
     chip: ["would stand across a table seam"],
+  });
+}, 120_000);
+
+const MY_PLASTIC_HALT = "my-plastic-halt.ldr";
+
+it("warns while laid track drawn off my own plastic halt is moved across a table seam, over a table's edge or off the tables, exactly where the plan's rows then report it", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "A",
+    rect: { x: 0, z: 1000, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  plans.addTable(planId, {
+    name: "B",
+    rect: { x: 1000, z: 1000, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  const halt = await importUserFile(
+    editor,
+    MY_PLASTIC_HALT,
+    usersBricks(MY_PLASTIC_HALT, [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 4 0 -40 200 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await placer(editor, backend)(halt, 640, 3300);
+  const east = editor.dump().trackEnds.find((end) => end.heading === 0);
+  if (!east) throw new Error("my plastic halt has no east end");
+  editor.chooseTrackBrush(PLASTIC_BRUSH);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(
+    editor,
+    backend,
+    [nearestStud(east.xLdu), nearestStud(east.zLdu)],
+    [1800, nearestStud(east.zLdu)],
+  );
+  editor.chooseItem(null);
+  const laid = editor.dump().laidTrack;
+  const [first] = laid;
+  if (!first) throw new Error("no track was laid off my plastic halt");
+  const grabX = nearestStud(east.xLdu) + 160;
+  const grabZ = nearestStud(east.zLdu);
+  selectAt(editor, backend, grabX, grabZ);
+  expect(editor.snapshot().selection?.primary.kind).toBe("track");
+  const planLines = () => {
+    const snapshot = editor.snapshot();
+    return {
+      tone: toolHints(snapshot).tone,
+      plan: (placementFeedback(snapshot)?.lines ?? [])
+        .filter(({ kind }) => kind === "plan")
+        .map(({ text }) => text),
+      checks: checksHeldWarning(snapshot),
+    };
+  };
+  backend.aim(grabX, grabZ);
+  editor.selectDragStart(0, 0, false);
+  const moveBy = (dx: number, dz: number) => {
+    backend.aim(grabX + dx, grabZ + dz);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    return planLines();
+  };
+  const stillOnTable = moveBy(0, 400);
+  const acrossTheSeam = moveBy(SEAM_X - grabX, 0);
+  const backEdge = 2500;
+  const overTheEdge = moveBy(0, backEdge - grabZ);
+  const offTheTables = moveBy(0, backEdge - 400 - grabZ);
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const rows = plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "trackOffTable")
+    .map(({ message }) => message.includes("It is entirely off the tables."));
+
+  expect({
+    stillOnTable,
+    acrossTheSeam: acrossTheSeam.checks,
+    overTheEdge: overTheEdge.checks?.startsWith("Moved laid track would overhang the tables"),
+    offTheTables: offTheTables.checks?.includes("stand off the tables"),
+    chips: [acrossTheSeam.plan, offTheTables.plan.includes("would stand off the tables")],
+    dropped: rows,
+  }).toEqual({
+    stillOnTable: { tone: "select", plan: [], checks: null },
+    chips: [["would stand across a table seam"], true],
+    acrossTheSeam: "Moved laid track would stand across a table seam",
+    overTheEdge: true,
+    offTheTables: true,
+    dropped: [true],
   });
 }, 120_000);
 
@@ -51488,3 +51591,37 @@ it("replaces every laid 9V straight with a plastic straight whose ends land exac
     "has no pose whose ends land exactly on this piece's ends",
   );
 }, 120_000);
+
+it("a held user's straight held across the end of laid 9V track a few studs past it stays where it is held, while the same straight held along the track still snaps onto the end", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  await settledChoice(editor);
+  dragTrack(editor, backend, [0, 0], [640, 0]);
+  const oneStraight = await importUserFile(
+    editor,
+    "my-one-straight.ldr",
+    usersBricks("my-one-straight.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+  );
+  const offerAt = async (turns: number, x: number) => {
+    await chosen(editor, oneStraight);
+    for (let t = 0; t < turns; t++) editor.rotate(0);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement ?? null;
+    return placement ? { pose: placement.pose, trackJoins: placement.trackJoins } : null;
+  };
+
+  expect({ across: await offerAt(1, 780), along: await offerAt(0, 760) }).toEqual({
+    across: { pose: { x: 780, z: 0, yPlates: 0, rot: 1 }, trackJoins: 0 },
+    along: { pose: { x: 800, z: 0, yPlates: 0, rot: 0 }, trackJoins: 1 },
+  });
+}, 240_000);

@@ -1,5 +1,7 @@
-import { isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, isRot90, type Pose16 } from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
 import {
   PROBE_RAYS,
@@ -10,7 +12,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 39;
+export const LAYOUT_PROTOCOL = 43;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -259,6 +261,7 @@ export const STAGED_SECTION_FLOATS = 2;
 export const STAGED_FACE_WORDS = 7;
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
+const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -390,6 +393,11 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
+const STROKE_SIDE_FLOATS = 5;
+const BRANCH_CHOICE_FLOATS = 12;
+const RUN_HEADER_WORDS = 3;
+const RUN_PLACEMENT_HEADER = 2;
+const NO_PARTNER = 0xffffffff;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 const UNMEASURED_RAIL = "-";
@@ -434,6 +442,35 @@ export interface KernelLadder {
   readonly sidings: number;
 }
 
+export interface KernelPoint {
+  readonly x: number;
+  readonly z: number;
+}
+
+export interface KernelBranchChoice {
+  readonly lineFrom: KernelPoint;
+  readonly lineTo: KernelPoint;
+  readonly free: KernelPoint;
+  readonly entry: KernelPoint;
+  readonly exit: KernelPoint;
+  readonly cost: number;
+  readonly clear: boolean;
+}
+
+export interface KernelLaidRuns {
+  readonly endStart: Int32Array;
+  readonly endPartner: Int32Array;
+  readonly endPlacement: Int32Array;
+  readonly straight: ReadonlyArray<ReadonlyArray<Pose16>>;
+}
+
+export interface KernelBranchSide {
+  readonly side: KernelPoint;
+  readonly travel: KernelPoint;
+  readonly merges: boolean;
+  readonly choices: ReadonlyArray<KernelBranchChoice>;
+}
+
 export interface KernelLaidPiece {
   readonly piece: number;
   readonly placement: KernelZetaPose;
@@ -469,6 +506,61 @@ export interface KernelFitMiss {
 }
 const WORD_SHIFT = 2;
 const FLOAT_BYTES = 8;
+const FLOAT_SHIFT = 3;
+const PLAN_HEADER_WORDS = 4;
+const PLAN_OUTLINE_HEADER_WORDS = 3;
+const PLAN_EDGE_WORDS = 3;
+const PLAN_POINT_FLOATS = 2;
+const PLAN_RECT_FLOATS = 4;
+const PLAN_REGION_HEADER_WORDS = 5;
+const PLAN_REGION_LIMITS = 2;
+const PLAN_LINE_FLOATS = 4;
+const PLAN_SEAM_FLOATS = 5;
+const NO_PLAN_FLOATS = new Float64Array(0);
+
+export const PLAN_TRACK_OVERHANGS = 1;
+export const PLAN_TRACK_OFF_TABLES = 2;
+export const PLAN_TRACK_OVER_OBSTACLE = 4;
+export const PLAN_TRACK_CROSSES_SEAM = 8;
+export const PLAN_TRACK_OUT_OF_REACH = 16;
+export const PLAN_TRACK_CROSSES_PLAN_EDGE = 32;
+
+export interface KernelPlanOutline {
+  readonly x: Float64Array;
+  readonly z: Float64Array;
+  readonly from: Int32Array;
+  readonly to: Int32Array;
+  readonly weight: Int32Array;
+  readonly ends: ReadonlyArray<Pose16>;
+}
+
+export const PLAN_ASK_FINDINGS = 0;
+export const PLAN_ASK_SEAMS = 1;
+export const PLAN_ASK_REACH = 2;
+export const PLAN_ASK_PLACE = 4;
+export const PLAN_PLACE_ON_TABLE = 1;
+export const PLAN_PLACE_OVER_OBSTACLE = 2;
+export const PLAN_MEETS_TABLE = 64;
+export const PLAN_TRACK_MEETS_OR_OFF =
+  PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES | PLAN_TRACK_CROSSES_SEAM | PLAN_MEETS_TABLE;
+export const PLAN_SEAM_CROSSED = 1;
+export const PLAN_SEAM_JOINED = 2;
+export const PLAN_PIECE_WORDS = 1 + NETWORK_POSE_WORDS;
+export const PLAN_PIECE_FLOATS = 4;
+interface KernelPlanRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+export interface KernelPlanRegion {
+  readonly room: KernelPlanRect;
+  readonly obstacleEdges: Float64Array;
+  readonly coverage: { readonly surfaceEdges: Float64Array; readonly reachLdu: number };
+  readonly seams: { readonly edges: Float64Array };
+  readonly reach: { readonly limitLdu: number; readonly free: Float64Array } | null;
+}
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -571,6 +663,9 @@ export interface LayoutExports {
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_track_swap: Call;
   readonly brr_layout_track_run_frame: Call;
+  readonly brr_layout_track_plan: Call;
+  readonly brr_layout_track_branch_side: Call;
+  readonly brr_layout_track_straight_run: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -737,6 +832,9 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_ladder",
   "brr_layout_track_swap",
   "brr_layout_track_run_frame",
+  "brr_layout_track_plan",
+  "brr_layout_track_branch_side",
+  "brr_layout_track_straight_run",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -927,6 +1025,9 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_track_swap: take("brr_layout_track_swap"),
     brr_layout_track_run_frame: take("brr_layout_track_run_frame"),
+    brr_layout_track_plan: take("brr_layout_track_plan"),
+    brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
+    brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1072,7 +1173,7 @@ export interface FaceColumns {
   readonly axis: ArrayLike<number>;
 }
 
-export interface KernelShapes {
+export interface KernelShapes extends TwinProfiles {
   readonly count: number;
   caps(shape: number): number;
   slides(shape: number): boolean;
@@ -1082,6 +1183,28 @@ export interface KernelShapes {
   internedCode(section: number): number;
   internedSize(section: number): number;
   span(section: number): number;
+}
+
+const TWIN_PROFILE_WORDS = 7;
+const twinBits = new DataView(new ArrayBuffer(8));
+
+function twinDouble(rows: Int32Array, at: number): number {
+  twinBits.setInt32(0, rows[at] ?? 0, true);
+  twinBits.setInt32(4, rows[at + 1] ?? 0, true);
+  return twinBits.getFloat64(0, true);
+}
+
+function readTwinProfiles(shapes: KernelShapes, first: number, rows: Int32Array): void {
+  if (!shapes.twin) return;
+  for (let k = 0; k < shapes.count - first; k++) {
+    const at = k * TWIN_PROFILE_WORDS;
+    const head = rows[at] ?? 0;
+    const directionless = (head & 1) === 1;
+    const role = (head & 2) !== 0 ? (head >>> 8) & 0xff : -1;
+    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 4) : 0;
+    const family = directionless ? `${rows[at + 6] ?? 0}:${rows[at + 5] ?? 0}` : "";
+    shapes.twin(first + k, axes, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
+  }
 }
 
 export interface StagedShapeCounts {
@@ -1105,7 +1228,7 @@ export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number)
     words[at] = i;
     words[at + 1] = faces.shape[i] ?? 0;
     words[at + 2] = faces.gender[i] ?? 0;
-    words[at + 3] = axis;
+    words[at + 3] = axis >= AXIS_CODES ? axis - AXIS_CODES : axis;
     words[at + 4] = faces.origin[origin] ?? 0;
     words[at + 5] = faces.origin[origin + 1] ?? 0;
     words[at + 6] = faces.origin[origin + 2] ?? 0;
@@ -1584,7 +1707,12 @@ export interface SnapAim {
   riseSixteenths: number;
   targetPlacement: number;
   target: number;
+  screen: Float64Array | null;
 }
+
+export const SCREEN_REACH = { xToX: 0, zToX: 1, xToY: 2, zToY: 3, px: 4 } as const;
+export const SCREEN_FLOATS = 5;
+const UNLIMITED_SNAP_SIXTEENTHS = 2 ** 30 - 1;
 
 function checkWindow(window: KernelSnapWindow): void {
   const whole =
@@ -1782,6 +1910,12 @@ export class LayoutKernel {
   private ints: Int32Array;
   private floats: Float64Array;
   private readonly progressWords = new Uint32Array(SOLVER_PROGRESS_IN_WORDS);
+  private readonly planCursor = new Int32Array(4);
+  private planFound = new Int32Array(8);
+  trackPlanWords: Uint32Array = new Uint32Array(0);
+  trackPlanFloats: Float64Array = new Float64Array(0);
+  trackPlanPieceWord = 0;
+  trackPlanPieceFloat = 0;
   private readonly radiusBits = new Float64Array(1);
   private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
@@ -1797,6 +1931,7 @@ export class LayoutKernel {
   private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
   private mirrored: KernelShapes | null = null;
+  private followed: TwinProfiles | null = null;
   private shapesSent = 0;
 
   constructor(private readonly exports: LayoutExports) {
@@ -1827,6 +1962,11 @@ export class LayoutKernel {
   }
 
   mirror(shapes: KernelShapes): void {
+    if (this.followed !== shapes) {
+      this.followed = shapes;
+      shapes.follow?.(() => this.mirror(shapes));
+      return;
+    }
     if (this.mirrored !== shapes) {
       if (this.mirrored !== null) {
         throw new Error("the layout module already mirrors another table of snap shapes");
@@ -1847,6 +1987,13 @@ export class LayoutKernel {
     );
     if (status !== shapes.count) throw this.failure(status);
     this.shapesSent = shapes.count;
+    readTwinProfiles(shapes, first, this.rows(counts.shapes * TWIN_PROFILE_WORDS));
+  }
+
+  follow(shapes: KernelShapes | TwinProfiles): void {
+    if (this.followed === shapes) return;
+    this.followed = shapes;
+    shapes.follow(() => this.mirror(shapes));
   }
 
   partUnload(part: number): "unloaded" | "placed" | "unknown" {
@@ -1990,13 +2137,25 @@ export class LayoutKernel {
   }
 
   snap(aim: SnapAim): number {
+    const screen = aim.screen;
+    const onScreen =
+      screen !== null &&
+      (screen[SCREEN_REACH.px] ?? 0) > 0 &&
+      aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
+    if (onScreen) {
+      const at = this.stageFloats(SCREEN_FLOATS);
+      for (let i = 0; i < SCREEN_REACH.px; i++) {
+        this.floatView[at + i] = (screen[i] ?? 0) / SIXTEENTHS_PER_LDU;
+      }
+      this.floatView[at + SCREEN_REACH.px] = screen[SCREEN_REACH.px] ?? 0;
+    }
     const count = this.exports.brr_layout_snap(
       aim.xSixteenths,
       aim.zSixteenths,
       aim.heightSixteenths,
       aim.heading,
       aim.anchor,
-      aim.reachSixteenths,
+      onScreen ? -Math.max(1, aim.behindSixteenths) : aim.reachSixteenths,
       aim.behindSixteenths,
       aim.riseSixteenths,
       aim.targetPlacement,
@@ -2269,6 +2428,186 @@ export class LayoutKernel {
       this.exports.brr_layout_floats(count) >>> 0,
       count,
     ).slice();
+  }
+
+  trackPlanOpen(
+    outlines: ReadonlyArray<KernelPlanOutline | undefined>,
+    outlineCount: number,
+    pieceCount: number,
+    regions: ReadonlyArray<KernelPlanRegion>,
+    ask: number,
+  ): void {
+    let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS;
+    let floats = pieceCount * PLAN_PIECE_FLOATS;
+    for (let i = 0; i < outlineCount; i++) {
+      const outline = outlines[i];
+      if (outline === undefined) continue;
+      words +=
+        PLAN_OUTLINE_HEADER_WORDS +
+        outline.from.length * PLAN_EDGE_WORDS +
+        outline.ends.length * NETWORK_POSE_WORDS;
+      floats += 1 + outline.x.length * PLAN_POINT_FLOATS;
+    }
+    for (let i = 0; i < regions.length; i++) {
+      const region = regions[i];
+      if (region === undefined) continue;
+      words += PLAN_REGION_HEADER_WORDS;
+      floats +=
+        PLAN_RECT_FLOATS +
+        PLAN_REGION_LIMITS +
+        region.coverage.surfaceEdges.length +
+        region.obstacleEdges.length +
+        (region.seams.edges.length / PLAN_SEAM_FLOATS) * PLAN_LINE_FLOATS +
+        (region.reach?.free.length ?? 0);
+    }
+    this.exports.brr_layout_words(words);
+    this.exports.brr_layout_floats(floats);
+    const staged = this.memoryWords();
+    const planes = this.memoryFloats();
+    this.trackPlanWords = staged;
+    this.trackPlanFloats = planes;
+    const cursor = this.planCursor;
+    cursor[0] = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
+    cursor[1] = this.exports.brr_layout_floats(floats) >>> FLOAT_SHIFT;
+    staged[cursor[0]++] = outlineCount;
+    staged[cursor[0]++] = pieceCount;
+    staged[cursor[0]++] = regions.length;
+    staged[cursor[0]++] = ask;
+    for (let i = 0; i < outlineCount; i++) {
+      const outline = outlines[i];
+      if (outline === undefined) {
+        staged[cursor[0]++] = 0;
+        staged[cursor[0]++] = 0;
+        staged[cursor[0]++] = 0;
+        planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
+        continue;
+      }
+      staged[cursor[0]++] = outline.x.length;
+      staged[cursor[0]++] = outline.from.length;
+      staged[cursor[0]++] = outline.ends.length;
+      for (let e = 0; e < outline.from.length; e++) {
+        staged[cursor[0]++] = outline.from[e] ?? 0;
+        staged[cursor[0]++] = outline.to[e] ?? 0;
+        staged[cursor[0]++] = (outline.weight[e] ?? 0) >>> 0;
+      }
+      for (let e = 0; e < outline.ends.length; e++) {
+        const end = outline.ends[e];
+        if (end !== undefined) writeNetworkPose(staged, cursor[0], end);
+        cursor[0] += NETWORK_POSE_WORDS;
+      }
+      planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
+      for (let p = 0; p < outline.x.length; p++) {
+        planes[cursor[1]++] = outline.x[p] ?? 0;
+        planes[cursor[1]++] = outline.z[p] ?? 0;
+      }
+    }
+    this.trackPlanPieceWord = cursor[0];
+    this.trackPlanPieceFloat = cursor[1];
+    cursor[0] += pieceCount * PLAN_PIECE_WORDS;
+    cursor[1] += pieceCount * PLAN_PIECE_FLOATS;
+    for (let i = 0; i < regions.length; i++) {
+      const region = regions[i];
+      if (region === undefined) continue;
+      const free = region.reach?.free ?? NO_PLAN_FLOATS;
+      staged[cursor[0]++] = region.coverage.surfaceEdges.length / PLAN_RECT_FLOATS;
+      staged[cursor[0]++] = region.obstacleEdges.length / PLAN_RECT_FLOATS;
+      staged[cursor[0]++] = region.seams.edges.length / PLAN_SEAM_FLOATS;
+      staged[cursor[0]++] = free.length / PLAN_LINE_FLOATS;
+      staged[cursor[0]++] = region.reach === null ? 0 : 1;
+      const { room } = region;
+      planes[cursor[1]++] = room.minX;
+      planes[cursor[1]++] = room.minZ;
+      planes[cursor[1]++] = room.maxX;
+      planes[cursor[1]++] = room.maxZ;
+      planes[cursor[1]++] = region.coverage.reachLdu;
+      planes[cursor[1]++] = region.reach?.limitLdu ?? 0;
+      for (let k = 0; k < free.length; k++) planes[cursor[1]++] = free[k] ?? 0;
+      const surfaces = region.coverage.surfaceEdges;
+      for (let k = 0; k < surfaces.length; k++) planes[cursor[1]++] = surfaces[k] ?? 0;
+      const obstacles = region.obstacleEdges;
+      for (let k = 0; k < obstacles.length; k++) planes[cursor[1]++] = obstacles[k] ?? 0;
+      const seams = region.seams.edges;
+      for (let k = 0; k < seams.length; k += PLAN_SEAM_FLOATS) {
+        for (let j = 0; j < PLAN_LINE_FLOATS; j++) planes[cursor[1]++] = seams[k + j] ?? 0;
+      }
+    }
+    cursor[2] = words;
+    cursor[3] = floats;
+  }
+
+  trackPlanRun(): Int32Array {
+    const cursor = this.planCursor;
+    const count = this.exports.brr_layout_track_plan(cursor[2] ?? 0, cursor[3] ?? 0);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    if (this.planFound.length < count) this.planFound = new Int32Array(count * 2);
+    const ints = this.memoryInts();
+    for (let k = 0; k < count; k++) this.planFound[k] = ints[out + k] ?? 0;
+    return this.planFound;
+  }
+
+  trackStraightRun(runs: KernelLaidRuns, placement: number): ReadonlyArray<number> {
+    const placements = runs.straight.length;
+    const ends = runs.endPartner.length;
+    const routes = runs.straight.reduce((sum, lines) => sum + lines.length, 0);
+    const words = new Uint32Array(
+      RUN_HEADER_WORDS +
+        placements * RUN_PLACEMENT_HEADER +
+        routes * NETWORK_POSE_WORDS +
+        1 +
+        2 * ends,
+    );
+    let at = 0;
+    words[at++] = placement;
+    words[at++] = placements;
+    words[at++] = ends;
+    for (let p = 0; p < placements; p++) {
+      const lines = runs.straight[p] ?? [];
+      words[at++] = runs.endStart[p] ?? 0;
+      words[at++] = lines.length;
+      for (const line of lines) {
+        writeNetworkPose(words, at, line);
+        at += NETWORK_POSE_WORDS;
+      }
+    }
+    words[at++] = runs.endStart[placements] ?? ends;
+    for (let end = 0; end < ends; end++) {
+      const partner = runs.endPartner[end] ?? -1;
+      words[at++] = partner < 0 ? NO_PARTNER : partner;
+    }
+    for (let end = 0; end < ends; end++) words[at++] = runs.endPlacement[end] ?? 0;
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_straight_run(words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    return Array.from({ length: count }, (_, k) => ints[out + k] ?? 0);
+  }
+
+  trackBranchSide({ side, travel, merges, choices }: KernelBranchSide): ReadonlyArray<number> {
+    const count = STROKE_SIDE_FLOATS + choices.length * BRANCH_CHOICE_FLOATS;
+    const floats = this.floatsView(count);
+    floats.set([side.x, side.z, travel.x, travel.z, merges ? 1 : 0]);
+    choices.forEach((choice, k) => {
+      const at = STROKE_SIDE_FLOATS + k * BRANCH_CHOICE_FLOATS;
+      floats[at] = choice.lineFrom.x;
+      floats[at + 1] = choice.lineFrom.z;
+      floats[at + 2] = choice.lineTo.x;
+      floats[at + 3] = choice.lineTo.z;
+      floats[at + 4] = choice.free.x;
+      floats[at + 5] = choice.free.z;
+      floats[at + 6] = choice.entry.x;
+      floats[at + 7] = choice.entry.z;
+      floats[at + 8] = choice.exit.x;
+      floats[at + 9] = choice.exit.z;
+      floats[at + 10] = choice.cost;
+      floats[at + 11] = choice.clear ? 1 : 0;
+    });
+    const kept = this.exports.brr_layout_track_branch_side(count);
+    if (kept < 0) throw this.failure(kept);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    return Array.from({ length: kept }, (_, k) => words[out + k] ?? 0);
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {
@@ -2693,7 +3032,7 @@ export class LayoutKernel {
       words[w++] = model.origin[i * 3] ?? 0;
       words[w++] = model.origin[i * 3 + 1] ?? 0;
       words[w++] = model.origin[i * 3 + 2] ?? 0;
-      words[w++] = model.axis[i] ?? 0;
+      words[w++] = (model.axis[i] ?? 0) % AXIS_CODES;
       words[w++] = model.gender[i] ?? 0;
       words[w++] = model.source[i] ?? 0;
       words[w++] = model.status[i] ?? 0;
