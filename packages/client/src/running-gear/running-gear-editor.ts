@@ -138,6 +138,7 @@ export class RunningGearEditor implements IRunningGear {
   private readonly listeners = new Set<() => void>();
   private models: ReadonlyArray<GearModelSource> = [];
   private readonly stored = new Map<string, RunningGearOverride>();
+  private readonly loaded = new Set<string>();
   private selected: { model: string; vehicle: number } | null = null;
   private draft: VehicleOverride | null = null;
   private dirty = false;
@@ -160,11 +161,11 @@ export class RunningGearEditor implements IRunningGear {
   async setModels(models: ReadonlyArray<GearModelSource>): Promise<void> {
     this.models = models;
     this.stored.clear();
+    this.loaded.clear();
     this.storeProblem = null;
     for (const model of models) {
       try {
-        const override = await this.store.load(model.sha256);
-        if (override) this.stored.set(model.sha256, inVehicleFrame(override, model.vehicles));
+        await this.load(model);
       } catch (e) {
         this.storeProblem = `saved running gear could not be read, so every vehicle runs its detected gear: ${String(e)}`;
       }
@@ -258,16 +259,32 @@ export class RunningGearEditor implements IRunningGear {
       this.publish();
       return;
     }
-    const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(source, selected.vehicle, [...others, draft]);
+    await this.persist(source, selected.vehicle, draft);
   }
 
   async reset(): Promise<void> {
     const source = this.selectedSource();
     const selected = this.selected;
     if (!source || !selected) return;
-    const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(source, selected.vehicle, others);
+    await this.persist(source, selected.vehicle, null);
+  }
+
+  private async load(source: GearModelSource): Promise<void> {
+    const override = await this.store.load(source.sha256);
+    if (override) this.stored.set(source.sha256, inVehicleFrame(override, source.vehicles));
+    this.loaded.add(source.sha256);
+  }
+
+  private async loadedForWrite(source: GearModelSource, refusal: string): Promise<boolean> {
+    if (this.loaded.has(source.sha256)) return true;
+    try {
+      await this.load(source);
+    } catch (e) {
+      this.error = `${refusal}, any running gear already saved for ${source.name} could not be read and would be lost: ${String(e)}`;
+      return false;
+    }
+    if (this.models.every((model) => this.loaded.has(model.sha256))) this.storeProblem = null;
+    return true;
   }
 
   private otherVehicles(sha256: string, vehicle: number): ReadonlyArray<VehicleOverride> {
@@ -318,15 +335,18 @@ export class RunningGearEditor implements IRunningGear {
   private async persist(
     source: GearModelSource,
     vehicle: number,
-    vehicles: ReadonlyArray<VehicleOverride>,
+    draft: VehicleOverride | null,
   ): Promise<void> {
     const replaced = this.draft;
     this.busy = true;
     this.error = null;
     this.publish();
     try {
-      await this.write(source, vehicles);
-      this.showStored(source, vehicle, replaced);
+      if (await this.loadedForWrite(source, draft ? "not saved" : "not reset")) {
+        const others = this.otherVehicles(source.sha256, vehicle);
+        await this.write(source, draft ? [...others, draft] : others);
+        this.showStored(source, vehicle, replaced);
+      }
     } catch (e) {
       this.error = String(e);
     } finally {
