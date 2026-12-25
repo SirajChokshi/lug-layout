@@ -364,6 +364,7 @@ fn verdicts(
                 rests: &mut rests,
                 bodies: &bodies,
                 joints: &mut joints,
+                shapes: &[],
             },
             &mut chains,
             &asked,

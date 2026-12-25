@@ -19,7 +19,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 58;
+export const LAYOUT_PROTOCOL = 59;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -298,6 +298,13 @@ function facesOf(coupler: KernelCoupler | null): number {
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
 const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
+const SLANTED_SEAT_FLOATS = 23;
+const PARTS_ONLY = 0xfffffffe;
+const READ_SLANTED = 0xffffffff;
+const SLANTED_SETTLE_FLOATS = 8;
+const SLANTED_CONNECTOR_FLOATS = 11;
+const SLANTED_JOINT_FLOATS = 7;
+const NO_SLANTED_JOINTS = new Float64Array(0);
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -919,6 +926,11 @@ export interface LayoutExports {
   readonly brr_layout_volumes_unload: Call;
   readonly brr_layout_volumes_body: Call;
   readonly brr_layout_volumes_body_unload: Call;
+  readonly brr_layout_slanted_body: Call;
+  readonly brr_layout_slanted_seat: Call;
+  readonly brr_layout_slanted_model: Call;
+  readonly brr_layout_slanted_joints: Call;
+  readonly brr_layout_slanted_settle: Call;
   readonly brr_layout_volumes_item: Call;
   readonly brr_layout_volumes_add: Call;
   readonly brr_layout_volumes_remove: Call;
@@ -1100,6 +1112,11 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_load",
   "brr_layout_volumes_unload",
   "brr_layout_volumes_body",
+  "brr_layout_slanted_body",
+  "brr_layout_slanted_seat",
+  "brr_layout_slanted_model",
+  "brr_layout_slanted_joints",
+  "brr_layout_slanted_settle",
   "brr_layout_volumes_body_unload",
   "brr_layout_volumes_item",
   "brr_layout_volumes_add",
@@ -1271,6 +1288,11 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_load: take("brr_layout_volumes_load"),
     brr_layout_volumes_unload: take("brr_layout_volumes_unload"),
     brr_layout_volumes_body: take("brr_layout_volumes_body"),
+    brr_layout_slanted_body: take("brr_layout_slanted_body"),
+    brr_layout_slanted_seat: take("brr_layout_slanted_seat"),
+    brr_layout_slanted_model: take("brr_layout_slanted_model"),
+    brr_layout_slanted_joints: take("brr_layout_slanted_joints"),
+    brr_layout_slanted_settle: take("brr_layout_slanted_settle"),
     brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload"),
     brr_layout_volumes_item: take("brr_layout_volumes_item"),
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
@@ -2605,8 +2627,15 @@ export class LayoutKernel {
   private wordView = new Uint32Array(0);
   private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
+  private readonly loadedSolids = new Set<number>();
   private mirrored: KernelShapes | null = null;
   private followed: TwinProfiles | null = null;
+  private readonly slantedRaw = new WeakMap<object, Float64Array>();
+  private readonly slantedModels: object[] = [];
+  private readonly slantedParts = new WeakMap<object, Float64Array>();
+  private anySlanted = false;
+  private readonly slantedOpen = new WeakMap<object, Float64Array>();
+  private readonly slantedBodies = new WeakMap<object, readonly [number, number]>();
   private shapesSent = 0;
 
   constructor(private readonly exports: LayoutExports) {
@@ -4272,6 +4301,22 @@ export class LayoutKernel {
     return new Float64Array(this.exports.memory.buffer, at, count);
   }
 
+  private slantedView: Float64Array = new Float64Array(0);
+  private slantedViewAt = -1;
+
+  private slantedFloats(count: number): Float64Array {
+    const at = this.exports.brr_layout_floats(count) >>> 0;
+    if (
+      this.slantedView.buffer !== this.exports.memory.buffer ||
+      this.slantedViewAt !== at ||
+      this.slantedView.length < count
+    ) {
+      this.slantedView = new Float64Array(this.exports.memory.buffer, at, count);
+      this.slantedViewAt = at;
+    }
+    return this.slantedView;
+  }
+
   solverNew(families: ReadonlyArray<SolverFamily>): number {
     const at = this.exports.brr_layout_words(families.length) >>> WORD_SHIFT;
     const words = this.memoryWords();
@@ -4750,6 +4795,7 @@ export class LayoutKernel {
     volumes: number,
     staged: Uint32Array,
     length: number,
+    body?: { readonly studs: { readonly model: object } },
   ): void {
     this.stageLeadingWords(staged, length);
     this.volumes(
@@ -4762,6 +4808,201 @@ export class LayoutKernel {
         length,
       ),
     );
+    if (body === undefined) return;
+    const known = this.slantedBodies.get(body.studs.model);
+    if (known !== undefined && known[0] === world && known[1] === key) return;
+    this.slantedBodies.set(body.studs.model, [world, key]);
+    this.slantedLoaded.delete(body.studs.model);
+    this.loadSlanted(body.studs.model);
+  }
+
+  private loadSlanted(model: object): void {
+    if (!this.anySlanted) return;
+    const at = this.slantedBodies.get(model);
+    if (at === undefined) return;
+    const parts = this.slantedParts.get(model);
+    if (this.slantedLoaded.has(model) && !this.slantedOpen.has(model)) {
+      if (parts !== undefined) this.slantedBody(at[0], at[1], parts, PARTS_ONLY);
+      return;
+    }
+    const slanted = this.slantedOf(model);
+    if (slanted === null) return;
+    this.slantedLoaded.set(model, slanted.length);
+    if (slanted.length === 0) return;
+    if (parts === undefined) {
+      this.slantedBody(at[0], at[1], slanted, slanted.length / SLANTED_CONNECTOR_FLOATS);
+    } else {
+      const length = slanted.length + parts.length;
+      if (this.slantedStaged.length < length) this.slantedStaged = new Float64Array(length);
+      const staged = this.slantedStaged;
+      staged.set(slanted);
+      staged.set(parts, slanted.length);
+      this.slantedBody(at[0], at[1], staged, slanted.length / SLANTED_CONNECTOR_FLOATS, length);
+    }
+    if (model !== this.slantedHeldModel) this.slantedOpen.delete(model);
+  }
+
+  slantedBodyOf(model: object): readonly [number, number] | undefined {
+    return this.slantedBodies.get(model);
+  }
+
+  private slantedHeldModel: object | null = null;
+
+  holdSlantedOpen(model: object): Float64Array | null {
+    const previous = this.slantedHeldModel;
+    if (previous !== null && previous !== model) this.slantedOpen.delete(previous);
+    this.slantedHeldModel = model;
+    return this.slantedOf(model);
+  }
+
+  private slantedStaged = new Float64Array(0);
+
+  holdSlantedParts(model: object, parts: Float64Array): void {
+    this.slantedParts.set(model, parts);
+    if (this.mirrored !== null) this.loadSlanted(model);
+  }
+
+  holdSlanted(model: object, raw: Float64Array, slanted: boolean): void {
+    if (!this.anySlanted && !this.slantedRaw.has(model)) this.slantedModels.push(model);
+    this.slantedRaw.set(model, raw);
+    this.slantedOpen.delete(model);
+    this.slantedLoaded.delete(model);
+    if (slanted && !this.anySlanted) {
+      this.anySlanted = true;
+      for (const known of this.slantedModels) {
+        if (this.mirrored !== null) this.loadSlanted(known);
+      }
+      this.slantedModels.length = 0;
+      return;
+    }
+    if (this.anySlanted && this.mirrored !== null) this.loadSlanted(model);
+  }
+
+  private readonly slantedLoaded = new WeakMap<object, number>();
+
+  slantedOf(model: object): Float64Array | null {
+    if (!this.anySlanted) return null;
+    const known = this.slantedOpen.get(model);
+    if (known !== undefined) return known;
+    const at = this.slantedBodies.get(model);
+    if (at !== undefined && this.slantedLoaded.has(model)) {
+      const count = this.exports.brr_layout_slanted_body(
+        at[0],
+        lowHalf(at[1]),
+        highHalf(at[1]),
+        READ_SLANTED,
+        0,
+      );
+      if (count < 0) this.volumes(count);
+      const open = this.slantedFloats(count * SLANTED_CONNECTOR_FLOATS).slice(
+        0,
+        count * SLANTED_CONNECTOR_FLOATS,
+      );
+      this.slantedOpen.set(model, open);
+      return open;
+    }
+    const raw = this.slantedRaw.get(model);
+    if (raw === undefined) return null;
+    this.slantedFloats(raw.length).set(raw);
+    const count = this.volumes(this.exports.brr_layout_slanted_model());
+    const open = this.slantedFloats(count * SLANTED_CONNECTOR_FLOATS).slice(
+      0,
+      count * SLANTED_CONNECTOR_FLOATS,
+    );
+    this.slantedRaw.delete(model);
+    this.slantedOpen.set(model, open);
+    return open;
+  }
+
+  slantedOpenCount(model: object): number {
+    const loaded = this.slantedLoaded.get(model);
+    if (loaded !== undefined) return loaded;
+    return this.slantedOf(model)?.length ?? 0;
+  }
+
+  slantedBody(
+    world: number,
+    key: number,
+    staged: Float64Array,
+    count: number,
+    length: number = staged.length,
+  ): void {
+    const view = this.slantedFloats(length);
+    for (let i = 0; i < length; i++) view[i] = staged[i] ?? 0;
+    this.volumes(
+      this.exports.brr_layout_slanted_body(world, lowHalf(key), highHalf(key), count, length),
+    );
+  }
+
+  slantedJoints(
+    model: object,
+    pose: {
+      readonly x: number;
+      readonly z: number;
+      readonly yPlates: number;
+      readonly rot: number;
+    },
+  ): Float64Array {
+    const at = this.slantedBodies.get(model);
+    this.slantedJointCount = 0;
+    if (at === undefined) return NO_SLANTED_JOINTS;
+    const count = this.volumes(
+      this.exports.brr_layout_slanted_joints(
+        at[0],
+        lowHalf(at[1]),
+        highHalf(at[1]),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot & 3,
+      ),
+    );
+    if (count === 0) return NO_SLANTED_JOINTS;
+    const length = count * SLANTED_JOINT_FLOATS;
+    if (this.slantedJointsOut.length < length) this.slantedJointsOut = new Float64Array(length);
+    const view = this.slantedFloats(length);
+    for (let i = 0; i < length; i++) this.slantedJointsOut[i] = view[i] ?? 0;
+    this.slantedJointCount = count;
+    return this.slantedJointsOut;
+  }
+
+  slantedJointLength(): number {
+    return this.slantedJointCount * SLANTED_JOINT_FLOATS;
+  }
+
+  private slantedJointsOut = new Float64Array(SLANTED_JOINT_FLOATS);
+  private slantedJointCount = 0;
+  private readonly slantedSettleOut = new Float64Array(SLANTED_SETTLE_FLOATS);
+  private readonly slantedSeatOut = new Float64Array(SLANTED_SEAT_FLOATS);
+
+  slantedSettle(staged: Float64Array): Float64Array {
+    this.slantedFloats(staged.length).set(staged);
+    this.volumes(this.exports.brr_layout_slanted_settle());
+    const view = this.slantedFloats(SLANTED_SETTLE_FLOATS);
+    for (let i = 0; i < SLANTED_SETTLE_FLOATS; i++) this.slantedSettleOut[i] = view[i] ?? 0;
+    return this.slantedSettleOut;
+  }
+
+  slantedSeat(staged: Float64Array): Float64Array | null {
+    const at =
+      (this.exports.brr_layout_floats(staged.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(staged, at);
+    const found = this.volumes(this.exports.brr_layout_slanted_seat());
+    if (found === 0) return null;
+    const view = this.slantedFloats(SLANTED_SEAT_FLOATS);
+    for (let i = 0; i < SLANTED_SEAT_FLOATS; i++) this.slantedSeatOut[i] = view[i] ?? 0;
+    return this.slantedSeatOut;
+  }
+
+  releaseSlanted(model: object): void {
+    this.slantedRaw.delete(model);
+    this.slantedOpen.delete(model);
+    this.slantedParts.delete(model);
+    this.slantedBodies.delete(model);
+    this.slantedLoaded.delete(model);
+    if (this.slantedHeldModel === model) this.slantedHeldModel = null;
+    const index = this.slantedModels.indexOf(model);
+    if (index >= 0) this.slantedModels.splice(index, 1);
   }
 
   volumesBodyUnload(world: number, key: number): void {
@@ -5325,7 +5566,10 @@ export class LayoutKernel {
     mb: ArrayLike<number>,
     mbAt: number,
   ): boolean {
-    if (solidA.primitives !== this.solidPrimitives) this.resetSolids(solidA.primitives);
+    if (solidA.primitives !== this.solidPrimitives) {
+      this.resetSolids(solidA.primitives);
+      this.loadedSolids.clear();
+    }
     for (let loads = 0; ; loads++) {
       const at = this.stageFloats(SOLID_PAIR_FLOATS);
       const floats = this.floatView;
@@ -5340,6 +5584,16 @@ export class LayoutKernel {
       const missing = this.exports.brr_layout_detail() >>> 0;
       this.loadSolid(missing, missing === a ? solidA : solidB);
     }
+  }
+
+  ensureSolid(part: number, solid: PartSolid): void {
+    if (solid.primitives !== this.solidPrimitives) {
+      this.resetSolids(solid.primitives);
+      this.loadedSolids.clear();
+    }
+    if (this.loadedSolids.has(part)) return;
+    this.loadSolid(part, solid);
+    this.loadedSolids.add(part);
   }
 
   private resetSolids(primitives: ReadonlyArray<StudSolid>): void {
