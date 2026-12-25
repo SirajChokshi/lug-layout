@@ -24,7 +24,7 @@ const POINT_SPACING_STUDS = 1;
 const FIELD_STUDS = 160;
 const WAYPOINTS = 3;
 
-function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
+export function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
   return pose16(zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]), heading);
 }
 
@@ -74,7 +74,7 @@ export const CORPUS_LAYOUTS: ReadonlyArray<CorpusLayout> = [
   },
 ];
 
-function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
+export function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
   const length = planeHypot(to[0] - from[0], to[1] - from[1]);
   const steps = Math.max(1, Math.ceil(length / POINT_SPACING_STUDS));
   return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
@@ -83,7 +83,7 @@ function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
   });
 }
 
-function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
+export function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
   return points.flatMap((point, i) => {
     const previous = points[i - 1];
     return previous ? linePoints(previous, point).slice(1) : [point];
