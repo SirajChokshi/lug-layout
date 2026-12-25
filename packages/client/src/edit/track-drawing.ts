@@ -77,10 +77,9 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
-  prepareInsertions,
+  trackInsertions,
   prepareTurnSequences,
   straightThrough,
-  trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
   arranged,
@@ -207,6 +206,7 @@ import {
 } from "@brr/math";
 import {
   GHOST_PART_LIFTED,
+  type EnvelopeShape,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -509,9 +509,11 @@ const OVERHANG_PIECE_LDRAW_COLOR = 14;
 const FITTING_PIECE_LDRAW_COLOR = 10;
 const LIFTED_PIECE_LDRAW_COLOR = 26;
 const LIFTED_MARK_LIFT_LDU = 0.5;
+const REPLACED_OUTLINE_LIFT_LDU = 6;
 const NO_MISSES: ReadonlyArray<number> = [];
 const NO_OPEN_ENDS: ReadonlyArray<number> = [];
 const NO_INSERTIONS: ReadonlyArray<ScoredInsertion> = [];
+const NO_CUT_INS: ReadonlyArray<TrackInsertion> = [];
 const BETWEEN_CANDIDATES = 3;
 const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
@@ -2003,6 +2005,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private levelFieldBands = -1;
   private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
+  private readonly replacedKindsOf = new WeakMap<ReadonlySet<number>, ReadonlyArray<PieceCount>>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
@@ -3442,7 +3445,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSmart(on: boolean): void {
     if (on) {
       prepareTurnSequences(this.active.kit);
-      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
     }
     this.smartOn = on;
   }
@@ -3781,13 +3783,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const carried = role === "crossing" ? roles.crossing : roles.turnout;
       if (carried.length === 0) continue;
       const arrangement = this.arrangementOfPiece(catalogIndex);
-      const insertions = trackInsertions(
-        this.graph,
-        this.combined,
-        this.layout.count,
-        through,
-        arrangement,
-      );
+      const insertions = this.cutIns(through, arrangement);
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
         const route = carried.find(({ matched }) => routeMatches(matched, ends));
@@ -6810,7 +6806,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (under === null) return null;
     const ends = (this.graph.endStart[under + 1] ?? 0) - (this.graph.endStart[under] ?? 0);
     if (ends !== ENDS_PER_RUN) return null;
-    const straight = straightThrough(this.graph, this.combined, this.layout.count, under);
+    const straight = straightThrough(
+      this.kernel(),
+      this.graph,
+      this.combined,
+      this.layout.count,
+      under,
+    );
     if (straight === null) return CURVED_SHORTFALL;
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
     const straightStuds = Math.round(straight.studs);
@@ -6886,6 +6888,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.newOpenEndsFor = insertion;
     this.newOpenEndsCount = Math.max(arrangement.ends.length - matched - mated, 0);
     return this.newOpenEndsCount;
+  }
+
+  replacedKinds(replaces: ReadonlySet<number>): ReadonlyArray<PieceCount> {
+    const known = this.replacedKindsOf.get(replaces);
+    if (known) return known;
+    const kinds = kindCounts([...replaces].map((laid) => this.placedAt(laid).part.piece.kind));
+    this.replacedKindsOf.set(replaces, kinds);
+    return kinds;
+  }
+
+  cutInsOnto(
+    through: number,
+    arrangements: ReadonlyArray<TrackArrangement>,
+  ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
+    return trackInsertions(
+      this.kernel(),
+      this.graph,
+      this.combined,
+      this.layout.count,
+      through,
+      arrangements,
+    );
+  }
+
+  private cutIns(through: number, arrangement: TrackArrangement): ReadonlyArray<TrackInsertion> {
+    return this.cutInsOnto(through, [arrangement])[0] ?? NO_CUT_INS;
   }
 
   private insertionsNear(
@@ -6966,13 +6994,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const known = this.scoredThrough.get(through);
     if (known) return known;
-    const scored = trackInsertions(
-      this.graph,
-      this.combined,
-      this.layout.count,
-      through,
-      arrangement,
-    ).map((insertion): ScoredInsertion => {
+    const scored = this.cutIns(through, arrangement).map((insertion): ScoredInsertion => {
       const { placement, yPlates, replaces } = insertion;
       const centre = this.arrangementCentre(arrangement, placement);
       return {
@@ -7085,6 +7107,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return last;
   }
 
+  private replacedOutline(lifted: ReadonlySet<number>, yPlates: number): EnvelopeShape | null {
+    if (lifted.size === 0) return null;
+    const segments: number[] = [];
+    for (const laid of lifted) {
+      const { part, placement } = this.placedAt(laid);
+      const outline = placedOutline(part.outline, placement);
+      const count = outline.length / 2;
+      for (let k = 0; k < count; k++) {
+        const next = (k + 1) % count;
+        segments.push(
+          outline[2 * k] ?? 0,
+          outline[2 * k + 1] ?? 0,
+          outline[2 * next] ?? 0,
+          outline[2 * next + 1] ?? 0,
+        );
+      }
+    }
+    return {
+      y: yPlates * PLATE_LDU + REPLACED_OUTLINE_LIFT_LDU,
+      segments: Float64Array.from(segments),
+    };
+  }
+
   arrangementGhost(
     arrangement: TrackArrangement,
     placement: Pose16,
@@ -7147,6 +7192,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       writeMatrix(matrices, slot, pose, part.piece.partFrame, yLdu, originX, originZ);
       slot++;
     }
+    const replaced = this.replacedOutline(shownLifted, yPlates);
     const base: ChunkPartInstances = {
       originX,
       originZ,
@@ -7159,7 +7205,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.pieceStudMarks = studMarks(instances, this.parts, marks, this.pieceStudMarks);
     const ghost: PreviewGhost = {
       instances,
-      glyphs: partGlyphs(marks, this.pieceStudMarks),
+      glyphs: replaced
+        ? { ...partGlyphs(marks, this.pieceStudMarks), replaced }
+        : partGlyphs(marks, this.pieceStudMarks),
       x: originX,
       z: originZ,
       overhangs,
@@ -7730,7 +7778,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = this.graphOf(ends);
-    if (this.smartOn) prepareInsertions(this.graph, this.combined);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
     for (let p = 0; p < ends.length; p++) {
