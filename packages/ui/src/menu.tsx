@@ -22,19 +22,22 @@ function enabledItems(list: HTMLElement | null): ReadonlyArray<HTMLButtonElement
     : [...list.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
 }
 
-function step(list: HTMLElement | null, by: number): void {
+const BY_KEY: FocusOptions = { focusVisible: true };
+const BY_POINTER: FocusOptions = {};
+
+function step(list: HTMLElement | null, by: number, how: FocusOptions): void {
   const items = enabledItems(list);
   if (items.length === 0) return;
   const at = items.findIndex((item) => item === document.activeElement);
   const next = at < 0 ? (by > 0 ? 0 : items.length - 1) : (at + by + items.length) % items.length;
-  items[next]?.focus();
+  items[next]?.focus(how);
 }
 
 function typeAhead(list: HTMLElement | null, letter: string): void {
   const items = enabledItems(list);
   const at = items.findIndex((item) => item === document.activeElement);
   const ordered = [...items.slice(at + 1), ...items.slice(0, at + 1)];
-  ordered.find((item) => item.textContent?.trim().toLowerCase().startsWith(letter))?.focus();
+  ordered.find((item) => item.textContent?.trim().toLowerCase().startsWith(letter))?.focus(BY_KEY);
 }
 
 export function Menu({
@@ -50,11 +53,12 @@ export function Menu({
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const opened = useRef(BY_POINTER);
   const listId = useId();
 
   useEffect(() => {
     if (!open) return undefined;
-    step(list.current, 1);
+    step(list.current, 1, opened.current);
     const closeOutside = (event: PointerEvent): void => {
       if (event.target instanceof Node && root.current?.contains(event.target)) return;
       setOpen(false);
@@ -63,27 +67,27 @@ export function Menu({
     return () => document.removeEventListener("pointerdown", closeOutside, true);
   }, [open]);
 
-  const close = (): void => {
+  const close = (how: FocusOptions): void => {
     setOpen(false);
-    button.current?.focus();
+    button.current?.focus(how);
   };
 
   const onListKey = (event: KeyboardEvent<HTMLUListElement>): void => {
     switch (event.key) {
       case "ArrowDown":
-        step(list.current, 1);
+        step(list.current, 1, BY_KEY);
         break;
       case "ArrowUp":
-        step(list.current, -1);
+        step(list.current, -1, BY_KEY);
         break;
       case "Home":
-        enabledItems(list.current)[0]?.focus();
+        enabledItems(list.current)[0]?.focus(BY_KEY);
         break;
       case "End":
-        enabledItems(list.current).at(-1)?.focus();
+        enabledItems(list.current).at(-1)?.focus(BY_KEY);
         break;
       case "Escape":
-        close();
+        close(BY_KEY);
         break;
       case "Tab":
         setOpen(false);
@@ -117,10 +121,14 @@ export function Menu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          opened.current = event.detail === 0 ? BY_KEY : BY_POINTER;
+          setOpen(!open);
+        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown") return;
           event.preventDefault();
+          opened.current = BY_KEY;
           setOpen(true);
         }}
       >
@@ -149,8 +157,8 @@ export function Menu({
                 data-action={item.action}
                 disabled={item.disabled}
                 tabIndex={-1}
-                onClick={() => {
-                  close();
+                onClick={(event) => {
+                  close(event.detail === 0 ? BY_KEY : BY_POINTER);
                   item.onSelect();
                 }}
               >
