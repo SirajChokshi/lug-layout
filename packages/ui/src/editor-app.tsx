@@ -22,6 +22,7 @@ import {
   type IEventDetails,
   type IUnderlayService,
   type IHotbar,
+  type IClubLibrary,
   type IContributorRoster,
   type IInputController,
   type ILayerService,
@@ -67,6 +68,7 @@ import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 import { KitLibrary } from "./kit-library.tsx";
+import { ClubLibrary } from "./club-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
@@ -150,6 +152,7 @@ interface EditorAppProps {
   readonly layoutSize: ILayoutSize;
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
+  readonly clubLibrary: IClubLibrary;
   readonly play: ITrainPlay;
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
@@ -385,6 +388,7 @@ function EditorShell({
   layoutSize,
   bomService,
   ownedParts,
+  clubLibrary,
   play,
   switchRoutes,
   palette,
@@ -424,7 +428,7 @@ function EditorShell({
     return () => window.removeEventListener("online", retry);
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
-  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor, clubLibrary);
   const files = useFileCommands(editor, snapshot, starters, picker);
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
@@ -583,6 +587,7 @@ function EditorShell({
       />
       <EditorCanvas
         editor={editor}
+        club={clubLibrary}
         input={input}
         showcase={showcase}
         paletteDrag={palette.drag}
@@ -672,6 +677,12 @@ function EditorShell({
         drawerOpen={narrow ? shownDrawer === "library" : null}
       >
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        <ClubLibrary
+          editor={editor}
+          club={clubLibrary}
+          snapshot={snapshot}
+          onOpen={() => picker.pickClubFolder()}
+        />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel

@@ -1,5 +1,6 @@
 import type { ServiceIdentifier } from "inversify";
 import type { IAssetCache } from "./asset-cache.ts";
+import type { IClubLibraryRepository } from "./club-library-repository.ts";
 import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { IPersistenceRequests } from "./persistence-requests.ts";
@@ -24,6 +25,9 @@ export const WORLD_LOCKS: ServiceIdentifier<IWorldLocks> = Symbol.for("brr.stora
 export const WORLD_SAVES: ServiceIdentifier<IWorldSaves> = Symbol.for("brr.storage.WorldSaves");
 export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = Symbol.for(
   "brr.storage.OwnedPartsRepository",
+);
+export const CLUB_LIBRARY_REPOSITORY: ServiceIdentifier<IClubLibraryRepository> = Symbol.for(
+  "brr.storage.ClubLibraryRepository",
 );
 export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",

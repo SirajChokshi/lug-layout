@@ -305,7 +305,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await dropFiles(page, files, ["dragover"]);
   await expect(page.locator(".file-drop-hint")).toHaveText(
-    "Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files",
+    "Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files, or a club folder",
   );
   await dropFiles(page, files, ["drop"]);
   const outcome = page.locator('.toast[data-tone="note"]');
@@ -331,7 +331,7 @@ async function dropFromDesktop(page: Page, target: Locator, path: string): Promi
   await session.detach();
 }
 
-test("a model file dropped on the library or the side panel is imported and held, and a dropped folder says to drop the files inside it", async ({
+test("a model file dropped on the library or the side panel is imported and held, and a dropped folder named like a BlueBrick map opens as a club folder, not as a map", async ({
   page,
 }, info) => {
   const editor = await EditorPage.open(page);
@@ -348,10 +348,9 @@ test("a model file dropped on the library or the side panel is imported and held
   expect(await editor.poses()).toEqual([]);
 
   await dropFromDesktop(page, page.locator("canvas.scene"), info.outputPath("My maps.bbm"));
-  await expect(page.locator(".toast").last()).toContainText(
-    "Import My maps.bbm: folders can't be imported",
-    { timeout: 60_000 },
-  );
+  const club = page.locator(".club-library");
+  await expect(club.locator(".club-folder")).toHaveText("My maps.bbm", { timeout: 60_000 });
+  await expect(club.locator('[data-club-path="my-shed.ldr"]')).toHaveCount(1);
 
   const shed = info.outputPath("my-shed-wall.ldr");
   await writeFile(shed, smallWall("my-shed-wall.ldr", 6));
