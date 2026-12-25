@@ -189,4 +189,8 @@ function root(): ReactNode {
   );
 }
 
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) container.get(EDITOR).dispose();
+});
+
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);
