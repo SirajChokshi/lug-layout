@@ -15,8 +15,9 @@ use lug_engine::track::{
     BesideCandidate, BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite, BranchAim,
     BranchEnd, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart, EndAt, EndRail,
     Entry, Exchange, Frame, InsertionEnd, InsertionPlacement, Insertions, KitFrames, LaidAt,
-    ModelAt, Outcome, PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step, StraightThrough,
-    SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    LaidTrackPiece, ModelAt, Outcome, OuterChoice, OuterLoopKit, OuterLoops, OuterRefusal,
+    PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery, Turnout,
+    WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -46,6 +47,11 @@ pub const CELL_OUT_OF_RANGE: i32 = -44;
 pub const NOTHING_ASKED: i32 = -45;
 pub const FRAME_NOT_IN_KIT: i32 = -46;
 pub const ODD_OUTLINE: i32 = -47;
+pub const OUTER_LOOP_NONE: i32 = 0;
+pub const OUTER_LOOP_WONT_CLOSE: i32 = -182;
+pub const OUTER_LOOP_NO_SPACING: i32 = -183;
+pub const OUTER_LOOP_UNEVEN_SIDE: i32 = -184;
+pub const OUTER_LOOP_OFF_LATTICE: i32 = -185;
 
 const COEFFICIENTS: usize = 8;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
@@ -104,6 +110,7 @@ pub struct Tracks {
     pub(crate) ramps: lug_engine::track::ramp_rest::RampScene,
     pub(crate) ramp_covering: Vec<i32>,
     pub(crate) insertions: Option<Insertions>,
+    pub(crate) outer_loops: OuterLoops,
 }
 
 pub(crate) fn taken<T>(
@@ -566,6 +573,61 @@ fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
 const STRAIGHT_NONE: u32 = 0;
 const STRAIGHT_LEVEL: u32 = 1;
 const STRAIGHT_RAMP: u32 = 2;
+
+fn outer_loop_input(
+    words: &[u32],
+) -> Option<(Vec<Vec<Pose16>>, OuterLoopKit, Vec<LaidTrackPiece>)> {
+    let mut staged = Staged { words, at: 0 };
+    let pieces = (0..staged.word()?)
+        .map(|_| (0..staged.word()?).map(|_| staged.pose()).collect())
+        .collect::<Option<Vec<Vec<Pose16>>>>()?;
+    let mut turnout = || {
+        Some(Turnout {
+            piece: staged.word()?,
+            points: staged.word()?,
+            straight: staged.word()?,
+            branch: staged.word()?,
+        })
+    };
+    let first = turnout()?;
+    let mirror = turnout()?;
+    let moves = (0..staged.word()?)
+        .map(|_| staged.piece_move())
+        .collect::<Option<Vec<PieceMove>>>()?;
+    let [straight, left, right] = moves[..] else {
+        return None;
+    };
+    let laid = (0..staged.word()?)
+        .map(|_| {
+            let piece = staged.word()?;
+            let placement = staged.pose()?;
+            let plates = (staged.word()? as u32).cast_signed();
+            let mut frame_ldu = [0.0; 2];
+            for offset in &mut frame_ldu {
+                let low = u64::from(staged.word()? as u32);
+                let high = u64::from(staged.word()? as u32);
+                *offset = f64::from_bits(low | (high << 32));
+            }
+            Some(LaidTrackPiece {
+                piece,
+                placement,
+                plates,
+                frame_ldu,
+            })
+        })
+        .collect::<Option<Vec<LaidTrackPiece>>>()?;
+    (staged.at == words.len()).then_some((
+        pieces,
+        OuterLoopKit {
+            straight,
+            left,
+            right,
+            turnout: first,
+            mirror,
+        },
+        laid,
+    ))
+}
 
 impl State {
     pub fn track_swap(&mut self, words: usize) -> i32 {
@@ -1255,6 +1317,51 @@ impl State {
         count as i32
     }
 
+    pub fn track_outer_loop(&mut self, plates: i32, words: usize) -> i32 {
+        let Some((pieces, kit, laid)) = self.words.get(..words).and_then(outer_loop_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.tracks.outer_loops = OuterLoops::new(&pieces, kit, &laid, plates);
+        self.out.clear();
+        for index in 0..self.tracks.outer_loops.len() {
+            let Some(outer) = self.tracks.outer_loops.outer(index) else {
+                self.out.extend([0, 0]);
+                continue;
+            };
+            let (Ok(apart), Ok(count)) = (
+                u32::try_from(outer.apart),
+                u32::try_from(outer.pieces.len()),
+            ) else {
+                self.out.clear();
+                return BAD_TRACK_STAGING;
+            };
+            self.out.extend([apart, count]);
+            for piece in &outer.pieces {
+                self.out.push(piece.piece as u32);
+                for &coefficient in &piece.placement.position {
+                    let Ok(coefficient) = i32::try_from(coefficient) else {
+                        self.out.clear();
+                        return BAD_TRACK_STAGING;
+                    };
+                    self.out.push(coefficient.cast_unsigned());
+                }
+                self.out.push(piece.placement.heading as u32);
+            }
+        }
+        i32::try_from(self.tracks.outer_loops.len()).unwrap_or(BAD_TRACK_STAGING)
+    }
+
+    pub fn track_outer_loop_at(&self, cursor_x: i32, cursor_z: i32) -> i32 {
+        match self.tracks.outer_loops.choose(cursor_x, cursor_z) {
+            OuterChoice::None => OUTER_LOOP_NONE,
+            OuterChoice::Chosen(index) => i32::try_from(index + 1).unwrap_or(BAD_TRACK_STAGING),
+            OuterChoice::Refused(OuterRefusal::WontClose) => OUTER_LOOP_WONT_CLOSE,
+            OuterChoice::Refused(OuterRefusal::NoSpacing) => OUTER_LOOP_NO_SPACING,
+            OuterChoice::Refused(OuterRefusal::UnevenSide) => OUTER_LOOP_UNEVEN_SIDE,
+            OuterChoice::Refused(OuterRefusal::OffLattice) => OUTER_LOOP_OFF_LATTICE,
+        }
+    }
+
     pub fn track_end_fit(&mut self, local: [i32; 2], open: [i32; 2], model: [i32; 4]) -> i32 {
         let (Some(local_at), Some(open_at)) = (
             self.words.get(..POSITION_WORDS).and_then(position_of),
@@ -1716,6 +1823,12 @@ pub extern "C" fn brr_layout_track_swap(words: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_outer_loop(plates: i32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_outer_loop(plates, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_track_descent(
     kit: u32,
     plates: i32,
@@ -1731,6 +1844,12 @@ pub extern "C" fn brr_layout_track_descent(
         };
         state.track_descent(kit, start, words)
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_outer_loop_at(cursor_x: i32, cursor_z: i32) -> i32 {
+    STATE.with_borrow(|state| state.track_outer_loop_at(cursor_x, cursor_z))
 }
 
 #[allow(unsafe_code)]
