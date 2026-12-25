@@ -4397,3 +4397,36 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   expect(callsAfterFrame).toBe(callsAtCancel);
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });
+
+it.each([
+  { apart: HALF_TURN_CURVES * 10, pieces: HALF_TURN_CURVES },
+  { apart: HALF_TURN_CURVES * 10 + STRAIGHT_STUDS, pieces: HALF_TURN_CURVES + 1 },
+  { apart: HALF_TURN_CURVES * 10 - STRAIGHT_STUDS, pieces: null },
+  { apart: 2 * STRAIGHT_STUDS, pieces: null },
+])(
+  "offers the turn back between two flush ends side by side $apart studs apart as $pieces pieces, in the gap closer and as the end's join",
+  async ({ apart, pieces }) => {
+    const bundle = await trackAndRoadBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const run: Run = [{ kind: "straight", count: 2 }];
+    const reach = 2 * STRAIGHT_STUDS;
+    layRun(layout, studPose(0, 0, EAST), run);
+    layRun(layout, studPose(0, apart, EAST), run);
+    layout.closer.advance(Number.POSITIVE_INFINITY);
+    const offer = offerBetween(layout, endAt(layout, reach, 0), endAt(layout, reach, apart));
+    focusEnd(layout, endAt(layout, reach, 0));
+    const joins = layout.extension.view()?.choices.filter((choice) => choice.kind === "join");
+
+    expect(offer?.pieces ?? null).toBe(pieces);
+    expect(joins?.map((choice) => choice.straights + choice.curves)).toEqual(
+      pieces === null ? [] : [pieces],
+    );
+    if (!offer) return;
+    expect(layOffer(layout, offer.key)).toEqual({
+      joinsGoal: true,
+      endsClosed: 2,
+      joinsAdded: offer.pieces + 1,
+      laid: pieces,
+    });
+  },
+);

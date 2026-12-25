@@ -32,7 +32,7 @@
     "packages/client/src/edit/held-sides.ts": 85,
     "packages/client/src/edit/join-targets.ts": 29,
     "packages/client/src/edit/lattice-seats.ts": 64,
-    "packages/client/src/edit/loop-closer.ts": 141,
+    "packages/client/src/edit/loop-closer.ts": 140,
     "packages/client/src/edit/moved-track-ends.ts": 227,
     "packages/client/src/edit/off-lattice-parts.ts": 57,
     "packages/client/src/edit/part-box-grid.ts": 103,
