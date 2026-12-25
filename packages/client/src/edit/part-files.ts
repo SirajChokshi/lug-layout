@@ -1,3 +1,4 @@
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import type { AssembledFileText, ChosenFileText } from "@brr/schema/bundle";
 import type { ChosenFile } from "./chosen-files.ts";
 
@@ -24,7 +25,7 @@ async function readFile(file: ChosenFile): Promise<ReadFile | null> {
   if (!part && (file.folder === true || !LDRAW_MODEL_FILE.test(file.name))) return null;
   const bytes = await file.read().catch(() => null);
   if (bytes === null) return null;
-  return { file, read: { name: file.name, text: new TextDecoder().decode(bytes), part } };
+  return { file, read: { name: file.name, text: ldrawFileText(bytes), part } };
 }
 
 function assembled(file: ChosenFile, text: string): ChosenFile {
