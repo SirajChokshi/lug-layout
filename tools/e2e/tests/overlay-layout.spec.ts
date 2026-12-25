@@ -475,7 +475,8 @@ function menuPlacement(list: Element): MenuPlacement {
   const spilling = items.flatMap((item) => {
     const row = item.getBoundingClientRect();
     const label = item.querySelector(".menu-item-label");
-    const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
+    const keys = item.querySelector(".menu-item-keys");
+    const parts = [label, keys?.getClientRects().length ? keys : null].flatMap((part) =>
       part === null ? [] : [part.getBoundingClientRect()],
     );
     const fits = parts.every(

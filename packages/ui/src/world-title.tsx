@@ -39,7 +39,7 @@ function BackupFlag({ editor, narrow }: { readonly editor: IEditor; readonly nar
         type="button"
         className="world-flag world-not-kept"
         data-storage="best-effort"
-        aria-label="This browser may clear this world, download a copy"
+        aria-label="Browser may clear it, download a copy"
         popoverTarget={noteId}
       >
         <Icon name="alert" />
@@ -88,12 +88,16 @@ export function WorldTitle({
   const pictureStatus = pictureStatusText(picture);
   const { world, storageError, readOnly, opening } = snapshot;
   if (world === null) return null;
+  const flagged = mayBeCleared(snapshot);
+  const quiet =
+    narrow &&
+    (world.save === "saved" || (world.save === "saving" && flagged) || storageError !== null);
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
       {opening === null ? (
         <span
-          className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
+          className={quiet ? "world-save visually-hidden" : "world-save"}
           data-save={world.save}
           title={contentsText(world)}
         >
@@ -109,15 +113,15 @@ export function WorldTitle({
           Retry
         </button>
       )}
-      {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
+      {flagged && <BackupFlag editor={editor} narrow={narrow} />}
       {readOnly && opening === null && (
         <span className="world-flag" data-read-only="1">
           Read-only: open in another tab
         </span>
       )}
       {storageError !== null && (
-        <span className="world-flag" data-storage="unavailable" title={storageError}>
-          Storage unavailable
+        <span className="world-flag" role="alert" data-storage="unavailable" title={storageError}>
+          {narrow ? "Can't save: export" : "This browser can't save: export to keep it"}
         </span>
       )}
       {pictureStatus !== null && (

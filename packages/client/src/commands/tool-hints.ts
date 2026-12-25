@@ -81,6 +81,7 @@ interface HintBody {
   readonly tone: ToolTone;
   readonly title: string;
   readonly detail: string | null;
+  readonly spot?: string;
   readonly hints: ReadonlyArray<ToolHint>;
 }
 
@@ -1033,6 +1034,11 @@ function selectDetail(snapshot: EditorSnapshot): string | null {
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
+function selectionSpot(selection: SelectionView | null): { readonly spot?: string } {
+  const at = selection?.pivotStuds;
+  return at ? { spot: `at ${at.x}, ${at.z} studs` } : {};
+}
+
 function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
   const cursor = cursorText(snapshot);
   if (verdict === null || cursor === null) return verdict;
@@ -1344,6 +1350,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
             `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${selectionJoinsText(snapshot)}`,
+          ...selectionSpot(selection),
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),

@@ -215,16 +215,19 @@ function WorldRow({
   current,
   disabled,
   onOpened,
+  onDeleted,
 }: {
   readonly editor: IEditor;
   readonly item: WorldIndexEntry;
   readonly current: boolean;
   readonly disabled: boolean;
   readonly onOpened: () => void;
+  readonly onDeleted: () => void;
 }) {
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"? It has ${contentsText(item)}.`))
-      void editor.deleteWorld(item.id);
+    if (window.confirm(`Delete "${item.name}"? It has ${contentsText(item)}.`)) {
+      void editor.deleteWorld(item.id).then(onDeleted);
+    }
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -319,6 +322,9 @@ function WorldsDialog({
               current={item.id === world?.id}
               disabled={!stored}
               onOpened={onClose}
+              onDeleted={() => {
+                if (document.activeElement === document.body) dialog.current?.focus();
+              }}
             />
           ))}
         </ul>

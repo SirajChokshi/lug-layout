@@ -240,7 +240,12 @@ export function PartShelves({
   }, [placer, readOnly, shelved]);
   if (library.status === "unavailable") {
     return (
-      <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+      <p
+        className="palette-hint"
+        role="status"
+        data-library-error
+        title={library.error ?? undefined}
+      >
         Library unavailable
       </p>
     );

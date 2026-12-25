@@ -116,6 +116,21 @@ import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
+type TableTools = Pick<EditorSnapshot, "mode" | "armedTable" | "drawingAisles">;
+
+function armsTables(last: TableTools, next: TableTools): boolean {
+  return (
+    (next.mode === "table" && last.mode !== "table") ||
+    (next.armedTable !== null && next.armedTable.typeId !== last.armedTable?.typeId) ||
+    (next.drawingAisles && !last.drawingAisles)
+  );
+}
+
+function freshNote({ noteTool }: Pick<EditorSnapshot, "noteTool">): string | null {
+  const selected = noteTool?.selected;
+  return selected?.fresh === true ? selected.id : null;
+}
+
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
 const CHECKS_HEADINGS: ReadonlyArray<string> = ["Checks"];
@@ -462,6 +477,7 @@ function EditorShell({
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const revealCanvas = useCallback(() => setDrawer((open) => (open === "side" ? null : open)), []);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
@@ -536,15 +552,18 @@ function EditorShell({
   useToastReach(root);
   useStatusbarReach(root);
   useEffect(() => {
-    let held = editor.snapshot().activeItem;
+    let last = editor.snapshot();
     return editor.subscribe(() => {
-      const holding = editor.snapshot().activeItem;
-      if (holding !== null && holding !== held) {
+      const next = editor.snapshot();
+      if (next.activeItem !== null && next.activeItem !== last.activeItem) {
         setDrawer((open) => (open === "library" ? null : open));
       }
-      held = holding;
+      if (armsTables(last, next)) revealCanvas();
+      const naming = freshNote(next);
+      if (naming !== null && naming !== freshNote(last)) setDrawer("side");
+      last = next;
     });
-  }, [editor]);
+  }, [editor, revealCanvas]);
   const libraryShown = mode !== "play";
   const shownDrawer = narrow && (drawer !== "library" || libraryShown) ? drawer : null;
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
@@ -673,6 +692,7 @@ function EditorShell({
         panels={panels}
         compact={layout !== "wide"}
         drawerOpen={narrow ? shownDrawer === "side" : null}
+        onRevealCanvas={revealCanvas}
       >
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />

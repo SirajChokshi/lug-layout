@@ -122,11 +122,11 @@ test("in Play, Space starts a user's own train from rest, stops it after Forward
     button.dataset["whileBraking"] = "none";
     const record = () => {
       if (throttleInput.value !== "0" || Number(playPanel.getAttribute("data-speed")) <= 0) return;
-      seen.add(button.disabled ? "off" : "on");
+      seen.add(button.ariaDisabled === "true" ? "off" : "on");
       button.dataset["whileBraking"] = [...seen].join(",");
     };
     const observer = new MutationObserver(record);
-    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    observer.observe(button, { attributes: true, attributeFilter: ["aria-disabled"] });
     observer.observe(playPanel, { attributes: true, attributeFilter: ["data-speed"] });
     observer.observe(throttleInput, { attributes: true });
     throttleInput.addEventListener("input", record);

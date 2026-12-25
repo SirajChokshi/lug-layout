@@ -71,6 +71,13 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
+async function focusAfterPressing(button: HTMLElement): Promise<string | null | undefined> {
+  button.focus();
+  fireEvent.click(button);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  return document.activeElement?.textContent;
+}
+
 function renderPanel(
   container: Container,
   held: HeldItemView | null = null,
@@ -949,4 +956,46 @@ it("announces the active plan's verdict as soon as the plan changes, without the
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
+});
+
+it("moves focus to what is left of the Plan section when a pressed Remove or Delete plan goes, instead of dropping it", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+  const room = await focusAfterPressing(
+    within(screen.getByRole("group", { name: "Room 1" })).getByRole("button", { name: "Remove" }),
+  );
+  const table = await focusAfterPressing(
+    within(screen.getByRole("group", { name: /Table 1$/u })).getByRole("button", {
+      name: "Remove",
+    }),
+  );
+  const plan = await focusAfterPressing(screen.getByRole("button", { name: "Delete plan" }));
+
+  expect({ room, table, plan }).toEqual({
+    room: "Add room",
+    table: "Draw tables (B)",
+    plan: "PlanNo plan yet",
+  });
+});
+
+it("adds an aisle inside the room without drawing it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add aisle" }));
+
+  expect(
+    plans.plans()[0]?.footprint.aisles.map(({ name, side, rect }) => ({ name, side, rect })),
+  ).toEqual([
+    {
+      name: "Aisle 1",
+      side: "crew",
+      rect: { x: 0, z: 2000, width: 4000, depth: 1000 },
+    },
+  ]);
+  expect(screen.getByRole("button", { name: "Draw aisles" })).toBeTruthy();
 });

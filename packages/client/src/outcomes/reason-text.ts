@@ -227,12 +227,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
-  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageUnavailable]:
+    "this browser isn't letting the app store worlds; File > Export the world keeps this one",
   [REASON.storageFull]:
-    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
+  [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",

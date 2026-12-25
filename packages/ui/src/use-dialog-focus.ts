@@ -1,21 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
+import { tabStops } from "./tab-stops.ts";
 import { focusLayout, focusedByPointer } from "./use-editor-input.ts";
-
-const FOCUSABLE = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled]):not([type='hidden'])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "summary",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
-
-function tabStops(root: HTMLElement): ReadonlyArray<HTMLElement> {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => element.closest("[hidden], [inert]") === null,
-  );
-}
 
 function heldByOpenDialog(opener: Element | null): boolean {
   const open = document.querySelector("[aria-modal='true']");

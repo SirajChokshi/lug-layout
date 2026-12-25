@@ -45,6 +45,11 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
+function throttleText(lduPerS: number): string {
+  if (lduPerS === 0) return "stopped";
+  return `${studsPerSecond(lduPerS)} studs/s ${lduPerS < 0 ? "backward" : "forward"}`;
+}
+
 function heldText(
   train: number | null,
   label: string | null,
@@ -72,9 +77,9 @@ function motionText(snapshot: PlaySnapshot): string {
   }
   const direction = snapshot.direction < 0 ? "backward" : "forward";
   if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
-    return `studs/s ${direction}, braking for the end of the line`;
+    return `${direction}, braking for the end of the line`;
   }
-  return `studs/s ${direction}`;
+  return direction;
 }
 
 function pullAwayText(snapshot: PlaySnapshot): string | null {
@@ -153,7 +158,7 @@ function ConsoleNotice({
         <div className="play-derailed" role="alert">
           <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
           <button type="button" data-action="rerail" onClick={() => play.rerail()}>
-            Rerail ({shortcutText("rerail")})
+            Rerail<span className="key-hint"> ({shortcutText("rerail")})</span>
           </button>
         </div>
       )}
@@ -179,12 +184,15 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
     <div className="play-console" role="group" aria-label="Driving console">
       <ConsoleNotice play={play} snapshot={snapshot} />
       <div className="play-console-row">
-        <p className="play-speedometer" aria-live="polite">
+        <p className="play-speedometer">
           {driven !== undefined && snapshot.trains.length > 1 && (
             <span className="play-console-train">{trainName(driven)}</span>
           )}
           <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
-          <span className="play-motion">{motionText(snapshot)}</span>
+          <span className="play-motion">
+            {!derailed && snapshot.speedLduPerS !== 0 && "studs/s "}
+            <span aria-live="polite">{motionText(snapshot)}</span>
+          </span>
         </p>
         <div className="play-drive">
           <button
@@ -199,10 +207,11 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           <button
             type="button"
             className="play-stop"
-            disabled={derailed || target === 0}
+            disabled={derailed}
+            aria-disabled={target === 0}
             onClick={() => play.drive(0)}
           >
-            Stop ({shortcutText("stop-train")})
+            Stop<span className="key-hint"> ({shortcutText("stop-train")})</span>
           </button>
           <button
             type="button"
@@ -220,7 +229,8 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
             data-action="throttle-down"
             aria-label="Throttle back"
             title={`Throttle back (${shortcutText("throttle-down")})`}
-            disabled={derailed || target <= -max}
+            disabled={derailed}
+            aria-disabled={target <= -max}
             onClick={() => play.drive(target - PLAY_THROTTLE_STEP_LDU_PER_S)}
           >
             −
@@ -233,6 +243,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
               max={max}
               step={PLAY_THROTTLE_STEP_LDU_PER_S / 2}
               value={target}
+              aria-valuetext={throttleText(target)}
               disabled={derailed}
               onChange={(event) => play.drive(Number(event.target.value))}
             />
@@ -242,7 +253,8 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
             data-action="throttle-up"
             aria-label="Throttle forward"
             title={`Throttle forward (${shortcutText("throttle-up")})`}
-            disabled={derailed || target >= max}
+            disabled={derailed}
+            aria-disabled={target >= max}
             onClick={() => play.drive(target + PLAY_THROTTLE_STEP_LDU_PER_S)}
           >
             +

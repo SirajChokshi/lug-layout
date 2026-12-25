@@ -76,11 +76,15 @@ import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { useCanvasReveal } from "./canvas-reveal.ts";
 import { usePrintRequest } from "./print-request.ts";
+import { keepFocusNear } from "./use-editor-input.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
 const DEFAULT_OBSTACLE: MmRect = { x: 0, z: 0, width: 400, depth: 400 };
+const DEFAULT_AISLE_DEPTH_MM = 1000;
+const PLAN_PANEL = ".plan-panel";
 const FOLDED_PAST = 8;
 const ITEM_OPENING_FRAMES = 10;
 const VERDICT_HOLD_MS = 1000;
@@ -323,7 +327,8 @@ function DrawTablesButton({
       aria-pressed={drawing}
       onClick={() => editor.setTableTool(!drawing)}
     >
-      {drawing ? "Done drawing tables (B)" : label}
+      {drawing ? "Done drawing tables" : label}
+      <span className="key-hint"> (B)</span>
     </button>
   );
 }
@@ -520,7 +525,13 @@ const TableRow = memo(function TableRow({
         >
           Turn
         </button>
-        <button type="button" onClick={() => plans.removeTable(planId, table.id)}>
+        <button
+          type="button"
+          onClick={(event) => {
+            keepFocusNear(event.currentTarget, PLAN_PANEL);
+            plans.removeTable(planId, table.id);
+          }}
+        >
           Remove
         </button>
       </div>
@@ -573,7 +584,7 @@ function TablesEditor({
   return (
     <section className="plan-section">
       <h3>Tables</h3>
-      <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables (B)" />
+      <DrawTablesButton editor={editor} drawing={drawing} label="Draw tables" />
       <FillTablesButton
         editor={editor}
         held={held}
@@ -741,7 +752,8 @@ function TableLibrary({
                 aria-pressed={armed}
                 onClick={() => editor.armTableType(armed ? null : type.id)}
               >
-                {armed ? "Placing (Esc)" : "Place"}
+                {armed ? "Placing" : "Place"}
+                {armed && <span className="key-hint"> (Esc)</span>}
               </button>
             </div>
             <div className="plan-grid">
@@ -901,7 +913,13 @@ function VenueSection<L extends VenueList, T extends string>({
           >
             <div className="plan-item-head">
               <strong id={`${ids}-${item.id}`}>{item.name}</strong>
-              <button type="button" onClick={() => plans.removeVenueItem(plan.id, list, item.id)}>
+              <button
+                type="button"
+                onClick={(event) => {
+                  keepFocusNear(event.currentTarget, PLAN_PANEL);
+                  plans.removeVenueItem(plan.id, list, item.id);
+                }}
+              >
                 Remove
               </button>
             </div>
@@ -928,18 +946,23 @@ function VenueSection<L extends VenueList, T extends string>({
           </div>
         ))}
       </PlanItems>
-      {action ??
-        (newItem && (
-          <button
-            type="button"
-            data-action={`add-${list}`}
-            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
-          >
-            Add {noun.toLowerCase()}
-          </button>
-        ))}
+      {action}{" "}
+      {newItem && (
+        <button
+          type="button"
+          data-action={`add-${list}`}
+          onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
+        >
+          Add {noun.toLowerCase()}
+        </button>
+      )}
     </section>
   );
+}
+
+function newAisleRect(roomWidthMm: number, roomDepthMm: number): MmRect {
+  const depth = Math.min(roomDepthMm, DEFAULT_AISLE_DEPTH_MM);
+  return { x: 0, z: roomDepthMm - depth, width: roomWidthMm, depth };
 }
 
 function VenueEditors({
@@ -990,6 +1013,11 @@ function VenueEditors({
         title="Aisles"
         noun="Aisle"
         nouns="aisles"
+        newItem={(name): VenueInput<"aisles"> => ({
+          name,
+          rect: newAisleRect(roomWidthMm, roomDepthMm),
+          side: "crew",
+        })}
         action={
           <button
             type="button"
@@ -1706,11 +1734,14 @@ function PlanChecks({
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
   const hold = useFocusKeptOnCurrentRow(section, currentRow);
+  const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     hold();
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
-    if (selection) camera.focus(boxInContext(selection.box));
+    if (!selection) return;
+    camera.focus(boxInContext(selection.box));
+    revealCanvas();
   };
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);
@@ -1822,16 +1853,31 @@ function ActivePlan({
   readonly armedType: number | null;
 }) {
   const printRequest = usePrintRequest();
+  const revealCanvas = useCanvasReveal();
   return (
     <>
       <div className="plan-actions">
-        <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
+        <button
+          type="button"
+          data-action="view-plan"
+          onClick={() => {
+            camera.viewPlan(plan.id);
+            revealCanvas();
+          }}
+        >
           View from above
         </button>
         <button type="button" data-action="print-sheets" onClick={printRequest.request}>
           Print sheets
         </button>
-        <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
+        <button
+          type="button"
+          disabled={readOnly}
+          onClick={(event) => {
+            keepFocusNear(event.currentTarget, PLAN_PANEL);
+            plans.removePlan(plan.id);
+          }}
+        >
           Delete plan
         </button>
       </div>
@@ -2127,7 +2173,7 @@ export function PlanPanel({
                 ? "Place a model or lay track first, then check the layout or print its sheets."
                 : "Draws a table under everything you've laid and checks it against the plan rules."}
             </p>
-            <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
+            <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>
         </>

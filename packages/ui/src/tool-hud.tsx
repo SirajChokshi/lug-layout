@@ -270,14 +270,16 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <div
-          className="tool-status"
-          role="status"
-          aria-live={view.speech === null ? "polite" : "off"}
-        >
-          <span className="tool-title" title={title}>
+        <div className="tool-status">
+          <span
+            className="tool-title"
+            role="status"
+            aria-live={view.speech === null ? "polite" : "off"}
+            title={title}
+          >
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
+            {view.spot !== undefined && <span className="visually-hidden"> {view.spot}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />

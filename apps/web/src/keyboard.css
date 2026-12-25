@@ -340,6 +340,7 @@
 }
 
 .tool-title {
+  position: relative;
   display: block;
   flex: 0 1 auto;
   min-width: 0;
@@ -395,7 +396,11 @@
 
 @media (hover: none) {
   .tool-hints,
-  .cmdk-footer {
+  .cmdk-footer,
+  .cmdk-result .command-keys,
+  .hotbar-key,
+  .key-hint,
+  button kbd {
     display: none;
   }
 }
@@ -646,6 +651,33 @@
   color: var(--tone);
 }
 
+@media (hover: none) {
+  .hotbar {
+    padding-top: calc(var(--target-min) + var(--space-2));
+  }
+
+  .hotbar-slot {
+    grid-template-rows: 24px 14px 14px;
+    width: 56px;
+    height: 58px;
+  }
+
+  .hotbar-size {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-caption {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-pin {
+    top: calc(-1 * var(--target-min));
+    right: calc((100% - var(--target-min)) / 2);
+  }
+}
+
 .placement-chip {
   --tone: var(--tool-place);
   position: fixed;
@@ -826,5 +858,20 @@
   .placement-chip-line[data-line="pending"] > span:first-child,
   .placement-chip-line[data-line="loading"]::before {
     animation: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .editor.editor
+    :is(
+      select,
+      textarea,
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+    ) {
+    font-size: var(--text-touch-field);
+  }
+
+  .editor .print-sheets .plan-grid {
+    grid-template-columns: minmax(max-content, 1fr);
   }
 }

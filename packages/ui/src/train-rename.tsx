@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { focusedByPointer } from "./use-editor-input.ts";
 
 const TRAIN_NAME_MAX_LENGTH = 40;
 
@@ -17,6 +18,7 @@ interface RenameDraft {
 
 export function TrainRename({ train, name, named, disabled, onRename }: TrainRenameProps) {
   const [draft, setDraft] = useState<RenameDraft | null>(null);
+  const [returnFocus, setReturnFocus] = useState(false);
   const open = draft !== null && draft.train === train && !disabled ? draft : null;
   if (draft !== null && open === null) setDraft(null);
   if (open === null) {
@@ -27,7 +29,11 @@ export function TrainRename({ train, name, named, disabled, onRename }: TrainRen
         disabled={disabled}
         aria-label={`Rename ${name}`}
         title={`Rename ${name}`}
-        onClick={() => setDraft({ train, text: named ? name : "" })}
+        autoFocus={returnFocus}
+        onClick={(event) => {
+          setReturnFocus(!focusedByPointer(event.currentTarget));
+          setDraft({ train, text: named ? name : "" });
+        }}
       >
         Rename
       </button>
