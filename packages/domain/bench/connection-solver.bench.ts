@@ -36,6 +36,7 @@ import {
   SECTION_SQUARE,
   SnapShapes,
 } from "../src/connect/snap-shapes.ts";
+import { seeded } from "../src/random.test-support.ts";
 import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const BASEPLATE_STUDS = 32;
@@ -179,11 +180,7 @@ const MATRIX_FLOATS = 12;
 const QUARTER_TURN_COUNT = 4;
 const SEED = 0x5eed;
 
-let state = SEED;
-function random(): number {
-  state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-  return state / 2 ** 32;
-}
+const random = seeded(SEED);
 
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
 

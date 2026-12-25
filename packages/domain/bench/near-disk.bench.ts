@@ -9,6 +9,7 @@ import {
 } from "../src/rail/route-geometry.ts";
 import { RAIL_SPOT_FLOATS, RailNetwork, SPOT_DISTANCE } from "../src/rail/rail-network.ts";
 import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "../src/rail/sim-track.ts";
+import { seeded } from "../src/random.test-support.ts";
 import { allocatedBy } from "./allocation.test-support.ts";
 import { collectionsSoFar, stopCounting } from "./collections.test-support.ts";
 
@@ -87,11 +88,7 @@ const radii = new Float64Array(QUERIES);
 const spot = new Float64Array(RAIL_SPOT_FLOATS);
 
 function scatter(layout: Layout): void {
-  let state = 0x9e3779b9;
-  const next = (): number => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
+  const next = seeded(0x9e3779b9);
   for (let q = 0; q < QUERIES; q++) {
     xs[q] = layout.centreX + (next() * 2 - 1) * SPREAD_LDU;
     zs[q] = layout.centreZ + (next() * 2 - 1) * SPREAD_LDU;
