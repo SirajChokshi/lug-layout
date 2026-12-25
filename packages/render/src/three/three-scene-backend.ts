@@ -2556,6 +2556,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
       (page) => this.regroupedGhostPage(page),
     );
+    for (const [key, record] of this.chunks) {
+      if (this.overlaysShown || !isCrossingRampPreviewChunk(key)) {
+        this.plan.setPartPage(key, record.page);
+      }
+    }
   }
 
   private everyPage(test: (page: InstancePage) => boolean): boolean {
