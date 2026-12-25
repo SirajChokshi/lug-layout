@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 35;
+export const LAYOUT_PROTOCOL = 36;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -325,6 +325,41 @@ function writeNetworkCoefficients(
   }
 }
 
+export interface TrackEndsOfModel {
+  readonly trackEndCount: number;
+  readonly trackHeading: ArrayLike<number>;
+  readonly trackPosition: ArrayLike<number>;
+  readonly trackYPlates: ArrayLike<number>;
+  readonly trackInstance: ArrayLike<number>;
+}
+
+const EDIT_HELD_END_WORDS = NETWORK_POSE_WORDS + 2;
+
+export function ownedEndsWords(model: TrackEndsOfModel): number {
+  return 2 + model.trackEndCount * EDIT_HELD_END_WORDS;
+}
+
+export function writeOwnedEnds(
+  words: Uint32Array,
+  at: number,
+  owner: number,
+  model: TrackEndsOfModel,
+): number {
+  words[at++] = owner;
+  words[at++] = model.trackEndCount;
+  for (let e = 0; e < model.trackEndCount; e++) {
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const coefficient = model.trackPosition[e * ZETA_COEFFICIENTS + k] ?? 0;
+      words[at++] = coefficient >>> 0;
+      words[at++] = coefficient < 0 ? UINT32_MAX : 0;
+    }
+    words[at++] = model.trackHeading[e] ?? 0;
+    words[at++] = checkNetworkWord(model.trackYPlates[e] ?? 0, "height") >>> 0;
+    words[at++] = checkNetworkId((model.trackInstance[e] ?? -1) >>> 0, "instance");
+  }
+  return at;
+}
+
 export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
   writeNetworkCoefficients(words, at, pose.position);
   words[at + NETWORK_POSITION_WORDS] = pose.heading;
@@ -518,6 +553,7 @@ export interface LayoutExports {
   readonly brr_layout_support_clear: Call;
   readonly brr_layout_support_holdees: Call;
   readonly brr_layout_support_settle: Call;
+  readonly brr_layout_edits: Call;
   readonly brr_layout_volumes_new: Call;
   readonly brr_layout_volumes_drop: Call;
   readonly brr_layout_volumes_load: Call;
@@ -680,6 +716,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_support_clear",
   "brr_layout_support_holdees",
   "brr_layout_support_settle",
+  "brr_layout_edits",
   "brr_layout_volumes_new",
   "brr_layout_volumes_drop",
   "brr_layout_volumes_load",
@@ -879,6 +916,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_support_clear: take("brr_layout_support_clear"),
     brr_layout_support_holdees: take("brr_layout_support_holdees"),
     brr_layout_support_settle: take("brr_layout_support_settle"),
+    brr_layout_edits: take("brr_layout_edits"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
     brr_layout_network_remove: take("brr_layout_network_remove"),
@@ -1305,6 +1343,21 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   overlap: 2,
 };
 
+export type EditCheckOp = "strand" | "support" | "keeps" | "holders" | "partners";
+
+const EDIT_CHECK_OP: Readonly<Record<EditCheckOp, number>> = {
+  strand: 0,
+  support: 1,
+  keeps: 2,
+  holders: 3,
+  partners: 4,
+};
+
+export interface EditsStaging {
+  words: Uint32Array;
+  at: number;
+}
+
 export const CHECK_ANSWER = {
   votes: 0,
   accepted: 1,
@@ -1648,6 +1701,7 @@ export class LayoutKernel {
   private candidateBuffer: ArrayBuffer | null = null;
   private floatView = new Float64Array(0);
   private wordView = new Uint32Array(0);
+  private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
   private mirrored: KernelShapes | null = null;
   private shapesSent = 0;
@@ -1873,6 +1927,13 @@ export class LayoutKernel {
     );
     if (joins < 0) throw this.failure(joins);
     return joins;
+  }
+
+  settleMemory(): void {
+    this.memoryWords();
+    this.memoryInts();
+    this.memoryFloats();
+    this.viewMemory();
   }
 
   private memoryWords(): Uint32Array {
@@ -3289,6 +3350,19 @@ export class LayoutKernel {
     for (let h = 0; h < count; h++) this.wordView[at + h] = holders[h] ?? 0;
     const status = this.exports.brr_layout_support_set(node, anchored ? 1 : 0, count);
     if (status < 0) throw this.failure(status);
+  }
+
+  editsStaging(length: number): EditsStaging {
+    const staging = this.editsStaged;
+    staging.at = this.reserveWords(length);
+    staging.words = this.wordView;
+    return staging;
+  }
+
+  edits(op: EditCheckOp, length: number): number {
+    const status = this.exports.brr_layout_edits(EDIT_CHECK_OP[op], length);
+    if (status < 0) throw this.failure(status);
+    return status;
   }
 
   supportRemove(node: number): void {
