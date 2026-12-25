@@ -134,7 +134,7 @@ fn framed_cells(source: &str) -> Framed {
         .as_ref()
         .expect("an origin frame gives a lattice");
     let cells = baker
-        .cover(&framed.instances, Some(lattice), CoverShard::WHOLE)
+        .cover(&framed.instances, &drawn, Some(lattice), CoverShard::WHOLE)
         .expect("the cover fits")
         .cells
         .expect("a lattice gives cells");

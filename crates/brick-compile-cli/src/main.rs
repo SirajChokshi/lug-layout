@@ -1511,8 +1511,14 @@ fn run(args: &Args) -> Result<(), String> {
             )
             .map_err(|e| format!("{file}: {e}"))?;
             let whole = overlay.instances;
+            let whole_shapes = whole
+                .iter()
+                .map(|instance| overlay_baker.lattice_shape(&instance.part))
+                .collect::<Result<Vec<LatticeShape>, _>>()
+                .map_err(|e| format!("{file}: {e}"))?;
+            let drawn: Vec<&LatticeShape> = whole_shapes.iter().collect();
             let whole_cover = overlay_baker
-                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .cover(&whole, &drawn, lattice.as_ref(), CoverShard::WHOLE)
                 .map_err(|e| format!("{file}: {e}"))?;
             let mut whole_lattice = lattice_json.clone();
             if let Some(lattice) = &lattice {
