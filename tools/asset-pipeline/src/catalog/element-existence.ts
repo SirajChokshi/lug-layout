@@ -8,7 +8,8 @@ import {
 import type { CsvRecord } from "./csv.ts";
 import type { InventoryColorCounts } from "./library-parts.ts";
 
-const RELAXED_RELATIONS = ["P", "M"] as const;
+export const MOULD_RELATION = "M";
+const RELAXED_RELATIONS = ["P", MOULD_RELATION] as const;
 type RelaxedRelation = (typeof RELAXED_RELATIONS)[number];
 
 export interface ElementExistenceInputs {
@@ -38,17 +39,16 @@ interface ListedPart {
   readonly family: string | null;
 }
 
-function isRelaxed(type: string): type is RelaxedRelation {
-  return RELAXED_RELATIONS.some((relation) => relation === type);
-}
-
 export class RelaxedFamilies {
   private readonly parent = new Map<string, string>();
   private readonly nodes = new Set<string>();
 
-  constructor(relationships: ReadonlyArray<CsvRecord>) {
+  constructor(
+    relationships: ReadonlyArray<CsvRecord>,
+    relations: ReadonlyArray<RelaxedRelation> = RELAXED_RELATIONS,
+  ) {
     for (const row of relationships) {
-      if (!isRelaxed(row["rel_type"] ?? "")) continue;
+      if (!relations.some((relation) => relation === row["rel_type"])) continue;
       this.join(row["child_part_num"] ?? "", row["parent_part_num"] ?? "");
     }
   }

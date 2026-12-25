@@ -9,12 +9,12 @@ import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
+import { importUsersBricks } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const SETTLE_FRAMES = 10_000;
 const STAGE_READ_WINDOWS = 5;
 const STAGE_READ_WINDOW_CALLS = 1_000;
@@ -31,27 +31,6 @@ interface HeldEditor {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-function usersModel(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      `0 ${name}, a user's own model`,
-      `0 Name: ${name}`,
-      "0 Author: lug-layout test",
-      `0 !LICENSE ${LICENSE}`,
-      ...lines,
-      "",
-    ].join("\n"),
-  );
-}
-
-async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  return item;
-}
 
 async function startEditor(): Promise<HeldEditor> {
   let scheduled: FrameRequestCallback | null = null;
@@ -95,21 +74,17 @@ async function startEditor(): Promise<HeldEditor> {
 async function holdingUsersBrickOverTheirBaseplate(): Promise<HeldEditor> {
   const held = await startEditor();
   const { editor, backend } = held;
-  const baseplate = await importUserFile(
-    editor,
-    "my-baseplate.ldr",
-    usersModel("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
-  );
+  const baseplate = await importUsersBricks(editor, "my-baseplate.ldr", [
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ]);
   await chosen(editor, baseplate);
   editor.chooseItem(baseplate);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  const brick = await importUserFile(
-    editor,
-    "my-brick.ldr",
-    usersModel("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
+  const brick = await importUsersBricks(editor, "my-brick.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  ]);
   await chosen(editor, brick);
   return held;
 }
