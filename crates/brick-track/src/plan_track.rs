@@ -345,6 +345,133 @@ struct PlacedEnd {
     position: Field,
 }
 
+struct Turn {
+    along: Field,
+    across: Field,
+}
+
+impl Turn {
+    fn new(heading: i64) -> Turn {
+        let heading = normalize_heading(heading);
+        Turn {
+            along: wide(&unit(heading)),
+            across: wide(&unit(heading + QUARTER_TURN)),
+        }
+    }
+
+    fn apply(&self, [px, pz]: [i64; 2], one: &BigInt) -> Field {
+        wide_add(
+            &wide_scale(&self.along, &(BigInt::from(px) * one)),
+            &wide_scale(&self.across, &(BigInt::from(pz) * one)),
+        )
+    }
+}
+
+fn origin(pose: &Pose16, units_per_ldu: i64, one: &BigInt) -> Field {
+    wide_scale(
+        &wide(&pose.position),
+        &(BigInt::from(STUD_LDU) * BigInt::from(units_per_ldu) * one),
+    )
+}
+
+fn placed_side(
+    placed: &Placed,
+    axis: Axis,
+    goal: f64,
+    target: impl FnOnce() -> BigInt,
+) -> Ordering {
+    let (value, error) = match axis {
+        Axis::X => (placed.x, placed.x_error),
+        Axis::Z => (placed.z, placed.z_error),
+    };
+    let goal_error = ROUNDING * goal.abs() * 4.0;
+    let difference = value - goal;
+    let spread = error + goal_error + ROUNDING * (value.abs() + goal.abs());
+    if difference > spread {
+        return Ordering::Greater;
+    }
+    if difference < -spread {
+        return Ordering::Less;
+    }
+    match axis {
+        Axis::X => real_sign(&wide_subtract(
+            &placed.exact,
+            &wide_plane(target(), BigInt::from(0)),
+        )),
+        Axis::Z => imaginary_sign(&wide_subtract(
+            &placed.exact,
+            &wide_plane(BigInt::from(0), target()),
+        )),
+    }
+}
+
+fn strictly_inside(outline: &Outline, [px, pz]: [i128; 2]) -> bool {
+    let mut winding: i64 = 0;
+    for edge in &outline.edges {
+        let [ax, az] = outline.points[edge.from].map(i128::from);
+        let [bx, bz] = outline.points[edge.to].map(i128::from);
+        let side = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        if side == 0 && ax.min(bx) <= px && px <= ax.max(bx) && az.min(bz) <= pz && pz <= az.max(bz)
+        {
+            return false;
+        }
+        let a_above = az > pz;
+        let b_above = bz > pz;
+        if a_above == b_above {
+            continue;
+        }
+        if b_above && side > 0 {
+            winding += i64::from(edge.weight);
+        } else if a_above && side < 0 {
+            winding -= i64::from(edge.weight);
+        }
+    }
+    winding != 0
+}
+
+fn interior_point(outline: &Outline) -> Option<[i64; 2]> {
+    if outline.units_per_ldu < 2 || !outline.coherent() {
+        return None;
+    }
+    if strictly_inside(outline, [0, 0]) {
+        return Some([0, 0]);
+    }
+    let low = outline.points.iter().map(|point| point[1]).min()?;
+    let high = outline.points.iter().map(|point| point[1]).max()?;
+    let mut z = low + (high - low) / 2;
+    while outline.points.iter().any(|point| point[1] == z) {
+        z += 1;
+    }
+    let mut crossings: Vec<(f64, i64)> = outline
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let [ax, az] = outline.points[edge.from];
+            let [bx, bz] = outline.points[edge.to];
+            ((az > z) != (bz > z)).then(|| {
+                let t = (z - az) as f64 / (bz - az) as f64;
+                let weight = i64::from(edge.weight);
+                (
+                    ax as f64 + t * (bx - ax) as f64,
+                    if bz > z { weight } else { -weight },
+                )
+            })
+        })
+        .collect();
+    crossings.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut winding = 0;
+    let mut widest: Option<(f64, f64)> = None;
+    for pair in crossings.windows(2) {
+        winding += pair[0].1;
+        let width = pair[0].0 - pair[1].0;
+        if winding != 0 && widest.is_none_or(|(most, _)| width > most) {
+            widest = Some((width, (pair[0].0 + pair[1].0) / 2.0));
+        }
+    }
+    let x = libm::round(widest?.1) as i64;
+    strictly_inside(outline, [i128::from(x), i128::from(z)]).then_some([x, z])
+}
+
 struct Posed<'a> {
     outline: &'a Outline,
     lattice: &'a Lattice,
@@ -360,23 +487,27 @@ struct Probe {
 
 impl<'a> Posed<'a> {
     fn new(outline: &'a Outline, pose: &Pose16, lattice: &'a Lattice) -> Posed<'a> {
-        let heading = normalize_heading(pose.heading);
-        let per_ldu = BigInt::from(outline.units_per_ldu);
         let one = lattice.one();
-        let origin = wide_scale(
-            &wide(&pose.position),
-            &(BigInt::from(STUD_LDU) * &per_ldu * &one),
-        );
-        let along = wide(&unit(heading));
-        let across = wide(&unit(heading + QUARTER_TURN));
-        let vertices: Vec<Placed> = outline
+        let turn = Turn::new(pose.heading);
+        let offsets: Vec<Field> = outline
             .points
             .iter()
-            .map(|&[px, pz]| {
-                let x = wide_scale(&along, &(BigInt::from(px) * &one));
-                let z = wide_scale(&across, &(BigInt::from(pz) * &one));
-                placed(wide_add(&origin, &wide_add(&x, &z)))
-            })
+            .map(|&point| turn.apply(point, &one))
+            .collect();
+        Self::placed_at(outline, pose, lattice, &offsets)
+    }
+
+    fn placed_at(
+        outline: &'a Outline,
+        pose: &Pose16,
+        lattice: &'a Lattice,
+        offsets: &[Field],
+    ) -> Posed<'a> {
+        let one = lattice.one();
+        let origin = origin(pose, outline.units_per_ldu, &one);
+        let vertices: Vec<Placed> = offsets
+            .iter()
+            .map(|offset| placed(wide_add(&origin, offset)))
             .collect();
         let end_step = BigInt::from(STUD_LDU) * &one;
         let ends = outline
@@ -424,31 +555,9 @@ impl<'a> Posed<'a> {
     }
 
     fn coordinate(&self, vertex: usize, axis: Axis, target: &BigInt) -> Ordering {
-        let v = &self.vertices[vertex];
-        let (value, error) = match axis {
-            Axis::X => (v.x, v.x_error),
-            Axis::Z => (v.z, v.z_error),
-        };
-        let goal = approximate(target);
-        let goal_error = ROUNDING * goal.abs() * 4.0;
-        let difference = value - goal;
-        let spread = error + goal_error + ROUNDING * (value.abs() + goal.abs());
-        if difference > spread {
-            return Ordering::Greater;
-        }
-        if difference < -spread {
-            return Ordering::Less;
-        }
-        match axis {
-            Axis::X => real_sign(&wide_subtract(
-                &v.exact,
-                &wide_plane(target.clone(), BigInt::from(0)),
-            )),
-            Axis::Z => imaginary_sign(&wide_subtract(
-                &v.exact,
-                &wide_plane(BigInt::from(0), target.clone()),
-            )),
-        }
+        placed_side(&self.vertices[vertex], axis, approximate(target), || {
+            target.clone()
+        })
     }
 
     fn orient(&self, a: usize, b: usize, px: &BigInt, pz: &BigInt) -> Ordering {
@@ -1015,6 +1124,7 @@ struct Prepared<'a> {
     pieces: &'a [LaidPiece],
     exact: OnceCell<ExactRegion>,
     exact_reach: OnceCell<ExactReach>,
+    reach_floats: OnceCell<ReachFloats>,
     float_grown: Option<Vec<Rect>>,
     grown_cover: RefCell<Cover>,
     reach: Option<ReachArea>,
@@ -1133,6 +1243,7 @@ impl<'a> Prepared<'a> {
             pieces,
             exact: OnceCell::new(),
             exact_reach: OnceCell::new(),
+            reach_floats: OnceCell::new(),
             grown_cover: RefCell::new(Cover::new(
                 float_grown
                     .as_deref()
@@ -1315,12 +1426,114 @@ impl<'a> Prepared<'a> {
             })
     }
 
-    fn outline_out_of_reach(&self, bounds: &Rect, posed: &Posed) -> bool {
+    fn reach_floats(&self) -> &ReachFloats {
+        self.reach_floats.get_or_init(|| {
+            let exact = self.exact();
+            let reach = self.exact_reach();
+            let corners = |rect: &ExactRect| {
+                [&rect.min_x, &rect.min_z, &rect.max_x, &rect.max_z].map(approximate)
+            };
+            ReachFloats {
+                tables: exact.tables.iter().map(corners).collect(),
+                strips: reach.strips.iter().map(corners).collect(),
+                centres: reach
+                    .centres
+                    .iter()
+                    .map(|(x, z)| [approximate(x), approximate(z)])
+                    .collect(),
+                radius: approximate(&reach.radius),
+            }
+        })
+    }
+
+    fn beyond_reach_at(&self, bounds: &Rect, point: &Placed, units_per_ldu: i64) -> bool {
         if self.reach.is_none() {
             return false;
         }
         let exact = self.exact();
         let reach = self.exact_reach();
+        let floats = self.reach_floats();
+        let unit = BigInt::from(units_per_ldu);
+        let unit_f = units_per_ldu as f64;
+        let side = |axis: Axis, goal: f64, target: &BigInt| {
+            placed_side(point, axis, goal * unit_f, || target * &unit)
+        };
+        let within = |goals: &[f64; 4], rect: &ExactRect| {
+            side(Axis::X, goals[0], &rect.min_x) == Ordering::Greater
+                && side(Axis::X, goals[2], &rect.max_x) == Ordering::Less
+                && side(Axis::Z, goals[1], &rect.min_z) == Ordering::Greater
+                && side(Axis::Z, goals[3], &rect.max_z) == Ordering::Less
+        };
+        let clear = |goals: &[f64; 4], rect: &ExactRect| {
+            side(Axis::X, goals[0], &rect.min_x) == Ordering::Less
+                || side(Axis::X, goals[2], &rect.max_x) == Ordering::Greater
+                || side(Axis::Z, goals[1], &rect.min_z) == Ordering::Less
+                || side(Axis::Z, goals[3], &rect.max_z) == Ordering::Greater
+        };
+        let bounds = exact_rect(&exact.lattice, *bounds);
+        let bound_goals =
+            [&bounds.min_x, &bounds.min_z, &bounds.max_x, &bounds.max_z].map(approximate);
+        within(&bound_goals, &bounds)
+            && floats
+                .strips
+                .iter()
+                .zip(&reach.strips)
+                .all(|(goals, strip)| clear(goals, strip))
+            && floats
+                .tables
+                .iter()
+                .zip(&exact.tables)
+                .any(|(goals, table)| within(goals, table))
+            && (0..reach.centres.len()).all(|k| self.beyond_disk(point, k, &unit, unit_f))
+    }
+
+    fn beyond_disk(&self, point: &Placed, k: usize, unit: &BigInt, unit_f: f64) -> bool {
+        let floats = self.reach_floats();
+        let [cx, cz] = floats.centres[k].map(|value| value * unit_f);
+        let radius = floats.radius * unit_f;
+        let gap = |value: f64, error: f64, goal: f64| {
+            (
+                (value - goal).abs(),
+                error + ROUNDING * goal.abs() * 4.0 + ROUNDING * (value.abs() + goal.abs()),
+            )
+        };
+        let (dx, ex) = gap(point.x, point.x_error, cx);
+        let (dz, ez) = gap(point.z, point.z_error, cz);
+        let radius_error = ROUNDING * radius.abs() * 4.0;
+        let low_x = (dx - ex).max(0.0);
+        let low_z = (dz - ez).max(0.0);
+        let near = (low_x * low_x + low_z * low_z) * (1.0 - ROUNDING);
+        let far = ((dx + ex) * (dx + ex) + (dz + ez) * (dz + ez)) * (1.0 + ROUNDING);
+        let low_radius = (radius - radius_error).max(0.0);
+        let high_radius = radius + radius_error;
+        if near > high_radius * high_radius * (1.0 + ROUNDING) {
+            return true;
+        }
+        if far <= low_radius * low_radius * (1.0 - ROUNDING) {
+            return false;
+        }
+        let reach = self.exact_reach();
+        let (centre_x, centre_z) = &reach.centres[k];
+        let gap = wide_subtract(&point.exact, &wide_plane(centre_x * unit, centre_z * unit));
+        let squared = wide_multiply(&wide_conjugate(&gap), &gap);
+        let radius = &reach.radius * unit;
+        real_sign(&wide_subtract(
+            &squared,
+            &wide_plane(&radius * &radius, BigInt::from(0)),
+        )) == Ordering::Greater
+    }
+
+    fn outline_out_of_reach<'o>(
+        &self,
+        bounds: &Rect,
+        mut posed: impl FnMut() -> Posed<'o>,
+    ) -> bool {
+        if self.reach.is_none() {
+            return false;
+        }
+        let exact = self.exact();
+        let reach = self.exact_reach();
+        let built = OnceCell::new();
         uncovered_areas(&exact_rect(&exact.lattice, *bounds), &reach.strips)
             .iter()
             .any(|piece| {
@@ -1328,12 +1541,19 @@ impl<'a> Prepared<'a> {
                     overlaps(table, piece) && {
                         let clip = clipped(piece, table);
                         has_area(&clip)
-                            && posed.meets(&clip)
                             && !disks_cover(&clip, &reach.centres, &reach.radius)
+                            && built.get_or_init(&mut posed).meets(&clip)
                     }
                 })
             })
     }
+}
+
+struct ReachFloats {
+    tables: Vec<[f64; 4]>,
+    strips: Vec<[f64; 4]>,
+    centres: Vec<[f64; 2]>,
+    radius: f64,
 }
 
 struct ExactReach {
@@ -1466,12 +1686,23 @@ fn region_values(region: &PlanRegion, pieces: &[LaidPiece]) -> Vec<f64> {
 
 struct Locals {
     bounds: Vec<[Option<Rect>; 16]>,
+    turned: Vec<[Option<TurnedOutline>; 16]>,
+    interiors: Vec<Option<Option<[i64; 2]>>>,
+}
+
+#[derive(Clone)]
+struct TurnedOutline {
+    one: BigInt,
+    offsets: Vec<Field>,
+    interior: Option<Field>,
 }
 
 impl Locals {
     fn new(outlines: usize) -> Locals {
         Locals {
             bounds: vec![[None; 16]; outlines],
+            turned: vec![std::array::from_fn(|_| None); outlines],
+            interiors: vec![None; outlines],
         }
     }
 
@@ -1479,6 +1710,61 @@ impl Locals {
         let turn = normalize_heading(heading) as usize;
         let slot = &mut self.bounds[index][turn];
         *slot.get_or_insert_with(|| local_bounds(outline, heading))
+    }
+
+    fn turned(
+        &mut self,
+        index: usize,
+        outline: &Outline,
+        heading: i64,
+        one: &BigInt,
+    ) -> &TurnedOutline {
+        let interior = *self.interiors[index].get_or_insert_with(|| interior_point(outline));
+        let slot = &mut self.turned[index][normalize_heading(heading) as usize];
+        if slot.as_ref().is_some_and(|turned| turned.one != *one) {
+            *slot = None;
+        }
+        slot.get_or_insert_with(|| {
+            let turn = Turn::new(heading);
+            TurnedOutline {
+                one: one.clone(),
+                offsets: outline
+                    .points
+                    .iter()
+                    .map(|&point| turn.apply(point, one))
+                    .collect(),
+                interior: interior.map(|point| turn.apply(point, one)),
+            }
+        })
+    }
+
+    fn posed<'a>(
+        &mut self,
+        index: usize,
+        outline: &'a Outline,
+        pose: &Pose16,
+        lattice: &'a Lattice,
+    ) -> Posed<'a> {
+        let turned = self.turned(index, outline, pose.heading, &lattice.one());
+        Posed::placed_at(outline, pose, lattice, &turned.offsets)
+    }
+
+    fn interior(
+        &mut self,
+        index: usize,
+        outline: &Outline,
+        pose: &Pose16,
+        lattice: &Lattice,
+    ) -> Option<Placed> {
+        let one = lattice.one();
+        let interior = self
+            .turned(index, outline, pose.heading, &one)
+            .interior
+            .as_ref()?;
+        Some(placed(wide_add(
+            &origin(pose, outline.units_per_ldu, &one),
+            interior,
+        )))
     }
 }
 
@@ -1563,7 +1849,7 @@ fn fast_seams(
             }
         }
         if joint {
-            continue;
+            return None;
         }
         let (low, high) = match seam.along {
             Axis::X => (hull.x.lo(), hull.x.hi()),
@@ -1638,7 +1924,12 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
         found |= CROSSES_SEAM;
     }
     if !(on_tables && seam_free && meets_fast.is_some()) {
-        let posed = Posed::new(outline, &piece.pose, &prepared.exact().lattice);
+        let posed = locals.posed(
+            piece.outline,
+            outline,
+            &piece.pose,
+            &prepared.exact().lattice,
+        );
         if on_tables && meets_fast.is_none() && !posed.entirely_off(prepared) {
             found |= MEETS_TABLE;
         }
@@ -1656,10 +1947,24 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
         }
     }
     if !prepared.in_reach(&piece.bounds)
-        && prepared.outline_out_of_reach(
-            &piece.bounds,
-            &Posed::new(outline, &piece.pose, &prepared.exact().lattice),
-        )
+        && (locals
+            .interior(
+                piece.outline,
+                outline,
+                &piece.pose,
+                &prepared.exact().lattice,
+            )
+            .is_some_and(|point| {
+                prepared.beyond_reach_at(&piece.bounds, &point, outline.units_per_ldu)
+            })
+            || prepared.outline_out_of_reach(&piece.bounds, || {
+                locals.posed(
+                    piece.outline,
+                    outline,
+                    &piece.pose,
+                    &prepared.exact().lattice,
+                )
+            }))
     {
         found |= OUT_OF_REACH;
     }
@@ -1939,10 +2244,9 @@ pub fn laid_outline_reach(
             Some(u32::from(prepared.iter().any(|region| {
                 !piece.bounds.finite()
                     || (!region.in_reach(&piece.bounds)
-                        && region.outline_out_of_reach(
-                            &piece.bounds,
-                            &Posed::new(outline, &piece.pose, &region.exact().lattice),
-                        ))
+                        && region.outline_out_of_reach(&piece.bounds, || {
+                            Posed::new(outline, &piece.pose, &region.exact().lattice)
+                        }))
             })))
         })
         .collect()
@@ -2234,6 +2538,470 @@ mod tests {
         }
         assert!(disks_cover(&area, &centres, &radius));
         assert!(!disks_cover(&area, &centres, &(&radius - 1)));
+    }
+
+    struct Random(u64);
+
+    impl Random {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn between(&mut self, low: i64, high: i64) -> i64 {
+            low + (self.next() % (high - low + 1) as u64) as i64
+        }
+    }
+
+    fn ring(points: &mut Vec<[i64; 2]>, edges: &mut Vec<OutlineEdge>, corners: &[[i64; 2]]) {
+        let start = points.len();
+        points.extend_from_slice(corners);
+        edges.extend((0..corners.len()).map(|i| OutlineEdge {
+            from: start + i,
+            to: start + (i + 1) % corners.len(),
+            weight: 1,
+        }));
+    }
+
+    fn any_outline(random: &mut Random, unit: i64, kind: usize) -> Outline {
+        let (long, wide) = if kind == 2 {
+            (random.between(40, 320), random.between(20, 120))
+        } else {
+            (random.between(20, 60), random.between(10, 30))
+        };
+        let (x, z) = match kind {
+            0 => (-long / 2, 0),
+            1 => (random.between(5, 40), random.between(-10, 10)),
+            _ => (random.between(-200, 60), random.between(-60, 60)),
+        };
+        let shape = if kind == 0 { 0 } else { random.between(0, 2) };
+        let mut points = Vec::new();
+        let mut edges = Vec::new();
+        let corners: Vec<[i64; 2]> = if shape == 1 {
+            vec![
+                [x, z - wide],
+                [x + long, z - wide],
+                [x + long, z],
+                [x + long / 2, z],
+                [x + long / 2, z + wide],
+                [x, z + wide],
+            ]
+        } else {
+            vec![
+                [x, z - wide],
+                [x + long, z - wide],
+                [x + long, z + wide],
+                [x, z + wide],
+            ]
+        };
+        let scaled = |corners: &[[i64; 2]]| -> Vec<[i64; 2]> {
+            corners
+                .iter()
+                .map(|&[px, pz]| [px * unit, pz * unit])
+                .collect()
+        };
+        ring(&mut points, &mut edges, &scaled(&corners));
+        if shape == 2 {
+            let hole = [
+                [x + long / 4, z - wide / 2],
+                [x + long / 4, z + wide / 2],
+                [x + 3 * long / 4, z + wide / 2],
+                [x + 3 * long / 4, z - wide / 2],
+            ];
+            ring(&mut points, &mut edges, &scaled(&hole));
+        }
+        Outline {
+            units_per_ldu: unit,
+            points,
+            edges,
+            ends: Vec::new(),
+        }
+    }
+
+    struct AnyRegion {
+        region: PlanRegion,
+        midline: Option<(Rect, i64)>,
+    }
+
+    fn any_region(random: &mut Random) -> AnyRegion {
+        let meeting = random.between(0, 2) == 0;
+        let limit = if meeting {
+            random.between(5, 30) * 20
+        } else {
+            random.between(100, 600)
+        };
+        let tables: Vec<Rect> = (0..random.between(1, 3))
+            .map(|k| {
+                let x = 1000 + k * 1600;
+                let z = 1000 + random.between(-5, 5) * 20;
+                let depth = if meeting && k == 0 {
+                    2 * limit
+                } else {
+                    random.between(600, 2000)
+                };
+                rect(
+                    x as f64,
+                    z as f64,
+                    (x + random.between(600, 1500)) as f64,
+                    (z + depth) as f64,
+                )
+            })
+            .collect();
+        let free = tables
+            .iter()
+            .enumerate()
+            .flat_map(|(k, table)| {
+                [
+                    (k, Axis::X, table.min_z, table.min_x, table.max_x),
+                    (k, Axis::X, table.max_z, table.min_x, table.max_x),
+                    (k, Axis::Z, table.min_x, table.min_z, table.max_z),
+                    (k, Axis::Z, table.max_x, table.min_z, table.max_z),
+                ]
+            })
+            .filter_map(|(k, along, line, from, to)| {
+                if meeting && k == 0 && along == Axis::X {
+                    return Some(Edge {
+                        along,
+                        line,
+                        from,
+                        to,
+                    });
+                }
+                let span = (to - from) as i64;
+                (random.between(0, 2) > 0).then(|| Edge {
+                    along,
+                    line,
+                    from: from + random.between(0, span * 2 / 5) as f64,
+                    to: to - random.between(0, span * 2 / 5) as f64,
+                })
+            })
+            .collect();
+        let half = if meeting {
+            0.0
+        } else {
+            0.5 * random.between(0, 1) as f64
+        };
+        AnyRegion {
+            midline: meeting.then(|| (tables[0], limit)),
+            region: PlanRegion {
+                room: rect(0.0, 0.0, 8000.0, 8000.0),
+                tables,
+                obstacles: Vec::new(),
+                seams: Vec::new(),
+                overhang_ldu: 0.0,
+                reach: Some(Reach {
+                    limit_ldu: limit as f64 + half,
+                    free,
+                }),
+            },
+        }
+    }
+
+    fn any_piece(random: &mut Random, outlines: &[Outline], any: &AnyRegion) -> LaidPiece {
+        let region = &any.region;
+        let mut index = random.between(0, outlines.len() as i64 - 1) as usize;
+        let table = region.tables[random.between(0, region.tables.len() as i64 - 1) as usize];
+        let mut position = [0; 8];
+        position[0] = random.between(table.min_x as i64 / 20 - 8, table.max_x as i64 / 20 + 8);
+        position[4] = random.between(table.min_z as i64 / 20 - 8, table.max_z as i64 / 20 + 8);
+        let reach = region.reach.as_ref().filter(|reach| !reach.free.is_empty());
+        let on_midline = any.midline.filter(|_| random.between(0, 3) == 0);
+        if let Some((table, limit)) = on_midline {
+            index = 0;
+            position[0] = random.between(table.min_x as i64 / 20 + 3, table.max_x as i64 / 20 - 3);
+            position[4] = (table.min_z as i64 + limit) / 20;
+        } else if let Some(reach) = reach.filter(|_| random.between(0, 1) == 1) {
+            let edge = &reach.free[random.between(0, reach.free.len() as i64 - 1) as usize];
+            let limit = reach.limit_ldu as i64;
+            let past = random.between(0, 2);
+            let along = match past {
+                0 => random.between(edge.from as i64, edge.to as i64),
+                1 => edge.from as i64 - random.between(0, limit),
+                _ => edge.to as i64 + random.between(0, limit),
+            };
+            let spread = if past == 0 { limit + 200 } else { limit / 2 };
+            let across = edge.line as i64 + random.between(-spread, spread);
+            let (x, z) = match edge.along {
+                Axis::X => (along, across),
+                Axis::Z => (across, along),
+            };
+            position[0] = x / 20;
+            position[4] = z / 20;
+        }
+        if on_midline.is_none() && random.between(0, 1) == 1 {
+            for coefficient in [1, 2, 3, 5, 6, 7] {
+                position[coefficient] = random.between(-3, 3);
+            }
+        }
+        let heading = random.between(0, 15);
+        let outline = &outlines[index];
+        let (x, z, _) = studs_float(&position);
+        let angle = heading as f64 * std::f64::consts::FRAC_PI_8;
+        let (cos, sin) = (libm::cos(angle), libm::sin(angle));
+        let unit = outline.units_per_ldu as f64;
+        let placed: Vec<(f64, f64)> = outline
+            .points
+            .iter()
+            .map(|&[px, pz]| {
+                let (px, pz) = (px as f64 / unit, pz as f64 / unit);
+                (x + px * cos - pz * sin, z + px * sin + pz * cos)
+            })
+            .collect();
+        let margin = random.between(-10, 60) as f64;
+        let low =
+            |pick: fn(&(f64, f64)) -> f64| placed.iter().map(pick).fold(f64::INFINITY, f64::min);
+        let high = |pick: fn(&(f64, f64)) -> f64| {
+            placed.iter().map(pick).fold(f64::NEG_INFINITY, f64::max)
+        };
+        LaidPiece {
+            outline: index,
+            pose: Pose16::new(position, heading),
+            bounds: rect(
+                (low(|p| p.0) - margin).floor(),
+                (low(|p| p.1) - margin).floor(),
+                (high(|p| p.0) + margin).ceil(),
+                (high(|p| p.1) + margin).ceil(),
+            ),
+        }
+    }
+
+    #[test]
+    fn reach_read_from_a_point_inside_the_outline_agrees_with_the_exact_outline() {
+        let mut random = Random(0x5eed_7ac4_0b1e_c7ed);
+        let (mut beyond, mut accepted) = (0, 0);
+        for round in 0..128 {
+            let any = any_region(&mut random);
+            let region = &any.region;
+            let unit = if round % 2 == 0 { UNIT } else { 1_000_000 };
+            let outlines: Vec<Outline> = (0..3)
+                .map(|kind| any_outline(&mut random, unit, kind))
+                .collect();
+            let pieces: Vec<LaidPiece> = (0..48)
+                .map(|_| any_piece(&mut random, &outlines, &any))
+                .collect();
+            let together =
+                laid_findings(std::slice::from_ref(region), &outlines, &pieces).unwrap_or_default();
+            let prepared = Prepared::new(region, &pieces);
+            let lattice = &prepared.exact().lattice;
+            let mut locals = Locals::new(outlines.len());
+            for (piece, found) in pieces.iter().zip(&together) {
+                let outline = &outlines[piece.outline];
+                let exact = prepared.outline_out_of_reach(&piece.bounds, || {
+                    Posed::new(outline, &piece.pose, lattice)
+                });
+                let accept = locals
+                    .interior(piece.outline, outline, &piece.pose, lattice)
+                    .is_some_and(|point| {
+                        prepared.beyond_reach_at(&piece.bounds, &point, outline.units_per_ldu)
+                    });
+                assert!(!accept || exact, "round {round}: {piece:?}");
+                assert_eq!(
+                    found & OUT_OF_REACH != 0,
+                    !prepared.in_reach(&piece.bounds) && exact,
+                    "round {round}: {piece:?}"
+                );
+                assert_eq!(
+                    *found,
+                    laid_piece_findings(
+                        region,
+                        outline,
+                        &LaidPiece {
+                            outline: 0,
+                            ..*piece
+                        }
+                    ),
+                    "round {round}: {piece:?}"
+                );
+                beyond += usize::from(exact);
+                accepted += usize::from(accept);
+            }
+        }
+        assert!(
+            accepted * 2 > beyond && accepted < beyond,
+            "{accepted} of {beyond} beyond reach read from the inner point"
+        );
+    }
+
+    fn reach_edges() -> PlanRegion {
+        let edge = |along, line, from, to| Edge {
+            along,
+            line,
+            from,
+            to,
+        };
+        PlanRegion {
+            room: rect(-1000.0, -1000.0, 5000.0, 5000.0),
+            tables: vec![rect(0.0, 0.0, 4000.0, 4000.0)],
+            obstacles: Vec::new(),
+            seams: Vec::new(),
+            overhang_ldu: 0.0,
+            reach: Some(Reach {
+                limit_ldu: 400.0,
+                free: vec![
+                    edge(Axis::Z, 1000.0, 1000.0, 3000.0),
+                    edge(Axis::X, 3000.0, 2000.0, 3500.0),
+                ],
+            }),
+        }
+    }
+
+    #[test]
+    fn the_reach_accept_is_exact_on_strip_bound_and_disk_edges() {
+        let region = reach_edges();
+        let prepared = Prepared::new(&region, &[]);
+        let one = prepared.exact().lattice.one();
+        let scale = &one * UNIT;
+        let ldu = |value: i64| BigInt::from(value) * &scale;
+        let beyond = |bounds: Rect, x: BigInt, z: BigInt| {
+            prepared.beyond_reach_at(&bounds, &placed(wide_plane(x, z)), UNIT)
+        };
+        let around = |x: i64, z: i64| {
+            rect(
+                x as f64 - 100.0,
+                z as f64 - 100.0,
+                x as f64 + 100.0,
+                z as f64 + 100.0,
+            )
+        };
+        for (bounds, [x, z], [out_x, out_z]) in [
+            (around(600, 2000), [600, 2000], [-1, 0]),
+            (around(1400, 2000), [1400, 2000], [1, 0]),
+            (around(2750, 2600), [2750, 2600], [0, -1]),
+            (around(2750, 3400), [2750, 3400], [0, 1]),
+            (rect(2000.0, 1400.0, 2100.0, 1600.0), [2000, 1500], [1, 0]),
+            (rect(1900.0, 1400.0, 2000.0, 1600.0), [2000, 1500], [-1, 0]),
+            (rect(1900.0, 1500.0, 2100.0, 1600.0), [2000, 1500], [0, 1]),
+            (rect(1900.0, 1400.0, 2100.0, 1500.0), [2000, 1500], [0, -1]),
+        ] {
+            let (x, z) = (ldu(x), ldu(z));
+            assert!(
+                !beyond(bounds, x.clone(), z.clone()),
+                "on the edge at {x}, {z}"
+            );
+            assert!(
+                beyond(bounds, &x + out_x, &z + out_z),
+                "a step beyond {x}, {z}"
+            );
+            assert!(
+                !beyond(bounds, &x - out_x, &z - out_z),
+                "a step back from {x}, {z}"
+            );
+        }
+        let reach = prepared.exact_reach();
+        let centre = (BigInt::from(1000) * &one, BigInt::from(1000) * &one);
+        let k = (0..reach.centres.len())
+            .find(|&k| reach.centres[k] == centre)
+            .unwrap_or_default();
+        let unit = BigInt::from(UNIT);
+        let beyond_disk = |offset: Field| {
+            let point = placed(wide_add(&wide_plane(ldu(1000), ldu(1000)), &offset));
+            prepared.beyond_disk(&point, k, &unit, UNIT as f64)
+        };
+        let [x, z] = [ldu(-320), ldu(-240)];
+        assert!(!beyond_disk(wide_plane(x.clone(), z.clone())));
+        assert!(beyond_disk(wide_plane(&x - 1, z.clone())));
+        assert!(!beyond_disk(wide_plane(&x + 1, z)));
+        for turn in 0..16 {
+            let on_circle = |radius: BigInt| {
+                let mut offset: Field = std::array::from_fn(|_| BigInt::from(0));
+                offset[turn % 8] = if turn < 8 { radius } else { -radius };
+                offset
+            };
+            assert!(
+                !beyond_disk(on_circle(ldu(400))),
+                "on the circle at turn {turn}"
+            );
+            assert!(
+                beyond_disk(on_circle(ldu(400) + 1)),
+                "a step outside at turn {turn}"
+            );
+            assert!(
+                !beyond_disk(on_circle(ldu(400) - 1)),
+                "a step inside at turn {turn}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_coordinate_within_rounding_of_its_target_is_compared_exactly() {
+        let (mut p, mut q) = (BigInt::from(1), BigInt::from(1));
+        for _ in 0..40 {
+            (p, q) = (&p + 2 * &q, &p + &q);
+            let above = 2 * &q * &q > &p * &p;
+            for target in [BigInt::from(0), BigInt::from(1) << 40u32] {
+                let zero = || BigInt::from(0);
+                let along_x: Field = [
+                    &target - &p,
+                    zero(),
+                    q.clone(),
+                    zero(),
+                    zero(),
+                    zero(),
+                    -q.clone(),
+                    zero(),
+                ];
+                let along_z: Field = [
+                    zero(),
+                    zero(),
+                    q.clone(),
+                    zero(),
+                    &target - &p,
+                    zero(),
+                    q.clone(),
+                    zero(),
+                ];
+                for (axis, exact) in [(Axis::X, along_x), (Axis::Z, along_z)] {
+                    let point = placed(exact);
+                    let side =
+                        |goal: BigInt| placed_side(&point, axis, approximate(&goal), || goal);
+                    let expected = if above {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    };
+                    assert_eq!(side(target.clone()), expected, "q {q}");
+                    assert_eq!(side(&target + 1), Ordering::Less, "q {q}");
+                    assert_eq!(side(&target - 1), Ordering::Greater, "q {q}");
+                }
+            }
+        }
+    }
+
+    fn convex_outline(corners: &[[i64; 2]], unit: i64) -> Outline {
+        let mut points = Vec::new();
+        let mut edges = Vec::new();
+        ring(&mut points, &mut edges, corners);
+        Outline {
+            units_per_ldu: unit,
+            points,
+            edges,
+            ends: Vec::new(),
+        }
+    }
+
+    fn strictly_within_convex(corners: &[[i64; 2]], [px, pz]: [i64; 2]) -> bool {
+        let sides: Vec<i128> = (0..corners.len())
+            .map(|i| {
+                let [ax, az] = corners[i].map(i128::from);
+                let [bx, bz] = corners[(i + 1) % corners.len()].map(i128::from);
+                (bx - ax) * (i128::from(pz) - az) - (bz - az) * (i128::from(px) - ax)
+            })
+            .collect();
+        sides.iter().all(|&side| side > 0) || sides.iter().all(|&side| side < 0)
+    }
+
+    #[test]
+    fn the_point_read_for_reach_is_strictly_inside_its_outline_or_there_is_none() {
+        let origin_on_an_edge = [[0, -40], [320, -40], [320, 40], [0, 40]];
+        let point = interior_point(&convex_outline(&origin_on_an_edge, UNIT));
+        assert!(point.is_some_and(|point| strictly_within_convex(&origin_on_an_edge, point)));
+        let sliver = [[0, 0], [1, 0], [1000, 1000]];
+        let point = interior_point(&convex_outline(&sliver, UNIT));
+        assert!(point.is_none_or(|point| strictly_within_convex(&sliver, point)));
+        let around_origin = [[-40, -40], [40, -40], [40, 40], [-40, 40]];
+        assert_eq!(interior_point(&convex_outline(&around_origin, 1)), None);
     }
 
     #[test]
