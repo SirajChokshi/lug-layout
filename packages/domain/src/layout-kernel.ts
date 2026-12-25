@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 66;
+export const LAYOUT_PROTOCOL = 67;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -2175,6 +2175,7 @@ export interface KernelClosureBegin {
   readonly fewestPieces: number;
   readonly withinTurns: ReadonlyArray<ReadonlyArray<number>>;
   readonly asksClearing: boolean;
+  readonly arcLeftLdu?: number;
 }
 
 export type KernelClosureStatus =
@@ -4226,6 +4227,7 @@ export class LayoutKernel {
       begin.startOwner,
       begin.goalOwner,
       words.length,
+      begin.arcLeftLdu ?? Number.POSITIVE_INFINITY,
     );
     if (handle < 0) throw this.failure(handle);
     return handle;

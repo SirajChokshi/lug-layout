@@ -103,6 +103,13 @@ const USERS_SIDING = [
   "0 Author: Brick Railroad tests, a user's own run of 6 Studs Wide straights",
   ...[160, 480, 800, 1120].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 53401.dat`),
 ].join("\n");
+const USERS_MAIN_FILE = "my-long-main.ldr";
+const USERS_MAIN = [
+  "0 My long main",
+  `0 Name: ${USERS_MAIN_FILE}`,
+  "0 Author: Brick Railroad tests, a user's own long 9V main laid by hand",
+  ...Array.from({ length: 12 }, (_v, i) => `1 72 ${160 + 320 * i} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+].join("\n");
 const USERS_MILS_CORNER = new URL(
   "../../../test-fixtures/mils/my-mils-corner.ldr",
   import.meta.url,
@@ -1757,6 +1764,59 @@ it(
       expect(laidTurnouts(looped)).toHaveLength(1);
       expect(loop.outcome.change.lift).toHaveLength(2);
       expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke that leaves a main and comes back to it closes a passing loop with a switch at each end, every end joined exactly, on a generated double main and on a user's own main",
+  async () => {
+    const layouts: ReadonlyArray<
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>]
+    > = [
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, 12);
+          layLine(layout, [0, 32], 0, 12);
+          return Promise.resolve();
+        },
+        [
+          [24, 0.3],
+          [40, -30],
+          [120, -30],
+          [160, 0.3],
+        ],
+      ],
+      [
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        [
+          [24, 0.3],
+          [40, -30],
+          [120, -30],
+          [160, 0.3],
+        ],
+      ],
+      [
+        (layout) => laidAsTrack(layout, USERS_MAIN_FILE, USERS_MAIN),
+        [
+          [20, -0.3],
+          [44, 28],
+          [110, 28],
+          [150, -0.3],
+        ],
+      ],
+    ];
+    for (const [lay, points] of layouts) {
+      const layout = drawing(true);
+      await lay(layout);
+      const loop = stroke(layout, polyline(points));
+
+      expect(loop.view).toMatchObject({ closure: "exact", noFit: null });
+      expect(laidTurnouts(layout).map((turnout) => turnout.zStuds)).toEqual([0, 0]);
+      expect(loop.laid.filter(isTurnout)).toHaveLength(2);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+      expect(layout.coincidentEndIssues()).toBe(0);
     }
   },
   TIMEOUT_MS,
