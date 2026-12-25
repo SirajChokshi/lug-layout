@@ -571,6 +571,8 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return { tone: "warn", title: "Nothing laid", detail: LAYOUT_CHANGED };
     case "refused-layer":
       return { tone: "warn", title: "Nothing laid", detail: "layer locked or hidden" };
+    case "refused-piers":
+      return { tone: "warn", title: "Nothing laid", detail: "piers can't be built" };
     case "laid":
     case "joined":
     case null:

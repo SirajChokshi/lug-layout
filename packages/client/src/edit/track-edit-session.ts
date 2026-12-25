@@ -116,6 +116,7 @@ export type TrackCommitResult =
   | "refused-too-steep"
   | "refused-changed"
   | "refused-layer"
+  | "refused-piers"
   | "switch-straight"
   | "switch-branching";
 
@@ -352,6 +353,7 @@ export interface ITrackEditSession {
   setBuildPiers(on: boolean): void;
   abandonLay(): void;
   refuseOnLayer(): void;
+  refuseWithoutPiers(): void;
   raise(plates: number): number | null;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
@@ -1735,6 +1737,10 @@ export class TrackEditSession implements ITrackEditSession {
 
   refuseOnLayer(): void {
     this.lastCommit = "refused-layer";
+  }
+
+  refuseWithoutPiers(): void {
+    this.lastCommit = "refused-piers";
   }
 
   raise(plates: number): number | null {

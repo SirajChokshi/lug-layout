@@ -40486,6 +40486,32 @@ it("says before the click how many raised pieces it will build piers under, says
   expect(editor.snapshot().track?.unsupported).toBe(1);
 }, 180_000);
 
+it("says nothing was laid when a run's piers can't be built, instead of repeating the lay before it", async () => {
+  const { editor, backend, container } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(CURVE_PLATES);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  const before = editor.snapshot().track;
+  vi.spyOn(container.get(PART_BUNDLE_LOADER), "loadManifest").mockRejectedValue(
+    new Error("the part list didn't load"),
+  );
+  editor.setTrackBuildPiers(true);
+  editor.extendTrack("straight", 0);
+  await piersPlaced(editor);
+  const { track, catalogError } = editor.snapshot();
+
+  expect(before).toMatchObject({ lastCommit: "laid", pieces: 2 });
+  expect(catalogError).toContain("the part list didn't load");
+  expect(track?.pieces).toBe(before?.pieces);
+  expect(toolHints(editor.snapshot())).toMatchObject({
+    tone: "warn",
+    title: "Nothing laid",
+    detail: "piers can't be built",
+  });
+  expect(track?.lastCommit).toBe("refused-piers");
+}, 180_000);
+
 const CURVE_PLATES = 4;
 const FLAT_PIER = /^Track pier \d+ x \d+, \d+ plates, flat top$/u;
 
