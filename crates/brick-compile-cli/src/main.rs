@@ -11,6 +11,7 @@ use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
+use brick_compile::unseatable::{sites_of, unseatable, ConnectorSite, Unseatable, UnseatableSite};
 use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
@@ -189,6 +190,60 @@ fn base64_of(bytes: impl Iterator<Item = u8>) -> String {
     out
 }
 
+fn sites_json(sites: &[UnseatableSite]) -> Value {
+    Value::Array(
+        sites
+            .iter()
+            .map(|site| {
+                let mut value = json!({
+                    "male": site.male,
+                    "origin": site.origin,
+                    "axis": site.axis,
+                    "caps": site.caps,
+                    "slide": site.slide,
+                    "sections": site
+                        .sections
+                        .iter()
+                        .map(|section| json!({
+                            "code": section.code,
+                            "size": section.size,
+                            "length": section.length,
+                        }))
+                        .collect::<Vec<Value>>(),
+                });
+                if let (Some(group), Some(object)) = (&site.group, value.as_object_mut()) {
+                    object.insert("group".into(), json!(group));
+                }
+                value
+            })
+            .collect(),
+    )
+}
+
+fn with_unseatable(mut cells: Value, found: &Unseatable) -> Value {
+    if let Some(cells) = cells.as_object_mut() {
+        if !found.sites.is_empty() {
+            cells.insert(
+                "unseatable".into(),
+                json!({ "sites": sites_json(&found.sites) }),
+            );
+        }
+    }
+    cells
+}
+
+fn part_sites<L: Library, S: Library>(
+    extractor: &mut ConnectorExtractor<'_, L, S>,
+    extractions: &mut HashMap<String, Extraction>,
+    path: &str,
+) -> Vec<ConnectorSite> {
+    let faces: Vec<_> = published_faces(extraction(extractor, extractions, path))
+        .into_iter()
+        .map(|published| published.face)
+        .collect();
+    sites_of(&faces)
+}
+
 fn cover_json(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
@@ -243,6 +298,7 @@ fn part_cells<'s, L: Library>(
     shape_of: impl Fn(&str) -> Option<&'s LatticeShape>,
     reference: &str,
     color: u64,
+    sites: &[ConnectorSite],
 ) -> Result<Value, String> {
     let line = format!("1 {color} 0 0 0 1 0 0 0 1 0 0 0 1 {reference}\n");
     let baked =
@@ -261,7 +317,9 @@ fn part_cells<'s, L: Library>(
     let cover = baker
         .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
         .map_err(|e| format!("{reference}: {e}"))?;
-    Ok(cover_json(&cover)["cells"].clone())
+    let per_instance = vec![sites; baked.instances.len()];
+    let found = unseatable(&baked.instances, &per_instance);
+    Ok(with_unseatable(cover_json(&cover)["cells"].clone(), &found))
 }
 
 fn cover_summary(cover: &ModelCover) -> Value {
@@ -864,7 +922,11 @@ fn run(args: &Args) -> Result<(), String> {
         let id = entry["id"].as_str().ok_or("part id must be a string")?;
         let color = bake_color(entry).ok_or(format!("{id} has no display or produced colour"))?;
         let shape_of = |part: &str| part_index.get(part).and_then(|&index| shapes.get(index));
-        let cells = part_cells(&mut baker, shape_of, &format!("{id}.dat"), color)?;
+        let path = summary["path"]
+            .as_str()
+            .ok_or(format!("part summary {id} needs a path"))?;
+        let sites = part_sites(&mut extractor, &mut extractions, path);
+        let cells = part_cells(&mut baker, shape_of, &format!("{id}.dat"), color, &sites)?;
         if !cells.is_null() {
             summary["cells"] = cells;
         }
@@ -1061,6 +1123,7 @@ fn run(args: &Args) -> Result<(), String> {
             of_part.push(submodel_index(instance.submodel));
         }
         let mut faces_of_part: HashMap<usize, Vec<PartFace>> = HashMap::new();
+        let mut sites_of_part: HashMap<usize, Vec<ConnectorSite>> = HashMap::new();
         for &index in &instance_global_parts {
             if faces_of_part.contains_key(&index) {
                 continue;
@@ -1073,6 +1136,7 @@ fn run(args: &Args) -> Result<(), String> {
                 .filter_map(|published| PartFace::of(&published.face))
                 .collect();
             faces_of_part.insert(index, faces);
+            sites_of_part.insert(index, part_sites(&mut extractor, &mut extractions, path));
         }
         let drawn_faces: Vec<&[PartFace]> = instance_global_parts
             .iter()
@@ -1158,6 +1222,15 @@ fn run(args: &Args) -> Result<(), String> {
                 pair
             }
         };
+        let drawn_sites: Vec<&[ConnectorSite]> = instance_global_parts
+            .iter()
+            .map(|index| sites_of_part[index].as_slice())
+            .collect();
+        let mut cover_file = cover_file;
+        cover_file["cells"] = with_unseatable(
+            cover_file["cells"].take(),
+            &unseatable(&drawn, &drawn_sites),
+        );
         let cover_file = match args.lod {
             Lod::Standard => cover_file,
             Lod::Low | Lod::Far => without_part_cells(cover_file),
@@ -1357,7 +1430,17 @@ fn run(args: &Args) -> Result<(), String> {
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
         pier_courses.note(&mut extractor, &mut extractions, &summary, &compiled)?;
         let color = bake_color(&summary).ok_or(format!("{reference} has no display colour"))?;
-        let cells = part_cells(&mut third_party_baker, |_| Some(&shape), &reference, color)?;
+        let path = summary["path"]
+            .as_str()
+            .ok_or(format!("part summary {reference} needs a path"))?;
+        let sites = part_sites(&mut extractor, &mut extractions, path);
+        let cells = part_cells(
+            &mut third_party_baker,
+            |_| Some(&shape),
+            &reference,
+            color,
+            &sites,
+        )?;
         if !cells.is_null() {
             summary["cells"] = cells;
         }

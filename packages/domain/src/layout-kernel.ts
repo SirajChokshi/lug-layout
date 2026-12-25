@@ -23,7 +23,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 60;
+export const LAYOUT_PROTOCOL = 61;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -2300,6 +2300,33 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   verdict: 1,
   overlap: 2,
 };
+const UNSEATABLE_OP = 3;
+const WARM_UNSEATABLE_OP = 4;
+const UNWARM_UNSEATABLE_OP = 5;
+const COPY_UNSEATABLE_OP = 6;
+const UNCOPY_UNSEATABLE_OP = 7;
+const UNSEATABLE_HEADER = 7;
+const UNSEATABLE_PLACED = 7;
+export const UNSEATABLE_CONNECTOR_FLOATS = 11;
+export const UNSEATABLE_SECTION_FLOATS = 3;
+
+export interface KernelEncodedConnectors {
+  readonly count: number;
+  readonly floats: Float64Array;
+}
+
+export interface KernelConnectorModel {
+  owner: number;
+  pose: {
+    readonly x: number;
+    readonly z: number;
+    readonly yPlates: number;
+    readonly rot: number;
+  };
+  shift: readonly [number, number, number];
+  connectors: KernelEncodedConnectors;
+  sites: KernelEncodedConnectors;
+}
 
 export type EditCheckOp = "strand" | "support" | "keeps" | "holders" | "partners";
 
@@ -6415,6 +6442,65 @@ export class LayoutKernel {
     const status = this.exports.brr_layout_check(CHECK_OPS[op], mates.count);
     if (status !== CHECK_ANSWER_WORDS) throw this.failure(status);
     return this.rows(CHECK_ANSWER_WORDS);
+  }
+
+  unseatableOwner(
+    held: KernelConnectorModel,
+    placed: ReadonlyArray<KernelConnectorModel>,
+    placedCount: number,
+    warm: number | null = null,
+  ): number {
+    const wordsAt = this.reserveWords(UNSEATABLE_HEADER + placedCount * UNSEATABLE_PLACED);
+    let floatCount = 3 + held.connectors.floats.length + held.sites.floats.length;
+    for (let i = 0; i < placedCount; i++) {
+      const model = placed[i] as KernelConnectorModel;
+      floatCount += 3 + model.connectors.floats.length + model.sites.floats.length;
+    }
+    let f = this.stageFloats(floatCount);
+    const words = this.wordView;
+    const floats = this.floatView;
+    for (let i = -1; i < placedCount; i++) {
+      const model = i < 0 ? held : (placed[i] as KernelConnectorModel);
+      const w = i < 0 ? wordsAt : wordsAt + UNSEATABLE_HEADER + i * UNSEATABLE_PLACED;
+      const counts = i < 0 ? w + 4 : w + 5;
+      words[w] = model.pose.x;
+      words[w + 1] = model.pose.z;
+      words[w + 2] = model.pose.yPlates;
+      words[w + 3] = model.pose.rot;
+      if (i < 0) words[w + 6] = placedCount;
+      else words[w + 4] = model.owner;
+      words[counts] = model.connectors.count;
+      words[counts + 1] = model.sites.count;
+      floats[f] = model.shift[0];
+      floats[f + 1] = model.shift[1];
+      floats[f + 2] = model.shift[2];
+      f += 3;
+      floats.set(model.connectors.floats, f);
+      f += model.connectors.floats.length;
+      floats.set(model.sites.floats, f);
+      f += model.sites.floats.length;
+    }
+    const status =
+      warm === null
+        ? this.exports.brr_layout_check(UNSEATABLE_OP, 0)
+        : this.exports.brr_layout_check(WARM_UNSEATABLE_OP, warm);
+    if (status !== 1) throw this.failure(status);
+    return this.rows(1)[0] ?? -1;
+  }
+
+  unseatableRelease(token: number): void {
+    const status = this.exports.brr_layout_check(UNWARM_UNSEATABLE_OP, token);
+    if (status !== 1) throw this.failure(status);
+  }
+
+  unseatableCopy(copy: number, token: number | null): void {
+    const wordsAt = this.reserveWords(1);
+    this.wordView[wordsAt] = token ?? 0;
+    const status = this.exports.brr_layout_check(
+      token === null ? UNCOPY_UNSEATABLE_OP : COPY_UNSEATABLE_OP,
+      copy,
+    );
+    if (status !== 1) throw this.failure(status);
   }
 
   searchNew(): number {
