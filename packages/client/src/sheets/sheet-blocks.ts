@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet, SheetVerdict } from "../plan/plan-sheet.ts";
-import { issueTallyText } from "../plan/plan-verdict.ts";
+import { buildableText, issueTallyText } from "../plan/plan-verdict.ts";
 import {
   group,
   translation,
@@ -57,6 +57,17 @@ export interface TitleLine {
   readonly text: string;
   readonly bold: boolean;
   readonly small?: boolean;
+  readonly flows?: boolean;
+}
+
+interface TextFlow {
+  readonly lines: ReadonlyArray<string>;
+  readonly rest: string;
+}
+
+export interface NotesPart {
+  readonly block: Block;
+  readonly rest: string;
 }
 
 export interface TitleContent {
@@ -70,7 +81,7 @@ export interface TitleContent {
 
 export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unchecked !== null) return `Plan rules couldn't be checked: ${verdict.unchecked}`;
-  if (verdict.buildable) return "Buildable as planned";
+  if (verdict.buildable) return buildableText(verdict.issues);
   const reasons: string[] = [];
   if (verdict.issues.errors + verdict.issues.warnings > 0) {
     reasons.push(issueTallyText(verdict.issues));
@@ -78,8 +89,8 @@ export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unmeasured > 0) {
     reasons.push(`${plural(verdict.unmeasured, "placement", "placements")} not measured yet`);
   }
-  if (verdict.notChecked.length > 0) {
-    reasons.push(`${plural(verdict.notChecked.length, "check", "checks")} not made yet`);
+  if (verdict.waitingChecks > 0) {
+    reasons.push(`${plural(verdict.waitingChecks, "check", "checks")} not made yet`);
   }
   return reasons.length > 0 ? reasons.join(" · ") : "Not buildable as planned yet";
 }
@@ -137,15 +148,21 @@ export function eventText({ event }: PlanSheet): string | null {
   return present([event.title, dates]);
 }
 
-export function eventLines({ event }: PlanSheet): ReadonlyArray<TitleLine> {
+function commentText({ event }: PlanSheet): string | null {
+  const comment = event?.comment ?? null;
+  return comment === null || comment.trim() === "" ? null : `Notes: ${comment}`;
+}
+
+export function eventLines(sheet: PlanSheet): ReadonlyArray<TitleLine> {
+  const { event } = sheet;
   if (event === null) return [];
   const where = present([event.club, event.event, event.venue]);
   const author = event.author === null || event.author.trim() === "" ? null : event.author;
-  const comment = event.comment === null || event.comment.trim() === "" ? null : event.comment;
+  const comment = commentText(sheet);
   return [
     ...(where === null ? [] : [{ text: where, bold: false, small: true }]),
     ...(author === null ? [] : [{ text: `Plan by ${author}`, bold: false, small: true }]),
-    ...(comment === null ? [] : [{ text: `Notes: ${comment}`, bold: false, small: true }]),
+    ...(comment === null ? [] : [{ text: comment, bold: false, small: true, flows: true }]),
   ];
 }
 
@@ -163,6 +180,9 @@ export interface LegendEntry {
   readonly swatch: (box: Box) => ReadonlyArray<DrawItem>;
 }
 
+export const PAPER_COMMENT_LINES = 4;
+const COMMENT_TITLE = "Notes, continued";
+const COMMENT_POINTER = `(more under "${COMMENT_TITLE}")`;
 const SHOWN_PROBLEMS = 8;
 const NOTE_INDENT = "  ";
 const LEFT_OFF_TITLE = "Left off this sheet";
@@ -214,7 +234,63 @@ export class SheetBlocks {
     return this.small;
   }
 
-  title(content: TitleContent, widthMm: number): Block {
+  private flowed(content: string, sizeMm: number, widthMm: number, most: number): TextFlow {
+    const composed = content.normalize("NFC").replaceAll("\t", " ");
+    const lines = this.typeface.wrapped(composed, sizeMm, widthMm);
+    if (lines.length <= most) return { lines, rest: "" };
+    const shown = lines.slice(0, most);
+    const end = shown.reduce((from, line) => composed.indexOf(line, from) + line.length, 0);
+    return { lines: shown, rest: composed.slice(end).trim() };
+  }
+
+  private titleLines(line: TitleLine, widthMm: number, most: number): ReadonlyArray<string> {
+    const sizeMm = line.small === true ? this.type.smallMm : this.type.textMm;
+    const { lines, rest } = this.flowed(
+      line.text,
+      sizeMm,
+      widthMm,
+      line.flows === true ? most : Number.POSITIVE_INFINITY,
+    );
+    return rest === "" ? lines : [...lines, COMMENT_POINTER];
+  }
+
+  commentRest(sheet: PlanSheet, titleWidthMm: number): string {
+    const comment = commentText(sheet);
+    return comment === null
+      ? ""
+      : this.flowed(comment, this.type.smallMm, titleWidthMm, PAPER_COMMENT_LINES).rest;
+  }
+
+  commentLeastWidth(rest: string): number {
+    return this.leastNotesWidth([COMMENT_TITLE], [rest]);
+  }
+
+  commentNotes(rest: string, widthMm: number, heightMm: number): NotesPart {
+    const { type } = this;
+    const pitch = type.smallMm * LINE_SPACING;
+    const top = type.textMm * LINE_SPACING;
+    const most = Math.floor((heightMm - top - type.mm(BLOCK_PADDING_MM)) / pitch);
+    const flow = this.flowed(rest, type.smallMm, widthMm, Math.max(1, most));
+    return {
+      block: {
+        width: widthMm,
+        height: top + flow.lines.length * pitch + type.mm(BLOCK_PADDING_MM),
+        items: [
+          text([0, type.textMm], COMMENT_TITLE, this.textBold, "notes"),
+          ...flow.lines.map((line, i) =>
+            text([0, top + (i + 1) * pitch], line, this.small, "notes"),
+          ),
+        ],
+      },
+      rest: flow.rest,
+    };
+  }
+
+  title(
+    content: TitleContent,
+    widthMm: number,
+    mostCommentLines = Number.POSITIVE_INFINITY,
+  ): Block {
     const { type } = this;
     const items: DrawItem[] = [];
     let y = 0;
@@ -232,7 +308,7 @@ export class SheetBlocks {
           : line.bold
             ? this.textBold
             : this.textStyle;
-      for (const wrapped of this.typeface.wrapped(line.text, sizeMm, widthMm)) {
+      for (const wrapped of this.titleLines(line, widthMm, mostCommentLines)) {
         items.push(text([0, y + sizeMm], wrapped, style));
         y += sizeMm * LINE_SPACING;
       }
@@ -356,7 +432,7 @@ export class SheetBlocks {
     return Math.max(
       widest(titleWords, type.textMm),
       widest(
-        notes.flatMap((note) => note.split(" ")),
+        notes.flatMap((note) => note.split(/\s/u)),
         type.smallMm,
       ) + indentMm,
     );

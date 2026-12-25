@@ -184,6 +184,9 @@ impl MateClasses {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 pub(crate) fn round_table(members: &[(u8, f64, Gender)]) -> MateClassTable {
     use brick_connect::{FaceSection, ROUND};

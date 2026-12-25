@@ -103,6 +103,7 @@ export interface CreditsView {
   readonly dataSources: ReadonlyArray<DataSourceCredit>;
   readonly dataPackages: ReadonlyArray<DataPackageCredit>;
   readonly counts: CreditCounts;
+  readonly missing: ReadonlyArray<string>;
   readonly disclaimer: string;
 }
 
@@ -224,6 +225,7 @@ export function buildCredits(
       bundledOmrModels: sets.length,
       creditedOmrModels: sets.filter((set) => set.authors.length > 0).length,
     },
+    missing: [],
     disclaimer: reference.disclaimer,
   };
 }
@@ -278,12 +280,21 @@ function importedLines(
   ]);
 }
 
+function missingLines(missing: ReadonlyArray<string>): string[] {
+  if (missing.length === 0) return [];
+  return [
+    `Incomplete: these credits couldn't be reached when this file was written: ${missing.join(", ")}. Export again while online for all of them.`,
+    "",
+  ];
+}
+
 export function creditsText(view: CreditsView): string {
   const lines: string[] = [
     "Brick Railroad credits",
     "",
     view.disclaimer,
     "",
+    ...missingLines(view.missing),
     "Asset bundle versions:",
     ...view.builds.map((build) => `  ${build.lod}: ${build.bundleVersion}`),
     "",

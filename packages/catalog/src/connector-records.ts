@@ -1,5 +1,7 @@
 import {
   ConnectorIndexFile,
+  ConnectorPackage,
+  ConnectorPackFile,
   ConnectorRecordFile,
   type UnreadableConnector,
 } from "@brr/schema/bundle";
@@ -38,6 +40,37 @@ export interface PackageAttribution {
 }
 
 export type ReadJson = (path: string) => Promise<unknown>;
+
+export function packedConnectorJson(readJson: ReadJson, packs: ConnectorIndexPaths): ReadJson {
+  let loading: Promise<ReadonlyMap<string, unknown>> | null = null;
+  const load = async (): Promise<ReadonlyMap<string, unknown>> => {
+    const loaded = await Promise.all(
+      ConnectorPackage.options.map(async (pkg) => {
+        const path = packs[pkg];
+        const pack = decodedOrThrow(decode(ConnectorPackFile, await readJson(path)), path);
+        if (pack.package !== pkg) throw new Error(`${path} packs ${pack.package}, not ${pkg}`);
+        return Object.entries(pack.files).map(
+          ([file, json]) => [`${directoryOf(path)}${file}`, json] as const,
+        );
+      }),
+    );
+    return new Map(loaded.flat());
+  };
+  const files = (): Promise<ReadonlyMap<string, unknown>> => {
+    if (loading !== null) return loading;
+    const started = load();
+    loading = started;
+    started.catch(() => {
+      if (loading === started) loading = null;
+    });
+    return started;
+  };
+  return async (path) => {
+    const file = (await files()).get(path);
+    if (file === undefined) throw new Error(`neither connector pack holds ${path}`);
+    return file;
+  };
+}
 
 export type ConnectorLoad =
   | { readonly kind: "loaded"; readonly connectors: PartConnectors }
