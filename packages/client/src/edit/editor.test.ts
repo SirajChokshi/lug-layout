@@ -14760,9 +14760,8 @@ it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart trac
 }, 120_000);
 
 it("with Smart track on, names the user's own .ldr whose track, placed as a model, stops a stroke across or pressed on it, and with it off names neither the file nor Smart track", async () => {
-  const store = new MemorySmartTrackStore(true);
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
     importsInThread(bound);
   });
   const west = await placeYard(editor, backend);
