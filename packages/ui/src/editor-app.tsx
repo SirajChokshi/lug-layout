@@ -72,6 +72,7 @@ import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
+import { DisplaySection } from "./display-section.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
@@ -746,6 +747,9 @@ function EditorShell({
               onRetry={retryDeferred}
             />
           )}
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          <DisplaySection editor={editor} display={snapshot.display} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap
