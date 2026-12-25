@@ -71,7 +71,6 @@ export class Simulation {
   readonly capacity: SimCapacity;
   readonly keeper: BlockKeeper | null;
   private readonly autopilot: Autopilot | null;
-  readonly separationCounters = Float64Array.of(0, Number.POSITIVE_INFINITY, 0);
   private openEndRule: OpenEndRule;
   private readonly engine: SimEngine;
   private readonly mirrors: SimTrainMirrors;
@@ -116,6 +115,10 @@ export class Simulation {
 
   get tick(): number {
     return this.tickCount;
+  }
+
+  get sharedPieceTicks(): number {
+    return this.engine.sharedPieceTicks();
   }
 
   get openEnds(): OpenEndRule {
@@ -319,7 +322,6 @@ export class Simulation {
     this.engine.pushSwitches(this.switchStates);
     this.tickCount = this.engine.endTick();
     this.pull();
-    this.engine.pullSeparation(this.separationCounters);
   }
 
   successor(edge: number): number {

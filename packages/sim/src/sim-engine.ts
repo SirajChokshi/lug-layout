@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 3;
+export const SIM_ENGINE_PROTOCOL = 4;
 
 export type SimEngineModule = object;
 
@@ -53,7 +53,7 @@ const VIEW_BLOCKED_BY = 8;
 const VIEW_PIVOTS = 9;
 const VIEW_POSES = 10;
 const VIEW_BOGIES_OFF = 11;
-const VIEW_SEPARATION = 12;
+const VIEW_SHARED_PIECE_TICKS = 12;
 
 export const HELD_INTS = 5;
 
@@ -64,7 +64,6 @@ const ADVANCE_INT_HEADER = 3;
 const HELD_CAPACITY = 64;
 const PIVOT_FLOATS = 4;
 const POSE_FLOATS = 15;
-const SEPARATION_FLOATS = 3;
 
 let installed: SimEngineModule | null = null;
 
@@ -111,7 +110,7 @@ export class SimEngine {
   private pivots = new Float64Array(0);
   private poses = new Float64Array(0);
   private bogiesOff = new Float64Array(0);
-  private separation = new Float64Array(0);
+  private sharedPieces = new Float64Array(0);
 
   constructor(
     track: SimTrack,
@@ -284,8 +283,9 @@ export class SimEngine {
     trains.blocked[train] = this.blocked[train] ?? 0;
   }
 
-  pullSeparation(out: Float64Array): void {
-    out.set(this.separation);
+  sharedPieceTicks(): number {
+    this.settle();
+    return this.sharedPieces[0] ?? 0;
   }
 
   copyPivots(out: Float64Array, start: number, length: number): void {
@@ -351,7 +351,7 @@ export class SimEngine {
     this.floatBase = this.wasm.brr_sim_floats(this.floatLength);
     this.addresses.length = 0;
     if (this.railOpened) {
-      for (let which = VIEW_SWITCHES; which <= VIEW_SEPARATION; which++) {
+      for (let which = VIEW_SWITCHES; which <= VIEW_SHARED_PIECE_TICKS; which++) {
         this.addresses.push(this.wasm.brr_sim_view(which));
       }
     }
@@ -385,6 +385,6 @@ export class SimEngine {
     this.pivots = new Float64Array(b, a[VIEW_PIVOTS], v * PIVOT_FLOATS);
     this.poses = new Float64Array(b, a[VIEW_POSES], v * POSE_FLOATS);
     this.bogiesOff = new Float64Array(b, a[VIEW_BOGIES_OFF], v);
-    this.separation = new Float64Array(b, a[VIEW_SEPARATION], SEPARATION_FLOATS);
+    this.sharedPieces = new Float64Array(b, a[VIEW_SHARED_PIECE_TICKS], 1);
   }
 }

@@ -62,9 +62,6 @@ export interface SimFrameLayout {
   readonly switchStart: number;
   readonly arrivalsStart: number;
   readonly routeStateStart: number;
-  readonly sharedPieceTicksIndex: number;
-  readonly minBogieSeparationIndex: number;
-  readonly checkedTicksIndex: number;
   readonly vehiclePoseStart: number;
   readonly vehiclePoseFloats: number;
   readonly trainDirectionStart: number;
@@ -90,10 +87,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const switchStart = trainSpeedStart + trains;
   const arrivalsStart = switchStart + switches;
   const routeStateStart = arrivalsStart + trains;
-  const sharedPieceTicksIndex = routeStateStart + trains;
-  const minBogieSeparationIndex = sharedPieceTicksIndex + 1;
-  const checkedTicksIndex = minBogieSeparationIndex + 1;
-  const vehiclePoseStart = checkedTicksIndex + 1;
+  const vehiclePoseStart = routeStateStart + trains;
   const trainDirectionStart = vehiclePoseStart + vehicles * VEHICLE_POSE_FLOATS;
   const trainFacingStart = trainDirectionStart + trains;
   const trainDerailSpeedStart = trainFacingStart + trains;
@@ -115,9 +109,6 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     switchStart,
     arrivalsStart,
     routeStateStart,
-    sharedPieceTicksIndex,
-    minBogieSeparationIndex,
-    checkedTicksIndex,
     vehiclePoseStart,
     vehiclePoseFloats: VEHICLE_POSE_FLOATS,
     trainDirectionStart,
@@ -177,10 +168,6 @@ export class SimSession {
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
       out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
     }
-    const separation = sim.separationCounters;
-    out[layout.sharedPieceTicksIndex] = separation[0] ?? 0;
-    out[layout.minBogieSeparationIndex] = separation[1] ?? 0;
-    out[layout.checkedTicksIndex] = separation[2] ?? 0;
   }
 }
 
