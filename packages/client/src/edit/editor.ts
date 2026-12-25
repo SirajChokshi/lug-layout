@@ -7149,7 +7149,9 @@ export class Editor implements IEditor, IEditedWorld {
     held.reset();
     for (const shard of stored.shards)
       writeRecordFootprints(held, items, shard.placements, shard.track);
-    const trains = this.restoredConsists(stored.consists, "kept", (ref, color) => this.readyTarget(ref, color));
+    const trains = this.restoredConsists(stored.consists, "kept", (ref, color) =>
+      this.readyTarget(ref, color),
+    );
     if (trains.ok) this.writeTrainFootprints(held, items, trains.value.poses);
     (this.layoutKernel.kernel ?? layoutEngineMissing()).holdFootprints(held);
     this.compared = {
