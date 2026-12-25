@@ -21854,10 +21854,10 @@ const DECK_TOP_PLATES = 4;
 const CORNER_AT = -1600;
 const DECK_AT = 1600;
 const BARE_TABLE_Z = 1920;
-const CURVE_DRAG: ReadonlyArray<readonly [number, number]> = [
+const CURVE_DRAG = [
   [-300, -100],
   [100, 300],
-];
+] as const;
 
 it("holds level track lying on a raised studded top, curves off the stud grid included: my own MILS corner's R40 curves, and R40 curves I draw at 4 plates across my own raised deck, while the same drag at 4 plates over the bare table isn't held", async () => {
   const { editor, backend, container } = await startMilsEditor();
@@ -21869,13 +21869,9 @@ it("holds level track lying on a raised studded top, curves off the stud grid in
   editor.chooseItem(TRACK_ITEM_ID);
   editor.setTrackBuildPiers(false);
   editor.raiseTrack(DECK_TOP_PLATES);
+  const [[fromX, fromZ], [toX, toZ]] = CURVE_DRAG;
   const drag = (x: number, z: number) =>
-    dragTrack(
-      editor,
-      backend,
-      [x + (CURVE_DRAG[0]?.[0] ?? 0), z + (CURVE_DRAG[0]?.[1] ?? 0)],
-      [x + (CURVE_DRAG[1]?.[0] ?? 0), z + (CURVE_DRAG[1]?.[1] ?? 0)],
-    );
+    dragTrack(editor, backend, [x + fromX, z + fromZ], [x + toX, z + toZ]);
   drag(DECK_AT, 0);
   editor.dropTrackEnd();
   drag(0, BARE_TABLE_Z);
