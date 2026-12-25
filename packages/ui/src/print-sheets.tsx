@@ -16,7 +16,6 @@ import {
   type IPlanSheetService,
   type ISheetSets,
   type OrientationChoice,
-  type PaperId,
   type PlanRegion,
   type SheetArea,
   type SheetContent,
@@ -75,24 +74,43 @@ const LAYER_LABELS: Readonly<Record<SheetLayerId, string>> = {
   "table-numbers": "Table numbers",
 };
 
-function isMode(value: string): value is SheetMode {
-  return MODES.some((mode) => mode.id === value);
-}
+const PAPERS = PAPER_SIZES.map(({ id, name }) => ({ id, label: name }));
 
-function isPaper(value: string): value is PaperId {
-  return PAPER_SIZES.some((paper) => paper.id === value);
-}
-
-function isOrientation(value: string): value is OrientationChoice {
-  return ORIENTATIONS.some((orientation) => orientation.id === value);
-}
-
-function isFormat(value: string): value is SheetFormat {
-  return FORMATS.some((format) => format.id === value);
-}
-
-function isContent(value: string): value is SheetContent {
-  return CONTENTS.some((content) => content.id === value);
+function ChoiceField<Id extends string>({
+  label,
+  name,
+  options,
+  value,
+  disabled,
+  onChoose,
+}: {
+  readonly label: string;
+  readonly name: string;
+  readonly options: ReadonlyArray<{ readonly id: Id; readonly label: string }>;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onChoose: (id: Id) => void;
+}) {
+  return (
+    <label className="mm-field">
+      {label}
+      <select
+        name={name}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => {
+          const chosen = options.find((option) => option.id === event.target.value);
+          if (chosen) onChoose(chosen.id);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 function pixelsPerStudOf(value: string): PixelsPerStudChoice {
@@ -243,23 +261,14 @@ export function PrintSheets({
             onChange={(event) => update({ name: event.target.value })}
           />
         </label>
-        <label className="mm-field">
-          Shows
-          <select
-            name="sheet-content"
-            value={chosen.content}
-            disabled={reloading}
-            onChange={(event) => {
-              if (isContent(event.target.value)) update({ content: event.target.value });
-            }}
-          >
-            {CONTENTS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChoiceField
+          label="Shows"
+          name="sheet-content"
+          options={CONTENTS}
+          value={chosen.content}
+          disabled={reloading}
+          onChoose={(content) => update({ content })}
+        />
         <label className="mm-field">
           Area
           <select
@@ -281,62 +290,35 @@ export function PrintSheets({
             )}
           </select>
         </label>
-        <label className="mm-field">
-          Layout
-          <select
-            name="sheet-layout"
-            value={mode}
-            disabled={reloading}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (!isMode(next)) return;
-              update({
-                layout: layoutIn(next, choices),
-                ...(next === "image" ? { format: "png" } : {}),
-              });
-            }}
-          >
-            {MODES.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="mm-field">
-          Paper
-          <select
-            name="sheet-paper"
-            value={choices.paper}
-            disabled={reloading || !onPaper}
-            onChange={(event) => {
-              if (isPaper(event.target.value)) choose({ paper: event.target.value });
-            }}
-          >
-            {PAPER_SIZES.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="mm-field">
-          Orientation
-          <select
-            name="sheet-orientation"
-            value={choices.orientation}
-            disabled={reloading || !onPaper}
-            onChange={(event) => {
-              if (isOrientation(event.target.value)) choose({ orientation: event.target.value });
-            }}
-          >
-            {ORIENTATIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChoiceField
+          label="Layout"
+          name="sheet-layout"
+          options={MODES}
+          value={mode}
+          disabled={reloading}
+          onChoose={(next) =>
+            update({
+              layout: layoutIn(next, choices),
+              ...(next === "image" ? { format: "png" } : {}),
+            })
+          }
+        />
+        <ChoiceField
+          label="Paper"
+          name="sheet-paper"
+          options={PAPERS}
+          value={choices.paper}
+          disabled={reloading || !onPaper}
+          onChoose={(paper) => choose({ paper })}
+        />
+        <ChoiceField
+          label="Orientation"
+          name="sheet-orientation"
+          options={ORIENTATIONS}
+          value={choices.orientation}
+          disabled={reloading || !onPaper}
+          onChoose={(orientation) => choose({ orientation })}
+        />
         <label className="mm-field">
           Scale
           <select
@@ -379,23 +361,14 @@ export function PrintSheets({
             onChange={(event) => choose({ pixelsPerStud: pixelsPerStudOf(event.target.value) })}
           />
         </label>
-        <label className="mm-field">
-          Format
-          <select
-            name="sheet-format"
-            value={chosen.format}
-            disabled={reloading}
-            onChange={(event) => {
-              if (isFormat(event.target.value)) update({ format: event.target.value });
-            }}
-          >
-            {FORMATS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChoiceField
+          label="Format"
+          name="sheet-format"
+          options={FORMATS}
+          value={chosen.format}
+          disabled={reloading}
+          onChoose={(format) => update({ format })}
+        />
       </div>
       <fieldset className="sheet-layers">
         <legend>Layers on this sheet</legend>
