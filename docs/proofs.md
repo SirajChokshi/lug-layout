@@ -42,6 +42,7 @@ The solver can't unroll these, so native tests compare them with a slow, direct 
 | Floats to decimals and back | The same float | Four fractions at every finite exponent |
 | `decimal_sixteenths`, `brick-math/tests/identify.rs` | The sixteenth within the limit, found by trying each | Every decimal of up to five places |
 | `Mate::offsets`, in `mating.rs` | Asking each offset on its own | 80 by 80 section stacks |
+| Stud mates, their count and the levels proposed, `brick-layout/tests/stud_search.rs` | Comparing every pair of studs | 3,000 random worlds. Proposed levels are checked to miss no pose that mates, not to hold only such levels |
 | Pin and axle mates, seams and proposals, `brick-layout/tests/sparse.rs` | Comparing every pair of connectors, at every pose in the window | 1,000 random worlds for mates and seams, 120 for proposals |
 | Snap ranking, in `snap.rs` | Sorting every offer | 4,000 random streams |
 | `tile_exactly`, in `tiling.rs` | Trying every tile | Every region up to 4 by 4, with four sets of tiles |
@@ -49,7 +50,7 @@ The solver can't unroll these, so native tests compare them with a slow, direct 
 ## What is not proven
 
 - `find_representation` and trigonometry.
-- The stud search, the order the solver ranks poses in, track closure and stability.
+- The order the solver ranks poses in, track closure and stability.
 - That a part's connectors were read correctly from its LDraw file.
 - Associativity of `compose_pose16` as one statement. The solver runs out of time, though it follows from the turning laws above and integer addition.
 

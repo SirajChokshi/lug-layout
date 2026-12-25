@@ -1,61 +1,21 @@
+mod worlds;
+
 use std::collections::BTreeSet;
 
-use brick_connect::{FaceSection, SnapShape, AXLE, CAP_FAR, CAP_ROOT, ROUND};
 use brick_layout::sparse::{
     MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, SparsePose,
     SparseWindow, WalkProgress,
 };
-use brick_layout::stud_lattice::{MateClassTable, MateClasses};
+use brick_layout::stud_lattice::MateClassTable;
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
-use brick_layout::{Gender, PartKey};
+use brick_layout::PartKey;
+use worlds::{classes, engages, Random};
 
 const SCENES: u64 = 1_000;
 const PROPOSING_SCENES: u64 = 120;
 const QUERIES: usize = 12;
 const HELD: PartKey = PartKey(100);
 const Y: usize = 1;
-
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut mixed = self.0;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((mixed ^ (mixed >> 31)) % limit as u64) as usize
-    }
-
-    fn among(&mut self, choices: &[i32]) -> i32 {
-        choices[self.below(choices.len())]
-    }
-}
-
-fn classes() -> MateClassTable {
-    let shape = |caps, slide, code, length| {
-        let section = FaceSection {
-            code,
-            size: 6.0,
-            length,
-        };
-        SnapShape::new(caps, slide, None, &[section]).unwrap()
-    };
-    let shapes = [
-        (shape(CAP_ROOT, false, ROUND, 20.0), Gender::Male),
-        (shape(0, true, ROUND, 40.0), Gender::Male),
-        (shape(CAP_FAR, false, ROUND, 8.0), Gender::Female),
-        (shape(0, false, ROUND, 10.0), Gender::Female),
-        (shape(0, true, ROUND, 20.0), Gender::Female),
-        (shape(0, false, AXLE, 20.0), Gender::Male),
-    ];
-    let genders = shapes.each_ref().map(|(_, gender)| *gender);
-    let shapes = shapes.map(|(shape, _)| shape);
-    let mut classes = MateClasses::default();
-    for (shape, gender) in genders.into_iter().enumerate() {
-        classes.class_of(&shapes, shape as u32, gender).unwrap();
-    }
-    classes.refresh(&shapes).unwrap()
-}
 
 struct Part {
     connectors: Vec<SparseConnector>,
@@ -162,14 +122,6 @@ fn posed(part: &Part, pose: SparsePose, owner: i32) -> Vec<Posed> {
         .collect()
 }
 
-fn engages(classes: &MateClassTable, held: u32, placed: u32, offset: i32) -> bool {
-    classes
-        .pairs_of(held)
-        .filter(|&pair| classes.partner(pair) == placed)
-        .flat_map(|pair| classes.ranges_of(pair))
-        .any(|r| (classes.range_low(r)..=classes.range_high(r)).contains(&offset))
-}
-
 fn mate(classes: &MateClassTable, held: &Posed, placed: &Posed) -> Option<i32> {
     if held.axis ^ 1 != placed.axis || line(held.at, held.axis) != line(placed.at, held.axis) {
         return None;
@@ -244,7 +196,43 @@ struct Scene {
     classes: MateClassTable,
     finder: SparseFinder,
     held: Part,
+    parts: Vec<Part>,
+    placed: Vec<(usize, SparsePose, i32)>,
+    owners: i32,
     world: Vec<Posed>,
+}
+
+impl Scene {
+    fn place(&mut self) {
+        let (part, pose) = (
+            self.random.below(self.parts.len()),
+            any_pose(&mut self.random),
+        );
+        self.finder
+            .insert(PartKey(part as u64), pose, self.owners)
+            .unwrap();
+        self.world
+            .extend(posed(&self.parts[part], pose, self.owners));
+        self.placed.push((part, pose, self.owners));
+        self.owners += 1;
+    }
+
+    fn take_away(&mut self) {
+        let chosen = self.random.below(self.placed.len());
+        let (part, pose, owner) = self.placed.swap_remove(chosen);
+        self.finder
+            .remove(PartKey(part as u64), pose, owner)
+            .unwrap();
+        self.world.retain(|posed| posed.owner != owner);
+    }
+
+    fn change(&mut self) {
+        if self.placed.is_empty() || self.random.below(3) > 0 {
+            self.place();
+        } else {
+            self.take_away();
+        }
+    }
 }
 
 fn scene(seed: u64) -> Scene {
@@ -271,28 +259,21 @@ fn scene(seed: u64) -> Scene {
     for (key, part) in parts.iter().enumerate() {
         load(PartKey(key as u64), part);
     }
-    let mut placed: Vec<(usize, SparsePose, i32)> = Vec::new();
-    for owner in 0..[1, 4, 40][random.below(3)] {
-        let part = random.below(parts.len());
-        let pose = any_pose(&mut random);
-        finder.insert(PartKey(part as u64), pose, owner).unwrap();
-        placed.push((part, pose, owner));
-        if random.below(4) == 0 {
-            let (part, pose, owner) = placed.swap_remove(random.below(placed.len()));
-            finder.remove(PartKey(part as u64), pose, owner).unwrap();
-        }
-    }
-    let world = placed
-        .iter()
-        .flat_map(|&(part, pose, owner)| posed(&parts[part], pose, owner))
-        .collect();
-    Scene {
+    let changes = [1, 6, 60][random.below(3)];
+    let mut scene = Scene {
         random,
         classes,
         finder,
         held,
-        world,
+        parts,
+        placed: Vec::new(),
+        owners: 0,
+        world: Vec::new(),
+    };
+    for _ in 0..changes {
+        scene.change();
     }
+    scene
 }
 
 #[test]
@@ -301,6 +282,9 @@ fn finds_exactly_the_mates_that_comparing_every_pair_finds() {
     for seed in 0..SCENES {
         let mut scene = scene(seed);
         for _ in 0..QUERIES {
+            if scene.random.below(3) == 0 {
+                scene.change();
+            }
             let pose = any_pose(&mut scene.random);
             let held = posed(&scene.held, pose, -1);
             let expected = mates(&scene.classes, &held, &scene.world);
