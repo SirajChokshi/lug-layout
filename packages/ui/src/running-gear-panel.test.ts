@@ -1,5 +1,5 @@
 import type { GearSnapshot, GearView, IRunningGear } from "@brr/client";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
@@ -50,7 +50,7 @@ function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
   };
 }
 
-function showPanel(shown: GearView, dirty = false) {
+function panel(shown: GearView, dirty = false, edits: Partial<IRunningGear> = {}) {
   const snapshot: GearSnapshot = {
     models: [{ label: shown.model, sha256: shown.sha256, vehicles: 1, sources: ["detected"] }],
     selected: { sha256: shown.sha256, vehicle: 0 },
@@ -73,8 +73,13 @@ function showPanel(shown: GearView, dirty = false) {
     removeBogie: () => {},
     save: async () => {},
     reset: async () => {},
+    ...edits,
   };
-  return render(createElement(RunningGearPanel, { gear })).container;
+  return createElement(RunningGearPanel, { gear });
+}
+
+function showPanel(shown: GearView, dirty = false) {
+  return render(panel(shown, dirty)).container;
 }
 
 function panelText(shown: GearView): string {
@@ -111,4 +116,23 @@ it("offers Reset to detected for an unsaved edit of a vehicle with no saved over
     edited: false,
     untouched: true,
   });
+});
+
+it("puts back the pivot a field showed when its number is deleted a digit at a time and the field is left empty", () => {
+  let pivotX = -156;
+  const shown = (): GearView => ({ ...view([]), pivots: [[pivotX, 8, 0]] });
+  const setPivot = (_: number, x: number) => {
+    pivotX = x;
+  };
+  const { rerender } = render(panel(shown(), true, { setPivot }));
+  const field = screen.getAllByRole("spinbutton")[0];
+  if (!field) throw new Error("the pivot has no field");
+  fireEvent.focus(field);
+  for (const text of ["-15", "-1", ""]) {
+    fireEvent.change(field, { target: { value: text } });
+    rerender(panel(shown(), true, { setPivot }));
+  }
+  fireEvent.blur(field);
+
+  expect(pivotX).toBe(-156);
 });
