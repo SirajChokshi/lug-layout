@@ -299,6 +299,7 @@ export function UnderlaySection({
 }) {
   const view = useUnderlayView(underlay);
   const input = useRef<HTMLInputElement>(null);
+  const latestPick = useRef(0);
   const [picked, setPicked] = useState<PickedImage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const report = (issues: ReadonlyArray<Issue>): void =>
@@ -314,11 +315,13 @@ export function UnderlaySection({
     const field = event.currentTarget;
     const file = field.files?.[0];
     if (!file) return;
+    const pick = ++latestPick.current;
     void file
       .arrayBuffer()
       .then(async (buffer) => {
         const chosen = { name: file.name, bytes: new Uint8Array(buffer) };
         const issue = await underlay.imageIssue(chosen);
+        if (pick !== latestPick.current) return;
         setProblem(issue);
         if (issue === null) setPicked({ imageUrl: URL.createObjectURL(file), file: chosen });
       })
@@ -356,7 +359,10 @@ export function UnderlaySection({
             type="button"
             data-action="rescale-underlay"
             disabled={locked}
-            onClick={() => setPicked({ imageUrl: URL.createObjectURL(view.image) })}
+            onClick={() => {
+              latestPick.current++;
+              setPicked({ imageUrl: URL.createObjectURL(view.image) });
+            }}
           >
             Rescale
           </button>
