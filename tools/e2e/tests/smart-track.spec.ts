@@ -240,3 +240,36 @@ test("with Smart track on, a stroke from one laid line to a parallel one lays a 
   expect(await editor.toolHint()).not.toContain(MODEL_TRACK_NAMED);
   expect(yardStillOpen.length).toBeLessThan(yardEnds.length);
 });
+
+const MAIN_WEST_LDU = -1920;
+
+function mainAt(xStuds: number, zStuds: number): { x: number; z: number } {
+  return { x: MAIN_WEST_LDU + xStuds * STUD, z: zStuds * STUD };
+}
+
+test("with Smart track on, a stroke that leaves a main and comes back to it closes a passing loop with a switch at each end", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.choose(TRACK_ITEM);
+  const main = await editor.dragTrack({ x: MAIN_WEST_LDU, z: 0 }, { x: -MAIN_WEST_LDU, z: 0 });
+  const corners = [mainAt(24, 0), mainAt(40, -30), mainAt(120, -30), mainAt(160, 0.3)];
+  const stroke = corners.flatMap((corner, i) => {
+    const previous = corners[i - 1];
+    if (!previous) return [corner];
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.hypot(corner.x - previous.x, corner.z - previous.z) / STUD),
+    );
+    return Array.from({ length: steps }, (_v, k) => ({
+      x: previous.x + ((corner.x - previous.x) * (k + 1)) / steps,
+      z: previous.z + ((corner.z - previous.z) * (k + 1)) / steps,
+    }));
+  });
+  const loop = await editor.strokeTrack(stroke);
+
+  expect((await refs(editor)).filter((ref) => SWITCHES.has(ref))).toHaveLength(2);
+  expect(loop).toMatchObject({ lastCommit: "joined", openEnds: main.openEnds });
+  expect(loop.pieces).toBeGreaterThan(main.pieces);
+});

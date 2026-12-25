@@ -295,7 +295,12 @@ fn run_of(words: &[u32], at: &mut usize) -> Option<Vec<u8>> {
     Some(moves)
 }
 
-fn algebraic_of(words: &[u32], fewest_pieces: f64, consumed: &mut usize) -> Option<Algebraic> {
+fn algebraic_of(
+    words: &[u32],
+    fewest_pieces: f64,
+    arc_left_ldu: f64,
+    consumed: &mut usize,
+) -> Option<Algebraic> {
     let at = consumed;
     *at = 0;
     let run = if *words.first()? == NO_RUN {
@@ -317,6 +322,7 @@ fn algebraic_of(words: &[u32], fewest_pieces: f64, consumed: &mut usize) -> Opti
         run,
         fewest_pieces,
         within_turns,
+        arc_left_ldu,
     })
 }
 
@@ -329,6 +335,7 @@ pub struct Begin {
     pub start_owner: i32,
     pub goal_owner: i32,
     pub words: usize,
+    pub arc_left_ldu: f64,
 }
 
 struct Staged<'a> {
@@ -1453,7 +1460,12 @@ impl State {
         let mut consumed = 0;
         let (Some(final_coefficients), Some(algebraic)) = (
             coefficients(&floats[2..]),
-            algebraic_of(words, floats[2 + COEFFICIENTS], &mut consumed),
+            algebraic_of(
+                words,
+                floats[2 + COEFFICIENTS],
+                begin.arc_left_ldu,
+                &mut consumed,
+            ),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -1805,6 +1817,7 @@ pub extern "C" fn brr_layout_closure_begin(
     start_owner: i32,
     goal_owner: i32,
     words: usize,
+    arc_left_ldu: f64,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
         state.closure_begin(Begin {
@@ -1816,6 +1829,7 @@ pub extern "C" fn brr_layout_closure_begin(
             start_owner,
             goal_owner,
             words,
+            arc_left_ldu,
         })
     })
 }

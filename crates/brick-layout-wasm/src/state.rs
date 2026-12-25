@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 66;
+pub const PROTOCOL: u32 = 67;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -837,8 +837,8 @@ pub(crate) mod tests {
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
     #[cfg(feature = "track")]
     use crate::track::{
-        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, ENTRY_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT,
-        KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
+        Begin, BAD_TRACK_STAGING, CLOSURE_BLOCKED, CLOSURE_EXACT, ENDS_FLOATS, ENTRY_FLOATS,
+        FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::REACH_SIXTEENTHS;
@@ -2248,6 +2248,7 @@ pub(crate) mod tests {
             start_owner: -1,
             goal_owner: -1,
             words,
+            arc_left_ldu: f64::INFINITY,
         }
     }
 
@@ -2423,6 +2424,91 @@ pub(crate) mod tests {
                 )
             );
         }
+    }
+
+    #[cfg(feature = "track")]
+    const STRAIGHT_STUDS: f64 = 16.0;
+    #[cfg(feature = "track")]
+    const STRAIGHT_LDU: f64 = 320.0;
+    #[cfg(feature = "track")]
+    const STRAIGHT_OUTLINE: [f64; 8] = [
+        0.0,
+        -10.0,
+        STRAIGHT_LDU,
+        -10.0,
+        STRAIGHT_LDU,
+        10.0,
+        0.0,
+        10.0,
+    ];
+    #[cfg(feature = "track")]
+    const STRAIGHT_BOX: [f64; 4] = [0.0, -10.0, STRAIGHT_LDU, 10.0];
+
+    #[cfg(feature = "track")]
+    fn straight_kit(state: &mut State) -> i32 {
+        state.words(HEADINGS);
+        state.words[..HEADINGS].fill(STRAIGHT_OUTLINE.len() as u32);
+        let floats =
+            KIT_HEADER_FLOATS + FRAME_FLOATS + HEADINGS * STRAIGHT_OUTLINE.len() + ENTRY_FLOATS;
+        state.floats(floats);
+        state.floats[..floats].fill(0.0);
+        state.floats[0] = STRAIGHT_LDU;
+        state.floats[1] = STRAIGHT_LDU;
+        state.floats[2] = 1.0;
+        state.floats[2 + COEFFICIENTS + 4] = 1.0;
+        state.floats[KIT_HEADER_FLOATS] = STRAIGHT_STUDS;
+        state.floats[KIT_HEADER_FLOATS + COEFFICIENTS + 1] = STRAIGHT_LDU;
+        for heading in 0..HEADINGS {
+            let at = KIT_HEADER_FLOATS + COEFFICIENTS + 2 + heading * 4;
+            state.floats[at..at + 4].copy_from_slice(&STRAIGHT_BOX);
+            let outline = KIT_HEADER_FLOATS + FRAME_FLOATS + heading * STRAIGHT_OUTLINE.len();
+            state.floats[outline..outline + STRAIGHT_OUTLINE.len()]
+                .copy_from_slice(&STRAIGHT_OUTLINE);
+        }
+        state.track_kit_new(1, floats)
+    }
+
+    #[cfg(feature = "track")]
+    fn closed_straights(straights: f64, fewest_pieces: f64, arc_left_ldu: f64) -> (i32, u32) {
+        let mut state = State::new(None);
+        let kit = straight_kit(&mut state);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        state.floats(ENDS_FLOATS);
+        state.floats[..ENDS_FLOATS].fill(0.0);
+        state.floats[2] = STRAIGHT_STUDS * straights;
+        state.floats[2 + COEFFICIENTS] = fewest_pieces;
+        let staged = [NO_RUN, 0];
+        state.words(staged.len());
+        state.words[..staged.len()].copy_from_slice(&staged);
+        let job = state.closure_begin(Begin {
+            arc_left_ldu,
+            ..begin_on(kit, clearance, studless_tops, staged.len())
+        });
+        assert!(job >= 0);
+        let status = state.closure_advance(job as u32, u32::MAX);
+        (status, state.out[0])
+    }
+
+    #[cfg(feature = "track")]
+    #[test]
+    fn a_closure_begun_with_a_minimum_of_five_and_ten_pieces_of_budget_lays_ten_and_refuses_eleven()
+    {
+        let minimum = 5.0;
+        let eight_pieces_of_arc = 8.0 * STRAIGHT_LDU;
+        assert_eq!(
+            closed_straights(10.0, minimum, eight_pieces_of_arc),
+            (CLOSURE_EXACT, 10)
+        );
+        assert_eq!(
+            closed_straights(11.0, minimum, eight_pieces_of_arc).0,
+            CLOSURE_BLOCKED
+        );
+        assert_eq!(
+            closed_straights(11.0, minimum, f64::INFINITY),
+            (CLOSURE_EXACT, 11)
+        );
     }
 
     #[cfg(feature = "track")]
