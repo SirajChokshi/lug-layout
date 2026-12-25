@@ -140,40 +140,29 @@ export class FrameSnap {
     skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
     const tableSixteenths = tableYPlates * PLATE_SIXTEENTHS;
-    return (
-      this.scan(
-        held,
-        rot,
-        placed,
-        poses,
-        count,
-        ray,
-        partUnderCursorEnd,
-        sight,
-        reachLdu,
-        tableSixteenths,
-        true,
-        out,
-        seat,
-        skipsMale,
-      ) ||
-      this.scan(
-        held,
-        rot,
-        placed,
-        poses,
-        count,
-        ray,
-        partUnderCursorEnd,
-        sight,
-        reachLdu,
-        tableSixteenths,
-        false,
-        out,
-        seat,
-        skipsMale,
-      )
-    );
+    for (let pass = 0; pass < 2; pass++) {
+      if (
+        this.scan(
+          held,
+          rot,
+          placed,
+          poses,
+          count,
+          ray,
+          partUnderCursorEnd,
+          sight,
+          reachLdu,
+          tableSixteenths,
+          pass === 0,
+          out,
+          seat,
+          skipsMale,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private scan(

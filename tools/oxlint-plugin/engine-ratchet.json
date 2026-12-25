@@ -13,7 +13,7 @@
     "packages/client/src/connect/connector-snap.ts": 271,
     "packages/client/src/connect/connector-tables.ts": 142,
     "packages/client/src/connect/finders.ts": 3,
-    "packages/client/src/connect/frame-snap.ts": 476,
+    "packages/client/src/connect/frame-snap.ts": 465,
     "packages/client/src/connect/frozen-technic.ts": 15,
     "packages/client/src/connect/held-track-turn.ts": 109,
     "packages/client/src/connect/model-track-ends.ts": 911,
