@@ -107,6 +107,21 @@ export function legendCorners(note: LegendNoteV2, dx = 0, dz = 0): Float64Array 
   return Float64Array.of(x, z, right, z, right, bottom, x, bottom);
 }
 
+function labelsNaming(names: ReadonlyArray<string>): string[] {
+  const labels: string[] = [];
+  let label = "";
+  for (const name of names) {
+    const longer = label === "" ? name : `${label}${NAME_SEPARATOR}${name}`;
+    if (longer.length > LABEL_MAX_LENGTH) {
+      labels.push(label);
+      label = name;
+    } else {
+      label = longer;
+    }
+  }
+  return [...labels, label];
+}
+
 export function zoneLegendEntries(
   entries: ReadonlyArray<NoteEntry>,
   shown: (layer: number) => boolean,
@@ -118,8 +133,7 @@ export function zoneLegendEntries(
     if (!names.includes(note.name)) names.push(note.name);
     rows.set(note.color, names);
   }
-  return [...rows].map(([color, names]) => {
-    const joined = names.join(NAME_SEPARATOR);
-    return { color, label: joined.length <= LABEL_MAX_LENGTH ? joined : (names[0] ?? joined) };
-  });
+  return [...rows].flatMap(([color, names]) =>
+    labelsNaming(names).map((label) => ({ color, label })),
+  );
 }

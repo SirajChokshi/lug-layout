@@ -1,17 +1,13 @@
 import { installSimEngine } from "../src/sim-engine.ts";
 import {
   LayoutKernel,
-  NO_SWITCH,
   TrackGraph,
   TrackLayout,
   LAYOUT_IMPORTS,
   layoutExportsFrom,
-  backwardEdge,
-  buildSimTrack,
   forwardEdge,
   simTrackFromGraph,
   type SimPathSegment,
-  type SimRoute,
   type SimTrack,
   type VehicleGeometry,
 } from "@brr/domain";
@@ -25,6 +21,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { createSimSession } from "../src/create-sim-session.ts";
 import type { SimTrainLoad } from "../src/sim-session.ts";
 import { SIM_TICK_HZ, type Simulation, type TrainSpec } from "../src/simulation.ts";
+import { RING_PIECES, TRAIN, ring } from "./ring.ts";
 
 installSimEngine(new WebAssembly.Module(await engineModuleBytes("sim")));
 
@@ -37,12 +34,9 @@ const kernel = new LayoutKernel(
   ),
 );
 
-const RING_PIECES = 64;
-const RADIUS_LDU = 4000;
 const TICKS = 600_000;
 const WARMUP_TRAIN_TICKS = 600_000;
 const TRAIN_COUNTS = [1, 3, 10, 100] as const;
-const SWEEP = (2 * Math.PI) / RING_PIECES;
 const BLOCK_TICKS = 300_000;
 const BLOCK_WARMUP_TRAIN_TICKS = 300_000;
 const PROBE_TICKS = 1;
@@ -57,12 +51,6 @@ const CURVE_PIECE = 1;
 const AUTOPILOT_SEED = 1;
 const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const MICROSECONDS_PER_MS = 1000;
-const TRAIN: TrainSpec = {
-  vehicles: [{ lengthLdu: 690, frontBogieLdu: 175, rearBogieLdu: 515 }],
-  maxSpeedLduPerS: 400,
-  accelerationLduPerS2: 150,
-  brakingLduPerS2: 300,
-};
 const BOGIE_CAR: VehicleGeometry = {
   front: {
     pivotXLdu: 180.5,
@@ -110,32 +98,6 @@ interface Measured {
   readonly elapsedMs: number;
   readonly collections: number;
   readonly allocatedBytes: number;
-}
-
-function ring(): SimTrack {
-  const routes: SimRoute[] = [];
-  for (let i = 0; i < RING_PIECES; i++) {
-    const a = i * SWEEP;
-    const b = a + SWEEP;
-    routes.push({
-      from: { x: RADIUS_LDU * Math.sin(a), z: -RADIUS_LDU * Math.cos(a), heading: a },
-      to: { x: RADIUS_LDU * Math.sin(b), z: -RADIUS_LDU * Math.cos(b), heading: b },
-      segments: [{ kind: "arc", radiusLdu: RADIUS_LDU, sweepRadians: SWEEP }],
-    });
-  }
-  const successors: number[][] = [];
-  for (let r = 0; r < RING_PIECES; r++) {
-    successors.push(
-      [forwardEdge((r + 1) % RING_PIECES)],
-      [backwardEdge((r + RING_PIECES - 1) % RING_PIECES)],
-    );
-  }
-  return buildSimTrack({
-    routes,
-    successors,
-    switchOfEdge: successors.map(() => NO_SWITCH),
-    switchCount: 0,
-  }).track;
 }
 
 function blockLoop(): { readonly graph: TrackGraph; readonly track: SimTrack } {
