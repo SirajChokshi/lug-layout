@@ -5116,6 +5116,49 @@ describe("files of a user's own models", () => {
     }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
   });
 
+  it.each(["a save", "a check"] as const)(
+    "stores a model another world brought into the tab when the open world uses it after %s found the browser had cleared everything",
+    async (found) => {
+      const origin = new IDBFactory();
+      const edited = new ModelYard();
+      const { session, repository } = await sessionOnIndexedDb({
+        origin,
+        edited,
+        storage: watchingNothing,
+      });
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+      await vi.waitFor(async () => expect(await repository.importedFile(hut)).toBeDefined());
+      expect(await session.newWorld("Next show")).toBe(true);
+      await clearSiteData(origin);
+      session.placementsEdited(edited.place(0));
+      if (found === "a check") await session.keepStoredWorld();
+      await vi.waitFor(() =>
+        expect(session.view().fileError).toContain("saved again from this tab"),
+      );
+
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+      const stored = await repository.read(session.view().world?.id ?? "");
+      expect({
+        listed: stored.ok && stored.value.manifest.models,
+        file: (await repository.importedFile(hut))?.name,
+      }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
+    },
+  );
+
+  it("doesn't list a model in the open world when the tab holds no file for it", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb();
+
+    session.keepModelFile(importRef("5".repeat(64)));
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveWorld()).toBe(true);
+
+    const stored = await repository.read(session.view().world?.id ?? "");
+    expect(stored.ok && stored.value.manifest.models).toBeUndefined();
+  });
+
   it("keeps the models of a world that only lives in the tab when a world file can't be opened", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({

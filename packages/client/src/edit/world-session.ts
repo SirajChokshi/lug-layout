@@ -1663,6 +1663,10 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private expectNoStoredFiles(): void {
+    for (const sha256 of this.importedFiles.keys()) this.unstoredFiles.add(sha256);
+  }
+
   private async storeModelFiles(files: ReadonlyArray<StoredImport>): Promise<void> {
     await this.withRoomToStore(() => this.repository.putImportedFiles(files));
     for (const { sha256 } of files) {
@@ -1968,6 +1972,7 @@ export class WorldSession implements IWorldSession {
         return null;
       }
       failureText = cleared ? unrestoredWorldText : unstoredModelsText;
+      this.expectNoStoredFiles();
       this.copyLost = true;
       this.syncUnsaved();
       this.setWorldView(current, { save: "saving" });
@@ -2840,6 +2845,7 @@ export class WorldSession implements IWorldSession {
       this.unlistWorld(id);
       throw this.deletedWorldError(id, current.name);
     }
+    this.expectNoStoredFiles();
     const whole = this.wholeWorld();
     await this.storeModelFiles(
       [...referencedImports(whole.shards, whole.consists, [...this.keptModels])].flatMap(
@@ -4152,7 +4158,8 @@ export class WorldSession implements IWorldSession {
     }
     this.releasedOffers.delete(sha256);
     const file = this.importedFiles.get(sha256);
-    if (file && this.unstoredOffers.delete(sha256)) this.storeImportedFile(file, file.name);
+    if (!file) return;
+    if (this.unstoredOffers.delete(sha256)) this.storeImportedFile(file, file.name);
     this.keepModel(sha256);
   }
 
