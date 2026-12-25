@@ -454,6 +454,7 @@ it.each([
         trackJoins: 0,
         placement: null,
         leaves: [],
+        mixedRails: null,
         plan: [],
         models: 32,
         pieces: 0,
