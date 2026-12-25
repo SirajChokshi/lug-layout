@@ -83,11 +83,11 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   private searched(): CommandPaletteSnapshot {
-    const { catalog, findIndex: index, laidParts, assemblies } = this.catalog.snapshot();
+    const { catalog, findIndex: index, rowOfPart, assemblies } = this.catalog.snapshot();
     const sources = {
       catalog,
       index,
-      laidParts,
+      rowOfPart,
       assemblies,
       recent: this.memory.snapshot().recents,
       remote: this.catalogSearch.view(),
