@@ -52,15 +52,6 @@ export class BomCounter implements PartSink {
     this.counts[cell] = (this.counts[cell] ?? 0) + quantity;
   }
 
-  addInstances(
-    partIndex: ArrayLike<number>,
-    ldrawColor: ArrayLike<number>,
-    count: number,
-    times: number,
-  ): void {
-    for (let i = 0; i < count; i++) this.add(partIndex[i] ?? 0, ldrawColor[i] ?? 0, times);
-  }
-
   total(): number {
     let sum = 0;
     for (let i = 0; i < this.counts.length; i++) sum += this.counts[i] ?? 0;
