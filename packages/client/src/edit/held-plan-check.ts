@@ -5,6 +5,12 @@ import {
   BOX_STRIDE,
   CoverageScratch,
   heldPlanFacts,
+  PLAN_TRACK_CROSSES_PLAN_EDGE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OUT_OF_REACH,
+  PLAN_TRACK_OVER_OBSTACLE,
+  PLAN_TRACK_OVERHANGS,
   placementIssues,
   type HeldPlanFacts,
   type PlanIssue,
@@ -112,6 +118,15 @@ class HintTally {
     if (facts.seam) this.flags.set("seam", true);
     if (facts.reach) this.flags.set("reach", true);
     if (facts.planEdge) this.flags.set("planEdge", true);
+  }
+
+  addLaid(found: number): void {
+    if ((found & PLAN_TRACK_OFF_TABLES) !== 0) this.offTables = true;
+    else if ((found & PLAN_TRACK_OVERHANGS) !== 0) this.trackOverhang = true;
+    if ((found & PLAN_TRACK_OVER_OBSTACLE) !== 0) this.flags.set("obstacle", true);
+    if ((found & PLAN_TRACK_CROSSES_SEAM) !== 0) this.flags.set("seam", true);
+    if ((found & PLAN_TRACK_OUT_OF_REACH) !== 0) this.flags.set("reach", true);
+    if ((found & PLAN_TRACK_CROSSES_PLAN_EDGE) !== 0) this.flags.set("planEdge", true);
   }
 
   private sizeKind(): HeldPlanHint["kind"] | null {
@@ -228,6 +243,7 @@ export class HeldPlanCheck {
     models: ReadonlyArray<{ readonly placeable: Placeable }>,
     poses: ReadonlyArray<PlanPose | undefined>,
     regions: ReadonlyArray<PlanRegionContext>,
+    laid = 0,
   ): ReadonlyArray<HeldPlanHint> {
     const { pose } = this;
     this.placeable = null;
@@ -245,6 +261,8 @@ export class HeldPlanCheck {
       this.collect(model.placeable, regions);
       this.settleMember();
     }
+    this.tally.addLaid(laid);
+    this.tallyIssues();
     return this.recall();
   }
 
