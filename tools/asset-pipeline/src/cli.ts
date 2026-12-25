@@ -1967,7 +1967,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts [--check]|section-vocabulary [--check]|inventory-errata [--check]|assembly-compositions [--check]|colors <dir> [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

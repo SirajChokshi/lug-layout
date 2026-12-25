@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
+import { nativeFailure } from "../native-failure.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const BINARY_NAME = "ldconfig-colors";
@@ -28,8 +29,6 @@ function buildLdconfigColors(): void {
 export function ldconfigColors(ldconfig: string): ReadonlyArray<BundleColor> {
   buildLdconfigColors();
   const result = spawnSync(BINARY, [], { input: ldconfig, encoding: "utf8" });
-  if (result.status !== 0) {
-    throw new Error(result.stderr.trim().replace(`${BINARY_NAME}: `, ""));
-  }
+  if (result.status !== 0) throw nativeFailure(BINARY_NAME, result);
   return decodedOrThrow(decode(LdconfigColors, JSON.parse(result.stdout)), BINARY_NAME);
 }

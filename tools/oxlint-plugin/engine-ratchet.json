@@ -120,7 +120,7 @@
     "packages/math/src/zeta16-sign.ts": 22,
     "packages/math/src/zeta16.ts": 202,
     "tools/asset-pipeline/src/ldraw/affine.ts": 67,
-    "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts": 35,
+    "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts": 34,
     "tools/asset-pipeline/src/ldraw/library.ts": 68,
     "tools/asset-pipeline/src/ldraw/parse.ts": 272,
     "tools/asset-pipeline/src/ldraw/walk.ts": 99

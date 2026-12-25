@@ -10,11 +10,11 @@ const ASCII_LIMIT = 0x80;
 export type CatalogPackFiles = ReadonlyMap<string, Uint8Array<ArrayBuffer>>;
 
 function asciiBytes(text: string): Uint8Array {
-  const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
-  if (bytes.length !== text.length || bytes.some((byte) => byte >= ASCII_LIMIT)) {
+  const codes = Array.from(text, (character) => character.charCodeAt(0));
+  if (codes.some((code) => code >= ASCII_LIMIT)) {
     throw new Error(`a catalog pack name must be ASCII, not "${text}"`);
   }
-  return bytes;
+  return Uint8Array.from(codes);
 }
 
 const MAGIC = asciiBytes(CATALOG_PACK_MAGIC);
