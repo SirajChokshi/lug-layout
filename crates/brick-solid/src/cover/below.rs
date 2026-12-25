@@ -1103,10 +1103,7 @@ mod tests {
             })
             .collect();
         let opacity = Opacity::new([CLEAR]);
-        let boxes: Vec<[Vec3; 2]> = instances
-            .iter()
-            .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-            .collect();
+        let boxes = super::super::world_boxes(&instances, solids);
         let model = ModelSolids::new(&instances, &boxes, solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);
         let mut below = BelowCertifier::new(&model, STUD);

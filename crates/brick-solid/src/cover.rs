@@ -488,6 +488,13 @@ fn world_box(instance: &CoverInstance, solid: &PartSolid) -> [Vec3; 2] {
     world_bounds(instance.matrix, [solid.min, solid.max])
 }
 
+fn world_boxes(instances: &[CoverInstance], solids: &[PartSolid]) -> Vec<[Vec3; 2]> {
+    instances
+        .iter()
+        .map(|instance| world_box(instance, &solids[instance.part]))
+        .collect()
+}
+
 type ProbeKey = (usize, bool, [u64; 3]);
 
 fn broad_cell(v: f64) -> i64 {
@@ -995,10 +1002,7 @@ pub fn model_cover_resting_on(
         opacity,
         stud,
     } = *model;
-    let boxes: Vec<[Vec3; 2]> = instances
-        .iter()
-        .map(|instance| world_box(instance, &solids[instance.part]))
-        .collect();
+    let boxes = world_boxes(instances, solids);
     let mut aabb = Bounds::EMPTY;
     for [min, max] in &boxes {
         aabb = aabb.grow(*min).grow(*max);
@@ -1673,10 +1677,7 @@ mod tests {
                 studs: &[],
             })
             .collect();
-        let boxes: Vec<[Vec3; 2]> = instances
-            .iter()
-            .map(|instance| world_box(instance, &solids[instance.part]))
-            .collect();
+        let boxes = world_boxes(&instances, &solids);
         let opacity = Opacity::new([TRANS_CLEAR]);
         let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);
@@ -2499,10 +2500,7 @@ mod tests {
                 studs,
             })
             .collect();
-        let boxes: Vec<[Vec3; 2]> = instances
-            .iter()
-            .map(|instance| world_box(instance, &solids[instance.part]))
-            .collect();
+        let boxes = world_boxes(&instances, &solids);
         let opacity = Opacity::new([TRANS_CLEAR]);
         let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);
