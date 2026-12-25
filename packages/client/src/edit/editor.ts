@@ -2720,6 +2720,13 @@ interface GroupRiders extends CarriedAlong {
 
 const NO_RIDERS: GroupRiders = { ...NOTHING_CARRIED, strandsNone: false };
 
+function standingSubjects({ models, pieces }: CarriedAlong): ReadonlyArray<Subject> {
+  return [
+    ...models.map(modelSubject),
+    ...pieces.map((index): Subject => ({ kind: SUBJECT.trackPiece, id: String(index) })),
+  ];
+}
+
 interface ChosenCounts {
   readonly models: number;
   readonly looseParts?: number;
@@ -19227,6 +19234,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleOr("facts", this.flushFactsNow);
   }
 
+  private flushFactsForEdit(): void {
+    if (this.facts.owesHolds || this.deferredWork.has("facts")) this.factsQueued = true;
+    this.flushQueuedFacts();
+    if (this.facts.owesHolds || this.deferredWork.has("facts")) throw LAYOUT_PENDING;
+  }
+
   private readonly flushFactsNow = (): void => {
     const updated = this.facts.flush(this.factUpdates);
     if (updated > 0) {
@@ -23982,16 +23995,39 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private leavesStanding({ exempt, pieces }: GroupEdit): EditExtra | null {
-    this.flushQueuedFacts();
+  private standingOn({ exempt, pieces }: GroupEdit): CarriedAlong {
+    this.flushFactsForEdit();
     const indices = pieces.flatMap(({ index }) => index ?? []);
-    const left = this.carriedAlong.with([...exempt], indices, () => false);
-    const subjects = [
-      ...left.models.map(modelSubject),
-      ...left.pieces.map((index): Subject => ({ kind: SUBJECT.trackPiece, id: String(index) })),
-    ];
+    return this.carriedAlong.with([...exempt], indices, () => false);
+  }
+
+  private leavesStanding(edit: GroupEdit): EditExtra | null {
+    const subjects = standingSubjects(this.standingOn(edit));
     if (subjects.length === 0) return null;
     return { changes: [], reasons: [reasonFor(REASON.leftStanding, subjects)] };
+  }
+
+  private keptByLocks(edit: GroupEdit): EditExtra | null {
+    const { riders } = edit;
+    if (riders === undefined || riders === NO_RIDERS) return null;
+    const table = this.layers.table();
+    if (!table.layers.some(({ locked }) => locked)) return null;
+    const stayed = this.standingOn(edit);
+    const subjects = standingSubjects(stayed);
+    if (subjects.length === 0) return null;
+    const track = this.trackWorld.drawing();
+    const locked = new Set(
+      [
+        ...stayed.models.map((model) => model.handle.layer),
+        ...stayed.pieces.flatMap((piece) => track?.pieceLayer(piece) ?? []),
+      ].filter((layer) => table.isLocked(layer)),
+    );
+    const [only] = locked;
+    const named =
+      only === undefined || locked.size > 1
+        ? []
+        : [layerSubject(only, table.layer(only)?.name ?? "")];
+    return { changes: [], reasons: [reasonFor(REASON.stayedLocked, [...subjects, ...named])] };
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
@@ -26375,7 +26411,7 @@ export class Editor implements IEditor, IEditedWorld {
     pieces: ReadonlyArray<number>,
   ): GroupRiders {
     if (models.length + pieces.length === 0) return NO_RIDERS;
-    this.flushQueuedFacts();
+    this.flushFactsForEdit();
     const hanging: PlacedModel[] = [];
     for (;;) {
       const carried = this.carriedAlong.with([...models, ...hanging], pieces);
@@ -27657,6 +27693,7 @@ export class Editor implements IEditor, IEditedWorld {
         edit.models.map((_, index) => index),
         modelPoses,
       ) > 0;
+    const stayed = this.keptByLocks(edit);
     const applied = this.history.commit(
       kind,
       requests,
@@ -27668,7 +27705,7 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.document ?? null,
     );
     const seatedPins = this.noteJoiningPins(applied, pins.length);
-    const view = this.show(applied, eventTimeMs);
+    const view = this.show(applied, eventTimeMs, undefined, undefined, stayed);
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
       pins.length + riding.size === 0

@@ -185,6 +185,7 @@ export class PlanFacts {
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly attempted = new Int32Array(FACT_STRIDE);
   private readonly owed = new Set<PlacedModel>();
+  private holdsOwed = false;
   private readonly uncheckedNeighbours = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
   private readonly lastStood = new WeakMap<PlacedModel, boolean>();
@@ -412,10 +413,12 @@ export class PlanFacts {
     }
     for (const model of this.owed) this.dirty.add(model);
     this.owed.clear();
+    this.holdsOwed = false;
     try {
       this.holdAll();
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
+      this.holdsOwed = true;
       for (const model of this.queuedHeld) this.owed.add(model);
       return 0;
     }
@@ -455,13 +458,12 @@ export class PlanFacts {
     this.standingB = generationB;
   }
 
+  get owesHolds(): boolean {
+    return this.holdsOwed || this.uncheckedNeighbours.size > 0 || this.reheld.size > 0;
+  }
+
   get owes(): boolean {
-    return (
-      this.owed.size > 0 ||
-      this.uncheckedNeighbours.size > 0 ||
-      this.reheld.size > 0 ||
-      this.layout.supportOwed
-    );
+    return this.owed.size > 0 || this.owesHolds || this.layout.supportOwed;
   }
 
   private settled(model: PlacedModel, measure: () => boolean): boolean {
