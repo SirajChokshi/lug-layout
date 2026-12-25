@@ -3626,6 +3626,23 @@ function overheadAt(x: number, z: number): Camera {
   return camera;
 }
 
+it("has a train put on the track while the 2D plan is shown cast and receive shadows once the 3D view is back", () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  const stats = frameStats();
+  showView(backend, ...TOWN_VIEW, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  backend.renderFrame(stats);
+  backend.setVehicle(0, chunkOf(0));
+  backend.renderFrame(stats);
+  showView(backend, ...TOWN_VIEW);
+  backend.renderFrame(stats);
+
+  const shading: boolean[][] = [];
+  backend["vehicles"].get(0)?.group.traverse((object) => {
+    if (object instanceof Mesh) shading.push([object.castShadow, object.receiveShadow]);
+  });
+  expect(shading).toEqual([[true, true]]);
+});
+
 const OFFSET_BODY_LDU = 600;
 
 it("draws a vehicle's rows where its pose moves and turns them, not where its model was built, and a quarter-turned body far from the vehicle's origin exactly where three.js's own culling draws it", () => {
