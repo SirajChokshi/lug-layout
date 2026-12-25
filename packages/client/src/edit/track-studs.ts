@@ -14,6 +14,7 @@ import {
   rot90Cos,
   rot90Sin,
 } from "@brr/math";
+import { insideRingsAt } from "./placed-chunks.ts";
 
 const ORIGIN_INTS = 3;
 
@@ -141,18 +142,5 @@ function segmentMeetsRect(ring: Float64Array, i: number, j: number, box: Float64
 function insideRings(box: Float64Array, rings: ReadonlyArray<Float64Array>): boolean {
   const x = ((box[RECT_MIN_X] ?? 0) + (box[RECT_MAX_X] ?? 0)) / 2;
   const z = ((box[RECT_MIN_Z] ?? 0) + (box[RECT_MAX_Z] ?? 0)) / 2;
-  let inside = false;
-  for (let r = 0; r < rings.length; r++) {
-    const ring = rings[r];
-    if (!ring) continue;
-    const points = ring.length / 2;
-    for (let i = 0, j = points - 1; i < points; j = i++) {
-      const xi = ring[2 * i] ?? 0;
-      const zi = ring[2 * i + 1] ?? 0;
-      const xj = ring[2 * j] ?? 0;
-      const zj = ring[2 * j + 1] ?? 0;
-      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-    }
-  }
-  return inside;
+  return insideRingsAt(rings, x, z);
 }
