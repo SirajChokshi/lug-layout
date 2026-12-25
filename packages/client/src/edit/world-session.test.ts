@@ -2509,7 +2509,7 @@ describe("a world the user deleted", () => {
     });
   });
 
-  it("Q4: keeps a tab's edits held, and refuses to leave them, when its reopen of a world that's still stored failed, since it didn't delete that world", async () => {
+  it("Q4: keeps a tab read-only, and able to export, when its reopen of a world that's still stored failed and no other world opened, and reopens that world for editing when the page is shown again once it can be read, so the tab's next edit is saved", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
@@ -2526,25 +2526,39 @@ describe("a world the user deleted", () => {
     await vi.waitFor(() =>
       expect(reader.session.view().fileError).toBe("reopen failed: the disk failed"),
     );
+    const readOnlyOnceTheReopenFailed = reader.session.view().readOnly;
+    const exported = await reader.repository.readArchive(
+      (await reader.session.exportWorld()).bytes,
+    );
+    await reader.session.keepStoredWorld();
+    const readOnlyWhileStillUnreadable = reader.session.view().readOnly;
     read.mockRestore();
+    await reader.session.keepStoredWorld();
+    const shownAgain = reader.session.view();
     reader.session.placementsEdited(reader.edited.place(1));
-    await vi.waitFor(() => expect(reader.session.view().unsavedEdits).toBe(true));
-    const left = await reader.session.newWorld("Third");
+    const saved = await reader.session.saveWorld();
+    const stored = (await reader.repository.list()).find((world) => world.id === id);
 
     expect({
       readOnlyBefore,
-      left,
-      onTheReopenedWorld: reader.session.view().world?.id === id,
-      unsavedEdits: reader.session.view().unsavedEdits,
-      told: reader.session.view().fileError,
+      readOnlyOnceTheReopenFailed,
+      exportedPlacements: exported.ok ? exported.value.manifest.placements : exported.issues,
+      readOnlyWhileStillUnreadable,
+      readOnlyOnceShownAgain: shownAgain.readOnly,
+      onTheReopenedWorld: shownAgain.world?.id === id,
+      told: shownAgain.fileError,
+      saved,
+      storedPlacements: stored?.placements,
     }).toEqual({
       readOnlyBefore: true,
-      left: false,
+      readOnlyOnceTheReopenFailed: true,
+      exportedPlacements: 1,
+      readOnlyWhileStillUnreadable: true,
+      readOnlyOnceShownAgain: false,
       onTheReopenedWorld: true,
-      unsavedEdits: true,
-      told: expect.stringContaining(
-        `Can't start a new world yet: "World 1" has edits that weren't saved`,
-      ),
+      told: null,
+      saved: true,
+      storedPlacements: 2,
     });
   });
 

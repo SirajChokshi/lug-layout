@@ -1889,6 +1889,7 @@ export class WorldSession implements IWorldSession {
 
   keepStoredWorld(): Promise<void> {
     return this.inFileQueue(async () => {
+      await this.retryReopen();
       await this.keepStoredCopy();
     });
   }
@@ -2221,8 +2222,8 @@ export class WorldSession implements IWorldSession {
         } catch (error) {
           const name = this.current?.name ?? "";
           this.releaseLease();
-          this.update({ readOnly: false });
           if (await this.deletedForGood(id)) {
+            this.update({ readOnly: false });
             this.stopWatchingStoredCopy();
             await this.leaveDeleted(id, name).then(
               () => this.refreshWorlds(),
@@ -2267,6 +2268,21 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
+    );
+  }
+
+  private async retryReopen(): Promise<void> {
+    const id = this.current?.id ?? null;
+    if (id === null || this.lease !== null || !this.state.readOnly || this.openWorldDeleted()) {
+      return;
+    }
+    await this.openStored(id).catch(() => undefined);
+    if (this.lease === null) return;
+    await this.refreshWorlds().catch(() => undefined);
+    this.reportOpened(
+      FILE_ACTIONS.reopen,
+      quotedName(this.current?.name ?? ""),
+      this.state.readOnly ? [] : [reasonFor(REASON.otherTabLetGo)],
     );
   }
 
