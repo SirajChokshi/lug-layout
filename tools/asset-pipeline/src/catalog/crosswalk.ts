@@ -143,26 +143,39 @@ function sheetIdsBySystem(inputs: CrosswalkInputs): ReadonlyMap<string, Readonly
   );
 }
 
-function withoutPlacedSheetIds(inputs: CrosswalkInputs): CrosswalkInputs {
+function withSheetIdsOnStickers(inputs: CrosswalkInputs): CrosswalkInputs {
   const { ldrawParts, stickers } = inputs;
   const sheets = sheetIdsBySystem(inputs);
-  const placesSticker = (facts: LdrawPartFacts): boolean =>
-    facts.components.some(({ id }) => stickers.has(canonicalTarget(id, ldrawParts)));
   const isSheetKeyword = (keyword: string): boolean =>
     SHOP_KEYWORDS.some((system) =>
       idsNamedBy([keyword], system).some((id) => sheets.get(system)?.has(id) ?? false),
     );
-  return {
-    ...inputs,
-    ldrawParts: new Map(
-      [...ldrawParts].map(([id, facts]) => [
-        id,
-        stickers.has(id) || !placesSticker(facts)
-          ? facts
-          : { ...facts, keywords: facts.keywords.filter((keyword) => !isSheetKeyword(keyword)) },
-      ]),
-    ),
-  };
+  const placedStickers = (facts: LdrawPartFacts): string[] =>
+    sortedUnique(facts.components.map(({ id }) => canonicalTarget(id, ldrawParts))).filter((id) =>
+      stickers.has(id),
+    );
+  const parts = new Map(ldrawParts);
+  const sheetsPlacedWith = new Map<string, string[]>();
+  for (const [id, facts] of ldrawParts) {
+    const placed = stickers.has(id) ? [] : placedStickers(facts);
+    const stripped = facts.keywords.filter(isSheetKeyword);
+    if (placed.length === 0 || stripped.length === 0) continue;
+    const keywords = facts.keywords.filter((keyword) => !stripped.includes(keyword));
+    parts.set(id, { ...facts, keywords });
+    for (const sticker of placed) {
+      pushTo(sheetsPlacedWith, sticker, stripped.toSorted().join("\n"));
+    }
+  }
+  for (const [sticker, placings] of sheetsPlacedWith) {
+    const facts = parts.get(sticker);
+    const [sheet = "", ...others] = sortedUnique(placings);
+    const keywords = sheet.split("\n");
+    const named = SHOP_KEYWORDS.some((system) => keywordIds(facts, system).length > 0);
+    const inBothShops = SHOP_KEYWORDS.every((system) => idsNamedBy(keywords, system).length > 0);
+    if (facts === undefined || named || others.length > 0 || !inBothShops) continue;
+    parts.set(sticker, { ...facts, keywords: [...facts.keywords, ...keywords] });
+  }
+  return { ...inputs, ldrawParts: parts };
 }
 
 function sortedUnique<T extends string | number>(values: Iterable<T>): T[] {
@@ -676,7 +689,7 @@ export function deriveCrosswalk(
   pinned: CrosswalkInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): CrosswalkFile {
-  const inputs = withoutPlacedSheetIds(pinned);
+  const inputs = withSheetIdsOnStickers(pinned);
   const assemblyIds = assemblyIdsByPiece(inputs);
   const resolver = new PartResolver(inputs, assemblyIds);
   const ldrawIds = [

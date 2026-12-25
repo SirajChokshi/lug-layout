@@ -99,6 +99,14 @@ const inputs: CrosswalkInputs = {
         category: "Sticker Shortcut",
       },
     ],
+    [
+      "3001d04",
+      {
+        ...shortcut("Brick  2 x  4 with Curved Sticker", ["3001", 16], ["6148328vc01", 16]),
+        keywords: ["Bricklink 10020stk01", "Rebrickable 43822"],
+      },
+    ],
+    ["6148328vc01", facts("Sticker  1 x  4 Curved")],
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
     ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
@@ -158,7 +166,7 @@ const inputs: CrosswalkInputs = {
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
-  stickers: new Set(["4174735a", "4125165i", "4188571a"]),
+  stickers: new Set(["4174735a", "4125165i", "4188571a", "6148328vc01"]),
   inventoryColors: new Map([
     [
       "43822",
@@ -193,11 +201,14 @@ describe("crosswalk derivation", () => {
     });
   });
 
-  it("marks a sticker whose own keywords give both catalogs' ids as naming its whole sheet, and nothing else", () => {
+  it("marks a sticker as naming its whole sheet when its own keywords, or those of the only file that places it, give both catalogs' ids, and nothing else", () => {
     const sheets = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+    expect(sheets).toEqual([
+      ["ldraw:4174735a", "43822", "10020stk01"],
+      ["ldraw:6148328vc01", "43822", "10020stk01"],
+    ]);
   });
 
   it("lists a stickered part as the part and its sticker, never as the sheet its file's keywords name", () => {
@@ -229,7 +240,7 @@ describe("crosswalk derivation", () => {
 
   it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
     expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
-      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+      "2 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
     );
   });
 
