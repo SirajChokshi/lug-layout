@@ -125,7 +125,7 @@ function byCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function tallied(entries: ReadonlyArray<string>): string {
+export function tallied(entries: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
   for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
   return [...counts.keys()]
