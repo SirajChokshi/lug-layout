@@ -161,6 +161,9 @@ pub fn unit_round(file: &LdrawFile) -> Option<UnitRound> {
             }
             Line::NoCertify => certified = false,
             Line::SetWinding(w) => winding = *w,
+            Line::SetClipping {
+                winding: turned, ..
+            } => winding = turned.unwrap_or(winding),
             Line::Subfile { .. } => return None,
             Line::Triangle { points, .. } => {
                 polygons.push((points.to_vec(), certified, winding));

@@ -315,6 +315,7 @@ mod tests {
             color: OPAQUE,
             points,
             double_sided: false,
+            unclipped: false,
         }
     }
 

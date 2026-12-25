@@ -3031,6 +3031,7 @@ mod tests {
             color: 16,
             points: [[1.0, -1.0, FAR], [1.0, 1.0, FAR], [-1.0, 0.0, NEAR]],
             double_sided: true,
+            unclipped: false,
         };
         let solid = Solid::unpieced(&[steep], Vec::new());
         let probe = Probe {
@@ -3054,6 +3055,7 @@ mod tests {
                 [x, 5.0, z + 1.0],
             ],
             double_sided: true,
+            unclipped: false,
         };
         let solid = Solid::unpieced(
             &[
@@ -3092,6 +3094,7 @@ mod tests {
                 [x, 5.0, z + half],
             ],
             double_sided: true,
+            unclipped: false,
         }
     }
 
@@ -3219,11 +3222,13 @@ mod tests {
                 color: 16,
                 points: [low(a), low(b), high(b)],
                 double_sided: true,
+                unclipped: false,
             },
             Triangle {
                 color: 16,
                 points: [low(a), high(b), high(a)],
                 double_sided: true,
+                unclipped: false,
             },
         ]
     }
@@ -3286,6 +3291,7 @@ mod tests {
                 [310.0, 10.0, 300.0],
             ],
             double_sided: true,
+            unclipped: false,
         };
         let walls: Vec<Triangle> = [
             ring_of(128, &[16]),
@@ -3336,6 +3342,7 @@ mod tests {
             color: 16,
             points: points.map(|p| [p[0], y, p[1]]),
             double_sided: true,
+            unclipped: false,
         }
     }
 

@@ -141,7 +141,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
         })
     };
     for (source, triangle) in (0u32..).zip(triangles) {
-        let windings: &[[usize; 3]] = if triangle.double_sided {
+        let windings: &[[usize; 3]] = if triangle.double_sided || triangle.unclipped {
             &[[0, 1, 2], [0, 2, 1]]
         } else {
             &[[0, 1, 2]]

@@ -19,6 +19,7 @@ pub struct Triangle {
     pub color: u32,
     pub points: [Vec3; 3],
     pub double_sided: bool,
+    pub unclipped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +125,7 @@ struct Frame {
     color: u32,
     flipped: bool,
     culling: bool,
+    unclipped: bool,
     depth: usize,
     trail: Vec<u32>,
     exact: Exactness,
@@ -244,6 +246,7 @@ impl<'a, L: Library> Flattener<'a, L> {
             color: INHERIT_COLOR,
             flipped: false,
             culling: true,
+            unclipped: false,
             depth: 0,
             trail: Vec::new(),
             exact: if self.exact {
@@ -309,6 +312,7 @@ impl<'a, L: Library> Flattener<'a, L> {
         }
         let mut certified = false;
         let mut winding = Winding::Ccw;
+        let mut clipping = true;
         let mut invert_next = false;
         let mut ordinal: u32 = 0;
         for (index, line) in file.lines.iter().enumerate() {
@@ -320,6 +324,13 @@ impl<'a, L: Library> Flattener<'a, L> {
                 }
                 Line::NoCertify => certified = false,
                 Line::SetWinding(w) => winding = *w,
+                Line::SetClipping {
+                    clips,
+                    winding: turned,
+                } => {
+                    clipping = *clips;
+                    winding = turned.unwrap_or(winding);
+                }
                 Line::InvertNext => invert_next = true,
                 Line::Subfile {
                     color,
@@ -371,6 +382,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                         color: child_color,
                         flipped: frame.flipped ^ (matrix.determinant() < 0.0) ^ inverted,
                         culling: frame.culling && certified,
+                        unclipped: frame.unclipped || !clipping,
                         depth: frame.depth + 1,
                         trail: child_trail,
                         exact: match (&frame.exact, exact) {
@@ -413,20 +425,27 @@ impl<'a, L: Library> Flattener<'a, L> {
                 Line::Triangle { color, points } => {
                     let placed = points.map(|point| frame.matrix.apply(point));
                     self.check_line(path, points.as_flattened(), placed.as_flattened());
-                    let culling = frame.culling && certified;
+                    let facing = Facing {
+                        culling: frame.culling && certified,
+                        unclipped: frame.unclipped || !clipping,
+                        winding,
+                    };
                     let local = exact_points(exact, [0, 1, 2]);
-                    emit(out, frame, *color, culling, winding, *points, local);
+                    emit(out, frame, *color, facing, *points, local);
                 }
                 Line::Quad { color, points } => {
                     let placed = points.map(|point| frame.matrix.apply(point));
                     self.check_line(path, points.as_flattened(), placed.as_flattened());
-                    let culling = frame.culling && certified;
+                    let facing = Facing {
+                        culling: frame.culling && certified,
+                        unclipped: frame.unclipped || !clipping,
+                        winding,
+                    };
                     emit(
                         out,
                         frame,
                         *color,
-                        culling,
-                        winding,
+                        facing,
                         [points[0], points[1], points[2]],
                         exact_points(exact, [0, 1, 2]),
                     );
@@ -434,8 +453,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                         out,
                         frame,
                         *color,
-                        culling,
-                        winding,
+                        facing,
                         [points[0], points[2], points[3]],
                         exact_points(exact, [0, 2, 3]),
                     );
@@ -462,12 +480,18 @@ fn exact_points(exact: &ExactNumbers, corners: [usize; 3]) -> Option<[[Decimal; 
     Some([a?, b?, c?])
 }
 
+#[derive(Clone, Copy)]
+struct Facing {
+    culling: bool,
+    unclipped: bool,
+    winding: Winding,
+}
+
 fn emit(
     out: &mut Flattened,
     frame: &Frame,
     color: u32,
-    culling: bool,
-    winding: Winding,
+    facing: Facing,
     points: [Vec3; 3],
     local: Option<[[Decimal; 3]; 3]>,
 ) {
@@ -476,7 +500,7 @@ fn emit(
         frame.matrix.apply(points[1]),
         frame.matrix.apply(points[2]),
     ];
-    let clockwise = (winding == Winding::Cw) ^ frame.flipped;
+    let clockwise = (facing.winding == Winding::Cw) ^ frame.flipped;
     let ordered = if clockwise {
         [transformed[0], transformed[2], transformed[1]]
     } else {
@@ -485,7 +509,8 @@ fn emit(
     out.triangles.push(Triangle {
         color: resolve_color(color, frame.color),
         points: ordered,
-        double_sided: !culling,
+        double_sided: !facing.culling,
+        unclipped: facing.unclipped,
     });
     match &frame.exact {
         Exactness::Off => {}
@@ -499,5 +524,80 @@ fn emit(
                 local
             },
         })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::Flattener;
+    use crate::library::{Library, Lod};
+
+    struct Files(HashMap<&'static str, String>);
+
+    impl Library for Files {
+        fn source(&self, path: &str) -> Option<&str> {
+            self.0.get(path).map(String::as_str)
+        }
+    }
+
+    fn face(color: u32, y: u32) -> String {
+        format!("3 {color} 0 {y} 0 0 {y} 1 1 {y} 0\n")
+    }
+
+    fn placed(color: u32, y: u32, reference: &str) -> String {
+        format!("1 {color} 0 {y} 0 1 0 0 0 1 0 0 0 1 {reference}\n")
+    }
+
+    #[test]
+    fn noclip_leaves_faces_and_subfiles_unclipped_until_clip_and_keeps_their_winding_trusted() {
+        let certified = "0 BFC CERTIFY CCW\n";
+        let clipping_child = format!("{certified}0 BFC CLIP\n{}", face(16, 0));
+        let unclipping_child = format!("{certified}0 BFC NOCLIP\n{}", face(16, 0));
+        let part = [
+            certified.to_string(),
+            face(1, 0),
+            "0 BFC NOCLIP\n".to_string(),
+            face(2, 1),
+            placed(3, 2, "clipping.dat"),
+            face(4, 3),
+            "0 BFC CLIP\n".to_string(),
+            face(5, 4),
+            placed(6, 5, "clipping.dat"),
+            placed(7, 6, "unclipping.dat"),
+            face(8, 7),
+        ]
+        .concat();
+        let files = Files(HashMap::from([
+            ("parts/part.dat", part),
+            ("parts/clipping.dat", clipping_child),
+            ("parts/unclipping.dat", unclipping_child),
+        ]));
+        let flattened = Flattener::new(&files, Lod::Standard, &[])
+            .flatten("parts/part.dat")
+            .expect("flattens");
+        let unclipped: Vec<(u32, bool)> = flattened
+            .triangles
+            .iter()
+            .map(|triangle| (triangle.color, triangle.unclipped))
+            .collect();
+        assert_eq!(
+            unclipped,
+            [
+                (1, false),
+                (2, true),
+                (3, true),
+                (4, true),
+                (5, false),
+                (6, false),
+                (7, true),
+                (8, false),
+            ]
+        );
+        assert!(flattened
+            .triangles
+            .iter()
+            .all(|triangle| !triangle.double_sided));
     }
 }
