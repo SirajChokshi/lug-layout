@@ -21,7 +21,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -1166,6 +1166,17 @@ function runCargo(args: ReadonlyArray<string>): void {
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
 }
 
+function runCargoBesideOthers(args: ReadonlyArray<string>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`cargo ${args.join(" ")} exited with ${code}`));
+    });
+  });
+}
+
 async function fileSha256(path: string): Promise<string> {
   return createHash("sha256")
     .update(await readFile(path))
@@ -1346,6 +1357,7 @@ interface LodBuild {
   readonly palette: string;
   readonly out: string;
   readonly lod: BundleLod;
+  readonly fixture: boolean;
   readonly offersSearchFiles: boolean;
 }
 
@@ -1365,6 +1377,12 @@ interface SharedBuild {
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
+const COVER_LOD: BundleLod = "standard";
+const FIXTURE_COVERS = "fixture";
+
+function writesTheCoversOthersRead({ lod, fixture }: LodBuild): boolean {
+  return lod === COVER_LOD && !fixture;
+}
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
   const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
@@ -1379,7 +1397,7 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
-  runCargo([
+  await runCargoBesideOthers([
     "run",
     "--release",
     "--quiet",
@@ -1498,6 +1516,7 @@ async function bundleCommand(): Promise<void> {
     palette: fixture ? fixturePalette : palettePath,
     out,
     lod,
+    fixture,
     offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
   }));
   const outputs = builds.map((build) => build.out);
@@ -1622,8 +1641,14 @@ async function bundleCommand(): Promise<void> {
     realSetInputs: importSets,
     outlines,
   };
-  await withRunDirectory(coverCachePrefix, async (coverCache) => {
-    for (const build of builds) await compileLod(build, { ...shared, coverCache });
+  await withRunDirectory(coverCachePrefix, async (covers) => {
+    const compile = (build: LodBuild) =>
+      compileLod(build, {
+        ...shared,
+        coverCache: build.fixture ? join(covers, FIXTURE_COVERS) : covers,
+      });
+    for (const build of builds.filter(writesTheCoversOthersRead)) await compile(build);
+    await Promise.all(builds.filter((build) => !writesTheCoversOthersRead(build)).map(compile));
   });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
