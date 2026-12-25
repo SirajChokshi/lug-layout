@@ -380,13 +380,6 @@ struct PartFaces {
     ends: Vec<FaceEnd>,
 }
 
-fn bands_json(flat: &[FlatPolygon], face: &EndFaceLine) -> Value {
-    json!(end_face_bands(flat, face)
-        .iter()
-        .map(interval)
-        .collect::<Vec<_>>())
-}
-
 fn profile_of(part: &str, faces: &PartFaces) -> Option<RailProfile> {
     measure_rail_profile(part, &faces.tree, &faces.flat, &faces.ends)
 }
@@ -574,11 +567,20 @@ pub fn track_geometry<L: Library, V: Library>(
         "gate-candidates" => {
             let mut rows = Vec::new();
             for part in strings(request, "parts") {
-                let faces = geometry.faces(&part)?;
-                let bands: Vec<Value> = faces
-                    .ends
+                let tree = geometry
+                    .trees
+                    .placement_tree(&part, true)
+                    .map_err(|e| e.to_string())?;
+                let ends = end_faces_of(&tree);
+                let flat = top_polygons_of(&tree);
+                let bands: Vec<Value> = ends
                     .iter()
-                    .map(|end| bands_json(&faces.flat, &end.line()))
+                    .map(|end| {
+                        json!(end_face_bands(&flat, &end.line())
+                            .iter()
+                            .map(interval)
+                            .collect::<Vec<_>>())
+                    })
                     .collect();
                 rows.push(json!({ "part": part, "ends": bands }));
             }
@@ -595,8 +597,15 @@ pub fn track_geometry<L: Library, V: Library>(
                             .flat_polygons(&part)
                             .map_err(|e| e.to_string())?
                     };
-                    let bands: Vec<Value> =
-                        faces.iter().map(|face| bands_json(&flat, face)).collect();
+                    let bands: Vec<Value> = faces
+                        .iter()
+                        .map(|face| {
+                            json!(end_face_bands(&flat, face)
+                                .iter()
+                                .map(interval)
+                                .collect::<Vec<_>>())
+                        })
+                        .collect();
                     rows.push(
                         json!({ "part": part, "namespace": source["namespace"], "ends": bands }),
                     );
