@@ -73,6 +73,31 @@ describe("the reach band drawn on the plan", () => {
     });
   });
 
+  it("draws within reach the part of a table that only the end of the next table's free edge reaches round to, short of the spots past it, and a table standing alone wholly within reach", () => {
+    const stair = region(
+      [table(1, 0, 0, 1830, 1500), table(2, 915, 1500, 1830, 1500), table(3, 5000, 0, 1830, 1500)],
+      [],
+      750,
+    );
+    const { within, beyond } = bandsOf(stair);
+    const drawn = (xMm: number, zMm: number): string => {
+      const x = lduFromMm(xMm);
+      const z = lduFromMm(zMm);
+      return `${inside(within, x, z) ? "within" : ""}${inside(beyond, x, z) ? "beyond" : ""}`;
+    };
+    expect({
+      roundTheCorner: drawn(1700, 1600),
+      pastTheCorner: drawn(1668, 2246),
+      aloneAtItsMiddle: drawn(5915, 700),
+      aloneAtItsCorner: drawn(5002, 2),
+    }).toEqual({
+      roundTheCorner: "within",
+      pastTheCorner: "beyond",
+      aloneAtItsMiddle: "within",
+      aloneAtItsCorner: "within",
+    });
+  });
+
   it("never draws as within reach a spot the reach rule finds out of reach, and draws every spot of the tables as one or the other", () => {
     const room = region(
       [table(1, 0, 0, 768, 2400), table(2, 768, 0, 2064, 768), table(3, 2832, 0, 768, 2400)],

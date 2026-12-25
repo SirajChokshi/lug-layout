@@ -106,6 +106,7 @@ export interface PlanContents {
   readonly clearanceMeasured: boolean;
   readonly trains: number;
   readonly trainsChecked: boolean;
+  readonly trainsBeingChecked: boolean;
 }
 
 const BOM_SUMS = 2;
@@ -258,7 +259,7 @@ class RegionState {
 
   contents(): Omit<
     PlanContents,
-    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked"
+    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked" | "trainsBeingChecked"
   > {
     return {
       placements: this.insideCount,
@@ -675,6 +676,7 @@ export class PlanEvaluation {
         this.countTrackOverRoad(region, MODEL_SEGMENT),
       trains: this.trains,
       trainsChecked: this.trainGap === null,
+      trainsBeingChecked: this.trainGap?.kind === "checking",
     };
   }
 
@@ -1549,16 +1551,14 @@ export class PlanEvaluation {
     return changed;
   }
 
-  pendingRuns(): number {
+  pendingRuns(region: number): number {
+    const { inside, ctx } = this.state(region);
     let pending = 0;
     for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      if (inside[row] !== 1) continue;
       const runs = (this.rows.carried[row] ?? null)?.runs as CarriedRuns | null | undefined;
       if (!runs) continue;
-      for (const state of this.regions) {
-        if (state.inside[row] !== 1) continue;
-        if (runs.lookup === null || runs.lookup.verdict(runScene(state.ctx), []) === null)
-          pending++;
-      }
+      if (runs.lookup === null || runs.lookup.verdict(runScene(ctx), []) === null) pending++;
     }
     return pending;
   }

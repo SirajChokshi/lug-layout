@@ -83,6 +83,17 @@ export interface BlueBrickPartPlacements {
   readonly issues: ReadonlyArray<BlueBrickRelayIssue>;
 }
 
+const LONGEST_REASON = 600;
+const REASON_START = 400;
+const REASON_END = 120;
+const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+function abridged(reason: string): string {
+  if (reason.length <= LONGEST_REASON) return reason;
+  const leftOut = integer.format(reason.length - REASON_START - REASON_END);
+  return `${reason.slice(0, REASON_START)} … (${leftOut} characters left out) … ${reason.slice(-REASON_END)}`;
+}
+
 function blueBrickTrackPieces({
   trackCatalog,
   trackShapes,
@@ -125,7 +136,7 @@ function relayed(
 
 function readMap(compiler: BrickCompiler, bytes: Uint8Array): BlueBrickMap {
   const read = compiler.readBlueBrick(bytes);
-  if (read.status === "rejected") throw new Error(read.message);
+  if (read.status === "rejected") throw new Error(abridged(read.message));
   return read.map;
 }
 

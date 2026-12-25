@@ -12,7 +12,7 @@ import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
 
-function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
+export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
     (listener) => camera.subscribe(listener),
     () => camera.snapshot(),

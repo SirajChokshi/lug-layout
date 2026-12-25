@@ -16,6 +16,7 @@ import {
   type CatalogBom,
   type CatalogSystem,
   type Crosswalk,
+  type FileColorRef,
   type OwnBuyLine,
   type OwnedEquivalents,
   type OwnedParts,
@@ -96,7 +97,7 @@ export function lsynthInputs(
 
 export interface UnloadedLine {
   readonly ref: string;
-  readonly ldrawColor: number;
+  readonly ldrawColor: number | null;
   readonly label: string;
   readonly quantity: number;
 }
@@ -188,9 +189,14 @@ const NOT_DRAWN_WHY: Readonly<Record<NotDrawnSection["kind"], UncountedWhy>> = {
 export interface PartNames {
   part(partId: string): string | null;
   color(ldrawColor: number): string | null;
+  fileColor(ldrawColor: number): FileColorRef | null;
 }
 
-export const NO_PART_NAMES: PartNames = { part: () => null, color: () => null };
+export const NO_PART_NAMES: PartNames = {
+  part: () => null,
+  color: () => null,
+  fileColor: () => null,
+};
 
 export function notDrawnItems(
   source: string,
@@ -418,13 +424,15 @@ function totalsOf(lines: ReadonlyArray<BomLine>): BomTotals {
 }
 
 function lsynthUncounted(line: LsynthLine): UncountedItem {
+  const left = line.segmentsNotCounted;
+  const segments = left === 1 ? "1 segment isn't" : `${left} segments aren't`;
   return {
     source: line.source,
     item: line.label,
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
     why: "lsynth",
-    reason: `LSynth hose or string, listed once rather than per segment: its ${line.segmentsNotCounted} segments aren't counted`,
+    reason: `LSynth hose or string, listed once rather than per segment: its ${segments} counted`,
   };
 }
 
@@ -480,6 +488,7 @@ function catalogViews(
   uncounted: ReadonlyArray<UncountedItem>,
   crosswalk: Crosswalk,
   disclaimer: string,
+  names: PartNames,
 ): Pick<BillOfMaterials, "rebrickable" | "bricklink" | "files"> {
   const viewFor = (system: CatalogSystem) =>
     withSheetCopies(catalogOf(lines[system], crosswalk, system), copies[system], crosswalk);
@@ -491,7 +500,9 @@ function catalogViews(
     files: {
       rebrickableCsv: rebrickableCsv(rebrickable.lines),
       brickLinkXml: brickLinkWantedListXml(bricklink.lines, disclaimer),
-      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer),
+      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer, (ldrawColor) =>
+        names.fileColor(ldrawColor),
+      ),
     },
   };
 }
@@ -547,7 +558,7 @@ export class BomService implements IBomService {
       rebrickable: sheetCopies(repeated, crosswalk, "rebrickable"),
       bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
     };
-    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
+    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer, input.names);
     return {
       name: input.name,
       scope,
@@ -597,6 +608,7 @@ export class BomService implements IBomService {
       NOTHING_UNCOUNTED,
       crosswalk,
       disclaimer,
+      bom.names,
     );
     const buy = buyable(shortfall.rebrickable);
     return {

@@ -187,3 +187,18 @@ it.each<[string, (held: Fixture) => void, string]>([
   corrupt(held);
   expect(messages(held.map)).toEqual([message]);
 });
+
+function nested(depth: number, lastParent: number | null): unknown {
+  const { map, track } = fixture();
+  const groups = Array.from({ length: depth }, (_, group) => ({
+    id: String(group + 1),
+    part: null,
+    parent: group + 1 < depth ? group + 1 : lastParent,
+  }));
+  return { ...map, layers: [{ ...track, groups }] };
+}
+
+it("checks groups nested 200,000 deep in one pass, and still finds the loop at the end of a long chain", () => {
+  expect(messages(nested(200_000, null))).toEqual([]);
+  expect(messages(nested(200_000, 199_000))).toEqual([GROUPS]);
+});

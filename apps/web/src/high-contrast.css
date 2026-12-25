@@ -1,0 +1,83 @@
+@media (forced-colors: active) {
+  .icon .icon-ink {
+    fill: currentColor;
+  }
+
+  .icon .icon-paper {
+    fill: Canvas;
+  }
+
+  .icon .icon-halo {
+    stroke: Canvas;
+  }
+
+  :is(:disabled, [aria-disabled="true"]) .icon {
+    opacity: 1;
+  }
+
+  .cue-glyph [data-shape].cue-ink {
+    stroke: CanvasText;
+  }
+
+  .plan-severity-mark {
+    stroke: Canvas;
+  }
+
+  .palette-thumb {
+    forced-color-adjust: none;
+  }
+
+  .menu-list,
+  .tool-tip,
+  .hotbar-dock,
+  .world-backup-note,
+  .underlay-calibrator[open],
+  .shortcut-sheet,
+  .cmdk,
+  .welcome,
+  .worlds-dialog {
+    outline: 1px solid CanvasText;
+  }
+
+  .menu-item:not(:disabled):hover,
+  .menu-item:focus-visible {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .menu-item:is(:hover, :focus-visible):not(:disabled) .menu-item-keys {
+    border-color: currentColor;
+    background: transparent;
+    color: inherit;
+  }
+
+  .menu-item[aria-checked="true"]::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  .menu-item[aria-checked="true"]:is(:hover, :focus-visible)::before {
+    background: HighlightText;
+  }
+
+  :root :is(input, textarea):not([type="checkbox"], [type="radio"], [type="range"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .palette .palette-result[data-highlighted="true"],
+  .toolbar .tool-menu[data-active] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  :root .switch-button .switch-knob {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  :root .switch-button:disabled .switch-knob {
+    background: GrayText;
+  }
+}

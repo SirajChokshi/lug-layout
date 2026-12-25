@@ -61,6 +61,7 @@ import type { PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
 import { mixedRailText } from "../edit/mixed-rails.ts";
 import type { ShellMode } from "./shell-mode.ts";
+import type { ViewMode } from "../camera/view-camera.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import type { SmartSkip } from "../edit/track-drag.ts";
@@ -651,8 +652,8 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${counted(inLine.studs, "stud", "studs")} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  const studs = counted(Math.round(unjoined.studs), "stud", "studs");
+  return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -1190,7 +1191,7 @@ function stillWaitingFor(snapshot: EditorSnapshot): string | null {
   }
 }
 
-function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
+function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode): HintView {
   if (snapshot.status === "loading") {
     return { tone: "idle", title: "Loading…", detail: stillWaitingFor(snapshot), hints: [] };
   }
@@ -1220,7 +1221,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     const { imported, models } = snapshot.opening;
     return {
       tone: "idle",
-      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${counted(models, "model", "models")} in`,
       detail: OPENING_DETAIL,
       hints: [],
     };
@@ -1449,7 +1450,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             ? [
                 gesture("Click", "select"),
                 gesture("Drag", "box-select"),
-                gesture("Right-drag", "orbit"),
+                gesture("Right-drag", viewMode === "plan" ? "pan" : "orbit"),
                 key("paste", "paste"),
                 key("open-palette", "find a part"),
                 key("draw-track", "draw track"),
@@ -1500,11 +1501,12 @@ export function toolHints(
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
   shellMode: ShellMode = "build",
+  viewMode: ViewMode = "orbit",
 ): ToolHintView {
   const hinted =
     play?.status === "running" && snapshot.status === "ready"
       ? playView(play)
-      : view(snapshot, shellMode);
+      : view(snapshot, shellMode, viewMode);
   return {
     ...UNSPOKEN,
     ...hinted,

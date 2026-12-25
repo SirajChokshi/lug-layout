@@ -1,3 +1,4 @@
+import { ldrawColorText } from "@brr/catalog";
 import type {
   MappedElement,
   RealElements,
@@ -6,13 +7,14 @@ import type {
   UnverifiableElement,
   UnverifiableReason,
 } from "@brr/domain";
-import { isCustomPartId, type RealElementStandIn, type RealSetMatch } from "@brr/schema/bundle";
+import type { RealElementStandIn, RealSetMatch } from "@brr/schema/bundle";
 
 const LDRAW_PREFIX = "ldraw:";
-const CUSTOM_PART_NAME_SEPARATOR = "/";
 
-const UNVERIFIABLE_REASON_TEXT: Readonly<Record<UnverifiableReason, string>> = {
-  custom: "a custom part",
+type UncheckedReason = Exclude<UnverifiableReason, "custom">;
+type UncheckedElement = UnverifiableElement & { readonly reason: UncheckedReason };
+
+const UNVERIFIABLE_REASON_TEXT: Readonly<Record<UncheckedReason, string>> = {
   "third-party": "a third-party part",
   part: "no Rebrickable part",
   color: "no single Rebrickable colour",
@@ -23,12 +25,11 @@ const UNVERIFIABLE_REASON_TEXT: Readonly<Record<UnverifiableReason, string>> = {
 export type ColorName = (ldrawColor: number) => string | null;
 
 function partText(part: string): string {
-  if (isCustomPartId(part)) return part.slice(part.lastIndexOf(CUSTOM_PART_NAME_SEPARATOR) + 1);
   return part.startsWith(LDRAW_PREFIX) ? part.slice(LDRAW_PREFIX.length) : part;
 }
 
 function colorText(ldrawColor: number, colorName: ColorName): string {
-  return colorName(ldrawColor)?.replaceAll("_", " ") ?? `colour ${ldrawColor}`;
+  return colorName(ldrawColor) ?? `colour ${ldrawColorText(ldrawColor)}`;
 }
 
 function pairText(element: MappedElement | UnverifiableElement, colorName: ColorName): string {
@@ -66,6 +67,12 @@ function splitNeverProduced(
   return { unexplained, explained };
 }
 
+function uncheckedElements(result: RealElements): ReadonlyArray<UncheckedElement> {
+  return result.unverifiable.filter(
+    (element): element is UncheckedElement => element.reason !== "custom",
+  );
+}
+
 export function elementCounts(
   result: RealElements,
   standIns: RealElementStandIns,
@@ -76,7 +83,7 @@ export function elementCounts(
     neverProduced: officialSet === null ? unexplained.length : 0,
     setDrawn: officialSet === null ? 0 : unexplained.length,
     explained: explained.length,
-    unverifiable: result.unverifiable.length,
+    unverifiable: uncheckedElements(result).length,
   };
 }
 
@@ -136,7 +143,7 @@ export function describeRealElements(
   return {
     neverProduced: unexplained.map((element) => pairText(element, colorName)),
     explained: explained.map((gap) => gapText(gap, colorName)),
-    unverifiable: result.unverifiable.map(
+    unverifiable: uncheckedElements(result).map(
       (element) => `${pairText(element, colorName)} (${UNVERIFIABLE_REASON_TEXT[element.reason]})`,
     ),
     officialSet,

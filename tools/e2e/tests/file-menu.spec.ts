@@ -1,12 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { EditorPage, chooseFromFileMenu, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
+const SHORT_WINDOW = { width: 740, height: 360 } as const;
+const WORLDS_PAST_A_SHORT_LIST = 9;
 const PHONE = { width: 393, height: 852 } as const;
 
 function storageNotPersisted(): void {
   Object.defineProperty(navigator.storage, "persisted", { value: () => Promise.resolve(false) });
   Object.defineProperty(navigator.storage, "persist", { value: () => Promise.resolve(false) });
+}
+
+function bottom(control: Locator): Promise<number> {
+  return control.evaluate((element) => element.getBoundingClientRect().bottom);
 }
 
 async function closeWorlds(page: Page, how: "Escape" | "Close"): Promise<void> {
@@ -33,6 +39,26 @@ test("the Worlds dialog gives focus back to the File menu when Esc or Close clos
   await chooseFromFileMenu(page, "open-world");
   await closeWorlds(page, "Close");
   await expect(page.locator("#layout")).toBeFocused();
+});
+
+test("with many saved worlds in a short window, the Worlds dialog keeps the new world's name and Create inside the dialog and on screen, and the last world scrolls into reach", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  for (let made = 0; made < WORLDS_PAST_A_SHORT_LIST; made++) {
+    await newWorldFromFileMenu(page, `Show ${made}`);
+    await page.locator('.welcome [data-action="start-empty"]').click();
+  }
+  await page.setViewportSize(SHORT_WINDOW);
+  await chooseFromFileMenu(page, "new-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  const create = worlds.getByRole("button", { name: "Create" });
+  await expect(create).toBeInViewport({ ratio: 1 });
+  expect(await bottom(create)).toBeLessThanOrEqual(await bottom(worlds));
+
+  const last = worlds.getByRole("listitem").last().getByRole("button", { name: "Delete" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
 });
 
 test("the File menu opens from the keyboard and moves by arrows, Home, End and a letter, and Esc closes it back to File", async ({

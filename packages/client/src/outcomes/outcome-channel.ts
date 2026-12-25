@@ -15,6 +15,7 @@ export interface ReportedOutcome {
 export interface IOutcomes {
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
   latest(): ReportedOutcome | null;
+  latestOn(surface: OutcomeSurface): ReportedOutcome | null;
   recent(): ReadonlyArray<ReportedOutcome>;
   shown(): ReadonlyArray<ReportedOutcome>;
   dropShown(): void;
@@ -32,6 +33,7 @@ export class OutcomeChannel implements IOutcomes {
     { length: RECENT_OUTCOMES },
     () => null,
   );
+  private readonly latestBySurface = new Map<OutcomeSurface, ReportedOutcome>();
   private serial = 0;
   private shownAfter = 0;
   private keptView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
@@ -51,6 +53,7 @@ export class OutcomeChannel implements IOutcomes {
       text: outcomeText(action, outcome),
     };
     this.ring[this.serial % RECENT_OUTCOMES] = reported;
+    this.latestBySurface.set(surface, reported);
     this.keptView = null;
     this.shownView = null;
     this.notify();
@@ -70,6 +73,10 @@ export class OutcomeChannel implements IOutcomes {
 
   latest(): ReportedOutcome | null {
     return this.serial === 0 ? null : (this.ring[this.serial % RECENT_OUTCOMES] ?? null);
+  }
+
+  latestOn(surface: OutcomeSurface): ReportedOutcome | null {
+    return this.latestBySurface.get(surface) ?? null;
   }
 
   recent(): ReadonlyArray<ReportedOutcome> {

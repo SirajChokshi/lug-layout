@@ -1,5 +1,6 @@
 import {
   EDITOR,
+  EDITOR_CAMERA,
   HOTBAR,
   OUTCOMES,
   mainThreadModules,
@@ -97,6 +98,7 @@ function services(held?: Partial<EditorSnapshot>) {
     play: container.get(TRAIN_PLAY).snapshot(),
     hotbar: container.get(HOTBAR),
     outcomes: container.get(OUTCOMES),
+    camera: container.get(EDITOR_CAMERA),
   };
 }
 
@@ -135,7 +137,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play } = services();
+  const { editor, play, camera } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -149,6 +151,7 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
+        camera,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),

@@ -277,7 +277,7 @@ import {
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
 import { rayRingLayerHit } from "./placed-chunks.ts";
-import { writeChunkSquares } from "./plan-reach.ts";
+import { PlanReach, writeChunkSquares } from "./plan-reach.ts";
 import {
   BandTable,
   EXACT_BODY,
@@ -523,6 +523,12 @@ const SUPPORT_KEPT: SupportAfter = { kind: "kept" };
 const SUPPORT_PENDING: SupportAfter = { kind: "pending" };
 const LEVEL_HELD = 1;
 const LEVEL_UNMEASURED = 2;
+
+interface WholeReach {
+  readonly version: number;
+  readonly support: TrackSupport;
+  readonly reach: PlanReach;
+}
 
 function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): LayingBand {
   const band = bands.get(yPlates);
@@ -793,6 +799,17 @@ interface StudLayer {
   readonly size: number[];
 }
 
+interface StudLayerBand {
+  layers: ReadonlyArray<StudLayer>;
+  readonly groups: Map<string, StudLayer>;
+  readonly entries: TrackPlacement[];
+  surfaces: Float64Array;
+  bottoms: Float64Array;
+  tops: Float64Array;
+  readonly support: TrackSupport | null;
+  readonly pieces: ReadonlyArray<TrackPiece>;
+}
+
 function ringsInLdu(rings: ReadonlyArray<ReadonlyArray<PlanPoint>>): Float64Array[] {
   return rings.map((ring) =>
     Float64Array.from(
@@ -861,6 +878,15 @@ class OwnerList {
   copy(from: OwnerList): void {
     this.clear();
     for (let k = 0; k < from.count; k++) this.add(from.ids[k] ?? NO_OBSTACLE);
+  }
+
+  take(owners: ArrayLike<number>): void {
+    this.clear();
+    if (owners.length > this.ids.length) {
+      this.ids = new Int32Array(Math.max(owners.length, 2 * this.ids.length)).fill(NO_OBSTACLE);
+    }
+    this.ids.set(owners);
+    this.count = owners.length;
   }
 }
 
@@ -2092,6 +2118,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
   private readonly placementBands = new PlacementBands((entry) => this.measureBand(entry));
+  private wholeReach: WholeReach | null = null;
   private readonly supportReach = new SupportReach((entry, support) =>
     this.measureReach(entry, support),
   );
@@ -2184,9 +2211,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
   private readonly exactSkipped = new OwnerList();
   private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
-  private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
-  private studLayerSurfaces: Float64Array | null = null;
-  private studLayerSupport: TrackSupport | null = null;
+  private readonly studLayerBands = new BandTable<StudLayerBand>();
   private studPoints = new Float64Array(0);
   private readonly studExcused = new OwnerList();
   private readonly studSkipped = new OwnerList();
@@ -2887,7 +2912,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         frame: layout.frame(p).id,
         yPlates,
         ownerFrame: POSE16_IDENTITY,
-        placement: layout.pose(p),
+        placement: this.placements.at(p).pose,
         ends: connectors.map((pose, c) => ({
           pose,
           risePlates: layout.endYPlates(p, c) - yPlates,
@@ -2949,6 +2974,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [...this.byCatalogIndex.values()];
   }
 
+  laidPieceParts(): ReadonlyArray<KitPart> {
+    const laid = new Set<number>();
+    for (let p = 0; p < this.layout.count; p++) laid.add(this.layout.piece(p));
+    return this.pieceParts().filter((kit) => laid.has(kit.catalogIndex));
+  }
+
   pieceByIndex(catalogIndex: number): KitPart {
     const part = this.byCatalogIndex.get(catalogIndex);
     if (!part) throw new RangeError(`catalog piece ${catalogIndex} is not placeable`);
@@ -2990,7 +3021,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!part) throw new Error(`placement ${placement} is not a placeable track piece`);
     return {
       part,
-      placement: layout.pose(placement),
+      placement: this.placements.at(placement).pose,
       yPlates: layout.yPlates(placement),
       rise: layout.rise(placement),
       frame: layout.frame(placement),
@@ -4579,6 +4610,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return bands;
   }
 
+  supportReaches(box: WorldBox): boolean {
+    const support = this.support;
+    if (!support) return true;
+    let whole = this.wholeReach;
+    if (!whole || whole.version !== this.changes || whole.support !== support) {
+      const boxes: number[] = [];
+      for (let p = 0; p < this.combined.count; p++) {
+        const reach = this.supportReach.of(this.placements.at(p), support);
+        if (reach) for (const edge of reach) boxes.push(edge);
+      }
+      whole = { version: this.changes, support, reach: PlanReach.of(Float64Array.from(boxes)) };
+      this.wholeReach = whole;
+    }
+    return whole.reach.reaches(box);
+  }
+
   private endHeightsOf(p: number): ReadonlyArray<number> {
     const graph = this.graph;
     const heights: number[] = [];
@@ -4974,7 +5021,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private worldOutline(p: number, shape: CrossingShape): PlacedOutline {
-    const pose = this.combined.pose(p);
+    const pose = p < this.layout.count ? this.placements.at(p).pose : this.combined.pose(p);
     const key = crossingOutlineKey(this.combined.piece(p), pose);
     let outline = this.crossingOutlines.get(key) ?? this.previousCrossingOutlines.get(key);
     if (!outline) outline = PlacedOutline.ofTrackPiece(shape.planOutline, pose);
@@ -5180,8 +5227,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         : field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
     }
     const cleared = this.exactSkipped;
-    cleared.clear();
-    for (let i = 0; i < skipped.length; i++) cleared.add(skipped[i] ?? NO_OBSTACLE);
+    cleared.take(skipped);
     const excused = meets ? NO_JOINS : joined.ids;
     for (;;) {
       const hit = field.clearance.blockerExcept(rect, box, 0, 0, excused, cleared.ids);
@@ -5288,23 +5334,49 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
-    if (this.studLayerSurfaces !== this.spanSurface || this.studLayerSupport !== this.support) {
-      this.studLayerBands.clear();
-      this.studLayerSurfaces = this.spanSurface;
-      this.studLayerSupport = this.support;
+    let band = this.studLayerBands.get(lowPlates, highPlates);
+    if (band && band.support === this.support && band.pieces === this.pieces) {
+      if (band.surfaces === this.spanSurface) return band.layers;
+    } else {
+      band = {
+        layers: [],
+        groups: new Map(),
+        entries: [],
+        surfaces: this.spanSurface,
+        bottoms: this.spanBottom,
+        tops: this.spanTop,
+        support: this.support,
+        pieces: this.pieces,
+      };
+      this.studLayerBands.set(lowPlates, highPlates, band);
     }
-    const known = this.studLayerBands.get(lowPlates, highPlates);
-    if (known) return known;
+    const kept = this.keptStudPieces(band);
+    const groups = band.groups;
+    for (const [group, layer] of groups) {
+      let studs = layer.placement.length;
+      while (studs > 0 && (layer.placement[studs - 1] ?? 0) >= kept) studs--;
+      if (studs === 0) groups.delete(group);
+      if (studs === 0 || studs === layer.placement.length) continue;
+      layer.clearance.truncate(studs);
+      layer.placement.length = studs;
+      layer.x16.length = studs;
+      layer.z16.length = studs;
+      layer.shape.length = studs;
+      layer.code.length = studs;
+      layer.size.length = studs;
+    }
     const spanBottomLdu = this.bands.bandBottomLdu(lowPlates);
     const spanTopLdu = this.bands.bandTopLdu(highPlates);
-    const groups = new Map<string, StudLayer>();
-    for (let p = 0; p < this.combined.count; p++) {
+    const laid = this.combined.count;
+    band.entries.length = Math.min(band.entries.length, kept);
+    for (let p = kept; p < laid; p++) {
+      const entry = this.placements.at(p);
+      band.entries.push(entry);
       const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
       if (Number.isNaN(surfaceLdu)) continue;
       if ((this.spanBottom[p] ?? 0) >= spanTopLdu || spanBottomLdu >= (this.spanTop[p] ?? 0)) {
         continue;
       }
-      const entry = this.placements.at(p);
       const studs = this.support?.surfaceStuds(entry.piece);
       const piece = this.pieces[entry.piece];
       if (!studs || !piece) continue;
@@ -5355,9 +5427,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         }
       }
     }
-    const layers = [...groups.values()];
-    this.studLayerBands.set(lowPlates, highPlates, layers);
-    return layers;
+    band.surfaces = this.spanSurface;
+    band.bottoms = this.spanBottom;
+    band.tops = this.spanTop;
+    band.layers = [...groups.values()];
+    return band.layers;
+  }
+
+  private keptStudPieces(band: StudLayerBand): number {
+    const count = Math.min(band.entries.length, this.combined.count);
+    let kept = 0;
+    while (
+      kept < count &&
+      band.entries[kept] === this.placements.at(kept) &&
+      Object.is(band.surfaces[kept], this.spanSurface[kept]) &&
+      band.bottoms[kept] === this.spanBottom[kept] &&
+      band.tops[kept] === this.spanTop[kept]
+    ) {
+      kept++;
+    }
+    return kept;
   }
 
   private studBlocks(
@@ -5385,10 +5474,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
       if (floats === 0) continue;
       skipped.clear();
-      for (let id = 0; id < layer.placement.length; id++) {
-        const placement = layer.placement[id] ?? NO_OBSTACLE;
-        if (moving.has(placement) || joined.has(placement)) skipped.add(id);
-      }
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
@@ -5396,6 +5481,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         for (;;) {
           const hit = layer.clearance.blockerExcept(rect, box, 0, 0, excused.ids, skipped.ids);
           if (hit === NO_OBSTACLE) break;
+          const placement = layer.placement[hit] ?? NO_OBSTACLE;
+          if (moving.has(placement) || joined.has(placement)) {
+            skipped.add(hit);
+            continue;
+          }
           excused.add(hit);
           const x16 = layer.x16[hit] ?? 0;
           const z16 = layer.z16[hit] ?? 0;
@@ -8493,7 +8583,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (let p = 0; p < this.layout.count; p++) {
       combined.place(
         this.layout.piece(p),
-        this.layout.pose(p),
+        this.placements.at(p).pose,
         this.layout.yPlates(p),
         this.layout.rise(p),
         this.layout.frame(p),
@@ -9078,7 +9168,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private planOutline(piece: number): TrackOutline {
-    return this.outlineAt(this.layout.piece(piece), this.layout.pose(piece));
+    return this.outlineAt(this.layout.piece(piece), this.placements.at(piece).pose);
   }
 
   runPieceSource(catalogIndex: number): RunPieceSource | null {
