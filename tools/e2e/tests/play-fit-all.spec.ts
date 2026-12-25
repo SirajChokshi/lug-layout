@@ -77,6 +77,7 @@ test("Fit all in Play, with the library folded away, frames every placement of t
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await showStarters(page);
   await page.locator('.welcome [data-starter="train-loop"]').click();
   await expect(page.locator(".welcome")).toHaveCount(0);
