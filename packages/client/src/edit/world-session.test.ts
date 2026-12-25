@@ -93,7 +93,7 @@ import {
 import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
-import type { BomInput } from "../bom/bom-service.ts";
+import type { BomInput, PlacedParts } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { GhostMember } from "./group-ghost.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
@@ -357,6 +357,18 @@ class BaseplateWorld implements IEditedWorld {
   async compareWith(): Promise<void> {}
 
   bomInput(): BomInput {
+    throw new Error("this test counts no parts");
+  }
+
+  async itemParts(): Promise<null> {
+    return null;
+  }
+
+  placedPartsRevision(): number {
+    return 0;
+  }
+
+  placedParts(): PlacedParts {
     throw new Error("this test counts no parts");
   }
 
