@@ -19,9 +19,17 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 56;
+export const LAYOUT_PROTOCOL = 57;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
+const BOUNDS_GROW_FLOATS = 8;
+
+export interface BoundsGrowth {
+  readonly lowStepsX: number;
+  readonly farPastX: boolean;
+  readonly lowStepsZ: number;
+  readonly farPastZ: boolean;
+}
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -831,6 +839,7 @@ export interface LayoutExports {
   readonly brr_layout_closure_answer: Call;
   readonly brr_layout_closure_drop: Call;
   readonly brr_layout_out_floats: Call;
+  readonly brr_layout_bounds_grow: Call;
   readonly brr_layout_guideway_new: Call;
   readonly brr_layout_guideway_refused: Call;
   readonly brr_layout_guideway_riding: Call;
@@ -1009,6 +1018,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_closure_answer",
   "brr_layout_closure_drop",
   "brr_layout_out_floats",
+  "brr_layout_bounds_grow",
   "brr_layout_guideway_new",
   "brr_layout_guideway_refused",
   "brr_layout_guideway_riding",
@@ -1211,6 +1221,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
     brr_layout_closure_drop: take("brr_layout_closure_drop"),
     brr_layout_out_floats: take("brr_layout_out_floats"),
+    brr_layout_bounds_grow: take("brr_layout_bounds_grow"),
     brr_layout_guideway_new: take("brr_layout_guideway_new"),
     brr_layout_guideway_refused: take("brr_layout_guideway_refused"),
     brr_layout_guideway_riding: take("brr_layout_guideway_riding"),
@@ -5275,6 +5286,38 @@ export class LayoutKernel {
       studs,
     );
     if (status !== LOADED) throw this.failure(status);
+  }
+
+  boundsGrow(
+    lowX: number,
+    highX: number,
+    wantedLowX: number,
+    wantedHighX: number,
+    lowZ: number,
+    highZ: number,
+    wantedLowZ: number,
+    wantedHighZ: number,
+    step: number,
+  ): BoundsGrowth {
+    const at = this.stageFloats(BOUNDS_GROW_FLOATS);
+    const floats = this.floatView;
+    floats[at] = lowX;
+    floats[at + 1] = highX;
+    floats[at + 2] = wantedLowX;
+    floats[at + 3] = wantedHighX;
+    floats[at + 4] = lowZ;
+    floats[at + 5] = highZ;
+    floats[at + 6] = wantedLowZ;
+    floats[at + 7] = wantedHighZ;
+    const status = this.exports.brr_layout_bounds_grow(step);
+    if (status < 0) throw this.failure(status);
+    const out = this.memoryFloats();
+    return {
+      lowStepsX: out[at] ?? 0,
+      farPastX: out[at + 1] === 1,
+      lowStepsZ: out[at + 2] ?? 0,
+      farPastZ: out[at + 3] === 1,
+    };
   }
 
   private stageFloats(length: number): number {
