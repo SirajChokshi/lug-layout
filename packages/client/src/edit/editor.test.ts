@@ -12292,11 +12292,7 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   const set = `omr:${PLACEABLE_SET}`;
   const { editor, backend, container } = await startImportingEditor(undefined, [PLACEABLE_SET]);
   const place = placer(editor, backend);
-  const ownBaseplate = await importUserFile(
-    editor,
-    "my-baseplate.ldr",
-    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
-  );
+  const ownBaseplate = await importMyBaseplate(editor);
   const cottage = await importUserFile(
     editor,
     "my-cottage.ldr",
