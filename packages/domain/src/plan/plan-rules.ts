@@ -61,7 +61,6 @@ import {
 import {
   PLAN_MEETS_TABLE,
   PLAN_SEAM_CROSSED,
-  PLAN_SEAM_JOINED,
   PLAN_TRACK_CROSSES_SEAM,
   PLAN_TRACK_OFF_TABLES,
   PLAN_TRACK_OVERHANGS,
@@ -925,20 +924,28 @@ export function trackCrossesSeam(
   );
 }
 
+function seamMeetsBounds(
+  edges: Float64Array,
+  seam: number,
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+): boolean {
+  const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
+  const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+  const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
+  const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
+  return from < to && (alongX ? minZ : minX) < line && line < (alongX ? maxZ : maxX);
+}
+
 export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
-  const edges = seams.edges;
   const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
   const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
   const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
   const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
-    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
-    const acrossMin = alongX ? minZ : minX;
-    const acrossMax = alongX ? maxZ : maxX;
-    if (from < to && acrossMin < line && line < acrossMax) return true;
+  for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
+    if (seamMeetsBounds(seams.edges, seam, minX, minZ, maxX, maxZ)) return true;
   }
   return false;
 }
@@ -954,31 +961,16 @@ function anyOutlineOffTable(
   return false;
 }
 
-function outlineSeamFlags(coverage: CoverageContext, outline: TrackOutline, seams: Float64Array) {
-  return outlineSeamFindings(outline, coverage, seams);
-}
-
 function outlineCrossesSeam(
   coverage: CoverageContext,
   seams: Float64Array,
   seam: number,
   outline: TrackOutline,
 ): boolean {
-  return (
-    ((outlineSeamFlags(coverage, outline, seams)[seam / SEAM_FLOATS] ?? 0) & PLAN_SEAM_CROSSED) !==
-    0
-  );
-}
-
-function outlineJoinsSeam(
-  coverage: CoverageContext,
-  seams: Float64Array,
-  seam: number,
-  outline: TrackOutline,
-): boolean {
-  return (
-    ((outlineSeamFlags(coverage, outline, seams)[seam / SEAM_FLOATS] ?? 0) & PLAN_SEAM_JOINED) !== 0
-  );
+  const { minX, minZ, maxX, maxZ } = outline;
+  if (!seamMeetsBounds(seams, seam, minX, minZ, maxX, maxZ)) return false;
+  const only = seams.subarray(seam, seam + SEAM_FLOATS);
+  return ((outlineSeamFindings(outline, coverage, only)[0] ?? 0) & PLAN_SEAM_CROSSED) !== 0;
 }
 
 function outlineCrossesAnySeam(
@@ -1399,20 +1391,23 @@ function seamLinesUnder(
   edges: Float64Array,
   axis: number,
   body: ReadonlyArray<TrackOutline>,
-  withJoints: boolean,
-): ReadonlyArray<number> {
-  const lines: number[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
-    const reaches = body.some(
-      (outline) =>
-        outlineCrossesSeam(coverage, edges, seam, outline) ||
-        (withJoints && outlineJoinsSeam(coverage, edges, seam, outline)),
-    );
-    if (reaches) lines.push(line);
+): { readonly crossed: ReadonlyArray<number>; readonly reached: ReadonlyArray<number> } {
+  const crossed = new Set<number>();
+  const reached = new Set<number>();
+  for (const outline of body) {
+    const findings = outlineSeamFindings(outline, coverage, edges);
+    for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
+      const found = findings[seam / SEAM_FLOATS] ?? 0;
+      if (edges[seam + EDGE_AXIS] !== axis || found === 0) continue;
+      const line = edges[seam + EDGE_LINE] ?? Number.NaN;
+      reached.add(line);
+      if ((found & PLAN_SEAM_CROSSED) !== 0) crossed.add(line);
+    }
   }
-  return lines.toSorted((a, b) => a - b);
+  return {
+    crossed: [...crossed].toSorted((a, b) => a - b),
+    reached: [...reached].toSorted((a, b) => a - b),
+  };
 }
 
 interface NearestMoves {
@@ -1457,10 +1452,8 @@ function nearestMoves(
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
   const edges = ctx.seams.edges;
   const outlines = body.outlines;
-  const lines = seamLinesUnder(ctx.coverage, edges, axis, outlines, false);
-  const under = seamLinesUnder(ctx.coverage, edges, axis, outlines, true).filter(
-    (line) => line % STUD_LDU === 0,
-  );
+  const { crossed: lines, reached } = seamLinesUnder(ctx.coverage, edges, axis, outlines);
+  const under = reached.filter((line) => line % STUD_LDU === 0);
   let square = 0;
   const across: number[] = [];
   for (const outline of outlines) {
