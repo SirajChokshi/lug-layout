@@ -8,6 +8,7 @@ pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
+pub mod plan_track;
 pub mod polygon;
 pub mod rails;
 pub mod run_frame;
