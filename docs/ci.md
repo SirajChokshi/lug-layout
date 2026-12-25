@@ -23,11 +23,9 @@ Browser tests in CI run without traces, which took a quarter of their time. When
 
 ## What waits for `main`
 
-A PR doesn't run these, and its `check` job's log lists the ones its change could affect:
-- client tests that `vitest --changed` finds unaffected (a change to Rust or pipeline inputs runs the whole client suite)
-- browser tests outside the smoke set and the specs the PR touches
-- the held-out models
-- the whole-library connector survey and WASM parity sweeps
+A PR runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
+
+Two kinds of change keep more before merging. Code that reads or writes saved layouts runs the whole client suite and the saving browser specs, and the deploy runs its browser specs (`SAVED_LAYOUTS` and `DEPLOY` in `steps.ts`).
 
 So a regression only those catch reaches `main` and is found after the merge. `pnpm land` then refuses every PR until `main` is green, except one passed with `--fixes-main`.
 

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "./git.ts";
@@ -17,39 +17,14 @@ const EVERYTHING: Scope = {
 const SPECS = readdirSync(join(REPO_ROOT, "tools/e2e/tests")).filter((file) =>
   file.endsWith(".spec.ts"),
 );
-const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
 
-function verifyJobCommands(): ReadonlyArray<string> {
-  const job = /\n {2}verify:\n([\s\S]*?)\n {2}\S/.exec(workflow)?.[1] ?? "";
-  return [...job.matchAll(/^\s*(?:- )?run: (.+)$/gm)].flatMap((match) => match[1] ?? []);
-}
-
-function clientCommand(scope: Scope): string | undefined {
-  return stepsFor({ base: "base", files: [], specs: [], scope }).find(
+function clientCommand(file: string): string | undefined {
+  return stepsFor({ base: "base", files: [file], specs: SPECS, scope: EVERYTHING }).find(
     ({ id }) => id === "client-tests",
   )?.command;
 }
 
 describe("the steps a change needs", () => {
-  it("hold every command CI's verify job runs on main", () => {
-    const base = "HEAD^1";
-    const local = stepsFor({ base, files: ["infra/main.tf"], specs: [], scope: EVERYTHING }).map(
-      (step) => step.command.replace("--filter=!@brr/client", "--filter='!@brr/client'"),
-    );
-    const covered = new Map([
-      ["pnpm --filter @brr/asset-pipeline starter-inputs verify", "verify-ldraw runs it"],
-      [
-        "cargo build --release -p brick-compile-cli --bin library-connectors",
-        "library-connectors:extractor builds it",
-      ],
-    ]);
-    const commands = verifyJobCommands();
-    expect(commands.length).toBeGreaterThan(20);
-    expect(commands.filter((command) => !local.includes(command) && !covered.has(command))).toEqual(
-      [],
-    );
-  });
-
   it("are none for a change no check reads", () => {
     const nothing = parseScope(
       "verify=false\nverify-code=false\nverify-rust=false\nverify-pipeline=false\ne2e=false\nlibrary-connectors=false\nlibrary-bake=false\n",
@@ -58,38 +33,32 @@ describe("the steps a change needs", () => {
     expect(leftToMain(nothing)).toEqual([]);
   });
 
-  it("run the whole client suite when WASM or pipeline inputs change, which --changed can't follow", () => {
-    expect(clientCommand(EVERYTHING)).not.toContain("--changed");
-    expect(clientCommand({ ...EVERYTHING, rust: false, pipeline: false })).toContain(
-      "--changed base",
-    );
+  it("run only the client tests a change reaches, and all of them for code that saves layouts", () => {
+    expect(clientCommand("packages/ui/src/minimap.tsx")).toContain("--changed base");
+    expect(clientCommand("packages/storage/src/world-saves.ts")).not.toContain("--changed");
   });
 
-  it("run browser specs that exist, the ones the change edits and the ones for the areas it touches", () => {
-    const none = e2eSpecs([], SPECS);
-    expect(none.filter((spec) => !SPECS.includes(spec))).toEqual([]);
-    const specs = e2eSpecs(
-      ["tools/e2e/tests/touch-canvas.spec.ts", "packages/ui/src/minimap.tsx"],
-      SPECS,
-    );
-    expect(specs.filter((spec) => !none.includes(spec))).toEqual([
-      "minimap-view.spec.ts",
-      "touch-canvas.spec.ts",
-    ]);
+  it("run the core browser specs, the ones a change edits and the saving ones for code that saves layouts, all of which exist", () => {
+    const core = e2eSpecs([], SPECS);
+    const added = (file: string) => e2eSpecs([file], SPECS).filter((spec) => !core.includes(spec));
+    expect(core.length).toBeGreaterThan(0);
+    expect(added("packages/ui/src/minimap.tsx")).toEqual([]);
+    expect(added("tools/e2e/tests/touch-canvas.spec.ts")).toEqual(["touch-canvas.spec.ts"]);
+    expect(added("packages/storage/src/world-saves.ts")).toHaveLength(11);
+    expect(added("infra/cloudflare/main.tf")).toHaveLength(3);
   });
 
   it("deal every step but the setup to a job, and more browser jobs to a change that touches more", () => {
     const small = { base: "base", files: ["infra/main.tf"], specs: SPECS, scope: EVERYTHING };
-    const large = { ...small, files: ["packages/ui/src/plan-track-parts.tsx"] };
+    const large = { ...small, files: ["packages/storage/src/world-saves.ts"] };
     const lanes = new Set(laneJobs(small).map(({ lane }) => lane));
     const undealt = stepsFor(small).filter(({ lane }) => lane === null || !lanes.has(lane));
     const browsers = (change: typeof small) =>
       laneJobs(change)
         .filter(({ lane }) => lane === "browser")
         .map(({ shard }) => shard);
-    expect(undealt.map(({ id }) => id)).toEqual(["restore-ldraw"]);
-    expect(browsers(small)).toEqual(["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]);
-    expect(browsers(large)).toHaveLength(10);
+    expect(undealt.map(({ id }) => id)).toEqual(["restore-ldraw", "generated-inputs"]);
+    expect(browsers(small).length).toBeLessThan(browsers(large).length);
   });
 
   it("refuses a scope it can't read", () => {

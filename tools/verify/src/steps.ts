@@ -35,18 +35,14 @@ const LANES = {
   lint: { early: true, terraform: true },
   build: {},
   packages: {},
-  models: {},
   client: { shards: 8 },
   browser: { shards: browserShards, bake: true },
   webgpu: { bake: true, vulkan: true },
   "rust-lints": { early: true, rust: true },
   "rust-compiler": { early: true, rust: true },
   "rust-crates": { early: true, rust: true },
-  "wasm-tests": { early: true, rust: true },
   "wire-corpus": { early: true, rust: true },
-  "pins-parity": { rust: true },
   pipeline: {},
-  "library-bake": { rust: true },
 } satisfies Readonly<Record<string, LaneSetup>>;
 
 export type Lane = keyof typeof LANES;
@@ -83,14 +79,6 @@ export interface MainOnlyCheck {
 
 const E2E_SPEC = /^tools\/e2e\/tests\/([\w.-]+\.spec\.ts)$/;
 const E2E_SUPPORT = /^tools\/e2e\/(?!held-out|library-bake-tests)/;
-const APP_SOURCE =
-  /^(?:packages\/(?:workers\/)?|apps\/web\/|crates\/brick-)([\w./-]+)\.(?:tsx?|css|rs)$/;
-const TEST_FILE = /\.(?:test|bench|test-support)$/;
-const COMMON_WORDS = new Set(
-  "a an and app at brick client domain edit editor engine for in index layout lib mod model module of on panel render scene schema src the to ui use view wasm web worker".split(
-    " ",
-  ),
-);
 const E2E_WORKERS = 3;
 const WEBGPU_SPECS = [
   "plan-issue-outlines-webgpu.spec.ts",
@@ -110,41 +98,48 @@ const SMOKE_SPECS = [
   "undo.spec.ts",
 ];
 
+const CLIENT_INPUT = /^packages\//;
+const SAVED_LAYOUTS =
+  /^packages\/(?:storage\/src|schema\/src\/(?:world|plan|owned-parts|decode)|client\/src\/[\w/-]*(?:world-session|sheet-document|persist|save|autosave|undo))/;
+const SAVED_LAYOUT_SPECS = [
+  "cleared-site-data.spec.ts",
+  "club-worlds.spec.ts",
+  "file-menu.spec.ts",
+  "module-update.spec.ts",
+  "plan-persist.spec.ts",
+  "read-only-tab.spec.ts",
+  "sheet-sets-persist.spec.ts",
+  "unsaved-starter-discard.spec.ts",
+  "world-files.spec.ts",
+  "world-moved-parts.spec.ts",
+  "world-switch-held.spec.ts",
+];
+const DEPLOY =
+  /^(?:infra\/|apps\/web\/(?:package\.json|vite|vercel|public\/|index\.html)|\.github\/workflows\/(?:deploy|main-bundle)\.yml)/;
+const DEPLOY_SPECS = [
+  "cleared-site-data.spec.ts",
+  "module-update.spec.ts",
+  "startup-network.spec.ts",
+];
+
 const verify = ({ scope }: Change): boolean => scope.verify;
 const code = ({ scope }: Change): boolean => scope.code;
 const rust = ({ scope }: Change): boolean => scope.rust;
 const pipeline = ({ scope }: Change): boolean => scope.pipeline;
-const pipelineOrRust = ({ scope }: Change): boolean => scope.pipeline || scope.rust;
-const pipelineOrCode = ({ scope }: Change): boolean => scope.pipeline || scope.code;
 const any = ({ scope }: Change): boolean => scope.pipeline || scope.rust || scope.code;
 const browser = ({ files, scope }: Change): boolean =>
   scope.e2e || files.some((file) => E2E_SUPPORT.test(file));
-
-function wordsOf(path: string): ReadonlyArray<string> {
-  return path
-    .replace(/\.[\w.-]+$/, "")
-    .split(/[/-]/)
-    .map((word) => word.replace(/s$/, ""));
-}
-
-function areasOf(files: ReadonlyArray<string>): ReadonlySet<string> {
-  return new Set(
-    files
-      .flatMap((file) => APP_SOURCE.exec(file)?.[1] ?? [])
-      .filter((path) => !TEST_FILE.test(path))
-      .flatMap(wordsOf)
-      .filter((word) => !COMMON_WORDS.has(word)),
-  );
-}
 
 export function e2eSpecs(
   files: ReadonlyArray<string>,
   specs: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  const changed = files.flatMap((file) => E2E_SPEC.exec(file)?.[1] ?? []);
-  const areas = areasOf(files);
-  const touched = specs.filter((spec) => wordsOf(spec).some((word) => areas.has(word)));
-  return [...new Set([...SMOKE_SPECS, ...changed, ...touched])].toSorted();
+  const edited = files.flatMap((file) => E2E_SPEC.exec(file)?.[1] ?? []);
+  const saving = files.some((file) => SAVED_LAYOUTS.test(file)) ? SAVED_LAYOUT_SPECS : [];
+  const deploy = files.some((file) => DEPLOY.test(file)) ? DEPLOY_SPECS : [];
+  return [...new Set([...SMOKE_SPECS, ...edited, ...saving, ...deploy])]
+    .filter((spec) => specs.includes(spec))
+    .toSorted();
 }
 
 function webgpuSpecs({ files, specs }: Change): ReadonlyArray<string> {
@@ -155,9 +150,9 @@ function webglSpecs({ files, specs }: Change): ReadonlyArray<string> {
   return e2eSpecs(files, specs).filter((spec) => !WEBGPU_SPECS.includes(spec));
 }
 
-function clientTests({ base, scope }: Change): string {
+function clientTests({ base, files }: Change): string {
   const suite = "pnpm --filter @brr/client exec vitest run --passWithNoTests";
-  return scope.rust || scope.pipeline ? suite : `${suite} --changed ${base}`;
+  return files.some((file) => SAVED_LAYOUTS.test(file)) ? suite : `${suite} --changed ${base}`;
 }
 
 const PLAN: ReadonlyArray<PlannedStep> = [
@@ -166,6 +161,13 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     lane: null,
     command: "pnpm --filter @brr/asset-pipeline restore-ldraw",
     when: any,
+  },
+  {
+    id: "generated-inputs",
+    lane: null,
+    command:
+      "pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
+    when: code,
   },
   { id: "lint", lane: "lint", command: "pnpm lint", when: verify, beside: true },
   {
@@ -247,8 +249,6 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: rust,
     readBy: "verifyRust",
   },
-  { id: "wasm", lane: "wasm-tests", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
-  { id: "pins-parity", lane: "pins-parity", command: "pnpm pins-parity", when: pipelineOrRust },
   {
     id: "verify-ldraw",
     lane: "pipeline",
@@ -285,49 +285,18 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     readBy: "verifyPipeline",
   },
   {
-    id: "shadow-library",
-    lane: "packages",
-    command: "pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline",
-    when: pipelineOrCode,
-  },
-  {
-    id: "part-faces-parity",
-    lane: "models",
-    command: "pnpm --filter @brr/asset-pipeline part-faces-parity",
-    when: any,
-  },
-  {
-    id: "connector-records",
-    lane: "packages",
-    command:
-      "pnpm turbo run library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
-    when: code,
-  },
-  {
     id: "package-tests",
     lane: "packages",
-    command: "pnpm turbo run test --concurrency=1 --filter=!@brr/client",
-    when: code,
-  },
-  { id: "client-tests", lane: "client", command: clientTests, when: code, readBy: "verifyCode" },
-  {
-    id: "bundle-models",
-    lane: "models",
-    command: "pnpm --filter @brr/import test:bundle-models",
+    command: ({ base }) =>
+      `pnpm turbo run test --concurrency=1 --filter=...[${base}] --filter=!@brr/client`,
     when: code,
   },
   {
-    id: "plan-sync",
-    lane: "models",
-    command: "pnpm --filter @brr/client bench:plan-sync probe",
-    when: code,
-  },
-  {
-    id: "library-bake",
-    lane: ({ scope }) => (scope.libraryBake ? "library-bake" : null),
-    command: "pnpm --filter @brr/asset-pipeline library-bake --check",
-    when: browser,
-    readBy: "libraryBake",
+    id: "client-tests",
+    lane: "client",
+    command: clientTests,
+    when: ({ files, scope }) => scope.code && files.some((file) => CLIENT_INPUT.test(file)),
+    readBy: "verifyCode",
   },
   {
     id: "web-build",
@@ -354,11 +323,15 @@ const PLAN: ReadonlyArray<PlannedStep> = [
 ];
 
 const MAIN_ONLY: ReadonlyArray<MainOnlyCheck> = [
-  { name: "the whole client suite", when: (scope) => scope.code && !scope.rust && !scope.pipeline },
-  { name: "every browser test", when: (scope) => scope.e2e },
-  { name: "the held-out models", when: (scope) => scope.e2e },
+  { name: "client tests the changed files don't reach", when: (scope) => scope.code },
+  { name: "tests of packages the change doesn't reach", when: (scope) => scope.code },
+  { name: "the other browser tests", when: (scope) => scope.e2e },
+  { name: "the held-out models and bundle models", when: (scope) => scope.e2e || scope.code },
+  { name: "the plan path's allocation gate", when: (scope) => scope.code },
+  { name: "the Rust tests again in WASM", when: (scope) => scope.rust },
+  { name: "part face, pin and glyph parity", when: (scope) => scope.rust || scope.pipeline },
   { name: "the whole-library connector survey", when: (scope) => scope.libraryConnectors },
-  { name: "the whole-library WASM parity sweeps", when: (scope) => scope.libraryBake },
+  { name: "the library bake and its parity sweeps", when: (scope) => scope.libraryBake },
 ];
 
 export function stepsFor(change: Change): ReadonlyArray<Step> {

@@ -20,7 +20,7 @@ runs:
         node-version: 22
     - id: key
       shell: bash
-      run: echo "turbo=turbo-outputs-v1-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
+      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v4
       with:
