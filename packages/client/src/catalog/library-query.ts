@@ -9,6 +9,7 @@ const QUERY_TERM = /([+-]?)(?:"([^"]*)"?|#(\S+)|(\S+))/gu;
 const UNFINISHED_SIZE = /(\d+)\s*[x×]\s*$/u;
 const EXCLUDE = "-";
 const SPACE = " ";
+const LETTERS = /^\p{L}+$/u;
 
 export function termWords(term: QueryTerm): ReadonlyArray<string> {
   switch (term.kind) {
@@ -33,6 +34,19 @@ function stemmed(term: QueryTerm): QueryTerm {
   return term.kind === "word" ? { ...term, word: stem(term.word) } : term;
 }
 
+function joinable(term: QueryTerm | undefined): term is QueryTerm & { readonly kind: "word" } {
+  return term?.kind === "word" && !term.negated && LETTERS.test(term.word);
+}
+
+function compoundsOf(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<ReadonlyArray<QueryTerm>> {
+  return terms.flatMap((first, i) => {
+    const second = terms[i + 1];
+    if (!joinable(first) || !joinable(second)) return [];
+    const compound = { ...first, word: first.word + second.word };
+    return [[...terms.slice(0, i), compound, ...terms.slice(i + 2)]];
+  });
+}
+
 function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   const terms: QueryTerm[] = [];
   const normalized = normalizedSearchText(text).replace(UNFINISHED_SIZE, "$1x");
@@ -55,12 +69,14 @@ export class LibraryQuery {
   readonly remoteText: string;
 
   readonly terms: ReadonlyArray<QueryTerm>;
+  readonly compounds: ReadonlyArray<ReadonlyArray<QueryTerm>>;
 
   private constructor(
     readonly text: string,
     typed: ReadonlyArray<QueryTerm>,
   ) {
     this.terms = typed.map(stemmed);
+    this.compounds = compoundsOf(typed).map((terms) => terms.map(stemmed));
     this.constraints = this.terms.filter(isConstraint);
     this.remoteText = typed
       .filter((term) => !term.negated)
