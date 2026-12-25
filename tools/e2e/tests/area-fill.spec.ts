@@ -153,7 +153,7 @@ test("fills a table shorter than two of a user's own baseplates edge to edge wit
   await editor.choose(own.item);
   await page.locator('[data-action="fill-tables"]').click();
   await expect.poll(async () => (await editor.poses()).length).toBe(4);
-  await frames(page);
+  await twoFrames(page);
   await screenshot(page, testInfo, "table-leftovers-filled");
   const poses = await editor.poses();
 
