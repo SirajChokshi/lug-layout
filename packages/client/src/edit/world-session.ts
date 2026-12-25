@@ -2565,14 +2565,14 @@ export class WorldSession implements IWorldSession {
       }
     };
     const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models);
-    const allIn = importing.then(
-      () => opened.refusals.length === 0,
+    const imported = importing.then(
+      () => true,
       () => false,
     );
     const inTime = await (placedWaiting.length === 0
-      ? allIn
+      ? imported
       : Promise.race([
-          allIn,
+          imported,
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
         ]));
     await this.loadShards(id, stored.value, contents, started, opening, held, underlay);

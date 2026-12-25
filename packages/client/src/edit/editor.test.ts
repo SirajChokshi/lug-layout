@@ -6004,11 +6004,10 @@ describe("a reopened world whose own models are still importing", () => {
         world: { name: "Kept", save: "saved", placements: 1 },
       }),
     );
-    const shedImport = Promise.reject(new Error("the import worker stopped"));
-    shedImport.catch(() => undefined);
     const { editor, container } = await heldEditor(
       factory,
-      shedImport,
+      Promise.resolve(),
+      () => false,
       (fileName) => fileName === "my-shed.mpd",
     );
     const kept = editor.snapshot().world?.id ?? "";
