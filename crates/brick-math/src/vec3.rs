@@ -8,15 +8,6 @@ pub fn origin(matrix: &Affine) -> Vec3 {
     [matrix.m[3], matrix.m[7], matrix.m[11]]
 }
 
-pub fn rotate(matrix: &Affine, v: Vec3) -> Vec3 {
-    let m = &matrix.m;
-    [
-        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
-        m[4] * v[0] + m[5] * v[1] + m[6] * v[2],
-        m[8] * v[0] + m[9] * v[1] + m[10] * v[2],
-    ]
-}
-
 pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -25,8 +16,21 @@ pub fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 pub fn norm(v: Vec3) -> f64 {
     dot(v, v).sqrt()
+}
+
+pub fn unit(v: Vec3) -> Vec3 {
+    let length = norm(v);
+    v.map(|c| c / length)
 }
 
 pub fn scale(v: Vec3, s: f64) -> Vec3 {

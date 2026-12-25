@@ -4,6 +4,7 @@ use crate::ray::Bounds;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 use brick_math::trig::{cos, sin};
+use brick_math::vec3::{cross, dot, lerp, sub};
 
 const HEMISPHERE_RAYS: usize = 1024;
 const HORIZON_RAYS: usize = 64;
@@ -12,26 +13,6 @@ const HIT_EPSILON: f64 = 1e-9;
 const GOLDEN_ANGLE: f64 = 2.399_963_229_728_653;
 const SAMPLE_PULL_TO_CENTROID: f64 = 0.1;
 const LEAF_TRIANGLES: usize = 4;
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
-    [0, 1, 2].map(|axis| a[axis] + (b[axis] - a[axis]) * t)
-}
 
 fn upward_directions() -> Vec<Vec3> {
     let hemisphere = (0..HEMISPHERE_RAYS).map(|i| {

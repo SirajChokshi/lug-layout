@@ -6,7 +6,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
-use brick_connect::{mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source};
+use brick_connect::{
+    column, mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source,
+};
 use brick_extract::{
     published_faces, ConnectorExtractor, CoveredFloor, InferredFeatures, Issue,
     PrimitiveConnectors, PrimitiveTable, ShadowSnaps, Uninferred, Withholding,
@@ -17,6 +19,7 @@ use brick_ldraw::model::{bake_model, official_reference};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{self, identifies};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{dot, norm, origin, sub, unit};
 use serde_json::{json, Value};
 
 const SAME_LDU: f64 = 0.01;
@@ -55,31 +58,6 @@ enum Feature {
 
 fn y_up_point(p: Vec3) -> Vec3 {
     [p[0], -p[1] + 0.0, -p[2] + 0.0]
-}
-
-fn column(m: &Affine, c: usize) -> Vec3 {
-    [m.m[c], m.m[4 + c], m.m[8 + c]]
-}
-
-fn translation(m: &Affine) -> Vec3 {
-    [m.m[3], m.m[7], m.m[11]]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(a: Vec3) -> f64 {
-    dot(a, a).sqrt()
-}
-
-fn unit(a: Vec3) -> Vec3 {
-    let n = norm(a);
-    a.map(|c| c / n)
 }
 
 fn title_of(library: &LazyLibrary, path: &str) -> String {
@@ -168,7 +146,7 @@ fn gender_of(connector: &Connector) -> Option<Gender> {
 }
 
 fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
-    let origin = y_up_point(translation(at));
+    let origin = y_up_point(origin(at));
     let up = unit(y_up_point(column(at, 1))).map(|c| -c);
     connectors.iter().any(|connector| {
         let Shape::Cylinder { gender, .. } = &connector.shape else {
@@ -192,7 +170,7 @@ fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
 }
 
 fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
-    let origin = y_up_point(translation(at));
+    let origin = y_up_point(origin(at));
     let along = unit(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(f.origin, origin);
@@ -203,7 +181,7 @@ fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 }
 
 fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
-    let origin = y_up_point(translation(at));
+    let origin = y_up_point(origin(at));
     let along = unit(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(origin, f.origin);
@@ -216,7 +194,7 @@ fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 }
 
 fn on_tube_axis(at: &Affine, face: &MatingFace) -> bool {
-    let origin = y_up_point(translation(at));
+    let origin = y_up_point(origin(at));
     let along = unit(y_up_point(column(at, 1)));
     let v = sub(face.origin, origin);
     face.gender == Gender::Female
@@ -861,7 +839,7 @@ fn run() -> Result<(), String> {
             let held = faces_of(&extraction.connectors, None);
             let mut anchors: Vec<Vec3> = Vec::new();
             for connector in &opened.off_lattice {
-                let anchor = translation(&connector.placement);
+                let anchor = origin(&connector.placement);
                 if anchors.iter().any(|a| norm(sub(*a, anchor)) <= SAME_LDU) {
                     continue;
                 }
@@ -1052,7 +1030,7 @@ fn run() -> Result<(), String> {
                         "title": title,
                         "tier": source_key(connector.source),
                         "connector": shape_key(&connector.shape),
-                        "at": translation(&connector.placement),
+                        "at": origin(&connector.placement),
                     }));
                 }
             }
@@ -1335,7 +1313,7 @@ fn run() -> Result<(), String> {
                         "part": part,
                         "title": title,
                         "tube": primitive,
-                        "at": y_up_point(translation(&at)),
+                        "at": y_up_point(origin(&at)),
                     }));
                 }
                 continue;
@@ -1354,7 +1332,7 @@ fn run() -> Result<(), String> {
                     "part": part,
                     "title": title,
                     "primitive": primitive,
-                    "at": y_up_point(translation(&at)),
+                    "at": y_up_point(origin(&at)),
                     "curated": extraction.curated,
                 }));
             }
@@ -1395,7 +1373,7 @@ fn run() -> Result<(), String> {
                         "part": part,
                         "title": title,
                         "tier2": shape_key(&candidate.shape),
-                        "at": translation(&candidate.placement),
+                        "at": origin(&candidate.placement),
                     }));
                 }
             }

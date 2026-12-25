@@ -5,10 +5,11 @@ use super::{
     broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
-use crate::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
+use crate::ray::{Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;
+use brick_math::vec3::{cross, dot, sub, unit};
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
 const SAME_POSE_BOUND_LDU: f64 = 1e-9;

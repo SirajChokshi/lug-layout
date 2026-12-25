@@ -26,6 +26,7 @@ use brick_ldraw::library::Library;
 use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
+use brick_math::vec3::{norm, origin};
 pub use covered::CoveredFloor;
 pub use geometry_copy::{faces_path, GeometryCopy};
 pub use inferred::{
@@ -221,14 +222,6 @@ pub enum Withholding {
     NotProvenOpen,
 }
 
-fn translation(m: &Affine) -> Vec3 {
-    [m.m[3], m.m[7], m.m[11]]
-}
-
-fn length(v: Vec3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
 fn clean(value: f64) -> f64 {
     let rounded = value.round();
     if (value - rounded).abs() <= ROTATION_DUST {
@@ -247,7 +240,7 @@ pub(crate) fn placed(connector: &Connector, at: &Affine) -> Connector {
 
 fn finished(connector: &Connector, issues: &mut Vec<Issue>) -> Connector {
     let p = &connector.placement;
-    let scale = [0, 1, 2].map(|c| length(column(p, c)));
+    let scale = [0, 1, 2].map(|c| norm(column(p, c)));
     let mut m = p.m;
     for (c, factor) in scale.iter().enumerate() {
         if *factor > 0.0 {
@@ -463,7 +456,7 @@ fn merge(
                 }
                 if !same_sections(&kept.shape, &candidate.shape) {
                     let disagreement = Issue::SectionDisagreement {
-                        origin: translation(&candidate.placement),
+                        origin: origin(&candidate.placement),
                         kept: (kept.source, kept.shape.clone()),
                         lower: (candidate.source, candidate.shape.clone()),
                     };
