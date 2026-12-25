@@ -30484,6 +30484,13 @@ const ONE_STRAIGHT_LDU = 320;
 
 type PlanPoint = readonly [number, number];
 
+async function detailedMeshesLoaded(editor: IEditor): Promise<void> {
+  await vi.waitFor(() => {
+    const { detailedPartMeshes } = editor.snapshot().meshes;
+    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+  });
+}
+
 function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRACK_ITEM_ID) {
   return (from: PlanPoint, to: PlanPoint, beforeRelease: () => void = () => undefined) => {
     editor.chooseItem(item);
@@ -30702,10 +30709,7 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   const straightAt = async (end: { readonly xLdu: number; readonly zLdu: number }) => {
     backend.aim(end.xLdu, end.zLdu);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await detailedMeshesLoaded(editor);
     await Promise.resolve();
     return editor.snapshot().track?.extend?.choices.find((choice) => choice.kind === "straight");
   };
@@ -30741,10 +30745,7 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   const offered = async (x: number, z: number) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await detailedMeshesLoaded(editor);
     const hover = await settledHover(editor, frame);
     return {
       pose: hover?.placement?.pose,
@@ -30954,13 +30955,7 @@ it("constructs no typed array once warm while a user's file is held joined to la
     () => undefined,
   );
   await chosen(editor, file);
-  await vi.waitFor(
-    () => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    },
-    { timeout: 60_000 },
-  );
+  await detailedMeshesLoaded(editor);
   const nearJoin: ReadonlyArray<readonly [number, number]> = [
     [STUD, STUD],
     [2 * STUD, 0],
@@ -31237,6 +31232,31 @@ async function importCraneYard(editor: IEditor): Promise<string> {
   return importUserFile(editor, "my-wagon-in-a-crane-yard.ldr", bytes);
 }
 
+async function yardWithRunCopied(editor: IEditor, backend: AimedBackend) {
+  const file = await importCraneYard(editor);
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
+  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
+  editor.chooseItem(null);
+  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  const copyAt = () => {
+    const { placements } = editor.dump();
+    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  return { placed, east, farEastX, target, copyAt };
+}
+
 it("places a user's crane yard, whose own 6-wide track carries a wagon, as track and not as a train: over a laid 9V run it's refused for crossing that track, and held 2 studs off the run's open end it snaps back onto the end and joins it", async () => {
   const { editor, backend, frame } = await startImportingEditor();
   const file = await importCraneYard(editor);
@@ -31421,28 +31441,8 @@ it("lays track from a user's crane yard's own east end after a drag of the yard 
 
 it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {
   const { editor, backend } = await startImportingEditor();
-  const file = await importCraneYard(editor);
-  await placer(editor, backend)(file, 0, 0);
-  const placedAt = editor.dump().placements;
-  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
-  const ends = editor.dump().trackEnds;
-  const east = ends.find((end) => end.heading === EAST_HEADING);
-  const west = ends.find((end) => end.heading === WEST_HEADING);
-  if (!east || !west) {
-    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
-  }
-  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
-  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
-  editor.chooseItem(null);
+  const { target, copyAt } = await yardWithRunCopied(editor, backend);
   const laid = groupOutcome(editor);
-  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
-  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
-  editor.copySelection();
-  const copyAt = () => {
-    const { placements } = editor.dump();
-    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
-    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
-  };
   const pasteAt = (x: number, z: number) => {
     editor.pasteClipboard();
     backend.aim(x, z);
@@ -31482,27 +31482,7 @@ it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs
 
 it("keeps a pasted copy of a user's crane yard aimed on moves within a stud, joining a laid 9V run's open end exactly where a fresh aim joins it, and aims it again when the run's end straight is lifted under the held copy", async () => {
   const { editor, backend, container } = await startImportingEditor();
-  const file = await importCraneYard(editor);
-  await placer(editor, backend)(file, 0, 0);
-  const placedAt = editor.dump().placements;
-  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
-  const ends = editor.dump().trackEnds;
-  const east = ends.find((end) => end.heading === EAST_HEADING);
-  const west = ends.find((end) => end.heading === WEST_HEADING);
-  if (!east || !west) {
-    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
-  }
-  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
-  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
-  editor.chooseItem(null);
-  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
-  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
-  editor.copySelection();
-  const copyAt = () => {
-    const { placements } = editor.dump();
-    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
-    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
-  };
+  const { farEastX, target, copyAt } = await yardWithRunCopied(editor, backend);
   const aimAt = (x: number, z: number) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
@@ -31755,22 +31735,12 @@ it("asks the placement search and the track ends the same assist question on eve
       return count(model, pose);
     };
   });
-  const file = await importCraneYard(editor);
-  await placer(editor, backend)(file, 0, 0);
-  const placedAt = editor.dump().placements;
-  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
-  const yardEnds = editor.dump().trackEnds;
-  const east = yardEnds.find((end) => end.heading === EAST_HEADING);
-  const west = yardEnds.find((end) => end.heading === WEST_HEADING);
-  if (!east || !west) {
-    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
-  }
-  const runEnd = east.xLdu + 3 * ONE_STRAIGHT_LDU;
-  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [runEnd, east.zLdu]);
-  editor.chooseItem(null);
-  const joined = { x: placed.x + runEnd - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
-  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
-  editor.copySelection();
+  const {
+    placed,
+    east,
+    farEastX: runEnd,
+    target: joined,
+  } = await yardWithRunCopied(editor, backend);
   editor.setPlacementMode("precise");
   const probeAim = { x: joined.x, z: joined.z + 40 * STUD };
   editor.pasteClipboard();
@@ -32638,15 +32608,10 @@ it("refuses to ungroup a group that also holds a part this app couldn't load, so
   selectAt(editor, backend, 0, 0);
   toggleAt(editor, backend, [1280, 0]);
   editor.groupSelection(0);
-  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
-  if (!archive.ok) throw new Error(issueText(archive.issues));
-  const shards = archive.value.shards.map((shard) => ({
-    ...shard,
-    placements: shard.placements.map((placement) =>
-      placement.x === 1280 ? { ...placement, ref: "ldraw:3811zz" } : placement,
-    ),
-  }));
-  expect(await editor.importWorld(repository.packArchive({ ...archive.value, shards }))).toBe(true);
+  const { reopened } = await reopenedWith(editor, repository, (placement) =>
+    placement.x === 1280 ? { ...placement, ref: "ldraw:3811zz" } : placement,
+  );
+  expect(reopened).toBe(true);
   const id = editor.snapshot().world?.id ?? "";
   selectAt(editor, backend, 0, 0);
 
@@ -33369,13 +33334,13 @@ it("couples the user's wagons in front of the user's caboose whose tail stands a
     2 * before.lengthLdu,
   );
   const drawnBefore = standingPoses(backend);
-  await chosen(editor, wagons);
-  editor.rotate(0, 1);
-  backend.aim(end.xLdu, end.zLdu - MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU);
-  editor.pointerMove(0, 0);
-  const hover = editor.snapshot().hover;
-  editor.click(0, 0, 0);
-  editor.chooseItem(null);
+  const held = await holdAndClickAt(
+    editor,
+    backend,
+    wagons,
+    end.xLdu,
+    end.zLdu - MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU,
+  );
   const [coupled] = yard.trains();
   const after = coupled ? yard.seatOf(coupled.handle) : null;
   const last = (after?.consist.vehicles.length ?? 0) - 1;
@@ -33392,8 +33357,7 @@ it("couples the user's wagons in front of the user's caboose whose tail stands a
 
   expect({
     tailAtTheEnd: tailBehind - before.lengthLdu,
-    couples: hover?.couples ?? null,
-    refusal: hover?.refusal ?? null,
+    ...held,
     trains: trainLabels(editor),
   }).toEqual({
     tailAtTheEnd: 0,
@@ -33484,9 +33448,10 @@ async function holdAndClickAt(
   item: string,
   x: number,
   z: number,
+  turned = true,
 ) {
   await chosen(editor, item);
-  editor.rotate(0, 1);
+  if (turned) editor.rotate(0, 1);
   backend.aim(x, z);
   editor.pointerMove(0, 0);
   const hover = editor.snapshot().hover;
@@ -33583,13 +33548,7 @@ it("still refuses a fifth set of the user's wagons coupled behind four on a draw
       seat.lengthLdu + HELD_BEHIND_THE_TAIL_LDU,
     );
     if (!at) throw new Error("the oval has no track behind the user's train");
-    await chosen(editor, wagons);
-    backend.aim(at.xLdu, at.zLdu);
-    editor.pointerMove(0, 0);
-    const hover = editor.snapshot().hover;
-    editor.click(0, 0, 0);
-    editor.chooseItem(null);
-    return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
+    return holdAndClickAt(editor, backend, wagons, at.xLdu, at.zLdu, false);
   };
   for (let set = 1; set < MY_WAGONS_ON_THE_OVAL; set++) await holdBehind();
   const four = { trains: trainLabels(editor), lengthLdu: standing().lengthLdu };
@@ -33923,18 +33882,12 @@ async function coupleAheadPastTheCurvesEnd(curvesFollow: boolean) {
   }
   if (!reached) throw new Error("no whole-LDU step puts the wagons' head past its edge's end");
   const standing = Float64Array.from(yard.standingFootprints()[0]?.outline ?? []);
-  await chosen(editor, wagons);
-  backend.aim(WAGONS_HELD_X, 0);
-  editor.pointerMove(0, 0);
-  const hover = editor.snapshot().hover;
-  editor.click(0, 0, 0);
-  editor.chooseItem(null);
+  const held = await holdAndClickAt(editor, backend, wagons, WAGONS_HELD_X, 0, false);
   return {
     reached,
     laid: editor.dump().laidTrack.map((piece) => piece.ref),
     successor: network.successor(reached.edge),
-    couples: hover?.couples ?? null,
-    refusal: hover?.refusal ?? null,
+    ...held,
     trains: editor.snapshot().trains.map((train) => train.label),
     head: standingSeat(yard)?.head ?? null,
     cabooseShift: cornerShift(standing, yard.standingFootprints().at(-1)?.outline),
@@ -33949,18 +33902,11 @@ it("couples a user's own wagons in front of a user's own caboose whose tail stan
   placerNow(editor, backend)(caboose, curveEndX, curveEndZ);
   const seat = standingSeat(yard);
   if (!seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
-  await chosen(editor, wagons);
-  editor.rotate(0, 1);
-  backend.aim(AHEAD_OF_THE_CABOOSE_X, 0);
-  editor.pointerMove(0, 0);
-  const hover = editor.snapshot().hover;
-  editor.click(0, 0, 0);
-  editor.chooseItem(null);
+  const held = await holdAndClickAt(editor, backend, wagons, AHEAD_OF_THE_CABOOSE_X, 0);
 
   expect({
     tailAtTheCurveEnd: seat.head.offsetLdu - seat.lengthLdu,
-    couples: hover?.couples ?? null,
-    refusal: hover?.refusal ?? null,
+    ...held,
     trains: editor.snapshot().trains.map((train) => train.label),
     wholeHead: Number.isInteger(standingSeat(yard)?.head.offsetLdu),
   }).toEqual({
@@ -35879,15 +35825,7 @@ async function heldThenPlaced(
 }
 
 it("gives a user's MILS module whose track reaches past its baseplate the same verdict held as placed: the track hanging past the table edge isn't the module overhanging", async () => {
-  const atTheEdge = await heldThenPlaced(
-    "my-mils-module.ldr",
-    [
-      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-      "1 16 -140 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 180 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-    ],
-    320,
-  );
+  const atTheEdge = await heldThenPlaced("my-mils-module.ldr", MY_MILS_MODULE, 320);
 
   expect(atTheEdge).toEqual({ heldAt: 320, held: [], placed: [] });
 }, 120_000);
@@ -36476,16 +36414,10 @@ async function joinedSidingsHeldAndReopened() {
     [gantrySiding, GANTRY_JOINING_THE_EAST_END],
     [plain, PLAIN_JOINING_THE_WEST_END],
   ]);
-  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
-  if (!archive.ok) throw new Error(issueText(archive.issues));
-  const shards = archive.value.shards.map((shard) => ({
-    ...shard,
-    placements: shard.placements.map((placement) => ({
-      ...placement,
-      ...reopenedAt.get(placement.ref),
-    })),
+  const { reopened } = await reopenedWith(editor, repository, (placement) => ({
+    ...placement,
+    ...reopenedAt.get(placement.ref),
   }));
-  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   await supportChecked(editor);
