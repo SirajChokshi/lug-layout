@@ -23,6 +23,7 @@ pub struct Roundness {
 }
 
 use brick_solid::coaxial::{across, RollingSurface};
+use brick_solid::disjoint::DisjointSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreadEnds {
@@ -456,33 +457,6 @@ fn fitted_centre(points: &[[f64; 2]]) -> Option<[f64; 2]> {
     })
 }
 
-struct UnionFind {
-    parent: Vec<usize>,
-}
-
-impl UnionFind {
-    fn new(size: usize) -> Self {
-        UnionFind {
-            parent: (0..size).collect(),
-        }
-    }
-
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.root(a), self.root(b));
-        if ra != rb {
-            self.parent[ra.max(rb)] = ra.min(rb);
-        }
-    }
-}
-
 fn edge_key(a: u32, b: u32) -> u64 {
     (u64::from(a.min(b)) << 32) | u64::from(a.max(b))
 }
@@ -567,16 +541,16 @@ impl<'a> Mesh<'a> {
         member: &[bool],
         linked: impl Fn(usize, usize) -> bool,
     ) -> Vec<Vec<usize>> {
-        let mut sets = UnionFind::new(self.triangles.len());
+        let mut sets = DisjointSet::new(self.triangles.len());
         for &(a, b) in &self.neighbours {
             if member[a] && member[b] && linked(a, b) {
-                sets.join(a, b);
+                sets.union(a, b);
             }
         }
         let mut slot: HashMap<usize, usize> = HashMap::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for t in (0..self.triangles.len()).filter(|&t| member[t]) {
-            let root = sets.root(t);
+            let root = sets.find(t);
             let index = *slot.entry(root).or_insert(groups.len());
             if index == groups.len() {
                 groups.push(Vec::new());
@@ -1175,12 +1149,12 @@ impl Ring {
     }
 
     fn is_one_chain(&self) -> bool {
-        let mut sets = UnionFind::new(self.points.len());
+        let mut sets = DisjointSet::new(self.points.len());
         for &(a, b) in &self.chords {
-            sets.join(a, b);
+            sets.union(a, b);
         }
-        let root = sets.root(0);
-        (0..self.points.len()).all(|i| sets.root(i) == root)
+        let root = sets.find(0);
+        (0..self.points.len()).all(|i| sets.find(i) == root)
     }
 
     fn extents(&self) -> ([f64; 2], f64) {

@@ -33,6 +33,7 @@ use brick_solid::coaxial::{
     RollingSurface, Spindle,
 };
 use brick_solid::cover::PartSolid;
+use brick_solid::disjoint::DisjointSet;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
 };
@@ -2869,14 +2870,6 @@ fn ride_trucks(
     (kept, trucks)
 }
 
-fn root(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        parent[at] = parent[parent[at]];
-        at = parent[at];
-    }
-    at
-}
-
 struct Layout {
     bodies: Vec<Vec<usize>>,
     trucks: Vec<Truck>,
@@ -2890,7 +2883,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
             .position(|body| body.binary_search(&part).is_ok())
             .ok_or(VehicleError::BodyOnBody)
     };
-    let mut parent: Vec<usize> = (0..bodies.len()).collect();
+    let mut sets = DisjointSet::new(bodies.len());
     let mut resting: Vec<Vec<(usize, Vec3)>> = Vec::with_capacity(trucks.len());
     for truck in &trucks {
         let mut joints = Vec::new();
@@ -2904,8 +2897,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
                 continue;
             };
             for &other in others {
-                let (a, b) = (root(&mut parent, first), root(&mut parent, other));
-                parent[b] = a;
+                sets.union(other, first);
             }
             joints.push((first, joint.pivot));
         }
@@ -2913,13 +2905,13 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
     }
     let mut merged: Vec<Vec<usize>> = vec![Vec::new(); bodies.len()];
     for (b, body) in bodies.into_iter().enumerate() {
-        merged[root(&mut parent, b)].extend(body);
+        merged[sets.find(b)].extend(body);
     }
     let mut kept: Vec<(Truck, Vec<(usize, Vec3)>)> = Vec::new();
     for (truck, joints) in trucks.into_iter().zip(resting) {
         let joints: Vec<(usize, Vec3)> = joints
             .into_iter()
-            .map(|(body, pivot)| (root(&mut parent, body), pivot))
+            .map(|(body, pivot)| (sets.find(body), pivot))
             .collect();
         let on: BTreeSet<usize> = joints.iter().map(|(body, _)| *body).collect();
         if on.len() < joints.len() {

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::disjoint::DisjointSet;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 use brick_math::vec3::{cross, norm, sub};
@@ -75,34 +76,6 @@ fn edge_key(a: u32, b: u32) -> (u32, u32) {
         (a, b)
     } else {
         (b, a)
-    }
-}
-
-struct DisjointSet {
-    parent: Vec<usize>,
-}
-
-impl DisjointSet {
-    fn new(size: usize) -> Self {
-        DisjointSet {
-            parent: (0..size).collect(),
-        }
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            self.parent[x] = self.parent[self.parent[x]];
-            x = self.parent[x];
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra != rb {
-            self.parent[ra] = rb;
-        }
     }
 }
 
