@@ -830,6 +830,7 @@ for (const pointer of POINTERS) {
         page,
       }) => {
         const editor = await EditorPage.open(page);
+        await editor.serveLdrawLibrary();
         for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
         await page.keyboard.press("p");
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
