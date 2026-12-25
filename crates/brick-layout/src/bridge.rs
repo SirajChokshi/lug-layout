@@ -107,20 +107,10 @@ pub trait Collide {
     fn collides(&self, part: PartKey, pose: LatticePose, frame: PartFrame) -> Verdict;
 }
 
-pub trait Support {
-    fn supports(&self, part: PartKey, pose: LatticePose, frame: PartFrame) -> Verdict;
-}
-
 pub struct Unchecked;
 
 impl Collide for Unchecked {
     fn collides(&self, _part: PartKey, _pose: LatticePose, _frame: PartFrame) -> Verdict {
-        Verdict::Unchecked
-    }
-}
-
-impl Support for Unchecked {
-    fn supports(&self, _part: PartKey, _pose: LatticePose, _frame: PartFrame) -> Verdict {
         Verdict::Unchecked
     }
 }
@@ -192,7 +182,6 @@ pub struct WorldView<'a> {
     pub shapes: &'a ShapeSet,
     pub held: Option<HeldView<'a>>,
     pub collide: &'a dyn Collide,
-    pub support: &'a dyn Support,
 }
 
 pub trait Bridge: LayoutPlugin {

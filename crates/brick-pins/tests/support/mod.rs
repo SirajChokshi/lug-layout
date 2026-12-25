@@ -131,7 +131,6 @@ impl Scene {
                 carried: &[],
             }),
             collide,
-            support: &Unchecked,
         }
     }
 

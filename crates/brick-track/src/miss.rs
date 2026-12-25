@@ -42,7 +42,7 @@ pub struct FitMiss {
     pub nearer: bool,
 }
 
-fn signed_turn(steps: i64) -> i64 {
+pub(crate) fn signed_turn(steps: i64) -> i64 {
     let turn = normalize_heading(steps);
     if turn > HALF_TURN {
         turn - ORDER

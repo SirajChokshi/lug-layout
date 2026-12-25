@@ -397,7 +397,7 @@ mod tests {
     use super::*;
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
-    const NONE: TechnicSet = TechnicSet {
+    static NONE: TechnicSet = TechnicSet {
         item_of_instance: Vec::new(),
         kind: Vec::new(),
         boxes: Vec::new(),
@@ -412,6 +412,14 @@ mod tests {
             z,
             y_plates,
             rot: 0,
+        }
+    }
+
+    fn posed(boxes: &[[i32; BOX_INTS]], pose: VolumePose) -> PosedParts<'_> {
+        PosedParts {
+            boxes,
+            technic: &NONE,
+            pose,
         }
     }
 
@@ -440,16 +448,8 @@ mod tests {
     #[test]
     fn each_joint_makes_one_zone_cut_to_its_engagement_and_widened_by_the_joint_s_other_mates() {
         let boxes = [brick()];
-        let held = PosedParts {
-            boxes: &boxes,
-            technic: &NONE,
-            pose: at(0, 0, 0),
-        };
-        let below = PosedParts {
-            boxes: &boxes,
-            technic: &NONE,
-            pose: at(0, 0, -3),
-        };
+        let held = posed(&boxes, at(0, 0, 0));
+        let below = posed(&boxes, at(0, 0, -3));
         let mut zones = MateZones::default();
         let rows = [stud_row(7, 0, 10, false), stud_row(7, 0, 30, false)];
         assert_eq!(zones.collect(&rows, 1, held, |_| Some(below)), 1);
@@ -477,16 +477,8 @@ mod tests {
             [12 * LDU, -4 * LDU, 0, 20 * LDU, 24 * LDU, 20 * LDU],
             brick(),
         ];
-        let held = PosedParts {
-            boxes: &held_boxes,
-            technic: &NONE,
-            pose: at(0, 0, 0),
-        };
-        let below = PosedParts {
-            boxes: &placed_boxes,
-            technic: &NONE,
-            pose: at(0, 0, -3),
-        };
+        let held = posed(&held_boxes, at(0, 0, 0));
+        let below = posed(&placed_boxes, at(0, 0, -3));
         let mut zones = MateZones::default();
         let row = MateRow {
             partner_instance: ANY_INSTANCE,
@@ -507,16 +499,8 @@ mod tests {
     #[test]
     fn a_mated_pair_is_excused_inside_its_zone_and_a_bystanding_pair_only_beside_a_rising_peg() {
         let boxes = [brick()];
-        let held = PosedParts {
-            boxes: &boxes,
-            technic: &NONE,
-            pose: at(0, 0, 0),
-        };
-        let below = PosedParts {
-            boxes: &boxes,
-            technic: &NONE,
-            pose: at(0, 0, -3),
-        };
+        let held = posed(&boxes, at(0, 0, 0));
+        let below = posed(&boxes, at(0, 0, -3));
         let mut zones = MateZones::default();
         let rows = [stud_row(7, 0, 10, false)];
         zones.collect(&rows, 1, held, |_| Some(below));

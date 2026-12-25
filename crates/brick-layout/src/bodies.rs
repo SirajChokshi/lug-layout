@@ -6,13 +6,11 @@ use crate::mate_zones::{MateRow, MateZones, PosedParts};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
-use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+use crate::units::STUD_SIXTEENTHS;
 use crate::volume::{
     posed_cell, unposed_cell, Exemptions, Ignore, LocalVolumes, OverlapHit, PartPair, PosedCells,
     VolumeError, VolumePose, VolumeWorld, NO_OVERLAP,
 };
-
-const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyError {
@@ -87,7 +85,7 @@ impl Order<'_> {
 }
 
 fn region_of(cell_x: i32, cell_z: i32, pair: &PartPair) -> [i32; BOX_INTS] {
-    let (x, z) = (cell_x * CELL_SIXTEENTHS, cell_z * CELL_SIXTEENTHS);
+    let (x, z) = (cell_x * STUD_SIXTEENTHS, cell_z * STUD_SIXTEENTHS);
     let (held, placed) = (pair.held_box, pair.placed_box);
     [
         x + held[0].max(placed[0]),

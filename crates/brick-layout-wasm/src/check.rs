@@ -1,10 +1,11 @@
 use brick_layout::check::{
-    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate,
+    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins,
 };
 use brick_layout::{Layout, PlacementId, Region};
 
 use crate::state::{lattice_pose, part_key, State};
 use crate::volumes::push_hit;
+use crate::walk::mates_of;
 
 pub const UNKNOWN_CHECK_SOLVER: i32 = -150;
 pub const UNKNOWN_CHECK_BODIES: i32 = -151;
@@ -19,8 +20,8 @@ const CURSOR: u32 = 0;
 const VERDICT: u32 = 1;
 const OVERLAP: u32 = 2;
 const QUERY_WORDS: usize = 27;
-const MATE_WORDS: usize = 3;
-const HAS_PINS: u32 = 1;
+pub(crate) const MATE_WORDS: usize = 3;
+pub(crate) const HAS_PINS: u32 = 1;
 
 fn op_of(op: u32) -> Option<CheckOp> {
     Some(match op {
@@ -111,13 +112,7 @@ impl State {
             return BAD_CHECK_POSE;
         };
         plugin_mates.clear();
-        plugin_mates.extend(mates.as_chunks::<MATE_WORDS>().0.iter().map(
-            |&[held_instance, owner, instance]| PluginMate {
-                held_instance,
-                owner,
-                instance,
-            },
-        ));
+        plugin_mates.extend(mates_of(mates));
         let query = CheckQuery {
             solver_part: part_key(solver_low, solver_high),
             body: u64::from(body_high) << 32 | u64::from(body_low),

@@ -253,7 +253,6 @@ impl World {
             shapes: &self.shapes,
             held: Some(held),
             collide: &Unchecked,
-            support: &Unchecked,
         };
         scratch.clear();
         let mut counted = 0u32;
@@ -281,7 +280,6 @@ impl World {
             shapes: &self.shapes,
             held,
             collide: &Unchecked,
-            support: &Unchecked,
         };
         for (_, plugin) in plugins.iter() {
             if let Some(bridge) = plugin.bridge() {

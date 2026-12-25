@@ -62,11 +62,15 @@ impl MateClassTable {
         ranges.start + self.range_high[ranges.clone()].partition_point(|&reach| reach < offset)
     }
 
+    pub fn pair_engages(&self, own: u32, partner: u32, offset: i32) -> bool {
+        self.pairs_of(own)
+            .find(|&pair| self.partner(pair) == partner)
+            .is_some_and(|pair| self.engages(pair, offset))
+    }
+
     pub fn engages(&self, pair: usize, offset: i32) -> bool {
-        let ranges = self.pair_range_start[pair] as usize..self.pair_range_start[pair + 1] as usize;
-        let high = &self.range_high[ranges.clone()];
-        let r = ranges.start + high.partition_point(|&reach| reach < offset);
-        r < ranges.end && self.range_low[r] <= offset
+        let r = self.first_range_reaching(pair, offset);
+        r < self.ranges_of(pair).end && self.range_low[r] <= offset
     }
 }
 

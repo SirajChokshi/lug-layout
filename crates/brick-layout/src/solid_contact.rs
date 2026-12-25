@@ -560,19 +560,8 @@ fn nearest_along(triangles: &[Triangle], skip: usize, p: Point, d: Point) -> f64
         if t == skip {
             continue;
         }
-        let v0x = triangle[0];
-        let v0y = triangle[1];
-        let v0z = triangle[2];
-        let e1x = triangle[3] - v0x;
-        let e1y = triangle[4] - v0y;
-        let e1z = triangle[5] - v0z;
-        let e2x = triangle[6] - v0x;
-        let e2y = triangle[7] - v0y;
-        let e2z = triangle[8] - v0z;
-        let hx = dy * e2z - dz * e2y;
-        let hy = dz * e2x - dx * e2z;
-        let hz = dx * e2y - dy * e2x;
-        let det = e1x * hx + e1y * hy + e1z * hz;
+        let [v0x, v0y, v0z, e1x, e1y, e1z, e2x, e2y, e2z, hx, hy, hz, det] =
+            ray_terms(triangle, &d);
         if det == 0.0 {
             continue;
         }

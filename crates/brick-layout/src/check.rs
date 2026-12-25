@@ -6,15 +6,13 @@ use crate::bodies::{BodyError, BodyWorld, CellScan, HeldBody};
 use crate::bridge::Proposals;
 use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
-use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE};
+use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE, NO_INSTANCE};
 use crate::placed::Region;
 use crate::plugin::LayoutPlugins;
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::rest::{Rest, RestError, RestFaces};
-use crate::solver::{
-    ConnectionSolver, ConnectorFact, Facing, MateRun, Mates, SolverError, Votes, NO_INSTANCE,
-};
+use crate::solver::{ConnectionSolver, ConnectorFact, Facing, MateRun, Mates, SolverError, Votes};
 use crate::sparse::PartnerFilter;
 use crate::units::SIXTEENTHS_PER_LDU;
 use crate::volume::{OverlapHit, VolumePose, NO_OVERLAP};

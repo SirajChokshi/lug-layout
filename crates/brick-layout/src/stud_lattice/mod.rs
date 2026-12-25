@@ -223,7 +223,7 @@ impl StudLatticeFinder {
     }
 
     fn forget_phases(&mut self, part: PartKey) {
-        self.phases.get_mut().forget(part);
+        self.phases.get_mut().take(part);
         let scratch = self.transient_phases.get_mut();
         if scratch.as_ref().is_some_and(|(held, _)| *held == part) {
             *scratch = None;
@@ -403,11 +403,8 @@ impl StudLatticeFinder {
             let phase_x = stud_phase(reached.x);
             let phase_z = stud_phase(reached.z);
             let mut lists = finder.lists.borrow_mut();
-            for step in 0..turns.min(4) {
-                let Some(turn) = QuarterTurn::from_index(step) else {
-                    continue;
-                };
-                let turn = window.turn.then(turn);
+            for step in QuarterTurn::ALL.into_iter().take(usize::from(turns)) {
+                let turn = window.turn.then(step);
                 let Some(phase) = phases.phase_at(turn, phase_x, phase_z) else {
                     continue;
                 };
@@ -673,6 +670,7 @@ fn locate(phases: &StudPhases, turn: QuarterTurn, reached: Reached) -> Option<Lo
 mod tests {
     use super::*;
     use crate::axis::Axis;
+    use crate::placed::Seeded;
     use crate::units::STUD_SIXTEENTHS;
 
     use crate::face::Gender;
@@ -683,18 +681,6 @@ mod tests {
     const STUD_LENGTH_LDU: f64 = 4.0;
     const PLATE_PART: PartKey = PartKey(1);
     const HELD: PartKey = PartKey(2);
-
-    struct Seeded(u64);
-
-    impl Seeded {
-        fn next(&mut self, below: u32) -> i32 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((self.0 >> 33) % u64::from(below)) as i32
-        }
-    }
 
     fn classes() -> MateClassTable {
         round_table(&[
