@@ -114,7 +114,9 @@ export function WorldTitle({
         </span>
       ) : (
         <span className="world-save" data-opening="1">
-          {`Opening, ${opening.imported} of ${opening.models} models`}
+          {opening.models === 0
+            ? "Opening"
+            : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
       {world.save === "failed" && !savedElsewhere && (
