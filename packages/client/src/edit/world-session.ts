@@ -3658,10 +3658,9 @@ export class WorldSession implements IWorldSession {
   private async packPlan(planId: string): Promise<PackedPlan> {
     const read = this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
-    const [loadedCredits, outputs] = await Promise.all([
-      this.loadCredits(),
-      this.planOutputs(planId),
-    ]);
+    const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
+      Promise.all([this.loadCredits(), this.planOutputs(planId)]),
+    );
     const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
@@ -3831,9 +3830,11 @@ export class WorldSession implements IWorldSession {
       throw new Error("this world is open in another tab, so it's read-only here");
     }
     const carried = this.carriedFiles(imports);
-    await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
-    this.update({ fileError: null });
-    const issues = await place();
+    const issues = await this.savingMeanwhile(async () => {
+      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
+      this.update({ fileError: null });
+      return place();
+    });
     if (issues.length > 0) {
       const pinned =
         bundleVersion === this.bundleVersion
@@ -3957,8 +3958,11 @@ export class WorldSession implements IWorldSession {
           );
         }
         const carried = this.carriedFiles(imports);
-        await this.ensureImports({ shards, consists: [] }, carried, null);
-        await this.storeKit(manifest, "club", bytes, await this.editedWorld().partsIn(shards));
+        const parts = await this.savingMeanwhile(async () => {
+          await this.ensureImports({ shards, consists: [] }, carried, null);
+          return this.editedWorld().partsIn(shards);
+        });
+        await this.storeKit(manifest, "club", bytes, parts);
         this.reportDone(
           FILE_ACTIONS["adding the kit"],
           `${quotedName(manifest.name)} to Club kits`,
@@ -4035,7 +4039,8 @@ export class WorldSession implements IWorldSession {
       this.creditsView = null;
       return this.credits.loadReachable();
     });
-    return this.creditsView;
+    const loading = this.creditsView;
+    return this.savingMeanwhile(() => loading);
   }
 
   private async importArchive(

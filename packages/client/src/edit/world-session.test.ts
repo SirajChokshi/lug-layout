@@ -79,7 +79,9 @@ import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
 import { NO_PLANS } from "../plan/plan-document.ts";
 import {
+  BOM_SERVICE,
   CONTRIBUTOR_ROSTER,
+  CREDITS,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -5633,6 +5635,112 @@ async function sheetedWorld() {
   return { ...tab, id, sheetSets, renameSheets, storedSheets };
 }
 
+class DownloadingYard extends ModelYard {
+  downloading: Promise<void> = Promise.resolve();
+
+  override async addPlan(): Promise<PlanOpening> {
+    await this.downloading;
+    return { kind: "opened" };
+  }
+
+  override async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+  ): Promise<ReadonlyArray<Issue>> {
+    await this.downloading;
+    return super.holdKit(name, shards);
+  }
+
+  override async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
+    await this.downloading;
+    return super.partsIn(shards);
+  }
+
+  override planContents(): Decoded<PlanContents> {
+    const contents = { placements: [], track: [], placed: [], imported: [], trainsLeft: [] };
+    const region = emptyPlan("plan-0", "Show floor");
+    return { ok: true, value: { ...contents, region, trainImports: [] } };
+  }
+}
+
+async function downloadingYard() {
+  const source = await sessionOnIndexedDb();
+  source.session.placementsEdited(source.edited.place(0));
+  const { bytes } = await source.session.exportWorld();
+  const edited = new DownloadingYard();
+  const tab = await sessionOnIndexedDb({ edited });
+  await tab.session.addKitFile(bytes);
+  const landing = Promise.withResolvers<void>();
+  return { ...tab, edited, bytes, landing };
+}
+
+type DownloadingTab = Awaited<ReturnType<typeof downloadingYard>>;
+
+async function openCarriedPlan({ session, repository }: DownloadingTab): Promise<boolean> {
+  const model = await customModel("my-shed.ldr", 4);
+  const bytes = repository.packPlanArchive(planCarrying([model]));
+  return session.openPlan({ name: "yard.brrplan.zip", bytes });
+}
+
+const DOWNLOADS: ReadonlyArray<
+  readonly [waiting: string, finish: (tab: DownloadingTab) => Promise<unknown>]
+> = [
+  [
+    "a plan file's model imports",
+    (tab) => {
+      tab.edited.importing = tab.landing.promise;
+      return openCarriedPlan(tab);
+    },
+  ],
+  [
+    "a plan file's parts download",
+    (tab) => {
+      tab.edited.downloading = tab.landing.promise;
+      return openCarriedPlan(tab);
+    },
+  ],
+  [
+    "a kit's parts download",
+    ({ session, edited, landing }) => {
+      edited.downloading = landing.promise;
+      return session.placeKit(session.view().kits[0]?.id ?? "");
+    },
+  ],
+  [
+    "the parts of a world added to this one download",
+    ({ session, edited, bytes, landing }) => {
+      edited.downloading = landing.promise;
+      return session.addToWorld({ name: "yard.brr.zip", bytes });
+    },
+  ],
+  [
+    "a kit file's parts download",
+    ({ session, edited, bytes, landing }) => {
+      edited.downloading = landing.promise;
+      return session.addKitFile(bytes);
+    },
+  ],
+  [
+    "an exported world's credits download",
+    ({ session, container, landing }) => {
+      const credits = container.get(CREDITS);
+      const load = credits.load.bind(credits);
+      vi.spyOn(credits, "load").mockImplementation(() => landing.promise.then(load));
+      return session.exportWorld().then(({ fileName }) => fileName === "World-1.brr.zip");
+    },
+  ],
+  [
+    "a saved plan's parts list downloads",
+    ({ session, container, landing }) => {
+      vi.spyOn(container.get(BOM_SERVICE), "billOfMaterials").mockImplementation(async () => {
+        await landing.promise;
+        throw new Error("offline");
+      });
+      return session.exportPlan("plan-0").then((exported) => exported === null);
+    },
+  ],
+];
+
 describe("saving", () => {
   it("leaves a world that opens again after every save when a layer and what's on it are undone while a save is still storing a model file", async () => {
     const { session, edited, repository, id, undoScenery } = await sceneryYard();
@@ -5870,5 +5978,30 @@ describe("saving", () => {
 
     expect(await session.importWorld(bytes)).toBe(true);
     expect(session.view()).toMatchObject({ storageError: "storage is off", unsavedEdits: true });
+  });
+
+  it.each(DOWNLOADS)("saves edits made while %s, and then finishes", async (_, finish) => {
+    const tab = await downloadingYard();
+    const { session, edited, repository, landing } = tab;
+    const id = session.view().world?.id ?? "";
+    const finished = finish(tab);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    session.placementsEdited(edited.place(0));
+    session.placementsEdited(edited.place(1));
+    const meanwhile = await vi
+      .waitFor(() => expect(session.view().unsavedEdits).toBe(false))
+      .then(
+        () => "saved",
+        () => "still waiting",
+      );
+    const stored = await repository.read(id);
+    landing.resolve();
+
+    expect({
+      meanwhile,
+      stored: stored.ok && stored.value.manifest.placements,
+      finished: await finished,
+    }).toEqual({ meanwhile: "saved", stored: 2, finished: true });
   });
 });
