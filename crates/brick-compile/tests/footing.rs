@@ -88,6 +88,58 @@ fn baked_cells(source: &str) -> ModelCells {
         .expect("a lattice gives cells")
 }
 
+const HALF_STUD_LDU: f64 = 10.0;
+
+struct Framed {
+    cells: ModelCells,
+    seats_on_its_own: bool,
+    underside: f64,
+}
+
+fn framed_cells(source: &str) -> Framed {
+    let library = fixture_library();
+    let model = bake_model(source).expect("the model bakes");
+    let mut baker = ModelBaker::new(
+        &library,
+        vec!["stud.dat".to_string(), "stud2.dat".to_string()],
+        Vec::new(),
+        ColourTable::default(),
+        table_depth(),
+    )
+    .expect("the baker measures the stud");
+    let shapes: Vec<LatticeShape> = model
+        .instances
+        .iter()
+        .map(|instance| baker.lattice_shape(&instance.part).expect("part compiles"))
+        .collect();
+    let drawn: Vec<&LatticeShape> = shapes.iter().collect();
+    let own = baker
+        .lattice(&model.instances, &drawn)
+        .expect("one lattice phase")
+        .is_some_and(|lattice| !lattice.framed);
+    let underside = baker
+        .underside(&model.instances)
+        .expect("the underside is measured");
+    let framed = baker
+        .framed_by_origin(&model.instances, &drawn)
+        .expect("the framed model seats");
+    let lattice = framed
+        .seating
+        .lattice
+        .as_ref()
+        .expect("an origin frame gives a lattice");
+    let cells = baker
+        .cover(&framed.instances, Some(lattice), CoverShard::WHOLE)
+        .expect("the cover fits")
+        .cells
+        .expect("a lattice gives cells");
+    Framed {
+        cells,
+        seats_on_its_own: own,
+        underside,
+    }
+}
+
 fn cell_at(cells: &ModelCells, x: f64, z: f64) -> usize {
     let i = ((x - cells.origin[0]) / 20.0) as usize;
     let j = ((z - cells.origin[1]) / 20.0) as usize;
@@ -246,4 +298,123 @@ fn only_the_bush_of_a_users_mixed_file_carries_a_surface() {
         .collect();
     assert_eq!(meshed, vec![false, true, false, false]);
     assert_eq!(cells.surface_meshes.instance_matrix.len(), 12);
+}
+
+fn shifted_half_a_stud(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let mut words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            if words.first().map(String::as_str) == Some("1") {
+                let x: f64 = words[2].parse().expect("a placement's x is a number");
+                words[2] = (x + HALF_STUD_LDU).to_string();
+            }
+            words.join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+#[test]
+fn an_origin_framed_module_that_seats_on_its_own_keeps_its_own_floor() {
+    let own = baked_cells(SIGNAL_BOX_MODULE);
+    let Framed {
+        cells: framed,
+        seats_on_its_own,
+        ..
+    } = framed_cells(&shifted_half_a_stud(SIGNAL_BOX_MODULE));
+
+    assert!(seats_on_its_own);
+    assert_eq!(framed.bottom_y, own.bottom_y);
+    let standing = |cells: &ModelCells| {
+        cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(standing(&own).len(), 1);
+    assert_eq!(standing(&framed), standing(&own));
+    let lowest = |cells: &ModelCells| {
+        cells
+            .column_bottom
+            .iter()
+            .copied()
+            .filter(|&bottom| bottom != EMPTY_COLUMN)
+            .min()
+    };
+    assert_eq!(lowest(&framed), lowest(&own));
+}
+
+const BETWEEN_WHOLE_PLATES_LDU: f64 = 5.0;
+
+fn lowered(source: &str, ldu: f64) -> String {
+    source
+        .lines()
+        .map(|line| {
+            let mut words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            if words.first().map(String::as_str) == Some("1") {
+                let y: f64 = words[3].parse().expect("a placement's y is a number");
+                words[3] = (y + ldu).to_string();
+            }
+            words.join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+#[test]
+fn an_origin_framed_module_set_between_whole_plates_keeps_its_offset_above_the_plate_below() {
+    let framed = framed_cells(&lowered(
+        &shifted_half_a_stud(SIGNAL_BOX_MODULE),
+        BETWEEN_WHOLE_PLATES_LDU,
+    ));
+
+    assert!(framed.seats_on_its_own);
+    let plate_below = (framed.underside / PLATE_LDU).floor() * PLATE_LDU;
+    assert_ne!(framed.underside, plate_below);
+    let lowest = framed
+        .cells
+        .column_bottom
+        .iter()
+        .copied()
+        .filter(|&bottom| bottom != EMPTY_COLUMN)
+        .min()
+        .expect("the module covers a column");
+    assert_eq!(
+        framed.cells.bottom_y + f64::from(lowest) * PLATE_LDU,
+        plate_below
+    );
+}
+
+const AXLE: &str = "0 My axle
+0 Name: my-axle.ldr
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 0 10 -3 0 1 0 0 0 1 0 0 0 1 3705.dat
+";
+const PLATE_LDU: f64 = 8.0;
+
+#[test]
+fn an_origin_framed_part_with_no_studs_or_receptors_rounds_its_floor_down_to_whole_plates() {
+    let framed = framed_cells(AXLE);
+
+    assert!(!framed.seats_on_its_own);
+    assert_ne!(framed.underside.rem_euclid(PLATE_LDU), 0.0);
+    let plate_below = (framed.underside / PLATE_LDU).floor() * PLATE_LDU;
+    let lowest = framed
+        .cells
+        .column_bottom
+        .iter()
+        .copied()
+        .filter(|&bottom| bottom != EMPTY_COLUMN)
+        .min()
+        .expect("the axle covers a column");
+    assert_eq!(
+        framed.cells.bottom_y + f64::from(lowest) * PLATE_LDU,
+        plate_below
+    );
 }

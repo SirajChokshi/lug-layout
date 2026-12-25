@@ -84,6 +84,12 @@
     "bake baked reply.latticeReason.code: string",
     "bake baked reply.latticeReason.subjects: array",
     "bake baked reply.latticeReason: object",
+    "bake baked reply.offGridInstances: array",
+    "bake baked reply.offGridInstances[].at: array",
+    "bake baked reply.offGridInstances[].at[]: number",
+    "bake baked reply.offGridInstances[].heading: number",
+    "bake baked reply.offGridInstances[].instance: number",
+    "bake baked reply.offGridInstances[]: object",
     "bake baked reply.originFrame.offset: array",
     "bake baked reply.originFrame.offset[]: number",
     "bake baked reply.originFrame.wrapper: boolean",
@@ -1659,5 +1665,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 28
+  "protocol": 29
 }

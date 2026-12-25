@@ -1206,6 +1206,9 @@ fn run(args: &Args) -> Result<(), String> {
             "cover": cover_file,
             "instances": { "part": instance_parts, "color": instance_colors, "matrix": instance_matrices },
             "partTransforms": part_transforms,
+            "offGridInstances": brick_compile::layout_frames::off_grid_instances(
+                &drawn.iter().map(|instance| instance.matrix.m).collect::<Vec<_>>(),
+            ),
             "submodels": {
                 "parent": baked.submodel_parents(),
                 "matrices": seated_submodel_matrices(baked.submodel_matrices(), seat_offset),
