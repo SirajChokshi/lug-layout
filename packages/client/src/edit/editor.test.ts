@@ -256,6 +256,7 @@ import {
   OUTCOMES,
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
+  TALLEST_TRAIN as TALLEST_TRAIN_METER,
   TRACK_PIERS,
   TRACK_WORLD,
   TRACK_NETWORK,
@@ -40981,6 +40982,43 @@ it("measures the tallest train from every train in the catalog, and again when a
   expect(bundled?.model).toBe(TALLEST_TRAIN);
   expect(tallest()?.heightLdu).toBeGreaterThanOrEqual((bundled?.heightLdu ?? 0) + BRICK_LDU);
 }, 180_000);
+
+async function tallestAfterRaisingWith(brushes: ReadonlyArray<string>) {
+  const { editor } = await startEditor([TALLEST_TRAIN]);
+  const tallest = () => editor.snapshot().track?.height.tallestTrain?.heightLdu ?? null;
+  let measured: number | null = null;
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const brush of brushes) {
+    const before = measured;
+    editor.chooseTrackBrush(brush);
+    editor.raiseTrack(1);
+    await vi.waitFor(() => expect(tallest()).not.toBe(before), { timeout: 60_000 });
+    measured = tallest();
+  }
+  return measured;
+}
+
+it("measures the tallest train again on the rail of the track system a user switches to", async () => {
+  const switched = await tallestAfterRaisingWith([NINE_VOLT_BRUSH, TWELVE_VOLT_BRUSH]);
+  const freshlyOpened = await tallestAfterRaisingWith([TWELVE_VOLT_BRUSH]);
+
+  expect(switched).toBe(freshlyOpened);
+}, 180_000);
+
+it("still measures the tallest train when a train import finishes while the first measurement loads the catalog's trains", async () => {
+  const fetcher = new HeldText(new BundleDirectoryFetcher(), (path) =>
+    path.includes(`/model-${TALLEST_TRAIN}.`),
+  );
+  const { container } = await startEditor([TALLEST_TRAIN], fetcher);
+  const meter = container.get(TALLEST_TRAIN_METER);
+  const measuring = meter.measure(TRACK_SYSTEM);
+  await vi.waitFor(() => expect(fetcher.held).toBe(1));
+  meter.invalidate();
+  fetcher.open();
+
+  expect((await measuring)?.model).toBe(TALLEST_TRAIN);
+  expect(meter.current()?.model).toBe(TALLEST_TRAIN);
+}, 60_000);
 
 function byPlace(a: { x: number; z: number }, b: { x: number; z: number }): number {
   return a.x - b.x || a.z - b.z;
