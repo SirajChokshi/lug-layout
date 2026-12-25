@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import {
   HALF_TURN_16,
   ZETA16_ORDER,
@@ -16,9 +15,10 @@ import {
   type Pose16,
   type Zeta16,
 } from "@brr/math";
+import type { TrackPiece } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { TrackGraph } from "./track-graph.ts";
-import { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track-layout.ts";
+import { TrackLayout, type TrackEndRef } from "./track-layout.ts";
 import {
   connectorPose,
   continuingExit,
@@ -29,28 +29,11 @@ import {
   type TrackPieceDef,
 } from "./track-pose.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { seeded } from "../random.test-support.ts";
+import { defs, pieces, specs } from "./nine-volt-kit.test-support.ts";
 
 const kernel = freshLayoutKernel();
 
-const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
-
-interface CatalogPiece {
-  readonly id: string;
-  readonly kind: string;
-  readonly status: string;
-  readonly system: string;
-  readonly connectors: ReadonlyArray<{
-    readonly coefficients: ReadonlyArray<string>;
-    readonly heading: number;
-  }>;
-  readonly routes: ReadonlyArray<{
-    readonly from: number;
-    readonly to: number;
-    readonly segments: ReadonlyArray<{ readonly kind: string }>;
-  }>;
-}
-
-const CATALOG = new URL("../../../../docs/verified-facts/track-catalog.json", import.meta.url);
 const STRAIGHT_STUDS = 16n;
 const R40_STUDS = 40n;
 const PARALLEL_TRACK_STUDS = 16n;
@@ -58,26 +41,7 @@ const QUARTER_TURN_CURVES = 4;
 const HALF_TURN_CURVES = 8;
 const PROPERTY_TIMEOUT_MS = 30_000;
 
-const pieces = (
-  JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
-).pieces.filter((piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified");
-
-function definition(piece: CatalogPiece): TrackPieceDef {
-  return {
-    id: piece.id,
-    connectors: piece.connectors.map((c) =>
-      pose16(zeta16(c.coefficients.map((value) => BigInt(value))), c.heading),
-    ),
-  };
-}
-
-const defs = pieces.map(definition);
-const specs: ReadonlyArray<TrackPieceSpec> = pieces.map((piece, i) => ({
-  connectors: defs[i]?.connectors ?? [],
-  routes: piece.routes.map(({ from, to }) => ({ from, to })),
-}));
-
-function indexWhere(test: (piece: CatalogPiece) => boolean, what: string): number {
+function indexWhere(test: (piece: TrackPiece) => boolean, what: string): number {
   const index = pieces.findIndex(test);
   if (index < 0) throw new Error(`the certified 9V catalog has no ${what}`);
   return index;
@@ -108,14 +72,6 @@ function curveEntryTurning(turn: 1 | -1): number {
 
 function lattice(x: bigint, z: bigint): Zeta16 {
   return zeta16([x, 0n, 0n, 0n, z, 0n, 0n, 0n]);
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
 }
 
 function seatedStart(random: () => number): Pose16 {

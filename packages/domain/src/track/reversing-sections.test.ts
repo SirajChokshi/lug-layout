@@ -1,12 +1,11 @@
-import { readFileSync } from "node:fs";
 import { POSE16_IDENTITY, pose16, zeta16, type Pose16 } from "@brr/math";
 import { expect, it } from "vitest";
 import { drawingKit, type DrawingKit } from "./drawing-kit.ts";
 import { solveClosure } from "./closure.ts";
 import { ReversingSectionFinder, type ReversingSections } from "./reversing-sections.ts";
 import { TrackGraph } from "./track-graph.ts";
-import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
-import { layMoves, type TrackPieceDef } from "./track-pose.ts";
+import { TrackLayout } from "./track-layout.ts";
+import { layMoves } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 import {
   blockPlacements,
@@ -16,23 +15,10 @@ import {
 } from "./track-topology.test-support.ts";
 import { lcg } from "../random.test-support.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { defs, pieces, specs } from "./nine-volt-kit.test-support.ts";
 
 const kernel = freshLayoutKernel();
 
-const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
-
-interface CatalogPiece {
-  readonly id: string;
-  readonly status: string;
-  readonly system: string;
-  readonly connectors: ReadonlyArray<{
-    readonly coefficients: ReadonlyArray<string>;
-    readonly heading: number;
-  }>;
-  readonly routes: ReadonlyArray<{ readonly from: number; readonly to: number }>;
-}
-
-const CATALOG = new URL("../../../../docs/verified-facts/track-catalog.json", import.meta.url);
 const STRAIGHT_ID = "ldraw:74746";
 const CURVE_ID = "ldraw:74747";
 const RIGHT_SWITCH_ID = "ldraw:75541-f1";
@@ -45,22 +31,6 @@ const RUN_STRAIGHTS = 4;
 const LINE_STRAIGHTS = 6;
 const PROPERTY_TRIALS = 1000;
 const MAX_LINKS = 13;
-
-const pieces = (
-  JSON.parse(readFileSync(CATALOG, "utf8")) as { readonly pieces: ReadonlyArray<CatalogPiece> }
-).pieces.filter((piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified");
-
-const defs: ReadonlyArray<TrackPieceDef> = pieces.map((piece) => ({
-  id: piece.id,
-  connectors: piece.connectors.map((c) =>
-    pose16(zeta16(c.coefficients.map((value) => BigInt(value))), c.heading),
-  ),
-}));
-
-const specs: ReadonlyArray<TrackPieceSpec> = pieces.map((piece, i) => ({
-  connectors: defs[i]?.connectors ?? [],
-  routes: piece.routes.map(({ from, to }) => ({ from, to })),
-}));
 
 function catalogIndex(id: string): number {
   const index = pieces.findIndex((piece) => piece.id === id);

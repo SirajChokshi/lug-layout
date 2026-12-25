@@ -1,32 +1,14 @@
-import { POSE16_IDENTITY, pose16, zeta16 } from "@brr/math";
-import { TrackCatalog, type TrackPiece } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { POSE16_IDENTITY } from "@brr/math";
 import { describe, expect, it } from "vitest";
-import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import { TrackGraph, type GraphMembers } from "./track-graph.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { KernelTrackNetwork } from "./kernel-track-network.ts";
 import { NO_TRACK_INSTANCE } from "./track-network.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { indexOfKind, onLattice, specs, switchEnds } from "./nine-volt-kit.test-support.ts";
 
 const kernel = freshLayoutKernel();
-
-const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
-const catalog = decodedOrThrow(decode(TrackCatalog, catalogJson), "track-catalog.json");
-const pieces = catalog.pieces.filter(
-  (piece) => NINE_VOLT_SYSTEMS.has(piece.system) && piece.status === "certified",
-);
-const specs = pieces.map((piece) => ({
-  connectors: piece.connectors.map((connector) => connector.pose),
-  routes: piece.routes.map(({ from, to }) => ({ from, to })),
-}));
-
-function indexOfKind(kind: TrackPiece["kind"]): number {
-  const index = pieces.findIndex((piece) => piece.kind === kind);
-  if (index < 0) throw new Error(`the certified 9V catalog has no ${kind}`);
-  return index;
-}
 
 const STRAIGHT = indexOfKind("straight");
 const CURVE = indexOfKind("curve");
@@ -40,22 +22,6 @@ const FIRST_OWNER = 10;
 const OWNERS = 3;
 const PIECE_OFFSET = 100;
 const UNRELATED_OWNER = 99;
-
-function onLattice(xStuds: bigint, zStuds: bigint) {
-  return pose16(zeta16([xStuds, 0n, 0n, 0n, zStuds, 0n, 0n, 0n]), 0);
-}
-
-function switchEnds() {
-  const routes = specs[SWITCH]?.routes ?? [];
-  const points = routes.find(
-    (route) => routes.filter((other) => other.from === route.from).length > 1,
-  )?.from;
-  const [straightExit, divergingExit] = routes.map((route) => route.to);
-  if (points === undefined || straightExit === undefined || divergingExit === undefined) {
-    throw new Error("the switch has no end with two routes");
-  }
-  return { points, straightExit, divergingExit };
-}
 
 function fixture() {
   const layout = new TrackLayout(specs);
