@@ -846,6 +846,7 @@ export const ManifestPart = v.object({
   producedColors: v.optional(ProducedColors),
   glyph: v.optional(FileRef),
   thirdParty: v.optional(ThirdPartyProvenance),
+  flexiblePath: v.optional(v.literal(true)),
   movedFrom: v.optional(
     v.pipe(
       v.array(v.string()),
@@ -1279,6 +1280,7 @@ export const BundleCompiler = v.object({
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
   sectionVocabulary: SectionVocabularyRef,
+  flexibleDonors: v.optional(SectionVocabularyRef),
   cavityProbe: v.string(),
   libraryBake: v.optional(LibraryBakeIndexRef),
   libraryConnectors: v.optional(LibraryConnectorsIndexRef),
@@ -2395,11 +2397,33 @@ export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
 
 export const COMPILER_PROTOCOL = COMPILER_WIRE.protocol.version;
 
+export const CompilerFlexibleDonors = v.strictObject({
+  donors: v.array(
+    v.strictObject({
+      donor: v.string(),
+      pieces: v.array(
+        v.strictObject({
+          part: v.string(),
+          placement: v.pipe(v.array(Finite), v.length(MATRIX_FLOATS)),
+          inverted: v.boolean(),
+        }),
+      ),
+      donorY: v.pipe(v.array(Finite), v.length(2)),
+      provenance: v.string(),
+      status: v.picklist(["unverified", "verified"]),
+    }),
+  ),
+  fallbackPrimitives: v.array(v.string()),
+  privateDonorPrefixes: v.array(v.string()),
+});
+export type CompilerFlexibleDonors = v.InferOutput<typeof CompilerFlexibleDonors>;
+
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
   segments: v.record(v.string(), ByteRange),
   library: v.exactOptional(CompilerLibraryDelta),
   records: v.exactOptional(CompilerRecordDelta),
+  flexibleDonors: v.exactOptional(CompilerFlexibleDonors),
 });
 export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 
@@ -2447,7 +2471,14 @@ export const CompilerModelRead = v.strictObject({
   damagedLines: v.array(LineNumber),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
-  lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),
+  lsynth: v.array(
+    v.strictObject({
+      label: v.string(),
+      color: Count,
+      unverified: v.optional(v.boolean()),
+      provenance: v.optional(v.array(v.string())),
+    }),
+  ),
   authoredIdentification: v.optional(CompilerAuthoredIdentification),
   blobs: CompilerBlobs,
 });
@@ -2789,6 +2820,17 @@ export const ModelFile = v.pipe(
     vehicleIssue: v.optional(v.string()),
     cover: ModelFileCover,
     notDrawn: v.optional(v.array(NotDrawnSection)),
+    lsynth: v.optional(
+      v.array(
+        v.strictObject({
+          label: v.string(),
+          color: Count,
+          unverified: v.boolean(),
+          provenance: v.array(v.string()),
+          instances: v.array(Count),
+        }),
+      ),
+    ),
     instances: v.object({
       part: v.array(Count),
       color: v.array(Integer),
