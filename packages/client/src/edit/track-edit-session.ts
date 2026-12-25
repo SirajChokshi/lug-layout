@@ -745,6 +745,7 @@ export class TrackEditSession implements ITrackEditSession {
     risePlates: Number.POSITIVE_INFINITY,
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
+    screen: null,
   };
   private joint: SnapJoint | null = null;
   private jointTrack: TrackDrawing | null = null;
@@ -1142,6 +1143,7 @@ export class TrackEditSession implements ITrackEditSession {
     aim.anchor = normalized(held.connector, ends);
     aim.reachLdu = reachLdu;
     aim.behindLdu = behindLdu;
+    aim.screen = track.snapScreen;
     const found = this.connectorSnap.aim(track, this.heldConnectorsOf(held.arrangement), aim);
     return this.joinableCandidates(track, found);
   }
