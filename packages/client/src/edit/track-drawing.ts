@@ -1114,6 +1114,7 @@ export interface TrackOwner {
     readonly slot: number;
     readonly x: number;
     readonly z: number;
+    readonly layer?: number;
     readonly name: string | null;
   };
   readonly placeable: { readonly label: string };
@@ -1889,6 +1890,7 @@ export interface PlanPieceSource {
   catalogIndex(index: number): number;
   pose(index: number): Pose16;
 }
+const ALL_LAYERS_SHOWN: Pick<LayerTable, "isHidden"> = { isHidden: () => false };
 
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
@@ -1913,6 +1915,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private pieceSpecs: ReadonlyArray<TrackPieceSpec>;
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
+  private readonly carrierLayers = new WeakMap<TrackOwner, number>();
   private heldCarrier = new Int32Array(0);
   private world: WorldTrackNetwork | null = null;
   private carrierSkips: Array<SmartSkip | undefined> = [];
@@ -1978,6 +1981,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     readonly graph: TrackGraph;
     readonly found: ReadonlyArray<RailMismatch>;
   } | null = null;
+  private openEndOwners: number[] = [];
   private endJoinable: boolean[] = [];
   private endsAtPoint: Int32Array = new Int32Array(0);
   private placedEnds: ReadonlyArray<PieceEnds> = [];
@@ -2108,6 +2112,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
+  private shownLeverViews: ReadonlyArray<SwitchLeverView> | null = null;
+  private shownLayers: Pick<LayerTable, "isHidden"> = ALL_LAYERS_SHOWN;
   private bomList: ReadonlyArray<TrackBomLine> | null = null;
   private endStudFloats: Float64Array | null = null;
   private openEndKeys: Map<string, number[]> | null = null;
@@ -3031,6 +3037,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.held = held;
     this.carriers = carriers;
     this.heldCarrier = heldCarrier;
+    for (const carrier of carriers) {
+      this.carrierLayers.set(carrier.model, carrier.layer);
+    }
     this.carrierSkips = [];
     this.heldStale = true;
     this.recomputeEnds();
@@ -7528,6 +7537,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return carrier?.layer ?? BASE_LAYER_ID;
   }
 
+  private carrierLayer(model: TrackOwner): number {
+    return this.carrierLayers.get(model) ?? BASE_LAYER_ID;
+  }
+
+  layersOfPlacements(): Uint16Array {
+    const layers = new Uint16Array(this.combined.count);
+    for (let p = 0; p < this.combined.count; p++) layers[p] = this.placementLayer(p);
+    return layers;
+  }
+
+  openEndOwner(end: number): number {
+    return this.openEndOwners[end] ?? -1;
+  }
+
   pieceGroup(placement: number): number | null {
     return this.layout.group(placement);
   }
@@ -7717,6 +7740,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
+    const inRunFrameOwners: number[] = [];
     const joinable: boolean[] = [];
     const crowded = new Set(this.graph.issues.flatMap((issue) => issue.ends));
     const worldWidths: Array<number | null> = [];
@@ -7730,6 +7754,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const open: TrackEnd = { pose: at.pose, yPlates: at.yPlates, frame: piece.placement.frame };
       if (open.frame.id !== WORLD_TRACK_FRAME.id) {
         inRunFrames.push(open);
+        inRunFrameOwners.push(placement);
         inRunFrameWidths.push(this.trackWidthAt(placement, connector));
         continue;
       }
@@ -7744,6 +7769,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
+    this.openEndOwners = [...owners, ...inRunFrameOwners];
     this.endJoinable = joinable;
     this.endsAtPoint = endsAtPointOf(world);
     this.openEndCoefficients = null;
@@ -7757,6 +7783,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
+    this.shownLeverViews = null;
     this.bomList = null;
     this.endStudFloats = null;
     this.openEndKeys = null;
@@ -7941,6 +7968,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.bands.bandBottomLdu(yPlates);
   }
 
+  shownSwitchLevers(): ReadonlyArray<SwitchLeverView> {
+    this.shownLeverViews ??= this.switchLevers().filter(
+      (lever) => !this.shownLayers.isHidden(this.placementLayer(lever.placement)),
+    );
+    return this.shownLeverViews;
+  }
+
   showLabelLayers(layers: Pick<LayerTable, "isHidden">, hiddenHeld: Uint8Array): void {
     const shown = this.labelLayers;
     let changed = shown === null || hiddenHeld.length !== this.hiddenHeld.length;
@@ -7954,6 +7988,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.labelLayers = layers;
     this.hiddenHeld = hiddenHeld;
     if (changed) this.runLabelCache = null;
+    if (layers === this.shownLayers && !changed) return;
+    this.shownLayers = layers;
+    this.labelCache = null;
+    this.shownLeverViews = null;
   }
 
   private hiddenPieces(): Uint8Array {
@@ -7993,6 +8031,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const yPlates = graph.endYPlates[end] ?? GROUND_PLATES;
       if (yPlates === GROUND_PLATES) continue;
       const placement = graph.endPlacement[end] ?? 0;
+      if (this.shownLayers.isHidden(this.placementLayer(placement))) continue;
       const at = endView(
         layout.connectorPose(placement, graph.endConnector[end] ?? 0),
         layout.frame(placement),
@@ -8160,18 +8199,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private clearanceLabels(): ReadonlyArray<LabelView> {
     const train = this.tallest;
-    return this.crossings().map((crossing) => {
-      const clear = `${heightText(crossing.gapLdu)} clear`;
-      const low = train !== null && crossing.gapLdu < train.heightLdu;
-      return {
-        id: `clearance:${crossing.upper}:${crossing.lower}`,
-        kind: "height",
-        text: low ? `${clear}: too low for ${train.model}` : clear,
-        x: crossing.x,
-        y: this.spanBottom[crossing.upper] ?? 0,
-        z: crossing.z,
-      };
-    });
+    const layers = this.shownLayers;
+    return this.crossings()
+      .filter(
+        (crossing) =>
+          !layers.isHidden(this.placementLayer(crossing.upper)) &&
+          !layers.isHidden(this.placementLayer(crossing.lower)),
+      )
+      .map((crossing) => {
+        const clear = `${heightText(crossing.gapLdu)} clear`;
+        const low = train !== null && crossing.gapLdu < train.heightLdu;
+        return {
+          id: `clearance:${crossing.upper}:${crossing.lower}`,
+          kind: "height",
+          text: low ? `${clear}: too low for ${train.model}` : clear,
+          x: crossing.x,
+          y: this.spanBottom[crossing.upper] ?? 0,
+          z: crossing.z,
+        };
+      });
   }
 
   private pieceTitle(index: number): string | null {
@@ -8614,6 +8660,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       LABEL_NUMBERED,
       this.pieceByIndex(this.layout.piece(placement)).piece.title,
       placement,
+      this.layout.layer(placement),
     );
     rows.ownerChunkKey[owner] = this.pieceKeys[placement] ?? 0;
     rows.ownerLabelA[owner] = placement + 1;
@@ -8630,6 +8677,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       named === null ? LABEL_AT : LABEL_NAMED,
       placeable.label,
       handle.slot,
+      this.carrierLayer(model),
     );
     if (named !== null) rows.ownerLabelBase[owner] = named;
     rows.ownerChunkKey[owner] = handle.chunkKey;

@@ -275,6 +275,8 @@ export interface IPlanService {
   reachShown(): boolean;
   showReach(shown: boolean): void;
   setTableTopY(y: number): void;
+  showLayers(layers: PlanLayers): void;
+  tablesShown(): boolean;
   onEdit(listener: (change: PlanChange) => void): () => void;
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
@@ -282,6 +284,22 @@ export interface IPlanService {
   reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
+
+export interface PlanLayers {
+  readonly tablesShown: boolean;
+  modelShown(id: number): boolean;
+  pieceShown(piece: number): boolean;
+  layerShown(layer: number): boolean;
+}
+
+const EVERY_LAYER_SHOWN: PlanLayers = {
+  tablesShown: true,
+  modelShown: () => true,
+  pieceShown: () => true,
+  layerShown: () => true,
+};
+
+const NO_PLAN_OVERLAYS: ReadonlyArray<PlanOverlay> = [];
 
 interface UnreadableBox {
   readonly box: WorldBox;
@@ -543,6 +561,9 @@ export class PlanService implements IPlanService {
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
+
+  private layers: PlanLayers = EVERY_LAYER_SHOWN;
+  private issueBoxesStale = false;
 
   private static runsJudged(service: PlanService): void {
     service.evaluation.resetChanges();
@@ -1497,7 +1518,22 @@ export class PlanService implements IPlanService {
     this.listeners.forEach(this.deliver);
   }
 
+  showLayers(layers: PlanLayers): void {
+    this.layers = layers;
+    this.drawOverlays();
+    this.issueBoxesStale = true;
+    this.drawIssueBoxes();
+  }
+
+  tablesShown(): boolean {
+    return this.layers.tablesShown;
+  }
+
   private drawOverlays(): void {
+    if (!this.layers.tablesShown) {
+      this.backend.setPlanOverlays(NO_PLAN_OVERLAYS);
+      return;
+    }
     const views: PlanRegionContext[] = [];
     for (let i = 0; i < this.regions.length; i++) views.push(this.evaluation.context(i));
     this.backend.setPlanOverlays(
@@ -1512,20 +1548,28 @@ export class PlanService implements IPlanService {
       return;
     }
     const changed =
+      this.issueBoxesStale ||
       evaluation.uncheckedChanged ||
       evaluation.flaggedMembershipChanged ||
       evaluation.flaggedBoxChanged ||
       evaluation.trackIssuesChanged;
     if (!changed) return;
+    this.issueBoxesStale = false;
+    const layers = this.layers;
+    const rows = evaluation.rows;
     const boxes: WorldBox[] = [];
     for (let row = evaluation.firstFlagged(); row !== NO_ROW; row = evaluation.nextFlagged(row)) {
-      boxes.push(this.boxOf(row));
+      const source = rows.source[row] ?? -1;
+      const shown =
+        rows.segment[row] === TRACK_SEGMENT ? layers.pieceShown(source) : layers.modelShown(source);
+      if (shown) boxes.push(this.boxOf(row));
     }
     const track = evaluation.trackIssues;
     for (let issue = 0; issue < track.count; issue++) {
       if (!evaluation.trackIssueInRegions(issue)) continue;
       const last = track.ownerStart[issue + 1] ?? 0;
       for (let owner = track.ownerStart[issue] ?? 0; owner < last; owner++) {
+        if (!layers.layerShown(track.ownerLayer[owner] ?? 0)) continue;
         const at = owner * BOX_STRIDE;
         boxes.push({
           minX: track.ownerBox[at + BOX_MIN_X] ?? Number.NaN,

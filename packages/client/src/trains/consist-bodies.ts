@@ -88,11 +88,13 @@ export function standingGhost(
   railTopY: number,
   remainders: ReadonlyArray<StandingRemainder>,
   groundY: number,
+  hidden: (vehicle: number) => boolean,
 ): { readonly instances: ChunkInstances; readonly x: number; readonly z: number } {
   const originX = poses[POSE_BODY] ?? 0;
   const originZ = poses[POSE_BODY + 1] ?? 0;
   const posed: PosedBody[] = [];
   consist.vehicles.forEach((vehicle, v) => {
+    if (hidden(v)) return;
     const y = railTopY - vehicle.railTopY;
     const model = vehicleModel(consist, v);
     rigidBodies(vehicle).forEach((rigid, body) => {
@@ -102,6 +104,7 @@ export function standingGhost(
     });
   });
   for (const remainder of remainders) {
+    if (hidden(remainder.vehicle)) continue;
     posed.push({
       rigid: remainder.body,
       model: vehicleModel(consist, remainder.vehicle),
@@ -145,8 +148,19 @@ export function standingGhost(
   };
 }
 
+const POSE_STRIDE = 6;
+
+export interface VehicleLayers {
+  placementOf(edge: number): number;
+  placementHidden(placement: number): boolean;
+}
+
 export class StandingRemainderBody {
   private id = NO_BODY;
+  private shown = true;
+  private readonly chunk: ChunkInstances;
+  private readonly pose: Float64Array;
+  readonly vehicle: number;
 
   constructor(
     private readonly backend: ISceneBackend,
@@ -157,23 +171,36 @@ export class StandingRemainderBody {
     groundY: number,
   ) {
     this.id = vehicleIds.take();
-    backend.setVehicle(
-      this.id,
-      rigidChunk(remainder.body, consist, vehicleModel(consist, remainder.vehicle)),
-    );
+    this.vehicle = remainder.vehicle;
+    this.chunk = rigidChunk(remainder.body, consist, vehicleModel(consist, remainder.vehicle));
     const at = bodyPoseAt(remainder.vehicle, BODY);
-    backend.setVehiclePose(
-      this.id,
+    this.pose = Float64Array.of(
       poses[at] ?? 0,
       groundY - remainder.lowestY,
       poses[at + 1] ?? 0,
       poses[at + 2] ?? 0,
+      0,
+      0,
     );
+    this.draw();
+  }
+
+  show(shown: boolean): void {
+    if (this.id === NO_BODY || shown === this.shown) return;
+    this.shown = shown;
+    if (shown) this.draw();
+    else this.backend.deleteVehicle(this.id);
+  }
+
+  private draw(): void {
+    const p = this.pose;
+    this.backend.setVehicle(this.id, this.chunk);
+    this.backend.setVehiclePose(this.id, p[0] ?? 0, p[1] ?? 0, p[2] ?? 0, p[3] ?? 0);
   }
 
   dispose(): void {
     if (this.id === NO_BODY) return;
-    this.backend.deleteVehicle(this.id);
+    if (this.shown) this.backend.deleteVehicle(this.id);
     this.vehicleIds.release(this.id);
     this.id = NO_BODY;
   }
@@ -181,21 +208,69 @@ export class StandingRemainderBody {
 
 export class ConsistBodies {
   private readonly ids: Int32Array;
+  private readonly chunks: Array<ChunkInstances | null>;
+  private readonly poses: Float64Array;
+  private readonly hidden: Uint8Array;
 
   constructor(
     private readonly backend: ISceneBackend,
     private readonly vehicleIds: IVehicleIds,
     readonly consist: StandingConsist,
   ) {
-    this.ids = new Int32Array(consist.vehicles.length * BODIES_PER_VEHICLE).fill(NO_BODY);
+    const slots = consist.vehicles.length * BODIES_PER_VEHICLE;
+    this.ids = new Int32Array(slots).fill(NO_BODY);
+    this.chunks = Array.from({ length: slots }, () => null);
+    this.poses = new Float64Array(slots * POSE_STRIDE);
+    this.hidden = new Uint8Array(consist.vehicles.length);
     consist.vehicles.forEach((vehicle, v) => {
       rigidBodies(vehicle).forEach((rigid, body) => {
         if (!rigid) return;
         const id = vehicleIds.take();
-        backend.setVehicle(id, rigidChunk(rigid, consist, vehicleModel(consist, v)));
-        this.ids[v * BODIES_PER_VEHICLE + body] = id;
+        const chunk = rigidChunk(rigid, consist, vehicleModel(consist, v));
+        backend.setVehicle(id, chunk);
+        const slot = v * BODIES_PER_VEHICLE + body;
+        this.ids[slot] = id;
+        this.chunks[slot] = chunk;
       });
     });
+  }
+
+  shown(v: number): boolean {
+    return this.hidden[v] !== 1;
+  }
+
+  show(v: number, shown: boolean): void {
+    if (v >= this.hidden.length || shown === this.shown(v)) return;
+    this.hidden[v] = shown ? 0 : 1;
+    const base = v * BODIES_PER_VEHICLE;
+    for (let body = BODY; body <= REAR_BOGIE; body++) {
+      const slot = base + body;
+      const id = this.ids[slot] ?? NO_BODY;
+      const chunk = this.chunks[slot];
+      if (id === NO_BODY || !chunk) continue;
+      if (!shown) {
+        this.backend.deleteVehicle(id);
+        continue;
+      }
+      this.backend.setVehicle(id, chunk);
+      const p = slot * POSE_STRIDE;
+      const poses = this.poses;
+      this.backend.setVehiclePose(
+        id,
+        poses[p] ?? 0,
+        poses[p + 1] ?? 0,
+        poses[p + 2] ?? 0,
+        poses[p + 3] ?? 0,
+        poses[p + 4] ?? 0,
+        poses[p + 5] ?? 0,
+      );
+    }
+  }
+
+  followLayers(v: number, rails: VehicleLayers, edge: number): void {
+    const placement = edge < 0 ? -1 : rails.placementOf(edge);
+    const shown = placement < 0 || !rails.placementHidden(placement);
+    if (shown !== this.shown(v)) this.show(v, shown);
   }
 
   railTopY(v: number): number {
@@ -212,7 +287,7 @@ export class ConsistBodies {
     const base = v * BODIES_PER_VEHICLE;
     for (let body = BODY; body <= REAR_BOGIE; body++) {
       this.place(
-        this.ids[base + body] ?? NO_BODY,
+        base + body,
         data,
         at + body * RIGID_POSE_FLOATS,
         y + rigidLift(data, at, body),
@@ -239,7 +314,7 @@ export class ConsistBodies {
         (data[at + VEHICLE_POSE_REAR_BOGIE + 1] ?? 0),
     );
     this.place(
-      this.ids[base + BODY] ?? NO_BODY,
+      base + BODY,
       data,
       at + POSE_BODY,
       (frontY + rearY) / 2,
@@ -247,28 +322,12 @@ export class ConsistBodies {
       spacing === 0 ? 0 : Math.atan2(frontY - rearY, spacing),
       roll,
     );
-    this.place(
-      this.ids[base + FRONT_BOGIE] ?? NO_BODY,
-      data,
-      at + VEHICLE_POSE_FRONT_BOGIE,
-      frontY,
-      kink,
-      0,
-      roll,
-    );
-    this.place(
-      this.ids[base + REAR_BOGIE] ?? NO_BODY,
-      data,
-      at + VEHICLE_POSE_REAR_BOGIE,
-      rearY,
-      kink,
-      0,
-      roll,
-    );
+    this.place(base + FRONT_BOGIE, data, at + VEHICLE_POSE_FRONT_BOGIE, frontY, kink, 0, roll);
+    this.place(base + REAR_BOGIE, data, at + VEHICLE_POSE_REAR_BOGIE, rearY, kink, 0, roll);
   }
 
   private place(
-    id: number,
+    slot: number,
     data: Float64Array,
     at: number,
     y: number,
@@ -276,7 +335,17 @@ export class ConsistBodies {
     pitch: number,
     roll: number,
   ): void {
+    const id = this.ids[slot] ?? NO_BODY;
     if (id === NO_BODY) return;
+    const p = slot * POSE_STRIDE;
+    const poses = this.poses;
+    poses[p] = data[at] ?? 0;
+    poses[p + 1] = y;
+    poses[p + 2] = data[at + 1] ?? 0;
+    poses[p + 3] = (data[at + 2] ?? 0) + kink;
+    poses[p + 4] = pitch;
+    poses[p + 5] = roll;
+    if (this.hidden[Math.floor(slot / BODIES_PER_VEHICLE)] === 1) return;
     this.backend.setVehiclePose(
       id,
       data[at] ?? 0,
@@ -292,7 +361,7 @@ export class ConsistBodies {
     for (let k = 0; k < this.ids.length; k++) {
       const id = this.ids[k] ?? NO_BODY;
       if (id === NO_BODY) continue;
-      this.backend.deleteVehicle(id);
+      if (this.hidden[Math.floor(k / BODIES_PER_VEHICLE)] !== 1) this.backend.deleteVehicle(id);
       this.vehicleIds.release(id);
       this.ids[k] = NO_BODY;
     }
