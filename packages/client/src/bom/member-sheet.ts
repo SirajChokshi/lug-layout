@@ -18,7 +18,7 @@ body { margin: 0; background: #e9e9e6; color: #1d1d1b; font: 14px/1.45 system-ui
 .toolbar button { min-height: 32px; padding: 4px 14px; font: inherit; cursor: pointer; }
 .member-sheet { max-width: 760px; margin: 20px auto; padding: 28px 32px; background: #ffffff; box-sizing: border-box; }
 .member-head { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #1d1d1b; padding-bottom: 10px; }
-.swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #6b6b66; flex: none; }
+.swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #6b6b66; flex: none; print-color-adjust: exact; }
 h1 { margin: 0; font-size: 24px; }
 .layout { margin: 2px 0 0; color: #55554f; }
 h2 { margin: 22px 0 6px; font-size: 16px; }
