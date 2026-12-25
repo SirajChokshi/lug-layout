@@ -4,6 +4,7 @@ import {
   type IPartBundleLoader,
   type PackageAttribution,
 } from "@brr/catalog";
+import type { BundleLod, BundleManifest } from "@brr/schema/bundle";
 import { inject, injectable } from "inversify";
 import {
   buildCredits,
@@ -14,6 +15,7 @@ import {
 
 export interface ICredits {
   load(): Promise<CreditsView>;
+  loadReachable(): Promise<CreditsView>;
   exportText(view: CreditsView): string;
 }
 
@@ -63,6 +65,53 @@ export class CreditsService implements ICredits {
       ],
       imported.omrErrata,
     );
+  }
+
+  async loadReachable(): Promise<CreditsView> {
+    const missing: string[] = [];
+    const reached = async <T>(what: string, loads: Promise<T>): Promise<T | null> => {
+      try {
+        return await loads;
+      } catch {
+        missing.push(what);
+        return null;
+      }
+    };
+    const levels = await Promise.all(
+      BUNDLE_LODS.map(async (lod) => {
+        const [manifest, connectivity, vocabulary] = await Promise.all([
+          reached(`${lod} LDraw files`, this.loader.loadManifest(lod)),
+          reached(`${lod} connector data`, this.loader.loadConnectivityAttribution(lod)),
+          reached(`${lod} section vocabulary`, this.loader.loadSectionVocabularyAttribution(lod)),
+        ]);
+        const held = manifest ?? (await this.indexAlone(lod));
+        return { lod, held, connectivity, vocabulary };
+      }),
+    );
+    const view = buildCredits(
+      levels.flatMap(({ lod, held }) => (held === null ? [] : [{ lod, manifest: held }])),
+      [
+        ...distinctCredits(
+          CONNECTIVITY_PACKAGE,
+          CONNECTIVITY_USE,
+          levels.map((level) => level.connectivity),
+        ),
+        ...distinctCredits(
+          SECTION_VOCABULARY,
+          SECTION_VOCABULARY_USE,
+          levels.map((level) => level.vocabulary),
+        ),
+      ],
+    );
+    return { ...view, missing: missing.toSorted() };
+  }
+
+  private async indexAlone(lod: BundleLod): Promise<BundleManifest | null> {
+    try {
+      return { ...(await this.loader.loadIndex(lod)), parts: [], credits: [] };
+    } catch {
+      return null;
+    }
   }
 
   exportText(view: CreditsView): string {

@@ -2,8 +2,10 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { allocationWindows } from "@brr/config/allocation";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  BundlePartsListener,
   ImportProgressListener,
   ImportResult,
   LayoutPart,
@@ -70,20 +72,39 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.warmCompiler();
   }
 
+  async prefetchRecords(): Promise<void> {}
+
   importText(
     fileName: string,
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
     sourceSha256?: string,
   ): Promise<ImportResult> {
     if (!fileName.startsWith(COPY_PREFIX))
-      return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
+      return this.inner.importText(
+        fileName,
+        text,
+        lod,
+        onPlaced,
+        onProgress,
+        onBundleParts,
+        sourceSha256,
+      );
     this.copyImports++;
     switch (this.copy) {
       case "builds":
-        return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
+        return this.inner.importText(
+          fileName,
+          text,
+          lod,
+          onPlaced,
+          onProgress,
+          onBundleParts,
+          sourceSha256,
+        );
       case "refused":
         return Promise.reject(new Error(`${fileName}: this test refuses the rest copy`));
       case "neverFinishes":
@@ -125,6 +146,14 @@ class RestCopyImporter implements IModelImporter {
     sourceSha256?: string,
   ): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text, sourceSha256);
+  }
+
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

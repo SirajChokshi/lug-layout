@@ -1,7 +1,7 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { contentSha256 } from "@brr/storage";
-import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -12,12 +12,14 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   correctedPinnedOmr,
+  framedLayoutParts,
   withoutByteOrderMark,
   layoutParts,
   PartFileCount,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
   type BlueBrickPartTarget,
+  type BundlePartsListener,
   type FetchFunction,
   type ImportJob,
   type ImportProgressListener,
@@ -25,6 +27,9 @@ import {
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -480,6 +485,8 @@ export class InThreadModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   private readonly listings = new Map<string, PinnedLibraryListing>();
 
   cancelImports(): void {
@@ -585,7 +592,7 @@ export class InThreadModelImporter implements IModelImporter {
     return keptInItsTest(
       this.cancellable(
         contentSha256(bytes).then((sourceSha256) =>
-          this.imported(fileName, ldrawText(bytes), lod, { ...job, sourceSha256 }),
+          this.imported(fileName, ldrawFileText(bytes), lod, { ...job, sourceSha256 }),
         ),
       ),
       fileName,
@@ -599,6 +606,7 @@ export class InThreadModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     _onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    _onBundleParts?: BundlePartsListener,
     sourceSha256?: string,
   ): Promise<ImportResult> {
     return keptInItsTest(
@@ -696,6 +704,7 @@ export class InThreadModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
@@ -728,11 +737,19 @@ export class InThreadModelImporter implements IModelImporter {
   ): Promise<ReadonlyArray<LayoutPart>> {
     const context = await this.loader.importContext("standard");
     const corrected = await correctedPinnedOmr(text, context.omrErrata, sourceSha256);
-    return layoutParts(
-      await this.compiler(),
-      fileName,
-      corrected?.text ?? withoutByteOrderMark(text),
+    const compiler = await this.compiler();
+    return framedLayoutParts(
+      compiler,
+      layoutParts(compiler, fileName, corrected?.text ?? withoutByteOrderMark(text)),
     );
+  }
+
+  async writeLayout(layout: LayoutFileInput): Promise<string> {
+    return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

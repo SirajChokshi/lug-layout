@@ -137,7 +137,7 @@ function studioPartFor(official: string, studio: StudioReport): StudioPart | und
 
 const LISTED_LINES = 8;
 
-function unconvertedText(lines: ReadonlyArray<number>): string {
+function linesText(lines: ReadonlyArray<number>): string {
   const listed = lines.slice(0, LISTED_LINES).join(", ");
   const more = lines.length > LISTED_LINES ? ` and ${lines.length - LISTED_LINES} more` : "";
   return `${lines.length === 1 ? "Line" : "Lines"} ${listed}${more}`;
@@ -167,8 +167,8 @@ function StudioSummary({ studio }: { readonly studio: StudioReport }) {
         <div data-kind="unconvertedLines">
           <dt>Part lines not read</dt>
           <dd>
-            {unconvertedText(studio.unconvertedLines)}: Studio part lines that don&apos;t have the
-            fields a part line needs, so those parts aren&apos;t in the model
+            {linesText(studio.unconvertedLines)}: Studio part lines that don&apos;t have the fields
+            a part line needs, so those parts aren&apos;t in the model
           </dd>
         </div>
       )}
@@ -212,12 +212,19 @@ function connectorTiers(connectors: ConnectorCounts | null): string | undefined 
   ).join(", ");
 }
 
+function instancesOfParts(instances: number, parts: number): string {
+  return `${integer.format(instances)} ${instances === 1 ? "instance" : "instances"} of ${integer.format(parts)} ${parts === 1 ? "part" : "parts"}`;
+}
+
 function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
   return (
     <>
       <h3 className="custom-heading">
-        Custom parts: {integer.format(parts.reduce((sum, part) => sum + part.instances, 0))}{" "}
-        instances of {parts.length} parts
+        Custom parts:{" "}
+        {instancesOfParts(
+          parts.reduce((sum, part) => sum + part.instances, 0),
+          parts.length,
+        )}
       </h3>
       <ul className="custom-parts">
         {parts.map((part) => (
@@ -498,6 +505,20 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {report.flexiblePaths.length > 0 && (
+          <div data-kind="flexiblePaths">
+            <dt>Flexible paths</dt>
+            <dd>
+              {report.flexiblePaths.map((path, index) => (
+                <div key={`${path.label}-${index}`}>
+                  {path.label || "Flexible path"}
+                  {path.unverified ? ": rebuilt from unverified donor shapes" : ""}
+                  {path.provenance.length > 0 ? ` (${path.provenance.join("; ")})` : ""}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
@@ -532,6 +553,15 @@ export function ImportReportDetails({
             </dd>
           </div>
         )}
+        {report.damagedLines.length > 0 && (
+          <div data-kind="damagedLines">
+            <dt>Damaged lines</dt>
+            <dd>
+              {linesText(report.damagedLines)}: part or shape lines that can&apos;t be read, so what
+              they draw isn&apos;t in the model
+            </dd>
+          </div>
+        )}
         {report.withoutConnectorRecords.length > 0 && (
           <div data-kind="withoutConnectorRecords">
             <dt>Without connector records</dt>
@@ -553,7 +583,7 @@ export function ImportReportDetails({
       {(notDrawn.length > 0 || report.unknownColors.length > 0 || hasLooseGeometry) && (
         <>
           <h3>
-            Not drawn: {integer.format(notDrawnInstances)} instances of {notDrawn.length} parts
+            Not drawn: {instancesOfParts(notDrawnInstances, notDrawn.length)}
             {report.unknownColors.length > 0 ? ", plus unknown colours" : ""}
             {hasLooseGeometry ? ", plus loose geometry" : ""}
           </h3>

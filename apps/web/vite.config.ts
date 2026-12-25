@@ -27,6 +27,7 @@ const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png|bin)$/u;
 const WASM_MODULE = /\.wasm$/u;
 const WASM_MODULE_URL =
   /new URL\(\s*"(?<specifier>@brr\/[\w-]+-wasm\/[\w.-]+\.wasm)"\s*,\s*import\.meta\.url\s*\)/gu;
+const PRODUCTION_BUILD = Boolean(process.env["BRR_PRODUCTION_BUILD"]);
 const BUILD_WASM_MODULES = 'pnpm --filter "@brr/web^..." --if-present run build';
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
@@ -178,13 +179,13 @@ const bundleCacheHeaders: Plugin = {
 function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
   const remote = ABSOLUTE_HTTP_URL.test(baseUrl);
-  if (process.env["VERCEL"] && !remote) {
-    throw new Error("Vercel builds load the part bundle from R2: set VITE_BUNDLE_BASE_URL");
+  if (PRODUCTION_BUILD && !remote) {
+    throw new Error("production builds load the part bundle from R2: set VITE_BUNDLE_BASE_URL");
   }
   if (!remote) return null;
   const manifestFile = env["VITE_BUNDLE_MANIFEST_FILE"] ?? "";
   const pinned = BUNDLE_MANIFEST_FILE_PATTERN.test(manifestFile);
-  if (manifestFile === "" || (process.env["VERCEL"] && !pinned)) {
+  if (manifestFile === "" || (PRODUCTION_BUILD && !pinned)) {
     throw new Error(
       `VITE_BUNDLE_MANIFEST_FILE must name the manifest of the bundle built from this commit, which \`node tools/asset-pipeline/src/input-key-cli.ts manifest-file\` prints; it is "${manifestFile}"`,
     );
@@ -212,10 +213,10 @@ function ldrawLibraryPublished(): boolean {
 }
 
 function requireRemoteLdrawLibrary(env: Record<string, string>): void {
-  if (!process.env["VERCEL"] || !ldrawLibraryPublished()) return;
+  if (!PRODUCTION_BUILD || !ldrawLibraryPublished()) return;
   if (!ABSOLUTE_HTTP_URL.test(env["VITE_LDRAW_LIBRARY_BASE_URL"] ?? "")) {
     throw new Error(
-      "ldraw-library.json has a public_base_url, so Vercel builds read LDraw library files from R2: set VITE_LDRAW_LIBRARY_BASE_URL (docs/ldraw-library.md)",
+      "ldraw-library.json has a public_base_url, so production builds read LDraw library files from R2: set VITE_LDRAW_LIBRARY_BASE_URL (docs/ldraw-library.md)",
     );
   }
 }

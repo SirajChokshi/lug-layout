@@ -25,6 +25,22 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
+class UnreachableFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly reachable: (path: string) => boolean) {
+    super();
+  }
+
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    if (!this.reachable(path)) throw new Error("Failed to fetch");
+    return super.bytes(path);
+  }
+
+  override async text(path: string): Promise<string> {
+    if (!this.reachable(path)) throw new Error("Failed to fetch");
+    return super.text(path);
+  }
+}
+
 async function bundleJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(new URL(path, bundleRoot), "utf8"));
 }
@@ -114,3 +130,53 @@ it("credits every OMR erratum each level of detail bakes in as modified from OMR
       );
   }
 });
+
+it.each([
+  {
+    reached: "the standard level alone",
+    reachable: (path: string) => !/^(?:far|low)\//u.test(path),
+    missing: [
+      "far LDraw files",
+      "far connector data",
+      "far section vocabulary",
+      "low LDraw files",
+      "low connector data",
+      "low section vocabulary",
+    ],
+    listsFiles: true,
+  },
+  {
+    reached: "the standard level's index alone",
+    reachable: (path: string) => path === "manifest.json" || path.startsWith("standard/manifest."),
+    missing: [
+      "far LDraw files",
+      "far connector data",
+      "far section vocabulary",
+      "low LDraw files",
+      "low connector data",
+      "low section vocabulary",
+      "standard LDraw files",
+      "standard connector data",
+      "standard section vocabulary",
+    ],
+    listsFiles: false,
+  },
+])(
+  "writes the credits it can reach, and names the rest, with $reached reachable",
+  async ({ reachable, missing, listsFiles }) => {
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(ASSET_FETCHER).toConstantValue(new UnreachableFetcher(reachable));
+    const credits = container.get(CREDITS);
+    await expect(credits.load()).rejects.toThrow("Failed to fetch");
+
+    const view = await credits.loadReachable();
+    const text = credits.exportText(view);
+
+    expect(view.missing).toEqual(missing);
+    expect(view.licenses.length > 0).toBe(listsFiles);
+    expect(view.sets.length).toBeGreaterThan(0);
+    expect(text).toContain(`Incomplete: these credits couldn't be reached`);
+    expect(text).toContain(missing.join(", "));
+  },
+);
