@@ -111,31 +111,23 @@ pub fn keep_authored_joints(
         faces,
         reach: &reach,
     };
-    let references = [&authored, &dust_only];
     loop {
-        let identified = bake_model_with(
-            source,
-            BakeOptions {
-                kept_authored: kept.clone(),
-                ..options.clone()
-            },
-        )?;
+        let identified = identified_keeping(source, options, kept.clone())?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
             break;
         };
         let moved = moved_lines(provenance);
         let mut added = false;
-        for reference in references {
-            let shifted: Vec<bool> = parts
-                .iter()
-                .map(|&i| reference.instances[i].matrix != identified.instances[i].matrix)
+        for reference in [&authored, &dust_only] {
+            let shifted: Vec<bool> = (0..parts.len())
+                .map(|a| drawn.moved(&identified, reference, a))
                 .collect();
             for a in (0..parts.len()).filter(|&a| shifted[a]) {
                 for b in 0..parts.len() {
                     if (shifted[b] && b < a)
                         || !drawn.near(a, b)
-                        || !drawn.joined_either_way(reference, a, b)
-                        || drawn.joined_either_way(&identified, a, b)
+                        || !drawn.join(reference, a, b)
+                        || drawn.join(&identified, a, b)
                     {
                         continue;
                     }
@@ -178,16 +170,15 @@ impl Drawn<'_> {
     }
 
     fn join(&self, model: &BakedModel, a: usize, b: usize) -> bool {
-        parts_join(
-            &model.instances[self.parts[a]],
-            self.faces[a],
-            &model.instances[self.parts[b]],
-            self.faces[b],
-        )
-    }
-
-    fn joined_either_way(&self, model: &BakedModel, a: usize, b: usize) -> bool {
-        self.join(model, a, b) || self.join(model, b, a)
+        let seen_from = |from: usize, to: usize| {
+            parts_join(
+                &model.instances[self.parts[from]],
+                self.faces[from],
+                &model.instances[self.parts[to]],
+                self.faces[to],
+            )
+        };
+        seen_from(a, b) || seen_from(b, a)
     }
 
     fn moved(&self, model: &BakedModel, reference: &BakedModel, a: usize) -> bool {
@@ -260,8 +251,8 @@ fn holds_beside_unmoved_partners(
             let parted_from_an_unmoved_partner = (0..drawn.parts.len()).any(|b| {
                 !moved[b]
                     && drawn.near(a, b)
-                    && drawn.joined_either_way(drawn.authored, a, b)
-                    && !drawn.joined_either_way(&identified, a, b)
+                    && drawn.join(drawn.authored, a, b)
+                    && !drawn.join(&identified, a, b)
             });
             if !parted_from_an_unmoved_partner {
                 continue;
@@ -302,8 +293,8 @@ fn holds_that_keep_every_dust_only_joint(
                 drawn.moved(&identified, &unheld, a)
                     && (0..drawn.parts.len()).any(|b| {
                         drawn.near(a, b)
-                            && drawn.joined_either_way(drawn.dust_only, a, b)
-                            && !drawn.joined_either_way(&identified, a, b)
+                            && drawn.join(drawn.dust_only, a, b)
+                            && !drawn.join(&identified, a, b)
                     })
             })
             .flat_map(|a| line_chain(&identified, drawn.parts[a]))
@@ -332,8 +323,8 @@ fn carried_onto_authored_partners(
         .copied()
         .filter(|&(a, b)| {
             drawn.offset(&identified, a, b) != drawn.offset(drawn.authored, a, b)
-                && drawn.joined_either_way(drawn.authored, a, b)
-                && !drawn.joined_either_way(&identified, a, b)
+                && drawn.join(drawn.authored, a, b)
+                && !drawn.join(&identified, a, b)
         })
         .collect();
     if broken.is_empty() {
@@ -341,7 +332,7 @@ fn carried_onto_authored_partners(
     }
     let mut partners = vec![Vec::new(); drawn.parts.len()];
     for &(a, b) in &pairs {
-        if drawn.joined_either_way(&identified, a, b) {
+        if drawn.join(&identified, a, b) {
             partners[a].push(b);
             partners[b].push(a);
         }
