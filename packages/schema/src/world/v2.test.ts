@@ -246,14 +246,14 @@ describe("world schema v2", () => {
     [
       "a schema version newer than this app reads",
       4,
-      "is 4, newer than the schema version 3 this app reads",
+      { message: "is 4, newer than the schema version 3 this app reads", code: "lug:file-newer" },
     ],
-    ["a schema version this app never wrote", 0, "must be 1, 2 or 3"],
-  ])("refuses a world with %s before reading anything else", (_name, schemaVersion, message) => {
+    ["a schema version this app never wrote", 0, { message: "must be 1, 2 or 3" }],
+  ])("refuses a world with %s before reading anything else", (_name, schemaVersion, issue) => {
     const files = withJson(RICH, MANIFEST_FILE, (json) => ({ ...json, schemaVersion, layers: [] }));
     expect(readWorldFiles(files)).toEqual({
       ok: false,
-      issues: [{ path: `${MANIFEST_FILE}.schemaVersion`, message }],
+      issues: [{ path: `${MANIFEST_FILE}.schemaVersion`, ...issue }],
     });
   });
 

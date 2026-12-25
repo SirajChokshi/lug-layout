@@ -22,7 +22,7 @@ export type MeshReadiness = "ready" | "loading" | "missing";
 
 export type PartMeshProgress = Pick<
   MeshProgress,
-  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts"
+  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts" | "requestedMeshFailed"
 >;
 
 class LevelMeshes {
@@ -70,6 +70,8 @@ export class PartMeshStream implements NeededMeshListener {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private waiting = false;
   private readonly waitingRequests = new Set<number>();
+  private readonly requested = new Set<number>();
+  private readonly requestedFailed = new Set<number>();
   private resumedListeners: Array<() => void> = [];
 
   constructor(
@@ -113,6 +115,7 @@ export class PartMeshStream implements NeededMeshListener {
       detailedPartMeshes: this.detailed.counts(),
       farPartMeshes: this.far.counts(),
       undrawnParts: this.undrawn,
+      requestedMeshFailed: this.requestedFailed.size > 0,
     };
   }
 
@@ -136,10 +139,14 @@ export class PartMeshStream implements NeededMeshListener {
   request(indices: Iterable<number>): void {
     let started = false;
     for (const index of indices) {
+      this.requested.add(index);
       if (this.waiting) {
         this.waitingRequests.add(index);
         continue;
       }
+      if (this.detailed.status[index] === FAILED) this.requestedFailed.add(index);
+      this.forgetFailure(this.detailed, index);
+      this.forgetFailure(this.far, index);
       if (this.want(this.detailed, index)) started = true;
       if (this.want(this.far, index)) started = true;
     }
@@ -191,18 +198,33 @@ export class PartMeshStream implements NeededMeshListener {
   }
 
   retryFailed(indices: ReadonlySet<number>): void {
-    const retried = new Set<string>();
+    if (this.failedPart(indices) === null) return;
+    let started = false;
     for (const index of indices) {
-      if (this.detailed.status[index] !== FAILED) continue;
-      this.detailed.status[index] = NOT_WANTED;
-      this.detailed.wanted--;
-      this.detailed.failed--;
-      retried.add(this.partName(index));
-      this.backend.expectMesh?.(index, "detailed");
+      this.forgetFailure(this.detailed, index);
+      if (this.want(this.detailed, index)) started = true;
+      if (this.want(this.far, index)) started = true;
     }
-    if (retried.size === 0) return;
-    this.undrawn = this.undrawn.filter(({ part }) => !retried.has(part));
-    this.request(indices);
+    if (started) this.onProgress(this.progress());
+  }
+
+  retryRequested(): void {
+    this.request([...this.requested].filter((index) => this.failedAt(index)));
+  }
+
+  private failedAt(index: number): boolean {
+    return this.detailed.status[index] === FAILED || this.far.status[index] === FAILED;
+  }
+
+  private forgetFailure(meshes: LevelMeshes, index: number): void {
+    if (meshes.status[index] !== FAILED) return;
+    meshes.status[index] = NOT_WANTED;
+    meshes.wanted--;
+    meshes.failed--;
+    this.backend.expectMesh?.(index, meshes.level);
+    if (meshes !== this.detailed) return;
+    const name = this.partName(index);
+    this.undrawn = this.undrawn.filter(({ part }) => part !== name);
   }
 
   useFarFiles(farFiles: ReadonlyMap<string, string>): void {
@@ -318,6 +340,7 @@ export class PartMeshStream implements NeededMeshListener {
     const heldFinished = this.finishHeldLoading(meshes, index);
     meshes.status[index] = FAILED;
     meshes.failed++;
+    if (meshes === this.detailed && this.requested.has(index)) this.requestedFailed.add(index);
     this.backend.settleMissingMesh?.(index, meshes.level);
     this.leaveUndrawn(meshes, index, "failed");
     this.onProgress(this.progress());
@@ -359,6 +382,7 @@ export class PartMeshStream implements NeededMeshListener {
       const meshes = update.level === "far" ? this.far : this.detailed;
       meshes.status[update.index] = LOADED;
       meshes.loaded++;
+      if (meshes === this.detailed) this.requestedFailed.delete(update.index);
     }
     this.backend.setPartMeshes(updates);
     this.onProgress(this.progress());

@@ -22,7 +22,7 @@ import {
   TrackEndFinder,
 } from "@brr/domain";
 import { renderModule } from "@brr/render";
-import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
+import { openLinkProgressBroadcast } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
 import { EditorCamera } from "./camera/editor-camera.ts";
@@ -102,7 +102,7 @@ import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { SimWorkerProxy } from "./sim/sim-client.ts";
+import { SimWorkerProxy, type SimWorkerFactory } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
 import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
@@ -182,7 +182,7 @@ import {
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
-  SIM_WORKER_PORT,
+  SIM_WORKER_FACTORY,
   TRAIN_PLAY,
   RAIL_YARD,
   SWITCH_ROUTES,
@@ -360,7 +360,7 @@ export interface MainThreadConfig {
   readonly libraryConnectorsBaseUrl?: string;
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
-  readonly startSimWorker?: () => RpcPort;
+  readonly startSimWorker?: SimWorkerFactory;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -387,12 +387,10 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
-    bind(SIM_WORKER_PORT)
-      .toDynamicValue(() => {
-        if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
-        return config.startSimWorker();
-      })
-      .inSingletonScope();
+    bind(SIM_WORKER_FACTORY).toConstantValue(() => {
+      if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
+      return config.startSimWorker();
+    });
     bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
     bind(TRADEMARK_DISCLAIMER).toConstantValue(config.disclaimer);
     bind(STARTER_FILE_URLS).toConstantValue(config.starterFileUrls ?? new Map());

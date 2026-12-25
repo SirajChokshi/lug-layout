@@ -246,7 +246,7 @@ function UnreachableBundle({
   );
 }
 
-function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+function FailedStart({ error }: { readonly error: string | null }) {
   return (
     <div className="tool-start-failure">
       <button type="button" data-action="reload" onClick={() => window.location.reload()}>
@@ -282,8 +282,8 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
           )}
-          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
-            <MissingLayoutEngine error={snapshot.error} />
+          {snapshot.status === "error" && snapshot.startNotice !== "unreachable" && (
+            <FailedStart error={snapshot.error} />
           )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">

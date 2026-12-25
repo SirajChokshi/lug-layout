@@ -1087,6 +1087,7 @@ function stillWaitingFor(snapshot: EditorSnapshot): string | null {
       return "Still waiting for the layout engine…";
     case "unreachable":
     case "engine":
+    case "graphics":
     case null:
       return null;
     default: {
@@ -1116,8 +1117,22 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       hints: [],
     };
   }
+  if (snapshot.status === "error" && snapshot.startNotice === "graphics") {
+    return {
+      tone: "warn",
+      title:
+        "This browser can't show 3D graphics. Turn on hardware acceleration in its settings, or use another browser.",
+      detail: null,
+      hints: [],
+    };
+  }
   if (snapshot.status === "error") {
-    return { tone: "warn", title: "The editor couldn't start", detail: snapshot.error, hints: [] };
+    return {
+      tone: "warn",
+      title: "The editor couldn't start. Check your connection, then reload the page.",
+      detail: null,
+      hints: [],
+    };
   }
   if (snapshot.status === "stopped") {
     return { tone: "warn", title: STOPPED_TITLE, detail: snapshot.error, hints: [] };

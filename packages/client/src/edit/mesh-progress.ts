@@ -17,6 +17,7 @@ export interface MeshProgress {
   readonly farPartMeshes: MeshCounts;
   readonly farModelMeshes: MeshCounts;
   readonly undrawnParts: ReadonlyArray<UndrawnPart>;
+  readonly requestedMeshFailed: boolean;
 }
 
 export const NO_MESHES: MeshCounts = { wanted: 0, loaded: 0, failed: 0, absent: 0 };

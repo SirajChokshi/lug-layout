@@ -805,7 +805,11 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     downloaded,
     error: afterDownload.error,
     discard: afterDownload.blockedByUnsaved,
-  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  }).toEqual({
+    downloaded: false,
+    error: "the connection failed; check it and try again",
+    discard: null,
+  });
   expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
     opened: false,
     discard: { starter: LOOP, world: "World 1" },

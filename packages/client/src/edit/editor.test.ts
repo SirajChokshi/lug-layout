@@ -948,18 +948,23 @@ class RendererThatCannotStart extends HeadlessBackend {
   }
 }
 
-it("says the editor couldn't start when the renderer fails, and keeps saying so once the part library answers", async () => {
+const NO_3D_GRAPHICS =
+  "This browser can't show 3D graphics. Turn on hardware acceleration in its settings, or use another browser.";
+
+it("says the browser can't show 3D graphics when the renderer fails, and keeps saying so once the part library answers", async () => {
   const { editor, container } = await startEditor([PLACEABLE_SET], undefined, [], (bound) =>
     bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart()),
   );
   await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  const { title, detail } = toolHints(editor.snapshot());
-  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+  const { status, startNotice, error } = editor.snapshot();
+  const { title } = toolHints(editor.snapshot());
+  expect({ status, startNotice, error, title }).toEqual({
     status: "error",
-    title: "The editor couldn't start",
-    detail: "Error: no GPU adapter",
+    startNotice: "graphics",
+    error: "Error: no GPU adapter",
+    title: NO_3D_GRAPHICS,
   });
 }, 120_000);
 
@@ -969,7 +974,7 @@ class UnreachableIndexLoader extends ModelSubsetLoader {
   }
 }
 
-it("says the editor couldn't start when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
+it("says the browser can't show 3D graphics when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
   const unhandled: unknown[] = [];
   const recordUnhandled = (reason: unknown): void => {
     unhandled.push(reason);
@@ -986,7 +991,7 @@ it("says the editor couldn't start when the renderer fails while the part librar
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect({ title: toolHints(editor.snapshot()).title, unhandled }).toEqual({
-      title: "The editor couldn't start",
+      title: NO_3D_GRAPHICS,
       unhandled: [],
     });
   } finally {
@@ -1035,7 +1040,9 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   const snapshot = await farTierSettled(editor);
   expect(snapshot.error).toBeNull();
   expect(snapshot.farTier).toBe("unavailable");
-  expect(snapshot.farTierError).toContain("Failed to fetch");
+  expect(snapshot.farTierError).toBe(
+    "the part library can't be reached; check your connection and try again",
+  );
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
@@ -21013,6 +21020,99 @@ class BakedRecordImporter implements IModelImporter {
     return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
+
+class ImporterDroppingFirst extends BakedRecordImporter {
+  private dropped = false;
+
+  override async importText(fileName: string): Promise<ImportResult> {
+    if (!this.dropped) {
+      this.dropped = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return super.importText(fileName);
+  }
+}
+
+it("a library part whose download drops is refused as worth retrying, and its error goes once the next pick adds it", async () => {
+  const record = await fixtureBundleLoader().loadModelRecord("standard", "brick-2x4");
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new ImporterDroppingFirst(record)),
+  );
+  const notices = container.get(NOTICES);
+  const errors = () => notices.notices().filter(({ tone }) => tone === "error");
+  const file = { name: "3001.ldr", bytes: new TextEncoder().encode("0 3001\n") };
+
+  const refused = await editor.pickLibraryModel(file);
+  const told = errors().length;
+  const added = await editor.pickLibraryModel(file);
+
+  expect(refused).toMatchObject({ kind: "refused", retry: "network" });
+  expect(told).toBe(1);
+  expect(added.kind).toBe("added");
+  expect(errors()).toEqual([]);
+}, 120_000);
+
+it("a part placed while its mesh can't download is told once, retried when picked again and by a retry of the failed meshes, and drawn once it's served", async () => {
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const mesh = (await partMeshPaths("standard")).get(baseplatePart);
+  let refusing = true;
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => refusing && path === mesh,
+  );
+  const { editor, backend, container } = await startEditor([], fetcher);
+  const notices = container.get(NOTICES);
+  const undrawnNotices = () =>
+    notices.notices().filter(({ text }) => text.includes("aren't fully drawn"));
+  const asked = () => fetcher.paths.filter((path) => path === mesh).length;
+  const failed = () => editor.snapshot().meshes.detailedPartMeshes.failed;
+
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await vi.waitFor(() => expect(failed()).toBe(1));
+  const [told] = undrawnNotices();
+  const askedBefore = asked();
+
+  editor.chooseItem(null);
+  editor.chooseItem(BASEPLATE);
+  await vi.waitFor(() => expect(asked()).toBeGreaterThan(askedBefore));
+  await vi.waitFor(() => expect(failed()).toBe(1));
+  const afterPick = undrawnNotices();
+
+  refusing = false;
+  editor.retryMeshes();
+  await vi.waitFor(() => expect(backend.trianglesOf(baseplatePart)).toBeGreaterThan(0));
+
+  expect(told).toBeDefined();
+  expect(afterPick).toEqual([told]);
+  expect(undrawnNotices()).toEqual([]);
+  expect(editor.snapshot().meshes.undrawnParts).toEqual([]);
+}, 120_000);
+
+it("an item that can't be loaded is reported again when its next pick fails the same way, and the report goes once a pick loads it", async () => {
+  let refusing = false;
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), () => refusing);
+  const { editor, container } = await startEditor([PLACEABLE_SET], fetcher);
+  const notices = container.get(NOTICES);
+  const item = `omr:${PLACEABLE_SET}`;
+  const reported = () => notices.notices().filter(({ text }) => text.includes("can't be loaded"));
+  const refusedPick = async () => {
+    editor.chooseItem(item);
+    await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+    return reported();
+  };
+
+  refusing = true;
+  const [first] = await refusedPick();
+  if (!first) throw new Error("the first refused pick wasn't reported");
+  notices.dismiss(first.id);
+  const again = await refusedPick();
+  refusing = false;
+  await chosen(editor, item);
+
+  expect(first.text).toMatch(/the connection failed; check it and try again$/u);
+  expect(again.map(({ text }) => text)).toEqual([first.text]);
+  expect(reported()).toEqual([]);
+}, 120_000);
 
 it("draws nothing in place of a part whose mesh fails to load and names it, and counts a part an import brings with its mesh as loaded", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);

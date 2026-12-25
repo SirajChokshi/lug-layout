@@ -42,6 +42,25 @@ test("a cold start that can't reach the part library says so plainly, offers Try
   expect(loads).toBe(1);
 });
 
+test("a start that loses the catalog pack after reaching the part library says to check the connection and reload, and its Reload button starts the editor", async ({
+  page,
+}) => {
+  test.setTimeout(100_000);
+  const catalogPack = "**/catalog-pack*";
+  await page.route(catalogPack, (route) => route.abort("internetdisconnected"));
+  await page.goto("/?api=webgl2&state=1&dev=1");
+  const editor = page.locator(".editor");
+  const hud = page.locator(".tool-hud");
+
+  await expect(editor).toHaveAttribute("data-status", "error", { timeout: START_TIMEOUT_MS });
+  await expect(hud.locator(".tool-title")).toHaveText(
+    "The editor couldn't start. Check your connection, then reload the page.",
+  );
+  await page.unroute(catalogPack);
+  await hud.getByRole("button", { name: "Reload" }).click();
+  await expect(editor).toHaveAttribute("data-status", "ready", { timeout: START_TIMEOUT_MS });
+});
+
 test("a start whose part library requests hang says it is still waiting after 10 s, and starts once they answer", async ({
   page,
 }) => {

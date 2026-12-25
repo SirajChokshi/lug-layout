@@ -416,7 +416,10 @@ function EditorShell({
   const mode = shownShellMode(chosenMode, playSnapshot);
   useEffect(() => editor.setPlayView(mode === "play"), [editor, mode]);
   useEffect(() => {
-    const retry = (): void => editor.retryStart();
+    const retry = (): void => {
+      editor.retryStart();
+      editor.retryMeshes();
+    };
     window.addEventListener("online", retry);
     return () => window.removeEventListener("online", retry);
   }, [editor]);

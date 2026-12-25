@@ -1,4 +1,10 @@
-import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
+import {
+  newWorldName,
+  type FileCommandId,
+  type IEditor,
+  type IStarterWorlds,
+  type ReportedWorldExport,
+} from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -40,19 +46,21 @@ export function contentsText({
   return track > 0 ? `${placed} · ${plural(track, "track piece", "track pieces")}` : placed;
 }
 
+function deliverExport(exported: ReportedWorldExport): void {
+  try {
+    downloadBlob(
+      exported.fileName,
+      new Blob([exported.bytes.slice()], { type: "application/zip" }),
+    );
+  } catch (error) {
+    exported.undelivered(error);
+    return;
+  }
+  exported.delivered();
+}
+
 export function exportWorldFile(editor: IEditor): void {
-  void editor.exportWorld().then((exported) => {
-    try {
-      downloadBlob(
-        exported.fileName,
-        new Blob([exported.bytes.slice()], { type: "application/zip" }),
-      );
-    } catch (error) {
-      exported.undelivered(error);
-      return;
-    }
-    exported.delivered();
-  });
+  void editor.exportWorld().then(deliverExport, () => undefined);
 }
 
 function useUnloadGuard(unsavedEdits: boolean): void {

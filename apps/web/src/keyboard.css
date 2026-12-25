@@ -490,6 +490,10 @@
   min-width: 0;
 }
 
+.tool-title:has(+ .tool-start-failure) {
+  white-space: normal;
+}
+
 .tool-start-failure {
   display: flex;
   flex-direction: column;

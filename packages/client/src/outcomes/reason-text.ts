@@ -391,6 +391,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
   [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [WORLD_FILE_REASON.newer]:
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
   [REASON.unsavedEdits]: ({ subjects, detail }) =>
     `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
   [REASON.importsNotStored]: ({ detail }) =>
