@@ -334,6 +334,33 @@ function overlaps(a: LduRect, b: LduRect): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
 }
 
+function flushMoves(rect: LduRect, blocker: LduRect): LduRect[] {
+  return [
+    shifted(rect, blocker.minX - rect.maxX, 0),
+    shifted(rect, blocker.maxX - rect.minX, 0),
+    shifted(rect, 0, blocker.minZ - rect.maxZ),
+    shifted(rect, 0, blocker.maxZ - rect.minZ),
+  ];
+}
+
+function travel(from: LduRect, to: LduRect): number {
+  return Math.abs(to.minX - from.minX) + Math.abs(to.minZ - from.minZ);
+}
+
+function clearOf(rect: LduRect, others: ReadonlyArray<LduRect>): LduRect {
+  let at = rect;
+  for (let pass = 0; pass < SETTLE_PASSES; pass += 1) {
+    const blocker = others.find((other) => overlaps(at, other));
+    if (!blocker) return at;
+    const moves = flushMoves(at, blocker).toSorted((a, b) => travel(rect, a) - travel(rect, b));
+    const free = moves.find((move) => !others.some((other) => overlaps(move, other)));
+    const next = free ?? moves[0];
+    if (!next) return rect;
+    at = next;
+  }
+  return rect;
+}
+
 function area(rect: LduRect): number {
   return (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ);
 }
@@ -1054,7 +1081,8 @@ export class TableTool {
     const type = this.plans.tableTypes().find((t) => t.id === armed?.typeId);
     if (!armed || !type) return null;
     const sized = tableTypeRect(type, armed.turn, 0, 0);
-    return snappedRect(sized, x - sized.maxX / 2, z - sized.maxZ / 2, this.otherSurfaces(null));
+    const others = this.otherSurfaces(null);
+    return clearOf(snappedRect(sized, x - sized.maxX / 2, z - sized.maxZ / 2, others), others);
   }
 
   private dragged(drag: TableDrag, x: number, z: number): Stopped {

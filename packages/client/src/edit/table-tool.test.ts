@@ -74,6 +74,43 @@ const CLUB_TABLE = {
   owned: 8,
   color: "#b58b5a",
 };
+const FIRST_STAMP_CURSOR = { x: 6000, z: 4680 };
+const SIXTY_MM_INSIDE_ITS_FRONT_Z = 6342.5;
+
+it("stamps a club table flush against the front of the one already placed, never over it, when the pointer is 60 mm short of flush and so out of reach of the edge snap", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType(CLUB_TABLE);
+  if (!added.ok) throw new Error("the club table type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const tool = new TableTool(plans, 0);
+  tool.planChanged();
+  tool.arm(added.value);
+  const stampAt = (x: number, z: number): void => {
+    tool.hoverAt(x, z, 0);
+    tool.begin(x, z, 0);
+    tool.end();
+  };
+  stampAt(FIRST_STAMP_CURSOR.x, FIRST_STAMP_CURSOR.z);
+  stampAt(FIRST_STAMP_CURSOR.x, SIXTY_MM_INSIDE_ITS_FRONT_Z);
+
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  const back = tables[0]?.rect;
+  const front = tables[1]?.rect;
+  expect({
+    count: tables.length,
+    frontStartsAtBackEdgeMm: front && back ? front.z - (back.z + back.depth) : null,
+    sameLeftEdge: front?.x === back?.x,
+  }).toEqual({ count: 2, frontStartsAtBackEdgeMm: 0, sameLeftEdge: true });
+});
+
 const BACK_ROW_CURSORS_X = [6000, 10500, 15000];
 const BACK_ROW_CURSOR_Z = 4680;
 const LEG_CURSOR_X = 16337.5;
