@@ -152,6 +152,7 @@ export interface CommandSpec {
   readonly keys: ReadonlyArray<KeyChord>;
   readonly keywords?: string;
   readonly whileTyping?: boolean;
+  readonly inUntouchedField?: boolean;
   readonly repeats?: boolean;
   readonly claimsKey?: boolean;
 }
@@ -641,6 +642,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
+    inUntouchedField: true,
     repeats: true,
   },
   {
@@ -659,6 +661,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
       { key: "y", mod: true },
     ],
     keywords: "again forward",
+    inUntouchedField: true,
     repeats: true,
   },
   {
@@ -971,10 +974,14 @@ export function commandSpec(id: CommandId): CommandSpec {
   return spec;
 }
 
-export function commandsForKey(input: KeyInput, typing: boolean): ReadonlyArray<CommandMatch> {
+export function commandsForKey(
+  input: KeyInput,
+  typing: boolean,
+  untouchedField = false,
+): ReadonlyArray<CommandMatch> {
   const bound: CommandMatch[] = [];
   for (const spec of COMMANDS) {
-    if (typing && !spec.whileTyping) continue;
+    if (typing && !spec.whileTyping && !(untouchedField && spec.inUntouchedField)) continue;
     const keyIndex = spec.keys.findIndex(
       (chord) => (!typing || chord.mod === true) && chordMatches(chord, input),
     );
@@ -989,8 +996,9 @@ export function commandForKey(
   input: KeyInput,
   typing: boolean,
   enabled: (id: CommandId) => boolean,
+  untouchedField = false,
 ): CommandMatch | null {
-  const bound = commandsForKey(input, typing);
+  const bound = commandsForKey(input, typing, untouchedField);
   return bound.find((match) => enabled(match.id)) ?? bound[0] ?? null;
 }
 
