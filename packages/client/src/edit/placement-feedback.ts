@@ -887,7 +887,7 @@ export function ghostVerdict(
     if (placement) {
       const placed = placementTone({ refusal: group.refusal, placement });
       if (placed === "pending" || placed === "waiting") {
-        return { tone: null, hit: null, blockers: shownBlockers, precise };
+        return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
       }
       return {
         tone: warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement)),
