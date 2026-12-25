@@ -9,7 +9,8 @@ use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::sparse::{
-    MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, WalkProgress,
+    MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, SparsePose,
+    SparseWindow, WalkProgress,
 };
 use crate::stud_lattice::{
     MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
@@ -327,6 +328,24 @@ fn provenance(source: u8, status: u8) -> u8 {
     }
 }
 
+fn sparse_pose(pose: LatticePose) -> SparsePose {
+    SparsePose {
+        x: pose.x,
+        z: pose.z,
+        y_plates: pose.y_plates,
+        rot: pose.turn.index(),
+    }
+}
+
+fn sparse_window(window: &SnapWindow) -> SparseWindow {
+    SparseWindow {
+        pose: sparse_pose(window.pose),
+        cells: window.cells,
+        plates: window.plates,
+        turns: window.turns,
+    }
+}
+
 pub(crate) fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
     let turn =
         QuarterTurn::from_index(rot.rem_euclid(QUARTER_TURNS) as u8).unwrap_or(QuarterTurn::R0);
@@ -358,7 +377,7 @@ impl Family {
                 }
             }
             Self::Sparse(sparse) => {
-                let pose = placed.pose;
+                let pose = sparse_pose(placed.pose);
                 if inserting {
                     sparse.insert(placed.part, pose, placed.owner)?;
                 } else {
@@ -657,7 +676,7 @@ impl ConnectionSolver {
         self.restore()?;
         for family in &mut self.families {
             if let Family::Sparse(sparse) = family {
-                if sparse.joins_part(part, pose, instance, partner)? {
+                if sparse.joins_part(part, sparse_pose(pose), instance, partner)? {
                     return Ok(true);
                 }
             }
@@ -695,7 +714,7 @@ impl ConnectionSolver {
                     each(f as u32, MateRun::Studs(&scratch.studs), mates);
                 }
                 Family::Sparse(sparse) => {
-                    sparse.mates(part, pose, &mut scratch.rows)?;
+                    sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
                     each(f as u32, MateRun::Sparse(&scratch.rows), mates);
                 }
             }
@@ -770,7 +789,7 @@ impl ConnectionSolver {
             if let Family::Sparse(sparse) = &mut families[progress.family as usize] {
                 let finished = sparse.propose(
                     part,
-                    *window,
+                    sparse_window(window),
                     true,
                     &mut progress.walk,
                     budget,
@@ -815,7 +834,7 @@ impl ConnectionSolver {
             let Family::Sparse(sparse) = family else {
                 continue;
             };
-            sparse.seam(part, pose, except, &mut scratch.pairs)?;
+            sparse.seam(part, sparse_pose(pose), except, &mut scratch.pairs)?;
             for pair in &scratch.pairs {
                 let (held, axis, at) = if male(pair.class) {
                     (true, pair.axis, pair.at)
@@ -875,7 +894,7 @@ fn count(
         }
         total += match family {
             Family::Studs(studs) => studs.count(part, pose, &mut scratch.probes)?,
-            Family::Sparse(sparse) => sparse.count(part, pose)?,
+            Family::Sparse(sparse) => sparse.count(part, sparse_pose(pose))?,
         };
     }
     Ok(total)
@@ -916,7 +935,14 @@ fn propose_into(
             }
             Family::Sparse(sparse) => {
                 let mut walk = ProposalProgress::default().walk;
-                sparse.propose(part, *window, false, &mut walk, None, &mut scratch.walked)?;
+                sparse.propose(
+                    part,
+                    sparse_window(window),
+                    false,
+                    &mut walk,
+                    None,
+                    &mut scratch.walked,
+                )?;
                 for &walked in &scratch.walked {
                     candidates.add(walked_pose(walked), 0);
                 }
