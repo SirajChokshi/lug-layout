@@ -40,6 +40,7 @@ struct Args {
     out: PathBuf,
     faces: Vec<String>,
     samples: Option<PathBuf>,
+    faces_out: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -61,6 +62,7 @@ fn parse_args() -> Result<Args, String> {
         models: take("--models")?,
         out: take("--out")?,
         samples: take("--samples").ok(),
+        faces_out: take("--faces-out").ok(),
         faces: argv
             .iter()
             .position(|a| a == "--faces")
@@ -320,34 +322,6 @@ fn model_files(root: &Path) -> Result<Vec<PathBuf>, String> {
         .collect();
     models.sort();
     Ok(models)
-}
-
-fn open_shape(shape: &Shape) -> Option<SnapShape> {
-    let Shape::Cylinder { sections, .. } = shape else {
-        return None;
-    };
-    let read: Vec<brick_connect::FaceSection> = sections
-        .iter()
-        .map(|section| brick_connect::FaceSection {
-            code: match section.shape {
-                brick_connect::SectionShape::Round => brick_connect::ROUND,
-                brick_connect::SectionShape::Axle => brick_connect::AXLE,
-                brick_connect::SectionShape::Square => brick_connect::SQUARE,
-                brick_connect::SectionShape::FlexibleEnd => brick_connect::FLARE_JOINS_PREVIOUS,
-                brick_connect::SectionShape::FlexibleStart => brick_connect::FLARE_JOINS_NEXT,
-            },
-            size: section.radius,
-            length: section.length,
-        })
-        .collect();
-    SnapShape::new(0, true, None, &read).ok()
-}
-
-fn plug_is_held(kept: &Shape, lower: &Shape) -> bool {
-    let (Some(holder), Some(plug)) = (open_shape(kept), open_shape(lower)) else {
-        return true;
-    };
-    Mate::new(&plug, &holder).offsets().contains(0)
 }
 
 fn shape_text(shape: &Shape) -> String {
@@ -644,12 +618,7 @@ fn run(args: &Args) -> Result<String, String> {
             .iter()
             .filter_map(|issue| match issue {
                 Issue::SectionDisagreement { kept, lower, .. } => Some(format!(
-                    "{}{:?} {} over {:?} {}",
-                    if plug_is_held(&kept.1, &lower.1) {
-                        ""
-                    } else {
-                        "SEPARATE "
-                    },
+                    "{:?} {} over {:?} {}",
                     kept.0,
                     shape_text(&kept.1),
                     lower.0,
@@ -797,6 +766,18 @@ fn run(args: &Args) -> Result<String, String> {
         "offLatticePairs": ranked(&census.off_lattice),
         "perModel": census.per_model,
     });
+    if let Some(faces_out) = &args.faces_out {
+        let listing: BTreeMap<&String, Vec<String>> = kinds
+            .iter()
+            .map(|(path, kind)| {
+                let mut lines = face_lines(kind);
+                lines.sort();
+                (path, lines)
+            })
+            .collect();
+        let text = serde_json::to_string(&listing).map_err(|e| e.to_string())?;
+        fs::write(faces_out, text).map_err(|e| format!("{}: {e}", faces_out.display()))?;
+    }
     if let Some(samples) = &args.samples {
         let mut classes: Vec<(&String, &JointClass)> = census.classes.iter().collect();
         classes
