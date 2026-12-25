@@ -52,6 +52,7 @@ import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
+import { WindowLayoutMove } from "./move/layout-move.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
@@ -134,6 +135,7 @@ import {
   TRACK_END_FINDER,
   TRACK_NETWORK,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
@@ -244,6 +246,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
+  bind(LAYOUT_MOVE).to(WindowLayoutMove).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
   bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
