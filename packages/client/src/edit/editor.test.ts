@@ -14678,7 +14678,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
     .toSorted((a, b) => b.zLdu - a.zLdu)[0];
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
-  const before = laidRefs(editor).length;
+  const before = laidRefs(editor);
   dragTrack(
     editor,
     backend,
@@ -14696,8 +14696,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   });
   expect(label).toBe(`lay ${crossover.refs.length - 12} pieces in place of 4`);
   expect(undone).toEqual(lines);
-  expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
-  expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
+  expect(ontoYard.laid.slice(0, before.length)).toEqual(before);
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
   expect(ontoYard.track).toMatchObject({
     lastBlock: { code: TRACK_REASON.crossesPiece },
