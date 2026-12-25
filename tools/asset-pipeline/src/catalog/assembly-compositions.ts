@@ -19,6 +19,11 @@ const HIPS_AND_LEGS_PREFIX = "Hips and ";
 const HIPS_AND_LEGS_GRAMMAR = "Hips and {Rebrickable colour} Legs";
 const HIPS_NAME = "Hips";
 const LEG_NAMES = ["Leg, Right", "Leg, Left"] as const;
+const PLAIN_TORSO = /^Torso, (?<arms>[^,]+?) Arms(?:, (?<hands>[^,]+)| and) Hands \[Plain\]$/u;
+const PLAIN_TORSO_NAME = "Torso [Plain]";
+const ARM_NAMES = ["Arm, Right", "Arm, Left"] as const;
+const HAND_NAME = "Minifig Hand";
+const HANDS_ON_A_TORSO = 2;
 
 const Integer = v.pipe(v.number(), v.integer());
 
@@ -44,10 +49,21 @@ const NameSource = v.strictObject({
   colors: Sha256Hex,
 });
 
+const NamedColor = v.strictObject({ name: v.string(), id: Integer });
+
+const TorsoNameSource = v.strictObject({
+  kind: v.literal("rebrickable-torso-name"),
+  record: v.strictObject({ part_num: v.string(), name: v.string(), part_cat_id: v.string() }),
+  parts: Sha256Hex,
+  arms: NamedColor,
+  hands: NamedColor,
+  colors: Sha256Hex,
+});
+
 const AssemblyComposition = v.strictObject({
   assembly: v.string(),
   components: v.array(AssemblyComponent),
-  source: v.variant("kind", [ShortcutSource, NameSource]),
+  source: v.variant("kind", [ShortcutSource, NameSource, TorsoNameSource]),
   status: v.literal("unverified"),
 });
 export type AssemblyComposition = v.InferOutput<typeof AssemblyComposition>;
@@ -120,6 +136,16 @@ class CompositionSources {
     for (const color of inputs.colors) pushTo(this.colorsByName, color.name, color.id);
   }
 
+  private onlyColorNamed(name: string): number | undefined {
+    const colors = this.colorsByName.get(name) ?? [];
+    return colors.length === 1 ? colors[0] : undefined;
+  }
+
+  private onlyPartNamed(category: string, name: string): string | undefined {
+    const parts = this.partsByCategoryAndName.get(this.categoryName(category, name)) ?? [];
+    return parts.length === 1 ? parts[0] : undefined;
+  }
+
   private categoryName(category: string | undefined, name: string | undefined): string {
     return `${category ?? ""}\u0000${name ?? ""}`;
   }
@@ -162,6 +188,51 @@ class CompositionSources {
         file: ldrawPartFile(id),
         commit: this.inputs.pins.ldraw.commit,
         archive: this.inputs.pins.ldraw.archive,
+      },
+      status: "unverified",
+    };
+  }
+
+  fromTorsoName(assembly: string): Found {
+    const record = this.records.get(assembly);
+    const name = record?.["name"] ?? "";
+    const named = PLAIN_TORSO.exec(name)?.groups;
+    const armsName = named?.["arms"];
+    if (record === undefined || armsName === undefined) return null;
+    const handsName = named?.["hands"] ?? armsName;
+    const armsColor = this.onlyColorNamed(armsName);
+    const handsColor = this.onlyColorNamed(handsName);
+    if (armsColor === undefined || handsColor === undefined) {
+      return {
+        assembly,
+        reason: `"${name}" names no single Rebrickable colour for its arms or hands`,
+      };
+    }
+    const category = record["part_cat_id"] ?? "";
+    const torso = this.onlyPartNamed(category, PLAIN_TORSO_NAME);
+    const arms = ARM_NAMES.map((arm) => this.onlyPartNamed(category, arm));
+    const hand = this.onlyPartNamed(category, HAND_NAME);
+    const soldArms = arms.filter((arm) => arm !== undefined);
+    if (torso === undefined || hand === undefined || soldArms.length !== arms.length) {
+      return {
+        assembly,
+        reason: `no single plain torso, arm or hand in Rebrickable category ${category}`,
+      };
+    }
+    return {
+      assembly,
+      components: [
+        { part: torso, color: null, quantity: 1 },
+        ...soldArms.map((part) => ({ part, color: armsColor, quantity: 1 })),
+        { part: hand, color: handsColor, quantity: HANDS_ON_A_TORSO },
+      ],
+      source: {
+        kind: "rebrickable-torso-name",
+        record: { part_num: assembly, name, part_cat_id: category },
+        parts: this.inputs.pins.parts,
+        arms: { name: armsName, id: armsColor },
+        hands: { name: handsName, id: handsColor },
+        colors: this.inputs.pins.colors,
       },
       status: "unverified",
     };
@@ -229,7 +300,7 @@ export function deriveAssemblyCompositions(
       compositions.push(shortcut);
       continue;
     }
-    const named = sources.fromName(assembly);
+    const named = sources.fromName(assembly) ?? sources.fromTorsoName(assembly);
     if (isComposition(named)) {
       compositions.push(named);
       continue;
