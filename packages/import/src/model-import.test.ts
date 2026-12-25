@@ -1588,6 +1588,56 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(other?.partId).not.toBe(one?.partId);
 });
 
+const PRINTED_PART = [
+  ...customHeader("printed.dat", CC_BY_4),
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
+];
+const PRINTED_SUBPART = [...customHeader("s/printed-s01.dat", CC_BY_4), TRIANGLE];
+const HOUSE = ["0 FILE house.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat"];
+const PRINTED_SECTIONS = [
+  "0 FILE printed.dat",
+  ...PRINTED_PART,
+  "0 FILE s/printed-s01.dat",
+  ...PRINTED_SUBPART,
+];
+const SHED = ["0 FILE shed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"];
+const PRINTED_PART_WRITTEN = {
+  "last in a file that ends with a line break": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\n"),
+  "last in a file that ends without one": [...HOUSE, ...PRINTED_SECTIONS].join("\n"),
+  "before another model": [...HOUSE, ...PRINTED_SECTIONS, ...SHED, ""].join("\n"),
+  "after another model": [...HOUSE, ...SHED, ...PRINTED_SECTIONS, "", ""].join("\n"),
+  "ended by NOFILE": [
+    ...HOUSE,
+    "0 FILE printed.dat",
+    ...PRINTED_PART,
+    "0 NOFILE",
+    "0 FILE s/printed-s01.dat",
+    ...PRINTED_SUBPART,
+    "0 NOFILE",
+    "",
+  ].join("\n"),
+  "with Windows line endings": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\r\n"),
+};
+
+it("gives a custom part one id wherever its section sits in a file, however the file ends its lines and sections, and as a Studio CustomParts file", async () => {
+  const written = await Promise.all(
+    Object.values(PRINTED_PART_WRITTEN).map((text) => importWith(pinnedMirror, "house.mpd", text)),
+  );
+  const studio = await importWith(pinnedMirror, "house.io", HOUSE.slice(1).join("\n"), {
+    customFiles: [
+      { name: "printed.dat", text: `${PRINTED_PART.join("\r\n")}\r\n` },
+      { name: "s/printed-s01.dat", text: PRINTED_SUBPART.join("\n") },
+    ],
+  });
+
+  const ids = [...written, studio].map((result) =>
+    drawnCustomParts(result).map((part) => part.partId),
+  );
+  const [first] = ids;
+  expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
+  expect(ids).toEqual(ids.map(() => first));
+});
+
 function studioPart(
   name: string,
   license: string | null,
