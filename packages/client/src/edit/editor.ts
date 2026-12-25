@@ -13127,6 +13127,10 @@ export class Editor implements IEditor, IEditedWorld {
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
+      trackNameOf: (piece) => {
+        const laid = trackOf();
+        return laid.pieceSet.element(laid.laidPiece(piece).piece).title;
+      },
       trackRuns: (pieces) =>
         track ? trackRuns(track.trackGraph, pieces) : Int32Array.from(pieces, (_, i) => i),
       crossingRamps: ramps.map((outline) => outline.lduRings()),

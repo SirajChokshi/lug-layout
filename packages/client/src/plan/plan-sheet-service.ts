@@ -71,6 +71,7 @@ export interface PlanSheetShapes {
   roadwayOf(model: number): ReadonlyArray<LduRect>;
   coloursOf(model: number): ReadonlyArray<SheetColourPatch>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
+  trackNameOf(piece: number): string;
   trackRuns(pieces: ReadonlyArray<number>): Int32Array;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
@@ -212,6 +213,20 @@ function ringsOf(
       return boxRings(rows, row);
     case "track":
       return shapes.trackOutlineOf(rows.sourceOf(row));
+    default: {
+      const unhandled: never = segment;
+      throw new Error(`unhandled plan segment ${String(unhandled)}`);
+    }
+  }
+}
+
+function nameOf(shapes: PlanSheetShapes, rows: PlanPlacementsView, row: number): string {
+  const segment = rows.segmentOf(row);
+  switch (segment) {
+    case "model":
+      return rows.nameOf(row);
+    case "track":
+      return shapes.trackNameOf(rows.sourceOf(row));
     default: {
       const unhandled: never = segment;
       throw new Error(`unhandled plan segment ${String(unhandled)}`);
@@ -382,16 +397,17 @@ export class PlanSheetService implements IPlanSheetService {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
+      const name = nameOf(shapes, rows, row);
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: rows.labelOf(row),
-        onSheet: `${number} · ${rows.nameOf(row)}`,
+        onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = plans.tablesUnder(planId, row);
       placements.push({
         number,
-        name: rows.nameOf(row),
+        name,
         label: rows.labelOf(row),
         parts: shapes.partsOf(segment, id),
         segment,

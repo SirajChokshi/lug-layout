@@ -38454,6 +38454,36 @@ it("marks two laid strings as two track runs on a plan sheet when they join only
   });
 }, 120_000);
 
+it("lists two switches of one part on one line of a printed plan's key and names both by that part in its issues, though one's lever is thrown", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -3200, minZ: -1600, maxX: 3200, maxZ: 1600 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [-32 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [0, 0]);
+  editor.chooseItem(null);
+  const [lever] = editor.snapshot().track?.switches ?? [];
+  if (!lever) throw new Error("a laid switch has a lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  await supportChecked(editor);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
+
+  expect({
+    levers: editor.snapshot().track?.switches.map((laid) => laid.lever),
+    run: texts.find((text) => text.startsWith("Track run")),
+    issuesOnSwitches: texts
+      .filter((text) => text.startsWith("· Error") && text.includes("Switch"))
+      .map((text) => text.slice(text.indexOf(" on ") + 4)),
+  }).toEqual({
+    levers: ["branching", "straight"],
+    run: "Track run, 6 pieces: 4 × Train Track 9V Straight, 2 × Train Track 9V Switch Right · error: open end",
+    issuesOnSwitches: ["1 · Train Track 9V Switch Right", "1 · Train Track 9V Switch Right"],
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, each model and each joined track run numbered once in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],

@@ -71,6 +71,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
       roadwayOf: () => [],
       coloursOf: () => [],
       trackOutlineOf: () => [],
+      trackNameOf: () => "",
       trackRuns: (pieces) => Int32Array.from(pieces),
       crossingRamps: [],
     }),
