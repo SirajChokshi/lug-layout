@@ -1,3 +1,4 @@
+use brick_layout::{Axis, QuarterTurn};
 use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_math::zeta16::js_round;
@@ -88,28 +89,6 @@ pub struct PartInstance {
     pub bounds: PartBox,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Axis {
-    PosX,
-    NegX,
-    PosY,
-    NegY,
-    PosZ,
-    NegZ,
-}
-
-impl Axis {
-    fn quarter_turned_z(self) -> Option<Axis> {
-        match self {
-            Axis::PosX => Some(Axis::PosZ),
-            Axis::NegZ => Some(Axis::PosX),
-            Axis::NegX => Some(Axis::NegZ),
-            Axis::PosZ => Some(Axis::NegX),
-            Axis::PosY | Axis::NegY => None,
-        }
-    }
-}
-
 fn identified_sixteenths(ldu: f64) -> Option<i32> {
     let sixteenths = ldu * SIXTEENTHS;
     let whole = js_round(sixteenths);
@@ -141,14 +120,7 @@ fn identified_axis(x: f64, y: f64, z: f64) -> Option<Axis> {
     if !unit || !close {
         return None;
     }
-    Some(match (ux as i32, uy as i32, uz as i32) {
-        (1, _, _) => Axis::PosX,
-        (-1, _, _) => Axis::NegX,
-        (_, 1, _) => Axis::PosY,
-        (_, -1, _) => Axis::NegY,
-        (_, _, 1) => Axis::PosZ,
-        _ => Axis::NegZ,
-    })
+    Axis::from_unit((ux as i32, uy as i32, uz as i32))
 }
 
 fn direction(t: &Transform, x: f64, y: f64, z: f64) -> Option<Axis> {
@@ -173,7 +145,7 @@ fn upright_on_lattice(t: &Transform) -> bool {
         return false;
     }
     match (direction(t, 1.0, 0.0, 0.0), direction(t, 0.0, 0.0, 1.0)) {
-        (Some(x), Some(z)) => x.quarter_turned_z() == Some(z),
+        (Some(x), Some(z)) => x.vertical_sign() == 0 && x.turned(QuarterTurn::R270) == z,
         _ => false,
     }
 }
