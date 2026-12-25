@@ -156,7 +156,7 @@ import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
-import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
+import { PLAIN_NUMBER, firstNumberedName, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
@@ -860,11 +860,7 @@ function unusedWorldName(
 }
 
 function firstFreeWorldName(worlds: ReadonlyArray<Pick<WorldIndexEntry, "name">>): string {
-  const taken = new Set(worlds.map((world) => world.name));
-  for (let number = 1; ; number++) {
-    const name = `World ${number}`;
-    if (!taken.has(name)) return name;
-  }
+  return firstNumberedName("World", new Set(worlds.map((world) => world.name)));
 }
 
 export function newWorldName(
