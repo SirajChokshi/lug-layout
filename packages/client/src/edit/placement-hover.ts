@@ -82,7 +82,9 @@ export interface SeamShortfall {
   readonly partner: PlacedModelView | null;
   readonly pinsMet: number;
   readonly pinPlaces: number;
+  readonly endsJoined: number;
   readonly endsMissed: number;
+  readonly missSource: "near" | "pinned";
   readonly missAlongLdu: number;
   readonly missAsideLdu: number;
   readonly missPlates: number;
