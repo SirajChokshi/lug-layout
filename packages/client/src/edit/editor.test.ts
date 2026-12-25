@@ -263,6 +263,7 @@ import {
   OUTCOMES,
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
+  TALLEST_TRAIN as TALLEST_TRAIN_METER,
   TRACK_PIERS,
   TRACK_WORLD,
   TRACK_NETWORK,
@@ -3850,6 +3851,33 @@ describe("note tools", () => {
     expect(rulerSpans(annotations)).toEqual(drawn);
   }, 240_000);
 
+  it("pick and delete a ruler whose model end was moved onto its free end", async () => {
+    const { editor, backend, annotations, placed } = await noteToolEditor();
+    selectAt(editor, backend, placed.x, placed.z);
+    const box = selectedBox(editor);
+    editor.setNoteTool("ruler");
+    noteDrag(editor, backend, [box.maxX, box.minZ], [box.maxX + 420, box.minZ]);
+
+    editor.setNoteTool(null);
+    selectAt(editor, backend, placed.x, placed.z);
+    editor.moveSelectionBy(420, 0, 0);
+    const [met] = rulerSpans(annotations);
+    editor.setNoteTool("ruler");
+    noteClick(editor, backend, [box.maxX + 520, box.minZ - 300]);
+    const missed = editor.snapshot().noteTool?.selected ?? null;
+    noteClick(editor, backend, [box.maxX + 420, box.minZ]);
+    const picked = editor.snapshot().noteTool?.selected?.note.kind;
+    editor.deleteSelection(0);
+
+    const corner = { ax: box.maxX + 420, az: box.minZ, bx: box.maxX + 420, bz: box.minZ };
+    expect({ span: met?.span, missed, picked, left: annotations.notes() }).toEqual({
+      span: corner,
+      missed: null,
+      picked: "ruler",
+      left: [],
+    });
+  }, 240_000);
+
   it("draw zones on whole studs as rectangles and polygons, then move, reshape and delete them, one undo step each", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     const depth = editor.snapshot().history.undoDepth;
@@ -3938,6 +3966,28 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
+  it("names a new zone with the lowest number no other zone uses", async () => {
+    const { editor, backend, annotations } = await noteToolEditor();
+    editor.setNoteTool("zone");
+    const drawZone = (x: number): void => {
+      noteDrag(editor, backend, [x, 1000], [x + 200, 1200]);
+      editor.cancelGesture();
+    };
+    for (const x of [1000, 1400, 1800]) drawZone(x);
+
+    noteClick(editor, backend, [1100, 1100]);
+    editor.deleteSelection(0);
+    drawZone(2200);
+    drawZone(2600);
+
+    expect(zones(annotations).map((zone) => zone.name)).toEqual([
+      "Zone 2",
+      "Zone 3",
+      "Zone 1",
+      "Zone 4",
+    ]);
+  }, 240_000);
+
   it("keep a zone's corner where it is on a click near it, and move it by the whole studs dragged", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     editor.setNoteTool("zone");
@@ -3964,6 +4014,36 @@ describe("note tools", () => {
         [1020, 1160],
       ],
     });
+  }, 240_000);
+
+  it("place a legend that names every zone of a colour, on as many rows as their names need", async () => {
+    const { editor, backend, annotations } = await noteToolEditor();
+    const names = Array.from({ length: 60 }, (_, i) => `Zone ${i + 1}`);
+    names.forEach((name, i) => {
+      const x = i * 100;
+      const added = annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        name,
+        color: DEFAULT_NOTE_STYLE.zoneColor,
+        outline: [
+          [x, 0],
+          [x + 80, 0],
+          [x + 80, 80],
+          [x, 80],
+        ],
+      });
+      if (!added.ok) throw new Error(issueText(added.issues));
+    });
+
+    editor.setNoteTool("legend");
+    noteClick(editor, backend, [0, 1000]);
+
+    const rows = annotations
+      .records()
+      .flatMap((note) => (note.kind === "legend" ? note.entries : []));
+    expect(rows.flatMap((row) => row.label.split(", "))).toEqual(names);
+    expect(new Set(rows.map((row) => row.color))).toEqual(new Set([DEFAULT_NOTE_STYLE.zoneColor]));
   }, 240_000);
 
   it("place labels on whole studs, edit, turn and move them, and pick one back by clicking its text", async () => {
@@ -8931,6 +9011,30 @@ describe("replacing a module after the first attempt", () => {
     expect(offeredAgain?.dismissed).toBe(false);
     expect(afterNewWorld).toBeNull();
   }, 240_000);
+
+  it("says a rebuild under another file name is built like the placed module when both files keep the default title untitled.ldr, not that they share a title", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const notices = container.get(NOTICES);
+    const untitled = (name: string, parts: ReadonlyArray<string>) =>
+      importUserFile(
+        editor,
+        name,
+        new TextEncoder().encode(
+          ["0 untitled.ldr", `0 Name: ${name}`, `0 !LICENSE ${CC_BY_4}`, ...parts, ""].join("\n"),
+        ),
+      );
+    const placed = await untitled("harbour-wall.ldr", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]);
+    await placer(editor, backend)(placed, 0, 0);
+    editor.chooseItem(null);
+    await untitled("quay.ldr", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH, PLATE_NORTH]);
+
+    expect(
+      notices
+        .notices()
+        .filter((notice) => notice.action?.name === "update-placed-copies")
+        .map((notice) => notice.text),
+    ).toEqual(["quay.ldr is built like harbour-wall.ldr on the layout."]);
+  }, 120_000);
 
   it("shows no update notice in a read-only world another tab holds", async () => {
     const locks = new HeldElsewhereLocks();
@@ -15563,16 +15667,15 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
 const STRAIGHT_53401_LDU = 320;
 const CROSSING_RUN_LDU = 3 * STRAIGHT_53401_LDU;
 const LONE_STRAIGHT_AT_LDU = { x: 320, z: 300 } as const;
-const LDU_PER_MM = 5 / 2;
-const PLAN_POSITION = /\((-?\d+) mm, (-?\d+) mm\)/u;
+const END_POSITION = /^Open end at stud (-?[\d.]+), (-?[\d.]+) on /u;
 
 function endPositionsLdu(
   messages: ReadonlyArray<string>,
 ): ReadonlyArray<readonly [number, number]> {
   return messages.map((message) => {
-    const match = PLAN_POSITION.exec(message);
-    if (!match) throw new Error(`no plan position in "${message}"`);
-    return [Number(match[1]) * LDU_PER_MM, Number(match[2]) * LDU_PER_MM] as const;
+    const match = END_POSITION.exec(message);
+    if (!match) throw new Error(`no end position in "${message}"`);
+    return [Number(match[1]) * STUD_LDU, Number(match[2]) * STUD_LDU] as const;
   });
 }
 
@@ -28201,10 +28304,6 @@ async function brickBesideRun() {
 
 const RUN_PLAN_ORIGIN_CHUNK = -2;
 
-function runPlanMm(ldu: number): number {
-  return (ldu - RUN_PLAN_ORIGIN_CHUNK * CHUNK_LDU) / LDU_PER_MM;
-}
-
 describe("selection groups with laid track", () => {
   it("shows plan listeners only the track rows a group nudge or delete of a user's brick and laid track leaves", async () => {
     const { editor, backend, container } = await brickBesideRun();
@@ -28232,8 +28331,8 @@ describe("selection groups with laid track", () => {
     editor.deleteSelection(0);
 
     const runEnds = (zLdu: number) => [
-      `Open end at (${runPlanMm(-24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #1`,
-      `Open end at (${runPlanMm(24 * STUD)} mm, ${runPlanMm(zLdu)} mm) on Train Track 9V Straight #3`,
+      `Open end at stud -24, ${zLdu / STUD} on Train Track 9V Straight #1`,
+      `Open end at stud 24, ${zLdu / STUD} on Train Track 9V Straight #3`,
     ];
 
     expect(before).toEqual(runEnds(0));
@@ -33876,7 +33975,7 @@ it("still refuses the user's wagons held in front of the user's caboose where th
   });
 }, 120_000);
 
-it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the layout module", async () => {
+it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train would run past the end of the track, with the layout module", async () => {
   const westEnd = -MY_LONG_RUN_EAST_END_X;
   const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
     westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
@@ -33892,7 +33991,7 @@ it("still refuses the user's wagons held behind the user's caboose where the use
   expect(editor.snapshot().engine.layout.state).toBe("loaded");
   expect({ ...held, trains: trainLabels(editor) }).toEqual({
     couples: null,
-    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
+    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 would run past the end of the track.`,
     trains: [MY_BLUE_CABOOSE_FILE],
   });
 }, 120_000);
@@ -36590,10 +36689,12 @@ async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
   );
 }
 
+const END_PLACE = / at stud -?[\d.]+, -?[\d.]+(?= on )/u;
+
 function openEndRows(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<ReadonlyArray<string>> {
   return issues
     .filter((issue) => issue.rule === "trackOpenEnd")
-    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .map((issue) => [issue.severity, issue.message.replace(END_PLACE, "")])
     .toSorted();
 }
 
@@ -36689,7 +36790,7 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
   const issues = plans.issues(planId);
   const ends = issues
     .filter((issue) => issue.rule === "trackOpenEnd")
-    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .map((issue) => [issue.severity, issue.message.replace(END_PLACE, "")])
     .toSorted();
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.filter((issue) => issue.severity === "warning").length;
@@ -36764,6 +36865,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   expect({
     inTheApp: plans.issues(planId).filter((issue) => issue.message.match(worldReference)).length,
     onTheSheet: problems.match(worldReference) ?? [],
+    fromTheWalls: problems.match(/[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu),
     numbered: [
       ...new Set(
         problems.match(/\d+ · (?:Train Track 9V Straight|my-yard-with-dead-end-sidings\.ldr)/gu),
@@ -36776,6 +36878,12 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   }).toEqual({
     inTheApp: 5,
     onTheSheet: [],
+    fromTheWalls: [
+      "89.6 cm from the left wall, 38.4 cm from the back wall",
+      "115.2 cm from the left wall, 38.4 cm from the back wall",
+      "89.6 cm from the left wall, 19.2 cm from the back wall",
+      "115.2 cm from the left wall, 19.2 cm from the back wall",
+    ],
     numbered: ["1 · my-yard-with-dead-end-sidings.ldr", "2 · Train Track 9V Straight"],
     uncheckedElements: [
       "1 · my-yard-with-dead-end-sidings.ldr has 4 part and colour pairs that can't be checked against real elements",
@@ -41108,6 +41216,43 @@ it("measures the tallest train from every train in the catalog, and again when a
   expect(tallest()?.heightLdu).toBeGreaterThanOrEqual((bundled?.heightLdu ?? 0) + BRICK_LDU);
 }, 180_000);
 
+async function tallestAfterRaisingWith(brushes: ReadonlyArray<string>) {
+  const { editor } = await startEditor([TALLEST_TRAIN]);
+  const tallest = () => editor.snapshot().track?.height.tallestTrain?.heightLdu ?? null;
+  let measured: number | null = null;
+  editor.chooseItem(TRACK_ITEM_ID);
+  for (const brush of brushes) {
+    const before = measured;
+    editor.chooseTrackBrush(brush);
+    editor.raiseTrack(1);
+    await vi.waitFor(() => expect(tallest()).not.toBe(before), { timeout: 60_000 });
+    measured = tallest();
+  }
+  return measured;
+}
+
+it("measures the tallest train again on the rail of the track system a user switches to", async () => {
+  const switched = await tallestAfterRaisingWith([NINE_VOLT_BRUSH, TWELVE_VOLT_BRUSH]);
+  const freshlyOpened = await tallestAfterRaisingWith([TWELVE_VOLT_BRUSH]);
+
+  expect(switched).toBe(freshlyOpened);
+}, 180_000);
+
+it("still measures the tallest train when a train import finishes while the first measurement loads the catalog's trains", async () => {
+  const fetcher = new HeldText(new BundleDirectoryFetcher(), (path) =>
+    path.includes(`/model-${TALLEST_TRAIN}.`),
+  );
+  const { container } = await startEditor([TALLEST_TRAIN], fetcher);
+  const meter = container.get(TALLEST_TRAIN_METER);
+  const measuring = meter.measure(TRACK_SYSTEM);
+  await vi.waitFor(() => expect(fetcher.held).toBe(1));
+  meter.invalidate();
+  fetcher.open();
+
+  expect((await measuring)?.model).toBe(TALLEST_TRAIN);
+  expect(meter.current()?.model).toBe(TALLEST_TRAIN);
+}, 60_000);
+
 function byPlace(a: { x: number; z: number }, b: { x: number; z: number }): number {
   return a.x - b.x || a.z - b.z;
 }
@@ -45221,11 +45366,14 @@ it("names the selection by the keys the plan's issues use, and follows a placeme
   const selectedBefore = editor.selectedPlacements();
   editor.moveSelectionBy(CHUNK_LDU, 0, 0);
   const after = issued();
+  const selectedAfter = editor.selectedPlacements();
+  const layers = container.get(LAYER_SERVICE);
+  for (const { id } of layers.table().layers) layers.setVisible(id, false);
+  editor.selectPlacements(after);
 
-  expect({ before: selectedBefore, after: editor.selectedPlacements() }).toEqual({
-    before,
-    after,
-  });
+  expect({ before: selectedBefore, after: selectedAfter }).toEqual({ before, after });
+  expect(editor.snapshot().selectionRefusal).toBe("1 part on hidden layers left out.");
+  expect(editor.placementsBox(after)).not.toBeNull();
   expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
 });
 
@@ -45335,7 +45483,7 @@ const AFTER_OVAL_SEAM: LduRect = {
   maxX: 200 * STUD,
   maxZ: 96 * STUD,
 };
-const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
+const SEAM_MOVE = /Move (?:the whole run )?(\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -45623,6 +45771,35 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision("builder")).not.toBe(revisionBefore);
     expect(regrouped.placements).toBe(2);
+  });
+
+  it("keeps a group's builder on copies of its models and says whose the group was when it is ungrouped", async () => {
+    const { editor, backend, owner } = await placedCottages();
+    boxSelect(editor, backend, [-200, -200], [600, 200]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Street", owner }, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(200, 800);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.cancelGesture();
+    const pasted = [0, 400].map((x) => {
+      selectAt(editor, backend, x, 800);
+      return editor.snapshot().selection?.labels;
+    });
+    editor.undo(0);
+    editor.cancelGesture();
+    selectAt(editor, backend, 0, 0);
+    editor.ungroupSelection(0);
+
+    expect({ pasted, note: editor.snapshot().selectionNote }).toEqual({
+      pasted: [
+        expect.objectContaining({ target: "model", owner }),
+        expect.objectContaining({ target: "model", owner }),
+      ],
+      note: "Street was Maria's. Set the owner again if the models still are.",
+    });
   });
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
