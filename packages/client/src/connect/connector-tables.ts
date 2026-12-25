@@ -20,7 +20,7 @@ export interface PlaceableConnectorTables {
   readonly table: KernelModelTable;
 }
 
-export type ConnectedPlaceable = Pick<Placeable, "id" | "partTransforms">;
+export type ConnectedPlaceable = Pick<Placeable, "id" | "partTransforms"> & Partial<Placeable>;
 
 export type ConnectorRecordSource = Pick<IPlaceableCatalog, "partConnectorRecord"> & {
   parts(): ReadonlyArray<{ readonly id: string }>;
@@ -88,7 +88,7 @@ export class ConnectorTables implements IConnectorTables {
     );
     const built = this.builds.adopt(records, (loaded) => this.tablesOf(used, loaded));
     return built.then(async (tables) => {
-      const table = await this.modelTables.table(tables.tables, placeable.partTransforms);
+      const table = await this.modelTables.load(placeable, tables.tables, this.catalog);
       const done = { ...tables, table };
       this.ready.set(placeable.id, done);
       return done;

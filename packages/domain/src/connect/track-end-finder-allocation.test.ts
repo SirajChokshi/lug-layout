@@ -32,8 +32,8 @@ const PLACED_STRAIGHTS = 4;
 const STRAIGHT_SPACING = 4 * STUD_LDU;
 const MOVES_PER_WINDOW = 100;
 const MOVE_WARM_WINDOWS = 40;
-const mating = new SnapMating(new SnapShapes());
 const tableKernel = freshLayoutKernel();
+const mating = new SnapMating(tableKernel.bindShapes(new SnapShapes()));
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const AROUND_THE_JOINT: SnapWindow = {
   x: 10 * STUD_LDU,

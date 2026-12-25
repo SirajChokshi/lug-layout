@@ -87,8 +87,8 @@ interface Spec {
 }
 
 const shapes = new SnapShapes();
-const mating = new SnapMating(shapes);
 const kernel = freshLayoutKernel();
+const mating = new SnapMating(kernel.bindShapes(shapes));
 
 function shape(caps: number, slide: boolean, sections: ReadonlyArray<Section>): number {
   return shapes.intern(
