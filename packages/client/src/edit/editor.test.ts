@@ -53107,7 +53107,7 @@ it("replaces every laid 9V straight with a plastic straight whose ends land exac
     selected: PLASTIC_STRAIGHT_PIECE,
   });
   expect(replacedSaid?.status).toBe("partly-applied");
-  expect(replacedSaid?.detail).toContain(`${LOCOMOTIVE_LABEL} stands on this track`);
+  expect(replacedSaid?.detail).toContain(`${LOCOMOTIVE_NAME} stands on this track`);
   expect(undone).toEqual({ ...laid, selected: STRAIGHT_PIECE });
   expect(redone).toEqual(replaced);
   expect(unmatched).toEqual(replaced);
