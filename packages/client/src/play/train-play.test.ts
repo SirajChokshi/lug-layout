@@ -1,5 +1,5 @@
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
-import { INDEXED_DB } from "@brr/storage";
+import { INDEXED_DB, WORLD_REPOSITORY } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
@@ -7,7 +7,7 @@ import { placeAt, startAimedEditor } from "../edit/aimed-editor.test-support.ts"
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { EDITOR_CAMERA, RAIL_YARD, SIM_CLIENT, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR_CAMERA, RAIL_YARD, SIM_CLIENT, TRAIN_PLAY, WORLD_SESSION } from "../tokens.ts";
 
 const TRACK = trackToolId("ldraw:74746");
 const LOCOMOTIVE = "omr:10133-1";
@@ -20,6 +20,7 @@ const LEFT_VIEW = {
   yaw: 1,
   pitch: 0.8,
 };
+const HOME_VIEW = { ...LEFT_VIEW, targetX: 0, targetZ: 0 };
 const GLIDE_MS = 5000;
 const FRAME_MS = 1000 / 60;
 const FULL_SPEED_LDU_PER_S = 400;
@@ -56,7 +57,7 @@ async function playableWorld(raisedPlates = 0) {
   const world = editor.snapshot().world?.id ?? "";
   const play = container.get(TRAIN_PLAY);
   const camera = container.get(EDITOR_CAMERA);
-  return { sim, editor, world, play, camera, yard: container.get(RAIL_YARD) };
+  return { container, sim, editor, world, play, camera, yard: container.get(RAIL_YARD) };
 }
 
 function drawnFrames(sim: InThreadSim, camera: IEditorCamera): (count: number) => void {
@@ -136,6 +137,32 @@ it.each(["cab", "chase"] as const)(
       derailed: true,
       lookedBack: [],
     });
+  },
+  TIMEOUT_MS,
+);
+
+it.each(["orbit", "plan"] as const)(
+  "saves the view Play was entered from while its camera goes with the train, so a tab closed in Play opens the world where the builder left it, entered from the %s view",
+  async (viewMode) => {
+    const { container, sim, play, camera } = await playableWorld();
+    camera.restoreView(LEFT_VIEW);
+    camera.setMode(viewMode);
+    camera.frame(performance.now());
+    camera.frame(performance.now() + GLIDE_MS);
+    const left = camera.storedView();
+    const draw = drawnFrames(sim, camera);
+    await play.start();
+    play.setCamera("cab");
+    draw(FRAMES_TO_SETTLE);
+    const save = vi.spyOn(container.get(WORLD_REPOSITORY), "save");
+    container.get(WORLD_SESSION).pollCamera();
+    await vi.waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 10_000 });
+    const saved = save.mock.lastCall?.[1].header.view;
+    play.stop();
+    draw(FRAMES_TO_SETTLE);
+    expect({ saved, afterPlay: camera.storedView() }).toEqual({ saved: left, afterPlay: left });
+    camera.restoreView(HOME_VIEW);
+    expect(camera.storedView()).not.toEqual(left);
   },
   TIMEOUT_MS,
 );

@@ -340,6 +340,7 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "idle") return;
     this.session++;
     this.enteredView = this.editorCamera.captureView();
+    this.editorCamera.storeInstead(this.enteredView);
     this.editor.chooseItem(null);
     this.update({ ...this.kept(), status: "waiting" });
     await this.startWhenReady(this.session);
@@ -519,6 +520,7 @@ export class TrainPlay implements ITrainPlay {
     this.halt();
     const view = this.enteredView;
     this.enteredView = null;
+    this.editorCamera.storeInstead(null);
     if (view) this.editorCamera.resumeView(view);
     this.update(this.kept());
   }
