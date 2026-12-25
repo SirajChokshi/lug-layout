@@ -33,11 +33,13 @@ import {
   shardEntry,
   shardName,
   worldManifest,
+  worldNotes,
   worldShards,
   worldShardsV1,
   type ConsistRecordV1,
   type ImportedFile,
   type LayerRecordV2,
+  type NoteRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -190,7 +192,7 @@ class BaseplateWorld implements IEditedWorld {
     return this.world.size;
   }
 
-  place(column: number): AppliedEdit {
+  place(column: number, layer = 0): AppliedEdit {
     const x = column * BASEPLATE_LDU;
     const edit = this.history.place({
       refId: 0,
@@ -199,7 +201,7 @@ class BaseplateWorld implements IEditedWorld {
       z: 0,
       yPlates: 0,
       rot: 0,
-      layer: 0,
+      layer,
       group: null,
     });
     this.placed.push(...edit.changes.map((change) => change.placement));
@@ -5415,5 +5417,112 @@ describe("worlds and models left unreachable", () => {
       firstShown: "saving",
       last: "saved",
     });
+  });
+});
+
+const OTHER_SHARD_COLUMN = 8;
+
+class NotedYard extends ModelYard {
+  private notes: ReadonlyArray<NoteRecordV2> = [];
+
+  write(text: string): void {
+    this.notes = worldNotes(LABELS).map(({ owner: _owner, ...note }) => ({ ...note, text }));
+  }
+
+  override contents(): WorldContents {
+    return { ...super.contents(), notes: this.notes };
+  }
+}
+
+async function sceneryYard(storage?: IndexedDbTab["storage"]) {
+  const origin = new IDBFactory();
+  const edited = new NotedYard();
+  const tab = await sessionOnIndexedDb({ origin, edited, ...(storage ? { storage } : {}) });
+  const { session, layers } = tab;
+  const withoutScenery = layers.table();
+  const scenery = layers.create("Scenery", "parts");
+  if (!scenery.ok) throw new Error("the Scenery layer wasn't created");
+  session.documentEdited();
+  session.placementsEdited(edited.place(0, scenery.value));
+  await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const undoScenery = (): void => {
+    session.placementsEdited(edited.undo());
+    layers.restore(withoutScenery);
+    session.documentEdited();
+  };
+  return { ...tab, origin, edited, id: session.view().world?.id ?? "", undoScenery };
+}
+
+describe("saving", () => {
+  it("leaves a world that opens again after every save when a layer and what's on it are undone while a save is still storing a model file", async () => {
+    const { session, edited, repository, id, undoScenery } = await sceneryYard();
+    const { shed, bytes } = await shedArchive(repository);
+    await session.addKitFile(bytes);
+    edited.inUse.push(shed.sha256);
+    const putImportedFiles = repository.putImportedFiles.bind(repository);
+    const storing = Promise.withResolvers<void>();
+    const storesFile = vi
+      .spyOn(repository, "putImportedFiles")
+      .mockImplementationOnce(async (files) => {
+        await storing.promise;
+        return putImportedFiles(files);
+      });
+    const save = repository.save.bind(repository);
+    const opensAfterSave: Array<number | ReadonlyArray<Issue>> = [];
+    vi.spyOn(repository, "save").mockImplementation(async (...args) => {
+      const summary = await save(...args);
+      opensAfterSave.push(await placementsStoredIn(repository, id));
+      return summary;
+    });
+
+    session.placementsEdited(edited.place(OTHER_SHARD_COLUMN));
+    await vi.waitFor(() => expect(storesFile).toHaveBeenCalled());
+    session.placementsEdited(edited.undo());
+    undoScenery();
+    storing.resolve();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect(opensAfterSave).toEqual([2, 0]);
+  });
+
+  it("stores a world the browser cleared again at once when a layer and what's on it are undone while its model files are being stored", async () => {
+    const { session, repository, id, origin, undoScenery } = await sceneryYard(watchingNothing);
+    const saves: Array<string | undefined> = [];
+    session.subscribe(() => saves.push(session.view().world?.save));
+    await deletedDatabase(origin, worldDatabaseName(id));
+    vi.spyOn(repository, "putImportedFiles").mockImplementationOnce(async () => undoScenery());
+
+    session.documentEdited();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect(saves).not.toContain("failed");
+    expect(await placementsStoredIn(repository, id)).toBe(0);
+  });
+
+  it("stores a note changed back while a world the browser cleared is being stored again", async () => {
+    const { session, edited, repository, id, origin } = await sceneryYard(watchingNothing);
+    const write = (text: string): void => {
+      edited.write(text);
+      session.notesEdited();
+    };
+    write("Station");
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await deletedDatabase(origin, worldDatabaseName(id));
+    const save = repository.save.bind(repository);
+    vi.spyOn(repository, "save").mockImplementationOnce((...args) => {
+      write("Yard");
+      return save(...args);
+    });
+    const restore = repository.restore.bind(repository);
+    vi.spyOn(repository, "restore").mockImplementationOnce((...args) => {
+      write("Station");
+      return restore(...args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    const stored = await repository.read(id);
+    expect(stored.ok && worldNotes(stored.value.notes)).toMatchObject([{ text: "Station" }]);
   });
 });

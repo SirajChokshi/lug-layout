@@ -1765,6 +1765,7 @@ export class WorldSession implements IWorldSession {
     const noteChange = notesWereDirty
       ? this.savedNotes.change(contents.notes)
       : { put: [], drop: [] };
+    const header = this.header(current);
     const cameraWasDirty = this.cameraDirty;
     const consistsWereDirty = this.consistsDirty;
     const documentWasDirty = this.documentDirty;
@@ -1784,7 +1785,7 @@ export class WorldSession implements IWorldSession {
       let restored = false;
       const { id } = current;
       const worldChange = {
-        header: this.header(current),
+        header,
         put: change.put,
         drop: change.drop,
         putNotes: noteChange.put,
@@ -1802,7 +1803,7 @@ export class WorldSession implements IWorldSession {
         .finally(() => {
           this.contentSaving = false;
         });
-      this.savedNotes.accept(noteChange);
+      if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       void this.checkStorageKept();
       const rewritten =
@@ -2944,6 +2945,7 @@ export class WorldSession implements IWorldSession {
       throw this.deletedWorldError(id, current.name);
     }
     const whole = this.wholeWorld();
+    const header = this.header(current);
     await this.storeModelFiles(
       [...referencedImports(whole.shards, whole.consists)].flatMap(
         (sha256) => this.heldFile(sha256) ?? [],
@@ -2953,8 +2955,9 @@ export class WorldSession implements IWorldSession {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
     const summary = await this.withRoomToStore(() =>
-      this.repository.restore(id, this.header(current), whole.shards, whole.notes),
+      this.repository.restore(id, header, whole.shards, whole.notes),
     );
+    this.savedNotes.reset(whole.notes);
     this.restoringWorld = id;
     try {
       this.sheetSets.storeAgain();
