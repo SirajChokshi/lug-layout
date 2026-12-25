@@ -12938,7 +12938,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
       "realElementsUnverifiable",
       "warning",
       false,
-      "has 8 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 3660 in Red ×2 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
+      "has 7 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
     ],
   ];
 
