@@ -2,23 +2,28 @@ import {
   lowestFreeName,
   mmRectInWorld,
   roomOriginCentredOn,
+  type EndMark,
   type LduRect,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
   type TableTop,
   type TableType,
+  type TrackEndPoint,
 } from "@brr/domain";
 import type { IPlanService, PlanPatch, TableTypeInput } from "../../plan/plan-service.ts";
 import { planTally, planVerdict, planVerdictText } from "../../plan/plan-verdict.ts";
 import { shortTableTypes, tableShortText } from "../../plan/table-owned.ts";
-import { PLAN_SERVICE, TALLEST_TRAIN } from "../../tokens.ts";
+import { CONTRIBUTOR_ROSTER, PLAN_SERVICE } from "../../tokens.ts";
 import { chosen } from "../editor-choice.test-support.ts";
 import {
   STUD,
+  aimed,
   below,
   pick,
   settled,
+  snapshotWhen,
+  sortedJson,
   spot,
   type Ground,
   type WalkFamily,
@@ -78,6 +83,24 @@ type TableStep =
       readonly joint: number;
       readonly oneTop: boolean;
     }
+  | {
+      readonly op: "own-table";
+      readonly plan: number;
+      readonly table: number;
+      readonly builder: number | null;
+    }
+  | {
+      readonly op: "mark-end";
+      readonly plan: number;
+      readonly end: number;
+      readonly kind: EndMark | null;
+    }
+  | {
+      readonly op: "mark-loop";
+      readonly plan: number;
+      readonly loop: number;
+      readonly isolated: boolean;
+    }
   | { readonly op: "add-fixture"; readonly plan: number; readonly list: Fixture }
   | {
       readonly op: "set-fixture";
@@ -118,6 +141,9 @@ const TABLE_OPS: ReadonlySet<string> = new Set([
   "delete-plan",
   "follow-plan",
   "join-tables",
+  "own-table",
+  "mark-end",
+  "mark-loop",
   "add-fixture",
   "set-fixture",
   "remove-fixture",
@@ -172,6 +198,25 @@ function topsOf(plans: IPlanService, region: PlanRegion): ReadonlyArray<TableTop
   return plans.regionView(region.id).tables.toSorted(byPlace);
 }
 
+function endsToMark(plans: IPlanService, region: PlanRegion): ReadonlyArray<TrackEndPoint> {
+  return [
+    ...plans.issues(region.id).flatMap(({ end }) => (end ? [end] : [])),
+    ...plans.markedEnds(region.id),
+  ]
+    .map(({ x, z }) => ({ x, z }))
+    .toSorted((a, b) => a.x - b.x || a.z - b.z);
+}
+
+function loopsToMark(plans: IPlanService, region: PlanRegion, isolated: boolean) {
+  return (
+    isolated
+      ? plans.issues(region.id).flatMap(({ loop }) => (loop ? [loop] : []))
+      : plans.isolatedLoops(region.id)
+  )
+    .map(({ pieces }) => pieces)
+    .toSorted((a, b) => (sortedJson(a) < sortedJson(b) ? -1 : 1));
+}
+
 function followed(plans: IPlanService): PlanRegion | null {
   const id = plans.activePlanId();
   return plans.plans().find((region) => region.id === id) ?? null;
@@ -179,8 +224,7 @@ function followed(plans: IPlanService): PlanRegion | null {
 
 function drag(session: WalkSession, from: Ground, to: Ground): void {
   const { editor, backend } = session;
-  backend.aim(...from);
-  editor.pointerMove(0, 0);
+  aimed(session, from);
   if (!editor.dragStart(0, 0)) return;
   backend.aim(...to);
   editor.dragMove(0, 0);
@@ -189,8 +233,7 @@ function drag(session: WalkSession, from: Ground, to: Ground): void {
 
 function hovered(session: WalkSession, top: TableTop): void {
   const { minX, maxX, minZ, maxZ } = top.surface;
-  session.backend.aim((minX + maxX) / 2, (minZ + maxZ) / 2);
-  session.editor.pointerMove(0, 0);
+  aimed(session, [(minX + maxX) / 2, (minZ + maxZ) / 2]);
 }
 
 function grabbed(top: TableTop, grab: Grab): Ground {
@@ -214,12 +257,16 @@ function grabbed(top: TableTop, grab: Grab): Ground {
   }
 }
 
-async function filled(session: WalkSession, model: string, lay: () => void): Promise<void> {
+async function filled(
+  session: WalkSession,
+  model: string,
+  lay: () => Promise<void> | void,
+): Promise<void> {
   const { editor } = session;
   const item = session.items.get(model);
   if (item === undefined) return;
   await chosen(editor, item);
-  lay();
+  await lay();
   await settled(editor);
   editor.chooseItem(null);
 }
@@ -315,6 +362,24 @@ async function apply(session: WalkSession, step: TableStep): Promise<void> {
       if (region && joint) plans.joinTables(region.id, joint.low, joint.high, step.oneTop);
       return;
     }
+    case "own-table": {
+      const top = region && topsOf(plans, region)[step.table];
+      if (!region || !top) return;
+      const builders = session.container.get(CONTRIBUTOR_ROSTER).contributors();
+      const owner = step.builder === null ? null : builders[step.builder]?.id;
+      if (owner !== undefined) plans.setTableOwner(region.id, top.id, owner);
+      return;
+    }
+    case "mark-end": {
+      const end = region && endsToMark(plans, region)[step.end];
+      if (region && end) plans.markEnd(region.id, end, step.kind);
+      return;
+    }
+    case "mark-loop": {
+      const loop = region && loopsToMark(plans, region, step.isolated)[step.loop];
+      if (region && loop) plans.markLoopIsolated(region.id, loop, step.isolated);
+      return;
+    }
     case "add-fixture": {
       if (!region) return;
       const { rooms, obstacles, roomWidthMm, roomDepthMm } = region.footprint;
@@ -362,9 +427,12 @@ async function apply(session: WalkSession, step: TableStep): Promise<void> {
       return;
     }
     case "fill-tables":
-      await filled(session, step.model, () => {
+      await filled(session, step.model, async () => {
         for (let turn = 0; turn < step.turns; turn++) editor.rotate(0);
+        const before = editor.snapshot().lastFill;
         editor.fillTables(0);
+        if (plans.activePlanId() === null) return;
+        await snapshotWhen(editor, ({ lastFill }) => lastFill !== before);
       });
       return;
     case "fill-area":
@@ -381,9 +449,10 @@ function span(random: () => number): number {
   return pick(TABLE_SPANS, random) * GRID;
 }
 
-function shift(random: () => number): Ground {
+function shift(grab: Grab, random: () => number): Ground {
   const along = pick(SHIFTS, random) * GRID;
-  return random() < 0.5 ? [along, 0] : [0, along];
+  const acrossX = grab === "middle" ? random() < 0.5 : grab === "minX" || grab === "maxX";
+  return acrossX ? [along, 0] : [0, along];
 }
 
 function openGround(tops: ReadonlyArray<TableTop>, random: () => number): Ground {
@@ -422,6 +491,30 @@ function typePatch(random: () => number): TypePatch {
   return { widthMm: pick(TYPE_SIDES_MM, random), depthMm: pick(TYPE_SIDES_MM, random) };
 }
 
+function markStep(
+  plans: IPlanService,
+  regions: ReadonlyArray<PlanRegion>,
+  random: () => number,
+): TableStep | null {
+  const markable = regions.flatMap((region, plan): ReadonlyArray<TableStep> => [
+    ...endsToMark(plans, region).map((_, end) => ({
+      op: "mark-end" as const,
+      plan,
+      end,
+      kind: pick<EndMark | null>(["continues", "dead-end", null], random),
+    })),
+    ...[true, false].flatMap((isolated) =>
+      loopsToMark(plans, region, isolated).map((_, loop) => ({
+        op: "mark-loop" as const,
+        plan,
+        loop,
+        isolated,
+      })),
+    ),
+  ]);
+  return markable.length > 0 ? pick(markable, random) : null;
+}
+
 function planStep(
   plans: IPlanService,
   regions: ReadonlyArray<PlanRegion>,
@@ -442,7 +535,9 @@ function planStep(
           : pick(LIMITS_MM, random);
     return { op: "set-plan", plan: any, field, value };
   }
-  if (roll < 0.32) return { op: "delete-plan", plan: any };
+  if (roll < 0.28) return { op: "delete-plan", plan: any };
+  const marked = markStep(plans, regions, random);
+  if (roll < 0.4 && marked !== null) return marked;
   const jointed = regions.flatMap((region, index) =>
     plans.tableJoints(region.id).length > 0 ? [index] : [],
   );
@@ -489,7 +584,7 @@ function tableStep(
   if (roll < 0.4 && followedTops.length > 0) {
     const table = below(random, followedTops.length);
     const grab = pick<Grab>(["middle", "middle", "minX", "maxX", "minZ", "maxZ"], random);
-    return { op: "drag-table", table, grab, by: shift(random) };
+    return { op: "drag-table", table, grab, by: shift(grab, random) };
   }
   const plan = below(random, regions.length);
   const region = regions[plan];
@@ -506,7 +601,10 @@ function tableStep(
           MM_PER_GRID;
     return { op: "set-table", plan, table, field, value };
   }
-  if (roll < 0.8) return { op: "turn-table", plan, table, tool };
+  if (roll < 0.66) {
+    return { op: "own-table", plan, table, builder: random() < 0.7 ? below(random, 2) : null };
+  }
+  if (roll < 0.82) return { op: "turn-table", plan, table, tool };
   return { op: "remove-table", plan, table, tool };
 }
 
@@ -603,6 +701,7 @@ function planShown(plans: IPlanService, region: PlanRegion) {
   const view = plans.regionView(region.id);
   const { footprint } = region;
   const numbered = new Map(view.tables.map((top) => [top.number, rectText(top.surface)]));
+  const owners = new Map(footprint.tables.map(({ id, owner }) => [id, owner]));
   const tableAt = (number: number): string => numbered.get(number) ?? `no table ${number}`;
   return {
     name: region.name,
@@ -613,7 +712,7 @@ function planShown(plans: IPlanService, region: PlanRegion) {
       .toSorted(byPlace)
       .map(
         (top) =>
-          `${top.number} ${top.name} ${rectText(top.surface)} ${top.heightMm} mm ${typeNamed(types, top.typeId)}`,
+          `${top.number} ${top.name} ${rectText(top.surface)} ${top.heightMm} mm ${typeNamed(types, top.typeId)} ${owners.get(top.id) ?? "no owner"}`,
       ),
     rooms: footprint.rooms.map(
       (room) => `${room.name} ${rectText(mmRectInWorld(region, room.rect))}`,
@@ -636,7 +735,10 @@ function planShown(plans: IPlanService, region: PlanRegion) {
       .markedEnds(region.id)
       .map((mark) => JSON.stringify(mark))
       .toSorted(),
-    isolatedLoops: plans.isolatedLoops(region.id).length,
+    isolatedLoops: plans
+      .isolatedLoops(region.id)
+      .map((loop) => sortedJson(loop))
+      .toSorted(),
     verdict: planVerdictText(planVerdict(plans, region.id)),
     tally: planTally(plans, region.id),
     inside: plans.insideCount(region.id),
@@ -671,10 +773,7 @@ const MEASURING_ROUND_MS = 20;
 
 async function settle(session: WalkSession): Promise<void> {
   const plans = plansOf(session);
-  const tallest = session.container.get(TALLEST_TRAIN);
-  const raised = session.editor.dump().laidTrack.some((piece) => piece.yPlates > 0);
   const measuring = (): boolean =>
-    (raised && tallest.current() === null) ||
     plans.plans().some((region) => plans.unmeasuredCount(region.id) > 0);
   for (let round = 0; round < MEASURING_ROUNDS && measuring(); round++) {
     await new Promise((resolve) => setTimeout(resolve, MEASURING_ROUND_MS));

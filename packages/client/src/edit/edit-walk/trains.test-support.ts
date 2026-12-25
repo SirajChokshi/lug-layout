@@ -7,14 +7,17 @@ import { InThreadSim } from "../../sim/in-thread-sim.test-support.ts";
 import { RAIL_YARD, SIM_CLIENT, TRAIN_PLAY } from "../../tokens.ts";
 import { trainLabel } from "../../trains/rail-yard.ts";
 import { chosen } from "../editor-choice.test-support.ts";
-import { NDC_SPAN_LDU } from "../headless-editor.test-support.ts";
 import { trackToolId } from "../track-edit-session.ts";
 import {
   STUD,
   below,
+  boxSelected,
+  byPlace,
   importedItem,
   itemOf,
   pick,
+  pressedAt,
+  railSpots,
   settled,
   spot,
   type Ground,
@@ -115,11 +118,6 @@ function vehicleOf(session: WalkSession, vehicle: string): string {
   return vehicle === WAGONS_FILE ? itemOf(session, vehicle) : vehicle;
 }
 
-function aimed(session: WalkSession, [x, z]: Ground): void {
-  session.backend.aim(x, z);
-  session.editor.pointerMove(0, 0);
-}
-
 function clicked(session: WalkSession, at: Ground, clicks: Clicks): string | null {
   const { editor, backend } = session;
   editor.chooseItem(null);
@@ -166,8 +164,7 @@ async function apply(session: WalkSession, step: TrainStep): Promise<void> {
     case "train-set":
       await chosen(editor, vehicleOf(session, step.vehicle));
       if (step.turned) editor.rotate(0, 1);
-      aimed(session, step.at);
-      editor.click(0, 0, 0);
+      pressedAt(session, step.at);
       await settled(editor);
       editor.chooseItem(null);
       return;
@@ -207,30 +204,14 @@ async function apply(session: WalkSession, step: TrainStep): Promise<void> {
       }
       return;
     case "train-remove":
-      if (editor.snapshot().trains[step.listed]?.onRails === false) {
-        editor.removeTrain(step.listed, 0);
-      }
+      if (editor.snapshot().trains[step.listed]) editor.removeTrain(step.listed, 0);
       return;
-    case "train-box": {
-      const centre: Ground = [(step.from[0] + step.to[0]) / 2, (step.from[1] + step.to[1]) / 2];
-      const corner = ([x, z]: Ground): Ground => [
-        (x - centre[0]) / NDC_SPAN_LDU,
-        (centre[1] - z) / NDC_SPAN_LDU,
-      ];
-      editor.chooseItem(null);
-      backend.aim(...centre);
-      if (editor.selectDragStart(...corner(step.from), false) !== "box") {
-        editor.cancelGesture();
-        editor.selectDragEnd(...corner(step.from), 0);
-        return;
-      }
-      editor.selectDragMove(...corner(step.to));
-      editor.selectDragEnd(...corner(step.to), 0);
+    case "train-box":
+      boxSelected(session, step.from, step.to);
       if (step.act === "move") editor.moveSelectionBy(step.by[0], step.by[1], 0);
       if (step.act === "turn") editor.rotate(0, 1);
       if (step.act === "delete") editor.deleteSelection(0);
       return;
-    }
     case "train-play":
       await played(session, step.ticks, step.speed);
       return;
@@ -249,17 +230,7 @@ interface Standing {
 function standing(session: WalkSession): ReadonlyArray<Standing> {
   return [...session.backend.vehicles.values()]
     .map(([x = 0, , z = 0, yaw = 0]) => ({ at: [Math.round(x), Math.round(z)] as const, yaw }))
-    .toSorted((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.yaw - b.yaw);
-}
-
-function railSpots(session: WalkSession): ReadonlyArray<Ground> {
-  return session.editor
-    .trackRoutes()
-    .map(
-      ({ from, to }) =>
-        [Math.round((from.xLdu + to.xLdu) / 2), Math.round((from.zLdu + to.zLdu) / 2)] as const,
-    )
-    .toSorted((a, b) => a[0] - b[0] || a[1] - b[1]);
+    .toSorted((a, b) => byPlace(a.at, b.at) || a.yaw - b.yaw);
 }
 
 function inYard([, z]: Ground): boolean {
@@ -333,8 +304,6 @@ function next(session: WalkSession, random: () => number): TrainStep | null {
   const some = stood.length > 0 ? pick(stood, random) : null;
   const coupled = coupledVehicles(session);
   const roll = random();
-  const offRails = trains.findIndex((train) => !train.onRails);
-  if (offRails >= 0 && roll < 0.3) return { op: "train-remove", listed: offRails };
   if (some === null || roll < 0.2) {
     const where = random();
     return {
@@ -377,8 +346,9 @@ function next(session: WalkSession, random: () => number): TrainStep | null {
       ? { op: "train-shift", at: vehicle.at, toward: end }
       : { op: "train-uncouple", at: vehicle.at, side: end };
   }
-  if (roll < 0.73) return { op: "train-delete", at: some.at, clicks };
-  if (roll < 0.8 && trains.length > 0) {
+  if (roll < 0.7) return { op: "train-delete", at: some.at, clicks };
+  if (roll < 0.73) return { op: "train-remove", listed: below(random, trains.length) };
+  if (roll < 0.8) {
     return { op: "train-rename", listed: below(random, trains.length), name: pick(NAMES, random) };
   }
   if (roll < 0.92) {

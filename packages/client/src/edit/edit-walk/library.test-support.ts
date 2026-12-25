@@ -1,12 +1,15 @@
 import { readZip, writeStoredZip, type ZipEntry } from "@brr/storage/zip";
 import { chosen } from "../editor-choice.test-support.ts";
 import {
+  LICENSE,
   STUD,
   below,
   broughtIn,
+  copies,
   importedItem,
   modelFile,
   pick,
+  pressedAt,
   settled,
   snapshotWhen,
   spot,
@@ -55,7 +58,7 @@ const NATURES: Readonly<Record<LibraryStep["op"], StepNature>> = {
   "owned-parts": { opensWorld: null, changesLibrary: false },
   swap: { opensWorld: null, changesLibrary: false },
   "take-out": { opensWorld: null, changesLibrary: false },
-  kit: { opensWorld: null, changesLibrary: false },
+  kit: { opensWorld: null, changesLibrary: true },
   "import-layout": { opensWorld: null, changesLibrary: true },
   "add-world": { opensWorld: null, changesLibrary: false },
   "new-world": { opensWorld: "same", changesLibrary: false },
@@ -68,7 +71,6 @@ function isLibraryStep(step: WalkStep): step is LibraryStep {
   return Object.hasOwn(NATURES, step.op);
 }
 
-const LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const UNTURNED = "1 0 0 0 1 0 0 0 1";
 const SHED = "walk-shed.ldr";
 const PLATFORM = "walk-platform.mpd";
@@ -132,9 +134,12 @@ function layoutFile(): Uint8Array {
     "1 16 100 0 20 0 0 1 0 1 0 -1 0 0 walk-tower.ldr",
     `1 16 -100 -4 0 ${UNTURNED} walk-tower.ldr`,
     `1 16 0 0 0 ${UNTURNED} walk-tower.ldr`,
+    `1 16 300 0 0 ${UNTURNED} walk-sign.ldr`,
     "0 FILE walk-tower.ldr",
     `1 1 0 0 0 ${UNTURNED} 3001.dat`,
     `1 2 0 -24 0 ${UNTURNED} 3001.dat`,
+    "0 FILE walk-sign.ldr",
+    "0 A sign, not built yet",
   ]);
 }
 
@@ -163,18 +168,8 @@ function ownModels(session: WalkSession): ReadonlyArray<string> {
     .toSorted();
 }
 
-function copiesOf(session: WalkSession, items: Iterable<string>) {
-  return session.editor
-    .placedCopies(new Set(items))
-    .toSorted((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : a.x - b.x || a.z - b.z));
-}
-
-function copies(session: WalkSession) {
-  return copiesOf(session, session.items.values());
-}
-
 function platformCopies(session: WalkSession) {
-  return copiesOf(
+  return copies(
     session,
     [...session.items].flatMap(([key, item]) => (key.startsWith(`${PLATFORM}#`) ? [item] : [])),
   );
@@ -191,11 +186,9 @@ function historyIsEmpty(session: WalkSession): boolean {
   return undoDepth === 0 && redoDepth === 0;
 }
 
-async function clickedAt(session: WalkSession, [x, z]: Ground): Promise<void> {
-  const { editor, backend } = session;
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+async function clickedAt(session: WalkSession, at: Ground): Promise<void> {
+  const { editor } = session;
+  pressedAt(session, at);
   await settled(editor);
   editor.chooseItem(null);
 }
@@ -302,19 +295,18 @@ async function apply(session: WalkSession, step: LibraryStep): Promise<void> {
     }
     case "kit": {
       const all = copies(session);
+      for (const { id } of editor.snapshot().kits) await editor.removeKit(id);
       editor.chooseItem(null);
       editor.selectPlacements(step.copies.flatMap((index) => all[index]?.key ?? []));
       if (editor.snapshot().selection === null) return;
-      const earlier = new Set(editor.snapshot().kits.map((kit) => kit.id));
       await editor.saveKit(step.name, "personal");
-      const kit = editor.snapshot().kits.find((saved) => !earlier.has(saved.id));
+      const [kit] = editor.snapshot().kits;
       if (kit === undefined) return;
       if (await editor.placeKit(kit.id)) {
         await settled(editor);
         await clickedAt(session, step.at);
       }
       editor.chooseItem(null);
-      await editor.removeKit(kit.id);
       return;
     }
     case "import-layout": {

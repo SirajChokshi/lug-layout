@@ -1,11 +1,15 @@
 import { chosen } from "../editor-choice.test-support.ts";
 import {
   STUD,
+  aimed,
   below,
+  boxSelected,
+  copies,
   importedItem,
   itemOf,
   modelFile,
   pick,
+  pressedAt,
   settled,
   spot,
   type Ground,
@@ -74,25 +78,13 @@ interface Copy {
   readonly z: number;
 }
 
-function copies(session: WalkSession) {
-  return session.editor
-    .placedCopies(new Set(session.items.values()))
-    .toSorted((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : a.x - b.x || a.z - b.z));
-}
-
-function aimed(session: WalkSession, [x, z]: Ground): void {
-  session.backend.aim(x, z);
-  session.editor.pointerMove(0, 0);
-}
-
 async function apply(session: WalkSession, step: ModelStep): Promise<void> {
   const { editor, backend } = session;
   switch (step.op) {
     case "place":
       await chosen(editor, itemOf(session, step.model));
       for (let turn = 0; turn < step.turns; turn++) editor.rotate(0);
-      aimed(session, step.at);
-      editor.click(0, 0, 0);
+      pressedAt(session, step.at);
       await settled(editor);
       editor.chooseItem(null);
       return;
@@ -104,24 +96,16 @@ async function apply(session: WalkSession, step: ModelStep): Promise<void> {
     }
     case "click":
       editor.chooseItem(null);
-      aimed(session, step.at);
-      editor.click(0, 0, 0);
+      pressedAt(session, step.at);
       return;
     case "toggle":
       editor.chooseItem(null);
       backend.aim(...step.at);
       editor.toggleSelected(0, 0);
       return;
-    case "box": {
-      editor.chooseItem(null);
-      backend.aim(...step.from);
-      const kind = editor.selectDragStart(0, 0, false);
-      if (kind === null) return;
-      backend.aim(...step.to);
-      editor.selectDragMove(0, 0);
-      editor.selectDragEnd(0, 0, 0);
+    case "box":
+      boxSelected(session, step.from, step.to);
       return;
-    }
     case "select-all":
       editor.chooseItem(null);
       editor.selectAll();
@@ -153,25 +137,21 @@ async function apply(session: WalkSession, step: ModelStep): Promise<void> {
     case "paste":
       editor.copySelection();
       editor.pasteClipboard();
-      aimed(session, step.at);
-      editor.click(0, 0, 0);
+      pressedAt(session, step.at);
       await settled(editor);
       editor.chooseItem(null);
       return;
     case "more":
       editor.placeMoreLikeSelection(0);
-      aimed(session, step.at);
-      editor.click(0, 0, 0);
+      pressedAt(session, step.at);
       await settled(editor);
       editor.chooseItem(null);
       return;
     case "drag": {
       editor.chooseItem(null);
-      backend.aim(...step.from);
-      const kind = editor.selectDragStart(0, 0, false);
-      if (kind === null) return;
-      backend.aim(...step.to);
-      editor.pointerMove(0, 0);
+      pressedAt(session, step.from);
+      if (editor.selectDragStart(0, 0, false) === null) return;
+      aimed(session, step.to);
       editor.selectDragMove(0, 0);
       editor.selectDragEnd(0, 0, 0);
       return;
@@ -212,8 +192,11 @@ function next(session: WalkSession, random: () => number): ModelStep | null {
   if (roll < 0.4) return { op: "click", at: random() < 0.8 ? [some.x, some.z] : spot(random) };
   if (roll < 0.44) return { op: "toggle", at: [some.x, some.z] };
   if (roll < 0.47) {
-    const from = near(some, random);
-    return { op: "box", from, to: [from[0] + 16 * STUD, from[1] + 16 * STUD] };
+    const west: Ground = [some.x - 12 * STUD, some.z - 12 * STUD];
+    const east: Ground = [some.x + 20 * STUD, some.z + 20 * STUD];
+    return random() < 0.5
+      ? { op: "box", from: west, to: east }
+      : { op: "box", from: east, to: west };
   }
   if (roll < 0.48) return { op: "select-all" };
   if (!selected) return { op: "pick", copies: [below(random, placed.length)] };

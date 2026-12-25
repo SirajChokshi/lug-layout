@@ -10,7 +10,9 @@ import {
 } from "../../tokens.ts";
 import {
   STUD,
+  aimed,
   below,
+  copies,
   pick,
   sortedJson,
   spot,
@@ -83,8 +85,7 @@ type NoteStep =
       readonly name: string | null;
       readonly color: string | null;
     }
-  | { readonly op: "event-details"; readonly draft: EventDraft }
-  | { readonly op: "dismiss-notes" };
+  | { readonly op: "event-details"; readonly draft: EventDraft };
 
 const OFF_THE_RECORD_OPS: ReadonlySet<string> = new Set(["builder", "own-new"]);
 const NOTE_OPS: ReadonlySet<string> = new Set([
@@ -101,7 +102,6 @@ const NOTE_OPS: ReadonlySet<string> = new Set([
   "ruled-model",
   "own",
   "event-details",
-  "dismiss-notes",
   ...OFF_THE_RECORD_OPS,
 ]);
 
@@ -159,15 +159,8 @@ const EVENT_VALUES: Readonly<Record<(typeof EVENT_FIELDS)[number], ReadonlyArray
   comment: ["Bring spare track.\nDoors open at nine.", "", "Tables are 75 cm high"],
 };
 
-function copies(session: WalkSession) {
-  return session.editor
-    .placedCopies(new Set(session.items.values()))
-    .toSorted((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : a.x - b.x || a.z - b.z));
-}
-
-function pressed(session: WalkSession, [x, z]: Ground): boolean {
-  session.backend.aim(x, z);
-  session.editor.pointerMove(0, 0);
+function pressed(session: WalkSession, at: Ground): boolean {
+  aimed(session, at);
   return session.editor.dragStart(0, 0);
 }
 
@@ -177,8 +170,7 @@ function clicked(session: WalkSession, at: Ground): void {
 
 function dragged(session: WalkSession, from: Ground, to: Ground): void {
   if (!pressed(session, from)) return;
-  session.backend.aim(...to);
-  session.editor.pointerMove(0, 0);
+  aimed(session, to);
   session.editor.dragMove(0, 0);
   session.editor.dragEnd(0, 0, 0);
 }
@@ -404,9 +396,6 @@ function apply(session: WalkSession, step: NoteStep): void {
     }
     case "event-details":
       container.get(EVENT_DETAILS).edit(step.draft);
-      return;
-    case "dismiss-notes":
-      editor.dismissSelectionNotes();
       return;
     default: {
       const unhandled: never = step;
@@ -651,7 +640,6 @@ function next(session: WalkSession, random: () => number): NoteStep | null {
   if (roll < 0.39) return ruledStep(session, random) ?? drawn(session, random);
   if (roll < 0.46) return eventStep(session, random);
   if (roll < 0.49) return rosterStep(session, random);
-  if (roll < 0.495) return { op: "dismiss-notes" };
   if (roll < 0.59) return copies(session).length > 0 ? ownStep(session, random) : null;
   const note =
     roll < 0.7

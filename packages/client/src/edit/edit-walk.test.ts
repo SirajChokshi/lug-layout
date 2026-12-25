@@ -26,11 +26,13 @@ const EVERY_FAMILY: ReadonlyArray<WalkFamily> = [
   LIBRARY_WALK,
   VERSION_WALK,
 ];
-const NAMED = process.env["EDIT_WALK_FAMILIES"]?.split(",");
-const FAMILIES = NAMED
-  ? EVERY_FAMILY.filter((family) => NAMED.includes(family.name))
-  : EVERY_FAMILY;
-const SEEDS = (process.env["EDIT_WALK_SEEDS"] ?? "4")
+const FAMILIES =
+  process.env["EDIT_WALK_FAMILIES"]?.split(",").map((name) => {
+    const named = EVERY_FAMILY.find((family) => family.name === name);
+    if (!named) throw new Error(`EDIT_WALK_FAMILIES names ${name}, which isn't a kind of edit`);
+    return named;
+  }) ?? EVERY_FAMILY;
+const SEEDS = (process.env["EDIT_WALK_SEEDS"] ?? "10")
   .split(",")
   .map((seed) => Number.parseInt(seed, 10));
 const STEPS = Number.parseInt(process.env["EDIT_WALK_STEPS"] ?? "90", 10);
@@ -80,7 +82,7 @@ it.each(SEEDS)(
         differences(failure.expected, failure.actual),
         SHRINKS
           ? `shortest walk that breaks it (${shown.length} steps):`
-          : `the walk, which EDIT_WALK_SEEDS=${seed} EDIT_WALK_STEPS=${upTo.length} EDIT_WALK_SHRINK=1 cuts down to the steps that matter:`,
+          : `the walk, which EDIT_WALK_FAMILIES=${FAMILIES.map(({ name }) => name).join(",")} EDIT_WALK_SEEDS=${seed} EDIT_WALK_STEPS=${upTo.length} EDIT_WALK_SHRINK=1 cuts down to the steps that matter:`,
         ...shown.map((step) => `  ${JSON.stringify(step)}`),
       ].join("\n"),
     );

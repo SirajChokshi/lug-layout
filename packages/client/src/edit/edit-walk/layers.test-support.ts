@@ -2,11 +2,14 @@ import { zeta16ToStuds } from "@brr/math";
 import { decodeTrackPosition, type LayerRecordV2 } from "@brr/schema/world";
 import { newLayerName, type NewLayerKind } from "../../layers/layer-rows.ts";
 import { ANNOTATION_SERVICE, LAYER_SERVICE } from "../../tokens.ts";
-import type { SelectKinds, SelectShape } from "../selection-filter.ts";
+import { ANY_SELECTION, type SelectKinds, type SelectShape } from "../selection-filter.ts";
 import {
   STUD,
   below,
+  boxSelected,
+  copies,
   pick,
+  pressedAt,
   settled,
   spot,
   type Ground,
@@ -14,6 +17,11 @@ import {
   type WalkSession,
   type WalkStep,
 } from "./core.test-support.ts";
+
+type LayerPick =
+  | { readonly how: "click" | "shift-click"; readonly at: Ground }
+  | { readonly how: "box"; readonly from: Ground; readonly to: Ground }
+  | { readonly how: "all" };
 
 type LayerStep =
   | { readonly op: "layer-new"; readonly kind: NewLayerKind }
@@ -27,15 +35,14 @@ type LayerStep =
   | { readonly op: "layer-opacity"; readonly layer: number; readonly percent: number }
   | { readonly op: "layer-add-to"; readonly layer: number }
   | {
-      readonly op: "layer-filter";
+      readonly op: "layer-select";
       readonly kinds: SelectKinds;
       readonly layer: number | null;
       readonly shape: SelectShape;
-    }
-  | { readonly op: "layer-click"; readonly at: Ground }
-  | { readonly op: "layer-shift-click"; readonly at: Ground }
-  | { readonly op: "layer-box"; readonly from: Ground; readonly to: Ground }
-  | { readonly op: "layer-select-all" };
+      readonly picked: LayerPick;
+      readonly act: "move" | "turn" | "delete";
+      readonly by: Ground;
+    };
 
 type GroupStep =
   | {
@@ -59,11 +66,7 @@ const LAYER_OPS: ReadonlySet<string> = new Set([
   "layer-unlock",
   "layer-opacity",
   "layer-add-to",
-  "layer-filter",
-  "layer-click",
-  "layer-shift-click",
-  "layer-box",
-  "layer-select-all",
+  "layer-select",
 ]);
 
 const GROUP_OPS: ReadonlySet<string> = new Set([
@@ -96,8 +99,32 @@ function layersOf(session: WalkSession) {
   return session.container.get(LAYER_SERVICE);
 }
 
-function apply(session: WalkSession, step: LayerStep): void {
+function selected(session: WalkSession, picked: LayerPick): void {
   const { editor, backend } = session;
+  editor.chooseItem(null);
+  switch (picked.how) {
+    case "click":
+      pressedAt(session, picked.at);
+      return;
+    case "shift-click":
+      backend.aim(...picked.at);
+      editor.toggleSelected(0, 0);
+      return;
+    case "box":
+      boxSelected(session, picked.from, picked.to);
+      return;
+    case "all":
+      editor.selectAll();
+      return;
+    default: {
+      const unhandled: never = picked;
+      throw new Error(`unhandled pick ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+function apply(session: WalkSession, step: LayerStep): void {
+  const { editor } = session;
   const layers = layersOf(session);
   const table = layers.table();
   const at = (position: number): LayerRecordV2 | undefined => table.layers[position];
@@ -107,35 +134,29 @@ function apply(session: WalkSession, step: LayerStep): void {
       return;
     case "layer-name": {
       const layer = at(step.layer);
-      if (layer && step.name.trim() !== "" && step.name !== layer.name) {
-        layers.rename(layer.id, step.name);
-      }
+      if (layer) layers.rename(layer.id, step.name);
       return;
     }
     case "layer-up": {
       const layer = at(step.layer);
-      if (layer && step.layer < table.layers.length - 1) layers.move(layer.id, step.layer + 1);
+      if (layer) layers.move(layer.id, step.layer + 1);
       return;
     }
     case "layer-down": {
       const layer = at(step.layer);
-      if (layer && step.layer > 0) layers.move(layer.id, step.layer - 1);
+      if (layer) layers.move(layer.id, step.layer - 1);
       return;
     }
     case "layer-show":
     case "layer-hide": {
       const layer = at(step.layer);
-      if (layer && layer.visible === (step.op === "layer-hide")) {
-        layers.setVisible(layer.id, !layer.visible);
-      }
+      if (layer) layers.setVisible(layer.id, step.op === "layer-show");
       return;
     }
     case "layer-lock":
     case "layer-unlock": {
       const layer = at(step.layer);
-      if (layer && layer.locked === (step.op === "layer-unlock")) {
-        layers.setLocked(layer.id, !layer.locked);
-      }
+      if (layer) layers.setLocked(layer.id, step.op === "layer-lock");
       return;
     }
     case "layer-opacity": {
@@ -145,55 +166,28 @@ function apply(session: WalkSession, step: LayerStep): void {
     }
     case "layer-add-to": {
       const layer = at(step.layer);
-      if (layer?.kind === "parts" && layer.id !== layers.activeLayer()) {
-        layers.setActiveLayer(layer.id);
-      }
+      if (layer) layers.setActiveLayer(layer.id);
       return;
     }
-    case "layer-filter": {
+    case "layer-select": {
       const layer = step.layer === null ? undefined : at(step.layer);
       editor.setSelectionFilter({
         kinds: step.kinds,
         layer: layer?.kind === "parts" ? layer.id : null,
         shape: step.shape,
       });
+      selected(session, step.picked);
+      if (step.act === "move") editor.moveSelectionBy(step.by[0], step.by[1], 0);
+      if (step.act === "turn") editor.rotate(0, 1);
+      if (step.act === "delete") editor.deleteSelection(0);
+      editor.setSelectionFilter(ANY_SELECTION);
       return;
     }
-    case "layer-click":
-      editor.chooseItem(null);
-      backend.aim(...step.at);
-      editor.pointerMove(0, 0);
-      editor.click(0, 0, 0);
-      return;
-    case "layer-shift-click":
-      editor.chooseItem(null);
-      backend.aim(...step.at);
-      editor.toggleSelected(0, 0);
-      return;
-    case "layer-box": {
-      editor.chooseItem(null);
-      backend.aim(...step.from);
-      if (editor.selectDragStart(0, 0, false) === null) return;
-      backend.aim(...step.to);
-      editor.selectDragMove(0, 0);
-      editor.selectDragEnd(0, 0, 0);
-      return;
-    }
-    case "layer-select-all":
-      editor.chooseItem(null);
-      editor.selectAll();
-      return;
     default: {
       const unhandled: never = step;
       throw new Error(`unhandled step ${JSON.stringify(unhandled)}`);
     }
   }
-}
-
-function copies(session: WalkSession) {
-  return session.editor
-    .placedCopies(new Set(session.items.values()))
-    .toSorted((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : a.x - b.x || a.z - b.z));
 }
 
 function gathered(
@@ -273,7 +267,7 @@ function nextGroupStep(session: WalkSession, random: () => number): GroupStep | 
   }
   const picked = new Set<number>();
   if (inGroups.length > 0 && random() < 0.7) picked.add(pick(inGroups, random));
-  const wanted = Math.min(placed.length, picked.size + 1 + below(random, 2));
+  const wanted = Math.min(placed.length, Math.max(2, picked.size + 1 + below(random, 2)));
   while (picked.size < wanted) picked.add(below(random, placed.length));
   const track: Ground[] = [];
   if (laidTrack.length > 0 && random() < 0.4) {
@@ -302,6 +296,16 @@ function next(session: WalkSession, random: () => number): LayerStep | GroupStep
     if (step !== null) return step;
   }
   return nextLayerStep(session, random);
+}
+
+function layerPick(at: Ground, random: () => number): LayerPick {
+  const roll = random();
+  if (roll < 0.15) return { how: "all" };
+  if (roll < 0.4) return { how: "click", at };
+  if (roll < 0.5) return { how: "shift-click", at };
+  const reach = BOX_STUDS * STUD;
+  const from: Ground = [at[0] - below(random, reach), at[1] - below(random, reach)];
+  return { how: "box", from, to: [from[0] + 2 * reach, from[1] + 2 * reach] };
 }
 
 function nextLayerStep(session: WalkSession, random: () => number): LayerStep | null {
@@ -352,33 +356,21 @@ function nextLayerStep(session: WalkSession, random: () => number): LayerStep | 
     );
     if (others.length > 0) return { op: "layer-add-to", layer: pick(others, random).position };
   }
-  if (roll < 0.76) {
-    const { selectionFilter } = session.editor.snapshot();
-    const filtered =
-      selectionFilter.kinds !== "everything" ||
-      selectionFilter.layer !== null ||
-      selectionFilter.shape !== "box";
-    if (filtered && random() < 0.6) {
-      return { op: "layer-filter", kinds: "everything", layer: null, shape: "box" };
-    }
-    return {
-      op: "layer-filter",
-      kinds: pick(KINDS, random),
-      layer: random() < 0.6 ? pick(parts, random).position : null,
-      shape: pick(SHAPES, random),
-    };
-  }
-  if (roll < 0.8) return { op: "layer-select-all" };
   const standing = stood(session);
   if (standing.length === 0) return null;
   const shutIds = new Set(shut.map(({ layer }) => layer.id));
   const onShut = standing.filter(({ layer }) => shutIds.has(layer));
-  const { at } = pick(onShut.length > 0 && random() < 0.8 ? onShut : standing, random);
-  if (roll < 0.9) return { op: "layer-click", at };
-  if (roll < 0.95) return { op: "layer-shift-click", at };
-  const reach = BOX_STUDS * STUD;
-  const from: Ground = [at[0] - below(random, reach), at[1] - below(random, reach)];
-  return { op: "layer-box", from, to: [from[0] + 2 * reach, from[1] + 2 * reach] };
+  const { at } = pick(onShut.length > 0 && random() < 0.4 ? onShut : standing, random);
+  const picked = layerPick(at, random);
+  return {
+    op: "layer-select",
+    kinds: random() < 0.5 ? "everything" : pick(KINDS, random),
+    layer: random() < 0.5 ? pick(parts, random).position : null,
+    shape: pick(SHAPES, random),
+    picked,
+    act: picked.how === "all" ? "move" : pick(["move", "move", "turn", "delete"], random),
+    by: [pick(GROUP_NUDGES, random) * STUD, pick(GROUP_NUDGES, random) * STUD],
+  };
 }
 
 function live(session: WalkSession) {

@@ -1,14 +1,24 @@
+import { TALLEST_TRAIN } from "../../tokens.ts";
 import { chosen } from "../editor-choice.test-support.ts";
 import type { EditorSnapshot } from "../editor.ts";
-import { TRACK_BLUEPRINT_GROUP, TRACK_PIECE_GROUP } from "../track-edit-session.ts";
+import {
+  TRACK_BLUEPRINT_GROUP,
+  TRACK_PIECE_GROUP,
+  TRACK_PIECE_PREFIX,
+} from "../track-edit-session.ts";
 import type { ExtensionTurn } from "../track-extension.ts";
 import type { TrackPathScope } from "../track-path-selection.ts";
 import {
   STUD,
+  aimed,
   below,
+  boxSelected,
+  byPlace,
   importedItem,
   modelFile,
   pick,
+  pressedAt,
+  railSpots,
   settled,
   sortedJson,
   spot,
@@ -131,17 +141,6 @@ function isTrackStep(step: WalkStep): step is TrackStep {
   return TRACK_OPS.has(step.op);
 }
 
-function byPlace(a: Ground, b: Ground): number {
-  return a[0] - b[0] || a[1] - b[1];
-}
-
-function pieceSpots(session: WalkSession): ReadonlyArray<Ground> {
-  return session.editor
-    .trackRoutes()
-    .map(({ from, to }): Ground => [(from.xLdu + to.xLdu) / 2, (from.zLdu + to.zLdu) / 2])
-    .toSorted(byPlace);
-}
-
 function closuresOf(snapshot: EditorSnapshot) {
   return (snapshot.track?.loops.closures ?? []).toSorted(
     (a, b) =>
@@ -159,11 +158,6 @@ function crossingsOf(snapshot: EditorSnapshot) {
         [b.crossing.frame.minX, b.crossing.frame.minZ],
       ),
     );
-}
-
-function aimed(session: WalkSession, [x, z]: Ground): void {
-  session.backend.aim(x, z);
-  session.editor.pointerMove(0, 0);
 }
 
 function heightSet(session: WalkSession, plates: number): void {
@@ -213,16 +207,9 @@ function selected(session: WalkSession, { picked, also }: Chosen): void {
   const { editor, backend } = session;
   editor.chooseItem(null);
   if (picked.kind === "all") editor.selectAll();
-  else if (picked.kind === "box") {
-    backend.aim(...picked.from);
-    if (editor.selectDragStart(0, 0, false) !== null) {
-      backend.aim(...picked.to);
-      editor.selectDragMove(0, 0);
-      editor.selectDragEnd(0, 0, 0);
-    }
-  } else {
-    aimed(session, picked.at);
-    editor.click(0, 0, 0);
+  else if (picked.kind === "box") boxSelected(session, picked.from, picked.to);
+  else {
+    pressedAt(session, picked.at);
     if (picked.kind !== "piece") editor.selectTrackPath(0, 0, picked.kind);
   }
   if (also !== null) {
@@ -233,9 +220,8 @@ function selected(session: WalkSession, { picked, also }: Chosen): void {
 
 async function dropped(session: WalkSession, at: Ground): Promise<void> {
   const { editor } = session;
-  aimed(session, at);
-  editor.click(0, 0, 0);
-  await settled(session.editor);
+  pressedAt(session, at);
+  await settled(editor);
   editor.chooseItem(null);
 }
 
@@ -441,7 +427,7 @@ function next(session: WalkSession, random: () => number): TrackStep | null {
   const tool = random() < 0.7 ? first : pick(tools, random);
   const ends = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu || a.zLdu - b.zLdu);
   const end = ends.length > 0 ? pick(ends, random) : null;
-  const spots = pieceSpots(session);
+  const spots = railSpots(session);
   const road = session.items.get(ROAD);
   const roads = road === undefined ? [] : editor.placedCopies(new Set([road]));
   const models = editor
@@ -529,8 +515,14 @@ function next(session: WalkSession, random: () => number): TrackStep | null {
   if (ends.length >= 2 && random() < 0.06) {
     return { op: "loop", tool: first, closure: below(random, 5) % 2, key: random() < 0.6 };
   }
-  const bom = new Set(track.bom.flatMap((line) => (line.count > 0 ? [line.piece] : [])));
-  const laid = pieces.filter((piece) => piece.elements.some((part) => bom.has(part)));
+  const refs = new Set(editor.dump().laidTrack.map(({ ref }) => `${TRACK_PIECE_PREFIX}${ref}`));
+  const swaps = pieces
+    .filter((piece) => refs.has(piece.id))
+    .flatMap((from) =>
+      pieces
+        .filter((to) => to.id !== from.id && sortedJson(to.size) === sortedJson(from.size))
+        .map((to) => ({ from: from.id, to: to.id })),
+    );
   const some = chosenTrack(spots, models);
   const several = (): Chosen => {
     const { picked, also } = some(random);
@@ -545,18 +537,19 @@ function next(session: WalkSession, random: () => number): TrackStep | null {
   if (roll < 0.24) return hold();
   if (roll < 0.36) {
     const pickedChoice = random();
+    const choice: Choice =
+      pickedChoice < 0.6
+        ? { kind: "shown" }
+        : pickedChoice < 0.8
+          ? { kind: "cycle", presses: pick([-2, -1, 1, 2, 3], random) }
+          : { kind: "select", index: below(random, 5) };
     return {
       op: "extend",
       tool,
       at: end === null || random() < 0.05 ? spot(random, 16) : [end.xLdu, end.zLdu],
       nextEnd: random() < 0.15 ? 1 + below(random, 3) : 0,
-      choice:
-        pickedChoice < 0.6
-          ? { kind: "shown" }
-          : pickedChoice < 0.8
-            ? { kind: "cycle", presses: pick([-2, -1, 1, 2, 3], random) }
-            : { kind: "select", index: below(random, 5) },
-      turn: pick(TURNS, random),
+      choice,
+      turn: choice.kind === "shown" ? pick(TURNS, random) : null,
       ...height(random),
       keep: random() < 0.6,
     };
@@ -580,7 +573,15 @@ function next(session: WalkSession, random: () => number): TrackStep | null {
       ...some(random),
     };
   }
-  if (roll < 0.64) return { op: "track-drag", to: spot(random), ...some(random) };
+  if (roll < 0.64) {
+    const kind = pick(["piece", "run", "network"] as const, random);
+    return {
+      op: "track-drag",
+      to: spot(random),
+      picked: { kind, at: pick(spots, random) },
+      also: null,
+    };
+  }
   if (roll < 0.7) return { op: "track-turn", direction: random() < 0.5 ? 1 : -1, ...some(random) };
   if (roll < 0.76) return { op: "track-paste", to: spot(random), ...some(random) };
   if (roll < 0.8) {
@@ -598,9 +599,7 @@ function next(session: WalkSession, random: () => number): TrackStep | null {
     return { op: "track-ungroup", picked: { kind: "all" }, also: null };
   }
   if (roll < 0.92) return track.switches.length === 0 ? hold() : thrown();
-  if (roll < 0.94 && laid.length > 0) {
-    return { op: "track-replace", from: pick(laid, random).id, to: pick(pieces, random).id };
-  }
+  if (roll < 0.94 && swaps.length > 0) return { op: "track-replace", ...pick(swaps, random) };
   if (roll < 0.97 && roads.length > 0) return across();
   return { op: "road", at: spot(random, 16), turns: below(random, 4) };
 }
@@ -641,6 +640,17 @@ function live(session: WalkSession): unknown {
   };
 }
 
+const MEASURING_ROUNDS = 50;
+const MEASURING_ROUND_MS = 20;
+
+async function settle({ editor, container }: WalkSession): Promise<void> {
+  if (!editor.dump().laidTrack.some((piece) => piece.yPlates > 0)) return;
+  const tallest = container.get(TALLEST_TRAIN);
+  for (let round = 0; round < MEASURING_ROUNDS && tallest.current() === null; round++) {
+    await new Promise((resolve) => setTimeout(resolve, MEASURING_ROUND_MS));
+  }
+}
+
 export const TRACK_WALK: WalkFamily = {
   name: "track",
   weight: 3,
@@ -655,4 +665,5 @@ export const TRACK_WALK: WalkFamily = {
     return true;
   },
   live,
+  settle,
 };

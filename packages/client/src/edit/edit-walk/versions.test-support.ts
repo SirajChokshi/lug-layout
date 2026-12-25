@@ -20,12 +20,6 @@ const VERSION_OPS: ReadonlySet<string> = new Set([
 ]);
 const NAMES = ["", "Before the show", "Mia's plan", "v3"];
 
-interface Told {
-  readonly added: number;
-  readonly removed: number;
-  readonly moved: number;
-}
-
 interface SavedVersion {
   readonly layout: string;
   readonly records: number;
@@ -58,16 +52,19 @@ function recordsIn({ editor }: WalkSession): number {
 async function apply({ editor }: WalkSession, step: VersionStep): Promise<void> {
   switch (step.op) {
     case "version-save":
-      await editor.saveVersion(step.name);
+      if (!(await editor.saveVersion(step.name))) {
+        throw new Error(`the version can't be saved: ${editor.snapshot().fileError}`);
+      }
       return;
     case "version-compare":
     case "version-delete": {
       const { version } = editor.versions[step.saved] ?? {};
       if (version === undefined) return;
-      if (step.op === "version-delete") await editor.removeVersion(version);
-      else if (!(await editor.compareWithVersion(version))) {
-        throw new Error(`version ${step.saved} can't be compared: ${editor.snapshot().fileError}`);
-      }
+      const done =
+        step.op === "version-delete"
+          ? await editor.removeVersion(version)
+          : await editor.compareWithVersion(version);
+      if (!done) throw new Error(`${step.op} failed: ${editor.snapshot().fileError}`);
       return;
     }
     case "version-stop":
@@ -103,7 +100,7 @@ function broken(session: WalkSession, layout: string): string | null {
     if (!saved.has(key)) saved.set(key, { layout, records: recordsIn(session), told: new Map() });
   }
   if (comparison === null) return null;
-  const { version, added, removed, moved }: Told & { readonly version: number } = comparison;
+  const { version, added, removed, moved } = comparison;
   const compared = saved.get(keyOf(session, version));
   if (!compared) return `the comparison is with version ${version}, which isn't listed`;
   const told = `${added} added, ${removed} removed, ${moved} moved`;
