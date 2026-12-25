@@ -18,7 +18,7 @@ it("reads the library-bake index every LOD manifest of the bundles the live app 
   const objects = new Map<string, Uint8Array>();
   const read = async (key: string) => objects.get(key);
   await expect(liveBundleLibraryBakeIndexes(read)).rejects.toThrow(
-    "current/latest.json is not served",
+    "current/app.json is not served",
   );
   const compilers: Record<string, unknown> = {
     unpinned: { file: "brick-compile", libraryBake: libraryBakeIndex("old") },
@@ -30,7 +30,7 @@ it("reads the library-bake index every LOD manifest of the bundles the live app 
       objects.set(`${lod}/${manifestFile(version)}`, encoder.encode(JSON.stringify({ compiler })));
     }
   }
-  const pointer = partBundlePointer();
+  const pointer = partBundlePointer(async () => []);
   objects.set(
     pointer.key,
     pointer.encode({ current: manifestFile("current"), previous: manifestFile("previous") }),
@@ -77,6 +77,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "connectorPacks",
       "joiningParts",
       "catalogPack",
+      "meshPacks",
       "partTable",
       "creditTable",
       "thumbnails",
