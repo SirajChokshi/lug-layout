@@ -73,7 +73,14 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  HOLE_PINS,
+  MODEL_IMPORTER,
+  STARTER_FILES,
+  STARTER_WORLDS,
+} from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -113,6 +120,8 @@ const DRAG_STEPS = 8;
 const SYNTHETIC_BRICK = "brick-2x4";
 const LOOP = "loop-and-brick";
 const TRAIN_LOOP = "train-loop";
+const FRAME_MS = 16;
+const FIT_ALL_SETTLE_MS = 10_000;
 const TRAIN_LOOP_FAR_STRAIGHT = { x: 0, z: -800 };
 const MISSING_PART = "missing-part";
 const utf8 = new TextEncoder();
@@ -630,6 +639,21 @@ it("keeps the welcome card up, showing the starter opening, until the starter's 
     cardWhileItsWorldShowed: [...new Set(cardWhileOpening)],
     cardOnceOpened: starters.view().open,
   }).toEqual({ opened: true, cardWhileItsWorldShowed: [true], cardOnceOpened: false });
+}, 120_000);
+
+it("opens a starter already framed as Fit all, so the view the card uncovers is the one Fit all settles on", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const camera = container.get(EDITOR_CAMERA);
+
+  const opened = await starters.open(LOOP);
+  const uncovered = { view: camera.savedView(), still: camera.glideSettled() };
+  camera.fitAll();
+  for (let nowMs = 0; !camera.glideSettled() && nowMs < FIT_ALL_SETTLE_MS; nowMs += FRAME_MS) {
+    camera.frame(nowMs);
+  }
+
+  expect({ opened, ...uncovered }).toEqual({ opened: true, view: camera.savedView(), still: true });
 }, 120_000);
 
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {

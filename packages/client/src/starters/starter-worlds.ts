@@ -96,7 +96,7 @@ export class StarterWorlds implements IStarterWorlds {
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
-    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll">,
+    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAllAtOnce">,
   ) {
     editor.subscribe(() => this.editorChanged());
     this.editorChanged();
@@ -141,7 +141,7 @@ export class StarterWorlds implements IStarterWorlds {
     }
     if (outcome === "done") {
       this.offer = "none";
-      this.camera.fitAll();
+      this.camera.fitAllAtOnce();
     }
     const world = this.editor.snapshot().world?.name ?? "";
     const blockedByUnsaved = outcome === "refusedUnsaved" ? { starter: id, world } : null;
