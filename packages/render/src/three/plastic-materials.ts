@@ -439,7 +439,9 @@ export class PlasticMaterials {
   }
 
   private createInstanceColored(look: MaterialLook): MeshStandardNodeMaterial {
-    return this.cached(this.instanced, look.key, () =>
+    return this.adopt(
+      this.instanced,
+      look.key,
       this.scaledByFinish(
         withLookOutputs(
           plasticMaterial(
@@ -463,16 +465,14 @@ export class PlasticMaterials {
   }
 
   private createVertexColored(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.fixed, alpha, () => {
-      const material = plasticMaterial(
-        this.plastic,
-        true,
-        this.opacityOf(alpha),
-        FINISH_LOOKS.plastic,
-      );
-      if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
-      return material;
-    });
+    const material = plasticMaterial(
+      this.plastic,
+      true,
+      this.opacityOf(alpha),
+      FINISH_LOOKS.plastic,
+    );
+    if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
+    return this.adopt(this.fixed, alpha, material);
   }
 
   basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
@@ -480,7 +480,9 @@ export class PlasticMaterials {
   }
 
   private createBasisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
-    return this.cached(this.basis, look.key, () =>
+    return this.adopt(
+      this.basis,
+      look.key,
       this.scaledByFinish(
         withLookOutputs(
           vertexPlacedMaterial(
@@ -505,38 +507,32 @@ export class PlasticMaterials {
   }
 
   private createMergedRows(look: MaterialLook): MeshStandardNodeMaterial {
-    return this.cached(this.merged, look.key, () => {
-      const material = vertexPlacedMaterial(
-        this.plastic,
-        this.opacityOf(look.alpha),
-        finishLookAt(look.finish),
-        this.lookups,
-        applyMergedColor,
-      );
-      withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
-      material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
-      return this.scaledByFinish(material, look);
-    });
+    const material = vertexPlacedMaterial(
+      this.plastic,
+      this.opacityOf(look.alpha),
+      finishLookAt(look.finish),
+      this.lookups,
+      applyMergedColor,
+    );
+    withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
+    material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
+    return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
   }
 
   private opacityOf(alpha: number): number {
     return (alpha / OPAQUE_ALPHA) * this.opacityScale;
   }
 
-  private cached(
+  private adopt(
     cache: Map<number, MeshStandardNodeMaterial>,
     key: number,
-    create: () => MeshStandardNodeMaterial,
+    material: MeshStandardNodeMaterial,
   ): MeshStandardNodeMaterial {
-    let material = cache.get(key);
-    if (!material) {
-      material = create();
-      if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
-      this.applyTint(material);
-      this.applyPass(material);
-      this.tinted.push(material);
-      cache.set(key, material);
-    }
+    if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
+    this.applyTint(material);
+    this.applyPass(material);
+    this.tinted.push(material);
+    cache.set(key, material);
     return material;
   }
 }

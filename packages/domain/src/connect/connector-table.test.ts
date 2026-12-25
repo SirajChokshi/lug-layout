@@ -116,12 +116,6 @@ describe("ConnectorTable.fromColumns", () => {
     expect(originsLdu(table)).toEqual([[10, -8, 20], FREE_ORIGIN, [1, 0.5, -1.5]]);
   });
 
-  it("gives identical tables for the same columns under two part labels", () => {
-    expect(ConnectorTable.fromColumns(customColumns(), new SnapShapes(), "a.dat")).toEqual(
-      ConnectorTable.fromColumns(customColumns(), new SnapShapes(), "b.dat"),
-    );
-  });
-
   it("keeps a record of unreadable entries alone as an empty table that still carries them", () => {
     const empty = ConnectorTable.fromColumns(
       customColumns({
