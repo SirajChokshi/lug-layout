@@ -3872,6 +3872,36 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
+  it("place a legend that names every zone of a colour, on as many rows as their names need", async () => {
+    const { editor, backend, annotations } = await noteToolEditor();
+    const names = Array.from({ length: 60 }, (_, i) => `Zone ${i + 1}`);
+    names.forEach((name, i) => {
+      const x = i * 100;
+      const added = annotations.add({
+        kind: "zone",
+        layer: NOTES_LAYER.id,
+        name,
+        color: DEFAULT_NOTE_STYLE.zoneColor,
+        outline: [
+          [x, 0],
+          [x + 80, 0],
+          [x + 80, 80],
+          [x, 80],
+        ],
+      });
+      if (!added.ok) throw new Error(issueText(added.issues));
+    });
+
+    editor.setNoteTool("legend");
+    noteClick(editor, backend, [0, 1000]);
+
+    const rows = annotations
+      .records()
+      .flatMap((note) => (note.kind === "legend" ? note.entries : []));
+    expect(rows.flatMap((row) => row.label.split(", "))).toEqual(names);
+    expect(new Set(rows.map((row) => row.color))).toEqual(new Set([DEFAULT_NOTE_STYLE.zoneColor]));
+  }, 240_000);
+
   it("keep a zone's corner where it is on a click near it, and move it by the whole studs dragged", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     editor.setNoteTool("zone");
