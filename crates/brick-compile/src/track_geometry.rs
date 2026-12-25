@@ -22,7 +22,7 @@ use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
 use crate::track_piece::{
     build_track_piece, help_rotation_centre, help_rotation_point, mirror_segment, BuiltPiece,
-    Derivation, PieceKind, RotationPoint,
+    Derivation, PartFrame, PieceKind, RotationPoint,
 };
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
@@ -38,7 +38,7 @@ use brick_math::zeta16::{
 };
 use brick_solid::coaxial::RollingSurface;
 
-fn rational(value: &ExactRational) -> Value {
+pub(crate) fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
 }
 
@@ -210,6 +210,14 @@ fn piece_size(ends: &[(Zeta16, i64)], routes: &[(usize, usize, &FittedPath)]) ->
     json!({ "straightStuds": straight, "turnSteps": turn_steps(ends), "radiusStuds": radius })
 }
 
+fn part_frame(frame: &PartFrame) -> Value {
+    json!({
+        "xLdu": frame.x_ldu,
+        "zLdu": frame.z_ldu,
+        "headingHalfSteps": frame.heading_half_steps,
+    })
+}
+
 fn built_size(piece: &BuiltPiece) -> Value {
     let ends: Vec<(Zeta16, i64)> = piece
         .connectors
@@ -254,11 +262,7 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
         }).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
         "size": built_size(value),
-        "partFrame": {
-            "xLdu": value.part_frame.x_ldu,
-            "zLdu": value.part_frame.z_ldu,
-            "headingHalfSteps": value.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&value.part_frame),
         "railTopY": value.rail_top_y,
         "checks": value.checks.iter().map(|check| json!({
             "marker": check.marker,
@@ -313,11 +317,7 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
             "size": measured_size(piece),
-            "partFrame": {
-                "xLdu": piece.part_frame.x_ldu,
-                "zLdu": piece.part_frame.z_ldu,
-                "headingHalfSteps": piece.part_frame.heading_half_steps,
-            },
+            "partFrame": part_frame(&piece.part_frame),
             "railTopY": piece.rail_top_y,
         })),
     })
@@ -504,10 +504,6 @@ fn rails_from(profiles: &[RailProfile]) -> Vec<MeasuredRail> {
     )
 }
 
-fn face_line(end: &FaceEnd) -> EndFaceLine {
-    end.line()
-}
-
 pub fn reach_track_geometry<L: Library>(request: &Value, library: &L) {
     let mut trees = TreeLibrary::new(library);
     for part in strings(request, "parts") {
@@ -580,7 +576,7 @@ pub fn track_geometry<L: Library, V: Library>(
                 let bands: Vec<Value> = ends
                     .iter()
                     .map(|end| {
-                        json!(end_face_bands(&flat, &face_line(end))
+                        json!(end_face_bands(&flat, &end.line())
                             .iter()
                             .map(interval)
                             .collect::<Vec<_>>())
@@ -984,11 +980,7 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
             "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "size": built_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
     })
 }
 
@@ -1029,11 +1021,7 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
             "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         }],
         "size": measured_size(piece),
-        "partFrame": {
-            "xLdu": piece.part_frame.x_ldu,
-            "zLdu": piece.part_frame.z_ldu,
-            "headingHalfSteps": piece.part_frame.heading_half_steps,
-        },
+        "partFrame": part_frame(&piece.part_frame),
     })
 }
 
@@ -1107,7 +1095,7 @@ fn import_part<L: Library>(
         };
     }
     let flat = top_polygons_of(&tree);
-    let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
+    let faces: Vec<EndFaceLine> = ends.iter().map(FaceEnd::line).collect();
     let gate = gate_json(&flat, &faces, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
     let rotation = rotation_point_of(geometry.library, &tree, source);
