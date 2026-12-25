@@ -259,7 +259,7 @@ export function readShardFiles<Shard extends StoredShard>(
     paths.push(path);
     const shard = readJsonFile(files, path, decodeShard);
     if (!shard.ok) {
-      issues.push(...shard.issues);
+      for (const issue of shard.issues) issues.push(issue);
       continue;
     }
     if (compareSuperChunks(shard.value.superChunk, entry.superChunk) !== 0) {
@@ -304,7 +304,7 @@ function readNoteShardFiles(
     paths.push(path);
     const shard = readJsonFile(files, path, decodeNoteShard);
     if (!shard.ok) {
-      issues.push(...shard.issues);
+      for (const issue of shard.issues) issues.push(issue);
       continue;
     }
     if (compareSuperChunks(shard.value.superChunk, entry.superChunk) !== 0) {
