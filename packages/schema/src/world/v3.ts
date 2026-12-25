@@ -32,13 +32,13 @@ import {
 } from "./fields.ts";
 import {
   CarriedPieceV1,
-  ConsistRecordV1,
   LaidPieceV1,
   WorldManifestV1,
   WorldShardV1,
   type ConsistPieceV1,
 } from "./v1.ts";
 import {
+  ConsistRecordV2,
   PlacementRecordV2,
   TrackRecordV2,
   WorldManifestV2,
@@ -172,7 +172,7 @@ export const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (is
 type ConsistPieceV3 = v.InferOutput<typeof ConsistPieceV3>;
 
 export const ConsistRecordV3 = v.strictObject(
-  { ...ConsistRecordV1.entries, track: ConsistPieceV3 },
+  { ...ConsistRecordV2.entries, track: ConsistPieceV3 },
   strictMessage,
 );
 export type ConsistRecordV3 = v.InferOutput<typeof ConsistRecordV3>;
@@ -321,11 +321,11 @@ function consistPieceFromV3(piece: ConsistPieceV3): ConsistPieceV1 {
   return { ...rest, ...latticeOf(pose) };
 }
 
-export function consistToV3(consist: ConsistRecordV1): ConsistRecordV3 {
+export function consistToV3(consist: ConsistRecordV2): ConsistRecordV3 {
   return { ...consist, track: consistPieceToV3(consist.track) };
 }
 
-export function consistFromV3(consist: ConsistRecordV3): ConsistRecordV1 {
+export function consistFromV3(consist: ConsistRecordV3): ConsistRecordV2 {
   return { ...consist, track: consistPieceFromV3(consist.track) };
 }
 
