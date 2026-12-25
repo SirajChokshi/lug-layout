@@ -31,6 +31,7 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(400);
   await editor.placeAt(BASEPLATE, SAVED_AT);
   await editor.escape();
