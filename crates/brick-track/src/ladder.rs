@@ -1,7 +1,6 @@
-use brick_math::zeta16::{
-    attach_pose16, compose_pose16, inverse_pose16, normalize_heading, Pose16, HALF_TURN, ORDER,
-    ZERO,
-};
+use brick_math::zeta16::{attach_pose16, compose_pose16, inverse_pose16, Pose16, ORDER, ZERO};
+
+use crate::miss::signed_turn;
 
 const MIN_SIDINGS: usize = 2;
 const MAX_SIDINGS: usize = 6;
@@ -70,15 +69,6 @@ impl Laying<'_> {
         let placement = self.laid.last()?.placement;
         let branch = compose_pose16(&placement, self.end(turnout.piece, turnout.branch)?);
         Some((through, branch))
-    }
-}
-
-fn signed_turn(steps: i64) -> i64 {
-    let turn = normalize_heading(steps);
-    if turn > HALF_TURN {
-        turn - ORDER
-    } else {
-        turn
     }
 }
 
