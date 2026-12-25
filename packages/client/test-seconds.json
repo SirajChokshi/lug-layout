@@ -16,6 +16,7 @@
   "src/edit/cursor-track-joins.test.ts": 8,
   "src/edit/display-stage-allocation.test.ts": 4,
   "src/edit/drag-stage-amber-allocation.test.ts": 3,
+  "src/edit/edit-walk.test.ts": 15,
   "src/edit/editor.test.ts": 2394,
   "src/edit/exact-aim-allocation.test.ts": 5,
   "src/edit/ghost-verdict-allocation.test.ts": 23,
