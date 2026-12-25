@@ -610,6 +610,7 @@ const NO_LOCALS = 0;
 const FUNCTION_EXPORT = 0x00;
 const MEMORY_EXPORT = 0x02;
 const MINIMUM_ONLY = 0x00;
+const NEARLY_FULL_PAGES = 49_152;
 const ONE_PAGE = 1;
 const LEB_PAYLOAD_BITS = 7;
 const LEB_PAYLOAD = 0x7f;
@@ -669,11 +670,12 @@ function named(text: string): number[] {
 interface StandInHost {
   readonly imports?: ReadonlyArray<readonly [string, string]>;
   readonly panic?: string;
+  readonly pages?: number;
 }
 
 function standInCompiler(
   protocol: number | null,
-  { imports = [], panic }: StandInHost = {},
+  { imports = [], panic, pages = ONE_PAGE }: StandInHost = {},
 ): WebAssembly.Module {
   const panicked = panic === undefined ? null : [...encode(panic)];
   const functions = [
@@ -714,7 +716,7 @@ function standInCompiler(
         FUNCTION_SECTION,
         functions.map(({ type }) => [type]),
       ),
-      ...section(MEMORY_SECTION, [[MINIMUM_ONLY, ONE_PAGE]]),
+      ...section(MEMORY_SECTION, [[MINIMUM_ONLY, ...unsignedLeb(pages)]]),
       ...section(EXPORT_SECTION, [
         exported("memory", MEMORY_EXPORT, 0),
         ...functions.map(({ name }, index) =>
@@ -769,4 +771,31 @@ it("a compiler that panics hands the caller its panic message with the trap", ()
   const compiler = new BrickCompiler(standInCompiler(COMPILER_PROTOCOL, { panic: message }));
 
   expect(() => compiler.readStudio(new Uint8Array())).toThrow(`unreachable: ${message}`);
+});
+
+it.each([
+  "panicked at library/alloc/src/raw_vec/mod.rs:29:5:\ncapacity overflow",
+  "panicked at hashbrown-0.17.1/src/raw.rs:36:40:\nHash table capacity overflow",
+  "memory allocation of 1073741824 bytes failed",
+])(
+  "a compiler that runs out of room (%s) tells the caller the file needs more memory than the importer has",
+  (panic) => {
+    const compiler = new BrickCompiler(standInCompiler(COMPILER_PROTOCOL, { panic }));
+
+    expect(() => compiler.readStudio(new Uint8Array())).toThrow(
+      /^the file needs more memory than the importer has$/u,
+    );
+  },
+);
+
+it("a compiler that stops without a word once its memory is nearly full says the file needs more memory, and one that stops with room to spare keeps the trap", () => {
+  const full = new BrickCompiler(
+    standInCompiler(COMPILER_PROTOCOL, { panic: "", pages: NEARLY_FULL_PAGES }),
+  );
+  const roomy = new BrickCompiler(standInCompiler(COMPILER_PROTOCOL, { panic: "" }));
+
+  expect(() => full.readStudio(new Uint8Array())).toThrow(
+    /^the file needs more memory than the importer has$/u,
+  );
+  expect(() => roomy.readStudio(new Uint8Array())).toThrow(/^RuntimeError: unreachable$/u);
 });
