@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
+import type { MergeMethod } from "./batch.ts";
 import { git, output } from "./git.ts";
 
 export interface PullRequest {
@@ -9,6 +10,9 @@ export interface PullRequest {
   readonly title: string;
   readonly head: { readonly sha: string };
   readonly base: { readonly ref: string };
+  readonly merged: boolean;
+  readonly mergeable: boolean | null;
+  readonly merge_commit_sha: string | null;
 }
 
 interface CheckRun {
@@ -70,8 +74,6 @@ export function openPullRequestOf(branch: string): PullRequest | undefined {
 export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
 }
-
-export type MergeMethod = "squash" | "merge";
 
 export async function merge(
   number: number,

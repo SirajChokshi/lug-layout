@@ -7,6 +7,7 @@ import {
   labelAgain,
   latestCheck,
   newestRun,
+  pullRequest,
   stop,
   type RunEvent,
   type WorkflowRun,
@@ -32,6 +33,8 @@ const START_LIMIT_MS = 5 * 60_000;
 const FIRST_LABEL_MS = 90_000;
 const GROUP_LIMIT_MS = 180 * 60_000;
 const OWN_CHECK_LIMIT_MS = 120 * 60_000;
+const TEST_MERGE_POLL_MS = 1_000;
+const TEST_MERGE_LIMIT_MS = 90_000;
 
 class NoRunStarted extends Error {}
 
@@ -155,4 +158,22 @@ export async function ownCheck(
     }
   }
   return "no run";
+}
+
+export async function mergeGitHubWouldMake(
+  number: number,
+  head: string,
+  tip: string,
+): Promise<string> {
+  let answer = "hasn't said";
+  for (let waited = 0; waited < TEST_MERGE_LIMIT_MS; waited += TEST_MERGE_POLL_MS) {
+    const { mergeable, merge_commit_sha: made } = pullRequest(number);
+    if (mergeable === true && made !== null && known(made)) {
+      const [first, second] = git("rev-list", "--parents", "-n", "1", made).split(" ").slice(1);
+      if (first === tip && second === head) return treeOf(made);
+    }
+    answer = mergeable === false ? "says it can't tell" : "hasn't said";
+    await wait(TEST_MERGE_POLL_MS);
+  }
+  throw new Error(`GitHub ${answer} what merging #${number} onto ${tip} gives`);
 }

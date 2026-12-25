@@ -27,12 +27,22 @@ export function git(...args: ReadonlyArray<string>): string {
   return output("git", args).trim();
 }
 
-export function succeeds(command: string, args: ReadonlyArray<string>): boolean {
-  return spawnSync(command, args, { cwd: REPO_ROOT, stdio: "ignore" }).status === 0;
+export function succeeds(command: string, args: ReadonlyArray<string>, cwd = REPO_ROOT): boolean {
+  return spawnSync(command, args, { cwd, stdio: "ignore" }).status === 0;
 }
 
-export function isAncestor(ancestor: string, commit: string): boolean {
-  return succeeds("git", ["merge-base", "--is-ancestor", ancestor, commit]);
+export function isAncestor(ancestor: string, commit: string, repository = REPO_ROOT): boolean {
+  return succeeds("git", ["merge-base", "--is-ancestor", ancestor, commit], repository);
+}
+
+export function commitsOutside(
+  head: string,
+  base: string,
+  repository = REPO_ROOT,
+): ReadonlyArray<string> {
+  return output("git", ["rev-list", head, "--not", base], repository)
+    .split("\n")
+    .filter((commit) => commit !== "");
 }
 
 export function treeOf(commit: string, repository = REPO_ROOT): string {
