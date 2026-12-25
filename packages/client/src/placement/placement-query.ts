@@ -85,7 +85,13 @@ export interface TrackJoinCount {
 }
 
 export interface PlacementHost<Group> {
-  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
+  mateCounts(
+    report: MateReport,
+    held: ModelConnectors,
+    connected?: Connected,
+    pose?: LatticePose,
+  ): ReadonlyArray<HoverMateCount>;
+  slantedJoints(held: Connected, pose: LatticePose): number;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
@@ -601,8 +607,8 @@ export class PlacementQuery<Group> {
       this.host.trackJoins(placeable, pose, track);
     }
     const magnet = magnetOffset(this.pick, pose);
-    const mates = this.host.mateCounts(this.mates, connected.model);
-    const joints = this.mates.jointCount;
+    const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
+    const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
     const blocked = joining ? null : offeredBlocked;
     const seam = this.host.seam(connected, pose, null);
     const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
@@ -658,8 +664,8 @@ export class PlacementQuery<Group> {
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
     this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates, connected.model);
-    const joints = this.mates.jointCount;
+    const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
+    const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const seam = this.movedSeam(subject, pose);
     const settled = stage !== "provisional" && !verdict.waits;
