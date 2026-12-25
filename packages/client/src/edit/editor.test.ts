@@ -12206,6 +12206,50 @@ it("saves the compiler's off-grid offset with a layout piece and names that offs
   expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.5 LDU in z");
 }, 240_000);
 
+it("still says a layout piece sits off the stud grid after the piece is named and given an owner", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+  await saving.editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  saving.editor.cancelGesture();
+  const placed = saving.editor.dump().placements;
+  const at = placed.refId.findIndex(
+    (refId) => saving.catalog.placeables()[refId]?.label === "shed.ldr",
+  );
+  const maria = saving.container.get(CONTRIBUTOR_ROSTER).add("Maria");
+  if (!maria.ok) throw new Error("Maria wasn't added");
+
+  selectAt(saving.editor, saving.backend, placed.x[at] ?? 0, placed.z[at] ?? 0);
+  const picked = saving.editor.snapshot().selection;
+  saving.editor.labelSelection({ name: "Club shed" }, 0);
+  saving.editor.labelSelection({ owner: maria.value }, 0);
+  const labels = saving.editor.snapshot().selection?.labels;
+  await vi.waitFor(async () => {
+    const [stored] = await repository.list();
+    const read = await repository.read(stored?.id ?? "");
+    const saved = (read.ok ? read.value.shards : []).flatMap((shard, i) => {
+      const decoded = decodeWorldShard(shard, `shard ${i}`);
+      return decoded.ok ? decoded.value.placements : [];
+    });
+    expect(saved).toContainEqual(
+      expect.objectContaining({ name: "Club shed", owner: maria.value }),
+    );
+  });
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(picked).toMatchObject({ tally: { models: 1 }, primary: { label: "shed.ldr" } });
+  expect(labels).toMatchObject({ name: "Club shed", owner: maria.value });
+  expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.5 LDU in x");
+}, 240_000);
+
 const MY_LOOSE_YARD = [
   "0 FILE my-loose-yard.mpd",
   "0 My loose yard: loose parts between studs, turned and tipped",
