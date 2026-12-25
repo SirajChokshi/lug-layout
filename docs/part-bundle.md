@@ -585,6 +585,16 @@ Every import also reads the stud primitives' own LDraw files, about 50 small one
 
 The worker also keeps the railway wheelsets it compiles to find a user's own track (`CompiledWheelsets`), so only its first import that needs them compiles them.
 
+## Reads an import starts together
+
+An import asks for what it already knows it needs at once, instead of one kind of file after another. As soon as the model is read it asks for the connector records of its official parts, and as soon as the library-bake buckets name them, for their `.bin` records, beside the GLB downloads it then waits for. Parts with no record, and the inline comparisons, compile while those GLBs download. Later steps join the requests in progress (`VerifiedFiles`), so nothing is read twice and results don't change. Once the records are in, the worker names the model's bundle parts to the main thread (`bundleParts`), which starts loading their bundle GLBs while the bake runs. It waits until then so those downloads don't compete with the records the bake is waiting for.
+
+**Paths the library can't hold.** Vehicle detection asks the bake for parts by their resolved path, and the resolver tries each under `p/8/`, `parts/` and `p/` first, so the placement bake used to stop once, ask for paths such as `parts/parts/<part>.dat`, and run again. Before the placement bake, the import marks those prefixed forms of the files it holds absent when the library's listing (*The library's file listing*) doesn't have them, which takes no request. Without a listing the bake asks as before, and the import fetches and repeats.
+
+## Picking a set under "More sets"
+
+While the palette lists sets in an editable world, it warms the importer as it does for the library's part rows (`warmCompiler`), so a pick made from a search that shows only sets doesn't wait for the compiler, the stud primitives or the two library indexes. Nothing of the set itself is read before the click.
+
 ## Mesh packs
 
 A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed inside the file, so even stored gzipped it is one request per part over r2.dev's HTTP/1.1 and several times its mesh. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):

@@ -4,11 +4,7 @@ import { SETTLED_AT_ONCE, placementChoice } from "../connect/placement-search.ts
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import {
-  importUsersBricks,
-  startAimedEditor,
-  type AimedBackend,
-} from "./aimed-editor.test-support.ts";
+import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 
 const MY_TWO_PLATES = "my-two-plate-stack.ldr";
 const MY_PINNED_BRICK = "my-pinned-technic-brick.ldr";
@@ -23,13 +19,6 @@ const AIM_Z = [JUST_PAST_THE_FRONT_EDGE_LDU, BEHIND_THE_PINNED_BRICK_LDU];
 const WINDOWS = { windowCalls: 4000, warmWindows: 20, windows: 25 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const REFUSED_AIM_ALLOCATION_TIMEOUT_MS = 60_000;
-
-async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
-  await chosen(editor, item);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-}
 
 function aimsOf(editor: Editor, windows: ReadonlyArray<CursorPick>) {
   const held = editor["active"];

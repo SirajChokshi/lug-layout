@@ -20,7 +20,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   AXIS_NEG_Y,
@@ -45,6 +45,7 @@ import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-co
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
+import type { ILibraryListing } from "./library-listing.ts";
 import {
   ModelImportEngine,
   type IBakeHelper,
@@ -469,11 +470,13 @@ async function importOutsideTheBundle(
   text: string,
   records: IPartRecords | null,
   onPlaced?: PlacementListener,
+  compiler?: BrickCompiler,
+  listing: ILibraryListing | null = null,
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const engine = new ModelImportEngine(
-    await bundleCompiler(),
-    new LdrawMirror(manifest.source, pinnedMirror),
+    compiler ?? (await bundleCompiler()),
+    new LdrawMirror(manifest.source, pinnedMirror, undefined, listing),
     bundleConnectors(manifest),
     records,
     () => 0,
@@ -578,6 +581,67 @@ it.each([
       compiled.report.compileRounds + compiled.report.bakeRounds,
     );
     expect(comparable(recorded)).toEqual(comparable(compiled));
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+class PlacementWatchingCompiler extends BrickCompiler {
+  readonly placements: string[] = [];
+
+  override bake(...[request, library, records]: Parameters<BrickCompiler["bake"]>) {
+    const outcome = super.bake(request, library, records);
+    if (request.shard?.visibilityOnly === false) this.placements.push(outcome.status);
+    return outcome;
+  }
+}
+
+async function pinnedListing(): Promise<ILibraryListing> {
+  const manifest = await bundleManifest();
+  const entries = await readdir(pinnedLibrary, { recursive: true, withFileTypes: true });
+  const root = pinnedLibrary.pathname;
+  const files = new Set(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => `${entry.parentPath}/${entry.name}`.slice(root.length).replaceAll("//", "/")),
+  );
+  return { read: async () => ({ source: manifest.source, files, texts: new Map() }) };
+}
+
+it(
+  "a train on a library that lists its files runs the placement bake once, where an unlisted library has it ask for more files first, and imports the same",
+  async () => {
+    const file = "10013-1.mpd";
+    const text = await readFile(new URL(file, omrRoot), "utf8");
+    const manifest = await bundleManifest();
+    const records = async () =>
+      new CompiledRecords(
+        await bundleCompiler(),
+        await bundleVocabulary(manifest),
+        manifest.compiler.cavityProbe,
+      );
+    const unlistedCompiler = new PlacementWatchingCompiler(await compilerModule());
+    const listedCompiler = new PlacementWatchingCompiler(await compilerModule());
+
+    const unlisted = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      unlistedCompiler,
+    );
+    const listed = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      listedCompiler,
+      await pinnedListing(),
+    );
+
+    expect(unlistedCompiler.placements).toEqual(["need", "baked"]);
+    expect(listedCompiler.placements).toEqual(["baked"]);
+    expect(listed.bake?.vehicles.length).toBeGreaterThan(0);
+    expect(comparable(listed)).toEqual(comparable(unlisted));
   },
   BAKE_TIMEOUT_MS,
 );
@@ -829,6 +893,10 @@ function frameOf(result: ImportResult) {
   };
 }
 
+function referencesOf({ report, instanceReference }: ImportResult) {
+  return Array.from(instanceReference, (part) => report.parts[part]?.reference);
+}
+
 function rows(transforms: Float64Array, instances: ReadonlyArray<number>): number[] {
   return instances.flatMap((instance) => [
     ...transforms.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
@@ -859,6 +927,7 @@ describe.each([
       wholeSeat: whole.bake?.lattice?.seatOffset.map((ldu) => Math.round(ldu * MICRO_LDU) + 0),
       frames: [platform, figure, brick].map(frameOf),
       counts: [platform, figure, brick].map((piece) => piece.instanceCount),
+      references: [platform, figure, brick].map(referencesOf),
       rows: [platform, figure, brick].map((piece) => Array.from(piece.partTransforms)),
       figureNames: figure.submodels.names,
       figureHolders: Array.from(figure.submodels.ofPart),
@@ -872,6 +941,7 @@ describe.each([
       wholeSeat: seatOffset.map((ldu) => ldu * MICRO_LDU),
       frames: [frameOf(whole), frameOf(whole), frameOf(whole)],
       counts: [1, 2, 1],
+      references: [["3958.dat"], ["3005.dat", "3062b.dat"], ["3005.dat"]],
       rows: [[0], [3, 4], [5]].map((instances) => rows(whole.partTransforms, instances)),
       figureNames: whole.submodels.names,
       figureHolders: [2, 2],
@@ -2412,6 +2482,39 @@ it(
     expect(alone.report.bakeHelpersFailed).toBe(0);
     expect(failing.report.bakeHelpersFailed).toBe(3);
     expect(failing.bake).toEqual(alone.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "raises no unhandled rejection when a helper crashes while the primary still waits on its bake cache",
+  async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    const slowToRead: IByteCache = {
+      get: () => new Promise((resolve) => setImmediate(() => resolve(undefined))),
+      put: async () => undefined,
+    };
+    process.on("unhandledRejection", record);
+    try {
+      const { report, bake } = await importWith(
+        pinnedMirror,
+        "brick-on-plate.ldr",
+        BRICK_ON_PLATE,
+        {
+          helpers: [crashingHelper],
+          bakes: new BakeCache("compiler", slowToRead),
+        },
+      );
+
+      expect(bake).not.toBeNull();
+      expect(report.bakeHelpersFailed).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   },
   BAKE_TIMEOUT_MS,
 );
