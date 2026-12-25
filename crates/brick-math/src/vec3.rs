@@ -68,22 +68,6 @@ pub fn direction_unit(direction: u8) -> Option<Vec3> {
     (axis < 3).then(|| scale(axis_unit(axis), f64::from(direction_sign(direction))))
 }
 
-pub fn lattice_direction(v: Vec3) -> Option<u8> {
-    (0..3).find_map(|axis| {
-        let alone = (0..3).all(|other| other == axis || v[other] == 0.0);
-        let code = u8::try_from(2 * axis).ok()?;
-        if !alone {
-            None
-        } else if v[axis] == 1.0 {
-            Some(code)
-        } else if v[axis] == -1.0 {
-            Some(code + 1)
-        } else {
-            None
-        }
-    })
-}
-
 pub fn unit(v: Vec3) -> Option<Vec3> {
     let l = norm(v);
     (l > 0.0).then(|| v.map(|c| c / l))
