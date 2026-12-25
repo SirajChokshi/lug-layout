@@ -3,6 +3,7 @@ import { injectable } from "inversify";
 export interface IWorldSaves {
   announce(id: string): void;
   listen(id: string, saved: () => void): () => void;
+  close?(): void;
 }
 
 interface WorldSavedChannel {
@@ -31,6 +32,11 @@ export class BroadcastWorldSaves implements IWorldSaves {
       this.sender = { id, channel: openChannel(id) };
     }
     this.sender.channel?.postMessage(null, NO_TRANSFER);
+  }
+
+  close(): void {
+    this.sender?.channel?.close();
+    this.sender = null;
   }
 
   listen(id: string, saved: () => void): () => void {
