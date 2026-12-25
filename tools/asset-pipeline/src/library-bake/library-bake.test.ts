@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 import { liveBundleLibraryBakeIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
@@ -469,8 +470,13 @@ class MemoryStore implements PrunableStore {
     return this.objects.has(key);
   }
 
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
+  async put(
+    key: string,
+    body: Uint8Array,
+    headers: Readonly<Record<string, string>> = {},
+  ): Promise<void> {
+    const compressed = headers["Content-Encoding"] === "gzip";
+    this.objects.set(key, compressed ? new Uint8Array(gunzipSync(body)) : body);
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {

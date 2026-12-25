@@ -7,6 +7,7 @@ import { httpReader, publicObjectUrl, type ObjectReader } from "../library/ldraw
 import { CONTENT_HASH_HEX_DIGITS } from "../content-hash.ts";
 import { decodeJsonFile } from "../pin-file.ts";
 import { contentAddressedName } from "../publish.ts";
+import { putIfAbsent } from "../put-if-absent.ts";
 import {
   R2ObjectStore,
   sha256Hex,
@@ -18,7 +19,6 @@ import { isContentAddressed, type UploadResult } from "../remote-bundle.ts";
 
 export { decodeJsonFile, writeOrCheckPin, type PinCheck } from "../pin-file.ts";
 
-const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONCURRENCY = 16;
 const WAIT_TIMEOUT_MS = 20 * 60_000;
 const WAIT_INTERVAL_MS = 15_000;
@@ -189,21 +189,6 @@ export async function reusablePublication<TPin>(
   return missing.length === 0 ? publication.pinnedIndex(pin).sha256 : null;
 }
 
-async function putIfAbsent<TPin>(
-  publication: Publication<TPin>,
-  store: ObjectStore,
-  key: string,
-  file: string,
-  body: Uint8Array,
-): Promise<boolean> {
-  if (await store.has(key)) return false;
-  await store.put(key, body, {
-    "Content-Type": publication.contentType(file),
-    "Cache-Control": IMMUTABLE,
-  });
-  return true;
-}
-
 export async function uploadPublication<TPin>(
   publication: Publication<TPin>,
   store: ObjectStore,
@@ -217,12 +202,15 @@ export async function uploadPublication<TPin>(
     const bytes = await readFile(join(root, file));
     if (!isContentAddressed(file, bytes))
       throw new Error(`${file} is not named by its content hash`);
-    if (await putIfAbsent(publication, store, objectKey(publication, file), file, bytes))
+    if (
+      await putIfAbsent(store, objectKey(publication, file), bytes, publication.contentType(file))
+    )
       uploaded += 1;
     else present += 1;
   });
   const key = publicationIndexKey(publication, pin);
-  if (await putIfAbsent(publication, store, key, publication.indexFile, index)) uploaded += 1;
+  if (await putIfAbsent(store, key, index, publication.contentType(publication.indexFile)))
+    uploaded += 1;
   else present += 1;
   return { uploaded, present };
 }

@@ -15,6 +15,8 @@ The `bundle` command records what it built from in `dist/bundle/build-key.json`:
 
 Every object except the pointer is stored with `Cache-Control: public, max-age=31536000, immutable`. The pointer is stored with `public, max-age=60`.
 
+r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So every upload stores a JSON or text object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
+
 ## What a LOD holds
 
 The manifest is the small index the editor reads first. It holds the colours, stud primitives, model entries and track catalog. It also lists the `catalogParts`: the ground, road and track parts the editor offers, each with the file of its shape. And it holds each track piece's `trackShapes`: its plan footprint at all 16 headings, the convex hull of its mesh in plan (the outline the editor's closure check uses), and its height range, all measured from its mesh, and its exact plan outline in its own frame. The bundle command computes each track and ramp part's plan outline from the pinned library's faces on every build (`planOutlines`), and writes it into the part's shape file and, turned into each piece's frame, into `trackShapes`. Nothing committed holds it. Everything else is in files the manifest names:

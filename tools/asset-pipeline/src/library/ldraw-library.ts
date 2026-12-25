@@ -16,6 +16,7 @@ import { fetchWithRetry } from "../fetch-retry.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { parseLdraw } from "../ldraw/parse.ts";
 import { publicBucketNetwork } from "../publication/public-bucket-reads.ts";
+import { putIfAbsent } from "../put-if-absent.ts";
 import { encodeObjectPath, sha256Hex, type ObjectStore } from "../r2.ts";
 
 const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
@@ -26,7 +27,6 @@ const INDEX_FORMAT = 1;
 const INDEX_PREFIX = "index";
 const TEXT_CONTENT_TYPE = "text/plain; charset=utf-8";
 const JSON_CONTENT_TYPE = "application/json";
-const IMMUTABLE = "public, max-age=31536000, immutable";
 const UPLOAD_CONCURRENCY = 32;
 const READ_CONCURRENCY = 32;
 const HTTP_NOT_FOUND = 404;
@@ -210,17 +210,6 @@ function emptyIndex(archive: PinnedArchive): LibraryIndex {
     archive: { file: archive.file, sha256: archive.sha256 },
     files: {},
   };
-}
-
-async function putIfAbsent(
-  store: ObjectStore,
-  key: string,
-  body: Uint8Array,
-  contentType: string,
-): Promise<boolean> {
-  if (await store.has(key)) return false;
-  await store.put(key, body, { "Content-Type": contentType, "Cache-Control": IMMUTABLE });
-  return true;
 }
 
 export async function uploadLibrary(
