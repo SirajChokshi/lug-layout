@@ -39,6 +39,7 @@ import {
   type RollingDiagnosticsFile,
   type SectionVocabulary,
   type TrackInterlock,
+  type OffGridInstance,
   type Vec3,
 } from "@brr/schema/bundle";
 
@@ -186,6 +187,7 @@ export interface PartModel {
   readonly ldrawColor: Uint32Array;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
+  readonly offGridInstances?: ReadonlyArray<OffGridInstance>;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly vehicleIssue?: string;

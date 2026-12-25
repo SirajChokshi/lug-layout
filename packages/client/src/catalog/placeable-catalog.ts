@@ -372,7 +372,9 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
-  baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
+  baked(
+    placeable: Placeable,
+  ): Pick<PartModel, "lattice" | "cells" | "glyph" | "offGridInstances"> | null;
   assembly(placeable: Placeable): ModelAssembly;
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
@@ -444,7 +446,7 @@ interface SkippedModel extends SkippedCatalogModel {
 
 type BakedStructure = Pick<
   PartModel,
-  "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles"
+  "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles" | "offGridInstances"
 >;
 
 function importedAssemblies(
@@ -608,6 +610,7 @@ function placedModel(placed: PlacedSource): PlacementModel {
     ldrawColor: placed.ldrawColor,
     matrices: placed.matrices,
     partTransforms: placed.partTransforms,
+    offGridInstances: placed.bake.offGridInstances ?? [],
     submodels: placed.submodels,
     vehicles: placed.bake.vehicles,
   };
@@ -1939,7 +1942,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importPartsById.get(placeable.id) ?? null;
   }
 
-  baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {
+  baked(
+    placeable: Placeable,
+  ): Pick<PartModel, "lattice" | "cells" | "glyph" | "offGridInstances"> | null {
     return this.bakes.get(placeable.id) ?? null;
   }
 

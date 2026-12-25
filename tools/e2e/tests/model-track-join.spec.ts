@@ -397,3 +397,47 @@ test("a user's station module imported from their .ldr says how far its track mi
   expect(exact).toContain("track joins at 1 of 2 ends");
   expect(exact).not.toContain("short of");
 });
+
+const HALF_STUD = STUD / 2;
+const OFF_GRID_HALT = userFile("my-halt-off-the-stud-grid.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  `1 72 ${-160 + HALF_STUD} -8 0 1 0 0 0 1 0 0 0 1 53401.dat`,
+  `1 72 ${160 + HALF_STUD} -8 0 1 0 0 0 1 0 0 0 1 53401.dat`,
+  "1 4 -200 -24 -200 1 0 0 0 1 0 0 0 1 3001.dat",
+]);
+async function holdNear(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{ readonly joins: string | null; readonly point: { sx: number; sy: number } }> {
+  const point = await editor.hoverPlacementAt(item, at);
+  await expect
+    .poll(async () => (await editor.hoverState())?.placement?.trackJoins ?? 0)
+    .toBeGreaterThan(0);
+  const joins = /track joins at (\d+ of \d+) ends/u.exec(await editor.toolHud())?.[1] ?? null;
+  return { joins, point };
+}
+
+test("a user's own halt whose track sits half a stud off its baseplate's stud grid joins the layout's track exactly where it's held by its open end", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(WIDE_TRACK);
+  await editor.dragTrack({ x: RUN_WEST, z: RUN_Z }, { x: RUN_EAST, z: RUN_Z });
+  await editor.escape();
+  await editor.escape();
+  const halt = await imported(editor, "my-halt-off-the-stud-grid.ldr", OFF_GRID_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(halt);
+  const haltNear = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+  const heldHalt = await holdNear(editor, halt, haltNear);
+  await page.mouse.click(heldHalt.point.sx, heldHalt.point.sy);
+  await editor.escape();
+  await editor.escape();
+  const afterHalt = (await editor.trackEnds()).map((end) => [end.xLdu, end.zLdu]);
+
+  expect(heldHalt.joins).toBe("1 of 2");
+  expect(afterHalt).toEqual([
+    [RUN_WEST, RUN_Z],
+    [RUN_EAST + 2 * STRAIGHT_LDU, RUN_Z],
+  ]);
+});

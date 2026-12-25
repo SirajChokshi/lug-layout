@@ -1109,6 +1109,7 @@ fn bake_drawn(
             origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
+            off_grid_instances: Vec::new(),
             seat_refusals: Vec::new(),
             cover: Cover::from(&cover),
             vehicles: None,
@@ -1194,6 +1195,12 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        off_grid_instances: brick_compile::layout_frames::off_grid_instances(
+            &geometry
+                .iter()
+                .map(|instance| instance.matrix.m)
+                .collect::<Vec<_>>(),
+        ),
         origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
