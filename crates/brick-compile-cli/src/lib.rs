@@ -10,6 +10,7 @@ use brick_ldraw::library::Library;
 pub mod errata;
 pub mod layout_inputs;
 pub mod ldconfig;
+pub mod library_records;
 pub mod rails;
 pub mod shipped;
 

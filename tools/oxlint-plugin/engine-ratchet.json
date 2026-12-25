@@ -101,7 +101,7 @@
     "packages/domain/src/track/track-blueprints.ts": 230,
     "packages/domain/src/track/track-clearance.ts": 688,
     "packages/domain/src/track/track-graph.ts": 297,
-    "packages/domain/src/track/track-insertion.ts": 421,
+    "packages/domain/src/track/track-insertion.ts": 418,
     "packages/domain/src/track/track-layout.ts": 341,
     "packages/domain/src/track/track-link-blocks.ts": 238,
     "packages/domain/src/track/track-network.ts": 123,
@@ -784,7 +784,6 @@
     ],
     "packages/sim/src/blocks/block-keeper.ts": [
       "packages/domain/src/track/track-graph.ts#NO_EDGE",
-      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
       "packages/math/src/cyclotomic.ts#UNROUNDED_TOLERANCE_LDU"
     ],
     "packages/sim/src/blocks/block-map.ts": [

@@ -1,12 +1,13 @@
 import {
   GEOMETRY_FIELDS,
   NO_EDGE,
-  RAIL_SPOT_FLOATS,
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RailRun,
   RunningGearPoser,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
-  SPOT_DISTANCE,
   SPOT_EDGE,
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
@@ -453,7 +454,7 @@ export class RailYard implements IRailYard {
   private run: RailRun | null = null;
   private otherRun: RailRun | null = null;
   private readonly poser = new RunningGearPoser();
-  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly spot = new Float64Array(RAIL_AIM_FLOATS);
   private movedPoses = new Float64Array(0);
   private movedMatrices = new Float64Array(0);
   private movedBoxes = new Float64Array(0);
@@ -562,15 +563,10 @@ export class RailYard implements IRailYard {
     reversed: boolean,
     rails: RailTrack,
   ): SeatAim {
-    const directionY = ray[RAY_DIRECTION + 1] ?? 0;
-    if (directionY >= 0) return OFF_THE_RAILS;
-    const t = (rails.railTopY - (ray[RAY_ORIGIN + 1] ?? 0)) / directionY;
-    const x = (ray[RAY_ORIGIN] ?? 0) + (ray[RAY_DIRECTION] ?? 0) * t;
-    const z = (ray[RAY_ORIGIN + 2] ?? 0) + (ray[RAY_DIRECTION + 2] ?? 0) * t;
     const network = rails.network;
-    if (!network.nearest(x, z, this.spot)) return OFF_THE_RAILS;
-    if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return OFF_THE_RAILS;
-    rails.preferSetLeg(x, z, this.spot);
+    const within = rails.play.halfWidthLdu;
+    if (!network.nearestUnderRay(ray, rails.railTopY, within, this.spot)) return OFF_THE_RAILS;
+    rails.preferSetLeg(this.spot[AIM_X] ?? 0, this.spot[AIM_Z] ?? 0, this.spot);
     const forward = this.spot[SPOT_EDGE] ?? 0;
     const edge = reversed ? forward ^ 1 : forward;
     const along = this.spot[SPOT_OFFSET] ?? 0;
