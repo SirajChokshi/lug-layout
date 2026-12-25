@@ -54,7 +54,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { NO_SIZE, studsText } from "./size-labels.ts";
+import { NO_SIZE } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
@@ -83,6 +83,7 @@ import {
   type TrackLoopsView,
   type KitPart,
   type PreviewGhost,
+  type TrackRoom,
   MIN_LADDER_SIDINGS,
   type TrackBlueprint,
   type TrackBrushView,
@@ -166,6 +167,7 @@ export interface TrackView {
   readonly extendMixedRails: ReadonlyArray<RailMismatch>;
   readonly overhangs: number;
   readonly seams: number;
+  readonly room: TrackRoom | null;
   readonly loops: TrackLoopsView;
   readonly lastCommit: TrackCommitResult | null;
   readonly lastBlock: TrackBlock | null;
@@ -658,7 +660,7 @@ function extentLdu(track: TrackDrawing, { pieces }: TrackArrangement): ExtentLdu
 
 function extentStuds(track: TrackDrawing, arrangement: TrackArrangement): string {
   const { wide, deep } = extentLdu(track, arrangement);
-  return `${studsText(wide)} × ${studsText(deep)}`;
+  return `${Math.round(wide / STUD_LDU)} × ${Math.round(deep / STUD_LDU)}`;
 }
 
 function otherBrushText(track: TrackDrawing, { pieces }: TrackArrangement): string | null {
@@ -684,13 +686,13 @@ function heldBlueprintLabel(
       return `${label} · inner ${straightsASide(size)}${apart} · ${extentStuds(track, arrangement)} studs`;
     }
     case "crossover":
-      return `${label}, tracks ${linesApartStuds(arrangement)} studs apart · ${spanStuds(arrangement)} studs long`;
+      return `${label}, tracks ${linesApartStuds(arrangement)} studs apart · ${spanStuds(arrangement)} studs long · ${extentStuds(track, arrangement)} studs`;
     case "passing-siding":
-      return `${label} · ${spanStuds(arrangement)} studs long`;
+      return `${label} · ${spanStuds(arrangement)} studs long · ${extentStuds(track, arrangement)} studs`;
     case "reversing-loop":
-      return label;
+      return `${label} · ${extentStuds(track, arrangement)} studs`;
     case "yard-ladder":
-      return `${label} · ${MIN_LADDER_SIDINGS + size} sidings · ${spanStuds(arrangement)} studs long`;
+      return `${label} · ${MIN_LADDER_SIDINGS + size} sidings · ${spanStuds(arrangement)} studs long · ${extentStuds(track, arrangement)} studs`;
     default: {
       const unhandled: never = blueprint;
       throw new Error(`unhandled blueprint ${String(unhandled)}`);
@@ -728,6 +730,9 @@ export class TrackEditSession implements ITrackEditSession {
   private previewTables: number | null = null;
   private shownOverhangs = 0;
   private shownSeams = 0;
+  private shownRoom: TrackRoom | null = null;
+  private trackRoom: TrackRoom | null = null;
+  private unlabelledRoom: TrackRoom | null = null;
   private lastCommit: TrackCommitResult | null = null;
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
@@ -2161,6 +2166,13 @@ export class TrackEditSession implements ITrackEditSession {
   private showGhost(ghost: PreviewGhost | null, hinted = true): void {
     this.shownOverhangs = hinted ? (ghost?.overhangs ?? 0) : 0;
     this.shownSeams = hinted ? (ghost?.seams ?? 0) : 0;
+    const room = hinted && ghost && ghost.room.pieces > 0 ? ghost.room : null;
+    const labelled = this.held?.source.kind === "blueprint";
+    if (room === null || !labelled) this.shownRoom = room;
+    else if (this.shownRoom?.labelled !== true || this.unlabelledRoom !== room) {
+      this.shownRoom = { ...room, labelled: true };
+    }
+    this.unlabelledRoom = room;
     this.backend.setGhost(ghost ? ghost.instances : null, null, ghost ? ghost.glyphs : null);
     if (ghost) this.backend.placeGhost(ghost.x, 0, ghost.z, 0);
   }
@@ -2443,6 +2455,7 @@ export class TrackEditSession implements ITrackEditSession {
       extendMixedRails === this.trackExtendMixed &&
       this.shownOverhangs === this.trackOverhangs &&
       this.shownSeams === this.trackSeams &&
+      this.shownRoom === this.trackRoom &&
       loops === this.trackLoops &&
       solve === this.trackSolve &&
       this.placingPiers === this.trackPiers &&
@@ -2477,6 +2490,7 @@ export class TrackEditSession implements ITrackEditSession {
       extendMixedRails,
       overhangs: this.shownOverhangs,
       seams: this.shownSeams,
+      room: this.shownRoom,
       loops,
       lastCommit: this.lastCommit,
       lastBlock: this.lastBlock,
@@ -2527,6 +2541,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackExtendMixed = extendMixedRails;
     this.trackOverhangs = this.shownOverhangs;
     this.trackSeams = this.shownSeams;
+    this.trackRoom = this.shownRoom;
     this.trackLoops = loops;
     this.trackSolve = solve;
     this.trackPiers = this.placingPiers;

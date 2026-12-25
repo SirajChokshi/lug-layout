@@ -16,6 +16,7 @@ pub mod miss;
 pub mod network;
 #[cfg(feature = "facts")]
 pub mod pier_course;
+pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
 pub mod rails;
