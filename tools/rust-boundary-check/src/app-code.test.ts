@@ -82,6 +82,8 @@ describe("appCodeViolations", () => {
         "#[cfg(all(not(test), unix))]",
         "pub fn pier_height() {}",
         'const FAULT: &str = "the rail profile has no head band";',
+        "pub fn track_speed() {}",
+        "pub struct TrackBed;",
         "",
       ].join("\n"),
     });
@@ -101,6 +103,8 @@ describe("appCodeViolations", () => {
           { path: "crates/brick-layout/src/snap.rs", line: 10, words: ["road"] },
           { path: "crates/brick-layout/src/snap.rs", line: 12, words: ["pier"] },
           { path: "crates/brick-layout/src/snap.rs", line: 13, words: ["rail"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 14, words: ["track"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 15, words: ["track"] },
         ],
       },
     ]);
