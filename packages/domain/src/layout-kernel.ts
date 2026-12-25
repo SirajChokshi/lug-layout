@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 48;
+export const LAYOUT_PROTOCOL = 49;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -297,6 +297,7 @@ const BAD_NETWORK_STAGING = -92;
 const NOTHING_HELD = -93;
 const NETWORK_END_WORDS = 3;
 const NETWORK_AMONG_WORDS = 2;
+export const NETWORK_SEAT_WORDS = 7;
 const NETWORK_COEFFICIENT_WORDS = 2;
 const ZETA_COEFFICIENTS = 8;
 const NETWORK_POSITION_WORDS = NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS;
@@ -761,6 +762,8 @@ export interface LayoutExports {
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
   readonly brr_layout_network_among: Call;
+  readonly brr_layout_network_seat_model: Call;
+  readonly brr_layout_network_seat: Call;
   readonly brr_layout_kind: Call;
   readonly brr_layout_lattice: Call;
   readonly brr_layout_place: Call;
@@ -931,6 +934,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_joins",
   "brr_layout_network_members",
   "brr_layout_network_among",
+  "brr_layout_network_seat_model",
+  "brr_layout_network_seat",
   "brr_layout_kind",
   "brr_layout_lattice",
   "brr_layout_place",
@@ -1125,6 +1130,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_network_joins: take("brr_layout_network_joins"),
     brr_layout_network_members: take("brr_layout_network_members"),
     brr_layout_network_among: take("brr_layout_network_among"),
+    brr_layout_network_seat_model: take("brr_layout_network_seat_model"),
+    brr_layout_network_seat: take("brr_layout_network_seat"),
     brr_layout_kind: take("brr_layout_kind"),
     brr_layout_lattice: take("brr_layout_lattice"),
     brr_layout_place: take("brr_layout_place"),
@@ -4499,6 +4506,30 @@ export class LayoutKernel {
     const floats = columns.floats;
     for (let k = 0; k < columns.floatCount; k++) memory[from + k] = floats[k] ?? 0;
     this.stageLeadingWords(columns.words, columns.wordCount);
+  }
+
+  networkSeatModel(words: Uint32Array): Int32Array {
+    this.stageWords(words);
+    const count = this.exports.brr_layout_network_seat_model(words.length);
+    if (count < 0) throw this.failure(count);
+    const at = this.outAt();
+    return this.outSignedWords().slice(at, at + 2 * count);
+  }
+
+  networkSeat(pose: KernelPose, cells: number, out: Int32Array): boolean {
+    const found = this.exports.brr_layout_network_seat(
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      cells,
+    );
+    if (found < 0) throw this.failure(found);
+    if (found === 0) return false;
+    const at = this.outAt();
+    const words = this.outSignedWords();
+    for (let k = 0; k < NETWORK_SEAT_WORDS; k++) out[k] = words[at + k] ?? 0;
+    return true;
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {

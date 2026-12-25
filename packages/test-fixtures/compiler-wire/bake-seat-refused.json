@@ -34,6 +34,14 @@
       "phaseLayerStuds": 9,
       "phaseLayerY": 0.0
     },
+    "offGridInstances": [
+      {"at":[-1120,0,0],"heading":0,"instance":0},
+      {"at":[-480,0,0],"heading":0,"instance":1},
+      {"at":[160,0,0],"heading":0,"instance":2},
+      {"at":[800,0,0],"heading":0,"instance":3},
+      {"at":[1440,0,0],"heading":0,"instance":4},
+      {"at":[160,0,960],"heading":0,"instance":5}
+    ],
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 0,
     "resumedParts": 0,

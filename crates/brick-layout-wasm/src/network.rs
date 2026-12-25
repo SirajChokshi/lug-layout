@@ -2,8 +2,8 @@ use brick_layout::LatticePose;
 use brick_math::zeta16::{Pose16, Zeta16, COEFFICIENTS};
 use lug_engine::track::network::{piece_end, Position, WidePose};
 use lug_engine::track::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    TrackNetwork, Window, NO_INSTANCE,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, ModelSeats, NetworkError, NetworkProbes,
+    PieceEnd, RecordedPiece, TrackNetwork, Window, NO_INSTANCE,
 };
 
 use crate::state::{lattice_pose, State, BAD_POSE};
@@ -23,7 +23,34 @@ const AMONG_END_WORDS: usize = POSE_WORDS + 2;
 const NOT_JOINED: u32 = u32::MAX;
 const AMONG_OWNER: u32 = 0;
 
+const SEAT_PIECE_WORDS: usize = 7;
+const SEAT_OUT_WORDS: usize = 7;
+
+fn recorded_pieces(words: &[u32]) -> Option<Vec<RecordedPiece>> {
+    let count = *words.first()? as usize;
+    let mut at = 1;
+    let mut pieces = Vec::with_capacity(count.min(words.len()));
+    for _ in 0..count {
+        let head = words.get(at..at + SEAT_PIECE_WORDS)?;
+        at += SEAT_PIECE_WORDS;
+        let ends = head[6] as usize;
+        let mut connectors = Vec::with_capacity(ends.min(words.len()));
+        for _ in 0..ends {
+            connectors.push(pose_of(words.get(at..)?)?);
+            at += POSE_WORDS;
+        }
+        pieces.push(RecordedPiece {
+            at: [signed(head[0]), signed(head[1]), signed(head[2])],
+            heading: i64::from(signed(head[3])),
+            frame: [signed(head[4]), signed(head[5])],
+            connectors,
+        });
+    }
+    Some(pieces)
+}
+
 pub struct Network {
+    seats: ModelSeats,
     pub(crate) index: TrackNetwork,
     pub(crate) held: Option<HeldTrack>,
     held_ends: Vec<HeldEnd>,
@@ -74,6 +101,7 @@ impl brick_layout::edit_checks::Joints for Network {
 impl Default for Network {
     fn default() -> Self {
         Network {
+            seats: ModelSeats::of(&[]),
             index: TrackNetwork::new(),
             held: None,
             held_ends: Vec::new(),
@@ -345,6 +373,48 @@ impl State {
         ))
     }
 
+    pub fn network_seat_model(&mut self, words: usize) -> i32 {
+        let Some(pieces) = self.words.get(..words).and_then(recorded_pieces) else {
+            return BAD_NETWORK_STAGING;
+        };
+        self.network.seats = ModelSeats::of(&pieces);
+        self.out.clear();
+        for offset in self.network.seats.offsets() {
+            self.out
+                .extend_from_slice(&[unsigned(offset.x), unsigned(offset.z)]);
+        }
+        i32::try_from(self.out.len() / 2).unwrap_or(i32::MAX)
+    }
+
+    pub fn network_seat(&mut self, pose: Option<LatticePose>, cells: i32) -> i32 {
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        self.out.clear();
+        let network = &self.network;
+        let window = Window {
+            pose,
+            turns: 1,
+            cells: cells.max(0),
+        };
+        match network.seats.seat(&network.index, window) {
+            Some(seat) => {
+                self.out.extend_from_slice(&[
+                    unsigned(seat.offset.x),
+                    unsigned(seat.offset.z),
+                    seat.joins,
+                    unsigned(seat.pose.x),
+                    unsigned(seat.pose.z),
+                    unsigned(seat.pose.y_plates),
+                    u32::from(seat.pose.turn.index()),
+                ]);
+                debug_assert_eq!(self.out.len(), SEAT_OUT_WORDS);
+                1
+            }
+            None => 0,
+        }
+    }
+
     pub fn network_open_ends(&mut self) -> i32 {
         let network = &mut self.network;
         network.index.open_ends(&mut network.ends);
@@ -437,6 +507,24 @@ impl State {
 
 pub fn except_owner(owner: u32, has: u32) -> Option<u32> {
     (has != 0).then_some(owner)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_seat_model(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_seat_model(words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_seat(
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    cells: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_seat(lattice_pose(x, z, y_plates, turn), cells))
 }
 
 #[allow(unsafe_code)]

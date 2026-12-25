@@ -22,6 +22,8 @@ use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenths;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
@@ -678,6 +680,27 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         self.cover_resting_on(drawn, lattice, None, shard)
     }
 
+    fn own_seating(
+        &mut self,
+        drawn: &[ModelInstance],
+        frame: &ModelLattice,
+    ) -> Option<(f64, bool)> {
+        let shapes = drawn
+            .iter()
+            .map(|instance| self.lattice_shape(&instance.part))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let refs: Vec<&LatticeShape> = shapes.iter().collect();
+        let seated = self.seated(drawn, &refs).ok()?;
+        seated
+            .seating
+            .lattice
+            .ok()
+            .filter(|lattice| !lattice.framed)
+            .filter(|lattice| on_frame_plates(lattice.phase_layer_y, frame.phase_layer_y))
+            .map(|lattice| (lattice.phase_layer_y, lattice.seats_at_underside))
+    }
+
     pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
         let slots = self.slots(drawn)?;
         Ok(drawn
@@ -694,6 +717,9 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         underside: Option<f64>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
+        let own = lattice
+            .filter(|lattice| lattice.framed)
+            .and_then(|frame| self.own_seating(drawn, frame));
         let slots = self.slots(drawn)?;
         let instances: Vec<CoverInstance> = drawn
             .iter()
@@ -715,10 +741,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             &model,
             lattice.map(|lattice| CellLattice {
                 phase: lattice.phase,
-                layer_y: lattice.phase_layer_y,
+                layer_y: own.map_or(lattice.phase_layer_y, |own| own.0),
                 framed: lattice.framed,
                 base_studs: lattice.base_studs,
-                seats_at_underside: lattice.seats_at_underside,
+                seats_at_underside: own.map_or(lattice.seats_at_underside, |own| own.1),
+                own_floor: own.is_some(),
             }),
             underside,
             shard,
@@ -856,6 +883,15 @@ pub fn translated(drawn: &[ModelInstance], offset: [f64; 2]) -> Vec<ModelInstanc
             moved
         })
         .collect()
+}
+
+const PLATE_SIXTEENTHS: i64 = (PLATE_LDU * SIXTEENTHS_PER_LDU) as i64;
+
+fn on_frame_plates(own_layer_y: f64, frame_layer_y: f64) -> bool {
+    match (sixteenths(own_layer_y), sixteenths(frame_layer_y)) {
+        (Some(own), Some(frame)) => (own - frame).rem_euclid(PLATE_SIXTEENTHS) == 0,
+        _ => false,
+    }
 }
 
 #[derive(Debug)]
