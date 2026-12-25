@@ -304,6 +304,24 @@ describe("EditHistory", () => {
     expect([history.undoDepth, history.redoDepth]).toEqual([3, 0]);
   });
 
+  it("keeps the pieces an import left out with the step that placed it, handing the earlier list back on undo and the new one on redo", () => {
+    const history = new EditHistory(new World());
+    const piece = { layout: "Yard", name: "Crane", reason: "has no part here", x: 0, z: 0 };
+    const leftOut = { before: [], after: [piece] };
+    const placed = history.commit(
+      "place",
+      [{ placement: null, to: POSE }],
+      undefined,
+      null,
+      null,
+      leftOut,
+    );
+
+    expect(placed.leftOut).toEqual(leftOut);
+    expect(history.undo()?.leftOut).toEqual({ before: [piece], after: [] });
+    expect(history.redo()?.leftOut).toEqual(leftOut);
+  });
+
   it("keeps placements, track, a plan change and a new group they join committed together as one step, all undone and redone together", () => {
     const world = new World();
     const history = new EditHistory(world);
