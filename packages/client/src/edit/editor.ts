@@ -122,6 +122,7 @@ import {
   type ConnectorTable,
   type ModelConnectors,
   type RealElementsDescription,
+  type RepeatedModel,
   ASSEMBLY_ROOT,
   type ModelAssembly,
   NO_NODE,
@@ -13171,6 +13172,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private repeatedModels(
+    placeables: ReadonlyArray<Placeable | null | undefined>,
+    counts: ReadonlyMap<number, number>,
+  ): ReadonlyArray<RepeatedModel> {
+    const known = this.catalog.parts();
+    return [...counts].flatMap(([refId, copies]) => {
+      const parts = placeables[refId]?.parts;
+      if (copies === 1 || parts === undefined || parts.count === 1) return [];
+      const indices = new Set(parts.partIndex.slice(0, parts.count));
+      return [{ copies, parts: [...indices].flatMap((index) => known[index]?.id ?? []) }];
+    });
+  }
+
   bomRevision(kind: BomScope["kind"]): string {
     return kind === "selection"
       ? `${this.partsRevision} ${this.selectionRevision}`
@@ -13231,6 +13245,7 @@ export class Editor implements IEditor, IEditedWorld {
       vehicles,
       tables,
       counter,
+      repeated: this.repeatedModels(placeables, summedCounts(placedCounts, stockCounts)),
       uncounted: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
         if (!placeable) return [];

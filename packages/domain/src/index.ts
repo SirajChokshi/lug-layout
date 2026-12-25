@@ -540,6 +540,12 @@ export {
   type SetMatchInputs,
 } from "./bom/set-match.ts";
 export { RealSetInputs } from "./bom/real-set-inputs.ts";
+export {
+  sheetCopies,
+  withSheetCopies,
+  type RepeatedModel,
+  type SheetCopies,
+} from "./bom/sheet-copies.ts";
 export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
 export {
   realElementsOf,

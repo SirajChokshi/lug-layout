@@ -123,8 +123,9 @@ function toGetText(bom: BillOfMaterials): string {
     );
   }
   if (fewer > 0) {
+    const copied = bom.rebrickable.lines.some((line) => line.stickerSheet && line.quantity > 1);
     changes.push(
-      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once`,
+      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once${copied ? " per copy of its model" : ""}`,
     );
   }
   const total = integer.format(toGet);

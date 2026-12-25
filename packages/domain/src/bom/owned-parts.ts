@@ -7,6 +7,7 @@ import {
   type ResolvedLine,
 } from "./catalog-ids.ts";
 import type { AssemblyComponent } from "./set-match.ts";
+import { ONE_OF_EACH_SHEET, sheetsWanted, type SheetCopies } from "./sheet-copies.ts";
 
 interface OwnedPart {
   readonly part: string;
@@ -64,6 +65,7 @@ export interface OwnVsBuy {
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
   readonly shortfall: ReadonlyArray<ResolvedLine>;
+  readonly sheetsShort: SheetCopies;
 }
 
 interface CsvRow {
@@ -241,11 +243,12 @@ function takePart(counts: PartCounts, part: string, color: number, wanted: numbe
 
 class OwnedStock {
   private left: PartCounts = new Map();
-  private readonly sheets = new Map<string, boolean>();
+  private readonly sheets = new Map<string, number>();
 
   constructor(
     owned: OwnedParts,
     private readonly equivalents: OwnedEquivalents,
+    private readonly wantedSheets: ReadonlyMap<string, number>,
   ) {
     for (const { part, color, quantity } of owned.parts) addPart(this.left, part, color, quantity);
   }
@@ -254,11 +257,21 @@ class OwnedStock {
     return takePart(this.left, part, color, wanted);
   }
 
-  takeSheet(part: string, color: number, stickers: number): number {
+  takeSheets(part: string, color: number, stickers: number): number {
     const key = ownedKey(part, color);
-    const owned = this.sheets.get(key) ?? this.take(part, color, ONE_SHEET) === ONE_SHEET;
+    const wanted = this.sheetsWanted(part);
+    const held = this.sheets.get(key) ?? 0;
+    const owned = held + this.take(part, color, wanted - held);
     this.sheets.set(key, owned);
-    return owned ? stickers : 0;
+    return Math.floor((stickers * owned) / wanted);
+  }
+
+  sheetsShort(part: string, color: number): number {
+    return this.sheetsWanted(part) - (this.sheets.get(ownedKey(part, color)) ?? 0);
+  }
+
+  private sheetsWanted(part: string): number {
+    return this.wantedSheets.get(part) ?? ONE_SHEET;
   }
 
   otherMoulds(): ReadonlyMap<string, ReadonlyArray<string>> {
@@ -303,9 +316,11 @@ function takeSameAndOtherMoulds(
   for (const need of needed) {
     if (need.rebrickable === null || need.buy === 0) continue;
     const { part, color } = need.rebrickable;
-    need.buy -= need.sheet
-      ? stock.takeSheet(part, color, need.buy)
-      : stock.take(part, color, need.buy);
+    if (need.sheet) {
+      need.buy = need.line.quantity - stock.takeSheets(part, color, need.line.quantity);
+    } else {
+      need.buy -= stock.take(part, color, need.buy);
+    }
   }
   const byMould = stock.otherMoulds();
   for (const need of needed) {
@@ -352,12 +367,13 @@ export function ownVsBuy(
   crosswalk: Crosswalk,
   owned: OwnedParts,
   equivalents: OwnedEquivalents,
+  copies: SheetCopies = ONE_OF_EACH_SHEET,
 ): OwnVsBuy {
   const custom = resolved.filter((line) => isCustomPartId(line.part));
   const needed = resolved
     .filter((line) => !isCustomPartId(line.part))
     .map((line) => neededLine(line, crosswalk));
-  const stock = new OwnedStock(owned, equivalents);
+  const stock = new OwnedStock(owned, equivalents, sheetsWanted(copies, crosswalk, "rebrickable"));
   takeSameAndOtherMoulds(needed, stock, equivalents);
   stock.splitAssemblies();
   takeSameAndOtherMoulds(needed, stock, equivalents);
@@ -380,6 +396,15 @@ export function ownVsBuy(
             },
           ]
         : [],
+    ),
+    sheetsShort: new Map(
+      needed.flatMap(({ line, rebrickable, sheet }) => {
+        const wanted = copies.get(line.part);
+        if (!sheet || wanted === undefined) return [];
+        const short =
+          rebrickable === null ? wanted : stock.sheetsShort(rebrickable.part, rebrickable.color);
+        return short > 0 ? [[line.part, short] as const] : [];
+      }),
     ),
   };
 }

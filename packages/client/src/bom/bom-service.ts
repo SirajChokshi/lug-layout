@@ -9,6 +9,8 @@ import {
   plainBomCsv,
   rebrickableCsv,
   resolveLines,
+  sheetCopies,
+  withSheetCopies,
   type BomCounter,
   type BomLine,
   type CatalogBom,
@@ -18,7 +20,9 @@ import {
   type OwnedEquivalents,
   type OwnedParts,
   type PlacementRegion,
+  type RepeatedModel,
   type ResolvedLine,
+  type SheetCopies,
   type StickerFold,
   type TableNeeds,
   type UncountedItem,
@@ -120,6 +124,7 @@ export interface BomInput {
   readonly placements: number;
   readonly vehicles: number;
   readonly counter: BomCounter;
+  readonly repeated?: ReadonlyArray<RepeatedModel>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
@@ -225,6 +230,11 @@ export interface BomTotals {
   readonly lines: number;
 }
 
+interface ShopSheetCopies {
+  readonly rebrickable: SheetCopies;
+  readonly bricklink: SheetCopies;
+}
+
 export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
@@ -240,6 +250,7 @@ export interface BillOfMaterials {
   readonly splitParts: number;
   readonly soldWhole: number;
   readonly ldraw: ReadonlyArray<BomLine>;
+  readonly sheetCopies: ShopSheetCopies;
   readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly notCounted: ReadonlyArray<UncountedItem>;
@@ -298,6 +309,7 @@ export interface IBomService {
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
 const NOTHING_BROUGHT: ReadonlyArray<BroughtModel> = [];
 const NO_TABLES_BROUGHT: ReadonlyArray<BroughtTables> = [];
+const NOTHING_REPEATED: ReadonlyArray<RepeatedModel> = [];
 
 function lineKey(part: string, ldrawColor: number): string {
   return `${part}\u0000${ldrawColor}`;
@@ -461,12 +473,15 @@ function soldWholeOnBrickLink(rebrickable: CatalogBom, bricklink: CatalogBom): n
 
 function catalogViews(
   lines: ShopLines,
+  copies: ShopSheetCopies,
   uncounted: ReadonlyArray<UncountedItem>,
   crosswalk: Crosswalk,
   disclaimer: string,
 ): Pick<BillOfMaterials, "rebrickable" | "bricklink" | "files"> {
-  const rebrickable = catalogOf(lines.rebrickable, crosswalk, "rebrickable");
-  const bricklink = catalogOf(lines.bricklink, crosswalk, "bricklink");
+  const viewFor = (system: CatalogSystem) =>
+    withSheetCopies(catalogOf(lines[system], crosswalk, system), copies[system], crosswalk);
+  const rebrickable = viewFor("rebrickable");
+  const bricklink = viewFor("bricklink");
   return {
     rebrickable,
     bricklink,
@@ -524,7 +539,12 @@ export class BomService implements IBomService {
       rebrickable: resolveLines(ldraw, crosswalk, "rebrickable"),
       bricklink: resolveLines(ldraw, crosswalk, "bricklink"),
     };
-    const views = catalogViews(resolved, notCounted, crosswalk, disclaimer);
+    const repeated = input.repeated ?? NOTHING_REPEATED;
+    const copies: ShopSheetCopies = {
+      rebrickable: sheetCopies(repeated, crosswalk, "rebrickable"),
+      bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
+    };
+    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
     return {
       name: input.name,
       scope,
@@ -540,6 +560,7 @@ export class BomService implements IBomService {
       splitParts: quantityOf(resolved.rebrickable) - listed.parts,
       soldWhole: soldWholeOnBrickLink(views.rebrickable, views.bricklink),
       ldraw,
+      sheetCopies: copies,
       listed,
       uncounted: input.uncounted,
       notCounted,
@@ -558,13 +579,22 @@ export class BomService implements IBomService {
     const read = await this.equivalentsOf(bom.lod, crosswalk).catch(() => null);
     const equivalents = read ?? EXACT_PARTS_ONLY;
     const comparedFor = (system: CatalogSystem) =>
-      ownVsBuy(resolveLines(bom.ldraw, crosswalk, system), crosswalk, owned, equivalents);
+      ownVsBuy(
+        resolveLines(bom.ldraw, crosswalk, system),
+        crosswalk,
+        owned,
+        equivalents,
+        bom.sheetCopies[system],
+      );
     const compared = comparedFor("rebrickable");
-    const toBuy: ShopLines = {
-      rebrickable: compared.shortfall,
-      bricklink: comparedFor("bricklink").shortfall,
-    };
-    const shortfall = catalogViews(toBuy, NOTHING_UNCOUNTED, crosswalk, disclaimer);
+    const onBrickLink = comparedFor("bricklink");
+    const shortfall = catalogViews(
+      { rebrickable: compared.shortfall, bricklink: onBrickLink.shortfall },
+      { rebrickable: compared.sheetsShort, bricklink: onBrickLink.sheetsShort },
+      NOTHING_UNCOUNTED,
+      crosswalk,
+      disclaimer,
+    );
     const buy = buyable(shortfall.rebrickable);
     return {
       lines: compared.lines,
