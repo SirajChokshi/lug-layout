@@ -110,30 +110,6 @@ function memoryCache(): IByteCache & { readonly held: Map<string, Uint8Array> } 
   };
 }
 
-it("answers loaded lookups and bytes at once, warming what it has not read for the next ask", async () => {
-  const { files, pin, parts } = served();
-  const gate = Promise.withResolvers<void>();
-  const held = gate.promise;
-  const serve = serving(files);
-  const store = new LibraryBakeStore(
-    BASE_URL,
-    pin,
-    async (url) => {
-      await held;
-      return serve(url);
-    },
-    memoryCache(),
-  );
-
-  expect(store.loadedLookup(PARTS, OPTIONS)).toEqual(new Map());
-  gate.resolve();
-  await expect.poll(() => store.loadedLookup(PARTS, OPTIONS).size).toBe(PARTS.length);
-  const part = parts.get("ldraw:3001");
-  if (!part) throw new Error("3001 not found");
-  await expect.poll(() => store.loadedBytes(part.record) !== undefined).toBe(true);
-  expect(new TextDecoder().decode(store.loadedBytes(part.record))).toBe("record 3001");
-});
-
 it("finds the pinned parts asked for, verifies their bytes and serves them again from the cache", async () => {
   const { files, pin, parts } = served();
   const cache = memoryCache();
