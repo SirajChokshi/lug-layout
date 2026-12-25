@@ -11,6 +11,7 @@ import {
   type ImportContext,
   type PartConnectors,
 } from "@brr/catalog";
+import { importTrackContext } from "@brr/catalog/import-track-context";
 import { BrickCompiler, type CompileRequest, type PartOutcome } from "@brr/import";
 import {
   BundleIndex,
@@ -39,7 +40,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { bundleJob, readManifest, type Manifest } from "./bundle-job.test-support.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
@@ -787,6 +788,33 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
     compilerReads: [],
   });
 });
+
+it("compiles the railway wheelsets once for every import of one worker, and gives each the same track", async () => {
+  const { manifest, request } = await probeRequests();
+  const track = importTrackContext(
+    decodedOrThrow(decode(BundleIndex, await published("manifest.json")), LOD),
+  );
+  const wheels = new Set(track?.railwayWheelsets.map(({ reference }) => `${reference}.dat`));
+  const container = workerContainer();
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, []));
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFrom(manifest, []));
+  const { compiler } = await container.get(COMPILER_LOADER).load();
+  const compile = vi.spyOn(compiler, "compile");
+  const wheelsetCompiles = () =>
+    compile.mock.calls.filter(([{ parts }]) => parts.some((part) => wheels.has(part))).length;
+  const service = container.get(IMPORT_WORKER_SERVICE);
+  const { input, ...sources } = request(await readFile(probeFile, "utf8"));
+  if (input.kind !== "ldraw") throw new Error("the probe isn't an LDraw file");
+  const tracked = { ...sources, input: { ...input, job: { ...input.job, track } } };
+
+  const first = await service.run(tracked);
+  const compiledFirst = wheelsetCompiles();
+  const second = await service.run(tracked);
+
+  expect(compiledFirst).toBeGreaterThan(0);
+  expect(wheelsetCompiles()).toBe(compiledFirst);
+  expect(second.track).toEqual(first.track);
+}, 120_000);
 
 it("holds a custom model's bake replies in the worker until its pool is idle, then a later worker reopening the file takes every bake shard from the cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
   const { manifest, request } = await probeRequests();

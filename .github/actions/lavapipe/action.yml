@@ -1,0 +1,38 @@
+name: Lavapipe
+description: Installs Mesa's lavapipe Vulkan driver from cached packages, so Chrome presents WebGPU on a runner without a GPU.
+runs:
+  using: composite
+  steps:
+    - id: lavapipe-key
+      env:
+        LAVAPIPE_APT: --no-install-recommends mesa-vulkan-drivers
+      shell: bash
+      run: echo "key=lavapipe-debs-${ImageOS:-unknown}-${ImageVersion:-unknown}-$(printf '%s' "$LAVAPIPE_APT" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+    - id: lavapipe-debs
+      uses: actions/cache/restore@v4
+      with:
+        path: .cache/lavapipe-debs
+        key: ${{ steps.lavapipe-key.outputs.key }}
+    - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
+      env:
+        LAVAPIPE_APT: --no-install-recommends mesa-vulkan-drivers
+        CACHED: ${{ steps.lavapipe-debs.outputs.cache-hit }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "$CACHED" != "true" ]; then
+          sudo apt-get update -q
+          sudo mkdir -p /tmp/lavapipe-apt/partial
+          read -r -a apt_args <<< "$LAVAPIPE_APT"
+          sudo apt-get install -y -q --download-only -o Dir::Cache::Archives=/tmp/lavapipe-apt "${apt_args[@]}"
+          mkdir -p .cache/lavapipe-debs
+          find /tmp/lavapipe-apt -maxdepth 1 -name '*.deb' -exec cp -t .cache/lavapipe-debs {} +
+        fi
+        find .cache/lavapipe-debs -maxdepth 1 -name '*.deb' -exec sudo dpkg -i {} +
+        ls /usr/share/vulkan/icd.d/lvp_icd*.json
+        dpkg-query -W mesa-vulkan-drivers
+    - if: ${{ steps.lavapipe-debs.outputs.cache-hit != 'true' && (env.SAVE_CACHES == 'true' || github.event_name == 'pull_request') }}
+      uses: actions/cache/save@v4
+      with:
+        path: .cache/lavapipe-debs
+        key: ${{ steps.lavapipe-debs.outputs.cache-primary-key }}
