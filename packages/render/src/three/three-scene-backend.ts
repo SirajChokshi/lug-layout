@@ -150,7 +150,9 @@ import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-s
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
+  HOVER_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  PLAN_HOVER_RENDER_ORDER,
   NOTE_FILL_RENDER_ORDER,
   PART_RENDER_ORDER,
   PLAN_TABLE_BODY_RENDER_ORDER,
@@ -369,6 +371,7 @@ const SELECTION_STROKE: StrokeStyle = {
   corePx: 2.5,
 };
 const BLOCKER_STROKE: StrokeStyle = { ...SELECTION_STROKE, coreSrgb: CUE_REFUSED_SRGB };
+const HOVER_STROKE: StrokeStyle = { coreSrgb: CUE_HOVER_SRGB, corePx: 1.5 };
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -1629,11 +1632,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private hoverObjects: Anchored[] = [];
-  private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly hoverMaterial = new LineBasicNodeMaterial({
-    color: CUE_HOVER_SRGB,
-    depthTest: false,
-  });
+  private readonly hoverStrokes = new BoxStrokes(HOVER_STROKE, HOVER_RENDER_ORDER);
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly planSelection = new PlanSelection(PLAN_SELECTION_STYLE);
   private readonly ghostHit = new Mesh(
@@ -2075,6 +2074,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
+    this.hoverStrokes.setPixelRatio(config.pixelRatio);
     this.selectionStrokes.setPixelRatio(config.pixelRatio);
     this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
@@ -3508,13 +3508,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.changed = true;
-    this.hoverObjects = this.outlineBoxes(
-      this.hoverGroup,
-      this.hoverObjects,
-      boxes,
-      this.hoverEdges,
-      this.hoverMaterial,
-      SELECTION_RENDER_ORDER,
+    this.hoverObjects = this.fitBoxes(this.hoverGroup, this.hoverObjects, boxes, () =>
+      this.hoverStrokes.box(),
     );
   }
 
@@ -4657,6 +4652,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.edgeMarkers.group.visible = !flat;
     this.envelope.show(flat);
     this.selectionGroup.visible = !flat;
+    this.hoverStrokes.reorder(this.hoverGroup, flat ? PLAN_HOVER_RENDER_ORDER : HOVER_RENDER_ORDER);
     this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);
     this.planBlockers.show(flat);
