@@ -1,7 +1,13 @@
 import { STUD_LDU } from "@brr/math";
 import type { NoteEntry } from "@brr/domain";
 import { LABEL_MAX_LENGTH, type LegendNoteV2 } from "@brr/schema/world";
-import { TEXT_ADVANCE_EM } from "./text-frame.ts";
+import {
+  TEXT_ADVANCE_EM,
+  UI_BODY_FONT,
+  UI_STRONG_FONT,
+  measuringContext,
+  textEm,
+} from "./text-frame.ts";
 
 export const LEGEND_HEIGHT_STUDS = 3;
 export const LEGEND_PAD_EM = 0.6;
@@ -12,26 +18,7 @@ export const LEGEND_GAP_EM = 0.5;
 export const LEGEND_TITLE = "Legend";
 
 const NAME_SEPARATOR = ", ";
-const MEASURE_PX = 100;
-const UI_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
-const BODY_FONT = `400 ${MEASURE_PX}px ${UI_FONT}`;
-const TITLE_FONT = `600 ${MEASURE_PX}px ${UI_FONT}`;
-
-let measurer: OffscreenCanvasRenderingContext2D | null | undefined;
 const editorWidths = new WeakMap<LegendContent, number>();
-
-function measuringContext(): OffscreenCanvasRenderingContext2D | null {
-  if (measurer === undefined) {
-    measurer =
-      typeof OffscreenCanvas === "undefined" ? null : new OffscreenCanvas(1, 1).getContext("2d");
-  }
-  return measurer;
-}
-
-function textEm(context: OffscreenCanvasRenderingContext2D, text: string, font: string): number {
-  context.font = font;
-  return context.measureText(text).width / MEASURE_PX;
-}
 
 export function editorLegendWidthEm(note: LegendContent): number {
   const known = editorWidths.get(note);
@@ -40,10 +27,10 @@ export function editorLegendWidthEm(note: LegendContent): number {
   if (context === null) return legendWidthEm(note);
   let longest = 0;
   for (let i = 0; i < note.entries.length; i++) {
-    longest = Math.max(longest, textEm(context, note.entries[i]?.label ?? "", BODY_FONT));
+    longest = Math.max(longest, textEm(context, note.entries[i]?.label ?? "", UI_BODY_FONT));
   }
   const rowsWidth = LEGEND_SWATCH_WIDTH_EM + LEGEND_GAP_EM + longest;
-  const titleWidth = note.title === undefined ? 0 : textEm(context, note.title, TITLE_FONT);
+  const titleWidth = note.title === undefined ? 0 : textEm(context, note.title, UI_STRONG_FONT);
   const width = 2 * LEGEND_PAD_EM + Math.max(rowsWidth, titleWidth);
   editorWidths.set(note, width);
   return width;
