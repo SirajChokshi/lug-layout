@@ -35,6 +35,8 @@ const inputs: CrosswalkInputs = {
     { r: "3660", b: ["3660"], l: ["3660b", "3660c"] },
     { r: "3660a", b: ["3660old"], l: ["3660e"] },
     { r: "80394", b: ["80394"], l: ["80394a"] },
+    { r: "2446", b: ["2446"], l: ["30124b"] },
+    { r: "30284", b: ["30284"], l: ["30284"] },
   ],
   apiColors: [
     {
@@ -160,6 +162,10 @@ const inputs: CrosswalkInputs = {
     ["3660b", facts("Slope Brick 45  2 x  2 Inverted with Flat Bottom Pin")],
     ["80394", facts("~_Container Box  2 x  2 x  2 Door with Fire Logo Pattern White (Obsolete)")],
     ["80394a", facts("Cockpit  6 x  4 x  4.667")],
+    ["2446", facts("~Minifig Helmet Standard (Obsolete)")],
+    ["30124b", facts("Minifig Helmet Standard", "BrickLink 2446", "Rebrickable 2446")],
+    ["11187", facts("~Minifig Snowshoe (Obsolete)")],
+    ["30284", facts("Minifig Snowshoe")],
     ["6190", facts("~Bar  1 x  3 (Obsolete)")],
     ["6190a", facts("Bar  1 x  3 Round", "BrickLink 6190")],
     ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
@@ -342,6 +348,17 @@ describe("crosswalk derivation", () => {
       ["3660", "3660"],
       ["3660", "3660"],
       [undefined, undefined],
+    ]);
+  });
+
+  it("gives an obsolete file the ids of the only current file with its title when that file is sold under the obsolete file's number, and none when it is sold under its own", () => {
+    expect([crosswalk.parts["ldraw:2446"], crosswalk.parts["ldraw:11187"]]).toEqual([
+      {
+        rebrickable: "2446",
+        bricklink: "2446",
+        via: { rebrickable: "obsolete:30124b", bricklink: "obsolete:30124b" },
+      },
+      undefined,
     ]);
   });
 

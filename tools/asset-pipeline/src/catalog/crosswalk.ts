@@ -308,6 +308,7 @@ class PartResolver {
   private readonly bricklinkByRebrickable = new Map<string, ReadonlyArray<string>>();
   private readonly rebrickableByBrickLink = new Map<string, string[]>();
   private readonly replacementsByTitle = new Map<string, string[]>();
+  private readonly currentByTitle = new Map<string, string[]>();
   private readonly variantsByName = new Map<string, string[]>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
@@ -326,6 +327,7 @@ class PartResolver {
       if (fileKind(facts) !== "canonical") continue;
       const key = replacementKey(id, facts.title);
       if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
+      pushTo(this.currentByTitle, replacementTitle(facts.title), id);
       if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
     }
   }
@@ -402,6 +404,7 @@ class PartResolver {
     return (
       this.fromReplacement(id, this.sameTitleReplacement(id)) ??
       this.fromReplacement(id, this.sameNumberReplacement(id)) ??
+      this.fromReplacement(id, this.renumberedReplacement(id)) ??
       this.fromAgreeingVariants(id) ??
       direct
     );
@@ -427,6 +430,16 @@ class PartResolver {
         describesSameShape(title, this.inputs.ldrawParts.get(variant)?.title ?? ""),
     );
     return agree ? sold[0]?.variant : undefined;
+  }
+
+  private renumberedReplacement(id: string): string | undefined {
+    const title = this.inputs.ldrawParts.get(id)?.title;
+    const titled =
+      title === undefined ? [] : (this.currentByTitle.get(replacementTitle(title)) ?? []);
+    const [only] = titled;
+    if (titled.length !== 1 || only === undefined) return undefined;
+    const { rebrickable, bricklink } = this.resolveDirect(only);
+    return rebrickable === id || bricklink === id ? only : undefined;
   }
 
   private fromReplacement(id: string, replacement: string | undefined): CrosswalkPart | null {
