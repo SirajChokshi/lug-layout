@@ -218,7 +218,7 @@ function importTimeTable(
   return [
     "#### Import time",
     "",
-    `Each input imports on its own thread. One that hasn't finished after ${limitSeconds} s is stopped and fails the import check. E0b's budget is ≤ 1 s per ${BUDGET_INSTANCES.toLocaleString("en-US")} instances.`,
+    `The inputs import one at a time on a shared thread. One that hasn't finished after ${limitSeconds} s is stopped and fails the import check, and the next input gets a new thread, as it does after a crash. E0b's budget is ≤ 1 s per ${BUDGET_INSTANCES.toLocaleString("en-US")} instances.`,
     "",
     `| Inputs | Files | Import time | Per ${BUDGET_INSTANCES.toLocaleString("en-US")} drawn instances | Slowest input | Unfinished after ${limitSeconds} s |`,
     "|---|---|---|---|---|---|",
