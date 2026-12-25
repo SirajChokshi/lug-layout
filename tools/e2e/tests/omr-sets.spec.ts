@@ -5,7 +5,7 @@ import { expect, test, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, fileChooserOpenedBy } from "./editor-page.ts";
 
 const STANDARD_BUNDLE = new URL("../../asset-pipeline/dist/bundle/standard/", import.meta.url);
 const MY_WAGONS = fileURLToPath(
@@ -270,10 +270,7 @@ test("a set's download keeps the aim its own pick came from, whatever the builde
       await page.locator(".menubar .menu-button", { hasText: "File" }).focus();
       await page.keyboard.press("Enter");
       await page.locator('.menu-list [data-action="import-model"]').focus();
-      const [chooser] = await Promise.all([
-        page.waitForEvent("filechooser"),
-        page.keyboard.press("Enter"),
-      ]);
+      const chooser = await fileChooserOpenedBy(page, () => page.keyboard.press("Enter"));
       await chooser.setFiles(other);
       await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", IMPORT_REF);
       await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
