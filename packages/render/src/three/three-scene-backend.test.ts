@@ -3537,6 +3537,26 @@ function overheadAt(x: number, z: number): Camera {
   return camera;
 }
 
+it("keeps a vehicle's place, turn and tilt when one of its parts gets another mesh", () => {
+  const backend = untieredBackend();
+  backend.setVehicle(1, chunkOf(0));
+  backend.setVehiclePose(1, 640, 8, 320, 0.7, 0.1, 0.05);
+  const placed = () => {
+    const vehicles: Map<number, { group: Object3D }> = backend["vehicles"];
+    const group = vehicles.get(1)?.group;
+    if (!group) throw new Error("the vehicle is not placed");
+    return { group, position: group.position.toArray(), rotation: group.rotation.toArray() };
+  };
+  const before = placed();
+
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+
+  const after = placed();
+  expect(after.group).not.toBe(before.group);
+  expect(after.position).toEqual(before.position);
+  expect(after.rotation).toEqual(before.rotation);
+});
+
 const OFFSET_BODY_LDU = 600;
 
 it("draws a vehicle's rows where its pose moves and turns them, not where its model was built, and a quarter-turned body far from the vehicle's origin exactly where three.js's own culling draws it", () => {
