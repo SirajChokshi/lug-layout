@@ -17600,30 +17600,6 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
   expect(editor.dump().laidTrack).toHaveLength(laid + 2);
 }, 120_000);
 
-async function unsupportedLay() {
-  const { editor, backend } = await startEditor([]);
-  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
-  await supportChecked(editor);
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
-  editor.extendTrack("straight", 0);
-  const laid = toolHints(editor.snapshot());
-  expect(laid.title).toBe("Laid unsupported");
-  return { editor, laid };
-}
-
-it("drops the warning about a laid piece once Ctrl+Z takes the piece back, and gives it again when Ctrl+Y lays it", async () => {
-  const { editor, laid } = await unsupportedLay();
-  editor.undo(0);
-  const undone = toolHints(editor.snapshot());
-  editor.redo(0);
-  const redone = toolHints(editor.snapshot());
-
-  expect(undone).not.toMatchObject({ title: laid.title });
-  expect(undone).not.toMatchObject({ detail: laid.detail });
-  expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
-}, 120_000);
-
 it("saves the world without a track run once it is undone, and with it again once it is redone", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
@@ -17661,6 +17637,30 @@ it("saves the world without a track run once it is undone, and with it again onc
   expect(repository.storedPlacements()).toBe(1);
   editor.redo(0);
   await vi.waitFor(() => expect(repository.storedTrack()).toBe(laid));
+}, 120_000);
+
+async function unsupportedLay() {
+  const { editor, backend } = await startEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
+  editor.extendTrack("straight", 0);
+  const laid = toolHints(editor.snapshot());
+  expect(laid.title).toBe("Laid unsupported");
+  return { editor, laid };
+}
+
+it("drops the warning about a laid piece once Ctrl+Z takes the piece back, and gives it again when Ctrl+Y lays it", async () => {
+  const { editor, laid } = await unsupportedLay();
+  editor.undo(0);
+  const undone = toolHints(editor.snapshot());
+  editor.redo(0);
+  const redone = toolHints(editor.snapshot());
+
+  expect(undone).not.toMatchObject({ title: laid.title });
+  expect(undone).not.toMatchObject({ detail: laid.detail });
+  expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
 }, 120_000);
 
 function importReport(
