@@ -17048,6 +17048,7 @@ function importReport(
     mirror: { repo: "", commit: "", root: "" },
     lod: "standard",
     sections: [],
+    flexiblePaths: [],
     instanceCount,
     drawnInstanceCount: instanceCount,
     parts: [],
@@ -21637,6 +21638,74 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
     undrawnParts: [{ part: baseplatePart, reason: "failed" }],
     baseplateTriangles: 0,
     brickDrawn: record.parts.map(() => true),
+  });
+}, 120_000);
+
+const EMBEDDED_RIBBON_WORLD = [
+  "0 FILE my-ribbon-yard.mpd",
+  "0 My ribbon yard",
+  "0 Name: my-ribbon-yard.mpd",
+  "0 Author: Brick Railroad tests",
+  "0 !LDRAW_ORG Model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 0 -40 0 1 0 0 0 1 0 0 0 1 my-ribbon-path.ldr",
+  "0 NOFILE",
+  "0 FILE my-ribbon-path.ldr",
+  "0 Ribbon path",
+  "0 Name: my-ribbon-path.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LDRAW_ORG Model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "0 !LDCAD CONTENT [type=path] [looped=false]",
+  "0 !LDCAD PATH_POINT [type=bezier] [posOri=-100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=20] [nextCPDist=20]",
+  "0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=20] [nextCPDist=20]",
+  "0 !LDCAD PATH_SKIN [donCol=4] [donPart=my-ribbon.dat] [donPlace=deform]",
+  "0 NOFILE",
+  "0 FILE my-ribbon.dat",
+  "0 Flat ribbon section",
+  "0 Name: my-ribbon.dat",
+  "0 Author: Brick Railroad tests",
+  "0 !LDRAW_ORG Unofficial_Part",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "0 BFC CERTIFY CCW",
+  "4 16 -8 0 -1 8 0 -1 8 0 1 -8 0 1",
+  "4 16 -8 6 -1 -8 6 1 8 6 1 8 6 -1",
+  "4 16 -8 0 -1 -8 6 -1 8 6 -1 8 0 -1",
+  "4 16 -8 0 1 8 0 1 8 6 1 -8 6 1",
+  "4 16 -8 0 -1 -8 0 1 -8 6 1 -8 6 -1",
+  "4 16 8 0 -1 8 6 -1 8 6 1 8 0 1",
+  "0 NOFILE",
+  "",
+].join("\n");
+
+function ribbonTriangles(scene: HeadlessBackend): number {
+  const path = scene.partIds.find((id) => id.endsWith("/my-ribbon-path.ldr"));
+  return path === undefined ? 0 : scene.trianglesOf(path);
+}
+
+it("rebuilds a path whose donor is embedded in the builder's file the same after the world is saved and reopened", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+  const imported = await editor.importModelFile({
+    name: "my-ribbon-yard.mpd",
+    bytes: new TextEncoder().encode(EMBEDDED_RIBBON_WORLD),
+  });
+  const item = editor.snapshot().modelImport?.item;
+  if (!imported || !item) throw new Error("my-ribbon-yard.mpd was not imported");
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+  const atImport = ribbonTriangles(backend);
+  const id = editor.snapshot().world?.id ?? "";
+  const reopened = await startImportingEditor(() => repository);
+  const opened = await reopened.editor.openWorld(id);
+  await vi.waitFor(() => expect(meshesSettled(reopened.editor.snapshot().meshes)).toBe(true));
+
+  expect(atImport).toBeGreaterThan(0);
+  expect({ opened, drawn: ribbonTriangles(reopened.backend) }).toEqual({
+    opened: true,
+    drawn: atImport,
   });
 }, 120_000);
 
