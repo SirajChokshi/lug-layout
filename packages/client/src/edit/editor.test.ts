@@ -25826,6 +25826,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   backend.aim(...MOVED_ACROSS);
   editor.pointerMove(0, 0);
   editor.selectDragMove(0, 0);
+  await settledGesture(editor, frame);
   const moving = shown();
   editor.cancelGesture();
 
