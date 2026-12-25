@@ -11,6 +11,7 @@ import {
   searchWords,
   stem,
   weaker,
+  withSizeForms,
   withSpellings,
   withSpellingsAndStems,
   withStems,
@@ -372,7 +373,7 @@ function strictScore(token: string, words: ReadonlyArray<string>): number {
 }
 
 function isLatticeSize(word: string): boolean {
-  return /^\d+x\d+$/u.test(word);
+  return /^\d+x\d+(?:x\d+)?$/u.test(word);
 }
 
 function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch): MatchQuality {
@@ -413,7 +414,11 @@ export class PaletteIndex {
         ...(extra.get(entry.key) ?? []),
       ].map(searchWords);
       const spelt = named.map(withSpellings);
-      const ownWords = [...withStems(spelt.flat()), ...(first ? sizeWords(first) : [])];
+      const title = withSpellingsAndStems(withSizeForms(searchWords(entry.title)));
+      const ownWords = [
+        ...withStems(withSizeForms(spelt.flat())),
+        ...(first ? sizeWords(first) : []),
+      ];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
       const phrases = [...named, ...spelt, ...filed];
       const aliases = withStems((first?.aliases ?? []).map(normalizedSearchText));
@@ -431,7 +436,7 @@ export class PaletteIndex {
           (word) => entry.partNumber === null || word !== normalizedSearchText(entry.partNumber),
         ),
         ownWords: [
-          ...withSpellingsAndStems(searchWords(entry.title)),
+          ...title,
           ...(first ? sizeWords(first) : []),
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
@@ -441,7 +446,7 @@ export class PaletteIndex {
         ),
         kindWords: searchWords(KIND_WORDS[entry.category]),
         shelf,
-        titleWords: withSpellingsAndStems(searchWords(entry.title)),
+        titleWords: title,
         shelfWords: withSpellingsAndStems(shelf),
       };
     });

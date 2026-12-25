@@ -241,6 +241,21 @@ describe("library part search", () => {
     },
   );
 
+  it("finds a part by a size with its height, typed joined, spaced or with the footprint turned, and still by the footprint alone", () => {
+    expect(ids("fence 1x4x1")).toEqual(["3633"]);
+    expect(ids("fence 1 x 4 x 1")).toEqual(["3633"]);
+    expect(ids("fence 4x1x1")).toEqual(["3633"]);
+    expect(ids("fence 1x4x")).toEqual(["3633"]);
+    expect(ids("fence 1x4")).toEqual(["3633"]);
+    expect(ids("fence 4x1")).toEqual(["3633"]);
+    expect(ids("fence 1x4x2")).toEqual([]);
+    expect(ids("fence 1x1x4")).toEqual([]);
+    expect(ids("tree 4x4")).toEqual(["3471"]);
+    expect(ids("tree 4x4x6.667")).toEqual(["3471"]);
+    expect(ids("tree 4 x 4 x 6.667")).toEqual(["3471"]);
+    expect(ids("tree 6.667")).toEqual(["3471"]);
+  });
+
   it("matches part numbers, Rebrickable and BrickLink numbers and keywords, exactly or as a prefix", () => {
     expect(ids("3001")).toEqual(["3001", "3001p11"]);
     expect(ids("6141")).toEqual(["4073"]);

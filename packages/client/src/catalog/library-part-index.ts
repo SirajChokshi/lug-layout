@@ -10,6 +10,7 @@ import {
   textScore,
   weaker,
   withSpellings,
+  withSizeForms,
   withSpellingsAndStems,
   type MatchQuality,
   type MatchScores,
@@ -78,7 +79,6 @@ const PRODUCED_COLOR: Pick<MatchScores, "exact" | "prefix"> = {
 };
 const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
-const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
 const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
@@ -136,16 +136,6 @@ function byShelfName(a: LibraryPartShelf, b: LibraryPartShelf): number {
   if (a.group === null || b.group === null)
     return Number(a.group === null) - Number(b.group === null);
   return a.group.localeCompare(b.group, SHELF_LOCALE);
-}
-
-function withSwappedSizes(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  const swapped: string[] = [];
-  for (const word of words) {
-    swapped.push(word);
-    const size = LATTICE_SIZE.exec(word);
-    if (size && size[1] !== size[2]) swapped.push(`${size[2]}x${size[1]}`);
-  }
-  return swapped;
 }
 
 class LibraryPartRows {
@@ -223,8 +213,8 @@ class LibraryPartRows {
       printedWords,
     ];
     this.parts.push(part);
-    this.titleText.push(spaced(withSpellingsAndStems(withSwappedSizes(ownTitle))));
-    this.tagText.push(spaced(withSpellingsAndStems(withSwappedSizes(tags.flat()))));
+    this.titleText.push(spaced(withSpellingsAndStems(withSizeForms(ownTitle))));
+    this.tagText.push(spaced(withSpellingsAndStems(withSizeForms(tags.flat()))));
     this.shelfText.push(spaced(withSpellingsAndStems(shelved.flat())));
     this.titlePhrase.push(spaced(ownTitle));
     this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));

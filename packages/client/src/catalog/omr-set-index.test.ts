@@ -212,6 +212,23 @@ describe("OmrSetIndex", () => {
     expect(found(index, "60198").sets).toEqual([]);
   });
 
+  it("finds a set of parts by the size with a height in its name, whole, turned or by the footprint alone", () => {
+    const windows = new OmrSetIndex({
+      ...FILE,
+      sets: {
+        number: ["453-1", "454-1"],
+        name: ["1 x 6 x 3 Window with Frame", "1 x 4 x 2 Window in Frame"],
+        year: [1970, 1970],
+        theme: [2, 2],
+        parts: [4, 4],
+      },
+      models: { file: [], variant: [], sha256: [], bytes: [], set: [] },
+    });
+    expect(found(windows, "1x6x3").sets).toEqual([["453-1", "named"]]);
+    expect(found(windows, "window 6x1x3").sets).toEqual([["453-1", "named"]]);
+    expect(found(windows, "window 1x6").sets).toEqual([["453-1", "named"]]);
+  });
+
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);

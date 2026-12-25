@@ -385,3 +385,23 @@ it("ranks a part named by the word above parts that only mention it", () => {
     ["track:ldraw:74746", "generated:station-track-siding"],
   );
 });
+
+it("finds a part by the size with a height in its title, whole, turned or by the footprint alone, and doesn't read that size as a part number", () => {
+  const pieces = new PaletteIndex([
+    trackPiece("88393", "Brick 1 x 2 x 5 with Groove"),
+    trackPiece("4865b", "Panel 1 x 2 x 1 with Rounded Corners"),
+  ]);
+  const found = (query: string) =>
+    pieces
+      .search(LibraryQuery.parse(query), "all")
+      .map((hit) => [hit.entry.title.split(" ")[0], hit.quality]);
+  expect(found("1x2x5")).toEqual([["88393", "named"]]);
+  expect(found("1 x 2 x 5")).toEqual([["88393", "named"]]);
+  expect(found("2x1x5")).toEqual([["88393", "named"]]);
+  expect(found("brick 1x2")).toEqual([["88393", "named"]]);
+  expect(found("1x2")).toEqual([
+    ["88393", "named"],
+    ["4865b", "named"],
+  ]);
+  expect(found("#1x2x5")).toEqual([]);
+});

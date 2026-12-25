@@ -8,6 +8,7 @@ import {
   spaced,
   textScore,
   weaker,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
@@ -193,7 +194,7 @@ export class OmrSetIndex {
       this.numberText.push(spaced(searchWords(set.number)));
       this.nameText.push(spaced(ownName));
       this.tagText.push(spaced(tags));
-      this.nameStems.push(spaced(withStems(ownName)));
+      this.nameStems.push(spaced(withStems(withSizeForms(ownName))));
       this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
       this.words.add(i, this.numberText[i] ?? "");
