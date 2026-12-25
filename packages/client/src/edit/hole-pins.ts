@@ -317,6 +317,11 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
   };
 }
 
+const released = new FinalizationRegistry<{
+  readonly kernel: LayoutKernel;
+  readonly part: number;
+}>(({ kernel, part }) => kernel.partUnload(part));
+
 @injectable()
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
@@ -743,7 +748,7 @@ export class HolePins implements IHolePins {
       const pause = slicedPauses();
       for (const { table, pin } of pool) {
         await pause();
-        const key = this.keyOf(kernel, table);
+        const key = this.load(kernel, table);
         if (key !== null) this.pins.set(key, pin);
       }
     } finally {
@@ -846,10 +851,16 @@ export class HolePins implements IHolePins {
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {
     const known = this.keys.get(model);
     if (known !== undefined) return known;
-    const key = this.nextKey++;
-    if (kernel.partLoad(key, model, this.shapes).kind !== "loaded") return null;
+    const key = this.load(kernel, model);
+    if (key === null) return null;
     this.keys.set(model, key);
+    released.register(model, { kernel, part: key });
     return key;
+  }
+
+  private load(kernel: LayoutKernel, model: FaceColumns): number | null {
+    const key = this.nextKey++;
+    return kernel.partLoad(key, model, this.shapes).kind === "loaded" ? key : null;
   }
 
   private prepared(placement: PinPlacement, studsChecked: StudsChecked): Promise<void> {

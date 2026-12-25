@@ -998,7 +998,8 @@
   .palette-row:hover .palette-star,
   .palette-result:hover .palette-star,
   .palette-item-row:hover .palette-star,
-  .palette-pieces li:hover .palette-star {
+  .palette-pieces li:hover .palette-star,
+  .palette-blueprints li:hover .palette-star {
     opacity: 1;
   }
 }

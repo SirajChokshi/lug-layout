@@ -2,7 +2,14 @@ import { SCENE_BACKEND, type ChunkTier, type FrameStats, type ISceneBackend } fr
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IScaleBar } from "../camera/scale-bar.ts";
-import { EDITOR_CAMERA, PLAN_TRACK_HEIGHTS, SCALE_BAR, WORLD_SESSION } from "../tokens.ts";
+import {
+  BUILDER_COLOURS,
+  EDITOR_CAMERA,
+  PLAN_TRACK_HEIGHTS,
+  SCALE_BAR,
+  WORLD_SESSION,
+} from "../tokens.ts";
+import type { IBuilderColours } from "../contributors/builder-colours.ts";
 import type { IPlanTrackHeights } from "./plan-track-heights.ts";
 import type { IWorldSession } from "./world-session.ts";
 
@@ -124,6 +131,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "pollCamera">,
     @inject(SCALE_BAR) private readonly scaleBar: Pick<IScaleBar, "refresh">,
     @inject(PLAN_TRACK_HEIGHTS) private readonly trackHeights: Pick<IPlanTrackHeights, "refresh">,
+    @inject(BUILDER_COLOURS) private readonly builderColours: Pick<IBuilderColours, "refresh">,
   ) {}
 
   view(): FrameLoopView {
@@ -202,6 +210,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.camera.frame(startMs);
       this.scaleBar.refresh();
       this.trackHeights.refresh();
+      this.builderColours.refresh();
       this.session.pollCamera();
       const onPresented = this.onPresented;
       const awaitsGpu = this.awaitsGpu();
