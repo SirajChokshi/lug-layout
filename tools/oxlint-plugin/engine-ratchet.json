@@ -41,7 +41,7 @@
     "packages/client/src/edit/placeable.ts": 881,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 396,
-    "packages/client/src/edit/track-piers.ts": 397,
+    "packages/client/src/edit/track-piers.ts": 391,
     "packages/client/src/edit/track-studs.ts": 146,
     "packages/client/src/edit/track-support.ts": 541,
     "packages/client/src/layout/kernel-body-index.ts": 261,
