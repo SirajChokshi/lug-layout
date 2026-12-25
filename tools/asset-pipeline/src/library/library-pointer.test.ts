@@ -72,7 +72,7 @@ function publishBundle(bundles: MemoryStore, version: string, commit: string): v
 }
 
 async function pointBundles(bundles: MemoryStore, versions: ReadonlyArray<string>): Promise<void> {
-  const adapter = partBundlePointer();
+  const adapter = partBundlePointer(async () => []);
   for (const version of versions) {
     const previous = (await bundles.get(adapter.key)) ?? null;
     const pointer = {
@@ -107,7 +107,7 @@ it("references a commit's index and every file it lists by full SHA-256, and ref
 it("reads the commits the bundles the live app and the app it replaced pin name, once each, and refuses without the bundle pointer or a manifest", async () => {
   const bundles = new MemoryStore();
   const read = (key: string) => bundles.get(key);
-  await expect(liveBundleSources(read)).rejects.toThrow("current/latest.json is not served");
+  await expect(liveBundleSources(read)).rejects.toThrow("current/app.json is not served");
   publishBundle(bundles, "a", "1".repeat(40));
   publishBundle(bundles, "b", "2".repeat(40));
   publishBundle(bundles, "c", "2".repeat(40));
