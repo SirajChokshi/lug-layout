@@ -1,5 +1,6 @@
 import { LABEL_AT, PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, placementLabel } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -55,6 +56,9 @@ function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string
   const owners = part === undefined ? subjects : subjects.slice(0, -1);
   if (part !== undefined) {
     const held = `${namesOf(owners)} ${owners.length === 1 ? "holds" : "hold"} ${count} × ${part.name ?? part.id}`;
+    if (isCustomPartId(part.id)) {
+      return `${held}, a custom part whose joins are only as exact as its file draws them`;
+    }
     return `${held}, whose connector poses haven't been verified, so ${count === 1 ? "its" : "their"} joins can't be checked`;
   }
   const its = owners.length === 1 ? "its" : "their";
@@ -539,8 +543,21 @@ function textOf(reason: Reason, context: ReasonContext): string {
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
+const NAMED_AS_TYPED: ReadonlySet<string> = new Set([
+  SUBJECT.placement,
+  SUBJECT.held,
+  SUBJECT.file,
+]);
+
+function opensWithItsName(text: string, subjects: ReadonlyArray<Subject>): boolean {
+  return subjects.some((subject) => {
+    const name = subject.name ?? subject.id;
+    return name !== "" && NAMED_AS_TYPED.has(subject.kind) && text.startsWith(name);
+  });
+}
+
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
-  if (reason.subjects.some(isLead)) return text;
+  if (reason.subjects.some(isLead) || opensWithItsName(text, reason.subjects)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
