@@ -3710,7 +3710,7 @@ export class WorldSession implements IWorldSession {
   openPlan(file: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "opening the plan",
-      async () => {
+      this.whileReading(file.name, async () => {
         const archive = await this.repository.readPlanArchive(file.bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
@@ -3741,7 +3741,7 @@ export class WorldSession implements IWorldSession {
             }
           },
         );
-      },
+      }),
       true,
     );
   }
@@ -3749,7 +3749,7 @@ export class WorldSession implements IWorldSession {
   addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
     return this.fileAction(
       "adding to this world",
-      async () => {
+      this.whileReading(name, async () => {
         const member = await this.memberFile(name, bytes);
         let unloaded = NOTHING_UNLOADED;
         await this.placeCarried(
@@ -3771,7 +3771,7 @@ export class WorldSession implements IWorldSession {
         const leftBehind = leftBehindText(member, trains, unloaded);
         this.update({ fileNote: leftBehind });
         if (leftBehind !== null) this.reportHeldWithout(member.name, leftBehind);
-      },
+      }),
       true,
     );
   }
@@ -3829,6 +3829,17 @@ export class WorldSession implements IWorldSession {
     if (event !== null && this.events.event() === null) this.events.edit(eventDraft(event));
   }
 
+  private whileReading<T>(file: string, work: () => Promise<T>): () => Promise<T> {
+    return async () => {
+      this.update({ openingFile: { file, model: null } });
+      try {
+        return await work();
+      } finally {
+        this.update({ openingFile: null });
+      }
+    };
+  }
+
   private async placeCarried(
     bundleVersion: string,
     shards: ReadonlyArray<WorldShardV2>,
@@ -3840,9 +3851,11 @@ export class WorldSession implements IWorldSession {
       throw new Error("this world is open in another tab, so it's read-only here");
     }
     const carried = this.carriedFiles(imports);
-    await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
-    this.update({ fileError: null });
-    const issues = await place();
+    const issues = await this.savingMeanwhile(async () => {
+      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
+      this.update({ fileError: null });
+      return place();
+    });
     if (issues.length > 0) {
       const pinned =
         bundleVersion === this.bundleVersion
@@ -3960,7 +3973,8 @@ export class WorldSession implements IWorldSession {
         for (const file of files) {
           const scoped = files.length === 1 ? [] : [namedFile(file.name)];
           try {
-            const { name, listed } = await this.shelveKitFile(file);
+            const shelve = this.whileReading(file.name, () => this.shelveKitFile(file));
+            const { name, listed } = await shelve();
             kits.set(listed, { kind: SUBJECT.kit, id: listed, name: listed });
             reasons.push(...this.kitNumbered(name, listed, "club", scoped));
           } catch (error) {
@@ -4003,7 +4017,7 @@ export class WorldSession implements IWorldSession {
       );
     }
     const carried = this.carriedFiles(imports);
-    await this.ensureImports({ shards, consists: [] }, carried, null);
+    await this.savingMeanwhile(() => this.ensureImports({ shards, consists: [] }, carried, null));
     const parts = await this.editedWorld().partsIn(shards);
     return { name: manifest.name, listed: await this.storeKit(manifest, "club", bytes, parts) };
   }
