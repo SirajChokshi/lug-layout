@@ -45,6 +45,7 @@ describe("mapStudioParts", () => {
         `1 4 ${MATRIX} 60219.dat`,
         `1 100241 ${MATRIX} legleftredbrown.dat`,
         `1 16 ${MATRIX} 4079b.dat`,
+        `1 16 ${MATRIX} constructor`,
         `1 16 ${MATRIX} wing`,
       ]),
       crosswalk,
@@ -63,6 +64,7 @@ describe("mapStudioParts", () => {
       `1 4 ${MATRIX} 60219.dat`,
       `1 100241 ${MATRIX} legleftredbrown.dat`,
       `1 16 ${MATRIX} 4079b.dat`,
+      `1 16 ${MATRIX} constructor`,
       `1 16 ${MATRIX} wing`,
     ]);
     expect(Object.fromEntries(mapping.parts.map((p) => [p.studio, p.outcome]))).toEqual({
@@ -74,6 +76,7 @@ describe("mapStudioParts", () => {
       "60219.dat": { kind: "kept" },
       "92338c01.dat": { kind: "ambiguous", candidates: ["92338-f1", "92338-f2"] },
       "bl_7674.dat": { kind: "bricklinkCrosswalk", ldraw: "7674" },
+      constructor: { kind: "kept" },
       "legleftredbrown.dat": { kind: "custom" },
     });
     expect(
@@ -84,6 +87,7 @@ describe("mapStudioParts", () => {
       "bl_7674.dat": "7674 studioMetadata",
       "92338c01.dat": "92338 studioMetadata",
       "4079b.dat": "4079b fileName",
+      constructor: "constructor fileName",
     });
     expect(mapping.unknownColors).toEqual([{ code: 100241, instances: 1 }]);
   });

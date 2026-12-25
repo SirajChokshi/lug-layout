@@ -86,10 +86,9 @@ function withoutStudioPrefix(reference: string): string {
 
 function bricklinkIdOf(
   reference: string,
-  archive: StudioArchive,
+  bricklinkIds: ReadonlyMap<string, string>,
 ): { readonly id: string; readonly source: BricklinkIdSource } {
-  const recorded =
-    archive.bricklinkIds[reference] ?? archive.bricklinkIds[withoutStudioPrefix(reference)];
+  const recorded = bricklinkIds.get(reference) ?? bricklinkIds.get(withoutStudioPrefix(reference));
   if (recorded !== undefined) return { id: recorded, source: "studioMetadata" };
   return { id: withoutStudioPrefix(stem(reference)), source: "fileName" };
 }
@@ -158,9 +157,10 @@ export async function mapStudioParts(
       colors.set(subfile.color, (colors.get(subfile.color) ?? 0) + 1);
     }
   }
+  const bricklinkIds = new Map(Object.entries(archive.bricklinkIds));
   const parts = await Promise.all(
     [...instances].map(async ([reference, count]): Promise<StudioPart> => {
-      const { id: bricklinkId, source } = bricklinkIdOf(reference, archive);
+      const { id: bricklinkId, source } = bricklinkIdOf(reference, bricklinkIds);
       return {
         studio: reference,
         bricklinkId,
