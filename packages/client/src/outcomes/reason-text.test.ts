@@ -172,6 +172,7 @@ it.each<[Reason, string]>([
     }),
     "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
   ],
+  [reason(STUDIO_REASON.tooLarge), "the Studio file is too big to read once it's unpacked"],
   [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
   [
     reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),

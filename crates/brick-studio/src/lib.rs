@@ -19,6 +19,7 @@ pub const NOT_STUDIO: Code = Code::new(STUDIO, "not-studio");
 pub const DAMAGED: Code = Code::new(STUDIO, "damaged");
 pub const ENCRYPTED: Code = Code::new(STUDIO, "encrypted");
 pub const NO_MODEL: Code = Code::new(STUDIO, "no-model");
+pub const TOO_LARGE: Code = Code::new(STUDIO, "too-large");
 pub const RESAVE: Code = Code::new(STUDIO, "resave");
 pub const IMPORT_AS_LDRAW: Code = Code::new(STUDIO, "import-as-ldraw");
 
@@ -68,6 +69,7 @@ pub enum StudioError {
 impl StudioError {
     pub fn reason(&self) -> Reason {
         match self {
+            StudioError::NotZip(ZipError::TooLarge { .. }) => Reason::new(TOO_LARGE),
             StudioError::Empty => Reason::new(EMPTY).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::Incomplete => Reason::new(INCOMPLETE).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::LdrawText => {
@@ -126,12 +128,12 @@ impl std::fmt::Display for StudioError {
     }
 }
 
-fn text(bytes: &[u8]) -> String {
-    let decoded = String::from_utf8_lossy(bytes);
-    decoded
-        .strip_prefix(BYTE_ORDER_MARK)
-        .unwrap_or(&decoded)
-        .to_string()
+fn text(archive: &ZipArchive, name: &str) -> Result<String, ZipError> {
+    let mut text = archive.read_text(name)?;
+    if text.starts_with(BYTE_ORDER_MARK) {
+        text.remove(0);
+    }
+    Ok(text)
 }
 
 pub fn standard_line(line: &str) -> Option<String> {
@@ -145,7 +147,7 @@ pub fn standard_line(line: &str) -> Option<String> {
 }
 
 fn to_standard_ldraw(source: &str) -> (String, usize, Vec<usize>) {
-    let mut out = String::with_capacity(source.len());
+    let mut out = String::with_capacity(source.len() + 1);
     let mut converted = 0;
     let mut unconverted = Vec::new();
     for (index, line) in source.lines().enumerate() {
@@ -218,7 +220,7 @@ fn custom_files(archive: &ZipArchive) -> Result<Vec<CustomFile>, StudioError> {
         let Some(name) = custom_reference(&entry.name) else {
             continue;
         };
-        let text = text(&archive.read(&entry.name).map_err(StudioError::NotZip)?);
+        let text = text(archive, &entry.name).map_err(StudioError::NotZip)?;
         files
             .entry(name.clone())
             .or_insert(CustomFile { name, text });
@@ -227,7 +229,7 @@ fn custom_files(archive: &ZipArchive) -> Result<Vec<CustomFile>, StudioError> {
 }
 
 fn studio_version(archive: &ZipArchive) -> Option<String> {
-    let info: Value = serde_json::from_str(&text(&archive.read(INFO_ENTRY).ok()?)).ok()?;
+    let info: Value = serde_json::from_str(&text(archive, INFO_ENTRY).ok()?).ok()?;
     info["version"].as_str().map(str::to_string)
 }
 
@@ -243,12 +245,10 @@ pub fn read_io(bytes: &[u8]) -> Result<StudioArchive, StudioError> {
         .ok_or_else(|| StudioError::NoModel {
             entries: archive.entries().iter().map(|e| e.name.clone()).collect(),
         })?;
-    let source = text(&archive.read(&entry.name).map_err(StudioError::NotZip)?);
-    let (ldraw, converted_lines, unconverted_lines) = to_standard_ldraw(&source);
-    let metadata = archive
-        .read(METADATA_ENTRY)
-        .map(|bytes| text(&bytes))
-        .unwrap_or_default();
+    let (ldraw, converted_lines, unconverted_lines) =
+        to_standard_ldraw(&text(&archive, &entry.name).map_err(StudioError::NotZip)?);
+    let custom_files = custom_files(&archive)?;
+    let metadata = text(&archive, METADATA_ENTRY).unwrap_or_default();
     Ok(StudioArchive {
         entry: entry.name.clone(),
         ldraw,
@@ -257,23 +257,38 @@ pub fn read_io(bytes: &[u8]) -> Result<StudioArchive, StudioError> {
         unconverted_lines,
         bricklink_ids: bricklink_ids(&metadata),
         custom_parts: custom_parts(&archive),
-        custom_files: custom_files(&archive)?,
+        custom_files,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zip::MAX_UNPACKED_BYTES;
     use miniz_oxide::deflate::compress_to_vec;
 
     const ENCRYPTED_FLAG: u16 = 1;
     const DEFLATED: u16 = 8;
+    const DIRECTORY_ENTRY: u32 = 0x0201_4b50;
+    const UNPACKED_SIZE_IN_DIRECTORY_ENTRY: usize = 24;
 
-    fn archive(files: &[(&str, &str)], flags: u16) -> Vec<u8> {
+    fn say_entry_unpacks_to(archive: &mut [u8], entry: usize, size: usize) {
+        let at = archive
+            .windows(4)
+            .enumerate()
+            .filter(|(_, bytes)| *bytes == DIRECTORY_ENTRY.to_le_bytes())
+            .nth(entry)
+            .map(|(at, _)| at + UNPACKED_SIZE_IN_DIRECTORY_ENTRY)
+            .unwrap();
+        archive[at..at + 4].copy_from_slice(&u32::try_from(size).unwrap().to_le_bytes());
+    }
+
+    fn archive<B: AsRef<[u8]>>(files: &[(&str, B)], flags: u16) -> Vec<u8> {
         let mut out = Vec::new();
         let mut central = Vec::new();
         for (name, body) in files {
-            let data = compress_to_vec(body.as_bytes(), 6);
+            let body = body.as_ref();
+            let data = compress_to_vec(body, 6);
             let offset = u32::try_from(out.len()).unwrap();
             let sizes = [data.len(), body.len()].map(|n| u32::try_from(n).unwrap());
             let name_length = u16::try_from(name.len()).unwrap();
@@ -363,6 +378,65 @@ mod tests {
                     text: "0 sub\n".to_string()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn an_archive_that_says_it_unpacks_to_more_than_the_reader_takes_is_refused_before_unpacking() {
+        const MODEL: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let mut one_entry = archive(&[("model.ldr", MODEL)], 0);
+        say_entry_unpacks_to(&mut one_entry, 0, MAX_UNPACKED_BYTES + 1);
+        let mut together = archive(
+            &[
+                ("model.ldr", MODEL),
+                ("CustomParts/a.dat", "0 a\n"),
+                ("CustomParts/b.dat", "0 b\n"),
+            ],
+            0,
+        );
+        say_entry_unpacks_to(&mut together, 1, MAX_UNPACKED_BYTES / 2);
+        say_entry_unpacks_to(&mut together, 2, MAX_UNPACKED_BYTES / 2);
+        let errors = [one_entry, together].map(|bytes| read_io(&bytes).unwrap_err());
+        assert_eq!(
+            errors.clone().map(|error| error.reason()),
+            [Reason::new(TOO_LARGE), Reason::new(TOO_LARGE)]
+        );
+        assert_eq!(
+            errors.map(|error| error.to_string()),
+            [
+                "not a readable Studio .io file: model.ldr: the archive unpacks to more than 512 MiB",
+                "not a readable Studio .io file: CustomParts/b.dat: the archive unpacks to more than 512 MiB",
+            ]
+        );
+    }
+
+    #[test]
+    fn bricklink_ids_too_large_to_unpack_are_left_out_and_the_model_still_reads() {
+        let mut huge_metadata = archive(&[("model.ldr", "0 x\n"), ("model2.ldr", MODEL2)], 0);
+        say_entry_unpacks_to(&mut huge_metadata, 1, MAX_UNPACKED_BYTES);
+        let read = read_io(&huge_metadata).unwrap();
+        assert_eq!(read.ldraw, "0 x\n");
+        assert!(read.bricklink_ids.is_empty());
+    }
+
+    #[test]
+    fn a_byte_that_is_not_utf_8_counts_as_the_three_it_is_read_as() {
+        let mut nearly_full = archive(
+            &[
+                ("model.ldr", &b"0 x\n"[..]),
+                ("CustomParts/a.dat", &[0xff; 3]),
+            ],
+            0,
+        );
+        say_entry_unpacks_to(&mut nearly_full, 0, MAX_UNPACKED_BYTES - 9);
+        assert_eq!(
+            read_io(&nearly_full).unwrap().custom_files[0].text,
+            "\u{fffd}\u{fffd}\u{fffd}"
+        );
+        say_entry_unpacks_to(&mut nearly_full, 0, MAX_UNPACKED_BYTES - 8);
+        assert_eq!(
+            read_io(&nearly_full).unwrap_err().reason(),
+            Reason::new(TOO_LARGE)
         );
     }
 
