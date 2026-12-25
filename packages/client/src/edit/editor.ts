@@ -3765,6 +3765,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageWarnings: [],
     readOnly: false,
     opening: null,
+    loadingLibrary: null,
     unsavedEdits: false,
     storageKept: "unknown",
     importCompaction: { status: "waiting" },
@@ -5194,7 +5195,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.studsLanding.delete(outcome.item.id);
           this.pendingChecks.delete(outcome.item.id);
         });
-        if (notice === "offer") await landed;
+        if (notice === "offer" && forPlacement) await landed;
         return { kind: "added", item: outcome.item.id, skips };
       }
       default: {

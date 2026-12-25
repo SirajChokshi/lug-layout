@@ -786,7 +786,12 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  if (untilOpen) await snapshotWhen(editor, (snapshot) => snapshot.opening === null);
+  if (untilOpen) {
+    await snapshotWhen(
+      editor,
+      (snapshot) => snapshot.opening === null && snapshot.loadingLibrary === null,
+    );
+  }
   if (
     container.get(ENGINE_MODULE_SOURCES) === shippedEngine &&
     editor.snapshot().status === "ready"
@@ -5479,6 +5484,31 @@ function rulersIn(container: Container): ReadonlyArray<string> {
     .flatMap((note) => (note.kind === "ruler" ? [note.from.on] : []));
 }
 
+async function worldKeepingShed(factory: IDBFactory) {
+  const authoring = await storingEditor(factory);
+  const shed = await importUserFile(
+    authoring.editor,
+    "my-shed.mpd",
+    userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+  );
+  await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 1280);
+  await vi.waitFor(() =>
+    expect(authoring.editor.snapshot()).toMatchObject({
+      unsavedEdits: false,
+      world: { save: "saved", placements: 1 },
+    }),
+  );
+  const imports = Promise.withResolvers<void>();
+  const held = await heldEditor(factory, imports.promise, (fileName) => fileName === "my-shed.mpd");
+  await modelsIn(held.editor);
+  const listed = () => held.editor.snapshot().catalog.some((item) => item.id === shed);
+  const libraryIn = () =>
+    vi.waitFor(() => expect(held.editor.snapshot().loadingLibrary).toBeNull(), {
+      timeout: 60_000,
+    });
+  return { ...held, shed, imports, listed, libraryIn, authored: layeredPoses(authoring.editor) };
+}
+
 describe("a reopened world whose own models are still importing", () => {
   const OPENING_TABLE = { minX: -1600, minZ: 320, maxX: 1600, maxZ: 2240 };
 
@@ -5728,7 +5758,8 @@ describe("a reopened world whose own models are still importing", () => {
     await modelsIn(editor);
     const noteToolOnceIn = editor.snapshot().noteTool?.refusal;
 
-    const stillOpening = "this world is still opening, so editing starts once every model is in";
+    const stillOpening =
+      "this world is still opening, so editing starts once every placed model is in";
     expect({ undo, deleted, drawTables, drawTrack, noteTool, noteToolOnceIn }).toEqual({
       undo: { status: "refused", headline: "Undo", detail: stillOpening },
       deleted: { status: "refused", headline: "Delete the selection", detail: stillOpening },
@@ -6241,49 +6272,81 @@ describe("a reopened world whose own models are still importing", () => {
     expect(selectedNow()).toEqual(picked);
   }, 240_000);
 
-  it("opens at once a world whose placed models are in while a model it keeps but doesn't place still imports, counting that model until it's in and listing it then", async () => {
+  it("lets a world whose placed models are in be edited, undone and saved while a model it keeps but doesn't place still imports, counting that model until it's in and listing it then", async () => {
     const factory = new IDBFactory();
-    const authoring = await storingEditor(factory);
-    const shed = await importUserFile(
-      authoring.editor,
-      "my-shed.mpd",
-      userFileWithOwnPart("my-shed.mpd", CC_BY_4),
-    );
-    await placer(authoring.editor, authoring.backend)(BASEPLATE, 0, 1280);
-    await vi.waitFor(() =>
-      expect(authoring.editor.snapshot()).toMatchObject({
-        unsavedEdits: false,
-        world: { save: "saved", placements: 1 },
-      }),
-    );
-    const authored = layeredPoses(authoring.editor);
-    const imports = Promise.withResolvers<void>();
-    const { editor } = await heldEditor(
-      factory,
-      imports.promise,
-      (fileName) => fileName === "my-shed.mpd",
-    );
-    const listed = () => editor.snapshot().catalog.some((item) => item.id === shed);
+    const { editor, backend, shed, imports, listed, libraryIn, authored } =
+      await worldKeepingShed(factory);
+    const saved = (placements: number) =>
+      vi.waitFor(() =>
+        expect(editor.snapshot()).toMatchObject({
+          unsavedEdits: false,
+          world: { save: "saved", placements },
+        }),
+      );
+    const { status, loadingLibrary, readOnly } = editor.snapshot();
     const atStart = {
-      status: editor.snapshot().status,
-      opening: editor.snapshot().opening,
-      readOnly: editor.snapshot().readOnly,
+      status,
+      loadingLibrary,
+      readOnly,
       shown: layeredPoses(editor),
       listed: listed(),
     };
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 1280, 1280);
+    const withOne = layeredPoses(editor);
+    await place(BASEPLATE, -1280, 1280);
+    const withTwo = layeredPoses(editor);
+    editor.undo(0);
+    await saved(2);
+    const undone = { shown: layeredPoses(editor), listed: listed() };
     imports.resolve();
-    await modelsIn(editor);
+    await libraryIn();
+    const landed = { shown: layeredPoses(editor), listed: listed() };
+    editor.redo(0);
+    const redone = layeredPoses(editor);
+    editor.undo(0);
+    editor.undo(0);
+    const undoneAfter = layeredPoses(editor);
+    editor.redo(0);
+    await saved(2);
     const reopened = await storingEditor(factory);
 
     expect(atStart).toEqual({
       status: "ready",
-      opening: { models: 1, imported: 0 },
-      readOnly: true,
+      loadingLibrary: { models: 1, imported: 0 },
+      readOnly: false,
       shown: authored,
       listed: false,
     });
-    expect(listed()).toBe(true);
+    expect(undone).toEqual({ shown: withOne, listed: false });
+    expect(landed).toEqual({ shown: withOne, listed: true });
+    expect(redone).toEqual(withTwo);
+    expect(undoneAfter).toEqual(authored);
+    expect(layeredPoses(reopened.editor)).toEqual(withOne);
     expect(reopened.editor.snapshot().catalog.some((item) => item.id === shed)).toBe(true);
+  }, 240_000);
+
+  it("neither lists nor saves a kept model that lands after another world opened, and lists it once its own world is open again", async () => {
+    const factory = new IDBFactory();
+    const { editor, container, shed, imports, listed, libraryIn } = await worldKeepingShed(factory);
+    const keeping = editor.snapshot().world?.id ?? "";
+    expect(await editor.newWorld("Next")).toBe(true);
+    imports.resolve();
+    await snapshotWhen(editor, (snapshot) => snapshot.importReports.has(shed));
+    const archive = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const next = {
+      listed: listed(),
+      files: archive.value.imports,
+      models: archive.value.manifest.models,
+    };
+    expect(await editor.openWorld(keeping)).toBe(true);
+    await libraryIn();
+
+    expect(next).toEqual({ listed: false, files: [], models: undefined });
+    expect(listed()).toBe(true);
   }, 240_000);
 
   it("adds a piece taken out of a user's own set, and what is left of the set, once the set's file is in", async () => {
@@ -44175,6 +44238,7 @@ function startNamingEditor(
 
 async function openedWorld(editor: IEditor, id: string): Promise<void> {
   if (!(await editor.openWorld(id))) throw new Error(`world ${id} didn't open`);
+  await snapshotWhen(editor, (snapshot) => snapshot.loadingLibrary === null);
 }
 
 async function builtWorld(
