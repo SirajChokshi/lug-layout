@@ -1761,10 +1761,7 @@ pub(crate) mod tests {
         staged(&mut state, &plate);
         assert_eq!(state.rest_load(index, part, 1, 1), 0);
         let far = 1 << 30;
-        let at = |x, y_plates| crate::solver::Aim {
-            part,
-            pose: lattice_pose(x, 0, y_plates, 0),
-        };
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
         assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
         assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
         assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
