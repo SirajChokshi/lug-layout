@@ -172,7 +172,7 @@ export class LookPipeline {
       if (look.outlines || look.bevel) color = this.withEdges(color, gbuffer, look);
       overlay = isOverlay(gbuffer.depth.sample(screenUV).r, gbuffer.id.sample(screenUV));
     }
-    const resolved = convertToTexture(renderOutput(color));
+    const resolved = convertToTexture(renderOutput(color), null, null, { depthBuffer: false });
     const antialiased = fxaa(resolved);
     this.pipeline = new RenderPipeline(
       renderer,
