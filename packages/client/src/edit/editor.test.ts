@@ -16447,7 +16447,7 @@ it("names my own wagons standing on the piece a Smart stroke would replace, stop
   expect({ held, block: editor.snapshot().track?.lastBlock }).toEqual({
     held: {
       detail:
-        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace · move it off to unlock this track",
+        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace · move it off to unlock this track; takes 8 × 33 studs",
       outlined: 2,
     },
     block: {
@@ -16609,7 +16609,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
 }, 240_000);
 
 const SMART_OFF_REFUSAL =
-  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)$/u;
+  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)(?:; takes \d+ × \d+ studs)?$/u;
 
 function strokeHints(
   editor: IEditor,
@@ -16758,7 +16758,8 @@ it("with Smart track on, lays a crossing or a switch joined exactly to the track
   editor.undo(0);
   editor.setSmartTrack(false);
   const off = strokeHints(editor, backend, ...crossing);
-  const named = /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it$/u;
+  const named =
+    /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it(?:; takes \d+ × \d+ studs)?$/u;
   const modelOpen = (ends: typeof modelEnds) =>
     modelEnds.filter((end) =>
       ends.some(
@@ -16923,7 +16924,7 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
   expect({ crossing, branch }).toEqual({
     crossing: {
       title: "Laying crossing 32087 and 4 straights",
-      detail: `replaces 1 straight; ${crossingInSixWide}`,
+      detail: `replaces 1 straight; ${crossingInSixWide}; takes 17 × 81 studs`,
       released: { title: "Laid", detail: crossingInSixWide },
       lifted: [liftedStraight],
       added: new Map([
@@ -16934,7 +16935,7 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     },
     branch: {
       title: "Laying switch 75541, 1 straight and 2 curves",
-      detail: `replaces 2 straights; ${switchInSixWide}`,
+      detail: `replaces 2 straights; ${switchInSixWide}; takes 75 × 44 studs`,
       released: { title: "Laid", detail: switchInSixWide },
       lifted: [liftedStraight, liftedStraight],
       added: new Map([
@@ -27262,7 +27263,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       {
         held: expect.stringMatching(
           new RegExp(
-            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)}$`,
+            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)} · takes \\d+ × \\d+ studs and fits on the .*$`,
             "u",
           ),
         ),
@@ -27271,7 +27272,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower · takes 33 × 8 studs and fits on the tables (160 × 128 studs together)",
         placed: 2,
         moves: [none],
       },
@@ -35735,7 +35736,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   editor.renameTrain(0, "Santa Fe", 0);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
-  expect(hud.detail).toBe("replaces 2 straights · 1 end open");
+  expect(hud.detail).toBe("replaces 2 straights · 1 end open; takes 35 × 21 studs");
   expect(dropped).toEqual({
     pieces: laid.length - 1,
     ends: ends.length + 1,
@@ -37730,7 +37731,9 @@ it("drops a yard ladder into a run laid off a user's own track file as one undo 
   const mirrored = dropped("mirror");
   const [spacing = 0] = held.across;
 
-  expect(held.title).toMatch(/^Holding Yard ladder · 3 sidings · \d+ studs long$/u);
+  expect(held.title).toMatch(
+    /^Holding Yard ladder · 3 sidings · \d+ studs long · \d+ × \d+ studs$/u,
+  );
   expect(held.detail).toBe("replaces 2 straights · 3 ends open");
   expect(held.undo).toMatch(/^lay \d+ pieces in place of 2$/u);
   expect(Math.abs(spacing) % STUD).toBe(0);
@@ -37820,7 +37823,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   editor.undo(0);
 
   expect({ title, detail }).toEqual({
-    title: "Holding Crossover, tracks 32 studs apart · 96 studs long",
+    title: "Holding Crossover, tracks 32 studs apart · 96 studs long · 97 × 40 studs",
     detail: "replaces 4 straights",
   });
   expect(crossed).toEqual({
@@ -38057,7 +38060,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
 
   expect(offPlan).toEqual({
     title: `Laying ${STROKE_STRAIGHTS} pieces`,
-    detail: null,
+    detail: expect.stringMatching(/^takes \d+ × \d+ studs$/u),
     marked: 0,
     laid: STROKE_STRAIGHTS,
   });
@@ -38065,22 +38068,29 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect({ title, laid }).toEqual({ title: offPlan.title, laid: offPlan.laid });
   expect(marked).toBeGreaterThan(0);
   expect(marked).toBeLessThan(laid);
-  expect(detail).toBe(`${marked} pieces would overhang the tables`);
+  expect(detail).toMatch(/^\d+ pieces would overhang the tables; takes \d+ × \d+ studs and /u);
+  expect(detail).toContain(`${marked} pieces would overhang the tables`);
   expect(listedAfterDrag).toHaveLength(marked);
   expect(OUT_OF_THE_ROOM[1]).toBeGreaterThan(roomFront);
   expect(leftTheRoom.marked).toBeGreaterThan(0);
   expect(leftTheRoom.marked).toBeLessThan(leftTheRoom.laid);
-  expect(leftTheRoom.detail).toBe(`${leftTheRoom.marked} pieces would overhang the tables`);
+  expect(leftTheRoom.detail).toContain(
+    `${leftTheRoom.marked} pieces would overhang the tables; takes `,
+  );
   expect(listedLeavingTheRoom).toHaveLength(leftTheRoom.marked);
   expect({ nextPiece, held }).toEqual({
     nextPiece: {
       title: "Next piece: straight",
-      detail: "1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
       marked: 1,
     },
     held: {
       title: expect.stringMatching(/^Holding /u),
-      detail: "attaches exactly; 1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^attaches exactly; 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
       marked: 1,
     },
   });
@@ -38095,13 +38105,74 @@ it("warns while track is drawn on from a user's own track file, extended or held
   }).toEqual({
     stopping: {
       title: "Laying 1 piece",
-      detail:
-        "stops short: crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^stops short: crosses the Train Track 9V Straight laid there; Smart track is off \(S\); 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
     },
     stopTitle: "Stopped short",
     stopDetail:
       "crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece overhangs the tables",
     listedByStop: 1,
+  });
+}, 120_000);
+
+const SMALL_TABLE: LduRect = { minX: -1280, minZ: -960, maxX: 1280, maxZ: 960 };
+const MY_CLUB_OVAL = new URL(
+  "../../../../packages/test-fixtures/user-files/my-club-oval.ldr",
+  import.meta.url,
+);
+
+it("says before laying whether the track a builder holds or draws fits the table: a double oval too big for it, an oval that fits in its middle and runs off at its edge, a siding's whole footprint, a drawn run's footprint, and a user's own oval file", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(SMALL_TABLE);
+  const heldAt = (item: string, at: PlanPoint) => {
+    editor.chooseItem(item);
+    const detail = heldDetail(editor, backend, at);
+    return { title: toolHints(editor.snapshot()).title, detail };
+  };
+  const doubleOval = heldAt(blueprintId("double-oval", TRACK_SYSTEM), [0, 0]);
+  const ovalMiddle = heldAt(blueprintId("oval", TRACK_SYSTEM), [0, 0]);
+  const ovalEdge = heldAt(blueprintId("oval", TRACK_SYSTEM), [1100, 0]);
+  const siding = heldAt(blueprintId("passing-siding", TRACK_SYSTEM), [0, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  let drawn: string | null = null;
+  trackDrawer(editor, backend)([-400, 0], [1600, 0], () => {
+    drawn = toolHints(editor.snapshot()).detail;
+  });
+  editor.undo(0);
+  const file = await importUserFile(editor, "my-club-oval.ldr", await readFile(MY_CLUB_OVAL));
+  await chosen(editor, file);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const model = placementFeedback(editor.snapshot())?.lines.map((line) => line.text) ?? [];
+
+  expect({ doubleOval, ovalMiddle, ovalEdge, siding, drawn, model }).toEqual({
+    doubleOval: {
+      title:
+        "Holding Double oval · inner 6 straights a side · lines 32 studs apart · 248 × 152 studs",
+      detail: expect.stringMatching(
+        /^\d+ pieces would overhang the tables; too big for the 128 × 96-stud table$/u,
+      ),
+    },
+    ovalMiddle: {
+      title: "Holding Oval · 2 straights a side · 120 × 88 studs",
+      detail: "fits on the 128 × 96-stud table",
+    },
+    ovalEdge: {
+      title: "Holding Oval · 2 straights a side · 120 × 88 studs",
+      detail: expect.stringMatching(
+        /^\d+ pieces would overhang the tables; fits on the 128 × 96-stud table if you move it in$/u,
+      ),
+    },
+    siding: {
+      title: expect.stringMatching(/^Holding Passing siding · \d+ studs long · \d+ × \d+ studs$/u),
+      detail: expect.stringMatching(/the 128 × 96-stud table/u),
+    },
+    drawn: expect.stringMatching(
+      /^\d+ pieces? would overhang the tables; takes \d+ × \d+ studs and fits on the 128 × 96-stud table if you move it in$/u,
+    ),
+    model: expect.arrayContaining(["takes 216 × 88 studs, too big for the 128 × 96-stud table"]),
   });
 }, 120_000);
 
@@ -38154,12 +38225,17 @@ it("warns while track is drawn on from a user's own track file, or a switch is h
   editor.click(0, 0, 0);
 
   expect({ drawing, acrossAfterDrawing }).toEqual({
-    drawing: "1 piece would cross a seam",
+    drawing:
+      "1 piece would cross a seam; takes 129 × 8 studs and fits on the tables (208 × 64 studs together)",
     acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
   });
   expect({ clearOfSeam, onSeam }).toEqual({
-    clearOfSeam: "replaces 2 straights · 1 end open",
-    onSeam: "replaces 2 straights · 1 end open; 1 piece would cross a seam",
+    clearOfSeam: expect.stringMatching(
+      /^replaces 2 straights · 1 end open; takes \d+ × \d+ studs and fits on the tables/u,
+    ),
+    onSeam: expect.stringMatching(
+      /^replaces 2 straights · 1 end open; 1 piece would cross a seam; takes \d+ × \d+ studs and fits on the tables/u,
+    ),
   });
   expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
 }, 120_000);
@@ -38184,8 +38260,9 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
-    detail:
-      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
+    detail: expect.stringMatching(
+      /^replaces 1 straight; 9V Crossing 32087 in a 9V run \(rails 7 vs 6.25 LDU wide\); 1 piece would overhang the tables; 3 pieces would cross a seam; takes 17 × 65 studs, too big for the tables \(208 × 64 studs together\)$/u,
+    ),
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
@@ -38280,13 +38357,15 @@ it("tells a track warning that still lays from a refusal: a straight held over a
 
   expect(overTheEdge).toMatchObject({
     tone: "caution",
-    detail: "attaches exactly; 1 piece would overhang the tables",
+    detail: expect.stringMatching(
+      /^attaches exactly; 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+    ),
     ghost: "warns",
     marks: [GHOST_PART_WARNED],
   });
   expect(clear).toMatchObject({
     tone: "place",
-    detail: null,
+    detail: expect.stringMatching(/^takes \d+ × \d+ studs and fits on the /u),
     ghost: null,
     marks: [GHOST_PART_PLAIN],
   });
@@ -38771,7 +38850,7 @@ it("names only what was laid as laid: '.' over a double oval just laid on a user
   });
 }, 120_000);
 
-const SPAN_IN_LABEL = /· (\d+) studs long$/u;
+const SPAN_IN_LABEL = /· (\d+) studs long/u;
 const SPAN_IN_REASON = /that spans (\d+)$/u;
 const RAMP_PLATES_A_STEP = 2;
 const RAMP_TOP_PLATES = 8;
