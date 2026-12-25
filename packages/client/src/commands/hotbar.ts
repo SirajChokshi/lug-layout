@@ -235,6 +235,7 @@ export function writeHotbar(hotbar: Hotbar): string {
 export interface IHotbarStore {
   load(): Hotbar;
   save(hotbar: Hotbar): void;
+  follow(changedElsewhere: () => void): void;
 }
 
 const STORAGE_KEY = "brr.hotbar";
@@ -262,6 +263,12 @@ export class LocalStorageHotbarStore implements IHotbarStore {
     this.pending = hotbar;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), HOTBAR_SAVE_DELAY_MS);
+  }
+
+  follow(changedElsewhere: () => void): void {
+    globalThis.addEventListener?.("storage", (event) => {
+      if (event.key === STORAGE_KEY && this.pending === null) changedElsewhere();
+    });
   }
 
   private flush(): void {
@@ -307,6 +314,10 @@ export class HotbarService implements IHotbar {
       const { lastUse } = editor.snapshot();
       if (lastUse) this.noticeUse(lastUse);
       this.followCatalog();
+    });
+    store.follow(() => {
+      this.hotbar = store.load();
+      this.show();
     });
   }
 
