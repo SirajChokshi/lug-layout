@@ -17,7 +17,7 @@ The `bundle` command records what it built from in `dist/bundle/build-key.json`:
 
 Every object except the two pointers is stored with `Cache-Control: public, max-age=31536000, immutable`. The pointers are stored with `public, max-age=60`.
 
-r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So every upload stores a JSON or text object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
+r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So every upload stores a JSON, text or GLB object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. A GLB's extras and float buffers are plain inside the file, so it stores at about a quarter of its size. Mesh packs and the catalog pack are gzipped inside already and are stored as they are. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
 
 ## What a LOD holds
 
@@ -585,7 +585,7 @@ The worker also keeps the railway wheelsets it compiles to find a user's own tra
 
 ## Mesh packs
 
-A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed, and r2.dev serves it that way over HTTP/1.1. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
+A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed inside the file, so even stored gzipped it is one request per part over r2.dev's HTTP/1.1 and several times its mesh. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
 
 - `mesh-pack-start`: the smallest `catalogParts` meshes, as many as fit in 128 KB gzipped. Its entry has `atStart`.
 - `mesh-pack-part-<id>`: one for each catalog part that isn't in the start pack.

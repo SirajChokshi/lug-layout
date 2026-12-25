@@ -1,5 +1,6 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { httpReader } from "./library/ldraw-library.ts";
 import { putIfAbsent } from "./put-if-absent.ts";
@@ -7,6 +8,8 @@ import { R2ObjectStore } from "./r2.ts";
 
 const BUCKET = "bucket";
 const JSON_TYPE = "application/json";
+const SHAPE_TYPE = "model/gltf-binary";
+const PACK_TYPE = "application/octet-stream";
 
 interface Stored {
   readonly body: Buffer;
@@ -67,5 +70,40 @@ it("stores JSON compressed, serves it back as its own bytes, and compresses a co
     expect(objects.get("a.json")?.body.length).toBeLessThan(body.length / 2);
     expect(await httpReader(publicUrl)("a.json")).toEqual(body);
     expect(await store.get("a.json")).toEqual(body);
+  });
+});
+
+function shapeFile(): Uint8Array {
+  const extras = new TextEncoder().encode(
+    JSON.stringify({
+      asset: { version: "2.0" },
+      extras: { studs: Array.from({ length: 400 }, () => [0, 8, 0]) },
+    }),
+  );
+  const positions = new Uint8Array(
+    new Float32Array(Array.from({ length: 900 }, (_, i) => i % 40)).buffer,
+  );
+  return new Uint8Array([...new TextEncoder().encode("glTF"), ...extras, ...positions]);
+}
+
+it("stores a part's shape compressed, serves it back as its own bytes, compresses a copy stored plain before, and leaves a mesh pack as it is", async () => {
+  await withPublicBucket(async (store, publicUrl, objects) => {
+    const shape = shapeFile();
+    const pack = gzipSync(shape);
+    await store.put("3001.glb", shape, { "Content-Type": SHAPE_TYPE });
+
+    const uploads = [
+      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE),
+      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE),
+      await putIfAbsent(store, "mesh-pack.bin", pack, PACK_TYPE),
+    ];
+
+    expect(uploads).toEqual([true, false, true]);
+    expect(objects.get("3001.glb")?.headers["content-encoding"]).toBe("gzip");
+    expect(objects.get("3001.glb")?.body.length).toBeLessThan(shape.length / 2);
+    expect(await httpReader(publicUrl)("3001.glb")).toEqual(shape);
+    expect(await store.get("3001.glb")).toEqual(shape);
+    expect(objects.get("mesh-pack.bin")?.headers["content-encoding"]).toBeUndefined();
+    expect(new Uint8Array(objects.get("mesh-pack.bin")?.body ?? [])).toEqual(new Uint8Array(pack));
   });
 });
