@@ -228,25 +228,6 @@ export class TrackEndFinder implements PluginMateFinder {
     }
   }
 
-  joinsPart(
-    model: ModelConnectors,
-    pose: LatticePose,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean {
-    checkPose(pose);
-    if (model.trackEndCount === 0) return false;
-    this.hold(model);
-    return this.network.joinsPart(
-      pose,
-      this.placedOwner(model, pose),
-      instance >>> 0,
-      partner >>> 0,
-      partnerInstance >>> 0,
-    );
-  }
-
   private placementAt(model: ModelConnectors, pose: LatticePose, owner: number): Placement {
     const mine = this.placementsOf(model);
     let before: Placement | null = null;

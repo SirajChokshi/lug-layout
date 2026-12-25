@@ -546,24 +546,6 @@ for (const [label, piece] of hovered) {
   );
 }
 
-const BASEPLATE_LDU = BASEPLATE_STUDS * STUD_LDU;
-function baseplateUnder(k: number): number {
-  const at = k % HOVER_POSITIONS;
-  const bx = Math.floor((cursorX[at] ?? 0) / BASEPLATE_LDU);
-  const bz = Math.floor((cursorZ[at] ?? 0) / BASEPLATE_LDU);
-  return bz * BASEPLATES_PER_SIDE + bx;
-}
-const joins = await timed(HOVER_CALLS, WARMUP_CALLS, (k) => {
-  aimAt(k);
-  best.x = window.x;
-  best.z = window.z;
-  best.yPlates = window.yPlates;
-  checksum += solver.joinsPart(plate, best, 0, baseplateUnder(k), 0) ? 1 : 0;
-});
-rows.push(
-  `| joins part: ${plateLabel} at the cursor pose, to the baseplate under it | ${joins.p50.toFixed(4)} | ${joins.p95.toFixed(4)} | ${joins.gcs} | ${joins.heapGrowthBytes} |`,
-);
-
 const street = threeFamilies();
 const neighbour = one(modular());
 const centre = (MODULAR_STUDS * STUD_LDU) / 2;

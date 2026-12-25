@@ -230,24 +230,6 @@ export class ConnectionSolver {
       : this.installed.kernel.solverReach(this.installed.handle);
   }
 
-  joinsPart(
-    model: ModelConnectors,
-    pose: LatticePose,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean {
-    checkPose(pose);
-    const { kernel, handle, keys } = this.engine;
-    const key = keys.keyOf(model);
-    this.withdrawal.restore();
-    if (kernel.solverJoins(handle, key, pose, instance, partner, partnerInstance)) return true;
-    for (let p = 0; p < this.plugins.length; p++) {
-      if (this.plugins[p]?.joinsPart(model, pose, instance, partner, partnerInstance)) return true;
-    }
-    return false;
-  }
-
   private settle(): void {
     if (!this.withdrawal.owed) return;
     const { kernel, handle } = this.engine;

@@ -265,23 +265,6 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     }
   }
 
-  joinsPart(
-    pose: LatticePose,
-    except: number,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean {
-    return this.kernel.networkJoinsPart(
-      pose,
-      exceptOwner(except),
-      hasExcept(except),
-      instance,
-      partner,
-      partnerInstance,
-    );
-  }
-
   openEnds(): ReadonlyArray<NetworkEndRef> {
     const rows = this.kernel.networkOpenEnds();
     const open: NetworkEndRef[] = [];

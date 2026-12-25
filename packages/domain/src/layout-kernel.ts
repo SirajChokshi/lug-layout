@@ -2281,32 +2281,6 @@ export class LayoutKernel {
     );
   }
 
-  solverJoins(
-    handle: number,
-    part: number,
-    pose: KernelPose,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean {
-    return (
-      this.solver(
-        this.exports.brr_layout_solver_joins(
-          handle,
-          lowHalf(part),
-          highHalf(part),
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-          instance,
-          partner,
-          partnerInstance,
-        ),
-      ) === 1
-    );
-  }
-
   solverSeam(
     handle: number,
     part: number,
@@ -2899,29 +2873,6 @@ export class LayoutKernel {
     );
     if (count < 0) throw this.failure(count);
     return count;
-  }
-
-  networkJoinsPart(
-    pose: KernelPose,
-    except: number,
-    hasExcept: number,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean {
-    const joins = this.exports.brr_layout_network_joins_part(
-      pose.x,
-      pose.z,
-      pose.yPlates,
-      pose.rot,
-      except,
-      hasExcept,
-      instance,
-      partner,
-      partnerInstance,
-    );
-    if (joins < 0) throw this.failure(joins);
-    return joins === 1;
   }
 
   networkOpenEnds(): Uint32Array {

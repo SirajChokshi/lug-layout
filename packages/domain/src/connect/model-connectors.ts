@@ -16,13 +16,6 @@ import {
   type Pose16,
 } from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
-import {
-  MATE_PASS_MODEL,
-  MATE_PASS_PART,
-  MATE_PASS_SUBMODEL,
-  MatePairs,
-  type MatePass,
-} from "./mate-pairs.ts";
 import type { LatticePose } from "./candidate-poses.ts";
 import { turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
@@ -74,20 +67,10 @@ const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
 const X = 0;
 const Y = 1;
 const Z = 2;
-const NO_MATE_PAIRS = new MatePairs(
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint8Array(0),
-  new Int8Array(0),
-  new Int32Array(0),
-);
 const LINE_KEYS = 4;
 const ALONG = 3;
 const INT32_LIMIT = 2 ** 31;
 const PART_FRAME = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
-const INITIAL_MATES = 64;
 
 interface Frames {
   readonly shape: Uint16Array;
@@ -274,108 +257,10 @@ function doubled<A extends Uint8Array | Uint16Array | Uint32Array | Int32Array |
   return next;
 }
 
-class MateRecorder {
-  private male = new Uint32Array(INITIAL_MATES);
-  private female = new Uint32Array(INITIAL_MATES);
-  private pass = new Uint8Array(INITIAL_MATES);
-  private offset = new Int32Array(INITIAL_MATES);
-  private size = 0;
-
-  get count(): number {
-    return this.size;
-  }
-
-  append(male: number, female: number, pass: MatePass, offset: number): void {
-    if (this.size === this.male.length) {
-      this.male = doubled(this.male, (length) => new Uint32Array(length));
-      this.female = doubled(this.female, (length) => new Uint32Array(length));
-      this.pass = doubled(this.pass, (length) => new Uint8Array(length));
-      this.offset = doubled(this.offset, (length) => new Int32Array(length));
-    }
-    const k = this.size++;
-    this.male[k] = male;
-    this.female[k] = female;
-    this.pass[k] = pass;
-    this.offset[k] = offset;
-  }
-
-  private orderByMale(connectors: number): Uint32Array {
-    const count = this.size;
-    const end = new Uint32Array(connectors + 1);
-    for (let k = 0; k < count; k++) {
-      const bucket = (this.male[k] ?? 0) + 1;
-      end[bucket] = (end[bucket] ?? 0) + 1;
-    }
-    for (let c = 0; c < connectors; c++) end[c + 1] = (end[c + 1] ?? 0) + (end[c] ?? 0);
-    const order = new Uint32Array(count);
-    for (let k = 0; k < count; k++) {
-      const m = this.male[k] ?? 0;
-      const at = end[m] ?? 0;
-      order[at] = k;
-      end[m] = at + 1;
-    }
-    return order;
-  }
-
-  private sortEachMaleByFemale(order: Uint32Array): void {
-    const male = this.male;
-    const female = this.female;
-    for (let i = 1; i < order.length; i++) {
-      const r = order[i] ?? 0;
-      const m = male[r] ?? 0;
-      const f = female[r] ?? 0;
-      let j = i - 1;
-      for (; j >= 0; j--) {
-        const s = order[j] ?? 0;
-        if (male[s] !== m || (female[s] ?? 0) < f) break;
-        order[j + 1] = s;
-      }
-      order[j + 1] = r;
-    }
-  }
-
-  pairs(
-    frames: Frames,
-    parts: ReadonlyArray<ConnectorTable | null>,
-    instances: PartInstances,
-  ): MatePairs {
-    const count = this.size;
-    const order = this.orderByMale(frames.instance.length);
-    this.sortEachMaleByFemale(order);
-    const male = this.male;
-    const female = this.female;
-    const maleInstance = new Uint32Array(count);
-    const femaleInstance = new Uint32Array(count);
-    const maleConnector = new Uint32Array(count);
-    const femaleConnector = new Uint32Array(count);
-    const pass = new Uint8Array(count);
-    const mateAxis = new Int8Array(count);
-    const mateOffset = new Int32Array(count);
-    for (let k = 0; k < count; k++) {
-      const r = order[k] ?? 0;
-      const m = male[r] ?? 0;
-      const f = female[r] ?? 0;
-      const instance = frames.instance[m] ?? 0;
-      const local = frames.connector[m] ?? 0;
-      maleInstance[k] = instance;
-      femaleInstance[k] = frames.instance[f] ?? 0;
-      maleConnector[k] = local;
-      femaleConnector[k] = frames.connector[f] ?? 0;
-      pass[k] = this.pass[r] ?? MATE_PASS_MODEL;
-      mateAxis[k] = parts[instances.partIndex[instance] ?? -1]?.axis[local] ?? AXIS_FREE;
-      mateOffset[k] = this.offset[r] ?? 0;
-    }
-    return new MatePairs(
-      maleInstance,
-      femaleInstance,
-      maleConnector,
-      femaleConnector,
-      pass,
-      mateAxis,
-      mateOffset,
-    );
-  }
-}
+const MATE_PASS_MODEL = 0;
+const MATE_PASS_SUBMODEL = 1;
+const MATE_PASS_PART = 2;
+type MatePass = typeof MATE_PASS_MODEL | typeof MATE_PASS_SUBMODEL | typeof MATE_PASS_PART;
 
 const NO_ENGAGED_TIP = 0;
 const NO_ENGAGED_ENTRANCE = Number.POSITIVE_INFINITY;
@@ -385,7 +270,7 @@ class InternalMates {
   readonly maleEngagedTo: Float64Array;
   readonly femaleEngagedFrom: Float64Array;
   private readonly span = new Float64Array(SPAN_FLOATS);
-  readonly records = new MateRecorder();
+  mateCount = 0;
   private readonly reach: number;
   private readonly keys: Int32Array;
   private readonly order: Uint32Array;
@@ -482,7 +367,7 @@ class InternalMates {
     );
     this.matedInside[maleConnector] = 1;
     this.matedInside[femaleConnector] = 1;
-    this.records.append(maleConnector, femaleConnector, this.pass, offset);
+    this.mateCount++;
   }
 
   private admits(maleConnector: number, femaleConnector: number): boolean {
@@ -636,7 +521,7 @@ export class ModelConnectors {
     readonly axis: Int8Array,
     readonly instance: Uint32Array,
     readonly connector: Uint32Array,
-    readonly mates: MatePairs,
+    readonly internalMates: number,
     readonly offLattice: number,
     readonly trackEndCount: number,
     readonly trackHeading: Uint8Array,
@@ -650,10 +535,6 @@ export class ModelConnectors {
 
   private spanBounds: Float64Array | null = null;
   private reachingNone: ModelConnectors | null = null;
-
-  get internalMates(): number {
-    return this.mates.count;
-  }
 
   reaching(shapes: SnapShapes, pose: LatticePose, region: Float64Array): ModelConnectors {
     const cos = turnCos(pose.rot);
@@ -777,7 +658,7 @@ export class ModelConnectors {
       pick(this.axis, (length) => new Int8Array(length)),
       instance,
       pick(this.connector, (length) => new Uint32Array(length)),
-      NO_MATE_PAIRS,
+      0,
       0,
       this.trackEndCount,
       this.trackHeading,
@@ -914,7 +795,7 @@ export class ModelConnectors {
       exposed.axis,
       exposed.instance,
       exposed.connector,
-      search.records.pairs(frames, parts, instances),
+      search.mateCount,
       offLattice,
       trackEnds.length,
       track.heading,

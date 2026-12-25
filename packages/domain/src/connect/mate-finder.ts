@@ -10,11 +10,4 @@ export interface PluginMateFinder {
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void;
   count(model: ModelConnectors, pose: LatticePose): number;
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
-  joinsPart(
-    model: ModelConnectors,
-    pose: LatticePose,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean;
 }

@@ -42,7 +42,6 @@ import {
   oppositeAxis,
 } from "./connector-table.ts";
 import { isLatticeStud } from "./lattice-frame.ts";
-import { MATE_PASS_MODEL, MATE_PASS_PART, MATE_PASS_SUBMODEL, MatePairs } from "./mate-pairs.ts";
 import {
   ENGAGED_U,
   ENGAGEMENT_FLOATS,
@@ -881,7 +880,7 @@ describe("ModelConnectors", () => {
       ],
     );
     expect([stack.internalMates, stack.count]).toEqual([6, 0]);
-    expect(tally(axleThroughBeams(IDENTITY, true))).toEqual([0, 6, 0]);
+    expect(tally(leaningAxleThroughBeams())).toEqual([0, 6, 0]);
     const doubledStud = table([
       { shape: STUD, gender: GENDER_MALE, origin: [HALF, PLATE_LDU, HALF], axis: AXIS_POS_Y },
       { shape: STUD, gender: GENDER_MALE, origin: [HALF, PLATE_LDU, HALF], axis: AXIS_POS_Y },
@@ -1778,7 +1777,6 @@ const QUARTER_TURN_ABOUT_X = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const AXLE_LENGTH = 3 * PLATE_LDU;
 const THROUGH_SHAFT = shape(0, true, [[SECTION_AXLE, 6, AXLE_LENGTH]]);
 const THROUGH_HOLE = shape(0, false, [[SECTION_AXLE, 6, PLATE_LDU]]);
-const SIXTEENTHS_PER_PLATE = PLATE_LDU * SIXTEENTHS_PER_LDU;
 
 function twoEndedAxle(): ConnectorTable {
   return table([
@@ -1794,11 +1792,11 @@ function twoHoleBeam(): ConnectorTable {
   ]);
 }
 
-function axleThroughBeams(placement: Matrix, withLean: boolean): ModelConnectors {
-  const lean = withLean ? IDENTIFICATION_RESIDUAL_LDU / (1.25 * PLATE_LDU) : 0;
+function leaningAxleThroughBeams(): ModelConnectors {
+  const lean = IDENTIFICATION_RESIDUAL_LDU / (1.25 * PLATE_LDU);
   return assembled(
     [twoEndedAxle(), twoHoleBeam()],
-    [{ parent: MODEL_ROOT, local: chain(placement, [1, -lean, 0, 0, lean, 1, 0, 0, 0, 0, 1, 0]) }],
+    [{ parent: MODEL_ROOT, local: [1, -lean, 0, 0, lean, 1, 0, 0, 0, 0, 1, 0] }],
     [
       { part: 1, submodel: 0, local: IDENTITY },
       { part: 0, submodel: 0, local: IDENTITY },
@@ -1807,40 +1805,6 @@ function axleThroughBeams(placement: Matrix, withLean: boolean): ModelConnectors
     ],
     true,
   );
-}
-
-function records(connectors: ModelConnectors): number[][] {
-  const m = connectors.mates;
-  return Array.from({ length: m.count }, (_, k) => [
-    m.maleInstance[k] ?? -1,
-    m.maleConnector[k] ?? -1,
-    m.femaleInstance[k] ?? -1,
-    m.femaleConnector[k] ?? -1,
-    m.pass[k] ?? -1,
-    m.mateAxis[k] ?? -1,
-    m.mateOffset[k] ?? -1,
-  ]);
-}
-
-function expectEveryConnectorAccountedFor(
-  connectors: ModelConnectors,
-  perInstance: ReadonlyArray<number>,
-) {
-  const accounted = new Set<string>();
-  const m = connectors.mates;
-  for (let k = 0; k < m.count; k++) {
-    accounted.add(`${m.maleInstance[k]}:${m.maleConnector[k]}`);
-    accounted.add(`${m.femaleInstance[k]}:${m.femaleConnector[k]}`);
-  }
-  const exposed = new Set<string>();
-  for (let n = 0; n < connectors.count; n++) {
-    const key = `${connectors.instance[n]}:${connectors.connector[n]}`;
-    exposed.add(key);
-    accounted.add(key);
-  }
-  const total = perInstance.reduce((sum, count) => sum + count, 0);
-  expect(exposed.size).toBe(connectors.count);
-  expect(accounted.size + connectors.offLattice).toBe(total);
 }
 
 function axleInBeamComposite(): ConnectorTable {
@@ -1863,132 +1827,29 @@ function axleInBeamComposite(): ConnectorTable {
   ]);
 }
 
-function matePairColumns(count: number, pass: Uint8Array, offsets = count): MatePairs {
-  return new MatePairs(
-    new Uint32Array(count),
-    new Uint32Array(count),
-    new Uint32Array(count),
-    new Uint32Array(count),
-    pass,
-    new Int8Array(count),
-    new Int32Array(offsets),
-  );
-}
-
-describe("ModelConnectors mate pairs", () => {
-  const p = SIXTEENTHS_PER_PLATE;
-  const inModel = MATE_PASS_MODEL;
-  const inSubmodel = MATE_PASS_SUBMODEL;
-  const exactRecords = [
-    [1, 0, 0, 0, inModel, AXIS_POS_Y, 0],
-    [1, 0, 2, 0, inModel, AXIS_POS_Y, p],
-    [1, 0, 3, 0, inModel, AXIS_POS_Y, 2 * p],
-    [1, 1, 0, 1, inModel, AXIS_NEG_Y, 2 * p],
-    [1, 1, 2, 1, inModel, AXIS_NEG_Y, p],
-    [1, 1, 3, 1, inModel, AXIS_NEG_Y, 0],
-  ];
-
-  it("records every mate once, by male then female connector, with the male's part-local axis and its engaged offset", () => {
-    for (const placement of [IDENTITY, chain(QUARTER_TURN_ABOUT_X, translation(STUD_LDU, 0, 0))]) {
-      const stack = axleThroughBeams(placement, false);
-      expect(records(stack)).toEqual(exactRecords);
-      expect(stack.internalMates).toBe(exactRecords.length);
-      expectEveryConnectorAccountedFor(stack, [2, 2, 2, 2]);
-    }
-  });
-
-  it("records the offset with its sign, for a hole behind the male's end", () => {
-    const behind = 4;
+describe("ModelConnectors internal mates", () => {
+  it("counts the holes on both sides of an axle's end", () => {
     const overhanging = model(
       [twoEndedAxle(), twoHoleBeam()],
       [
         [0, IDENTITY],
-        [1, translation(0, -behind, 0)],
+        [1, translation(0, -4, 0)],
       ],
     );
-    expect(records(overhanging)).toEqual([
-      [0, 0, 1, 0, inModel, AXIS_POS_Y, -behind * SIXTEENTHS_PER_LDU],
-      [0, 1, 1, 1, inModel, AXIS_NEG_Y, (AXLE_LENGTH - PLATE_LDU + behind) * SIXTEENTHS_PER_LDU],
-    ]);
-    expectEveryConnectorAccountedFor(overhanging, [2, 2]);
+    expect(overhanging.internalMates).toBe(2);
   });
 
-  it("records a pair in the model pass when both connectors identify there, and otherwise in its lowest common sub-model frame", () => {
-    const leaning = axleThroughBeams(IDENTITY, true);
-    expect(records(leaning)).toEqual(
-      exactRecords.map((r, k) => {
-        const judgedInModelFrame = k < 2;
-        return [...r.slice(0, 4), judgedInModelFrame ? inModel : inSubmodel, ...r.slice(5)];
-      }),
-    );
-    expectEveryConnectorAccountedFor(leaning, [2, 2, 2, 2]);
-  });
-
-  it("orders records by connector, not by the pass that found them", () => {
-    const pin = table([
-      { shape: PIN, gender: GENDER_MALE, origin: [0, HOLE_HEIGHT, 0], axis: AXIS_POS_X },
-    ]);
-    const hole = table([
-      { shape: PIN_HOLE, gender: GENDER_FEMALE, origin: [0, HOLE_HEIGHT, 0], axis: AXIS_NEG_X },
-    ]);
-    const far = translation(10 * STUD_LDU, 0, 0);
-    const pairs = assembled(
-      [pin, hole],
-      oneSubmodel(translation(DUST, 0, 0)),
-      [
-        { part: 0, submodel: 0, local: IDENTITY },
-        { part: 1, submodel: 0, local: IDENTITY },
-        { part: 0, submodel: MODEL_ROOT, local: far },
-        { part: 1, submodel: MODEL_ROOT, local: far },
-      ],
-      true,
-    );
-    expect(records(pairs)).toEqual([
-      [0, 0, 1, 0, inSubmodel, AXIS_POS_X, 0],
-      [2, 0, 3, 0, inModel, AXIS_POS_X, 0],
-    ]);
-    expectEveryConnectorAccountedFor(pairs, [1, 1, 1, 1]);
-  });
-
-  it("records a composite part's cross-piece mate in the part pass, in part-local terms, and maps exposed connectors to their part", () => {
+  it("mates a composite part's pieces with each other, on or off the grid, and names the part of each connector it exposes", () => {
     const composite = axleInBeamComposite();
-    const turnedWithDust = chain(QUARTER_TURN_ABOUT_X, translation(DUST, 0, 0));
-    const dusty = alone(composite, turnedWithDust);
-    expect(records(dusty)).toEqual([[0, 0, 0, 1, MATE_PASS_PART, AXIS_POS_Y, p]]);
-    expectEveryConnectorAccountedFor(dusty, [3]);
+    expect(tally(alone(composite, chain(QUARTER_TURN_ABOUT_X, translation(DUST, 0, 0))))).toEqual([
+      0, 1, 1,
+    ]);
     const exact = alone(composite, translation(STUD_LDU, 0, 0));
-    expect(records(exact)).toEqual([[0, 0, 0, 1, inModel, AXIS_POS_Y, p]]);
-    expect([exact.count, Array.from(exact.instance), Array.from(exact.connector)]).toEqual([
-      2,
+    expect([tally(exact), Array.from(exact.instance), Array.from(exact.connector)]).toEqual([
+      [2, 1, 0],
       [0, 0],
       [0, 2],
     ]);
-    expectEveryConnectorAccountedFor(exact, [3]);
-  });
-
-  it("keeps every record of a model with more mates than its first buffer holds", () => {
-    const side = 10;
-    const studs = side * side;
-    const stacked = model(
-      [block(side, side, PLATE_LDU, PLATE_RECEPTOR)],
-      [
-        [0, translation(0, PLATE_LDU, 0)],
-        [0, IDENTITY],
-      ],
-    );
-    expect(records(stacked)).toEqual(
-      Array.from({ length: studs }, (_, c) => [1, c, 0, studs + c, inModel, AXIS_POS_Y, 0]),
-    );
-    expectEveryConnectorAccountedFor(stacked, [2 * studs, 2 * studs]);
-  });
-
-  it("refuses columns that disagree on the count or name an unknown pass", () => {
-    expect(matePairColumns(1, Uint8Array.of(MATE_PASS_PART)).passOf(0)).toBe(MATE_PASS_PART);
-    const bothModel = Uint8Array.of(MATE_PASS_MODEL, MATE_PASS_MODEL);
-    expect(matePairColumns(2, bothModel).count).toBe(2);
-    expect(() => matePairColumns(2, bothModel, 1)).toThrow(RangeError);
-    expect(() => matePairColumns(1, Uint8Array.of(MATE_PASS_PART + 1))).toThrow(RangeError);
-    expect(() => matePairColumns(1, Uint8Array.of(MATE_PASS_MODEL)).passOf(1)).toThrow(RangeError);
   });
 });
 
@@ -2129,13 +1990,10 @@ describe("ConnectionSolver with track ends", () => {
     const besideFirst = trackModel([end(point, 0)]);
     const origin = pose(0, 0, 0);
     solver.insert(first, origin, 1);
-    const joined = evaluated(solver, held, at);
-    const own = joined.instance[0] ?? 0;
-    const theirs = joined.partnerInstance[0] ?? 0;
-    const answers = (): readonly [number, number, boolean] => [
+    const partner = evaluated(solver, held, at).partner[0];
+    const answers = (): readonly [number, number] => [
       solver.votes(held, at),
       evaluated(solver, held, at).count,
-      solver.joinsPart(held, at, own, 1, theirs),
     ];
     const onlyEnd = answers();
     solver.insert(facingFirst, origin, 2);
@@ -2151,7 +2009,7 @@ describe("ConnectionSolver with track ends", () => {
     ]);
 
     expect({
-      partner: joined.partner[0],
+      partner,
       onlyEnd,
       thirdBesideAJoint,
       aloneAgain,
@@ -2159,10 +2017,10 @@ describe("ConnectionSolver with track ends", () => {
       twoHeldEndsAtThePoint: solver.votes(twoHeldEndsAtThePoint, at),
     }).toEqual({
       partner: 1,
-      onlyEnd: [1, 1, true],
-      thirdBesideAJoint: [0, 0, false],
-      aloneAgain: [1, 1, true],
-      thirdBesideTwoAlike: [0, 0, false],
+      onlyEnd: [1, 1],
+      thirdBesideAJoint: [0, 0],
+      aloneAgain: [1, 1],
+      thirdBesideTwoAlike: [0, 0],
       twoHeldEndsAtThePoint: 0,
     });
   });
@@ -2291,73 +2149,6 @@ describe("ConnectionSolver mate partners", () => {
         ([family, connector, partner]) => [family, connector, partner],
       ),
     ).toEqual(EDGE_ROWS.map((_, k) => [1, k, 8]));
-  });
-
-  it("joins each held pin's part to the placed part whose hole the pin enters, and not to another part, another placed model, or the pose a stud back", () => {
-    const solver = sparseOnly();
-    const nearHoles = table(EDGE_ROWS.slice(0, 2).map(edgeHole));
-    const farHoles = table(EDGE_ROWS.slice(2).map(edgeHole));
-    const holes = model(
-      [nearHoles, farHoles],
-      [
-        [0, translation(0, 0, 0)],
-        [1, translation(0, 0, 0)],
-      ],
-    );
-    solver.insert(holes, pose(0, 0, 0), 21);
-    solver.insert(holes, pose(0, 40 * STUD_LDU, 0), 22);
-    const noHoleRow = 300;
-    const receptors = block(2, 1, PLATE_LDU, PLATE_RECEPTOR);
-    const pins = table([edgePin(EDGE_ROWS[2]), edgePin(noHoleRow)]);
-    const nearPin = table([edgePin(EDGE_ROWS[0])]);
-    const held = model(
-      [receptors, pins, nearPin],
-      [
-        [0, translation(0, 0, 0)],
-        [1, translation(0, 0, 0)],
-        [2, translation(0, 0, 0)],
-      ],
-    );
-    const seated = pose(-NEIGHBOUR_WIDTH_LDU, 0, 0);
-    const backedOut = pose(-NEIGHBOUR_WIDTH_LDU - STUD_LDU, 0, 0);
-    expect({
-      pinsToFarHoles: solver.joinsPart(held, seated, 1, 21, 1),
-      receptorsToFarHoles: solver.joinsPart(held, seated, 0, 21, 1),
-      pinsToNearHoles: solver.joinsPart(held, seated, 1, 21, 0),
-      nearPinToNearHoles: solver.joinsPart(held, seated, 2, 21, 0),
-      pinsToAnotherPlacedModel: solver.joinsPart(held, seated, 1, 22, 1),
-      pinsBackedOut: solver.joinsPart(held, backedOut, 1, 21, 1),
-    }).toEqual({
-      pinsToFarHoles: true,
-      receptorsToFarHoles: false,
-      pinsToNearHoles: false,
-      nearPinToNearHoles: true,
-      pinsToAnotherPlacedModel: false,
-      pinsBackedOut: false,
-    });
-  });
-
-  it("joins a held track piece to the placed piece whose end it meets, and not to another placed piece", () => {
-    const solver = trackOnly();
-    const laid = trackModel([{ ...end([10, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 }]);
-    solver.insert(laid, pose(0, 0, 0), 28);
-    solver.insert(laid, pose(0, 40 * STUD_LDU, 0), 29);
-    const held = trackModel([
-      { ...end([-30, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 },
-      { ...end(ZETA16_ZERO.map(Number), 8), instance: 1 },
-    ]);
-    const meeting = pose(10 * STUD_LDU, 0, 0);
-    expect({
-      meetingEnd: solver.joinsPart(held, meeting, 1, 28, 0),
-      otherEnd: solver.joinsPart(held, meeting, 0, 28, 0),
-      anotherPlacedPiece: solver.joinsPart(held, meeting, 1, 29, 0),
-      noSuchPlacedPart: solver.joinsPart(held, meeting, 1, 28, 1),
-    }).toEqual({
-      meetingEnd: true,
-      otherEnd: false,
-      anotherPlacedPiece: false,
-      noSuchPlacedPart: false,
-    });
   });
 });
 

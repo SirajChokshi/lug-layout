@@ -97,13 +97,6 @@ export interface TrackNetworkIndex {
   propose(window: NetworkWindow, except: number, out: CandidatePoses): void;
   count(pose: LatticePose, except: number): number;
   mates(pose: LatticePose, except: number, out: NetworkMates): void;
-  joinsPart(
-    pose: LatticePose,
-    except: number,
-    instance: number,
-    partner: number,
-    partnerInstance: number,
-  ): boolean;
   openEnds(): ReadonlyArray<NetworkEndRef>;
   joins(): number;
   partner(owner: number, piece: number, end: number): NetworkEndRef | null;
