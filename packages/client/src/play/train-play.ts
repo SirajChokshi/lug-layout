@@ -435,17 +435,13 @@ export class TrainPlay implements ITrainPlay {
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
       routeLifts: routeLifts(rails.graph, rails.play.layout),
+      switchStates: rails.switchStates,
       capacity: { trains: loads.length, vehicles: vehicleCount },
       trains: loads,
       autopilotSeed: null,
       openEnds: this.state.derailAtOpenEnds ? "derail" : "brake",
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
-    for (let s = 0; s < rails.switchStates.length; s++) {
-      if (rails.switchStates[s] === DIVERGING) {
-        await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
-      }
-    }
     if (session !== this.session) return false;
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
