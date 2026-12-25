@@ -586,7 +586,13 @@ it.each([STRAIGHT, SIX_WIDE_STRAIGHT])(
       const layout = drawing(true);
       layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straight);
       const x = acrossFrom + offset;
-      const crossed = stroke(layout, linePoints([x, -64], [x, 64]));
+      const crossed = stroke(
+        layout,
+        polyline([
+          [x, -64],
+          [x, 64],
+        ]),
+      );
       const ends = layout.openEnds().filter((end) => end.zLdu !== 0);
       return {
         crossings: crossed.laid.filter(isCrossing).length,
