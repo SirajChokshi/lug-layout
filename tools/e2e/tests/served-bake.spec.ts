@@ -1,17 +1,17 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "@playwright/test";
-import { fetchOrAbort } from "./served-bake.ts";
+import { test, type APIResponse, type Page, type Route } from "@playwright/test";
+import { fetchOrAbort, unlessClosed } from "./served-bake.ts";
 
 const LOOPBACK = "127.0.0.1";
-const unanswered: Server[] = [];
+const running: Server[] = [];
 
-async function serverThatNeverAnswers(): Promise<{
+async function serverOf(answer: RequestListener): Promise<{
   readonly url: string;
   readonly asked: Promise<void>;
 }> {
-  const server = createServer();
-  unanswered.push(server);
+  const server = createServer(answer);
+  running.push(server);
   const asked = new Promise<void>((resolve) => {
     server.once("request", () => resolve());
   });
@@ -22,8 +22,24 @@ async function serverThatNeverAnswers(): Promise<{
   return { url: `http://${LOOPBACK}:${port}/held-download`, asked };
 }
 
+async function download(page: Page, url: string): Promise<void> {
+  await page.goto("about:blank");
+  await page.evaluate((held) => {
+    void fetch(held).catch(() => null);
+  }, url);
+}
+
+async function untilDisposed(response: APIResponse): Promise<void> {
+  const readable = async (): Promise<boolean> =>
+    response.body().then(
+      () => true,
+      () => false,
+    );
+  while (await readable());
+}
+
 test.afterAll(() => {
-  for (const server of unanswered) {
+  for (const server of running) {
     server.closeAllConnections();
     server.close();
   }
@@ -32,14 +48,30 @@ test.afterAll(() => {
 test("a download the proxy is still fetching when the test ends doesn't fail the test", async ({
   page,
 }) => {
-  const { url, asked } = await serverThatNeverAnswers();
-  await page.context().route(url, async (route) => {
-    const response = await fetchOrAbort(route);
-    if (response !== null) await route.fulfill({ response });
-  });
-  await page.goto("about:blank");
-  await page.evaluate((held) => {
-    void fetch(held).catch(() => null);
-  }, url);
+  const { url, asked } = await serverOf(() => undefined);
+  await page.context().route(url, (route) =>
+    unlessClosed(async () => {
+      await route.fulfill({ response: await fetchOrAbort(route) });
+    }),
+  );
+  await download(page, url);
   await asked;
+});
+
+test("a download the proxy has fetched but not handed over when the test ends doesn't fail the test", async ({
+  page,
+}) => {
+  const { url } = await serverOf((_, response) => {
+    response.end("fetched");
+  });
+  const fetched = Promise.withResolvers<void>();
+  const handOverOnceDisposed = async (route: Route): Promise<void> => {
+    const response = await fetchOrAbort(route);
+    fetched.resolve();
+    await untilDisposed(response);
+    await route.fulfill({ response });
+  };
+  await page.context().route(url, (route) => unlessClosed(() => handOverOnceDisposed(route)));
+  await download(page, url);
+  await fetched.promise;
 });

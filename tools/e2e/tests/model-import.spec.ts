@@ -10,7 +10,7 @@ import {
   openWorldSection,
   type LatticePoint,
 } from "./editor-page.ts";
-import { fetchOrAbort } from "./served-bake.ts";
+import { fetchOrAbort, unlessClosed } from "./served-bake.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -413,15 +413,16 @@ test("a custom model imports with the compiler built into the app, and no wasm c
     if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
     else await route.continue();
   });
-  await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
-    const response = await fetchOrAbort(route);
-    if (response === null) return;
-    const manifest: { readonly compiler: object } = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
-    });
-  });
+  await page.context().route("**/bundle/*/manifest.*.json", (route) =>
+    unlessClosed(async () => {
+      const response = await fetchOrAbort(route);
+      const manifest: { readonly compiler: object } = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+      });
+    }),
+  );
   const file = test.info().outputPath("custom-module.ldr");
   await writeFile(file, customModule());
   const editor = await EditorPage.open(page);
