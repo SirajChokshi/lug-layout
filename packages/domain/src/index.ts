@@ -55,6 +55,8 @@ export {
   type PlacementRef,
   type PlacementRequest,
   type PoseChange,
+  type Ruler,
+  type RulerChange,
   type TaggedPose,
   type TrackChange,
   type TrackPieceAt,

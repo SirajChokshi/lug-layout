@@ -12550,6 +12550,74 @@ it("keeps Measure and the ruler tool open in a read-only tab when the tab holdin
   drag.end();
 }, 240_000);
 
+it("takes back a ruler laid in a read-only tab with undo and lays it again with redo, and still refuses to undo anything else there", async () => {
+  const locks = new HeldElsewhereLocks();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
+  const outcomes = container.get(OUTCOMES);
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const readOnly = editor.snapshot().readOnly;
+  editor.setMeasuring(true);
+  backend.aim(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.dragMove(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.snapshot().rulers;
+  const step = (id: "undo" | "redo") => {
+    const offered = commandEnabled(id, editor.snapshot());
+    editor[id](0);
+    return { offered, rulers: editor.snapshot().rulers, said: saidLast(outcomes) };
+  };
+  const undone = step("undo");
+  const redone = step("redo");
+  const undoneAgain = step("undo");
+  const nothingElse = step("undo");
+
+  expect({ readOnly, laid, undone, redone, undoneAgain, nothingElse }).toEqual({
+    readOnly: true,
+    laid: 1,
+    undone: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    redone: {
+      offered: true,
+      rulers: 1,
+      said: { status: "applied", headline: "Redid lay a ruler", detail: null },
+    },
+    undoneAgain: {
+      offered: true,
+      rulers: 0,
+      said: { status: "applied", headline: "Undid lay a ruler", detail: null },
+    },
+    nothingElse: {
+      offered: false,
+      rulers: 0,
+      said: {
+        status: "refused",
+        headline: "Undo",
+        detail: "this world is open in another tab, so this tab can only look",
+      },
+    },
+  });
+}, 240_000);
+
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
   const { editor, backend } = await coupledTrainEditor();
   await editor.importModelFile({
@@ -48466,7 +48534,7 @@ it("lays, fills, draws, places and picks nothing when the system cancels the poi
     baseplates: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     roads: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
     table: { ...once, finished: { undo: 1, messages: 1, tables: 1 } },
-    ruler: { ...once, finished: { rulers: 1 } },
+    ruler: { ...once, finished: { undo: 1, messages: 1, rulers: 1 } },
     zone: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     label: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
     legend: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },

@@ -1,6 +1,11 @@
+import type { EditKind } from "@brr/domain";
 import { REASON, type ReasonCode } from "./outcome-codes.ts";
 
 export type HistoryBegan = "new" | "load" | "open";
+
+export function stepEditsWorld(kind: EditKind | null): boolean {
+  return kind !== "ruler";
+}
 
 export interface HistoryStart {
   readonly redoDepth: number;

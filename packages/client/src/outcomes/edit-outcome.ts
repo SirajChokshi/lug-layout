@@ -128,6 +128,7 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
   if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
+  if (edit.rulers) out.push({ kind: "extension", code: CHANGE.rulersEdited, subjects: [] });
   if (edit.layers) {
     const name = edit.layers.after.layer(edit.layers.layer)?.name;
     const layer: Subject = {
@@ -237,6 +238,13 @@ export function editAction(summary: EditSummary): OutcomeAction {
       const [name, done] = GROUP_ACTIONS[summary.action];
       return { name, done, object: quoted(summary.names) };
     }
+    case "ruler":
+      if (summary.removed === 0) return { name: "Lay", done: "Laid", object: "a ruler" };
+      return {
+        name: "Remove",
+        done: "Removed",
+        object: summary.removed === 1 ? "a ruler" : counted(summary.removed, "ruler", "rulers"),
+      };
     default: {
       const unhandled: never = summary;
       throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);

@@ -44,7 +44,8 @@ export type EditKind =
   | "event"
   | "layer"
   | "group"
-  | "label";
+  | "label"
+  | "ruler";
 export type HistoryStep = "do" | "undo" | "redo";
 
 export interface TrackPieceAt {
@@ -92,6 +93,18 @@ export interface LeftOutChange {
   readonly after: ReadonlyArray<LeftOutPieceV2>;
 }
 
+export interface Ruler {
+  readonly ax: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly bz: number;
+}
+
+export interface RulerChange {
+  readonly before: ReadonlyArray<Ruler>;
+  readonly after: ReadonlyArray<Ruler>;
+}
+
 export type EditSummary =
   | {
       readonly kind:
@@ -110,6 +123,7 @@ export type EditSummary =
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
+  | { readonly kind: "ruler"; readonly laid: number; readonly removed: number }
   | {
       readonly kind: "group";
       readonly action: GroupAction;
@@ -192,6 +206,7 @@ export interface AppliedEdit {
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
   readonly leftOut?: LeftOutChange;
+  readonly rulers?: RulerChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -232,6 +247,7 @@ interface Edit {
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
   readonly leftOut?: LeftOutChange;
+  readonly rulers?: RulerChange;
 }
 
 export function labelsOf(handle: Pick<PlacementHandle, "owner" | "name">): PlacementLabels {
@@ -334,6 +350,12 @@ function summary(edit: Edit): EditSummary {
         names: change.groups.map((id) => named.group(id)?.name ?? ""),
         members: change.placements.length + change.pieces.length,
       };
+    }
+    case "ruler": {
+      const change = edit.rulers;
+      if (!change) throw new Error("a ruler edit carries no ruler change");
+      const more = change.after.length - change.before.length;
+      return { kind: edit.kind, laid: Math.max(more, 0), removed: Math.max(-more, 0) };
     }
     default: {
       const unhandled: never = edit.kind;
@@ -593,6 +615,21 @@ export class EditHistory {
     });
   }
 
+  measure(rulers: RulerChange): AppliedEdit {
+    return this.record({
+      kind: "ruler",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+      rulers,
+    });
+  }
+
   private record(edit: Edit): AppliedEdit {
     const applied = this.apply(edit, "do");
     this.recorded += 1;
@@ -705,6 +742,10 @@ export class EditHistory {
       backwards && edit.leftOut
         ? { before: edit.leftOut.after, after: edit.leftOut.before }
         : edit.leftOut;
+    const rulers =
+      backwards && edit.rulers
+        ? { before: edit.rulers.after, after: edit.rulers.before }
+        : edit.rulers;
     return {
       kind: edit.kind,
       step,
@@ -717,6 +758,7 @@ export class EditHistory {
       layers,
       groups: this.applyGroups(edit, step),
       ...(leftOut ? { leftOut } : {}),
+      ...(rulers ? { rulers } : {}),
     };
   }
 
