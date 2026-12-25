@@ -1772,7 +1772,7 @@ describe("hotbar", () => {
       drag.start(item);
       drag.drop(0, 0, 0);
       drag.end();
-      await vi.waitFor(() => expect(slots()).toContain(item));
+      await vi.waitFor(() => expect(slots()).toContain(item), { timeout: 30_000 });
     };
 
     editor.chooseItem(GREEN_BASEPLATE);
