@@ -853,7 +853,7 @@ fn a_user_made_curve_a_train_rides_says_why_it_is_not_track_and_one_that_joins_i
         ("my-odd-turn-curve", 1600.0, 20.0),
         ("my-half-step-curve", 1600.0, 11.25),
     ] {
-        library.files.insert(
+        library.0.insert(
             format!("parts/{name}.dat"),
             my_curve(radius, turn).join("\r\n"),
         );
