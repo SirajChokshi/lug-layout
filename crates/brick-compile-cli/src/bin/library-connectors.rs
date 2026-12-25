@@ -8,7 +8,6 @@ use brick_extract::{
     GeometryCopy, InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
-use brick_ldraw::ldraw::parse;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
@@ -167,8 +166,8 @@ fn run(args: &Args) -> Result<usize, String> {
             .trim_end_matches(PART_EXTENSION);
         let part = format!("{PART_ID_PREFIX}{stem}");
         let license = library
-            .source(path)
-            .and_then(|source| parse(source).header.license)
+            .parsed(path)
+            .and_then(|file| file.header.license.clone())
             .unwrap_or_default();
         let extraction = extractor.extract(path);
         let records = PartRecords::of(&extraction);
