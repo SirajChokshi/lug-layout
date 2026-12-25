@@ -769,6 +769,7 @@ function EditorShell({
               <deferred.panels.EventPanel
                 events={events}
                 size={layoutSize}
+                world={editor.bomWorld()}
                 editable={snapshot.status === "ready" && !snapshot.readOnly}
               />
               <deferred.panels.PlanPanel
