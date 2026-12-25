@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, isCurve, routeMiddle } from "./editor-page.ts";
 import { showStarters } from "./starter-walk.ts";
 
+const READY_TIMEOUT_MS = 150_000;
+
 const MY_TWIN_LINE_YARD = fileURLToPath(
   new URL("../../../packages/import/test-data/my-twin-line-yard.ldr", import.meta.url),
 );
@@ -77,9 +79,10 @@ test("Fit all in Play, with the library folded away, frames every placement of t
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await showStarters(page);
   await page.locator('.welcome [data-starter="train-loop"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
 
   expect(await offCanvasInBuildThenPlay(editor)).toEqual({ build: [], play: [] });
 });

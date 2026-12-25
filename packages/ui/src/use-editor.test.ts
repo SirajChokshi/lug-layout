@@ -29,6 +29,7 @@ const HOVER: HoverView = {
   pastStage: false,
   streetFacing: null,
   turnOnR: false,
+  trackRoom: null,
 };
 
 const SNAP: RoadSnapView = {
@@ -45,8 +46,10 @@ function boxOf(models: number): GestureView {
   return { kind: "box", rule: "inside", models, pieces: 0, trains: 0 };
 }
 
-class SnapshotFeed implements Pick<IEditor, "subscribe" | "snapshot"> {
+class SnapshotFeed implements Pick<IEditor, "subscribe" | "snapshot" | "versions" | "comparison"> {
   private readonly listeners = new Set<() => void>();
+  readonly versions: IEditor["versions"] = [];
+  readonly comparison: IEditor["comparison"] = null;
 
   constructor(private current: EditorSnapshot) {}
 

@@ -538,7 +538,9 @@ function shortfall(fields: Partial<SeamShortfall>): SeamShortfall {
     partner: PINNED,
     pinsMet: 0,
     pinPlaces: 0,
+    endsJoined: 0,
     endsMissed: 0,
+    missSource: "near",
     missAlongLdu: 0,
     missAsideLdu: 0,
     missPlates: 0,
@@ -556,7 +558,7 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
     trackJoins: 0,
     seam: [shortfall({ endsMissed: 1, missAsideLdu: 20, missPlates: 1 })],
   });
-  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: END_SHORT });
+  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: [END_SHORT] });
 
   expect({ partly: graded(partly), aside: graded(aside), short: graded(short) }).toEqual({
     partly: {
@@ -582,6 +584,71 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
         "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
       ],
       ghost: "warns",
+    },
+  });
+});
+
+it("shows a pinned neighbour's far track miss beside the near miss already shown, and doesn't repeat a miss the near search found", () => {
+  const corner = model("my-mils-corner.ldr", 640);
+  const view = hover({
+    trackEnds: 3,
+    trackJoins: 0,
+    trackMiss: [END_SHORT],
+    seam: [
+      shortfall({ partner: null, endsMissed: 1, missAlongLdu: 20, missSource: "near" }),
+      shortfall({
+        partner: corner,
+        endsMissed: 1,
+        missAsideLdu: 180,
+        missPlates: 4,
+        missSource: "pinned",
+      }),
+    ],
+  });
+
+  expect(graded(view)).toEqual({
+    tone: "warns",
+    lines: [
+      "track joins at 0 of 3 ends",
+      "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
+      "its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
+    ],
+    ghost: "warns",
+  });
+});
+
+function trackNames(seam: ReadonlyArray<SeamShortfall>, trackJoins: number) {
+  return graded(hover({ trackEnds: 4, trackJoins, seam }));
+}
+
+it("names what a held model's joined track ends meet: one neighbour once however many copies of its file it joins, and each of several with its share", () => {
+  const straight = model("my-mils-straight.ldr", 640);
+  const straightCopy = model("my-mils-straight.ldr", -640);
+  expect({
+    several: trackNames(
+      [
+        shortfall({ partner: null, endsJoined: 2 }),
+        shortfall({ partner: straight, endsJoined: 1 }),
+      ],
+      3,
+    ),
+    oneFile: trackNames(
+      [
+        shortfall({ partner: straight, endsJoined: 1 }),
+        shortfall({ partner: straightCopy, endsJoined: 1 }),
+      ],
+      2,
+    ),
+  }).toEqual({
+    several: {
+      tone: "mates",
+      lines: ["track joins at 3 of 4 ends · the laid track (2), my-mils-straight.ldr (1)"],
+      ghost: "mates",
+    },
+    oneFile: {
+      tone: "mates",
+      lines: ["track joins at 2 of 4 ends · my-mils-straight.ldr"],
+      ghost: "mates",
     },
   });
 });

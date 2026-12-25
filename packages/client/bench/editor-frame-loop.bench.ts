@@ -13,13 +13,13 @@ import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { getHeapSpaceStatistics } from "node:v8";
 import type { IEditorCamera } from "../src/camera/editor-camera.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { EDITOR, EDITOR_CAMERA } from "../src/tokens.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { settle, youngGenerationBytes } from "./heap-probe.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WINDOW_FRAMES = 2_000;
@@ -30,8 +30,6 @@ const WARMUP_FRAMES = 200_000;
 const CLOCK_CALLS_PER_MS = 64;
 const ATTEMPTS = 3;
 const ORBIT_STEP_PX = 1;
-const SETTLE_MS = 50;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -75,6 +73,7 @@ class FrameBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -88,6 +87,7 @@ class FrameBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -184,22 +184,10 @@ function pump(frames: number, camera: IEditorCamera, moving: boolean): void {
   }
 }
 
-function youngGenerationBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
 function windowBytes(frames: number, camera: IEditorCamera, moving: boolean): number {
   const before = youngGenerationBytes();
   pump(frames, camera, moving);
   return youngGenerationBytes() - before;
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 }
 
 async function startEditor(backend: FrameBackend) {

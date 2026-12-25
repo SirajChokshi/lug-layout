@@ -9,6 +9,7 @@ import {
   laidExactPose,
   latticeExactPose,
   PLATE_SIXTEENTHS,
+  STUD_LDU,
   pose16,
   SIXTEENTHS_PER_LDU,
   zeta16FloorStuds,
@@ -20,6 +21,7 @@ import { decodeZeta16, encodeZeta16 } from "../bundle/index.ts";
 import { decode, type Decoded } from "../decode/index.ts";
 import {
   Coefficient,
+  FiniteNumber,
   SHARD_FORMAT,
   SafeInteger,
   SuperChunk,
@@ -32,13 +34,13 @@ import {
 } from "./fields.ts";
 import {
   CarriedPieceV1,
-  ConsistRecordV1,
   LaidPieceV1,
   WorldManifestV1,
   WorldShardV1,
   type ConsistPieceV1,
 } from "./v1.ts";
 import {
+  ConsistRecordV2,
   PlacementRecordV2,
   TrackRecordV2,
   WorldManifestV2,
@@ -142,8 +144,22 @@ export const TrackPoseV3 = v.pipe(
   ),
 );
 
+const StudPhase = v.pipe(
+  FiniteNumber,
+  v.minValue(-STUD_LDU / 2),
+  v.maxValue(STUD_LDU / 2),
+  v.description(
+    "the signed offset in LDU of the model's content from the stud grid in its own frame, kept from the compiler",
+  ),
+);
+const OffGrid = v.pipe(v.tuple([StudPhase, StudPhase]), v.readonly());
+
 export const PlacementRecordV3 = v.strictObject(
-  { ...v.omit(PlacementRecordV2, LATTICE_FIELDS).entries, pose: ModelPoseV3 },
+  {
+    ...v.omit(PlacementRecordV2, LATTICE_FIELDS).entries,
+    pose: ModelPoseV3,
+    offGrid: v.exactOptional(OffGrid),
+  },
   strictMessage,
 );
 export type PlacementRecordV3 = v.InferOutput<typeof PlacementRecordV3>;
@@ -172,7 +188,7 @@ export const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (is
 type ConsistPieceV3 = v.InferOutput<typeof ConsistPieceV3>;
 
 export const ConsistRecordV3 = v.strictObject(
-  { ...ConsistRecordV1.entries, track: ConsistPieceV3 },
+  { ...ConsistRecordV2.entries, track: ConsistPieceV3 },
   strictMessage,
 );
 export type ConsistRecordV3 = v.InferOutput<typeof ConsistRecordV3>;
@@ -321,11 +337,11 @@ function consistPieceFromV3(piece: ConsistPieceV3): ConsistPieceV1 {
   return { ...rest, ...latticeOf(pose) };
 }
 
-export function consistToV3(consist: ConsistRecordV1): ConsistRecordV3 {
+export function consistToV3(consist: ConsistRecordV2): ConsistRecordV3 {
   return { ...consist, track: consistPieceToV3(consist.track) };
 }
 
-export function consistFromV3(consist: ConsistRecordV3): ConsistRecordV1 {
+export function consistFromV3(consist: ConsistRecordV3): ConsistRecordV2 {
   return { ...consist, track: consistPieceFromV3(consist.track) };
 }
 

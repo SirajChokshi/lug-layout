@@ -1,19 +1,28 @@
 import { rigidLift, type ConsistHandle } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
-import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
+import {
+  PROJECTED_IN_VIEW,
+  PROJECTION_FLOATS,
+  RAY_FLOATS,
+  SCENE_BACKEND,
+  type ISceneBackend,
+} from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
 import { inject, injectable } from "inversify";
 import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
+import type { ILayerService } from "../layers/layer-service.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
-import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
+import { memberVehicles as membersVehicles, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
   EDITOR,
   EDITOR_CAMERA,
+  LAYER_SERVICE,
+  ENGINE_MODULES,
   OUTCOMES,
   PLACEABLE_CATALOG,
   RAIL_YARD,
@@ -31,8 +40,10 @@ import {
   type PlayCameraMode,
 } from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
+import type { IEngineModules } from "../engine/engine-modules.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import {
+  railPartAt,
   trainLabel,
   trainNamed,
   vehicleBoxes,
@@ -46,11 +57,54 @@ import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
 export type PlayMissing = "track" | "train";
 
+export interface SwitchLock {
+  readonly holder: number;
+  readonly hold: number;
+  readonly reversed: boolean;
+  readonly why: string;
+  readonly unlock: string;
+  readonly notice: string;
+}
+
+function holderReversed(data: Float64Array, layout: SimFrameLayout, held: number): boolean {
+  return held !== NOT_HELD && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+}
+
+function switchLock(
+  label: string,
+  train: number,
+  holder: string | null,
+  hold: number,
+  reversed: boolean,
+  layout: SimFrameLayout,
+): SwitchLock | null {
+  if (holder === null) return null;
+  const onward = reversed ? "Back" : "Forward";
+  const away = reversed ? "Forward" : "Back";
+  let where = `${holder} is on it`;
+  let unlock = `Drive ${holder} off this switch to unlock it`;
+  if (hold === layout.switchHoldAhead) {
+    where = `${holder} is about to reach it`;
+    unlock = `Use ${away} to move ${holder} away and unlock it`;
+  } else if (hold === layout.switchHoldBehind) {
+    where = `${holder} has only just left it`;
+    unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
+  }
+  return {
+    holder: train,
+    hold,
+    reversed,
+    why: `Locked: ${where}`,
+    unlock,
+    notice: `${label} is locked: ${where}. ${unlock}.`,
+  };
+}
+
 export interface PlaySwitchView {
   readonly index: number;
   readonly label: string;
   readonly diverging: boolean;
-  readonly lockedBy: string | null;
+  readonly lock: SwitchLock | null;
   readonly refused: boolean;
   readonly setByTrain: boolean;
   readonly x: number;
@@ -76,6 +130,16 @@ export interface PlayTrainView {
   readonly endAhead: boolean;
   readonly xLdu: number;
   readonly zLdu: number;
+  readonly route: number;
+  readonly routes: ReadonlyArray<PlayRouteView>;
+}
+
+export interface PlayRouteView {
+  readonly index: number;
+  readonly kind: "loop" | "shuttle";
+  readonly behind: boolean;
+  readonly lengthLdu: number;
+  readonly edges: Int32Array;
 }
 
 export interface PlaySnapshot {
@@ -101,6 +165,7 @@ export interface PlaySnapshot {
   readonly derailAtOpenEnds: boolean;
   readonly camera: PlayCameraMode;
   readonly tick: number;
+  readonly routable: boolean;
 }
 
 export interface ITrainPlay {
@@ -111,6 +176,8 @@ export interface ITrainPlay {
   drive(signedSpeedLduPerS: number): void;
   toggleRun(): void;
   chooseDriven(train: number): void;
+  route(train: number, route: number): void;
+  runAll(): void;
   renameTrain(train: number, name: string, eventTimeMs: number): void;
   throwSwitch(index: number): void;
   rerail(): void;
@@ -119,6 +186,19 @@ export interface ITrainPlay {
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
+  routeLines(): PlayRouteLines;
+  projectRouteLines(out: Float64Array): void;
+}
+
+export interface PlayRouteLine {
+  readonly train: number;
+  readonly first: number;
+  readonly count: number;
+}
+
+export interface PlayRouteLines {
+  readonly lines: ReadonlyArray<PlayRouteLine>;
+  readonly points: number;
 }
 
 function playMissing(yard: Pick<IRailYard, "rails" | "trains">): PlayMissing | null {
@@ -136,6 +216,8 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
 };
 
 const MAX_SPEED_LDU_PER_S = 400;
+const MANUAL_ROUTE = -1;
+const ROUTE_LINE_SAMPLES = 5;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
@@ -200,6 +282,36 @@ function footprintDistance(
   return Math.max(Math.abs(along) - half, Math.abs(across) - halfWidth);
 }
 
+function taggedVehicle(train: RunningTrain): number {
+  const count = train.bodies.consist.vehicles.length;
+  const middle = (count - 1) / 2;
+  let best = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let k = 0; k < count; k++) {
+    if (!train.bodies.shown(k)) continue;
+    const distance = Math.abs(k - middle);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = k;
+    }
+  }
+  return best;
+}
+
+function everyVehicleShown(train: RunningTrain): boolean {
+  for (let k = 0; k < train.bodies.consist.vehicles.length; k++) {
+    if (!train.bodies.shown(k)) return false;
+  }
+  return true;
+}
+
+function trainShown(train: RunningTrain): boolean {
+  for (let k = 0; k < train.bodies.consist.vehicles.length; k++) {
+    if (train.bodies.shown(k)) return true;
+  }
+  return false;
+}
+
 interface RunningTrain {
   readonly members: ReadonlyArray<TrainMember>;
   readonly handle: ConsistHandle;
@@ -209,9 +321,11 @@ interface RunningTrain {
   readonly vehicleLengths: Float64Array;
   readonly halfWidths: Float64Array;
   readonly heights: Float64Array;
+  readonly carried: boolean;
   targetLduPerS: number;
   resumeLduPerS: number;
   blockedBy: number;
+  readonly routes: ReadonlyArray<PlayRouteView>;
 }
 
 const IDLE: PlaySnapshot = {
@@ -237,6 +351,7 @@ const IDLE: PlaySnapshot = {
   derailAtOpenEnds: false,
   camera: "follow",
   tick: 0,
+  routable: false,
 };
 
 @injectable()
@@ -244,6 +359,7 @@ export class TrainPlay implements ITrainPlay {
   private readonly listeners = new Set<() => void>();
   private state: PlaySnapshot = IDLE;
   private running: RunningTrain[] = [];
+  private layersWereHidden = false;
   private layout: SimFrameLayout | null = null;
   private rails: RailTrack | null = null;
   private looping = false;
@@ -263,6 +379,10 @@ export class TrainPlay implements ITrainPlay {
   private lockNotice: string | null = null;
   private enteredView: CapturedView | null = null;
   private stopWaiting: (() => void) | null = null;
+  private linesKey = "";
+  private linesRails: RailTrack | null = null;
+  private lines: PlayRouteLines = { lines: [], points: 0 };
+  private linePoints = new Float64Array(0);
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -274,7 +394,12 @@ export class TrainPlay implements ITrainPlay {
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+    @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "subscribe">,
+    @inject(ENGINE_MODULES) private readonly engine: IEngineModules,
   ) {
+    layers.subscribe(() => {
+      if (this.state.status === "running") this.poseVehicles();
+    });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
   }
 
@@ -311,8 +436,9 @@ export class TrainPlay implements ITrainPlay {
     return new Promise((resolve) => {
       const unsubscribe = this.editor.subscribe(() => {
         if (!this.editorReady()) return;
-        this.endWaiting();
-        void this.run(session).then(resolve);
+        unsubscribe();
+        this.stopWaiting = null;
+        resolve(this.run(session));
       });
       this.stopWaiting = () => {
         unsubscribe();
@@ -361,21 +487,25 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.yard.rails();
     const placed = this.yard.trains();
     if (!rails || placed.length === 0) throw new Error("the rails changed while Play started");
-    const models = new Set(placed.flatMap((train) => train.members.map(({ model }) => model)));
+    const models = new Set([
+      ...placed.flatMap((train) => train.members.map(({ model }) => model)),
+      ...this.yard.carriers(),
+    ]);
     await this.runningGear.setModels([...models].map((model) => model.gear));
     const consists = placed.map((train) => {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
       const halfWidths: number[] = [];
       const heights: number[] = [];
-      for (const { model, reversed } of train.members) {
+      for (const { model, reversed, only } of train.members) {
         const gear = this.runningGear.effectiveVehicles(model.name);
-        const memberVehicles = consistVehicles(
+        const memberVehicles = membersVehicles(
           model.model,
           model.name,
           reversed,
-          rails.railPart,
+          only ? railPartAt(rails, train.head.edge) : rails.railPart,
           gear,
+          only,
         );
         const boxes = vehicleBoxes(model, memberVehicles);
         memberVehicles.forEach((vehicle, v) => {
@@ -400,7 +530,19 @@ export class TrainPlay implements ITrainPlay {
     const obstacleModels = this.yard.obstacleModels();
     const obstacles = obstacleModels
       ? await playObstacles({
-          consists,
+          consists: consists.map((consist) => {
+            const carried = consist.train.members.some((member) => member.inside !== undefined);
+            if (!carried) return consist;
+            return {
+              ...consist,
+              vehicles: consist.vehicles.map((vehicle, v) => {
+                const head = rails.railHeadOf(consist.train.edges[v] ?? consist.train.head.edge);
+                return Number.isNaN(head)
+                  ? vehicle
+                  : { ...vehicle, railTopY: vehicle.railTopY + rails.railTopY - head };
+              }),
+            };
+          }),
           rails,
           models: obstacleModels,
           solids: this.catalog.partSolids(),
@@ -408,7 +550,9 @@ export class TrainPlay implements ITrainPlay {
           partTitle: (part) => this.catalog.parts()[part]?.title ?? `palette part ${part}`,
         })
       : null;
+    const layout = await this.engine.module("layout");
     const loaded = await this.sim.load({
+      ...(layout ? { layout } : {}),
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
       routeLifts: routeLifts(rails.graph, rails.play.layout),
@@ -430,8 +574,9 @@ export class TrainPlay implements ITrainPlay {
     this.clearTrains();
     this.yard.park(true);
     let firstVehicle = 0;
-    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }) => {
+    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }, t) => {
       const first = firstVehicle;
+      const offered = loaded.routes[t] ?? [];
       firstVehicle += vehicles.length;
       return {
         vehicleLengths: Float64Array.from(vehicles, (vehicle) => vehicle.spec.lengthLdu),
@@ -439,6 +584,8 @@ export class TrainPlay implements ITrainPlay {
         heights: Float64Array.from(heights),
         members: train.members,
         handle: train.handle,
+        carried: train.members.some((member) => member.inside !== undefined),
+        label: trainLabel(train.members),
         bodies: new ConsistBodies(this.backend, this.vehicleIds, {
           vehicles,
           vehicleModels,
@@ -450,6 +597,13 @@ export class TrainPlay implements ITrainPlay {
         targetLduPerS: 0,
         resumeLduPerS: MAX_SPEED_LDU_PER_S / 2,
         blockedBy: NOT_BLOCKED,
+        routes: offered.map((route, index) => ({
+          index,
+          kind: route.kind,
+          behind: route.behind,
+          lengthLdu: route.lengthLdu,
+          edges: route.edges,
+        })),
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
@@ -459,8 +613,9 @@ export class TrainPlay implements ITrainPlay {
     this.refusedSwitch = NO_SWITCH;
     this.update({
       driven: 0,
-      switches: this.switchViews(rails.switchStates, null),
+      switches: this.switchViews(rails.switchStates, null, null),
       openEnds: rails.graph.openEnds.length,
+      routable: loaded.routes.some((routes) => routes.length > 0),
     });
     this.poseVehicles();
     this.publishStatus();
@@ -531,6 +686,36 @@ export class TrainPlay implements ITrainPlay {
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
   }
 
+  route(train: number, route: number): void {
+    const running = this.running[train];
+    if (this.state.status !== "running" || !running || !this.state.routable) return;
+    if (route !== MANUAL_ROUTE && !running.routes[route]) return;
+    running.targetLduPerS = route === MANUAL_ROUTE ? 0 : this.state.maxSpeedLduPerS / 2;
+    if (train === this.state.driven) this.update({ targetLduPerS: running.targetLduPerS });
+    void this.sim.command({ kind: "route", train, route }).then((accepted) => {
+      if (!accepted) {
+        running.targetLduPerS = 0;
+        this.update({
+          notice: `${trainLabel(running.members)} isn't on that route now. Drive it back onto it first.`,
+        });
+      } else if (route === MANUAL_ROUTE) {
+        void this.sim.command({ kind: "drive", train, signedSpeedLduPerS: 0 });
+      }
+      this.publishStatus();
+    });
+    this.update({ notice: null });
+  }
+
+  runAll(): void {
+    if (this.state.status !== "running" || !this.state.routable) return;
+    for (const train of this.running) {
+      if (train.routes.length > 0) train.targetLduPerS = this.state.maxSpeedLduPerS / 2;
+    }
+    const driven = this.running[this.state.driven];
+    this.update({ targetLduPerS: driven?.targetLduPerS ?? 0, notice: null });
+    void this.sim.command({ kind: "dispatch" }).then(() => this.publishStatus());
+  }
+
   toggleRun(): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train) return;
@@ -566,9 +751,37 @@ export class TrainPlay implements ITrainPlay {
   private lockedNotice(index: number, label: string): string {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
-    const holder =
-      frame && layout ? this.heldByLabel(frame.data[layout.switchHeldStart + index]) : null;
-    return holder === null ? `${label} is locked` : `${label} is locked by ${holder}`;
+    const lock = frame && layout ? this.lockOf(frame.data, layout, index, label) : null;
+    return lock?.notice ?? `${label} is locked`;
+  }
+
+  private lockOf(
+    data: Float64Array,
+    layout: SimFrameLayout,
+    index: number,
+    label: string,
+  ): SwitchLock | null {
+    const held = data[layout.switchHeldStart + index] ?? NOT_HELD;
+    return switchLock(
+      label,
+      held,
+      this.heldByLabel(held),
+      data[layout.switchHoldStart + index] ?? 0,
+      holderReversed(data, layout, held),
+      layout,
+    );
+  }
+
+  private lockChanged(view: PlaySwitchView, data: Float64Array, layout: SimFrameLayout): boolean {
+    const held = data[layout.switchHeldStart + view.index] ?? NOT_HELD;
+    const lock = view.lock;
+    if (this.heldByLabel(held) === null) return lock !== null;
+    return (
+      lock === null ||
+      lock.holder !== held ||
+      lock.hold !== (data[layout.switchHoldStart + view.index] ?? 0) ||
+      lock.reversed !== holderReversed(data, layout, held)
+    );
   }
 
   private heldByLabel(held: number | undefined): string | null {
@@ -604,10 +817,10 @@ export class TrainPlay implements ITrainPlay {
     const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
     this.editorCamera.frameFollowed({
       minX: x - half,
-      minY: rails.railTopY,
+      minY: this.railHead(frame.data, layout, train, train.firstVehicle),
       minZ: z - half,
       maxX: x + half,
-      maxY: rails.railTopY,
+      maxY: this.railHead(frame.data, layout, train, train.firstVehicle),
       maxZ: z + half,
     });
   }
@@ -624,7 +837,7 @@ export class TrainPlay implements ITrainPlay {
     if (mode === "follow" || this.editorCamera.snapshot().mode === "plan") {
       this.editorCamera.keepInView(
         this.trainX(frame.data, layout, train),
-        rails.railTopY,
+        this.railHead(frame.data, layout, train, train.firstVehicle),
         this.trainZ(frame.data, layout, train),
         FOLLOW_VIEW_SHARE,
       );
@@ -663,7 +876,8 @@ export class TrainPlay implements ITrainPlay {
       f.headingZ = (noseZ - centreZ) / reach;
     }
     f.noseX = noseX;
-    f.noseY = rails.railTopY + rigidLift(data, at, BODY);
+    f.noseY =
+      this.railHead(data, layout, train, train.firstVehicle + lead) + rigidLift(data, at, BODY);
     f.noseZ = noseZ;
     f.leadLengthLdu = train.vehicleLengths[lead] ?? 0;
     f.leadHeightLdu = train.heights[lead] ?? 0;
@@ -694,7 +908,9 @@ export class TrainPlay implements ITrainPlay {
     const count = Math.min(switches.length, Math.floor(out.length / PROJECTION_FLOATS));
     for (let s = 0; s < count; s++) {
       const view = switches[s];
-      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+      const at = s * PROJECTION_FLOATS;
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, at);
+      if (this.rails?.switchHidden(s)) out[at + PROJECTED_IN_VIEW] = 0;
     }
   }
 
@@ -707,13 +923,71 @@ export class TrainPlay implements ITrainPlay {
     for (let t = 0; t < count; t++) {
       const train = this.running[t];
       if (!train) continue;
-      const at = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
+      const tagged = taggedVehicle(train);
+      const at = layout.vehiclePoseStart + (train.firstVehicle + tagged) * layout.vehiclePoseFloats;
+      const partly = tagged !== 0 || !everyVehicleShown(train);
       this.backend.projectToNdc(
-        this.trainX(frame.data, layout, train),
-        rails.railTopY + rigidLift(frame.data, at, BODY),
-        this.trainZ(frame.data, layout, train),
+        partly ? (frame.data[at] ?? 0) : this.trainX(frame.data, layout, train),
+        this.railHead(frame.data, layout, train, train.firstVehicle) +
+          rigidLift(frame.data, at, BODY),
+        partly ? (frame.data[at + 1] ?? 0) : this.trainZ(frame.data, layout, train),
         out,
         t * PROJECTION_FLOATS,
+      );
+      if (!trainShown(train)) out[t * PROJECTION_FLOATS + PROJECTED_IN_VIEW] = 0;
+    }
+  }
+
+  routeLines(): PlayRouteLines {
+    const rails = this.rails;
+    const chosen = this.state.trains.map((train) => train.route).join(",");
+    if (this.linesKey === chosen && this.linesRails === rails) return this.lines;
+    this.linesKey = chosen;
+    this.linesRails = rails;
+    const lines: PlayRouteLine[] = [];
+    let points = 0;
+    const edgesOf: Int32Array[] = [];
+    if (rails && this.state.status === "running") {
+      for (const train of this.state.trains) {
+        const edges = train.routes[train.route]?.edges;
+        if (!edges) continue;
+        const seen = new Set<number>();
+        const unique = Array.from(edges).filter((edge) => {
+          const piece = edge >> 1;
+          if (seen.has(piece)) return false;
+          seen.add(piece);
+          return true;
+        });
+        edgesOf.push(Int32Array.from(unique));
+        for (let k = 0; k < unique.length; k++) {
+          lines.push({ train: train.index, first: points, count: ROUTE_LINE_SAMPLES });
+          points += ROUTE_LINE_SAMPLES;
+        }
+      }
+    }
+    this.linePoints = new Float64Array(points * 3);
+    let at = 0;
+    if (rails) {
+      for (const edges of edgesOf) {
+        for (const edge of edges) {
+          rails.edgeLine(edge, ROUTE_LINE_SAMPLES, this.linePoints, at);
+          at += ROUTE_LINE_SAMPLES * 3;
+        }
+      }
+    }
+    this.lines = { lines, points };
+    return this.lines;
+  }
+
+  projectRouteLines(out: Float64Array): void {
+    const count = Math.min(this.lines.points, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let p = 0; p < count; p++) {
+      this.backend.projectToNdc(
+        this.linePoints[p * 3] ?? 0,
+        this.linePoints[p * 3 + 1] ?? 0,
+        this.linePoints[p * 3 + 2] ?? 0,
+        out,
+        p * PROJECTION_FLOATS,
       );
     }
   }
@@ -744,6 +1018,7 @@ export class TrainPlay implements ITrainPlay {
       const train = this.running[t];
       if (!train) continue;
       for (let k = 0; k < train.vehicleLengths.length; k++) {
+        if (!train.bodies.shown(k)) continue;
         const at = layout.vehiclePoseStart + (train.firstVehicle + k) * layout.vehiclePoseFloats;
         const distance = footprintDistance(
           frame.data,
@@ -769,7 +1044,7 @@ export class TrainPlay implements ITrainPlay {
     let bestDistance = SWITCH_PICK_RADIUS_LDU;
     for (let s = 0; s < rails.sites.length; s++) {
       const site = rails.sites[s];
-      if (!site) continue;
+      if (!site || rails.switchHidden(s)) continue;
       const distance = Math.hypot(site.x - x, site.z - z);
       if (distance <= bestDistance) {
         bestDistance = distance;
@@ -823,17 +1098,23 @@ export class TrainPlay implements ITrainPlay {
         endAhead: (data[layout.trainEndAheadStart + t] ?? 0) === 1,
         xLdu: this.trainX(data, layout, train),
         zLdu: this.trainZ(data, layout, train),
+        route: data[layout.trainRouteStart + t] ?? MANUAL_ROUTE,
+        routes: train.routes,
       };
     });
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
     const held = data.subarray(layout.switchHeldStart, layout.switchHeldStart + layout.switches);
-    const released = this.lockReleased(held);
-    const switches = this.switchesChanged(states, held)
-      ? this.switchViews(states, held)
+    this.releaseFreedSwitch(held);
+    const switches = this.switchesChanged(states, data, layout)
+      ? this.switchViews(states, data, layout)
       : this.state.switches;
     const driven = trains[this.state.driven];
+    const previousLock = this.lockNotice;
+    this.lockNotice = switches[this.refusedSwitch]?.lock?.notice ?? null;
     this.update({
-      ...(released && this.state.notice === this.lockNotice ? { notice: null } : {}),
+      ...(this.state.notice === previousLock && this.lockNotice !== previousLock
+        ? { notice: this.lockNotice }
+        : {}),
       ...(notice === null ? {} : { notice, targetLduPerS: 0 }),
       trains,
       vehicles: driven?.vehicles ?? 0,
@@ -867,14 +1148,18 @@ export class TrainPlay implements ITrainPlay {
     return notice;
   }
 
-  private lockReleased(held: ArrayLike<number>): boolean {
+  private releaseFreedSwitch(held: ArrayLike<number>): void {
     const refused = this.refusedSwitch;
-    if (refused === NO_SWITCH || (held[refused] ?? NOT_HELD) !== NOT_HELD) return false;
-    this.refusedSwitch = NO_SWITCH;
-    return true;
+    if (refused !== NO_SWITCH && (held[refused] ?? NOT_HELD) === NOT_HELD) {
+      this.refusedSwitch = NO_SWITCH;
+    }
   }
 
-  private switchesChanged(states: ArrayLike<number>, held: ArrayLike<number>): boolean {
+  private switchesChanged(
+    states: ArrayLike<number>,
+    data: Float64Array,
+    layout: SimFrameLayout,
+  ): boolean {
     let changed = false;
     const tick = this.sim.latestFrame()?.tick ?? -1;
     for (let s = 0; s < this.state.switches.length; s++) {
@@ -897,7 +1182,7 @@ export class TrainPlay implements ITrainPlay {
         if (overridden) this.setByTrain[s] = 1;
       }
       if (
-        view.lockedBy !== this.heldByLabel(held[s]) ||
+        this.lockChanged(view, data, layout) ||
         view.refused !== (s === this.refusedSwitch) ||
         view.setByTrain !== (this.setByTrain[s] === 1)
       ) {
@@ -907,12 +1192,16 @@ export class TrainPlay implements ITrainPlay {
     return changed;
   }
 
-  private switchViews(states: ArrayLike<number>, held: ArrayLike<number> | null): PlaySwitchView[] {
+  private switchViews(
+    states: ArrayLike<number>,
+    data: Float64Array | null,
+    layout: SimFrameLayout | null,
+  ): PlaySwitchView[] {
     return (this.rails?.sites ?? []).map((site, index) => ({
       index,
       label: site.label,
       diverging: (states[index] ?? STRAIGHT) === DIVERGING,
-      lockedBy: held === null ? null : this.heldByLabel(held[index]),
+      lock: data === null || layout === null ? null : this.lockOf(data, layout, index, site.label),
       refused: index === this.refusedSwitch,
       setByTrain: this.setByTrain[index] === 1,
       x: site.x,
@@ -921,12 +1210,26 @@ export class TrainPlay implements ITrainPlay {
     }));
   }
 
+  private railHead(
+    data: Float64Array,
+    layout: SimFrameLayout,
+    train: RunningTrain,
+    v: number,
+  ): number {
+    const rails = this.rails;
+    if (!rails) return 0;
+    if (!train.carried) return rails.railTopY;
+    const head = rails.railHeadOf(data[layout.vehicleEdgeStart + v] ?? -1);
+    return Number.isNaN(head) ? rails.railTopY : head;
+  }
+
   private poseVehicles(): void {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
     const rails = this.rails;
     if (!frame || !layout || !rails) return;
     const data = frame.data;
+    const layersHidden = this.yard.anyLayerHidden();
     for (let t = 0; t < this.running.length; t++) {
       const train = this.running[t];
       if (!train) continue;
@@ -936,7 +1239,10 @@ export class TrainPlay implements ITrainPlay {
         const v = train.firstVehicle + k;
         const at = layout.vehiclePoseStart + v * layout.vehiclePoseFloats;
         const off = data[layout.bogiesOffTrackStart + v] ?? 0;
-        const onRails = rails.railTopY - train.bodies.railTopY(k);
+        const onRails = this.railHead(data, layout, train, v) - train.bodies.railTopY(k);
+        if (layersHidden) {
+          train.bodies.followLayers(k, rails, data[layout.vehicleEdgeStart + v] ?? -1);
+        } else if (this.layersWereHidden) train.bodies.show(k, true);
         if (off === 0) {
           train.bodies.onRails(k, data, at, onRails);
           continue;
@@ -958,5 +1264,6 @@ export class TrainPlay implements ITrainPlay {
         );
       }
     }
+    this.layersWereHidden = layersHidden;
   }
 }

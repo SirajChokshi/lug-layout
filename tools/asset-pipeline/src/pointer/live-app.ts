@@ -19,7 +19,10 @@ export async function liveAppProblems(
   baseUrl: string,
   read: ObjectReader,
 ): Promise<string[]> {
-  const pointer = await readPointer(partBundlePointer(), read);
+  const pointer = await readPointer(
+    partBundlePointer(async () => []),
+    read,
+  );
   const pinned = pinnedManifestOf(indexHtml, baseUrl);
   if (pinned === null) {
     const follows = pointer === null ? "" : `, ${pointer.current} today`;

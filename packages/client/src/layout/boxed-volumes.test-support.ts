@@ -1,27 +1,64 @@
 import { ModelConnectors, SnapMating, SnapShapes, type CellVolumes } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import type { Container } from "inversify";
+import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import type { SearchBody } from "../connect/body-index.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
+import { FrozenVolumes } from "../connect/placeable-volumes.ts";
+import type { PlacementBody } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
+import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 
 export const BARE_MATING = new SnapMating(new SnapShapes());
 
+export function studless(model: ModelConnectors): StudSolids {
+  return StudSolids.of({
+    kernel: tableKernel,
+    instances: NO_INSTANCES,
+    parts: [],
+    tables: [],
+    primitiveBoxes: [],
+    model,
+  });
+}
+
+export async function catalogBody(container: Container, item: string): Promise<PlacementBody> {
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const placeable = await loadCatalogItem(catalog, item);
+  const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
+  const boxes = partBoxes(placeable.partBoxes, tableKernel);
+  const model = container.get(PLACEMENT_SEARCH).model(tables, placeable.partTransforms, []);
+  return {
+    model,
+    volumes: FrozenVolumes.ofPlaceable(placeable, tableKernel),
+    boxes,
+    technic: FrozenTechnic.ofParts(
+      catalog.parts().map((part) => part.technic),
+      placeable.partTransforms,
+      boxes,
+    ),
+    studs: studless(model),
+  };
+}
+
 export function bareBody(volumes: CellVolumes): SearchBody {
-  const boxes = partBoxes([]);
+  const boxes = partBoxes([], tableKernel);
   return {
     volumes,
     boxes,
     technic: FrozenTechnic.ofParts([], NO_INSTANCES, boxes),
-    studs: StudSolids.of({
-      instances: NO_INSTANCES,
-      parts: [],
-      tables: [],
-      primitiveBoxes: [],
-      model: ModelConnectors.fromParts([], NO_INSTANCES, BARE_MATING),
-    }),
+    studs: studless(
+      ModelConnectors.fromParts([], NO_INSTANCES, {
+        kernel: tableKernel,
+        shapes: BARE_MATING.shapes,
+      }),
+    ),
   };
 }
 

@@ -2,6 +2,7 @@ import { lduFromMm } from "@brr/math";
 import { TABLE_NUMBER_MAX, tableFitsType } from "@brr/schema/world";
 import {
   regionAroundEach,
+  type BoundsGrower,
   type LduRect,
   type PlanRegion,
   type PlanTable,
@@ -15,13 +16,16 @@ export function tableName(number: number): string {
   return `Table ${number}`;
 }
 
-const PLAN_NAME = /^Plan (\d+)$/u;
+export const PLAN_NOUN = "Plan";
 
-export function lowestFreePlanName(plans: ReadonlyArray<Pick<PlanRegion, "name">>): string {
-  const used = new Set(plans.map((plan) => Number(PLAN_NAME.exec(plan.name)?.[1] ?? Number.NaN)));
+export function lowestFreeName(
+  noun: string,
+  items: ReadonlyArray<{ readonly name: string }>,
+): string {
+  const used = new Set(items.map((item) => item.name));
   let number = 1;
-  while (used.has(number)) number++;
-  return `Plan ${number}`;
+  while (used.has(`${noun} ${number}`)) number++;
+  return `${noun} ${number}`;
 }
 
 const NAMED_TABLE = /^table\s+([1-9][0-9]{0,4})$/iu;
@@ -212,6 +216,7 @@ export function retypedRegion(
   region: PlanRegion,
   before: ReadonlyArray<TableType>,
   after: ReadonlyArray<TableType>,
+  grow: BoundsGrower,
 ): PlanRegion {
   const tables = region.footprint.tables.map((table) =>
     table.typeId === undefined
@@ -219,7 +224,11 @@ export function retypedRegion(
       : retypedTable(table, typeOf(table, before), typeOf(table, after)),
   );
   if (tables.every((table, i) => table === region.footprint.tables[i])) return region;
-  return regionAroundEach({ ...region, footprint: { ...region.footprint, tables } }, "tables");
+  return regionAroundEach(
+    { ...region, footprint: { ...region.footprint, tables } },
+    "tables",
+    grow,
+  );
 }
 
 export function placedTableCounts(region: PlanRegion): ReadonlyMap<number, number> {

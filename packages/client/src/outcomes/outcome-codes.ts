@@ -21,6 +21,7 @@ export const SUBJECT = {
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
   studioLine: "lug:studio-line",
+  modelLine: "lug:model-line",
   table: "lug:table",
   plan: "lug:plan",
 } as const;
@@ -69,6 +70,7 @@ export const REASON = {
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  savedElsewhere: "lug:saved-elsewhere",
   stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
@@ -115,6 +117,7 @@ export const REASON = {
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
   studioLineNotRead: "lug:studio-line-not-read",
+  damagedLine: "lug:damaged-line",
   layerLocked: "lug:layer-locked",
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
@@ -129,6 +132,7 @@ export const REASON = {
   importsNotStored: "lug:imports-not-stored",
   belowTable: "lug:below-table",
   tipsOff: "lug:tips-off",
+  cannotSeatExactly: "lug:cannot-seat-exactly",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
@@ -145,6 +149,7 @@ export const REMEDY = {
   tryInAMinute: "lug:try-in-a-minute",
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
+  unlockLayer: "lug:unlock-layer",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

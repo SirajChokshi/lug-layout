@@ -31,6 +31,7 @@ import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { RestFaces } from "./connect/rest-faces.ts";
 import type { BodyIndex } from "./connect/body-index.ts";
+import type { ILayoutMove } from "./move/layout-move.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -53,6 +54,7 @@ import type { ILayerService } from "./layers/layer-service.ts";
 import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
 import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import type { IModelTables } from "./layout/model-tables.ts";
 import type { ITrackNetwork } from "./layout/track-network.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
@@ -79,6 +81,7 @@ import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
+import type { IBuilderColours } from "./contributors/builder-colours.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
 import type { IShowcase } from "./showcase/showcase.ts";
 
@@ -104,7 +107,11 @@ export const SCALE_BAR: ServiceIdentifier<IScaleBar> = Symbol.for("brr.client.Sc
 export const PLAN_TRACK_HEIGHTS: ServiceIdentifier<IPlanTrackHeights> = Symbol.for(
   "brr.client.PlanTrackHeights",
 );
+export const BUILDER_COLOURS: ServiceIdentifier<IBuilderColours> = Symbol.for(
+  "brr.client.BuilderColours",
+);
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
+export const LAYOUT_MOVE: ServiceIdentifier<ILayoutMove> = Symbol.for("brr.client.LayoutMove");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
 export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
   "brr.client.CatalogSearch",
@@ -170,6 +177,7 @@ export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symb
 export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
   "brr.client.LayoutKernelInstaller",
 );
+export const MODEL_TABLES: ServiceIdentifier<IModelTables> = Symbol.for("brr.client.ModelTables");
 export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
   Symbol.for("brr.client.TrackNetwork");
 export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(

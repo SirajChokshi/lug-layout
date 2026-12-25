@@ -1,0 +1,559 @@
+{
+  "reply": {
+    "blobs": {
+      "instanceColor": [8,8],
+      "instanceLsynth": [216,8],
+      "instancePart": [0,8],
+      "instanceSubmodel": [208,8],
+      "instanceTransform": [16,192],
+      "submodelMatrix": [216,0],
+      "submodelParent": [216,0]
+    },
+    "damagedLines": [],
+    "fileColors": [],
+    "inlineParts": [
+      {"inline":"corpus-cable.ldr","official":"corpus-cable.ldr"},
+      {"inline":"corpus-hose.ldr","official":"corpus-hose.ldr"}
+    ],
+    "instances": 2,
+    "looseGeometry": [],
+    "lsynth": [
+      {
+        "color": 0,
+        "label": "Corpus hose",
+        "provenance": ["LDCad donor 10218 - ldcrigid3mmhoseseg.dat embedded in OMR 10218-1.mpd"],
+        "unverified": true
+      },
+      {
+        "color": 0,
+        "label": "Corpus cable drawn by its builder",
+        "provenance": ["drawn as the builder's own mesh"]
+      }
+    ],
+    "parts": ["corpus-hose.ldr","corpus-cable.ldr"],
+    "sections": [
+      {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus yard with LDCad paths"}
+    ],
+    "shape": "b24a206a9061454588d81066396530a4",
+    "status": "read",
+    "submodelNames": []
+  },
+  "request": {
+    "flexibleDonors": {
+      "donors": [
+        {
+          "donor": "166.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "166.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 166.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "30104k02.dat",
+          "donorY": [-14.5,5.5],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "30104k02.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 30104k02.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "3711.dat",
+          "donorY": [-5.0,5.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "3711.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 3711.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "3873.dat",
+          "donorY": [-8.0,5.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "3873.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 3873.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "57518.dat",
+          "donorY": [-14.0,7.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "57518.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 57518.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "754.dat",
+          "donorY": [-2.0,3.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "754.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 754.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "756.dat",
+          "donorY": [-5.0,3.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "756.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 756.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "77.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "77.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part 77.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "axlehol8.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "axlehol8.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part axlehol8.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcelecwire2seg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [3.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,3.0,0.0]
+            },
+            {
+              "inverted": true,
+              "part": "4-4cyli.dat",
+              "placement": [1.5,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.5,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback mesh of 8054 - universal building set with 4.5v motor model a eleccable2narrow-1.ldr in OMR 8054-1_Model-A.mpd, measured around its path",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxlecap.dat",
+          "donorY": [-20.0,4.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "stud3a.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,5.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            },
+            {
+              "inverted": false,
+              "part": "s\\faxle1.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,4.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback of cap ldcFlexAxleCap.dat in 21019 - technicflexaxle-1.ldr of OMR 21019-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleenda.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "stud3a.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleenda.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleendb.dat",
+          "donorY": [0.0,4.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [4.0,0.0,0.0,0.0,0.0,4.0,0.0,0.0,0.0,0.0,4.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleendb.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleendc.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "s\\faxle1.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleendc.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleendd.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "s\\faxle2.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleendd.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleende.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "s\\faxle3.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleende.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleendf.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "s\\faxle4.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleendf.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxleendg.dat",
+          "donorY": [-4.0,0.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "s\\faxle5.dat",
+              "placement": [0.0,1.0,0.0,0.0,-1.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxleendg.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcflexaxlemid.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "axlehol8.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 42092 - ldcflexaxlemid.dat embedded in OMR 42092-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldclqropeseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [1.5,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.5,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 41999 - ldclqropeseg.dat embedded in OMR 41999-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcpnuhoseseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [5.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,5.0,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback mesh of 6980 - galaxy commander - buggy2 - hose.ldr in OMR 6980-1.mpd, measured around its path",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcpwrfuncwire2end.dat",
+          "donorY": [0.0,4.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [1.2374,0.0,1.2374,0.0,0.0,4.0,0.0,0.0,-1.2374,0.0,1.2374,1.237]
+            },
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [-1.2374,0.0,-1.2374,0.0,0.0,4.0,0.0,0.0,1.2374,0.0,-1.2374,-1.237]
+            }
+          ],
+          "provenance": "LDCad donor 41999 - ldcpwrfuncwire2end.dat embedded in OMR 41999-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcpwrfuncwire2seg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [1.2374,0.0,1.2374,0.0,0.0,1.0,0.0,0.0,-1.2374,0.0,1.2374,1.237]
+            },
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [-1.2374,0.0,-1.2374,0.0,0.0,1.0,0.0,0.0,1.2374,0.0,-1.2374,-1.237]
+            }
+          ],
+          "provenance": "LDCad donor 41999 - ldcpwrfuncwire2seg.dat embedded in OMR 41999-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcpwrfuncwire4seg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [1.2374,0.0,1.2374,0.0,0.0,1.0,0.0,0.0,-1.2374,0.0,1.2374,3.712]
+            },
+            {
+              "inverted": false,
+              "part": "1-4cyli.dat",
+              "placement": [1.2374,0.0,1.2374,0.0,0.0,1.0,0.0,0.0,-1.2374,0.0,1.2374,1.237]
+            },
+            {
+              "inverted": false,
+              "part": "1-4cyli.dat",
+              "placement": [-1.2374,0.0,-1.2374,0.0,0.0,1.0,0.0,0.0,1.2374,0.0,-1.2374,1.237]
+            },
+            {
+              "inverted": false,
+              "part": "1-4cyli.dat",
+              "placement": [1.2374,0.0,1.2374,0.0,0.0,1.0,0.0,0.0,-1.2374,0.0,1.2374,-1.237]
+            },
+            {
+              "inverted": false,
+              "part": "1-4cyli.dat",
+              "placement": [-1.2374,0.0,-1.2374,0.0,0.0,1.0,0.0,0.0,1.2374,0.0,-1.2374,-1.237]
+            },
+            {
+              "inverted": false,
+              "part": "3-4cyli.dat",
+              "placement": [-1.2374,0.0,-1.2374,0.0,0.0,1.0,0.0,0.0,1.2374,0.0,-1.2374,-3.712]
+            }
+          ],
+          "provenance": "LDCad donor 41999 - ldcpwrfuncwire4seg.dat embedded in OMR 41999-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcrigid3mmhosecap.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [4.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,4.0,0.0]
+            },
+            {
+              "inverted": true,
+              "part": "4-4cyli.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            },
+            {
+              "inverted": false,
+              "part": "4-4ring1.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            },
+            {
+              "inverted": false,
+              "part": "4-4edge.dat",
+              "placement": [4.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,4.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 10218 - ldcrigid3mmhosecap.dat embedded in OMR 10218-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcrigid3mmhoseseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [4.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,4.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 10218 - ldcrigid3mmhoseseg.dat embedded in OMR 10218-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcropeend.dat",
+          "donorY": [0.0,4.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [1.5,0.0,0.0,0.0,0.0,4.0,0.0,0.0,0.0,0.0,1.5,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback of cap ldcRopeEnd.dat in 10124 - rear string lh.ldr of OMR 10124-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcrubberbandrndseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 4002020 - ldcrubberbandrndseg.dat embedded in OMR 4002020-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldcrubberbandsqseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "box4o8a.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            }
+          ],
+          "provenance": "LDCad donor 8851 - ldcrubberbandsqseg.dat embedded in OMR 8851-1.mpd",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldctechflexsyscableseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback mesh of 8074 - technicflexsyscable-1.ldr in OMR 8074-1_Mini-Loader.mpd, measured around its path",
+          "status": "unverified"
+        },
+        {
+          "donor": "ldctechflexsyshoseseg.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "4-4cyli.dat",
+              "placement": [4.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,4.0,0.0]
+            },
+            {
+              "inverted": true,
+              "part": "4-4cyli.dat",
+              "placement": [2.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,2.0,0.0]
+            }
+          ],
+          "provenance": "LDCad fallback mesh of 10175-1 - technicflexsyshose-1.ldr in OMR 10175-1.mpd, measured around its path",
+          "status": "unverified"
+        },
+        {
+          "donor": "u9053.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "u9053.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part u9053.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "u9190.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "u9190.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part u9190.dat, measured along its Y",
+          "status": "unverified"
+        },
+        {
+          "donor": "u9218.dat",
+          "donorY": [0.0,1.0],
+          "pieces": [
+            {
+              "inverted": false,
+              "part": "u9218.dat",
+              "placement": [1.0,0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0,1.0,0.0]
+            }
+          ],
+          "provenance": "LDraw library part u9218.dat, measured along its Y",
+          "status": "unverified"
+        }
+      ],
+      "fallbackPrimitives": ["4-4cyli.dat"],
+      "privateDonorPrefixes": ["ldc"]
+    },
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readModel"},
+    "segments": {"source":[0,1774]}
+  }
+}

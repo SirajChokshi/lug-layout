@@ -1,18 +1,15 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { allocationWindows } from "@brr/config/allocation";
 import type { PlacementHandle } from "@brr/domain";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { PLACEABLE_CATALOG } from "../tokens.ts";
+import { startBundleEditor } from "./bundle-editor.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_PART_HIT, PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const WINDOW_PICKS = 200;
 const WARM_WINDOWS = 20;
@@ -20,14 +17,6 @@ const MEASURED_WINDOWS = 20;
 const BOX_FLOATS = 6;
 const ABOVE_LDU = 400;
 const BESIDE_LDU = 2000;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const MY_SIGNAL_BOX = "my-signal-box.mpd";
 const MY_SIGNAL_BOX_TEXT = `0 FILE ${MY_SIGNAL_BOX}
 0 My signal box
@@ -57,27 +46,7 @@ function downAt(x: number, y: number, z: number): Float64Array {
 }
 
 it("picks the part of a user's own set under a ray, as a click on the set does, without allocating: every window of picks over the set's cabin, over its base and beside it allocates nothing in either generation and runs no collection, even when V8 inlines nothing", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const { container, editor } = await startBundleEditor({ connectors: false });
   const catalog = container.get(PLACEABLE_CATALOG);
   const bytes = new TextEncoder().encode(MY_SIGNAL_BOX_TEXT);
   expect(await editor.importModelFile({ name: MY_SIGNAL_BOX, bytes })).toBe(true);
@@ -103,7 +72,12 @@ it("picks the part of a user's own set under a ray, as a click on the set does, 
     name: null,
     placeable: set,
   };
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    planTestKernel,
+  );
   placed.addAll([{ placement: { handle }, handle, placeable: set }]);
   const [model] = placed.models();
   if (!model) throw new Error(`${MY_SIGNAL_BOX} wasn't placed`);

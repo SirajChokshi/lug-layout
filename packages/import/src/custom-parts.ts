@@ -9,7 +9,10 @@ const RESERVED_PATH_PREFIX = new RegExp(
 );
 const SUBFILE_LINE = "1";
 const SUBFILE_REFERENCE_TOKEN = 14;
+const PARTS_DIRECTORY = /^parts\/(?=.)/u;
+const END_OF_FILE = /^\s*0\s+NOFILE(?:\s|$)/iu;
 const utf8 = new TextEncoder();
+const BLANK_OR_END_OF_FILE = /^\s*(?:0\s+NOFILE\s*)?$/iu;
 
 export interface CustomSource {
   readonly name: string;
@@ -41,7 +44,8 @@ interface Reserved {
 }
 
 export function normalizeReference(reference: string): string {
-  return reference.trim().replaceAll("\\", "/").toLowerCase();
+  const name = reference.trim().replaceAll("\\", "/").toLowerCase();
+  return name.replace(PARTS_DIRECTORY, "");
 }
 
 function fileMetaName(line: string): string | null {
@@ -53,27 +57,23 @@ function fileMetaName(line: string): string | null {
 
 export function sectionList(text: string): ReadonlyArray<MpdSection> {
   const sections: Array<{ readonly name: string | null; readonly lines: string[] }> = [];
+  let ended = false;
   for (const line of text.split(/\r?\n/u)) {
     const name = fileMetaName(line);
     if (name !== null || sections.length === 0) sections.push({ name, lines: [] });
-    sections.at(-1)?.lines.push(line);
+    ended &&= name === null;
+    sections.at(-1)?.lines.push(ended ? "" : line);
+    ended ||= END_OF_FILE.test(line);
   }
   return sections;
 }
 
 export function mpdSections(text: string): ReadonlyMap<string, string> {
-  const sections = new Map<string, string>();
-  for (const { name, lines } of sectionList(text)) {
-    if (name !== null)
-      sections.set(
-        name,
-        lines
-          .slice(1)
-          .map((line) => `${line}\n`)
-          .join(""),
-      );
-  }
-  return sections;
+  return new Map(
+    sectionList(text).flatMap(({ name, lines }) =>
+      name === null ? [] : [[name, [...lines.slice(1), ""].join("\n")] as const],
+    ),
+  );
 }
 
 function lineTokens(line: string): ReadonlyArray<string> {
@@ -128,6 +128,12 @@ export function withoutReservedPaths(text: string): string {
   return text.replaceAll(RESERVED_PATH_PREFIX, "");
 }
 
+function ownLines(text: string): string {
+  const lines = text.split(/\r?\n/u);
+  while (lines.length > 0 && BLANK_OR_END_OF_FILE.test(lines.at(-1) ?? "")) lines.pop();
+  return [...lines, ""].join("\n");
+}
+
 async function digestHex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", utf8.encode(text));
   return [...new Uint8Array(digest)]
@@ -167,36 +173,29 @@ export async function customClosure(
   if (cycle !== null) return { kind: "cycle", reference: name, through: cycle };
   const files = new Map<string, string>();
   const reserved = new Map<string, Promise<Reserved>>();
-  const reserveFile = async (file: string, text: string): Promise<Reserved> => {
-    const children = [...new Set(subfileReferences(text))].flatMap((child) => {
-      const childText = sources.get(child);
-      return childText === undefined ? [] : [[child, childText] as const];
-    });
+  const reserveFile = async (file: string): Promise<Reserved> => {
+    const text = ownLines(sources.get(file) ?? "");
+    const children = [...new Set(subfileReferences(text))].filter((child) => sources.has(child));
     const paths = await Promise.all(
-      children.map(
-        async ([child, childText]) => [child, (await reserve(child, childText)).path] as const,
-      ),
+      children.map(async (child) => [child, (await reserve(child)).path] as const),
     );
     const renamed = renameReferences(text, new Map(paths));
     const hex = await digestHex(renamed);
-    const path = `${CUSTOM_LIBRARY_DIRECTORY}${hex}/${file}`;
+    const path = `${CUSTOM_LIBRARY_DIRECTORY}${hex}/${withoutReservedPaths(file)}`;
     files.set(path, renamed);
     return { path, hex };
   };
-  const reserve = (file: string, text: string): Promise<Reserved> => {
-    let entry = reserved.get(file);
-    if (entry === undefined) {
-      entry = reserveFile(file, text);
-      reserved.set(file, entry);
-    }
+  const reserve = (file: string): Promise<Reserved> => {
+    const entry = reserved.get(file) ?? reserveFile(file);
+    reserved.set(file, entry);
     return entry;
   };
-  const root = await reserve(name, rootText);
+  const root = await reserve(name);
   return {
     kind: "closure",
     reference: name,
     path: root.path,
-    partId: `${CUSTOM_PART_NAMESPACE}${root.hex}/${name}`,
+    partId: `${CUSTOM_PART_NAMESPACE}${root.hex}/${withoutReservedPaths(name)}`,
     files,
   };
 }

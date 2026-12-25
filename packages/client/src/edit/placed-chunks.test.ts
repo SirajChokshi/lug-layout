@@ -1,21 +1,19 @@
-import { testRoads } from "../layout/layout-module.test-support.ts";
-import { NO_TRACK_CHANGE, type PlacementHandle } from "@brr/domain";
-import {
-  PLAN_POSE_FLOATS,
-  STUD_OF_UNOWNED_PART,
-  type BufferMemory,
-  type ChunkInstances,
-  type ISceneBackend,
-  type RebaseEvent,
-} from "@brr/render";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { NO_TRACK_CHANGE } from "@brr/domain";
+import { PLAN_POSE_FLOATS, STUD_OF_UNOWNED_PART, type ChunkInstances } from "@brr/render";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import { expect, it } from "vitest";
-import { ColorTable } from "../scene/viewer-scene.ts";
-import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
+import { fixtureModel } from "./fixture-model.test-support.ts";
+import { HeadlessBackend } from "./headless-editor.test-support.ts";
+import {
+  ROAD_PLATES,
+  fixtureBaseplate,
+  liveHandle,
+  type LiveHandle,
+} from "./live-placements.test-support.ts";
+import type { Placeable } from "./placeable.ts";
 import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
@@ -30,65 +28,14 @@ const SWAP_CHANCE = 0.1;
 const RESHAPE_CHANCE = 0.3;
 const BASEPLATE_CHANCE = 0.45;
 const ROAD_PLATES_CHANCE = 0.45;
-const BASEPLATE = "ldraw:3811";
-const ROAD_PLATES = "road-plates";
 const BASEPLATE_ROW = "baseplate-row";
 
-class ChunkRecorder implements ISceneBackend {
-  readonly chunks = new Map<number, ChunkInstances>();
+class ChunkRecorder extends HeadlessBackend {
   readonly studOwners = new Map<number, Uint32Array>();
-  async init(): Promise<never> {
-    throw new Error("not used");
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, copiedChunk(chunk));
+  override setChunk(key: number, chunk: ChunkInstances): void {
+    super.setChunk(key, chunk);
     this.studOwners.set(key, chunk.studOwners?.slice(0, chunk.studs.count) ?? new Uint32Array(0));
   }
-  deleteChunk(key: number): void {
-    this.chunks.delete(key);
-  }
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  rayThroughNdc(): void {}
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
 
 function seeded(seed: number): () => number {
@@ -99,83 +46,12 @@ function seeded(seed: number): () => number {
   };
 }
 
-async function fixtureModelPlaceable(name: string): Promise<Placeable> {
-  const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
-  return modelPlaceable(
-    testRoads,
-    `${entry.origin}:${name}`,
-    name,
-    name,
-    model,
-    { name, source: entry.source, sections: model.sections },
-    bundle.parts,
-    new ColorTable(bundle),
-    null,
-  );
-}
-
 async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
-  const loader = fixtureBundleLoader();
-  const index = await loader.loadIndex("standard");
-  const catalogBaseplate = index.catalogParts.find((part) => part.id === BASEPLATE);
-  if (!catalogBaseplate) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const [baseplate] = await loader.loadPartShapes("standard", [catalogBaseplate]);
-  if (!baseplate) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
-  const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
-    partPlaceable(
-      testRoads,
-      baseplate,
-      0,
-      baseplate.producedColors?.colors[0]?.ldraw ?? 0,
-      "baseplate",
-      [baseplate],
-      new ColorTable(bundle),
-      bundle.tablePlane.depthBelowTopLdu,
-    ),
-    await fixtureModelPlaceable(ROAD_PLATES),
-    await fixtureModelPlaceable(BASEPLATE_ROW),
+    await fixtureBaseplate(),
+    await fixtureModel(ROAD_PLATES),
+    await fixtureModel(BASEPLATE_ROW),
   ];
-}
-
-interface KillableHandle extends PlacementHandle {
-  kill(): void;
-}
-
-function placementHandle(
-  slot: number,
-  refId: number,
-  x: number,
-  z: number,
-  yPlates: number,
-  rot: number,
-  layer = 0,
-): KillableHandle {
-  let live = true;
-  return {
-    chunkKey: 0,
-    slot,
-    generation: 0,
-    get live() {
-      return live;
-    },
-    refId,
-    colorId: 0,
-    x,
-    z,
-    get yPlates() {
-      if (!live) throw new Error(`placement handle (slot ${slot}) is stale`);
-      return yPlates;
-    },
-    rot,
-    layer,
-    group: null,
-    owner: null,
-    name: null,
-    kill() {
-      live = false;
-    },
-  };
 }
 
 it("keeps every chunk equal to a fresh build of the same placements, whatever was added, removed or swapped beside it", async () => {
@@ -185,13 +61,13 @@ it("keeps every chunk equal to a fresh build of the same placements, whatever wa
     const current = [...placeables];
     const placeableOf = (refId: number) => current[refId] as Placeable;
     const recorder = new ChunkRecorder();
-    const chunks = new PlacedChunks(recorder, new RecordingPlanScene());
-    const live: KillableHandle[] = [];
+    const chunks = placedChunks(recorder, new RecordingPlanScene());
+    const live: LiveHandle[] = [];
     let slot = 0;
     for (let step = 0; step < STEPS; step++) {
       const roll = random();
       if (live.length > 0 && roll < REMOVE_CHANCE) {
-        const removed: KillableHandle[] = [];
+        const removed: LiveHandle[] = [];
         for (let k = 1 + Math.floor(random() * MAX_REMOVED); k > 0 && live.length > 0; k--) {
           const [handle] = live.splice(Math.floor(random() * live.length), 1);
           if (handle) removed.push(handle);
@@ -243,7 +119,7 @@ it("keeps every chunk equal to a fresh build of the same placements, whatever wa
         const occupied = live.some((h) => h.refId === 0 && refId === 0 && h.x === x && h.z === z);
         if (occupied) continue;
         const yPlates = refId === 0 ? 0 : Math.floor(random() * COVER_HEIGHTS);
-        const handle = placementHandle(slot++, refId, x, z, yPlates, rot);
+        const handle = liveHandle(slot++, refId, x, z, yPlates, rot);
         live.push(handle);
         chunks.apply(
           {
@@ -270,7 +146,7 @@ it("keeps every chunk equal to a fresh build of the same placements, whatever wa
         );
       }
       const freshRecorder = new ChunkRecorder();
-      const fresh = new PlacedChunks(freshRecorder, new RecordingPlanScene());
+      const fresh = placedChunks(freshRecorder, new RecordingPlanScene());
       fresh.addAll(
         live.map((handle) => ({
           placement: { handle },
@@ -293,13 +169,13 @@ function identified(ldu: number): number {
 
 it("finds the parts meeting a plan rectangle and the models over a box exactly as a scan of every part box does, at every turn", async () => {
   const placeables = [
-    await fixtureModelPlaceable("switch-then-reversed-curve"),
-    await fixtureModelPlaceable(ROAD_PLATES),
+    await fixtureModel("switch-then-reversed-curve"),
+    await fixtureModel(ROAD_PLATES),
   ];
-  const chunks = new PlacedChunks(new ChunkRecorder(), new RecordingPlanScene());
+  const chunks = placedChunks(new ChunkRecorder(), new RecordingPlanScene());
   const handles = placeables.flatMap((_, refId) =>
     [0, 1, 2, 3].map((rot) =>
-      placementHandle(refId * 4 + rot, refId, 700 * rot - 1020, 900 * refId + 340, rot, rot),
+      liveHandle(refId * 4 + rot, refId, 700 * rot - 1020, 900 * refId + 340, rot, rot),
     ),
   );
   chunks.addAll(
@@ -392,28 +268,28 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
   const hidingScenery: LayerVisibility = { isHidden: (layer) => layer === scenery };
   const showingAll: LayerVisibility = { isHidden: () => false };
   const placed = [
-    placementHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
-    placementHandle(1, 0, TILE_LDU + HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
-    placementHandle(2, 1, 0, 0, 1, 0, scenery),
-    placementHandle(3, 2, 160, 240, 1, 1, scenery),
-    placementHandle(4, 1, 400, 80, 2, 2),
+    liveHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
+    liveHandle(1, 0, TILE_LDU + HALF_TILE_LDU, HALF_TILE_LDU, 0, 0),
+    liveHandle(2, 1, 0, 0, 1, 0, scenery),
+    liveHandle(3, 2, 160, 240, 1, 1, scenery),
+    liveHandle(4, 1, 400, 80, 2, 2),
   ];
-  const placedWhileHidden = placementHandle(5, 1, TILE_LDU + 80, 160, 1, 3, scenery);
-  const sources = (handles: ReadonlyArray<KillableHandle>) =>
+  const placedWhileHidden = liveHandle(5, 1, TILE_LDU + 80, 160, 1, 3, scenery);
+  const sources = (handles: ReadonlyArray<LiveHandle>) =>
     handles.map((handle) => ({
       placement: { handle },
       handle,
       placeable: placeableOf(handle.refId),
     }));
-  const freshBuild = (handles: ReadonlyArray<KillableHandle>) => {
+  const freshBuild = (handles: ReadonlyArray<LiveHandle>) => {
     const recorder = new ChunkRecorder();
     const plan = new RecordingPlanScene();
-    new PlacedChunks(recorder, plan).addAll(sources(handles));
+    placedChunks(recorder, plan).addAll(sources(handles));
     return { chunks: recorder.chunks, plan: planPoses(plan) };
   };
   const recorder = new ChunkRecorder();
   const plan = new RecordingPlanScene();
-  const chunks = new PlacedChunks(recorder, plan);
+  const chunks = placedChunks(recorder, plan);
   chunks.addAll(sources(placed));
   const drawn = () => ({ chunks: new Map(recorder.chunks), plan: planPoses(plan) });
 
@@ -464,13 +340,20 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
   });
 }, 120_000);
 
+const chunkKernel = await layoutKernelForTests();
+function placedChunks(...args: ConstructorParameters<typeof PlacedChunks>): PlacedChunks {
+  const chunks = new PlacedChunks(...args);
+  chunks.useLayoutKernel(chunkKernel);
+  return chunks;
+}
+
 it("ties each stud of a placement without a model glyph to the part that carries it", async () => {
   const [baseplate] = await baseplateAndCovers();
   if (!baseplate) throw new Error("no baseplate");
   const glyphless = { ...baseplate, glyph: null };
   const recorder = new ChunkRecorder();
-  const chunks = new PlacedChunks(recorder, new RecordingPlanScene());
-  const handle = placementHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0);
+  const chunks = placedChunks(recorder, new RecordingPlanScene());
+  const handle = liveHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0);
   chunks.apply(
     {
       kind: "place",

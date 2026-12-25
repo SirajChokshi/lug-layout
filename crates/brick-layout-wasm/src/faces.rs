@@ -5,8 +5,30 @@ use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 pub const SHAPE_WORDS: usize = 4;
 pub const SECTION_FLOATS: usize = 2;
 pub const FACE_WORDS: usize = 7;
-const LAST_SECTION_CODE: u32 = 6;
-const LAST_CAPS: u32 = 3;
+const LAST_SECTION_CODE: u32 = brick_connect::BOX as u32;
+const LAST_CAPS: u32 = 15;
+const TWIN_ROLE_PRESENT: u32 = 2;
+const TWIN_ROLE_SHIFT: u32 = 8;
+
+pub fn twin_profiles(shapes: &[SnapShape], out: &mut Vec<u32>) {
+    out.clear();
+    for shape in shapes {
+        let profile = shape.twin_profile();
+        let role = profile.role.map_or(0, |role| {
+            TWIN_ROLE_PRESENT | (u32::from(role) << TWIN_ROLE_SHIFT)
+        });
+        let axes = u32::from(profile.axes[0]) << 16 | u32::from(profile.axes[1]) << 20;
+        out.push(u32::from(profile.directionless) | role | axes);
+        for value in [
+            profile.span_lead.to_bits(),
+            profile.span_reach.to_bits(),
+            profile.family,
+        ] {
+            out.push(value as u32);
+            out.push((value >> 32) as u32);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StagingError {
@@ -109,7 +131,7 @@ impl Shapes {
     }
 }
 
-fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<SnapShape>, StagingError> {
+pub(crate) fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<SnapShape>, StagingError> {
     let heads_end = staged
         .shapes
         .checked_mul(SHAPE_WORDS)

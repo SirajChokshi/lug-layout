@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
   EDITOR,
   EDITOR_CAMERA,
@@ -24,6 +25,8 @@ import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
+const useTestEngine = await preloadedLayoutEngine();
+
 afterEach(cleanup);
 
 const CANVAS_OPTIONS: EditorOptions = {
@@ -42,6 +45,7 @@ function services() {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return {
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),
@@ -303,6 +307,35 @@ describe("editor keys and focused controls", () => {
       tabbedBack: true,
       spaceAfterTab: false,
     });
+  });
+
+  it("leaves Enter to a button reached with Tab after it was clicked, though the page has run no timer since the click", () => {
+    let clicks = 0;
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement("button", { type: "button", onClick: () => clicks++ }, "Forward"),
+        createElement("input", { type: "range", "aria-label": "Throttle" }),
+      ),
+    );
+    const forward = byRole("button", "Forward");
+    const throttle = byRole("slider", "Throttle");
+    forward.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    forward.focus();
+    forward.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    const enterAfterClick = press(forward, "Enter");
+    press(forward, "Tab");
+    throttle.focus();
+    press(throttle, "Tab", { shiftKey: true });
+    forward.focus();
+    const enterAfterTab = press(forward, "Enter");
+
+    expect({
+      tabbedBack: document.activeElement === forward,
+      enterAfterClick,
+      enterAfterTab,
+    }).toEqual({ tabbedBack: true, enterAfterClick: true, enterAfterTab: false });
   });
 
   it("keeps Ctrl+A from selecting the page's text anywhere but a text field", async () => {

@@ -4,10 +4,19 @@ import type { RoutePlanner } from "../routing/route-planner.ts";
 import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
 export const NO_TRAIN = -1;
+export const SWITCH_FREE = 0;
+export const SWITCH_ON = 1;
+export const SWITCH_AHEAD = 2;
+export const SWITCH_BEHIND = 3;
+export type SwitchHold = 0 | 1 | 2 | 3;
 export const BLOCK_CLEARANCE_LDU = STUD_LDU;
 const ARRIVAL_WINDOW_LDU = STUD_LDU;
 
-export type TrainRouteState = "manual" | "waiting" | "routed" | "arrived" | "reversing";
+export type TrainRouteState = "manual" | "waiting" | "routed" | "arrived" | "reversing" | "line";
+
+export interface LineFollower {
+  follow(train: number, edge: number): number;
+}
 
 export interface KeeperTrainBodies {
   readonly trainEdge: Int32Array;
@@ -26,12 +35,14 @@ const MODE_WAITING = 1;
 const MODE_ROUTED = 2;
 const MODE_ARRIVED = 3;
 const MODE_REVERSING = 4;
+const MODE_LINE = 5;
 const MODE_NAMES: ReadonlyArray<TrainRouteState> = [
   "manual",
   "waiting",
   "routed",
   "arrived",
   "reversing",
+  "line",
 ];
 
 const SPAN_LO = 0;
@@ -39,6 +50,8 @@ const SPAN_HI = 1;
 const SPAN_EDGE = 2;
 
 export class BlockKeeper {
+  chain = new Int32Array(3 * 64);
+  chainLength = 0;
   readonly placementOwner: Int32Array;
   readonly blockHeldPieces: Int32Array;
   readonly arrivals: Uint32Array;
@@ -63,6 +76,7 @@ export class BlockKeeper {
   private readonly reverseFromOffset = new Float64Array(1);
   private readonly penalty: Float64Array;
   private readonly occupiedPenaltyLdu: number;
+  private lines: LineFollower | null = null;
 
   constructor(
     readonly blocks: BlockMap,
@@ -158,6 +172,17 @@ export class BlockKeeper {
     this.mode[train] = mode === MODE_REVERSING || mode === MODE_ROUTED ? MODE_WAITING : mode;
   }
 
+  followLines(lines: LineFollower): void {
+    this.lines = lines;
+  }
+
+  followLine(train: number): void {
+    if (this.placed[train] !== 1) throw new Error(`train ${train} is not placed`);
+    while ((this.ringNext[train] ?? 0) - 1 > (this.frontSeq[train] ?? 0)) this.dropNewest(train);
+    this.targetBlock[train] = NO_BLOCK;
+    this.mode[train] = MODE_LINE;
+  }
+
   goTo(train: number, block: number): void {
     if (this.placed[train] !== 1) throw new Error(`train ${train} is not placed`);
     if (block < 0 || block >= this.blocks.blockCount || this.blocks.blockIsJunction[block] === 1) {
@@ -176,17 +201,31 @@ export class BlockKeeper {
     return MODE_NAMES[this.mode[train] ?? MODE_MANUAL] ?? "manual";
   }
 
-  heldSuccessor(train: number, edge: number, switchStates: Uint8Array): number {
-    let seq = this.frontSeq[train] ?? 0;
+  heldChain(train: number, edge: number): void {
     const next = this.ringNext[train] ?? 0;
-    while (seq < next && this.ringEdge[this.slot(train, seq)] !== edge) seq++;
-    if (seq + 1 >= next) return NO_EDGE;
-    const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
-    const switchId = this.blocks.edgeSwitchSetting(following);
-    if (switchId !== NO_SWITCH) {
-      switchStates[switchId] = this.blocks.graph.edgeRoute[following] ?? 0;
+    const limit = next - (this.frontSeq[train] ?? 0);
+    this.chainLength = 0;
+    let current = edge;
+    while (this.chainLength < limit) {
+      let seq = this.frontSeq[train] ?? 0;
+      while (seq < next && this.ringEdge[this.slot(train, seq)] !== current) seq++;
+      if (seq + 1 >= next) break;
+      const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
+      if (following === NO_EDGE) break;
+      const switchId = this.blocks.edgeSwitchSetting(following);
+      const at = this.chainLength * 3;
+      if (at + 2 >= this.chain.length) {
+        const grown = new Int32Array(this.chain.length * 2);
+        grown.set(this.chain);
+        this.chain = grown;
+      }
+      this.chain[at] = following;
+      this.chain[at + 1] = switchId;
+      this.chain[at + 2] =
+        switchId === NO_SWITCH ? 0 : (this.blocks.graph.edgeRoute[following] ?? 0);
+      this.chainLength++;
+      current = following;
     }
-    return following;
   }
 
   switchHolder(switchId: number): number {
@@ -195,11 +234,41 @@ export class BlockKeeper {
     return this.placementOwner[placement] ?? NO_TRAIN;
   }
 
+  switchHold(switchId: number, trains: KeeperTrainBodies): SwitchHold {
+    const holder = this.switchHolder(switchId);
+    if (holder === NO_TRAIN) return SWITCH_FREE;
+    const { graph, edgeLengthLdu } = this.blocks;
+    const placement = graph.endPlacement[graph.switchEnd[switchId] ?? 0] ?? 0;
+    const next = this.ringNext[holder] ?? 0;
+    const frontEdge = trains.trainEdge[holder] ?? 0;
+    let front = this.frontSeq[holder] ?? 0;
+    while (front + 1 < next && this.ringEdge[this.slot(holder, front)] !== frontEdge) front++;
+    const sFront =
+      (this.ringStartS[this.slot(holder, front)] ?? 0) + (trains.trainOffset[holder] ?? 0);
+    trains.solveBody(holder);
+    const sTail = sFront - (trains.trainBodyLength[holder] ?? 0);
+    let hold: SwitchHold = SWITCH_AHEAD;
+    for (let seq = this.ringHead[holder] ?? 0; seq < next; seq++) {
+      const at = this.slot(holder, seq);
+      const edge = this.ringEdge[at] ?? 0;
+      if (this.placementOf(edge) !== placement) continue;
+      const start = this.ringStartS[at] ?? 0;
+      const end = start + (edgeLengthLdu[edge] ?? 0);
+      if (end <= sTail) {
+        if (hold === SWITCH_AHEAD) hold = SWITCH_BEHIND;
+        continue;
+      }
+      if (start <= sFront) return SWITCH_ON;
+    }
+    return hold;
+  }
+
   canThrow(switchId: number): boolean {
     return this.switchHolder(switchId) === NO_TRAIN;
   }
 
   heldEndIsOpen(train: number, switchStates: Uint8Array): boolean {
+    if (this.mode[train] === MODE_LINE) return false;
     const last = this.ringEdge[this.slot(train, (this.ringNext[train] ?? 1) - 1)] ?? 0;
     return nextEdge(this.blocks.graph, last, switchStates) === NO_EDGE;
   }
@@ -216,7 +285,7 @@ export class BlockKeeper {
     this.releaseBehind(train, trains);
     this.heldBy[train] = NO_TRAIN;
     const mode = this.mode[train] ?? MODE_MANUAL;
-    if (mode === MODE_MANUAL) {
+    if (mode === MODE_MANUAL || mode === MODE_LINE) {
       this.extendAhead(train, trains, switchStates);
     } else if (mode === MODE_WAITING && speedLduPerS === 0) {
       this.acquireRoute(train, frontEdge, trains);
@@ -439,14 +508,20 @@ export class BlockKeeper {
       2 * BLOCK_CLEARANCE_LDU;
     while ((this.heldEndS[train] ?? 0) < untilS) {
       const last = this.ringEdge[this.slot(train, (this.ringNext[train] ?? 1) - 1)] ?? 0;
-      const next = nextEdge(graph, last, switchStates);
-      if (next === NO_EDGE) return;
+      const onLine = this.mode[train] === MODE_LINE && this.lines !== null;
+      const next =
+        onLine && this.lines ? this.lines.follow(train, last) : nextEdge(graph, last, switchStates);
+      if (next < 0) return;
       const blocker = this.sharingBlocker(train, next, trains);
       if (blocker !== NO_TRAIN) {
         this.heldBy[train] = blocker;
         return;
       }
       this.append(train, next);
+      if (onLine) {
+        const switchId = this.blocks.edgeSwitchSetting(next);
+        if (switchId !== NO_SWITCH) switchStates[switchId] = graph.edgeRoute[next] ?? 0;
+      }
       if (this.endsAtBody(train)) return;
     }
   }

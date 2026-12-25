@@ -28,7 +28,7 @@ export interface TableSeams {
 
 type Interval = readonly [number, number];
 
-interface TableEdge {
+export interface TableEdge {
   readonly axis: number;
   readonly line: number;
   readonly from: number;
@@ -36,7 +36,7 @@ interface TableEdge {
   readonly outward: -1 | 1;
 }
 
-function edgesOf(rect: LduRect): ReadonlyArray<TableEdge> {
+export function tableEdgesOf(rect: LduRect): ReadonlyArray<TableEdge> {
   return [
     { axis: ALONG_X, line: rect.minZ, from: rect.minX, to: rect.maxX, outward: -1 },
     { axis: ALONG_X, line: rect.maxZ, from: rect.minX, to: rect.maxX, outward: 1 },
@@ -127,7 +127,7 @@ export function freeTableEdges(
 ): Float64Array {
   const free: number[] = [];
   surfaces.forEach((table, i) => {
-    for (const edge of edgesOf(table)) {
+    for (const edge of tableEdgesOf(table)) {
       let open: Interval[] = edge.from < edge.to ? [[edge.from, edge.to]] : [];
       surfaces.forEach((other, j) => {
         if (j !== i && coversOutward(other, edge)) open = subtract(open, along(other, edge.axis));

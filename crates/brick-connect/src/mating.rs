@@ -1,11 +1,14 @@
 use crate::faces::{
-    FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    box_roll, box_roll_code, turned_box_sections, FaceSection, MatingFace, AXLE, BOX, CAP_FAR,
+    CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 use crate::model::Gender;
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::units::{REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 
 const DIMENSIONS: usize = 3;
+const REACH_LDU: f64 = (REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU) as f64;
+const DIRECTIONLESS_AXES: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -27,6 +30,16 @@ struct SnapSection {
     size: f64,
     male: Reading,
     female: Reading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TwinProfile {
+    pub directionless: bool,
+    pub role: Option<u8>,
+    pub span_lead: f64,
+    pub span_reach: f64,
+    pub family: u64,
+    pub axes: [u8; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,13 +96,16 @@ impl SnapShape {
         if sections.is_empty() {
             return Err(ShapeError::NoSections);
         }
-        if let Some((section, span)) = sections
-            .iter()
-            .map(|section| section.length)
-            .enumerate()
-            .find(|(_, span)| !(span.is_finite() && *span >= 0.0))
-        {
-            return Err(ShapeError::Span { section, span });
+        let mut length = 0.0;
+        for (index, section) in sections.iter().enumerate() {
+            let span = section.length;
+            length += span;
+            if !(span >= 0.0 && length <= REACH_LDU) {
+                return Err(ShapeError::Span {
+                    section: index,
+                    span,
+                });
+            }
         }
         let read = |index: usize, section: &FaceSection| {
             let own = Reading {
@@ -127,10 +143,23 @@ impl SnapShape {
                 .enumerate()
                 .map(|(index, section)| read(index, section))
                 .collect(),
-            length: sections
-                .iter()
-                .fold(0.0, |length, section| length + section.length),
+            length,
         })
+    }
+
+    pub fn turned(
+        caps: u8,
+        slide: bool,
+        group: Option<&str>,
+        sections: &[FaceSection],
+        turn: Option<[i32; 9]>,
+    ) -> Option<SnapShape> {
+        match turn {
+            Some(turn) => SnapShape::new(caps, slide, group, &turned_box_sections(sections, turn)),
+            None if box_roll(sections.iter().copied()).is_some() => return None,
+            None => SnapShape::new(caps, slide, group, sections),
+        }
+        .ok()
     }
 
     pub fn of_face(face: &MatingFace) -> Result<SnapShape, ShapeError> {
@@ -139,6 +168,45 @@ impl SnapShape {
 
     pub fn length(&self) -> f64 {
         self.length
+    }
+
+    pub fn sphere(&self) -> bool {
+        matches!(self.sections.as_slice(), [only] if only.code == SPHERE)
+    }
+
+    pub fn ball(&self) -> bool {
+        self.sphere() && self.caps & crate::faces::CAP_DIRECTED == 0
+    }
+
+    pub fn group_only(&self) -> bool {
+        self.caps & crate::faces::CAP_GROUP_ONLY != 0
+    }
+
+    pub fn twin_profile(&self) -> TwinProfile {
+        let radius = self.widest_male().max(self.widest_female());
+        let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
+        let sections: Vec<FaceSection> = self.sections().collect();
+        if let (Some(male), Some(female)) = (
+            crate::faces::ball_direction(&sections, self.caps, Gender::Male),
+            crate::faces::ball_direction(&sections, self.caps, Gender::Female),
+        ) {
+            return TwinProfile {
+                directionless: true,
+                role: Some(ROUND),
+                span_lead: radius * sixteenths,
+                span_reach: 2.0 * radius * sixteenths,
+                family: radius.to_bits(),
+                axes: [male + DIRECTIONLESS_AXES, female + DIRECTIONLESS_AXES],
+            };
+        }
+        TwinProfile {
+            directionless: false,
+            role: None,
+            span_lead: 0.0,
+            span_reach: self.length * sixteenths,
+            family: 0,
+            axes: [0, 0],
+        }
     }
 
     pub fn caps(&self) -> u8 {
@@ -156,12 +224,14 @@ impl SnapShape {
     pub fn widest_male(&self) -> f64 {
         self.sections
             .iter()
+            .filter(|section| section.male.code != BOX)
             .fold(0.0, |widest, section| widest.max(section.male.size))
     }
 
     pub fn widest_female(&self) -> f64 {
         self.sections
             .iter()
+            .filter(|section| section.female.code != BOX)
             .fold(0.0, |widest, section| widest.max(section.female.size))
     }
 
@@ -202,7 +272,7 @@ impl EngagedOffsets {
     fn add(&mut self, from: i64, to: i64) {
         let [from, to] = [from, to].map(|bound| bound as i32);
         match self.ranges.last_mut() {
-            Some(last) if last[1] + 1 >= from => last[1] = last[1].max(to),
+            Some(last) if i64::from(last[1]) + 1 >= i64::from(from) => last[1] = last[1].max(to),
             _ => self.ranges.push([from, to]),
         }
     }
@@ -223,6 +293,13 @@ fn inside(inner: f64, outer: f64) -> Fit {
 }
 
 fn containment(male: Reading, female: Reading) -> Fit {
+    if male.code == SPHERE || female.code == SPHERE {
+        return if male.code == SPHERE && female.code == SPHERE && male.size == female.size {
+            Fit::Touching
+        } else {
+            Fit::Misfit
+        };
+    }
     let symmetric = has_reading(male.code);
     match female.code {
         AXLE if male.code == AXLE => inside(male.size, female.size),
@@ -293,7 +370,11 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
         (Gender::Female, Gender::Male) => (b, a),
         _ => return None,
     };
-    let offset = axial_offset(male.pose, female.pose)?;
+    let offset = if male.shape.ball() && female.shape.ball() {
+        (male.pose.sixteenths == female.pose.sixteenths).then_some(0)?
+    } else {
+        axial_offset(male.pose, female.pose)?
+    };
     let engaged = i32::try_from(offset)
         .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
     engaged.then_some(offset)
@@ -302,17 +383,66 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
 pub struct Mate<'s> {
     male: &'s SnapShape,
     female: &'s SnapShape,
+    any_roll: bool,
 }
 
 impl<'s> Mate<'s> {
     pub fn new(male: &'s SnapShape, female: &'s SnapShape) -> Mate<'s> {
-        Mate { male, female }
+        Mate {
+            male,
+            female,
+            any_roll: false,
+        }
+    }
+
+    pub fn offsets_at_any_roll(mut self) -> EngagedOffsets {
+        self.any_roll = true;
+        self.offsets()
+    }
+
+    fn box_offsets(&self) -> Option<EngagedOffsets> {
+        let (males, females) = (&self.male.sections, &self.female.sections);
+        let boxed = |sections: &[SnapSection]| sections.iter().any(|s| s.code == BOX);
+        if !boxed(males) && !boxed(females) {
+            return None;
+        }
+        let mut engaged = EngagedOffsets::default();
+        let (Some(male), Some(female)) = (males.first(), females.first()) else {
+            return Some(engaged);
+        };
+        let rolls = male.code == BOX
+            && female.code == BOX
+            && match (box_roll_code(male.size), box_roll_code(female.size)) {
+                (Some(m), Some(f)) => self.any_roll || m == f,
+                _ => false,
+            };
+        let (male_extents, female_extents) = (&males[1..], &females[1..]);
+        let extents = male_extents.is_empty()
+            || female_extents.is_empty()
+            || (male_extents.len() == female_extents.len()
+                && male_extents
+                    .iter()
+                    .zip(female_extents)
+                    .all(|(m, f)| m.code == BOX && f.code == BOX && m.size == f.size));
+        if rolls && extents {
+            engaged.add(0, 0);
+        }
+        Some(engaged)
     }
 
     pub fn offsets(&self) -> EngagedOffsets {
         let mut engaged = EngagedOffsets::default();
         if self.male.group != self.female.group {
             return engaged;
+        }
+        if self.male.sphere() || self.female.sphere() {
+            if self.spheres_meet() {
+                engaged.add(0, 0);
+            }
+            return engaged;
+        }
+        if let Some(boxed) = self.box_offsets() {
+            return boxed;
         }
         let travel = (self.male.length - self.female.length) * f64::from(SIXTEENTHS_PER_LDU);
         let threadable = !self.female.capped(CAP_FAR) || !self.male.capped(CAP_ROOT);
@@ -340,6 +470,33 @@ impl<'s> Mate<'s> {
             }
         }
         engaged
+    }
+
+    fn spheres_meet(&self) -> bool {
+        let (Some(male), Some(female)) = (self.male.sections.first(), self.female.sections.first())
+        else {
+            return false;
+        };
+        self.male.sphere()
+            && self.female.sphere()
+            && self.male.ball() == self.female.ball()
+            && (male.male.size == female.female.size
+                || (self.male.group_only() && self.female.group_only()))
+    }
+
+    pub fn freedom(&self, offset_sixteenths: i32) -> (bool, bool) {
+        let offset = f64::from(offset_sixteenths) / f64::from(SIXTEENTHS_PER_LDU);
+        let mut locked = false;
+        let mut inserted = false;
+        self.overlaps(offset, |male, female, shared| {
+            if shared == 0.0 {
+                return true;
+            }
+            inserted = true;
+            locked |= male.male.code == female.female.code && male.male.code != ROUND;
+            true
+        });
+        (!locked, !inserted)
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {
@@ -503,5 +660,87 @@ impl<'s> Mate<'s> {
             }
         }
         true
+    }
+}
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAST_SIXTEENTHS: i32 = 8;
+
+    fn shapes() -> Vec<SnapShape> {
+        let section = |code, size, length| FaceSection { code, size, length };
+        let stacks = [
+            vec![section(ROUND, 6.0, 1.0)],
+            vec![section(ROUND, 8.0, 0.53)],
+            vec![section(AXLE, 6.0, 1.25)],
+            vec![section(ROUND, 6.0, 0.5), section(ROUND, 8.0, 0.2)],
+            vec![section(ROUND, 8.0, 0.0625), section(AXLE, 6.0, 0.9)],
+            vec![
+                section(FLARE_JOINS_NEXT, 6.5, 0.1),
+                section(ROUND, 6.0, 0.7),
+            ],
+            vec![
+                section(ROUND, 6.0, 0.3),
+                section(FLARE_JOINS_PREVIOUS, 6.5, 0.1),
+                section(ROUND, 8.0, 0.25),
+            ],
+            vec![
+                section(MALE_FINGER, 4.0, 0.5),
+                section(FEMALE_FINGER, 4.0, 0.25),
+            ],
+            vec![
+                section(FEMALE_FINGER, 4.0, 0.5),
+                section(MALE_FINGER, 4.0, 0.25),
+            ],
+            vec![section(SQUARE, 4.0, 0.75)],
+        ];
+        let caps = [0, CAP_ROOT, CAP_FAR, CAP_ROOT | CAP_FAR];
+        stacks
+            .iter()
+            .flat_map(|stack| caps.map(|caps| [false, true].map(|slide| (stack, caps, slide))))
+            .flatten()
+            .map(|(stack, caps, slide)| SnapShape::new(caps, slide, None, stack).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_ranges_hold_every_offset_that_engages_when_each_is_asked_on_its_own() {
+        let shapes = shapes();
+        let mut engaged = 0;
+        for male in &shapes {
+            for female in &shapes {
+                let mate = Mate::new(male, female);
+                let travel = (male.length - female.length) * f64::from(SIXTEENTHS_PER_LDU);
+                let threadable = !female.capped(CAP_FAR) || !male.capped(CAP_ROOT);
+                let moves = male.slide || female.slide || threadable;
+                let partway = (male.slide || female.slide) && threadable;
+                let reach = (male.length.max(female.length) * f64::from(SIXTEENTHS_PER_LDU)) as i32
+                    + PAST_SIXTEENTHS;
+                let offsets = mate.offsets();
+                for at in -reach..=reach {
+                    let inside = if moves {
+                        f64::from(at) >= travel.min(0.0) && f64::from(at) <= travel.max(0.0)
+                    } else {
+                        at == 0
+                    };
+                    let offset = f64::from(at) / f64::from(SIXTEENTHS_PER_LDU);
+                    let expected = mate.stops_allow(offset)
+                        && mate.contains(offset)
+                        && (partway || inside || mate.seated(offset));
+                    engaged += u32::from(expected);
+                    assert_eq!(
+                        offsets.contains(at),
+                        expected,
+                        "{male:?} in {female:?} at {at}"
+                    );
+                }
+            }
+        }
+        assert!(engaged > 1_000, "{engaged} offsets engage");
     }
 }

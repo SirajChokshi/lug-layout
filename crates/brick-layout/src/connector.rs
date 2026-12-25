@@ -68,3 +68,6 @@ mod tests {
         assert_eq!(mirrored.mirrored(), turns);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

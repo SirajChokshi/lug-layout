@@ -104,7 +104,7 @@ test("a user's own file of 9V straights placed across a road plate is a crossing
   await expect(summary).toContainText(`${ramps.length} still to build`);
 });
 
-test("runs join both open ends of a user's own file of 9V straights, and a run across it stops short", async ({
+test("runs join both open ends of a user's own file of 9V straights, and a run across it lays a crossing joined to it", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -120,8 +120,10 @@ test("runs join both open ends of a user's own file of 9V straights, and a run a
 
   expect(onto.lastCommit).toBe("joined");
   expect(from).toMatchObject({ lastCommit: "laid", joins: 4, openEnds: 2 });
-  expect(across.pieces).toBe(from.pieces + 1);
-  expect(await editor.toolHint()).toMatch(/crosses the Train Track 9V \w+ laid there/u);
+  expect(across.pieces).toBeGreaterThan(from.pieces + 1);
+  expect(across.joins).toBeGreaterThan(from.joins);
+  expect((await editor.laidTrack()).map(({ ref }) => ref)).toContain("ldraw:32087");
+  expect(await editor.toolHint()).not.toMatch(/crosses the Train Track 9V \w+ laid there/u);
 });
 
 test("a run stops short at a raised road plate, and the plate can't be dropped onto track", async ({
