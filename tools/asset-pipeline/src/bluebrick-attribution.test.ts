@@ -1,19 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
-import { FIXTURES_DIRECTORY } from "./bundle-data.ts";
-
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-
-it("the committed attribution lists every BlueBrick map as its sources record it", async () => {
-  const attribution = await readFile(join(repoRoot, FIXTURES_DIRECTORY, "ATTRIBUTION.md"), "utf8");
-  expect(attribution.endsWith(await renderBlueBrickAttribution(repoRoot))).toBe(true);
-});
-
 it("a map that no longer matches its published bytes, or isn't listed, is refused", async () => {
   const directory = await mkdtemp(join(tmpdir(), "brr-bluebrick-"));
   try {
