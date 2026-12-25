@@ -2272,6 +2272,7 @@ interface KeptRoadSnap {
 const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
 const NO_RAMP_PREVIEW: ReadonlyMap<number, ChunkInstances> = new Map();
 const NO_RAMP_TICKS: ReadonlyArray<EdgeMarker> = [];
+const NO_JOIN_MARKERS: ReadonlyArray<EdgeMarker> = [];
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -4118,7 +4119,8 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
   private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
-  private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
+  private joinMarkers = NO_JOIN_MARKERS;
+  private joinMarkersOf: ReadonlyArray<RoadEdgeSegment> | null = null;
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
   private shownRoadReadout: ShownRoadReadout | null = null;
@@ -12247,10 +12249,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showMarkers(): void {
-    const joins: EdgeMarker[] =
-      this.state.showJoins && !this.playView
-        ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
-        : [];
+    const joins = this.state.showJoins && !this.playView ? this.roadJoinMarkers() : NO_JOIN_MARKERS;
     this.showRampPreview();
     const ticks = this.rampTicks;
     this.backend.setMarkers(ticks.length === 0 ? joins : [...joins, ...ticks]);
@@ -12288,13 +12287,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
-    let marker = this.joinMarkers.get(segment);
-    if (!marker) {
-      marker = { box: markerBox(segment), kind: segment.status };
-      this.joinMarkers.set(segment, marker);
+  private roadJoinMarkers(): ReadonlyArray<EdgeMarker> {
+    const { segments } = this.liveRoads.report;
+    if (segments !== this.joinMarkersOf) {
+      this.joinMarkersOf = segments;
+      this.joinMarkers = segments.map((segment) => ({
+        box: markerBox(segment),
+        kind: segment.status,
+      }));
     }
-    return marker;
+    return this.joinMarkers;
   }
 
   setShowGrid(show: boolean): void {

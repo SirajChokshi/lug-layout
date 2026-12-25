@@ -13350,6 +13350,29 @@ it("snaps a road plate flush onto another on studded baseplates, from a stud sho
   );
 }, 120_000);
 
+it("hands the scene the same road join markers after an edit that changes no road, and new ones once another road plate is placed", async () => {
+  const { editor, backend } = await startEditor([]);
+  const place = placer(editor, backend);
+  await place(RECESSED_ROAD_PLATE, 640, 640);
+  const roadAlone = backend.markers;
+
+  await chosen(editor, `${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
+  backend.aim(3200, 640);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  const afterTrack = backend.markers;
+
+  await place(RECESSED_ROAD_PLATE, 640, 1920);
+  const afterRoad = backend.markers;
+
+  expect({
+    shown: roadAlone.length > 0,
+    keptAcrossTheTrackEdit: afterTrack === roadAlone,
+    newAfterTheRoadEdit: afterRoad !== roadAlone && afterRoad.length > roadAlone.length,
+  }).toEqual({ shown: true, keptAcrossTheTrackEdit: true, newAfterTheRoadEdit: true });
+}, 120_000);
+
 async function settledBesideAnOverhang(onBaseplate: boolean) {
   const { editor, backend, frame } = await startEditor([]);
   if (onBaseplate) await placer(editor, backend)(BASEPLATE_32, 320, 320);
