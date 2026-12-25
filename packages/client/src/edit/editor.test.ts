@@ -15711,16 +15711,15 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
 const STRAIGHT_53401_LDU = 320;
 const CROSSING_RUN_LDU = 3 * STRAIGHT_53401_LDU;
 const LONE_STRAIGHT_AT_LDU = { x: 320, z: 300 } as const;
-const LDU_PER_MM = 5 / 2;
-const PLAN_POSITION = /\((-?\d+) mm, (-?\d+) mm\)/u;
+const END_POSITION = /^Open end at stud (-?[\d.]+), (-?[\d.]+) on /u;
 
 function endPositionsLdu(
   messages: ReadonlyArray<string>,
 ): ReadonlyArray<readonly [number, number]> {
   return messages.map((message) => {
-    const match = PLAN_POSITION.exec(message);
-    if (!match) throw new Error(`no plan position in "${message}"`);
-    return [Number(match[1]) * LDU_PER_MM, Number(match[2]) * LDU_PER_MM] as const;
+    const match = END_POSITION.exec(message);
+    if (!match) throw new Error(`no end position in "${message}"`);
+    return [Number(match[1]) * STUD_LDU, Number(match[2]) * STUD_LDU] as const;
   });
 }
 
@@ -36735,10 +36734,12 @@ async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
   );
 }
 
+const END_PLACE = / at stud -?[\d.]+, -?[\d.]+(?= on )/u;
+
 function openEndRows(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<ReadonlyArray<string>> {
   return issues
     .filter((issue) => issue.rule === "trackOpenEnd")
-    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .map((issue) => [issue.severity, issue.message.replace(END_PLACE, "")])
     .toSorted();
 }
 
@@ -36834,7 +36835,7 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
   const issues = plans.issues(planId);
   const ends = issues
     .filter((issue) => issue.rule === "trackOpenEnd")
-    .map((issue) => [issue.severity, issue.message.replace(/ at \(-?\d+ mm, -?\d+ mm\)/u, "")])
+    .map((issue) => [issue.severity, issue.message.replace(END_PLACE, "")])
     .toSorted();
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.filter((issue) => issue.severity === "warning").length;
@@ -36909,6 +36910,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   expect({
     inTheApp: plans.issues(planId).filter((issue) => issue.message.match(worldReference)).length,
     onTheSheet: problems.match(worldReference) ?? [],
+    fromTheWalls: problems.match(/[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu),
     numbered: [
       ...new Set(
         problems.match(/\d+ · (?:Train Track 9V Straight|my-yard-with-dead-end-sidings\.ldr)/gu),
@@ -36921,6 +36923,12 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   }).toEqual({
     inTheApp: 5,
     onTheSheet: [],
+    fromTheWalls: [
+      "89.6 cm from the left wall, 38.4 cm from the back wall",
+      "115.2 cm from the left wall, 38.4 cm from the back wall",
+      "89.6 cm from the left wall, 19.2 cm from the back wall",
+      "115.2 cm from the left wall, 19.2 cm from the back wall",
+    ],
     numbered: ["1 · my-yard-with-dead-end-sidings.ldr", "2 · Train Track 9V Straight"],
     uncheckedElements: [
       "1 · my-yard-with-dead-end-sidings.ldr has 4 part and colour pairs that can't be checked against real elements",
