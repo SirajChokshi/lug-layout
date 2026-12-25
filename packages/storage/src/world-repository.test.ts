@@ -365,6 +365,19 @@ it("takes a removed world off the list at once while another tab still has its d
   });
 });
 
+it("lists a world whose entry a newer version of the app wrote with a field this one doesn't know", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const entry = await worlds.create(HEADER, [], []);
+  const db = await openDatabase(factory, WORLD_INDEX_DATABASE, []);
+  const transaction = db.transaction("worlds", "readwrite");
+  transaction.objectStore("worlds").put({ ...entry, addedLater: "2027" });
+  await transactionDone(transaction);
+  db.close();
+
+  expect(await worlds.list()).toEqual([entry]);
+});
+
 it("leaves out a list entry whose world was deleted and lost its saved copy, and keeps a tombstoned world whose copy is still stored", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);

@@ -1,13 +1,8 @@
 name: CI
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
-      - "siraj/queue-tail-**"
-      - "siraj/*carry-preview*"
-      - "siraj/preview-*"
+    branches: [main]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -90,6 +85,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/library-prebuild
 
+  lane-inputs:
+    needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.key != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/lane-inputs
+
   verify:
     needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
@@ -137,7 +144,11 @@ jobs:
         name: The vehicle schema is what Rust generates
         run: pnpm vehicle-schema:check
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
-        run: pnpm check:rust
+        run: pnpm check:rust:lints
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm check:rust:compiler
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm check:rust:crates
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm test:wasm
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
@@ -206,8 +217,6 @@ jobs:
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      LAVAPIPE_APT: --no-install-recommends mesa-vulkan-drivers
     strategy:
       fail-fast: false
       matrix:
@@ -232,35 +241,7 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
-      - id: lavapipe-key
-        run: echo "key=lavapipe-debs-${ImageOS:-unknown}-${ImageVersion:-unknown}-$(printf '%s' "$LAVAPIPE_APT" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - id: lavapipe-debs
-        uses: actions/cache/restore@v4
-        with:
-          path: .cache/lavapipe-debs
-          key: ${{ steps.lavapipe-key.outputs.key }}
-      - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
-        timeout-minutes: 4
-        env:
-          CACHED: ${{ steps.lavapipe-debs.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          if [ "$CACHED" != "true" ]; then
-            sudo apt-get update -q
-            sudo mkdir -p /tmp/lavapipe-apt/partial
-            read -r -a apt_args <<< "$LAVAPIPE_APT"
-            sudo apt-get install -y -q --download-only -o Dir::Cache::Archives=/tmp/lavapipe-apt "${apt_args[@]}"
-            mkdir -p .cache/lavapipe-debs
-            find /tmp/lavapipe-apt -maxdepth 1 -name '*.deb' -exec cp -t .cache/lavapipe-debs {} +
-          fi
-          find .cache/lavapipe-debs -maxdepth 1 -name '*.deb' -exec sudo dpkg -i {} +
-          ls /usr/share/vulkan/icd.d/lvp_icd*.json
-          dpkg-query -W mesa-vulkan-drivers
-      - if: ${{ steps.lavapipe-debs.outputs.cache-hit != 'true' && (env.SAVE_CACHES == 'true' || github.event_name == 'pull_request') }}
-        uses: actions/cache/save@v4
-        with:
-          path: .cache/lavapipe-debs
-          key: ${{ steps.lavapipe-debs.outputs.cache-primary-key }}
+      - uses: ./.github/actions/lavapipe
       - id: e2e
         name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e
@@ -676,10 +657,10 @@ jobs:
         uses: ./.github/actions/pnpm-install
         with:
           filter: "@brr/asset-pipeline..."
-      - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
+      - name: Check that the app Production serves pins the bundle current/app.json names, and that it's served
         if: ${{ !cancelled() }}
         env:
-          PRODUCTION_URL: https://brick-railroad.vercel.app/
+          PRODUCTION_URL: https://brickrailroad.chokshi.org/
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
         run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
 

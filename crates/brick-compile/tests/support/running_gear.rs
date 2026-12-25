@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -93,6 +94,7 @@ pub struct Pipeline {
     probe: String,
     table_depth: f64,
     rails: Vec<RailHeadBand>,
+    faces_by_part: RefCell<HashMap<String, Option<Vec<PartFace>>>>,
 }
 
 impl Pipeline {
@@ -119,11 +121,13 @@ impl Pipeline {
                 .as_f64()
                 .expect("the table plane depth"),
             rails: measured_rails(),
+            faces_by_part: RefCell::default(),
         }
     }
 
     pub fn with_part(mut self, path: &str, text: &str) -> Pipeline {
         self.library.0.insert(path.to_string(), text.to_string());
+        self.faces_by_part.get_mut().clear();
         self
     }
 
@@ -158,7 +162,7 @@ impl Pipeline {
                 .expect("the cavity probe measures"),
         );
         let mut baker = self.baker();
-        let mut by_part: HashMap<String, Option<Vec<PartFace>>> = HashMap::new();
+        let mut by_part = self.faces_by_part.borrow_mut();
         instances
             .iter()
             .map(|instance| {

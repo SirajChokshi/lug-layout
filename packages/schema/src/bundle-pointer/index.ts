@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
-export const BUNDLE_POINTER_FILE = "current/latest.json";
+export const BUNDLE_POINTER_FILE = "current/app.json";
+export const FORMER_BUNDLE_POINTER_FILE = "current/latest.json";
 export const BUNDLE_POINTER_CACHE_CONTROL = "public, max-age=60";
 export const BUNDLE_MANIFEST_FILE_PATTERN = /^manifest\.[0-9a-f]{16}\.json$/u;
 

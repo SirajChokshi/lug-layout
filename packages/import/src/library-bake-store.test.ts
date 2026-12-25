@@ -136,6 +136,39 @@ it("finds the pinned parts asked for, verifies their bytes and serves them again
   expect(again.stats().fetched).toBe(0);
 });
 
+it("asks for a record several readers want at once only one time, and hands each its own copy of the bytes", async () => {
+  const { files, pin, parts } = served();
+  const requests: string[] = [];
+  const store = new LibraryBakeStore(BASE_URL, pin, serving(files, requests), memoryCache());
+  const record = parts.get("ldraw:3001")?.record ?? "";
+
+  const [first, second] = await Promise.all([store.bytes(record), store.bytes(record)]);
+  first?.fill(0);
+  const third = await store.bytes(record);
+
+  expect([second, third].map((bytes) => new TextDecoder().decode(bytes))).toEqual([
+    "record 3001",
+    "record 3001",
+  ]);
+  expect(requests).toEqual([`${BASE_URL}${record}`]);
+});
+
+it("asks again for a record whose read failed", async () => {
+  const { files, pin, parts } = served();
+  const record = parts.get("ldraw:3001")?.record ?? "";
+  let down = true;
+  const store = new LibraryBakeStore(
+    BASE_URL,
+    pin,
+    serving(files, [], () => down),
+    memoryCache(),
+  );
+
+  await expect(store.bytes(record)).rejects.toThrow("failed with 503");
+  down = false;
+  expect(new TextDecoder().decode(await store.bytes(record))).toBe("record 3001");
+});
+
 it("offers nothing when the served index is not the pinned one", async () => {
   const { files, pin } = served();
   const other = { ...pin, sha256: sha256("another index") };
