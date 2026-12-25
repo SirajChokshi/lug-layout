@@ -12023,6 +12023,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private applyConsists(edit: AppliedEdit): void {
+    if (edit.consists.length > 0) this.query.trainsChanged();
     let renamed = false;
     for (const change of edit.consists) {
       if (change.removed === null && change.added === null && change.from && change.to) {

@@ -41855,6 +41855,68 @@ it("refuses a train set where its body meets a model over the track and a model 
   });
 }, 180_000);
 
+it("names a train by its new name in the refusal of a model held still through it, as soon as the train is renamed", async () => {
+  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+  ]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+
+  const unnamed = await heldAlongTrack(editor, backend, frame, low, 0);
+  editor.renameTrain(0, "Night Mail", 0);
+  const renamed = (await settledHover(editor, frame))?.refusal ?? null;
+
+  expect({ unnamed, renamed }).toEqual({
+    unnamed: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
+    renamed: "Cuts through Night Mail standing there",
+  });
+}, 180_000);
+
+it("checks a model held still over the track again when redo sets a train under it and undo takes the train away, so the click places it only over bare track", async () => {
+  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+  ]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.undo(0);
+  const heldRefusal = async () => (await settledHover(editor, frame))?.refusal ?? null;
+  const clicked = async () => {
+    editor.click(0, 0, 0);
+    await queueSettled(editor);
+    return editor.snapshot().placements;
+  };
+
+  const overBareTrack = await heldAlongTrack(editor, backend, frame, low, 0);
+  editor.redo(0);
+  const overRedoneTrain = await heldRefusal();
+  const placedThroughTrain = await clicked();
+  editor.undo(0);
+  const overBareTrackAgain = await heldRefusal();
+  const placedOverBareTrack = await clicked();
+
+  expect({
+    overBareTrack,
+    overRedoneTrain,
+    placedThroughTrain,
+    overBareTrackAgain,
+    placedOverBareTrack,
+  }).toEqual({
+    overBareTrack: null,
+    overRedoneTrain: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
+    placedThroughTrain: 0,
+    overBareTrackAgain: null,
+    placedOverBareTrack: 1,
+  });
+}, 180_000);
+
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;
 
