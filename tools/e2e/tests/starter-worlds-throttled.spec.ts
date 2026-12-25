@@ -5,10 +5,10 @@ import { R2LikeServer } from "./r2-like-server.ts";
 import { STARTER_VIEWPORT, walkEveryStarter } from "./starter-walk.ts";
 
 const LOCKOUT_MS = 10_000;
-const R2_DEV_CUTOFF_REQUESTS = 850;
+const CUTOFF_REQUESTS = 150;
 const WORKER_READ = /^\/(?:library-connectors\/|bundle\/[^/]+\/brick-compile\.)/u;
-const AFTER_R2_DEV_CUTOFF = {
-  startsAt: (_path: string, served: number) => served === R2_DEV_CUTOFF_REQUESTS,
+const AFTER_CUTOFF = {
+  startsAt: (_path: string, served: number) => served === CUTOFF_REQUESTS,
   lockoutMs: LOCKOUT_MS,
 };
 const AT_THE_WORKERS_FIRST_READ = {
@@ -39,7 +39,7 @@ test("every starter opens and runs its trains while the bundle's cross-origin se
   page,
   baseURL,
 }) => {
-  const bucket = await R2LikeServer.serve(page.context(), pageOrigin(baseURL), AFTER_R2_DEV_CUTOFF);
+  const bucket = await R2LikeServer.serve(page.context(), pageOrigin(baseURL), AFTER_CUTOFF);
   try {
     await walkEveryStarter(page);
     expect(bucket.refused().length).toBeGreaterThan(0);

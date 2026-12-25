@@ -200,39 +200,42 @@ async function land(
   const stopped = new AbortController();
   let landed = 0;
   let waiting = numbers;
-  while (waiting.length > 0) {
-    const mainTip = fetched(MAIN);
-    const answers = waiting.map((number) => asked(number, mainTip, stopped.signal));
-    const ready = answers.filter((one): one is Asked => "head" in one);
-    leftOut.push(...answers.filter((one): one is LeftOut => "why" in one));
-    const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
-    try {
-      const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes);
-      const refused = await ownFailures(group.landings, ready);
-      leftOut.push(...group.leftOut, ...refused);
-      waiting = group.later.map(({ number }) => number);
-      if (refused.length > 0) {
-        const kept = group.landings.filter(({ number }) =>
-          refused.every((one) => one.number !== number),
-        );
-        waiting = [...kept.map(({ number }) => number), ...waiting];
-        continue;
+  try {
+    while (waiting.length > 0) {
+      const mainTip = fetched(MAIN);
+      const answers = waiting.map((number) => asked(number, mainTip, stopped.signal));
+      const ready = answers.filter((one): one is Asked => "head" in one);
+      leftOut.push(...answers.filter((one): one is LeftOut => "why" in one));
+      const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
+      try {
+        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes);
+        const refused = await ownFailures(group.landings, ready);
+        leftOut.push(...group.leftOut, ...refused);
+        waiting = group.later.map(({ number }) => number);
+        if (refused.length > 0) {
+          const kept = group.landings.filter(({ number }) =>
+            refused.every((one) => one.number !== number),
+          );
+          waiting = [...kept.map(({ number }) => number), ...waiting];
+          continue;
+        }
+        if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
+        const branch = {
+          tip: () => fetched(MAIN),
+          merge: ({ number, head, title, message }: Candidate) =>
+            merge(number, head, method, title, message),
+        };
+        await landBatch(REPO_ROOT, mainTip, group.landings, branch, ({ number }, commit) => {
+          landed += 1;
+          say(`landed #${number} as ${commit}`);
+        });
+      } finally {
+        tester.done();
       }
-      if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
-      const branch = {
-        tip: () => fetched(MAIN),
-        merge: ({ number, head, title, message }: Candidate) =>
-          merge(number, head, method, title, message),
-      };
-      await landBatch(REPO_ROOT, mainTip, group.landings, branch, ({ number }, commit) => {
-        landed += 1;
-        say(`landed #${number} as ${commit}`);
-      });
-    } finally {
-      tester.done();
     }
+  } finally {
+    stopped.abort();
   }
-  stopped.abort();
   for (const { jobs, url } of flaky) {
     say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}`);
   }

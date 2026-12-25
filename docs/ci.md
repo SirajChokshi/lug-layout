@@ -37,9 +37,11 @@ So a regression only those catch reaches `main` and is found after the merge. `p
 1. Each PR needs its own green `check` before it merges. One without it gets the `landing` label, which starts that run while the group is tested. A PR whose own check then fails is left out, and the rest are tested again without it.
 2. The PRs are stacked on `main`'s tip in the order given, each as the squash commit it would land as. One that conflicts with `main` or the PRs before it, or changes nothing, is left out.
 3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to a `land-group/` branch, and `pr.yml` runs every step the group's files need on it. When a job fails, the same files run once more. A pass then counts, and the job is reported as flaky.
-4. A group that passes lands as one squash commit per PR, in order, once `main`'s newest finished check is green (it waits up to two hours for that; `--fixes-main` skips the wait). Before each merge `main` must still be where the group was tested, and after it `main`'s files must be exactly the tested ones, or landing stops. `--keep-commits` lands a PR's commits as they are under a merge commit, for a PR that carries several changes.
+4. A group that passes lands as one squash commit per PR, in order, once `main`'s newest finished check is green (it waits up to two hours for that; `--fixes-main` skips the wait). Before each merge `main` must still be where the group was tested, and after it `main`'s files must be exactly the tested ones, or landing stops.
 5. A group that fails twice is halved until the first PR that fails is found. The PRs before it land, it is left out, and the ones after it go round again on the new `main`.
 
 Nothing merges on a PR's own check alone. `pnpm land` always runs the group first, for one PR too, and the group holds each PR's exact head.
+
+It squashes each PR. For a PR that combines separate changes, `--keep-commits` lands a merge commit instead, so each commit can be reverted alone.
 
 `ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.
