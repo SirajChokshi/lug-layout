@@ -1277,7 +1277,9 @@ export class ModelImportEngine {
       const seat = placed.status === "baked" ? placementCarry(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
-        return { request: seated, outcome: helper.bake(seated, library, records) };
+        const outcome = helper.bake(seated, library, records);
+        outcome.catch(() => undefined);
+        return { request: seated, outcome };
       });
       if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();

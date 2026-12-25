@@ -2417,6 +2417,39 @@ it(
 );
 
 it(
+  "raises no unhandled rejection when a helper crashes while the primary still waits on its bake cache",
+  async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    const slowToRead: IByteCache = {
+      get: () => new Promise((resolve) => setImmediate(() => resolve(undefined))),
+      put: async () => undefined,
+    };
+    process.on("unhandledRejection", record);
+    try {
+      const { report, bake } = await importWith(
+        pinnedMirror,
+        "brick-on-plate.ldr",
+        BRICK_ON_PLATE,
+        {
+          helpers: [crashingHelper],
+          bakes: new BakeCache("compiler", slowToRead),
+        },
+      );
+
+      expect(bake).not.toBeNull();
+      expect(report.bakeHelpersFailed).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
   "bakes footing for each of an imported file's own instances where its underside seats on a stud, so a wall keeps its cell and the track end's joiner reaching into it stands on nothing there",
   async () => {
     const result = await importWith(
