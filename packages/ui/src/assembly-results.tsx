@@ -37,8 +37,6 @@ export function AssemblyRow({
       className="palette-result library-part"
       data-assembly={assembly.item}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       <button
         type="button"

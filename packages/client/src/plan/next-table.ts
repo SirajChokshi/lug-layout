@@ -40,10 +40,11 @@ function* gridSpots(floors: ReadonlyArray<LduRect>, size: TableSize): Generator<
 }
 
 export function nextTableRect(region: PlanRegion): LduRect | null {
-  const { tables, obstacles, rooms } = region.footprint;
+  const { tables, obstacles, aisles, rooms } = region.footprint;
   const tops = tables.map((table) => mmRectInWorld(region, table.rect));
   const blocked = [
     ...tops,
+    ...aisles.map((aisle) => mmRectInWorld(region, aisle.rect)),
     ...obstacles
       .filter((obstacle) => !isMarker(obstacle))
       .map((obstacle) => mmRectInWorld(region, obstacle.rect)),

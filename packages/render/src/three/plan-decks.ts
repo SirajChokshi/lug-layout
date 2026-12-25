@@ -101,9 +101,12 @@ export function deckStrokeMaterial(
   extraHalfWidthPx: number,
   color: Node<"vec3"> | null,
   lduPerPx: Node<"float">,
-  transparent: boolean,
 ): MeshBasicNodeMaterial {
-  const material = new MeshBasicNodeMaterial({ side: DoubleSide, transparent, depthWrite: true });
+  const material = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    transparent: true,
+    depthWrite: true,
+  });
   const corner = positionGeometry.xz;
   const from = attribute("deckFrom", "vec4");
   const to = attribute("deckTo", "vec4");

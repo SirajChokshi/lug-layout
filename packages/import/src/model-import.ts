@@ -44,6 +44,7 @@ import {
   CONNECTOR_STATUS,
   submodelTreeFits,
   type CompilerColor,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type FileColor,
   type InferredConnectorRecords,
@@ -89,6 +90,7 @@ export interface ImportJob {
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: SectionVocabulary;
+  readonly flexibleDonors?: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly bundlePartIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
@@ -232,6 +234,7 @@ export interface ImportReport {
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
   readonly damagedLines: ReadonlyArray<number>;
+  readonly flexiblePaths: ReadonlyArray<FlexiblePathReport>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
@@ -293,12 +296,17 @@ export type PlacementListener = (placed: PlacedImport) => void;
 
 export const IGNORE_PLACEMENT: PlacementListener = () => undefined;
 
+export type BundlePartsListener = (partIds: ReadonlyArray<string>) => void;
+
+export const IGNORE_BUNDLE_PARTS: BundlePartsListener = () => undefined;
+
 export interface IBakeHelper {
   bake(
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake>;
+  useFlexibleDonors?(donors: CompilerFlexibleDonors | null): void;
 }
 
 export interface ImportResult {
@@ -424,6 +432,7 @@ function joinedShards(
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
+    originFrame: baked.originFrame ?? null,
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
@@ -553,7 +562,13 @@ function pieceBake(
 
 type InstanceArrays = Pick<
   ImportResult,
-  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+  | "instanceCount"
+  | "partIndex"
+  | "instanceReference"
+  | "ldrawColor"
+  | "matrices"
+  | "partTransforms"
+  | "submodels"
 >;
 
 function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
@@ -575,6 +590,10 @@ function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null)
     ...result,
     instanceCount: kept.length,
     partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    instanceReference: Uint32Array.from(
+      kept,
+      (instance) => result.instanceReference[instance] ?? 0,
+    ),
     ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
     matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
     partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
@@ -738,6 +757,47 @@ export function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 
+const LDCAD_META = /^\s*0\s+!LDCAD\s/iu;
+const PATH_PART_ATTRIBUTE = /\[(donPart|part)=([^\]]+)\]/gu;
+const PATH_PART_LINE = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 ";
+
+function withPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (!LDCAD_META.test(line)) return [line];
+      const parts: string[] = [];
+      const emptied = line.replace(PATH_PART_ATTRIBUTE, (_whole, key: string, name: string) => {
+        parts.push(`${PATH_PART_LINE}${name.trim()}`);
+        return `[${key}=]`;
+      });
+      return [emptied, ...parts];
+    })
+    .join("\n");
+}
+
+function withoutPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? "";
+    if (!LDCAD_META.test(line)) {
+      out.push(line);
+      continue;
+    }
+    out.push(
+      line.replace(/\[(donPart|part)=\]/gu, (_whole, key: string) => {
+        const next = lines[at + 1] ?? "";
+        at += 1;
+        return `[${key}=${next.trim().split(/\s+/u).slice(14).join(" ")}]`;
+      }),
+    );
+  }
+  return out.join("\n");
+}
+
 export class CompiledWheelsets {
   private kept: {
     readonly key: string;
@@ -776,9 +836,13 @@ export class ModelImportEngine {
     job: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
+    onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
+    const donors = job.flexibleDonors ?? null;
+    this.compiler.useFlexibleDonors(donors);
+    for (const helper of this.helpers) helper.useFlexibleDonors?.(donors);
     const identification = {
       omrAuthoringIdentification: true,
       authoredPoseParts: trackPoseParts(job.track),
@@ -794,7 +858,10 @@ export class ModelImportEngine {
     const bundleIds = new Set(job.bundlePartIds);
     const officialOf = new Map(read.inlineParts.map((part) => [part.inline, part.official]));
     const officials = new Set(read.parts.map((key) => officialOf.get(key) ?? key));
+    const officialIds = [...officials].map(bundlePartId);
+    for (const id of officialIds) this.connectors.read(id).catch(() => undefined);
     const pinned = await spent.during("recordFetchMs", () => this.pinnedParts(job, officials));
+    for (const { record } of pinned.values()) this.records?.bytes(record).catch(() => undefined);
     const outside = [...officials].filter((reference) => !bundleIds.has(bundlePartId(reference)));
     const outcomes = await this.resolveOutside(
       job,
@@ -836,6 +903,7 @@ export class ModelImportEngine {
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
     );
+    onBundleParts(assembled.result.partIds.filter((id) => bundleIds.has(id)));
     const keptPositions = <
       Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">,
     >(
@@ -1046,6 +1114,15 @@ export class ModelImportEngine {
     }
   }
 
+  private async settleNestedPaths(library: ImportLibrary): Promise<void> {
+    const nested = [...library.files.keys()]
+      .filter((path) => !isShadowLibraryPath(path))
+      .flatMap((path) => RESOLVER_DIRECTORIES.map((directory) => `${directory}${path}`))
+      .filter((path) => !library.files.has(path) && !library.absent.has(path));
+    const unlisted = await this.mirror.unlisted(nested).catch(() => []);
+    for (const path of unlisted) library.absent.add(path);
+  }
+
   private requireShadowLibrary(): IShadowLibrary {
     if (this.shadowLibrary === null) {
       throw new Error("the compiler asked for shadow library files, but this import has none");
@@ -1089,13 +1166,27 @@ export class ModelImportEngine {
         rounds: 0,
       };
     }
-    const sources = new Map([...mpdSections(job.text), ...studioFiles]);
+    const sources = new Map(
+      [...mpdSections(job.text), ...studioFiles].map(([name, text]) => [
+        name,
+        withPathPartLines(text),
+      ]),
+    );
     const closures = await Promise.all(
       parts.map((part, index) => {
         const origin = origins[index] ?? null;
         return origin === null ? null : customClosure(part.reference, sources);
       }),
     );
+    for (const [index, closure] of closures.entries()) {
+      if (closure === null || closure.kind === "cycle") continue;
+      closures[index] = {
+        ...closure,
+        files: new Map(
+          [...closure.files].map(([path, text]) => [path, withoutPathPartLines(text)]),
+        ),
+      };
+    }
     const resolved = [...parts];
     const candidates: CustomCandidate[] = [];
     for (const [index, closure] of closures.entries()) {
@@ -1175,7 +1266,7 @@ export class ModelImportEngine {
       parts: resolved,
       compiled,
       paths,
-      bakeSource: renameReferences(job.text, renames),
+      bakeSource: withoutPathPartLines(renameReferences(withPathPartLines(job.text), renames)),
       renames,
       unofficialAllowlist,
       rounds: outcomes.rounds,
@@ -1295,6 +1386,7 @@ export class ModelImportEngine {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
       }
+      await this.settleNestedPaths(library);
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
         faces,
@@ -1304,10 +1396,16 @@ export class ModelImportEngine {
       const primaryStarted = this.now();
       const placement = await this.bake(placementRequest, library, records);
       const placed = placement.outcome;
+      if (placed.status === "need") {
+        await this.fetchNeeded(library, new Set(placed.paths), spent);
+        continue;
+      }
       const seat = placed.status === "baked" ? placementCarry(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
-        return { request: seated, outcome: helper.bake(seated, library, records) };
+        const outcome = helper.bake(seated, library, records);
+        outcome.catch(() => undefined);
+        return { request: seated, outcome };
       });
       if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
@@ -1453,29 +1551,45 @@ export class ModelImportEngine {
     spent: TimeSpent,
   ): Promise<Outcomes> {
     const parts = new Map<string, Exclude<PartOutcome, { status: "need" }>>();
-    const recorded = await spent.during("recordFetchMs", () =>
-      this.fromRecords(job, outside, pinned),
-    );
+    const recordable = this.records !== null && job.lod === RECORDED_LOD;
+    const compiles = (references: ReadonlyArray<string>, inlineChecks: ReadonlyArray<InlinePart>) =>
+      this.compileClosure(
+        job,
+        library,
+        {
+          parts: references,
+          inlineChecks,
+          unofficialAllowlist: job.unofficialAllowlist,
+          infer: NOTHING_INFERRED,
+          shadowPatchManifest: null,
+        },
+        spent,
+      );
+    const [recorded, unrecorded] = await Promise.all([
+      spent.during("recordFetchMs", () => this.fromRecords(job, outside, pinned)),
+      compiles(
+        outside.filter((reference) => !recordable || !pinned.has(reference)),
+        inlineParts,
+      ),
+    ]);
     const fromLibraryBake = new Set<string>();
     for (const outcome of recorded) {
       parts.set(outcome.reference, outcome);
       fromLibraryBake.add(outcome.reference);
     }
-    const closure = await this.compileClosure(
-      job,
-      library,
-      {
-        parts: outside.filter((reference) => !parts.has(reference)),
-        inlineChecks: inlineParts,
-        unofficialAllowlist: job.unofficialAllowlist,
-        infer: NOTHING_INFERRED,
-        shadowPatchManifest: null,
-      },
-      spent,
+    for (const [reference, outcome] of unrecorded.parts) parts.set(reference, outcome);
+    const unread = await compiles(
+      outside.filter((reference) => !parts.has(reference)),
+      [],
     );
-    for (const [reference, outcome] of closure.parts) parts.set(reference, outcome);
-    const { inline, rounds, weldEpsilonLdu } = closure;
-    return { parts, inline, rounds, weldEpsilonLdu, fromLibraryBake };
+    for (const [reference, outcome] of unread.parts) parts.set(reference, outcome);
+    return {
+      parts,
+      inline: unrecorded.inline,
+      rounds: unrecorded.rounds + unread.rounds,
+      weldEpsilonLdu: Math.max(unrecorded.weldEpsilonLdu, unread.weldEpsilonLdu),
+      fromLibraryBake,
+    };
   }
 
   private async compileClosure(
@@ -1707,6 +1821,14 @@ export interface LsynthElementLine {
   readonly ldrawColor: number;
   readonly count: number;
   readonly segments: ReadonlyArray<LsynthSegment>;
+  readonly unverified?: boolean;
+  readonly provenance?: ReadonlyArray<string>;
+}
+
+export interface FlexiblePathReport {
+  readonly label: string;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
 }
 
 const NO_LSYNTH_ELEMENT = -1;
@@ -1743,11 +1865,17 @@ function lsynthElementLines(
       const before = merged.get(at)?.instances ?? 0;
       merged.set(at, { ...segment, instances: before + segment.instances });
     }
+    const unverified = (lines.get(key)?.unverified ?? false) || (read.unverified[element] ?? false);
+    const provenance = [
+      ...new Set([...(lines.get(key)?.provenance ?? []), ...(read.provenance[element] ?? [])]),
+    ];
     lines.set(key, {
       label,
       ldrawColor,
       count: (lines.get(key)?.count ?? 0) + 1,
       segments: [...merged.values()],
+      ...(unverified ? { unverified } : {}),
+      ...(provenance.length > 0 ? { provenance } : {}),
     });
   });
   return [...lines.values()];
@@ -1869,6 +1997,11 @@ function assemble(
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
         damagedLines: read.damagedLines,
+        flexiblePaths: read.lsynth.labels.flatMap((label, at) => {
+          const unverified = read.lsynth.unverified[at] ?? false;
+          const provenance = read.lsynth.provenance[at] ?? [];
+          return unverified || provenance.length > 0 ? [{ label, unverified, provenance }] : [];
+        }),
         fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],

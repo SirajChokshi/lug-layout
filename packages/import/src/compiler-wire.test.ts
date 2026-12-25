@@ -125,8 +125,11 @@ function chosenUnionOption(schema: Fields, value: unknown, pointer: Pointer): un
   if (!isFields(value)) return undefined;
   const keys = Object.keys(value);
   const fitting = list(schema, "options").filter((option) => {
-    const declared = new Set(entriesOf(option).map(([key]) => key));
-    return OBJECT_TYPES.has(field(option, "type")) && keys.every((key) => declared.has(key));
+    const shape = [option, ...pipedSchemas(option)].find((step) =>
+      OBJECT_TYPES.has(field(step, "type")),
+    );
+    const declared = new Set(entriesOf(shape).map(([key]) => key));
+    return shape !== undefined && keys.every((key) => declared.has(key));
   });
   if (fitting.length !== 1) {
     throw new Error(
@@ -140,44 +143,54 @@ function visitObjects(
   schema: unknown,
   value: unknown,
   pointer: Pointer,
-  onObject: (schema: unknown, value: Fields, pointer: Pointer, throughUnion: boolean) => void,
-  throughUnion = false,
+  onObject: (
+    schema: unknown,
+    value: Fields,
+    pointer: Pointer,
+    unions: ReadonlyArray<Pointer>,
+  ) => void,
+  unions: ReadonlyArray<Pointer> = [],
 ): void {
   if (!isFields(schema)) return;
   for (const piped of pipedSchemas(schema)) {
-    visitObjects(piped, value, pointer, onObject, throughUnion);
+    visitObjects(piped, value, pointer, onObject, unions);
   }
   const type = schema["type"];
   if (OBJECT_TYPES.has(type)) {
     if (!isFields(value)) return;
-    onObject(schema, value, pointer, throughUnion);
+    onObject(schema, value, pointer, unions);
     for (const [key, entry] of entriesOf(schema)) {
-      if (key in value) visitObjects(entry, value[key], [...pointer, key], onObject);
+      if (key in value) visitObjects(entry, value[key], [...pointer, key], onObject, unions);
     }
   } else if (WRAPPER_TYPES.has(type)) {
     if (value !== null && value !== undefined) {
-      visitObjects(schema["wrapped"], value, pointer, onObject, throughUnion);
+      visitObjects(schema["wrapped"], value, pointer, onObject, unions);
     }
   } else if (type === "array") {
     if (Array.isArray(value)) {
-      value.forEach((item, at) => visitObjects(schema["item"], item, [...pointer, at], onObject));
+      value.forEach((item, at) =>
+        visitObjects(schema["item"], item, [...pointer, at], onObject, unions),
+      );
     }
   } else if (TUPLE_TYPES.has(type)) {
     if (Array.isArray(value)) {
       list(schema, "items").forEach((item, at) =>
-        visitObjects(item, value[at], [...pointer, at], onObject),
+        visitObjects(item, value[at], [...pointer, at], onObject, unions),
       );
     }
   } else if (type === "record") {
     if (isFields(value)) {
       for (const [key, item] of Object.entries(value)) {
-        visitObjects(schema["value"], item, [...pointer, key], onObject);
+        visitObjects(schema["value"], item, [...pointer, key], onObject, unions);
       }
     }
   } else if (type === "variant") {
-    visitObjects(chosenVariant(schema, value), value, pointer, onObject);
+    visitObjects(chosenVariant(schema, value), value, pointer, onObject, unions);
   } else if (type === "union") {
-    visitObjects(chosenUnionOption(schema, value, pointer), value, pointer, onObject, true);
+    visitObjects(chosenUnionOption(schema, value, pointer), value, pointer, onObject, [
+      ...unions,
+      pointer,
+    ]);
   }
 }
 
@@ -262,22 +275,20 @@ describe("the compiler wire corpus Rust writes", () => {
     "$name: a field TypeScript doesn't know fails the decode wherever Rust adds it",
     (exchange) => {
       const accepted = readings(exchange).flatMap(({ label, schema, value }) => {
-        const objects: Array<{ readonly pointer: Pointer; readonly throughUnion: boolean }> = [];
-        visitObjects(schema, value, [], (_, __, pointer, throughUnion) =>
-          objects.push({ pointer, throughUnion }),
+        const objects: Array<{
+          readonly pointer: Pointer;
+          readonly unions: ReadonlyArray<Pointer>;
+        }> = [];
+        visitObjects(schema, value, [], (_, __, pointer, unions) =>
+          objects.push({ pointer, unions }),
         );
         expect(objects.length).toBeGreaterThan(0);
         return objects
-          .filter(({ pointer, throughUnion }) => {
+          .filter(({ pointer, unions }) => {
             const decoded = decode(schema, withUnknownField(value, pointer));
-            const object = ["$", ...pointer].join(".");
-            const at = `${object}.${UNKNOWN_FIELD}`;
-            return (
-              decoded.ok ||
-              !decoded.issues.some(
-                (issue) => issue.path === at || (throughUnion && issue.path === object),
-              )
-            );
+            const at = `${["$", ...pointer].join(".")}.${UNKNOWN_FIELD}`;
+            const reported = new Set([at, ...unions.map((union) => ["$", ...union].join("."))]);
+            return decoded.ok || !decoded.issues.some((issue) => reported.has(issue.path));
           })
           .map(({ pointer }) => `${label} ${["$", ...pointer].join(".")}`);
       });
