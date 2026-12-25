@@ -29,6 +29,8 @@ pub const MODEL_ENTRIES: [&str; 2] = ["modelv2.ldr", "model.ldr"];
 const METADATA_ENTRY: &str = "model2.ldr";
 const INFO_ENTRY: &str = ".info";
 const MAX_INFO_BYTES: usize = 1 << 20;
+const MAX_MODEL_LINES: usize = 1 << 25;
+const MAX_MODEL_LINE_BYTES: usize = 1 << 24;
 const CUSTOM_PARTS_DIRECTORY: &str = "customparts/";
 const CUSTOM_LIBRARY_DIRECTORIES: [&str; 2] = ["parts/", "p/"];
 const PART_FILE_EXTENSION: &str = ".dat";
@@ -245,6 +247,11 @@ fn studio_version(archive: &ZipArchive) -> Option<String> {
     info["version"].as_str().map(str::to_string)
 }
 
+fn has_too_much_to_split(model: &str) -> bool {
+    model.lines().count() > MAX_MODEL_LINES
+        || model.lines().any(|line| line.len() > MAX_MODEL_LINE_BYTES)
+}
+
 pub fn read_io(bytes: &[u8]) -> Result<StudioArchive, StudioError> {
     let archive =
         ZipArchive::parse(bytes).map_err(|error| StudioError::unreadable(bytes, error))?;
@@ -257,8 +264,12 @@ pub fn read_io(bytes: &[u8]) -> Result<StudioArchive, StudioError> {
         .ok_or_else(|| StudioError::NoModel {
             entries: archive.entries().iter().map(|e| e.name.clone()).collect(),
         })?;
-    let (ldraw, converted_lines, unconverted_lines) =
-        to_standard_ldraw(&text(&archive, &entry.name).map_err(StudioError::NotZip)?);
+    let source = text(&archive, &entry.name).map_err(StudioError::NotZip)?;
+    if has_too_much_to_split(&source) {
+        return Err(StudioError::TooLong);
+    }
+    let (ldraw, converted_lines, unconverted_lines) = to_standard_ldraw(&source);
+    drop(source);
     let custom_files = custom_files(&archive)?;
     let metadata = text(&archive, METADATA_ENTRY).unwrap_or_default();
     Ok(StudioArchive {
@@ -486,6 +497,20 @@ mod tests {
             read_io(&info).unwrap().studio_version
         });
         assert_eq!(versions, [Some("2.1.6_4".to_string()), None]);
+    }
+
+    #[test]
+    fn a_model_with_more_lines_or_a_longer_line_than_the_importer_can_split_is_refused() {
+        let reasons = [
+            "\n".repeat(MAX_MODEL_LINES + 1),
+            "a".repeat(MAX_MODEL_LINE_BYTES + 1),
+        ]
+        .map(|model| {
+            read_io(&archive(&[("model.ldr", model)], 0))
+                .unwrap_err()
+                .reason()
+        });
+        assert_eq!(reasons, [Reason::new(TOO_LARGE), Reason::new(TOO_LARGE)]);
     }
 
     #[test]
