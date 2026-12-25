@@ -11522,7 +11522,7 @@ async function coupledTrainEditor(sim: InThreadSim | null = null) {
   for (const z of [0, SECOND_STRAIGHT_Z]) {
     draw([-LONG_STRAIGHT_HALF_LDU, z], [LONG_STRAIGHT_HALF_LDU, z]);
   }
-  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  await editor.importModelFile({ name: CABOOSE_FILE, bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
   await place(LOCOMOTIVE, 0, 0);
@@ -11716,7 +11716,7 @@ it("lists the parts of a builder's own caboose picked on its own with a second c
     editor.snapshot().catalog.find((offered) => offered.id === item)?.parts;
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "selection" });
 
-  expect(picked).toMatchObject({ kind: "vehicle", label: "my-blue-caboose.mpd" });
+  expect(picked).toMatchObject({ kind: "vehicle", label: CABOOSE_FILE });
   expect({
     parts: bom.parts,
     rollingStock: shoppingLines(bom.shopping?.asSets)?.find(
@@ -11724,7 +11724,7 @@ it("lists the parts of a builder's own caboose picked on its own with a second c
     ),
   }).toEqual({
     parts: partsOf(caboose),
-    rollingStock: ["rollingStock", [["my-blue-caboose.mpd", 1, partsOf(caboose)]]],
+    rollingStock: ["rollingStock", [[CABOOSE_FILE, 1, partsOf(caboose)]]],
   });
 }, 240_000);
 
@@ -11762,7 +11762,7 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
     bound.rebind(WORLD_SAVES).toConstantValue(saves);
   });
   trackDrawer(editor, backend)([-LONG_STRAIGHT_HALF_LDU, 0], [LONG_STRAIGHT_HALF_LDU, 0]);
-  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  await editor.importModelFile({ name: CABOOSE_FILE, bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
   const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
   await placer(editor, backend)(caboose, 0, 0);
@@ -11774,7 +11774,7 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   await savedElsewhere(editor, saves, world);
   const after = editor.snapshot();
 
-  expect(coupled).toEqual(["my-blue-caboose.mpd + 1"]);
+  expect(coupled).toEqual([`${CABOOSE_FILE} + 1`]);
   expect(after.readOnly).toBe(true);
   expect(after.fileError).toBeNull();
   expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_FILE });
@@ -11887,7 +11887,7 @@ it("uncouples a train with a builder's own models in it where it stands, so both
   await play.start();
   const playing = play.snapshot().trains.map((train) => train.label);
   const locomotive = playing.indexOf(LOCOMOTIVE_NAME);
-  play.chooseDriven(playing.indexOf(`my-blue-caboose.mpd + 1`));
+  play.chooseDriven(playing.indexOf(`${CABOOSE_FILE} + 1`));
   play.drive(0);
   play.chooseDriven(locomotive);
   const stood = play.snapshot().trains[locomotive]?.xLdu ?? Number.NaN;
@@ -12886,7 +12886,7 @@ function settledPlacer(editor: IEditor, backend: AimedBackend) {
 it("a road plate hovered at a road baseplate's sidewalk, from one stud onto it to a stud clear of it, settles mating the sidewalk's edge studs, and the click takes exactly the pose shown", async () => {
   const { editor, backend, frame } = await startEditor([]);
   await placer(editor, backend)("ldraw:44336p04@72", 320, 320);
-  await chosen(editor, "ldraw:69958@72");
+  await chosen(editor, RECESSED_ROAD_PLATE);
   const shown = [];
   const clicked = [];
   for (const [x, z] of [
