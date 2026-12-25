@@ -33,6 +33,7 @@ export class VerifiedFiles {
   private cached = 0;
   private bytesRead = 0;
   private readonly recent = new Map<string, Promise<Uint8Array>>();
+  private readonly settled = new WeakMap<Promise<Uint8Array>, Uint8Array>();
   private recentBytes = 0;
 
   constructor(
@@ -43,6 +44,12 @@ export class VerifiedFiles {
     this.baseUrl = baseUrl.replace(TRAILING_SLASHES, "");
   }
 
+  loaded(file: string): Uint8Array | undefined {
+    const known = this.recent.get(file);
+    const bytes = known === undefined ? undefined : this.settled.get(known);
+    return bytes?.slice();
+  }
+
   async addressed(file: string): Promise<Uint8Array> {
     const known = this.recent.get(file);
     if (known !== undefined) {
@@ -50,7 +57,10 @@ export class VerifiedFiles {
       this.cached++;
       return bytes.slice();
     }
-    const reading = this.readAddressed(file);
+    const reading = this.readAddressed(file).then((bytes) => {
+      this.settled.set(reading, bytes);
+      return bytes;
+    });
     this.recent.set(file, reading);
     try {
       const bytes = await reading;
