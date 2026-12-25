@@ -32725,6 +32725,70 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
   120_000,
 );
 
+const fillTablesOnce = async (ownPlate: boolean, held: boolean) => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -160, minZ: 0, maxX: 1140, maxZ: 660 });
+  plans.drawTable({ minX: 1140, minZ: -300, maxX: 1800, maxZ: 1000 });
+  let plate = "ldraw:3811@2";
+  if (ownPlate) {
+    plate = await importUserFile(
+      editor,
+      "my-tan-baseplate.ldr",
+      usersBricks("my-tan-baseplate.ldr", ["1 19 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(plate, 160, 320);
+    editor.chooseItem(null);
+  }
+  const before = editor.snapshot().placements;
+  const depth = editor.snapshot().history.undoDepth;
+  const named = held ? null : (editor.tableFillPlate()?.item ?? null);
+  if (held) await chosen(editor, plate);
+  editor.fillTables(0);
+  for (let i = 0; i < 400 && editor.snapshot().placements === before; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  if (held) editor.chooseItem(null);
+  await vi.waitFor(
+    () =>
+      expect(plans.plans().map((plan) => plans.unmeasuredCount(plan.id))).toEqual(
+        plans.plans().map(() => 0),
+      ),
+    { timeout: 60_000 },
+  );
+  const filled = {
+    poses: posesOf(editor).toSorted(),
+    steps: editor.snapshot().history.undoDepth - depth,
+    held: editor.snapshot().activeItem,
+    inside: plans.insideCount(planId),
+    issues: plans.issues(planId).map((issue) => issue.rule),
+    verdict: planVerdict(plans, planId),
+  };
+  editor.undo(0);
+  return { plate, named, filled, undone: editor.snapshot().placements - before };
+};
+
+it("fills a builder's own table outline with nothing held exactly as holding the plate Fill tables names, as one undo step with the same Checks, the builder's own plate on the table included", async () => {
+  for (const ownPlate of [false, true]) {
+    const held = await fillTablesOnce(ownPlate, true);
+    const unheld = await fillTablesOnce(ownPlate, false);
+    expect({ named: unheld.named, filled: unheld.filled, undone: unheld.undone }).toEqual({
+      named: held.plate,
+      filled: held.filled,
+      undone: 0,
+    });
+    expect({
+      steps: held.filled.steps,
+      held: held.filled.held,
+      poses: held.filled.poses.length > 0,
+    }).toEqual({
+      steps: 1,
+      held: null,
+      poses: true,
+    });
+  }
+}, 600_000);
+
 it("refuses a fill tile where a held train would stand on the rails and refuses the rest as off the rails", async () => {
   const { editor, backend, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   drawOval(editor, backend);
