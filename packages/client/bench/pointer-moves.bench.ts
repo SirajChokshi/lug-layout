@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "../src/layout/layout-engine.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
@@ -36,6 +37,8 @@ import {
 } from "../src/tokens.ts";
 import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
 import { pose16, zeta16 } from "@brr/math";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
@@ -301,6 +304,7 @@ container.load(
     engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
   }),
 );
+useTestEngine(container);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
   const loader = container.get(PART_BUNDLE_LOADER);

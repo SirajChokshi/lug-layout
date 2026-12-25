@@ -255,6 +255,7 @@ export {
   rectsOverlap,
   regionAround,
   regionAroundEach,
+  type BoundsGrower,
   regionOriginX,
   regionOriginZ,
   roomOriginCentredOn,

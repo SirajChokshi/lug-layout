@@ -1,7 +1,5 @@
 import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
-import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
-import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import {
   lowestFreePlanName,
   BOX_MAX_X,
@@ -29,6 +27,7 @@ import {
   placementInside,
   regionAround,
   regionAroundEach,
+  type BoundsGrower,
   retypedRegion,
   tableJoints,
   TRACK_SEGMENT,
@@ -84,6 +83,8 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
@@ -423,8 +424,9 @@ function withDrawnTable(
   plan: PlanRegion,
   rect: LduRect,
   type: TableType | undefined,
+  grow: BoundsGrower,
 ): { readonly region: PlanRegion } {
-  const grown = regionAround(plan, rect);
+  const grown = regionAround(plan, rect, grow);
   const { tables } = grown.footprint;
   const number = lowestFreeTableNumber(tables);
   const table: PlanTable = {
@@ -441,8 +443,13 @@ function withDrawnTable(
   };
 }
 
-function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
-  const grown = regionAround(plan, rect);
+function withDrawnAisle(
+  plan: PlanRegion,
+  aisleId: string,
+  rect: LduRect,
+  grow: BoundsGrower,
+): PlanRegion {
+  const grown = regionAround(plan, rect, grow);
   const { aisles } = grown.footprint;
   const aisle: PlanAisle = {
     id: aisleId,
@@ -453,8 +460,13 @@ function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanR
   return { ...grown, footprint: { ...grown.footprint, aisles: [...aisles, aisle] } };
 }
 
-function withPlacedAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
-  const grown = regionAround(plan, rect);
+function withPlacedAisle(
+  plan: PlanRegion,
+  aisleId: string,
+  rect: LduRect,
+  grow: BoundsGrower,
+): PlanRegion {
+  const grown = regionAround(plan, rect, grow);
   const placed = mmRectFromWorld(grown, rect);
   const aisles = grown.footprint.aisles.map((aisle) =>
     aisle.id === aisleId ? { ...aisle, rect: placed } : aisle,
@@ -467,8 +479,9 @@ function withPlacedTable(
   tableId: string,
   rect: LduRect,
   types: ReadonlyArray<TableType>,
+  grow: BoundsGrower,
 ): PlanRegion {
-  const grown = regionAround(plan, rect);
+  const grown = regionAround(plan, rect, grow);
   const placed = mmRectFromWorld(grown, rect);
   return {
     ...grown,
@@ -481,12 +494,29 @@ function withPlacedTable(
   };
 }
 
-function withTurnedTable(plan: PlanRegion, tableId: string): PlanRegion {
+function withResizedTable(
+  plan: PlanRegion,
+  tableId: string,
+  patch: Partial<TableInput>,
+  types: ReadonlyArray<TableType>,
+  grow: BoundsGrower,
+): PlanRegion {
+  const tables = plan.footprint.tables.map((t) =>
+    t.id === tableId ? withTypeKept({ ...t, ...patch }, types) : t,
+  );
+  const resized = tables.find((t) => t.id === tableId);
+  const next = { ...plan, footprint: { ...plan.footprint, tables } };
+  return resized && patch.rect !== undefined
+    ? regionAround(next, mmRectInWorld(next, resized.rect), grow)
+    : next;
+}
+
+function withTurnedTable(plan: PlanRegion, tableId: string, grow: BoundsGrower): PlanRegion {
   const tables = plan.footprint.tables.map((t) => (t.id === tableId ? turnedTable(t) : t));
   const turned = tables.find((t) => t.id === tableId);
   if (!turned) return plan;
   const next = { ...plan, footprint: { ...plan.footprint, tables } };
-  return regionAround(next, mmRectInWorld(next, turned.rect));
+  return regionAround(next, mmRectInWorld(next, turned.rect), grow);
 }
 
 export interface PlanRenames {
@@ -536,6 +566,21 @@ function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue
 
 @injectable()
 export class PlanService implements IPlanService {
+  private readonly grow: BoundsGrower = (room, wanted, step) => {
+    const kernel = this.layout.kernel;
+    if (!kernel) throw new Error("the layout module isn't loaded");
+    return kernel.boundsGrow(
+      room.minX,
+      room.maxX,
+      wanted.minX,
+      wanted.maxX,
+      room.minZ,
+      room.maxZ,
+      wanted.minZ,
+      wanted.maxZ,
+      step,
+    );
+  };
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
@@ -572,7 +617,10 @@ export class PlanService implements IPlanService {
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
-    @inject(LAYOUT_KERNEL_INSTALLER) layout: Pick<ILayoutKernelInstaller, "kernel">,
+    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layout: Pick<
+      ILayoutKernelInstaller,
+      "kernel"
+    >,
   ) {
     this.evaluation = new PlanEvaluation(layout);
     runJudge.subscribe(this, PlanService.runsJudged);
@@ -1277,7 +1325,7 @@ export class PlanService implements IPlanService {
     this.edit(() => {
       this.evaluation.resetChanges();
       this.regions = this.regions.map((region, i) => {
-        const retyped = retypedRegion(region, this.types, types);
+        const retyped = retypedRegion(region, this.types, types, this.grow);
         if (retyped !== region) this.evaluation.replaceRegion(i, retyped);
         return retyped;
       });
@@ -1309,7 +1357,7 @@ export class PlanService implements IPlanService {
       (region) => {
         const typeId = region.footprint.tables.at(-1)?.typeId;
         const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        return withDrawnTable(region, rect, type).region;
+        return withDrawnTable(region, rect, type, this.grow).region;
       },
       true,
     );
@@ -1323,15 +1371,7 @@ export class PlanService implements IPlanService {
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
     this.editRegion(
       planId,
-      (plan) => ({
-        ...plan,
-        footprint: {
-          ...plan.footprint,
-          tables: plan.footprint.tables.map((t) =>
-            t.id === tableId ? withTypeKept({ ...t, ...patch }, this.types) : t,
-          ),
-        },
-      }),
+      (plan) => withResizedTable(plan, tableId, patch, this.types, this.grow),
       !onlyName(patch),
     );
   }
@@ -1412,11 +1452,11 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const drawn = numberedByName(withDrawnTable(region, rect, type).region);
+      const drawn = numberedByName(withDrawnTable(region, rect, type, this.grow).region);
       this.insertRegion(drawn);
       return { planId: drawn.id, tableId: drawn.footprint.tables.at(-1)?.id ?? "" };
     }
-    this.editRegion(active, (plan) => withDrawnTable(plan, rect, type).region, true);
+    this.editRegion(active, (plan) => withDrawnTable(plan, rect, type, this.grow).region, true);
     return {
       planId: active,
       tableId: this.regionOf(active)?.footprint.tables.at(-1)?.id ?? "",
@@ -1432,7 +1472,7 @@ export class PlanService implements IPlanService {
       planId,
       (plan) =>
         placements.reduce(
-          (placed, { id, rect }) => withPlacedTable(placed, id, rect, this.types),
+          (placed, { id, rect }) => withPlacedTable(placed, id, rect, this.types, this.grow),
           plan,
         ),
       true,
@@ -1440,19 +1480,19 @@ export class PlanService implements IPlanService {
   }
 
   turnTable(planId: string, tableId: string): void {
-    this.editRegion(planId, (plan) => withTurnedTable(plan, tableId), true);
+    this.editRegion(planId, (plan) => withTurnedTable(plan, tableId, this.grow), true);
   }
 
   drawAisle(rect: LduRect): string | null {
     const planId = this.active;
     if (planId === null) return null;
     const id = venueItemIdOf(planId, "aisles", this.regionOf(planId)?.footprint.aisles.length ?? 0);
-    this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect), true);
+    this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect, this.grow), true);
     return id;
   }
 
   placeAisle(planId: string, aisleId: string, rect: LduRect): void {
-    this.editRegion(planId, (plan) => withPlacedAisle(plan, aisleId, rect), true);
+    this.editRegion(planId, (plan) => withPlacedAisle(plan, aisleId, rect, this.grow), true);
   }
 
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string {
@@ -1499,7 +1539,7 @@ export class PlanService implements IPlanService {
       (plan) => {
         const venue: PlanVenue = plan.footprint;
         const footprint = { ...plan.footprint, [list]: next(venue[list]) };
-        return regionAroundEach({ ...plan, footprint }, "rooms");
+        return regionAroundEach({ ...plan, footprint }, "rooms", this.grow);
       },
       geometry,
     );

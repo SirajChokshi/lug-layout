@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -13,6 +14,8 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -88,6 +91,7 @@ it("runs two-finger pinches and pans through the input controller without alloca
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const camera = new TotallingCamera(container.get(SCENE_BACKEND), container.get(PLAN_SERVICE));
   const input = new InputController(
     container.get(EDITOR),
