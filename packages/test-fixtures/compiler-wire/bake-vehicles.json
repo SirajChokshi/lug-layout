@@ -1,19 +1,25 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [72723,48],
+      "bogieInstances": [69935,48],
       "columnBottom": [4707,780],
       "columnTop": [5487,780],
       "flat": [4707,0],
       "footingCell": [6267,0],
       "footingInstance": [6267,0],
       "footprint": [4707,0],
-      "partBoxes": [22763,49488],
-      "partCell": [6267,8248],
-      "partInstance": [14515,8248],
+      "partAims": [69463,0],
+      "partBoxes": [21963,47088],
+      "partCell": [6267,7848],
+      "partInstance": [14115,7848],
+      "partSurfaceIndices": [69051,0],
+      "partSurfaceInstanceMatrix": [69463,0],
+      "partSurfaceInstanceMesh": [69051,412],
+      "partSurfaceMeshes": [69051,0],
+      "partSurfaceVertices": [69051,0],
       "unenclosed": [4707,0],
-      "vehicleBody": [72359,364],
-      "visibleBits": [72251,108]
+      "vehicleBody": [69571,364],
+      "visibleBits": [69463,108]
     },
     "cover": {
       "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-970.0,-60.0],"size":[65,6]},
