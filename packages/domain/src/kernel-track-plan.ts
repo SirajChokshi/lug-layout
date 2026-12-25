@@ -3,6 +3,7 @@ import {
   PLAN_ASK_FINDINGS,
   PLAN_ASK_PLACE,
   PLAN_ASK_REACH,
+  PLAN_TRACK_CROSSES_PLAN_EDGE,
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
@@ -18,12 +19,14 @@ type PlanCoverage = KernelPlanRegion["coverage"];
 const outlines: KernelPlanOutline[] = [];
 const region = {
   room: { minX: -1e300, minZ: -1e300, maxX: 1e300, maxZ: 1e300 },
+  walls: null as PlanCoverage | null,
   obstacleEdges: new Float64Array(0),
   coverage: { surfaceEdges: new Float64Array(0), reachLdu: 0 } as KernelPlanRegion["coverage"],
   seams: { edges: new Float64Array(0) as Float64Array<ArrayBufferLike> },
   reach: null as KernelPlanRegion["reach"],
 };
 const EMPTY = new Float64Array(0);
+const NO_TABLES = { surfaceEdges: EMPTY, reachLdu: 0 };
 const regions: KernelPlanRegion[] = [region];
 function trackPlanEngine(coverage: PlanCoverage): LayoutKernel {
   const kernel = coverageKernelOf(coverage).kernel;
@@ -35,15 +38,36 @@ function regionOf(
   coverage: KernelPlanRegion["coverage"],
   seams: Float64Array,
   reach: KernelPlanRegion["reach"],
+  walls: PlanCoverage | null = null,
 ): ReadonlyArray<KernelPlanRegion> {
   region.coverage = coverage;
   region.seams.edges = seams;
   region.reach = reach;
+  region.walls = walls;
   return regions;
 }
 
-function outlineOf(outline: TrackOutline): void {
+function runOutline(
+  kernel: LayoutKernel,
+  outline: TrackOutline,
+  asked: ReadonlyArray<KernelPlanRegion>,
+  ask: number,
+  box: Float64Array | null = null,
+): Int32Array {
   outlines[0] = outline.kernelOutline();
+  kernel.trackPlanOpen(outlines, 1, 1, asked, ask);
+  outline.writeKernelPiece(
+    kernel.trackPlanWords,
+    kernel.trackPlanPieceWord,
+    kernel.trackPlanFloats,
+    kernel.trackPlanPieceFloat,
+  );
+  if (box !== null) {
+    for (let k = 0; k < PLAN_PIECE_FLOATS; k++) {
+      kernel.trackPlanFloats[kernel.trackPlanPieceFloat + k] = box[k] ?? Number.NaN;
+    }
+  }
+  return kernel.trackPlanRun();
 }
 
 export function outlinePlanFindings(
@@ -51,16 +75,15 @@ export function outlinePlanFindings(
   coverage: PlanCoverage,
   seams: Float64Array,
 ): number {
-  const kernel = trackPlanEngine(coverage);
-  outlineOf(outline);
-  kernel.trackPlanOpen(outlines, 1, 1, regionOf(coverage, seams, null), PLAN_ASK_FINDINGS);
-  outline.writeKernelPiece(
-    kernel.trackPlanWords,
-    kernel.trackPlanPieceWord,
-    kernel.trackPlanFloats,
-    kernel.trackPlanPieceFloat,
-  );
-  return (kernel.trackPlanRun()[0] ?? 0) & PLAN_TRACK_MEETS_OR_OFF;
+  const asked = regionOf(coverage, seams, null);
+  const found = runOutline(trackPlanEngine(coverage), outline, asked, PLAN_ASK_FINDINGS);
+  return (found[0] ?? 0) & PLAN_TRACK_MEETS_OR_OFF;
+}
+
+export function outlineCrossesWalls(outline: TrackOutline, walls: PlanCoverage): boolean {
+  const asked = regionOf(NO_TABLES, EMPTY, null, walls);
+  const found = runOutline(trackPlanEngine(walls), outline, asked, PLAN_ASK_FINDINGS);
+  return ((found[0] ?? 0) & PLAN_TRACK_CROSSES_PLAN_EDGE) !== 0;
 }
 
 export function outlineSeamFindings(
@@ -68,33 +91,19 @@ export function outlineSeamFindings(
   coverage: PlanCoverage,
   seams: Float64Array,
 ): Int32Array {
-  const kernel = trackPlanEngine(coverage);
-  outlineOf(outline);
-  kernel.trackPlanOpen(outlines, 1, 1, regionOf(coverage, seams, null), PLAN_ASK_SEAMS);
-  outline.writeKernelPiece(
-    kernel.trackPlanWords,
-    kernel.trackPlanPieceWord,
-    kernel.trackPlanFloats,
-    kernel.trackPlanPieceFloat,
-  );
-  return kernel.trackPlanRun();
+  const asked = regionOf(coverage, seams, null);
+  return runOutline(trackPlanEngine(coverage), outline, asked, PLAN_ASK_SEAMS);
 }
 
 export function outlineOutOfReach(
   coverage: PlanCoverage,
   reach: NonNullable<KernelPlanRegion["reach"]>,
   outline: TrackOutline,
+  box: Float64Array,
 ): boolean {
+  const asked = regionOf(coverage, EMPTY, reach);
   const kernel = trackPlanEngine(coverage);
-  outlineOf(outline);
-  kernel.trackPlanOpen(outlines, 1, 1, regionOf(coverage, EMPTY, reach), PLAN_ASK_REACH);
-  outline.writeKernelPiece(
-    kernel.trackPlanWords,
-    kernel.trackPlanPieceWord,
-    kernel.trackPlanFloats,
-    kernel.trackPlanPieceFloat,
-  );
-  return (kernel.trackPlanRun()[0] ?? 0) !== 0;
+  return (runOutline(kernel, outline, asked, PLAN_ASK_REACH, box)[0] ?? 0) !== 0;
 }
 
 export function rectsOutOfReach(
@@ -130,6 +139,7 @@ const tableCoverage = { surfaceEdges: placeTable, reachLdu: 0 };
 const obstacleCoverage = { surfaceEdges: NO_EDGES, reachLdu: 0 };
 const placeRegion = {
   room: { minX: -1e300, minZ: -1e300, maxX: 1e300, maxZ: 1e300 },
+  walls: null,
   obstacleEdges: NO_EDGES,
   coverage: tableCoverage as KernelPlanRegion["coverage"],
   seams: { edges: NO_EDGES as Float64Array<ArrayBufferLike> },
@@ -144,19 +154,10 @@ function outlinePlace(
   at: number,
   asTable: boolean,
 ): number {
-  const kernel = trackPlanEngine(engine);
   for (let k = 0; k < 4; k++) placeTable[k] = rect[at + k] ?? Number.NaN;
-  outlineOf(outline);
   placeRegion.coverage = asTable ? tableCoverage : obstacleCoverage;
   placeRegion.obstacleEdges = asTable ? NO_EDGES : placeTable;
-  kernel.trackPlanOpen(outlines, 1, 1, placeRegions, PLAN_ASK_PLACE);
-  outline.writeKernelPiece(
-    kernel.trackPlanWords,
-    kernel.trackPlanPieceWord,
-    kernel.trackPlanFloats,
-    kernel.trackPlanPieceFloat,
-  );
-  return kernel.trackPlanRun()[0] ?? 0;
+  return runOutline(trackPlanEngine(engine), outline, placeRegions, PLAN_ASK_PLACE)[0] ?? 0;
 }
 
 export function outlineLiesOn(

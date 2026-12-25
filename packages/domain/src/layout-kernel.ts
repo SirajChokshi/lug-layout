@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 44;
+export const LAYOUT_PROTOCOL = 45;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -517,7 +517,7 @@ const PLAN_OUTLINE_HEADER_WORDS = 3;
 const PLAN_EDGE_WORDS = 3;
 const PLAN_POINT_FLOATS = 2;
 const PLAN_RECT_FLOATS = 4;
-const PLAN_REGION_HEADER_WORDS = 5;
+const PLAN_REGION_HEADER_WORDS = 6;
 const PLAN_REGION_LIMITS = 2;
 const PLAN_LINE_FLOATS = 4;
 const PLAN_SEAM_FLOATS = 5;
@@ -561,6 +561,7 @@ interface KernelPlanRect {
 
 export interface KernelPlanRegion {
   readonly room: KernelPlanRect;
+  readonly walls: { readonly surfaceEdges: Float64Array } | null;
   readonly obstacleEdges: Float64Array;
   readonly coverage: { readonly surfaceEdges: Float64Array; readonly reachLdu: number };
   readonly seams: { readonly edges: Float64Array };
@@ -2422,7 +2423,8 @@ export class LayoutKernel {
         region.coverage.surfaceEdges.length +
         region.obstacleEdges.length +
         (region.seams.edges.length / PLAN_SEAM_FLOATS) * PLAN_LINE_FLOATS +
-        (region.reach?.free.length ?? 0);
+        (region.reach?.free.length ?? 0) +
+        (region.walls?.surfaceEdges.length ?? 0);
     }
     this.exports.brr_layout_words(words);
     this.exports.brr_layout_floats(floats);
@@ -2478,6 +2480,8 @@ export class LayoutKernel {
       staged[cursor[0]++] = region.seams.edges.length / PLAN_SEAM_FLOATS;
       staged[cursor[0]++] = free.length / PLAN_LINE_FLOATS;
       staged[cursor[0]++] = region.reach === null ? 0 : 1;
+      const walls = region.walls?.surfaceEdges ?? NO_PLAN_FLOATS;
+      staged[cursor[0]++] = walls.length / PLAN_RECT_FLOATS;
       const { room } = region;
       planes[cursor[1]++] = room.minX;
       planes[cursor[1]++] = room.minZ;
@@ -2494,6 +2498,7 @@ export class LayoutKernel {
       for (let k = 0; k < seams.length; k += PLAN_SEAM_FLOATS) {
         for (let j = 0; j < PLAN_LINE_FLOATS; j++) planes[cursor[1]++] = seams[k + j] ?? 0;
       }
+      for (let k = 0; k < walls.length; k++) planes[cursor[1]++] = walls[k] ?? 0;
     }
     cursor[2] = words;
     cursor[3] = floats;
