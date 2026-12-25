@@ -17,9 +17,9 @@ pub mod miss;
 pub mod model_ends;
 #[cfg(feature = "layout")]
 pub mod network;
+pub mod outer_loop;
 #[cfg(feature = "facts")]
 pub mod pier_course;
-pub mod outer_loop;
 pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
