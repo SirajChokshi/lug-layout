@@ -5,6 +5,10 @@ pub const PLATE_SIXTEENTHS: i32 = PLATE_LDU * SIXTEENTHS_PER_LDU;
 
 pub const REACH_SIXTEENTHS: i32 = 1 << 30;
 
+pub const fn sixteenths(ldu: i32) -> i32 {
+    ldu * SIXTEENTHS_PER_LDU
+}
+
 pub fn sixteenths_within_reach(units: i32, sixteenths_per_unit: i32) -> Option<i32> {
     units
         .checked_mul(sixteenths_per_unit)
@@ -65,6 +69,8 @@ mod tests {
 
     #[test]
     fn measures_the_canonical_units_in_sixteenths() {
+        assert_eq!(sixteenths(STUD_LDU), STUD_SIXTEENTHS);
+        assert_eq!(sixteenths(PLATE_LDU), PLATE_SIXTEENTHS);
         assert_eq!(BRICK_LDU, 3 * PLATE_LDU);
         assert_eq!(CHUNK_LDU, 32 * STUD_LDU);
     }
