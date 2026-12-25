@@ -1,18 +1,13 @@
-import {
-  ASSET_FETCHER,
-  PART_BUNDLE_LOADER,
-  type IAssetFetcher,
-  type PartBundle,
-} from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type PartBundle } from "@brr/catalog";
 import { STUD_LDU, pose16, zeta16, type Pose16 } from "@brr/math";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import * as v8 from "node:v8";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
@@ -20,7 +15,6 @@ const onKernel = () => kernel;
 
 v8.setFlagsFromString("--no-turbo-inlining");
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
 const STRAIGHT_STUDS = 16;
 const LINE_STRAIGHTS = 8;
@@ -34,23 +28,12 @@ const STUDS_TRACED = MEASURED_TRACES * TRACE_SWEEPS * (TRACE_TO_STUDS - TRACE_FR
 const ALLOCATION_SAMPLING_BYTES = 1_024;
 const TIMEOUT_MS = 300_000;
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 let bundle: PartBundle;
 
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");

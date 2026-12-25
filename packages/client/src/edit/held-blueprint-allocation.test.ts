@@ -214,28 +214,22 @@ it("checks a double oval just laid on a user's own table against what it laid wi
   }).toEqual({ snaps: true, onLaid: [true], windows: QUIET_WINDOWS });
 }, 240_000);
 
-it("checks a crossover dropped beside a crossover just laid into a user's double oval against what it laid without allocating, with inlining off, across the drops it snaps to", async () => {
+it("tells a crossover dropped beside the one just laid into a user's double oval from one held free over the oval, without allocating, with inlining off, across the snaps each moves through", async () => {
   const { editor, backend, session, points } = await crossoverJustLaid();
-  const samples = sampled(editor, backend, session, points, { insertion: true, onLaid: true });
-
-  const windows = windowsPerSnapChange(session, samples);
+  const measured = (wanted: WantedSnap) => {
+    const samples = sampled(editor, backend, session, points, wanted);
+    return {
+      snaps: samples.length >= MIN_SNAPS,
+      onLaid: verdicts(session, samples),
+      windows: windowsPerSnapChange(session, samples),
+    };
+  };
 
   expect({
-    snaps: samples.length >= MIN_SNAPS,
-    onLaid: verdicts(session, samples),
-    windows,
-  }).toEqual({ snaps: true, onLaid: [true], windows: QUIET_WINDOWS });
-}, 240_000);
-
-it("finds a crossover held free over a user's double oval blocked by the oval, not by the crossover just laid, without allocating, with inlining off, across the snaps it moves through", async () => {
-  const { editor, backend, session, points } = await crossoverJustLaid();
-  const samples = sampled(editor, backend, session, points, { insertion: false, onLaid: false });
-
-  const windows = windowsPerSnapChange(session, samples);
-
-  expect({
-    snaps: samples.length >= MIN_SNAPS,
-    onLaid: verdicts(session, samples),
-    windows,
-  }).toEqual({ snaps: true, onLaid: [false], windows: QUIET_WINDOWS });
+    droppedIn: measured({ insertion: true, onLaid: true }),
+    heldFree: measured({ insertion: false, onLaid: false }),
+  }).toEqual({
+    droppedIn: { snaps: true, onLaid: [true], windows: QUIET_WINDOWS },
+    heldFree: { snaps: true, onLaid: [false], windows: QUIET_WINDOWS },
+  });
 }, 240_000);

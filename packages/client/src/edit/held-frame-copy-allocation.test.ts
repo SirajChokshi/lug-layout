@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import type {
   BlueBrickLayout,
@@ -15,7 +15,6 @@ import type { BundleLod } from "@brr/schema/bundle";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import {
@@ -27,9 +26,9 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CANVAS_WIDTH_PX = 64;
 const CANVAS_HEIGHT_PX = 480;
 const OPEN_TABLE_X = 2_560;
@@ -43,17 +42,6 @@ const COPY_PREFIX = "my-suitcase at ";
 const ZERO_WINDOWS = Array.from({ length: WINDOWS }, () => ({ young: 0, old: 0, collections: 0 }));
 
 type CopyImport = "builds" | "refused" | "neverFinishes";
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class RestCopyImporter implements IModelImporter {
   cancelImports(): void {}
@@ -154,7 +142,7 @@ async function startEditor(copy: CopyImport) {
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);

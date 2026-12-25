@@ -3,6 +3,7 @@ import {
   VIEW_PLAN_HALF_HEIGHT,
   type BackendInfo,
   type BufferMemory,
+  type GroundSettings,
   type ISceneBackend,
   type RebaseEvent,
 } from "@brr/render";
@@ -30,7 +31,7 @@ export class ViewRecordingBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-  setGround(): void {}
+  setGround(_ground: GroundSettings | null): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
