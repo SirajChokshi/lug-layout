@@ -1,6 +1,7 @@
 import { isRot90, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
 import {
   PROBE_RAYS,
@@ -11,7 +12,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 41;
+export const LAYOUT_PROTOCOL = 42;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -260,6 +261,7 @@ export const STAGED_SECTION_FLOATS = 2;
 export const STAGED_FACE_WORDS = 7;
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
+const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -1171,7 +1173,7 @@ export interface FaceColumns {
   readonly axis: ArrayLike<number>;
 }
 
-export interface KernelShapes {
+export interface KernelShapes extends TwinProfiles {
   readonly count: number;
   caps(shape: number): number;
   slides(shape: number): boolean;
@@ -1181,6 +1183,28 @@ export interface KernelShapes {
   internedCode(section: number): number;
   internedSize(section: number): number;
   span(section: number): number;
+}
+
+const TWIN_PROFILE_WORDS = 7;
+const twinBits = new DataView(new ArrayBuffer(8));
+
+function twinDouble(rows: Int32Array, at: number): number {
+  twinBits.setInt32(0, rows[at] ?? 0, true);
+  twinBits.setInt32(4, rows[at + 1] ?? 0, true);
+  return twinBits.getFloat64(0, true);
+}
+
+function readTwinProfiles(shapes: KernelShapes, first: number, rows: Int32Array): void {
+  if (!shapes.twin) return;
+  for (let k = 0; k < shapes.count - first; k++) {
+    const at = k * TWIN_PROFILE_WORDS;
+    const head = rows[at] ?? 0;
+    const directionless = (head & 1) === 1;
+    const role = (head & 2) !== 0 ? (head >>> 8) & 0xff : -1;
+    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 4) : 0;
+    const family = directionless ? `${rows[at + 6] ?? 0}:${rows[at + 5] ?? 0}` : "";
+    shapes.twin(first + k, axes, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
+  }
 }
 
 export interface StagedShapeCounts {
@@ -1204,7 +1228,7 @@ export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number)
     words[at] = i;
     words[at + 1] = faces.shape[i] ?? 0;
     words[at + 2] = faces.gender[i] ?? 0;
-    words[at + 3] = axis;
+    words[at + 3] = axis >= AXIS_CODES ? axis - AXIS_CODES : axis;
     words[at + 4] = faces.origin[origin] ?? 0;
     words[at + 5] = faces.origin[origin + 1] ?? 0;
     words[at + 6] = faces.origin[origin + 2] ?? 0;
@@ -1902,6 +1926,7 @@ export class LayoutKernel {
   private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
   private mirrored: KernelShapes | null = null;
+  private followed: TwinProfiles | null = null;
   private shapesSent = 0;
 
   constructor(private readonly exports: LayoutExports) {
@@ -1932,6 +1957,11 @@ export class LayoutKernel {
   }
 
   mirror(shapes: KernelShapes): void {
+    if (this.followed !== shapes) {
+      this.followed = shapes;
+      shapes.follow?.(() => this.mirror(shapes));
+      return;
+    }
     if (this.mirrored !== shapes) {
       if (this.mirrored !== null) {
         throw new Error("the layout module already mirrors another table of snap shapes");
@@ -1952,6 +1982,13 @@ export class LayoutKernel {
     );
     if (status !== shapes.count) throw this.failure(status);
     this.shapesSent = shapes.count;
+    readTwinProfiles(shapes, first, this.rows(counts.shapes * TWIN_PROFILE_WORDS));
+  }
+
+  follow(shapes: KernelShapes | TwinProfiles): void {
+    if (this.followed === shapes) return;
+    this.followed = shapes;
+    shapes.follow(() => this.mirror(shapes));
   }
 
   partUnload(part: number): "unloaded" | "placed" | "unknown" {
@@ -2978,7 +3015,7 @@ export class LayoutKernel {
       words[w++] = model.origin[i * 3] ?? 0;
       words[w++] = model.origin[i * 3 + 1] ?? 0;
       words[w++] = model.origin[i * 3 + 2] ?? 0;
-      words[w++] = model.axis[i] ?? 0;
+      words[w++] = (model.axis[i] ?? 0) % AXIS_CODES;
       words[w++] = model.gender[i] ?? 0;
       words[w++] = model.source[i] ?? 0;
       words[w++] = model.status[i] ?? 0;
