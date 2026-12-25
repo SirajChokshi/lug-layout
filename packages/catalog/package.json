@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./asset-retry": "./src/asset-retry.ts",
+    "./bundle-file-reads-once": "./src/bundle-file-reads-once.test-support.ts",
     "./colors": "./src/colors.ts",
     "./connector-license": "./src/connector-license.ts",
     "./connector-records": "./src/connector-records.ts",

@@ -5,7 +5,7 @@ import {
   ConnectorRecordFile,
   type UnreadableConnector,
 } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { bundleFileReads } from "./bundle-file-reads.ts";
 
 export interface PartConnectors {
   readonly count: number;
@@ -47,7 +47,7 @@ export function packedConnectorJson(readJson: ReadJson, packs: ConnectorIndexPat
     const loaded = await Promise.all(
       ConnectorPackage.options.map(async (pkg) => {
         const path = packs[pkg];
-        const pack = decodedOrThrow(decode(ConnectorPackFile, await readJson(path)), path);
+        const pack = bundleFileReads().decoded(ConnectorPackFile, await readJson(path), path);
         if (pack.package !== pkg) throw new Error(`${path} packs ${pack.package}, not ${pkg}`);
         return Object.entries(pack.files).map(
           ([file, json]) => [`${directoryOf(path)}${file}`, json] as const,
@@ -169,12 +169,12 @@ export class ConnectorRecords {
   }
 
   private async index(path: string): Promise<ConnectorIndexFile> {
-    return decodedOrThrow(decode(ConnectorIndexFile, await this.readJson(path)), path);
+    return bundleFileReads().decoded(ConnectorIndexFile, await this.readJson(path), path);
   }
 
   private async record(indexPath: string, file: string): Promise<ConnectorRecordFile> {
     const path = `${directoryOf(indexPath)}${file}`;
-    return decodedOrThrow(decode(ConnectorRecordFile, await this.readJson(path)), path);
+    return bundleFileReads().decoded(ConnectorRecordFile, await this.readJson(path), path);
   }
 
   async connectivityAttribution(): Promise<PackageAttribution> {
