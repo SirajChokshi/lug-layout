@@ -298,6 +298,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
+  [REASON.planFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a plan file: open it with Open plan file in the Plan panel, or add it with File > Add a world or plan file to this world…`,
   [REASON.importRunning]: "an import is still running",
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
@@ -543,6 +545,7 @@ const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
   REASON.numberedName,
   REASON.notAModelFile,
   REASON.worldFile,
+  REASON.planFile,
   REASON.importCancelled,
 ]);
 
