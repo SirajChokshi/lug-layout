@@ -431,6 +431,15 @@ function sameBlock(a: TrainBlock | null, b: TrainBlock | null): boolean {
   return a.train === b.train && a.piece === b.piece && a.proved === b.proved;
 }
 
+function boxRect(box: Float64Array, offset: number): LduRect {
+  return {
+    minX: box[offset + BOX_MIN_X] ?? Number.NaN,
+    minZ: box[offset + BOX_MIN_Z] ?? Number.NaN,
+    maxX: box[offset + BOX_MAX_X] ?? Number.NaN,
+    maxZ: box[offset + BOX_MAX_Z] ?? Number.NaN,
+  };
+}
+
 function placementOf(
   rows: PlanRows,
   row: number,
@@ -438,7 +447,6 @@ function placementOf(
   connections: ConnectionCheck | null,
   describe: ElementsDescriber | null,
 ): PlanPlacement {
-  const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
   const ref = rows.refOf(row);
@@ -462,12 +470,7 @@ function placementOf(
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
     realElements: describe === null ? null : describe(ref),
-    box: {
-      minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
-      minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
-      maxX: rows.box[at + BOX_MAX_X] ?? Number.NaN,
-      maxZ: rows.box[at + BOX_MAX_Z] ?? Number.NaN,
-    },
+    box: boxRect(rows.box, row * BOX_STRIDE),
   };
 }
 
@@ -604,17 +607,37 @@ export class PlanEvaluation {
   }
 
   tablesUnder(region: number, row: number): ReadonlyArray<string> {
+    return this.tablesMeeting(region, row, this.footingOf(row));
+  }
+
+  tablesHolding(region: number, row: number): ReadonlyArray<string> {
+    return this.tablesMeeting(region, row, this.standingOf(row));
+  }
+
+  private tablesMeeting(
+    region: number,
+    row: number,
+    standing: ReadonlyArray<LduRect>,
+  ): ReadonlyArray<string> {
     const { rows } = this;
     const laid = rows.outline[row] ?? null;
     const tracks = laid === null ? (rows.carried[row]?.outlines ?? []) : [laid];
-    const footing = this.footingOf(row);
     return this.context(region)
       .tables.filter(
         ({ surface }) =>
-          footing.some((rect) => rectsOverlap(rect, surface)) ||
+          standing.some((rect) => rectsOverlap(rect, surface)) ||
           tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
       )
       .map((table) => table.id);
+  }
+
+  private standingOf(row: number): ReadonlyArray<LduRect> {
+    const { rows } = this;
+    const footing = this.footingOf(row);
+    if (footing.length > 0 || rows.outline[row]) return footing;
+    const carried = rows.carried[row] ?? null;
+    if (carried === null) return [boxRect(rows.box, row * BOX_STRIDE)];
+    return carried.bodyBox === null ? [] : [boxRect(carried.bodyBox, 0)];
   }
 
   private footingOf(row: number): ReadonlyArray<LduRect> {

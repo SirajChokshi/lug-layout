@@ -765,7 +765,7 @@ export class PlanService implements IPlanService {
     if (evaluation.unchecked() || evaluation.unmeasuredCount(index) > 0) return null;
     const standing: PlacementKey[] = [];
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      const [under, other] = evaluation.tablesUnder(index, row);
+      const [under, other] = evaluation.tablesHolding(index, row);
       if (under === tableId && other === undefined) standing.push(rows.keyOf(row));
     }
     return standing;

@@ -2091,7 +2091,7 @@ const NO_PART_INSTANCES: PartInstances = {
 };
 const TRIED_TRACK_JOIN_SHIFTS = 2;
 
-type GroupAction = "turn" | "move" | "delete" | "replace";
+type GroupAction = "turn" | "move" | "carry" | "delete" | "replace";
 
 type GroupLift =
   | { readonly kind: "lifted"; readonly placement: GroupPlacement }
@@ -2324,6 +2324,7 @@ const PINS_STARTING: PinOffers = {
 const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
   turn: "turning",
   move: "moving",
+  carry: "moving",
   delete: "deleting",
   "take-out": "taking out",
   replace: "replacing",
@@ -2332,6 +2333,7 @@ const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
 const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
   turn: "turning it",
   move: "moving it",
+  carry: "moving it",
   delete: "deleting it",
   "take-out": "taking it out",
   replace: "replacing it",
@@ -2352,6 +2354,7 @@ export type VehicleEnd = "front" | "rear";
 const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
   turn: "turn",
   move: "move",
+  carry: "move",
   delete: "delete",
   replace: "replace",
 };
@@ -3142,6 +3145,7 @@ function remedy(action: BlockAction, other: string): string {
       return `Move or delete ${other} first.`;
     case "turn":
     case "move":
+    case "carry":
     case "replace":
       return `Select ${other} too to take it along.`;
     default: {
@@ -12476,7 +12480,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const locked = this.lockedStanding(standing);
-    const edit = keys === null || locked !== null ? null : this.groupEdit(standing, "move");
+    const edit = keys === null || locked !== null ? null : this.groupEdit(standing, "carry");
     const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
     const refusal = placement?.refusal ?? null;
     if (!edit || !placement || refusal) {
@@ -16699,7 +16703,7 @@ export class Editor implements IEditor, IEditedWorld {
     const riding = this.ridingTrains(trains, models, pieces, action);
     return {
       action,
-      models: this.modelMembers(models),
+      models: this.modelMembers(models, action === "carry"),
       pieces,
       exempt,
       placedRoads: this.roadsWithout(exempt),
@@ -16968,8 +16972,11 @@ export class Editor implements IEditor, IEditedWorld {
     return owner === null ? pose : { ...pose, owner };
   }
 
-  private modelMembers(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<ModelMember> {
-    const components = this.joinedComponents(chosen);
+  private modelMembers(
+    chosen: ReadonlyArray<PlacedModel>,
+    withResting = false,
+  ): ReadonlyArray<ModelMember> {
+    const components = this.joinedComponents(chosen, withResting);
     return chosen.map((model, index) => ({
       model,
       placeable: model.placeable,
@@ -16978,7 +16985,10 @@ export class Editor implements IEditor, IEditedWorld {
     }));
   }
 
-  private joinedComponents(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<number> {
+  private joinedComponents(
+    chosen: ReadonlyArray<PlacedModel>,
+    withResting = false,
+  ): ReadonlyArray<number> {
     const parent = chosen.map((_, index) => index);
     const root = (index: number): number => {
       let at = index;
@@ -17006,6 +17016,15 @@ export class Editor implements IEditor, IEditedWorld {
         }
       });
     });
+    if (withResting) {
+      const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
+      chosen.forEach((model, i) => {
+        for (const under of this.restsOn(model)) {
+          const j = indexOf.get(under);
+          if (j !== undefined) parent[root(i)] = root(j);
+        }
+      });
+    }
     return parent.map((_, index) => root(index));
   }
 
@@ -17539,6 +17558,11 @@ export class Editor implements IEditor, IEditedWorld {
       rider.pose,
       rider.searchId,
     );
+  }
+
+  private restsOn(model: PlacedModel): ReadonlyArray<number> {
+    const searchId = this.searchIds.get(model.id);
+    return searchId === undefined ? [] : this.carriersOf(this.riderOf(searchId));
   }
 
   private laidSupportsOf(pieces: ReadonlyArray<PieceMember>): ReadonlyArray<LaidSupport> {

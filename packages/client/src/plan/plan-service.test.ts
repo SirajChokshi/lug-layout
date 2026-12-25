@@ -22,6 +22,8 @@ import {
   TRACK_OPEN_END,
   TRACK_REVERSING,
   type PieceBox,
+  type PlacementKey,
+  type PlanShape,
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
@@ -127,6 +129,45 @@ function baseplateWithBox(box: WorldBox): PlanModelSource {
     meetings: NO_MEETINGS,
   };
 }
+
+const HUT_SHAPE: PlanShape = {
+  footing: Float64Array.of(-40, -20, 40, 20),
+  occupancy: Float64Array.of(-60, -40, 60, 40),
+};
+const ON_TYRES_SHAPE: PlanShape = { ...HUT_SHAPE, footing: new Float64Array(0) };
+
+function standingAt(slot: number, x: number, shape: PlanShape): PlanModelSource {
+  return {
+    ...baseplateWithBox({ minX: x - 60, minY: 0, minZ: 280, maxX: x + 60, maxY: 96, maxZ: 360 }),
+    id: slot,
+    order: slot,
+    handle: { chunkKey: 5, slot, x, z: 320, name: null },
+    shape,
+  };
+}
+
+const slotOf = ({ slot }: PlacementKey): number => slot;
+
+it("counts a user's truck on its tyres, which seats on no stud, as standing where its box is: on the one table under it, and on neither alone once the box crosses the seam its footing would keep clear of", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 320, HUT_SHAPE),
+    standingAt(2, 640, ON_TYRES_SHAPE),
+    standingAt(3, 1230, HUT_SHAPE),
+    standingAt(4, 1230, ON_TYRES_SHAPE),
+    standingAt(5, 1920, ON_TYRES_SHAPE),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+
+  expect([tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf))).toEqual([
+    [1, 2, 3],
+    [5],
+  ]);
+});
 
 it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
   const { plans, backend } = planService();

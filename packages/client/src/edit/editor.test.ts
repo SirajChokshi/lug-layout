@@ -26255,6 +26255,50 @@ it("drops the selection an undo made when the table is dragged again with what s
   expect(layoutState(editor).poses).toEqual([`${BASEPLATE} 960 320 0 0`]);
 }, 120_000);
 
+const MY_TRUCK_ON_TYRES = usersBricks("my-truck-on-tyres.ldr", [
+  "1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3034.dat",
+  "1 4 0 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  ...[-40, 40].flatMap((z) => [
+    `1 0 0 8 ${z} 1 0 0 0 1 0 0 0 1 4600.dat`,
+    `1 0 -31 13 ${z} 0 0 1 0 1 0 -1 0 0 3641.dat`,
+    `1 0 31 13 ${z} 0 0 1 0 1 0 -1 0 0 3641.dat`,
+  ]),
+]);
+const MY_TILED_STREET = usersBricks(
+  "my-tiled-street.ldr",
+  [-40, 0, 40].flatMap((z) => [
+    `1 4 0 -24 ${z} 1 0 0 0 1 0 0 0 1 3001.dat`,
+    `1 7 0 -32 ${z} 1 0 0 0 1 0 0 0 1 87079.dat`,
+  ]),
+);
+
+it("takes a user's trucks along when their table is dragged, one on its tyres on the bare table and one parked on a street of tiles, which holds it by no stud", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const truck = await importUserFile(editor, "my-truck-on-tyres.ldr", MY_TRUCK_ON_TYRES);
+  const street = await importUserFile(editor, "my-tiled-street.ldr", MY_TILED_STREET);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(truck, 960, 320);
+  await place(street, 320, 320);
+  await place(truck, 320, 320);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const { poses } = layoutState(editor);
+  tableDragger(editor, backend, plans, planId)(160, 960);
+
+  expect(poses).toHaveLength(3);
+  expect(saidLast(container.get(OUTCOMES))).toEqual({
+    status: "applied",
+    headline: "Moved 1 table and 3 models",
+    detail: null,
+  });
+  expect(layoutState(editor).poses).toEqual(
+    poses.map((pose) => shiftedLayoutPose(pose, 160, 0)).toSorted(),
+  );
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);
