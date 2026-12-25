@@ -42094,7 +42094,7 @@ it("keeps the zoom a builder took in Play when they click the train they already
   const restingDistance = async () => {
     await frame();
     for (let glide = 0; glide < 2; glide++) camera.frame((now += CAMERA_SETTLES_MS));
-    return Math.round(camera.storedView().distance);
+    return Math.round(camera.savedView().distance);
   };
   const clickTrain = (index: number) => {
     const train = play.snapshot().trains[index];
