@@ -14,7 +14,7 @@ use crate::measured_piece::{
     MeasuredReason,
 };
 use crate::moves::moved_target;
-use crate::rail_profile::{measure_rail_profile, RailProfile};
+use crate::rail_profile::{measure_rail_profile, rail_top_above_underside, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::stud_surface::stud_surface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
@@ -972,7 +972,7 @@ fn wire_route(from: usize, to: usize, path: &FittedPath) -> Value {
     })
 }
 
-fn wire_piece(piece: &BuiltPiece) -> Value {
+fn wire_piece(piece: &BuiltPiece, tree: &PlacementTree) -> Value {
     json!({
         "title": piece.title,
         "kind": piece.kind.name(),
@@ -987,6 +987,7 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
         "routes": piece.routes.iter().map(|route| wire_route(route.from, route.to, &route.path)).collect::<Vec<_>>(),
         "size": built_size(piece),
         "partFrame": part_frame(&piece.part_frame),
+        "railTopAboveUndersideLdu": rail_top_above_underside(tree, &piece.rail_top_y),
     })
 }
 
@@ -1008,7 +1009,7 @@ fn measured_connector(end: &MeasuredEndResult) -> Value {
     connector
 }
 
-fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
+fn measured_wire_piece(title: &str, piece: &MeasuredPiece, tree: &PlacementTree) -> Value {
     json!({
         "title": title,
         "kind": PieceKind::Curve.name(),
@@ -1017,6 +1018,7 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
         "routes": [wire_route(0, 1, &piece.path)],
         "size": measured_size(piece),
         "partFrame": part_frame(&piece.part_frame),
+        "railTopAboveUndersideLdu": rail_top_above_underside(tree, &piece.rail_top_y),
     })
 }
 
@@ -1065,7 +1067,8 @@ fn measured_import<L: Library>(
             None => row["refusal"] = json!(measured_refusal(&outcome.reason)),
             Some(piece) => {
                 let source = part_source(geometry.library, part).unwrap_or("");
-                row["piece"] = measured_wire_piece(&header_of(source).shown_title(part), &piece);
+                row["piece"] =
+                    measured_wire_piece(&header_of(source).shown_title(part), &piece, tree);
                 row["system"] = json!({ "own": part });
             }
         },
@@ -1124,7 +1127,7 @@ fn import_part<L: Library>(
             None
         }
         Ok((piece, shapes)) => {
-            row["piece"] = wire_piece(&piece);
+            row["piece"] = wire_piece(&piece, &faces.tree);
             rides.then_some((piece, shapes))
         }
     };
