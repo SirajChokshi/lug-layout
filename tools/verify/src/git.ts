@@ -141,7 +141,12 @@ export function inputHashes(commit: string): (step: Step) => string {
   };
 }
 
+function scopeOfMainsRun(): Scope {
+  return parseScope(output("node", [RUN_SCOPE_CLI]));
+}
+
 export function changeBetween(base: string, head: string, whole = false): Change {
   const files = filesChanged(base, head);
-  return { base, files, scope: runScope(files, base), specs: specsAt(head), whole };
+  const scope = whole ? scopeOfMainsRun() : runScope(files, base);
+  return { base, files, scope, specs: specsAt(head), whole };
 }
