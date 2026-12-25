@@ -75,7 +75,7 @@ export interface PartShapeAsset {
   readonly producedColor: number | undefined;
   readonly producedColors: ProducedColors | undefined;
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint16Array;
+  readonly studColors: Uint32Array;
   readonly studMatrices: Float32Array;
   readonly technic: PartTechnic | null;
   readonly rolling: PartRolling | null;
