@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 46;
+export const LAYOUT_PROTOCOL = 47;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -682,6 +682,7 @@ export interface LayoutExports {
   readonly brr_layout_track_plan: Call;
   readonly brr_layout_track_branch_side: Call;
   readonly brr_layout_track_straight_run: Call;
+  readonly brr_layout_track_descent: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -851,6 +852,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_plan",
   "brr_layout_track_branch_side",
   "brr_layout_track_straight_run",
+  "brr_layout_track_descent",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1044,6 +1046,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_plan: take("brr_layout_track_plan"),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
+    brr_layout_track_descent: take("brr_layout_track_descent"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1455,6 +1458,24 @@ export interface KernelKit {
   readonly minLengthLdu: number;
   readonly basisX: ArrayLike<number>;
   readonly basisZ: ArrayLike<number>;
+}
+
+const DESCENT_CANDIDATES = 3;
+const NO_DESCENT_OBSTACLES: ReadonlyArray<boolean> = [];
+
+export interface KernelDescent {
+  readonly kit: number;
+  readonly plates: number;
+  readonly risePerPiece: number;
+  readonly heading: number;
+  readonly obstacles: ReadonlyArray<boolean> | null;
+}
+
+export interface KernelDescentPlan {
+  readonly chosen: number;
+  readonly loopsAt: ReadonlyArray<number | null>;
+  readonly yPlates: Int16Array;
+  readonly rises: Int8Array;
 }
 
 export interface KernelClosureBegin {
@@ -2797,6 +2818,32 @@ export class LayoutKernel {
         rise: ints[headingAt + 2] ?? 0,
       };
     });
+  }
+
+  trackDescent(descent: KernelDescent): KernelDescentPlan | null {
+    const obstacles = descent.obstacles ?? NO_DESCENT_OBSTACLES;
+    this.stageWords(Uint32Array.from(obstacles, (blocked) => (blocked ? 1 : 0)));
+    const count = this.exports.brr_layout_track_descent(
+      descent.kit,
+      descent.plates,
+      descent.risePerPiece,
+      descent.heading,
+      obstacles.length,
+    );
+    if (count < 0) throw this.failure(count);
+    if (count === 0) return null;
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const heights = out + 2 + DESCENT_CANDIDATES;
+    return {
+      chosen: ints[out + 1] ?? 0,
+      loopsAt: Array.from({ length: DESCENT_CANDIDATES }, (_, c) => {
+        const at = ints[out + 2 + c] ?? -1;
+        return at < 0 ? null : at;
+      }),
+      yPlates: Int16Array.from({ length: count }, (_, i) => ints[heights + 2 * i] ?? 0),
+      rises: Int8Array.from({ length: count }, (_, i) => ints[heights + 2 * i + 1] ?? 0),
+    };
   }
 
   private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
