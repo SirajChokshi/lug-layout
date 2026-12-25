@@ -1,14 +1,19 @@
 use lug_engine::track::polygon::{edge_normals, outline_box, rotated, Polygon};
-use lug_engine::track::stroke::{
-    Asked, Entry, Follow, FollowStart, Goal, StrokeError, StrokePath, StrokeSite, StudlessScan,
+use lug_engine::track::ramp_rest::{
+    layout_seats, RampBand, RampBands, RampDrag, RampEnd, RampPiece, RampPose,
 };
-use lug_engine::track::{Clearance, KitFrames, Placed, HEADINGS};
+use lug_engine::track::stroke::{
+    Asked, Entry, Follow, FollowStart, Goal, RampSite, SeamScene, StrokeError, StrokePath,
+    StrokeSite, StudlessScan,
+};
+use lug_engine::track::{Clearance, KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
 
 use crate::state::State;
 use crate::track::{
     get, slot, taken, Begin, Job, Tracks, Work, BAD_TRACK_STAGING, CELL_OUT_OF_RANGE,
     FRAME_NOT_IN_KIT, NOTHING_ASKED, UNKNOWN_CLEARANCE, UNKNOWN_CLOSURE, UNKNOWN_KIT,
 };
+use brick_math::zeta16::Pose16;
 
 pub const DRAG_CHANNEL: u32 = u32::MAX - 1;
 const OP_FOLLOW: u32 = 0;
@@ -16,6 +21,14 @@ const OP_STUDLESS: u32 = 1;
 const OP_BLOCKER: u32 = 3;
 const OP_COVERING: u32 = 4;
 const OP_PROJECT: u32 = 5;
+const OP_RAMP_KIT: u32 = 6;
+const OP_RAMP_BAND: u32 = 7;
+const OP_RAMP_DRAG: u32 = 8;
+const OP_RAMP_REST: u32 = 9;
+const OP_RAMP_END: u32 = 10;
+const RAMP_PIECE_HEAD: usize = 5;
+const RAMP_END_FLOATS: usize = COEFFICIENTS + 1;
+const RAMP_BAND_HEAD: usize = 5;
 const FLAG_GOAL: u32 = 1;
 const FLAG_CLEARS: u32 = 2;
 const FLAG_BOX: u32 = 4;
@@ -128,22 +141,62 @@ fn push_float(out: &mut Vec<u32>, value: f64) {
     out.push((bits >> 32) as u32);
 }
 
+fn seam_scene<'a>(
+    seam_kits: &'a [Option<SeamKit>],
+    seam_of_kit: &[Option<u32>],
+    seams: &'a [SeamLine],
+    kit: u32,
+) -> Option<SeamScene<'a>> {
+    let seam_kit = (*seam_of_kit.get(kit as usize)?)?;
+    let kit = seam_kits.get(seam_kit as usize)?.as_ref()?;
+    (!seams.is_empty()).then_some(SeamScene { kit, seams })
+}
+
 fn with_site<R>(
     tracks: &mut Tracks,
     handles: [u32; 3],
     work: impl FnOnce(&mut StrokeSite<'_>) -> R,
 ) -> Result<R, i32> {
-    let [kit, clearance, tops] = handles;
+    let [kit_handle, clearance_handle, tops_handle] = handles;
     let Tracks {
-        clearances, kits, ..
+        clearances,
+        kits,
+        seam_kits,
+        seam_of_kit,
+        seams,
+        siding_drag,
+        ramps,
+        ..
     } = tracks;
-    let kit: &KitFrames = get(kits, kit).ok_or(UNKNOWN_KIT)?;
-    let (clearance, studless_tops) = taken(clearances, clearance, tops).ok_or(UNKNOWN_CLEARANCE)?;
-    Ok(work(&mut StrokeSite {
+    let scene = seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag);
+    let kit: &KitFrames = get(kits, kit_handle).ok_or(UNKNOWN_KIT)?;
+    taken(clearances, clearance_handle, tops_handle).ok_or(UNKNOWN_CLEARANCE)?;
+    let mut clearance = clearances[clearance_handle as usize]
+        .take()
+        .ok_or(UNKNOWN_CLEARANCE)?;
+    let mut studless_tops = clearances[tops_handle as usize]
+        .take()
+        .ok_or(UNKNOWN_CLEARANCE)?;
+    let ramp_site = ramps
+        .drag
+        .filter(|drag| {
+            drag.clearance == clearance_handle && drag.kit == kit_handle && ramps.kit == kit_handle
+        })
+        .map(|drag| RampSite {
+            scene: &*ramps,
+            clearances: &*clearances,
+            drag,
+        });
+    let result = work(&mut StrokeSite {
         kit,
-        clearance,
-        studless_tops,
-    }))
+        clearance: &mut clearance,
+        studless_tops: &mut studless_tops,
+        seams: scene,
+        ramps: ramp_site,
+    });
+    clearances[clearance_handle as usize] = Some(clearance);
+    clearances[tops_handle as usize] = Some(studless_tops);
+    Ok(result)
 }
 
 impl State {
@@ -169,6 +222,11 @@ impl State {
             OP_BLOCKER => self.blocker_query(begin),
             OP_COVERING => self.covering_query(begin),
             OP_PROJECT => self.project_query(begin),
+            OP_RAMP_KIT => self.ramp_kit(begin),
+            OP_RAMP_BAND => self.ramp_band(begin),
+            OP_RAMP_DRAG => self.ramp_drag(begin),
+            OP_RAMP_REST => self.ramp_rest(begin),
+            OP_RAMP_END => self.ramp_end(begin),
             _ => {
                 let _ = floats;
                 BAD_TRACK_STAGING
@@ -231,6 +289,11 @@ impl State {
         if begin.start_heading as usize >= HEADINGS || begin.final_heading as usize >= HEADINGS {
             return BAD_TRACK_STAGING;
         }
+        let start = Pose16::new(from.start.map(|c| c as i64), from.heading as i64);
+        self.tracks.siding_drag = self
+            .network
+            .index
+            .drag_off_diverging_leg(&start, from.stroke.origin());
         let handles = [begin.kit, begin.clearance, begin.studless_tops];
         match with_site(&mut self.tracks, handles, |site| Follow::new(site, from)) {
             Err(code) => code,
@@ -400,15 +463,244 @@ impl State {
         0
     }
 
+    fn ramp_kit(&mut self, begin: Begin) -> i32 {
+        let (Some(words), Some(float_count)) = (
+            self.words.get(..begin.words),
+            self.words.get(2).map(|&count| count as usize),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(floats) = self.floats.get(..float_count) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(kit) = get(&self.tracks.kits, begin.kit) else {
+            return UNKNOWN_KIT;
+        };
+        let parsed = (|| {
+            let piece_count = *words.get(3)? as usize;
+            let frame_count = *words.get(4)? as usize;
+            if frame_count != kit.frames.len() {
+                return None;
+            }
+            let mut frame_pieces = Vec::with_capacity(frame_count);
+            let mut frame_enters_low = Vec::with_capacity(frame_count);
+            for f in 0..frame_count {
+                let piece = *words.get(5 + 2 * f)? as usize;
+                if piece >= piece_count {
+                    return None;
+                }
+                frame_pieces.push(piece);
+                frame_enters_low.push(*words.get(6 + 2 * f)? != 0);
+            }
+            let mut at = 0;
+            let mut pieces = Vec::with_capacity(piece_count);
+            for _ in 0..piece_count {
+                let head = floats.get(at..at + RAMP_PIECE_HEAD)?;
+                at += RAMP_PIECE_HEAD;
+                let end_count = head[3] as usize;
+                let origin_count = head[4] as usize;
+                let mut ends = Vec::with_capacity(end_count);
+                for _ in 0..end_count {
+                    let block = floats.get(at..at + RAMP_END_FLOATS)?;
+                    ends.push(RampEnd {
+                        position: coefficients(block)?,
+                        heading: block[COEFFICIENTS] as i32,
+                    });
+                    at += RAMP_END_FLOATS;
+                }
+                let origins = floats.get(at..at + 2 * origin_count)?.to_vec();
+                at += 2 * origin_count;
+                pieces.push(RampPiece {
+                    frame_x: head[0],
+                    frame_z: head[1],
+                    frame_half_steps: head[2] as i32,
+                    ends,
+                    origins,
+                });
+            }
+            Some((pieces, frame_pieces, frame_enters_low))
+        })();
+        let Some((pieces, frame_pieces, frame_enters_low)) = parsed else {
+            return BAD_TRACK_STAGING;
+        };
+        let ramps = &mut self.tracks.ramps;
+        ramps.pieces = pieces;
+        ramps.kit = begin.kit;
+        ramps.frame_pieces = frame_pieces;
+        ramps.frame_enters_low = frame_enters_low;
+        0
+    }
+
+    fn ramp_band(&mut self, begin: Begin) -> i32 {
+        let Some(words) = self.words.get(..begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        if get(&self.tracks.clearances, begin.clearance).is_none()
+            || get(&self.tracks.clearances, begin.studless_tops).is_none()
+        {
+            return UNKNOWN_CLEARANCE;
+        }
+        let parsed = (|| {
+            let low = *words.get(3)? as i32;
+            let high = *words.get(4)? as i32;
+            let mut at = RAMP_BAND_HEAD;
+            let list = |count_at: usize| -> Option<(Vec<i32>, usize)> {
+                let count = *words.get(count_at)? as usize;
+                let ids = words.get(count_at + 1..count_at + 1 + count)?;
+                Some((
+                    ids.iter().map(|&id| id as i32).collect(),
+                    count_at + 1 + count,
+                ))
+            };
+            let (owners, next) = list(at)?;
+            at = next;
+            let (flat_owners, next) = list(at)?;
+            at = next;
+            let float_count = *words.get(2)? as usize;
+            let floats = self.floats.get(..float_count)?;
+            let seats = layout_seats(words.get(at..)?, floats)?;
+            Some(RampBand {
+                low,
+                high,
+                clearance: begin.clearance,
+                flat_tops: begin.studless_tops,
+                owners,
+                flat_owners,
+                seats,
+            })
+        })();
+        let Some(band) = parsed else {
+            return BAD_TRACK_STAGING;
+        };
+        self.tracks.ramps.put_band(band);
+        0
+    }
+
+    fn ramp_drag(&mut self, begin: Begin) -> i32 {
+        let Some(words) = self.words.get(..begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let (Some(&armed), Some(&from), Some(&toward), Some(&rise)) =
+            (words.get(3), words.get(4), words.get(5), words.get(6))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        self.tracks.ramps.drag = (armed != 0).then_some(RampDrag {
+            kit: begin.kit,
+            clearance: begin.clearance,
+            from: from as i32,
+            toward: toward as i32,
+            rise_per_piece: rise as i32,
+        });
+        0
+    }
+
+    fn ramp_rest(&mut self, begin: Begin) -> i32 {
+        let Some(words) = self.words.get(..begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let (Some(&piece), Some(&y_plates), Some(&rise), Some(position)) = (
+            words.get(3),
+            words.get(4),
+            words.get(5),
+            coefficients(&self.floats),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Tracks {
+            clearances,
+            kits,
+            ramps,
+            ramp_covering,
+            ..
+        } = &mut self.tracks;
+        let Some(kit) = get(kits, begin.kit) else {
+            return UNKNOWN_KIT;
+        };
+        let Some(here) = get(clearances, begin.clearance) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let bands = RampBands {
+            scene: ramps,
+            kit,
+            clearances,
+            here_handle: begin.clearance,
+            here,
+        };
+        let owner = bands.owner_of(begin.clearance, begin.start_owner);
+        let pose = RampPose {
+            position,
+            heading: begin.start_heading as i32,
+        };
+        i32::from(bands.rests_on(
+            piece as usize,
+            pose,
+            y_plates as i32,
+            rise as i32,
+            owner,
+            ramp_covering,
+        ))
+    }
+
+    fn ramp_end(&mut self, begin: Begin) -> i32 {
+        let Some(words) = self.words.get(..begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let (Some(&piece), Some(&end), Some(&plates), Some(position)) = (
+            words.get(3),
+            words.get(4),
+            words.get(5),
+            coefficients(&self.floats),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Tracks {
+            clearances,
+            kits,
+            ramps,
+            ramp_covering,
+            ..
+        } = &mut self.tracks;
+        let Some(kit) = get(kits, begin.kit) else {
+            return UNKNOWN_KIT;
+        };
+        let Some(here) = get(clearances, begin.clearance) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let bands = RampBands {
+            scene: ramps,
+            kit,
+            clearances,
+            here_handle: begin.clearance,
+            here,
+        };
+        let pose = RampPose {
+            position,
+            heading: begin.start_heading as i32,
+        };
+        i32::from(bands.end_seated(
+            piece as usize,
+            pose,
+            end as usize,
+            plates as i32,
+            ramp_covering,
+        ))
+    }
+
     pub(crate) fn drag_advance(&mut self, handle: u32) -> i32 {
         let Tracks {
             clearances,
             kits,
             jobs,
+            seam_kits,
+            seam_of_kit,
+            seams,
+            siding_drag,
+            ramps,
             ..
         } = &mut self.tracks;
         let Some(Job {
-            kit,
+            kit: kit_handle,
             clearance,
             studless_tops,
             work: Work::Drag(drag),
@@ -416,73 +708,100 @@ impl State {
         else {
             return UNKNOWN_CLOSURE;
         };
-        let Some(kit) = get(kits, *kit) else {
+        let Some(kit) = get(kits, *kit_handle) else {
             return UNKNOWN_KIT;
         };
-        let Some((clearance, studless_tops)) = taken(clearances, *clearance, *studless_tops) else {
+        let (clearance_handle, tops_handle) = (*clearance, *studless_tops);
+        if taken(clearances, clearance_handle, tops_handle).is_none() {
+            return UNKNOWN_CLEARANCE;
+        }
+        let Some(mut clearance) = clearances[clearance_handle as usize].take() else {
             return UNKNOWN_CLEARANCE;
         };
+        let Some(mut studless_tops) = clearances[tops_handle as usize].take() else {
+            clearances[clearance_handle as usize] = Some(clearance);
+            return UNKNOWN_CLEARANCE;
+        };
+        let ramp_site = ramps
+            .drag
+            .filter(|armed| {
+                armed.clearance == clearance_handle
+                    && armed.kit == *kit_handle
+                    && ramps.kit == *kit_handle
+            })
+            .map(|armed| RampSite {
+                scene: &*ramps,
+                clearances: &*clearances,
+                drag: armed,
+            });
         let mut site = StrokeSite {
             kit,
-            clearance,
-            studless_tops,
+            clearance: &mut clearance,
+            studless_tops: &mut studless_tops,
+            seams: seam_scene(seam_kits, seam_of_kit, seams, *kit_handle).filter(|_| *siding_drag),
+            ramps: ramp_site,
         };
         let out = &mut self.out;
         out.clear();
-        let asked = match drag {
-            Drag::Follow(follow) => follow.advance(&mut site),
-            Drag::Studless(scan) => scan.advance(&mut site),
-        };
-        match asked {
-            Err(error) => failure(error),
-            Ok(Some(Asked::Clear { blocker, placement })) => {
-                out.extend([
-                    blocker as u32,
-                    placement.frame as u32,
-                    placement.heading as u32,
-                ]);
-                push_float(out, placement.studs[0]);
-                push_float(out, placement.studs[1]);
-                DRAG_NEEDS_CLEAR
-            }
-            Ok(Some(Asked::Support {
-                frame,
-                heading,
-                coefficients,
-            })) => {
-                out.extend([frame as u32, heading as u32]);
-                for coefficient in coefficients {
-                    push_float(out, coefficient);
+        let status = 'site: {
+            let asked = match drag {
+                Drag::Follow(follow) => follow.advance(&mut site),
+                Drag::Studless(scan) => scan.advance(&mut site),
+            };
+            match asked {
+                Err(error) => failure(error),
+                Ok(Some(Asked::Clear { blocker, placement })) => {
+                    out.extend([
+                        blocker as u32,
+                        placement.frame as u32,
+                        placement.heading as u32,
+                    ]);
+                    push_float(out, placement.studs[0]);
+                    push_float(out, placement.studs[1]);
+                    DRAG_NEEDS_CLEAR
                 }
-                DRAG_NEEDS_SUPPORT
-            }
-            Ok(None) => {
-                match drag {
-                    Drag::Follow(follow) => {
-                        let Some(followed) = follow.followed() else {
-                            return NOTHING_ASKED;
-                        };
-                        out.extend([
-                            followed.frames.len() as u32,
-                            followed.blocked as u32,
-                            followed.blocker as u32,
-                            u32::from(followed.joined),
-                        ]);
-                        out.extend(followed.frames.iter().map(|&frame| frame as u32));
-                        for &progress in &followed.progress {
-                            push_float(out, progress);
+                Ok(Some(Asked::Support {
+                    frame,
+                    heading,
+                    coefficients,
+                })) => {
+                    out.extend([frame as u32, heading as u32]);
+                    for coefficient in coefficients {
+                        push_float(out, coefficient);
+                    }
+                    DRAG_NEEDS_SUPPORT
+                }
+                Ok(None) => {
+                    match drag {
+                        Drag::Follow(follow) => {
+                            let Some(followed) = follow.followed() else {
+                                break 'site NOTHING_ASKED;
+                            };
+                            out.extend([
+                                followed.frames.len() as u32,
+                                followed.blocked as u32,
+                                followed.blocker as u32,
+                                u32::from(followed.joined),
+                            ]);
+                            out.extend(followed.frames.iter().map(|&frame| frame as u32));
+                            for &progress in &followed.progress {
+                                push_float(out, progress);
+                            }
+                        }
+                        Drag::Studless(scan) => {
+                            let Some(scanned) = scan.scanned() else {
+                                break 'site NOTHING_ASKED;
+                            };
+                            out.extend([scanned.supported as u32, scanned.blocker as u32]);
                         }
                     }
-                    Drag::Studless(scan) => {
-                        let Some(scanned) = scan.scanned() else {
-                            return NOTHING_ASKED;
-                        };
-                        out.extend([scanned.supported as u32, scanned.blocker as u32]);
-                    }
+                    DRAG_DONE
                 }
-                DRAG_DONE
             }
-        }
+        };
+        clearances[clearance_handle as usize] = Some(clearance);
+        clearances[tops_handle as usize] = Some(studless_tops);
+        status
     }
 
     pub(crate) fn drag_answer(&mut self, handle: u32, yes: bool, skips: usize) -> i32 {
@@ -493,6 +812,10 @@ impl State {
             clearances,
             kits,
             jobs,
+            seam_kits,
+            seam_of_kit,
+            seams,
+            siding_drag,
             ..
         } = &mut self.tracks;
         let Some(Job {
@@ -504,6 +827,7 @@ impl State {
         else {
             return UNKNOWN_CLOSURE;
         };
+        let kit_handle = *kit;
         let Some(kit) = get(kits, *kit) else {
             return UNKNOWN_KIT;
         };
@@ -514,6 +838,8 @@ impl State {
             kit,
             clearance,
             studless_tops,
+            seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
+            ramps: None,
         };
         let answered = match drag {
             Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
@@ -605,6 +931,7 @@ mod tests {
             start_owner: NONE,
             goal_owner: NONE,
             words: world.state.words.len(),
+            arc_left_ldu: f64::INFINITY,
         };
         world.state.closure_begin(begin)
     }

@@ -197,7 +197,7 @@ it("names the field a new table type is refused for, and keeps a library table's
 function fillTables() {
   const button = screen.getByRole("button", { name: /^Fill tables/u });
   if (!(button instanceof HTMLButtonElement)) throw new Error("Fill tables is not a button");
-  return { disabled: button.disabled, tooltip: button.title };
+  return { disabled: button.disabled, label: button.textContent, tooltip: button.title };
 }
 
 function centredWithin(minLdu: number, lengthMm: number, targetLdu: number): boolean {
@@ -375,7 +375,7 @@ it("numbers a room added after another was removed with the lowest number no roo
   expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
 });
 
-it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+it("writes on the Fill tables button itself why it is greyed out, and the fill size once a baseplate is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -384,8 +384,8 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
   renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
 
   expect({ empty, holding: fillTables() }).toEqual({
-    empty: { disabled: true, tooltip: "Hold a baseplate" },
-    holding: { disabled: false, tooltip: "" },
+    empty: { disabled: true, label: "Fill tables: hold a baseplate", tooltip: "Hold a baseplate" },
+    holding: { disabled: false, label: expect.stringMatching(/^Fill tables \(/u), tooltip: "" },
   });
 });
 

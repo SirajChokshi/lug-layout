@@ -13,6 +13,7 @@ export const BUNDLE_DATA_FILES = {
   omrErrata: `${PIPELINE_DIRECTORY}/omr-errata.json`,
   assemblyCompositions: `${PIPELINE_DIRECTORY}/assembly-compositions.json`,
   omrLibrary: `${PIPELINE_DIRECTORY}/omr-library.json`,
+  omrShapes: `${PIPELINE_DIRECTORY}/omr-shapes.json`,
   primitiveConnectors: `${PIPELINE_DIRECTORY}/primitive-connectors.json`,
   inferredConnectors: `${PIPELINE_DIRECTORY}/inferred-connectors.json`,
   sectionVocabulary: `${PIPELINE_DIRECTORY}/section-vocabulary.json`,

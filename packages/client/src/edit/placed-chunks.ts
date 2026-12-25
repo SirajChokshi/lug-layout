@@ -1,7 +1,8 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
+import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog";
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
+  type LayoutKernel,
   BOX_MIN_X,
   BOX_MIN_Z,
   BOX_STRIDE,
@@ -51,6 +52,7 @@ import { BOX_FLOATS, writeLocalBox, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
 import type { TopsListener } from "../layout/kernel-roads.ts";
 import {
@@ -115,6 +117,8 @@ export interface PlanFootprint {
 }
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
+
+const UNLAYERED = 0;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
 export const NO_INSTANCES: ReadonlySet<number> = new Set();
@@ -750,6 +754,8 @@ function closedAround(
   return true;
 }
 
+const AIM_SCRATCH = new Float64Array(2);
+
 class PlacedEntry implements PlacedModel {
   readonly chunks = new TouchedChunks();
   columnsIndexedIn = -1;
@@ -759,6 +765,8 @@ class PlacedEntry implements PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
   meetings = NO_MEETINGS;
+  awayParts: Uint8Array | null = null;
+  awayStuds: Uint8Array | null = null;
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
@@ -1175,7 +1183,12 @@ class PlacedEntry implements PlacedModel {
       const t = rayRange[0] ?? 0;
       if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
-      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      AIM_SCRATCH[AIM_X] = cos * (groundX - this.x) - sin * (groundZ - this.z);
+      AIM_SCRATCH[AIM_Z] = sin * (groundX - this.x) + cos * (groundZ - this.z);
+      const aim = bakedAim(this.placeable.cells, instance, AIM_SCRATCH);
+      out[1] =
+        this.yLdu +
+        this.restTop(aim === NO_BAKED_AIM ? (boxes[b + 4] ?? 0) : aim / SIXTEENTHS_PER_LDU);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;
@@ -1259,6 +1272,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
+      if (this.awayParts?.[i] === 1) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1281,7 +1295,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.isStudCulled(i, footprints, columns)) continue;
+      if (this.awayStuds?.[i] === 1 || this.isStudCulled(i, footprints, columns)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1431,6 +1445,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly entriesById = new Map<number, PlacedEntry>();
   private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
@@ -1442,7 +1457,11 @@ export class PlacedChunks {
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
   private readonly overEdges = new Float64Array(BOX_STRIDE);
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
-  private readonly planShapes = new PlanShapes();
+  private readonly planShapes: PlanShapes;
+
+  useLayoutKernel(kernel: LayoutKernel): void {
+    this.planShapes.useKernel(kernel);
+  }
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private nextOrder = 0;
@@ -1496,8 +1515,11 @@ export class PlacedChunks {
     private readonly backend: ISceneBackend,
     plan: IPlanSceneBackend,
     private readonly carriedTrack: CarriedTrackSource = NO_CARRIED_TRACK,
+    kernel: LayoutKernel | null = null,
+    prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
   ) {
     this.planChunks = new PlanChunks(plan);
+    this.planShapes = new PlanShapes(kernel, prebuilt);
   }
 
   private farModelOf(placeable: Placeable): number | null {
@@ -1523,11 +1545,50 @@ export class PlacedChunks {
   }
 
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.farModelOf(entry.placeable);
+    const farModel = entry.awayParts ? null : this.farModelOf(entry.placeable);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
     );
+  }
+
+  sendAway(away: ReadonlyMap<PlacedModel, ReadonlySet<number>>): RebuildReport {
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      const instances = away.get(entry);
+      if (!instances && !entry.awayParts) continue;
+      if (instances) {
+        const parts = new Uint8Array(entry.placeable.parts.count);
+        for (const instance of instances) if (instance < parts.length) parts[instance] = 1;
+        entry.awayParts = parts;
+        const owners = entry.placeable.studs.part;
+        const studs = new Uint8Array(entry.placeable.studs.count);
+        if (!owners) {
+          entry.awayStuds = studs;
+          if (entry.drawn) this.showFarModel(entry);
+          entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+          continue;
+        }
+        for (let s = 0; s < studs.length; s++) studs[s] = parts[owners[s] ?? parts.length] ?? 0;
+        entry.awayStuds = studs;
+      } else {
+        entry.awayParts = null;
+        entry.awayStuds = null;
+      }
+      if (entry.drawn) this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  awayCounts(): { parts: number; studs: number } {
+    let parts = 0;
+    let studs = 0;
+    for (const entry of this.entries) {
+      parts += entry.awayParts?.reduce((sum, away) => sum + away, 0) ?? 0;
+      studs += entry.awayStuds?.reduce((sum, away) => sum + away, 0) ?? 0;
+    }
+    return { parts, studs };
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -1557,6 +1618,10 @@ export class PlacedChunks {
     return this.entries;
   }
 
+  layerOfModel(id: number): number {
+    return this.entriesById.get(id)?.handle.layer ?? UNLAYERED;
+  }
+
   copiesOf(placeable: Placeable): number {
     return this.copies.count(placeable);
   }
@@ -1582,6 +1647,10 @@ export class PlacedChunks {
       added.push(entry);
     }
     return { added, removed, report: this.rebuild(touched) };
+  }
+
+  forgetShapes(id: string): void {
+    this.planShapes.forget(id);
   }
 
   replacePlaceable(previous: Placeable, next: Placeable): ViewUpdate {
@@ -1766,6 +1835,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.entriesById.clear();
     this.copies.clear();
     this.changes++;
   }
@@ -1789,6 +1859,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.entriesById.set(entry.id, entry);
     this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
@@ -1850,6 +1921,7 @@ export class PlacedChunks {
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.entriesById.delete(entry.id);
     this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
@@ -1924,7 +1996,7 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const voxel = this.farModelOf(entry.placeable) === null || entry.awayParts ? 0 : 1;
       const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
@@ -1960,9 +2032,9 @@ export class PlacedChunks {
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;
     chunk.originX = chunkX * CHUNK_LDU;
     chunk.originZ = chunkZ * CHUNK_LDU;
-    chunk.count = partCount;
+    chunk.count = partSlot;
     studs.count = studSlot;
-    if (partCount === 0 && studSlot === 0) {
+    if (partSlot === 0 && studSlot === 0) {
       this.backend.deleteChunk(key);
       this.chunkStuds.delete(key);
       return chunk;

@@ -153,7 +153,7 @@ export class KernelBodyIndex implements IBodyIndex {
     key = this.nextKey++;
     const words = this.bodyWords(body);
     this.kernel.mirror(this.mating.shapes);
-    this.kernel.volumesBody(this.world, key, volumes, words, words.length);
+    this.kernel.volumesBody(this.world, key, volumes, words, words.length, body);
     this.bodyKeys.set(body, key);
     this.releasedBodies.register(body, key);
     return key;
@@ -250,12 +250,8 @@ export class KernelBodyIndex implements IBodyIndex {
     for (let e = 0; e < entries; e++) words[at++] = parts.instance[e] ?? 0;
     for (let e = 0; e < entries * 4; e++) words[at++] = parts.cellBox[e] ?? 0;
     for (let e = 0; e < entries * 2; e++) words[at++] = parts.heightBox[e] ?? 0;
-    this.kernel.volumesLoad(this.world, key, words, {
-      cells: local.count,
-      groups,
-      entries,
-      turn: local.turn,
-      sixteenthsUp: local.sixteenthsUp,
-    });
+    const shape = { cells: local.count, groups, entries, turn: local.turn, parts };
+    const sixteenthsUp = local.sixteenthsUp;
+    this.kernel.volumesLoad(this.world, key, words, { ...shape, sixteenthsUp });
   }
 }
