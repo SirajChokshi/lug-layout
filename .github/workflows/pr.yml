@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: ["land-group/**", "land-retry/**"]
+    branches: ["land-group/**"]
 
 permissions:
   contents: read
@@ -76,6 +76,8 @@ jobs:
       - uses: ./.github/actions/test-lane
         with:
           lane: ${{ matrix.lane }}
+          catalog: ${{ matrix.catalog }}
+          records: ${{ matrix.records }}
 
   built:
     name: ${{ matrix.name }}
@@ -90,6 +92,7 @@ jobs:
     env:
       TEST_SHARD: ${{ matrix.shard }}
       E2E_SHARD: ${{ matrix.shard }}
+      LANE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,6 +107,9 @@ jobs:
         with:
           lane: ${{ matrix.lane }}
           turbo-key: ${{ needs.plan.outputs.turbo-key }}
+          catalog: ${{ matrix.catalog }}
+          records: ${{ matrix.records }}
+          held-out: ${{ matrix.heldOut }}
 
   check:
     needs: [plan, inputs, early, built]
