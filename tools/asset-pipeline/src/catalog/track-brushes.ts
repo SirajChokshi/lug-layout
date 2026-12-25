@@ -81,7 +81,9 @@ export function shortcutProducedColors(
   ];
   return shortcutColors(piece, sets, colors, inputs).map(({ ldraw }) => ({
     ldraw,
-    sets: sets.size,
+    sets: [...sets].filter((set) =>
+      mainParts.every((part) => colors.get(part)?.get(set)?.has(ldraw) ?? false),
+    ).length,
     parts: mainParts,
   }));
 }
