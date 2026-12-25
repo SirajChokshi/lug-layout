@@ -66,6 +66,8 @@ const UNREAD: WelcomeView = {
   blockedByUnsaved: null,
 };
 
+const NO_REFUSAL: Partial<WelcomeView> = { error: null, blockedByUnsaved: null };
+
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function sameView(a: WelcomeView, b: WelcomeView): boolean {
@@ -111,6 +113,7 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   show(): void {
+    this.publish(NO_REFUSAL);
     this.offer = "asked";
     this.publish({});
   }
@@ -118,7 +121,7 @@ export class StarterWorlds implements IStarterWorlds {
   dismiss(): void {
     this.offer = "none";
     this.abandonDownload();
-    this.publish({ error: null, blockedByUnsaved: null });
+    this.publish(NO_REFUSAL);
   }
 
   async open(id: string): Promise<boolean> {
@@ -183,6 +186,7 @@ export class StarterWorlds implements IStarterWorlds {
         this.worldId = world.id;
         this.offer = empty && !readOnly ? "emptyWorld" : "none";
         this.abandonDownload();
+        this.publish(NO_REFUSAL);
       } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }

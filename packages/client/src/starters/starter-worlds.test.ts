@@ -719,6 +719,43 @@ it("opens a starter once when it's picked again while the download a closed card
   });
 }, 120_000);
 
+it("forgets the starter that unsaved edits refused once the starters are asked for again or another world opens", async () => {
+  const { editor, backend, repository, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  editor.setAllowThirdParty(true);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+  const said = () => {
+    const { open, error, blockedByUnsaved } = starters.view();
+    return { open, error: error !== null, discard: blockedByUnsaved };
+  };
+
+  await starters.open(LOOP);
+  const refused = said();
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const closedByModel = starters.view().open;
+  starters.show();
+  const askedAgain = said();
+  await starters.open(LOOP);
+  const refusedAgain = said();
+  repository.failSaves = false;
+  expect(await editor.newWorld("Blank")).toBe(true);
+  const otherWorld = said();
+
+  const refusal = { open: true, error: true, discard: { starter: LOOP, world: "World 1" } };
+  const nothing = { open: true, error: false, discard: null };
+  expect({ refused, closedByModel, askedAgain, refusedAgain, otherWorld }).toEqual({
+    refused: refusal,
+    closedByModel: false,
+    askedAgain: nothing,
+    refusedAgain: refusal,
+    otherWorld: nothing,
+  });
+}, 120_000);
+
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
 it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
