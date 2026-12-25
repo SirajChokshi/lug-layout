@@ -99,6 +99,29 @@ export interface ModelRecord {
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
   readonly identification: AuthoredIdentification | null;
+  readonly undrawnSource: string | null;
+  readonly undrawn: UndrawnParts | null;
+}
+
+export interface UndrawnParts {
+  readonly sections: string;
+  readonly names: ReadonlyArray<string>;
+  readonly at: Uint32Array;
+  readonly part: Uint16Array;
+  readonly ldrawColor: Uint32Array;
+  readonly matrices: Float32Array;
+  readonly partTransforms: Float64Array;
+  readonly submodel: Int32Array;
+  readonly rest: ReadonlyArray<UndrawnRest>;
+  readonly lattice: PartModelLattice | null;
+  readonly studCover: ModelStudCover;
+  readonly cells: ModelCells | null;
+}
+
+export interface UndrawnRest {
+  readonly boundsMin: Vec3;
+  readonly boundsMax: Vec3;
+  readonly studMatrices: Float32Array;
 }
 
 export type FetchPriority = "high" | "low";

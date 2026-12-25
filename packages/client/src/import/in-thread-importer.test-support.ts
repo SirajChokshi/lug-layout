@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
@@ -377,6 +378,8 @@ export const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<str
   "10218-1": ["ldraw:3852a"],
 };
 
+const PINNED_SET_FILE = /^(?<set>\d+(?:-\d+)?)\.mpd$/u;
+
 export function declarePinnedSetParts(set: string): void {
   declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
 }
@@ -511,6 +514,12 @@ export class InThreadModelImporter implements IModelImporter {
   private queued: Promise<unknown> = Promise.resolve();
 
   async warmCompiler(): Promise<void> {}
+
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
 
   async prefetchRecords(): Promise<void> {}
 
@@ -669,12 +678,19 @@ export class InThreadModelImporter implements IModelImporter {
       uses?.add(usage(fileName, part));
     }
     const declared = declaredOutsideParts();
+    const pinnedSet = PINNED_SET_FILE.exec(fileName)?.groups?.["set"];
+    const pinnedOutside =
+      piece.recordedIdentification === undefined || pinnedSet === undefined
+        ? []
+        : (PINNED_SET_OUTSIDE_PARTS[pinnedSet] ?? []);
     const issues = outsidePartIssues({
       fileName,
       result,
       bundleParts,
       dropped,
-      declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
+      declared: (part) =>
+        pinnedOutside.includes(part) ||
+        declared.some(({ file, part: id }) => file === fileName && id === part),
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
@@ -859,6 +875,12 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     this.compiler = null;
     this.retired += 1;
     running(new ImportCancelled());
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
   }
 
   async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {

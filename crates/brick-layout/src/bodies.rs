@@ -629,6 +629,35 @@ impl BodyWorld {
             .ok_or(BodyError::UnknownBody(body))
     }
 
+    pub fn recheck_neighbours(&mut self, owner: i32, out: &mut Vec<i32>) -> Result<(), BodyError> {
+        out.clear();
+        let Some(placed) = self.placed.get(&owner) else {
+            return Ok(());
+        };
+        let (volumes, pose) = (placed.body.volumes, placed.pose);
+        self.pose_held(volumes, pose)?;
+        let BodyWorld {
+            volumes: world,
+            held,
+            ..
+        } = self;
+        for c in 0..held.count() {
+            if held.top_ldu[c] <= held.bottom_ldu[c] {
+                continue;
+            }
+            world
+                .index
+                .pairs_at(held.cell_x[c], held.cell_z[c], held, c, |pair| {
+                    if pair.owner != owner && !out.contains(&pair.owner) {
+                        out.push(pair.owner);
+                    }
+                    false
+                });
+        }
+        out.sort_unstable();
+        Ok(())
+    }
+
     pub fn first_overlapping_cell(
         &mut self,
         volumes: u64,

@@ -3069,6 +3069,36 @@ const SubmodelTree = v.object({
   names: v.array(v.string()),
 });
 
+export const ModelFileUndrawn = v.pipe(
+  v.object({
+    sections: v.string(),
+    names: v.array(v.string()),
+    at: v.array(Count),
+    part: v.array(Count),
+    color: v.array(Integer),
+    matrix: v.array(Finite),
+    transform: v.array(Finite),
+    submodel: v.array(Integer),
+    rest: v.array(v.object({ bounds: Bounds, studs: v.array(Finite) })),
+    lattice: v.nullable(ModelLattice),
+    cover: ModelFileCover,
+  }),
+  v.check(
+    ({ names, at, part, color, matrix, transform, submodel, rest }) =>
+      rest.length === names.length &&
+      rest.every((shape) => shape.studs.length % MATRIX_FLOATS === 0) &&
+      part.length === at.length &&
+      color.length === at.length &&
+      submodel.length === at.length &&
+      matrix.length === at.length * MATRIX_FLOATS &&
+      transform.length === at.length * MATRIX_FLOATS &&
+      part.every((index) => index < names.length) &&
+      at.every((index, k) => k === 0 || index > (at[k - 1] ?? -1)),
+    "undrawn instance columns must match and rise",
+  ),
+);
+export type ModelFileUndrawn = v.InferOutput<typeof ModelFileUndrawn>;
+
 export const ModelFile = v.pipe(
   v.object({
     name: v.string(),
@@ -3096,6 +3126,8 @@ export const ModelFile = v.pipe(
         }),
       ),
     ),
+    undrawnSource: v.optional(v.string()),
+    undrawn: v.optional(ModelFileUndrawn),
     instances: v.object({
       part: v.array(Count),
       color: v.array(Integer),
@@ -3118,15 +3150,16 @@ export const ModelFile = v.pipe(
     ({ instances, submodels }) => submodelTreeFits(submodels, instances.part.length),
     "model sub-model tree is inconsistent",
   ),
-  v.check(
-    ({ instances, submodels, authoredIdentification }) =>
+  v.check(({ instances, submodels, authoredIdentification, undrawn }) => {
+    const published = instances.part.length + (undrawn?.at.length ?? 0);
+    return (
       authoredIdentification === undefined ||
       ([authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
-        authoredLinesFit(lines, instances.part.length, submodels.parent.length),
+        authoredLinesFit(lines, published, submodels.parent.length),
       ) &&
-        carriedPartsFit(authoredIdentification.carried, instances.part.length)),
-    "authored identification names an instance or placement the model doesn't have",
-  ),
+        carriedPartsFit(authoredIdentification.carried, published))
+    );
+  }, "authored identification names an instance or placement the model doesn't have"),
   v.check(
     ({ parts, shapes }) =>
       shapes.length === parts.length && shapes.every((shape, i) => shape.id === parts[i]),
@@ -3281,6 +3314,7 @@ export const PaletteModel = v.strictObject({
   retrieved: v.string(),
   notDrawn: v.optional(v.array(v.strictObject({ section: v.string(), reason: v.string() }))),
   set: v.optional(v.strictObject(ModelSet.entries)),
+  identifyAuthored: v.optional(v.literal(true)),
 });
 export type PaletteModel = v.InferOutput<typeof PaletteModel>;
 

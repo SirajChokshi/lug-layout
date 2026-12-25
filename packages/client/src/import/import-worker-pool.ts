@@ -85,6 +85,7 @@ export interface IImportWorkerPool {
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   modelTable(staged: StagedModelTable): Promise<Uint32Array>;
   warmCompiler(): void;
+  compilerIdentity(): Promise<string | null>;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
@@ -524,6 +525,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
     });
     endpoint.post({ kind: "useLayoutModule", module });
     return { endpoint, lost };
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return this.engineModules.digest("compiler");
   }
 
   async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {
