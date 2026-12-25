@@ -28,6 +28,7 @@ export interface IContributorRoster {
   contributors(): ReadonlyArray<Contributor>;
   contributor(id: number): Contributor | undefined;
   add(name: string): Decoded<number>;
+  adopt(builder: Contributor): number;
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue>;
   onEdit(listener: () => void): () => void;
   restore(contributors: ReadonlyArray<Contributor>): void;
@@ -92,6 +93,16 @@ export class ContributorRoster implements IContributorRoster {
     if (!record.ok) return record;
     this.edit([...this.roster, record.value]);
     return { ok: true, value: id };
+  }
+
+  adopt({ name, color }: Contributor): number {
+    const namesakes = this.roster.filter((contributor) => contributor.name === name);
+    const known = namesakes.find((contributor) => contributor.color === color) ?? namesakes[0];
+    if (known) return known.id;
+    const id = freeId(this.roster);
+    if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
+    this.edit([...this.roster, { id, name, color }]);
+    return id;
   }
 
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue> {

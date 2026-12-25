@@ -285,6 +285,7 @@ import {
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
+import { CONTRIBUTOR_COLORS } from "../contributors/contributor-roster.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
 import type { IInputController, InputShell, PointerInput } from "../input/input-controller.ts";
@@ -45500,6 +45501,90 @@ async function placedCottages() {
 }
 
 describe("names and owners", () => {
+  it("credits a user's own models that arrive from another world, by adding that world, placing a club kit file or pasting a copy, to builders of the same name or new ones with their colours, adds nobody until the drop, and still saves and exports after undo and redo", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400, 800]) await place(cottage, x, 0);
+    for (const name of ["Bob", "Zoe"]) expect(roster.add(name).ok).toBe(true);
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner: 0 }, 0);
+    selectAt(editor, backend, 400, 0);
+    toggleAt(editor, backend, [800, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ owner: 1 }, 0);
+    const member = await editor.exportWorld();
+    editor.selectAll();
+    editor.copySelection();
+
+    const arrivals = {
+      world: () => editor.addToWorld({ name: member.fileName, bytes: member.bytes }),
+      kit: async () => {
+        await editor.addKitFile(member.bytes);
+        return editor.placeKit(editor.snapshot().kits[0]?.id ?? "");
+      },
+      paste: async () => {
+        editor.pasteClipboard();
+        return true;
+      },
+    };
+    const exportedBuilders = async () => {
+      const read = await repository.readArchive((await editor.exportWorld()).bytes);
+      if (!read.ok) throw new Error(issueText(read.issues));
+      const { manifest, shards } = read.value;
+      const names = new Map(manifest.contributors?.map(({ id, name }) => [id, name]));
+      return shards
+        .flatMap((shard) => shard.placements)
+        .toSorted((a, b) => a.x - b.x)
+        .map(({ owner }) => (owner === undefined ? null : names.get(owner)));
+    };
+    const seen: Record<string, unknown> = {};
+    for (const [way, arrive] of Object.entries(arrivals)) {
+      expect(await editor.newWorld(way)).toBe(true);
+      expect(roster.add("Zoe").ok).toBe(true);
+      expect(await arrive()).toBe(true);
+      const held = roster.contributors().map(({ name }) => name);
+      editor.rotate(0);
+      editor.rotate(0);
+      clickGround(editor, backend, 0, 0);
+      const dropped = await exportedBuilders();
+      editor.undo(0);
+      const undone = await exportedBuilders();
+      editor.redo(0);
+      const redone = await exportedBuilders();
+      const world = editor.snapshot().world;
+      expect(await editor.openWorld(world?.id ?? "")).toBe(true);
+      seen[way] = {
+        held,
+        dropped,
+        undone,
+        redone,
+        roster: roster.contributors(),
+        reopened: await exportedBuilders(),
+      };
+    }
+
+    const byBuilder = ["Zoe", "Zoe", "Bob"];
+    const each = {
+      held: ["Zoe"],
+      dropped: byBuilder,
+      undone: [],
+      redone: byBuilder,
+      roster: [
+        { id: 0, name: "Zoe", color: CONTRIBUTOR_COLORS[0] },
+        { id: 1, name: "Bob", color: CONTRIBUTOR_COLORS[0] },
+      ],
+      reopened: byBuilder,
+    };
+    expect(seen).toEqual({ world: each, kit: each, paste: each });
+  }, 240_000);
+
   it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const roster = container.get(CONTRIBUTOR_ROSTER);
