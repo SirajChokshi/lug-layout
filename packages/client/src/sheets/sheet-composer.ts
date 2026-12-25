@@ -38,6 +38,7 @@ import {
   CHECK_BAR_MM,
   eventLines,
   eventText,
+  PAPER_COMMENT_LINES,
   partsListText,
   placed,
   plural,
@@ -832,7 +833,8 @@ export class SheetComposer implements ISheetComposer {
   ): Box {
     const titleHeight = Math.max(
       ...[LONGEST_SCALE, ...GRID_SCALES].map(
-        (denominator) => job.blocks.title(title(denominator), page.content.width).height,
+        (denominator) =>
+          job.blocks.title(title(denominator), page.content.width, PAPER_COMMENT_LINES).height,
       ),
     );
     const { content } = page;
@@ -878,7 +880,10 @@ export class SheetComposer implements ISheetComposer {
       ? [content.x + content.width - legend.width, area.y]
       : [content.x, area.y + area.height + GAP_MM];
     draft.items.push(
-      placed("title-block", job.blocks.title(titleContent, content.width), [content.x, content.y]),
+      placed("title-block", job.blocks.title(titleContent, content.width, PAPER_COMMENT_LINES), [
+        content.x,
+        content.y,
+      ]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
       placed("legend", legend, legendAt),
     );
@@ -915,7 +920,7 @@ export class SheetComposer implements ISheetComposer {
       page: draft,
       box,
     }));
-    return { draft, regions, keyWidthMm: area.width };
+    return { draft, regions, keyWidthMm: job.heights ? content.width : area.width };
   }
 
   private keyTable(job: SheetJob, maxWidthMm: number): KeyTable {
@@ -1072,6 +1077,32 @@ export class SheetComposer implements ISheetComposer {
       if (block === null) continue;
       region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
       regions.push(remainingBelow(region, block.height));
+    }
+    this.placeComment(job, page, pages, regions);
+  }
+
+  private placeComment(
+    job: SheetJob,
+    page: PaperPage,
+    pages: PageDraft[],
+    regions: ReadonlyArray<KeyRegion>,
+  ): void {
+    const { blocks } = job;
+    let rest = blocks.commentRest(job.sheet, page.content.width);
+    if (rest === "") return;
+    const leastWidthMm = blocks.commentLeastWidth(rest);
+    for (const { page: draft, box } of regions) {
+      if (box.width < leastWidthMm) continue;
+      const part = blocks.commentNotes(rest, box.width, box.height);
+      if (part.rest !== "" || part.block.height > box.height) continue;
+      draft.items.push(placed("notes", part.block, [box.x, box.y]));
+      return;
+    }
+    while (rest !== "") {
+      const { page: draft, box } = this.keyPage(job, pages, page, "notes");
+      const part = blocks.commentNotes(rest, box.width, box.height);
+      draft.items.push(placed("notes", part.block, [box.x, box.y]));
+      rest = part.rest;
     }
   }
 

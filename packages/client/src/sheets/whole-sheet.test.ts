@@ -85,6 +85,7 @@ const SHEET = planSheet(REGION, {
     buildable: false,
     issues: { errors: 1, warnings: 0 },
     unmeasured: 2,
+    waitingChecks: 1,
     notChecked: ["Open and unjoined track ends (#47)"],
     unchecked: null,
     problems: [],
@@ -361,7 +362,15 @@ describe("the whole plan sheet", () => {
       }),
     );
     const buildable = texts(
-      planSheetSvg({ ...SHEET, verdict: { ...SHEET.verdict, buildable: true, notChecked: [] } }),
+      planSheetSvg({
+        ...SHEET,
+        verdict: {
+          ...SHEET.verdict,
+          buildable: true,
+          issues: { errors: 0, warnings: 0 },
+          waitingChecks: 0,
+        },
+      }),
     );
     const unchecked = texts(
       planSheetSvg({
@@ -381,7 +390,7 @@ describe("the whole plan sheet", () => {
       notChecked: all.slice(all.indexOf("Not checked yet"), all.indexOf("Not checked yet") + 2),
       buildable:
         buildable.includes("Buildable as planned") &&
-        !buildable.includes("Not checked yet") &&
+        buildable.includes("Not checked yet") &&
         !buildable.includes("Plan issues"),
       unchecked: unchecked.filter((line) => /^(Plan rules|Parts list)/u.test(line)),
     }).toEqual({

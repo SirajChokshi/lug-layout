@@ -3,7 +3,10 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
   emptyFacts,
+  FACT_FLAGS,
   FACT_NEVER_PRODUCED,
+  FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -14,8 +17,10 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { planCoverage } from "./plan-coverage.ts";
+import { notMadeReach, planCoverage } from "./plan-coverage.ts";
+import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
+import type { IPlanService } from "./plan-service.ts";
 import { RecordingBackend } from "./plan-sync.test-support.ts";
 
 function planService() {
@@ -141,6 +146,86 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
       why: "until a train is measured",
     },
     measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
+  });
+});
+
+const MODULE_LDU = 640;
+
+function myModule(id: number, minX: number, flags = 0): PlanModelSource {
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = flags;
+  const square = Float64Array.of(0, 0, MODULE_LDU, MODULE_LDU);
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 1, slot: id, x: minX, z: 0, name: null },
+    placeable: { id: "my-module.ldr", label: "my-module.ldr" },
+    box: { minX, minY: -24, minZ: 0, maxX: minX + MODULE_LDU, maxY: 0, maxZ: MODULE_LDU },
+    shape: { footing: square, occupancy: square },
+    carried: null,
+    facts,
+    meetings: NO_MEETINGS,
+  };
+}
+
+function onATable(
+  models: ReadonlyArray<PlanModelSource>,
+  prepare: (plans: IPlanService) => void = () => {},
+) {
+  const { plans } = planService();
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 3 * MODULE_LDU, maxZ: MODULE_LDU });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  prepare(plans);
+  return {
+    buildable: buildableAsPlanned(plans, planId),
+    notMade: planCoverage(plans, planId)
+      .notMade.filter((row) => notMadeReach(row) === "applies")
+      .map((row) => row.id),
+  };
+}
+
+const NO_TRACK: ReadonlySet<number> = new Set();
+
+function raiseTrack(plans: IPlanService): void {
+  plans.setRaisedTrack(new Map(), new Map([[1, 3]]));
+}
+
+it("reads a user's modules on a table as buildable as planned with the aisle width and parallel track spacing listed as not checked, and holds it back while any other check that applies to them isn't made", () => {
+  const modules = [myModule(1, 0), myModule(2, MODULE_LDU)];
+  const checking = { kind: "checking" } as const;
+
+  expect({
+    modules: onATable(modules),
+    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
+    skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
+    raisedWithNoTrain: onATable(modules, raiseTrack),
+    raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
+      raiseTrack(plans);
+      plans.setLowClearance(new Map(), new Map(), "my-train.ldr");
+    }),
+    trainsBeingChecked: onATable(modules, (plans) => {
+      plans.setTrainClearance(new Map(), checking);
+      plans.setTrains(1);
+    }),
+    noTrainsToCheck: onATable(modules, (plans) => plans.setTrainClearance(new Map(), checking)),
+    trackOverRoad: onATable(modules, (plans) => plans.setTrackOverRoad(NO_TRACK, new Set([1]))),
+    trackOverRoadElsewhere: onATable(modules, (plans) =>
+      plans.setTrackOverRoad(NO_TRACK, new Set([3])),
+    ),
+    ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
+  }).toEqual({
+    modules: { buildable: true, notMade: ["aisleWidth"] },
+    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
+    skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
+    raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
+    raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },
+    trainsBeingChecked: { buildable: false, notMade: ["trainsPastModels", "aisleWidth"] },
+    noTrainsToCheck: { buildable: true, notMade: ["aisleWidth"] },
+    trackOverRoad: { buildable: false, notMade: ["crossingParts", "aisleWidth"] },
+    trackOverRoadElsewhere: { buildable: true, notMade: ["aisleWidth"] },
+    ownTrack: { buildable: true, notMade: ["aisleWidth", "parallelTrack"] },
   });
 });
 

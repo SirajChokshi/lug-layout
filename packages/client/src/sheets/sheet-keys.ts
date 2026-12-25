@@ -430,8 +430,14 @@ interface ScheduleColumn {
 type ScheduleRow =
   | { readonly kind: "title" }
   | { readonly kind: "header" }
-  | { readonly kind: "table"; readonly index: number }
-  | { readonly kind: "shortfall"; readonly text: string };
+  | { readonly kind: "table"; readonly index: number; readonly name: string }
+  | {
+      readonly kind: "line";
+      readonly text: string;
+      readonly leftMm: number;
+      readonly bold: boolean;
+      readonly continues: boolean;
+    };
 
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
@@ -479,24 +485,48 @@ export class TableSchedule implements KeyTable {
     let at = 0;
     this.columns.forEach((column, i) => {
       lefts.push(at);
-      const characters = Math.max(
-        [...column.header].length,
-        ...column.values.map((value) => [...value].length),
+      const widest = Math.max(
+        ...[column.header, ...column.values].map((value) => typeface.widthMm(value, size)),
       );
-      at += typeface.widthMm("x".repeat(characters + COLUMN_GAP_CHARACTERS), size);
+      at += widest + typeface.widthMm("x".repeat(COLUMN_GAP_CHARACTERS), size);
       if (i === 0) at += type.mm(SWATCH_WIDTH_MM) + typeface.widthMm(" ", size);
     });
     this.lefts = lefts;
+    const nameLeftMm = lefts.at(-1) ?? 0;
     this.title = `${TABLE_TITLE} · ${plural(tables.length, "table", "tables")} at ${plural(heights.heightsMm.length, "height", "heights")}`;
     this.widthMm = Math.min(Math.max(at, typeface.widthMm(this.title, type.textMm)), maxWidthMm);
     this.rows = [
       { kind: "title" },
       { kind: "header" },
-      ...tables.map((_, index): ScheduleRow => ({ kind: "table", index })),
-      ...sheet.tableShortfalls.map((shortfall): ScheduleRow => ({
-        kind: "shortfall",
-        text: `Tables owned: ${shortfall}`,
-      })),
+      ...tables.flatMap((table, index): ScheduleRow[] => {
+        const [name = "", ...more] = wrappedName(
+          typeface,
+          table.name,
+          size,
+          this.widthMm - nameLeftMm,
+        ).lines;
+        return [
+          { kind: "table", index, name },
+          ...more.map((line): ScheduleRow => ({
+            kind: "line",
+            text: line,
+            leftMm: nameLeftMm,
+            bold: false,
+            continues: true,
+          })),
+        ];
+      }),
+      ...sheet.tableShortfalls.flatMap((shortfall) =>
+        typeface
+          .wrapped(`Tables owned: ${shortfall}`, size, this.widthMm)
+          .map((line, i): ScheduleRow => ({
+            kind: "line",
+            text: line,
+            leftMm: 0,
+            bold: true,
+            continues: i > 0,
+          })),
+      ),
     ];
   }
 
@@ -505,7 +535,8 @@ export class TableSchedule implements KeyTable {
   }
 
   breaksBefore(row: number): boolean {
-    return row > 0 && row < this.rows.length;
+    const at = this.rows[row];
+    return row > 0 && at !== undefined && !(at.kind === "line" && at.continues);
   }
 
   column(from: number, to: number, continuing: boolean): Block {
@@ -523,12 +554,7 @@ export class TableSchedule implements KeyTable {
 
   private cell(column: number, y: number, content: string, bold: boolean): DrawItem {
     const { keyType } = this;
-    const left = this.lefts[column] ?? 0;
-    const last = column === this.columns.length - 1;
-    const shown = last
-      ? this.typeface.fitted(content, keyType.type.smallMm, this.widthMm - left)
-      : content;
-    return text([left, y], shown, bold ? keyType.smallBold : keyType.small);
+    return text([this.lefts[column] ?? 0, y], content, bold ? keyType.smallBold : keyType.small);
   }
 
   private row(row: ScheduleRow, y: number): DrawItem[] {
@@ -554,7 +580,12 @@ export class TableSchedule implements KeyTable {
           (this.lefts[1] ?? 0) - swatchWidth - this.typeface.widthMm(" ", type.smallMm);
         return [
           ...this.columns.map((column, i) =>
-            this.cell(i, y, column.values[row.index] ?? "", i === 0),
+            this.cell(
+              i,
+              y,
+              i === this.columns.length - 1 ? row.name : (column.values[row.index] ?? ""),
+              i === 0,
+            ),
           ),
           {
             kind: "rect",
@@ -569,14 +600,8 @@ export class TableSchedule implements KeyTable {
           },
         ];
       }
-      case "shortfall":
-        return [
-          text(
-            [0, y],
-            this.typeface.fitted(row.text, keyType.type.smallMm, this.widthMm),
-            keyType.smallBold,
-          ),
-        ];
+      case "line":
+        return [text([row.leftMm, y], row.text, row.bold ? keyType.smallBold : keyType.small)];
       default: {
         const unhandled: never = row;
         throw new Error(`unhandled schedule row ${String(unhandled)}`);

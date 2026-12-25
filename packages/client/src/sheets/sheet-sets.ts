@@ -1,5 +1,5 @@
 import { survivingTables, type PlanRegion, type PlanTable } from "@brr/domain";
-import type { SheetAreaV2, SheetSetRecordV2 } from "@brr/schema/world";
+import { LABEL_MAX_LENGTH, type SheetAreaV2, type SheetSetRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -46,10 +46,9 @@ export interface SheetSetStore {
   refused(unreadable: UnreadableSheetSets): void;
 }
 
-export interface UnreadableSheetSets {
-  readonly version: unknown;
-  readonly newest: number;
-}
+export type UnreadableSheetSets =
+  | { readonly version: unknown; readonly newest: number }
+  | { readonly error: unknown };
 
 export interface StoredSheetSets {
   readonly version: number;
@@ -84,7 +83,7 @@ function isSheetLayer(id: unknown): id is SheetLayerId {
 
 function recordName(name: string, position: number): string {
   const trimmed = name.trim();
-  return trimmed === "" ? `Sheet ${position + 1}` : trimmed;
+  return trimmed === "" ? `Sheet ${position + 1}` : trimmed.slice(0, LABEL_MAX_LENGTH).trimEnd();
 }
 
 export const MAIN_PLAN_LAYERS: ReadonlyArray<SheetLayerId> = SHEET_LAYER_IDS.filter((id) =>
@@ -123,6 +122,16 @@ export function layoutIn(kind: SheetLayout["kind"], choices: SheetLayoutChoices)
       throw new Error(`unhandled sheet layout ${String(unhandled)}`);
     }
   }
+}
+
+function printableLayout(layout: SheetLayout): SheetLayout {
+  if (sheetLayoutProblems(layout).length === 0) return layout;
+  return layoutIn(layout.kind, {
+    ...choicesKept(A3_CHOICES, layout),
+    denominator: A3_CHOICES.denominator,
+    overlapMm: A3_CHOICES.overlapMm,
+    pixelsPerStud: A3_CHOICES.pixelsPerStud,
+  });
 }
 
 function choicesKept(choices: SheetLayoutChoices, layout: SheetLayout): SheetLayoutChoices {
@@ -319,15 +328,14 @@ function storedSet(
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
   const area = storedArea(field(value, "area"), content, tables, storedIds);
   if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
-  const layout = layoutIn(kind, choices);
-  if (sheetLayoutProblems(layout).length > 0) return null;
+  const layout = printableLayout(layoutIn(kind, choices));
   return {
     name,
     content,
     area,
     layers: storedLayers(layers, version),
     layout,
-    choices,
+    choices: choicesKept(choices, layout),
     format,
   };
 }
@@ -505,8 +513,8 @@ export class SheetSets implements ISheetSets {
     if (!store) return;
     this.told();
     store.load().then(
-      (record) => this.landed(store, record),
-      () => this.landed(store, null),
+      (record) => this.landed(store, record, unreadableRecord(record)),
+      (error: unknown) => this.landed(store, null, { error }),
     );
   }
 
@@ -518,7 +526,11 @@ export class SheetSets implements ISheetSets {
     return this.shownThroughReload;
   }
 
-  private landed(store: SheetSetStore, record: unknown): void {
+  private landed(
+    store: SheetSetStore,
+    record: unknown,
+    unreadable: UnreadableSheetSets | null,
+  ): void {
     if (this.unread !== store) return;
     this.unread = null;
     const shown = this.shownThroughReload
@@ -534,7 +546,6 @@ export class SheetSets implements ISheetSets {
     this.renamedWhileUnread = [];
     const restored = this.restoredWhileUnread;
     this.restoredWhileUnread = new Map();
-    const unreadable = unreadableRecord(record);
     if (unreadable) {
       for (const [planId, sets] of restored) {
         this.byPlan.set(planId, sets);
@@ -700,7 +711,7 @@ export class SheetSets implements ISheetSets {
       content: set.content,
       ...areaRecord(set.area, tables),
       layers: [...set.layers],
-      layout: set.layout,
+      layout: printableLayout(set.layout),
       format: set.format,
     }));
   }

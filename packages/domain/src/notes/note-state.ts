@@ -123,6 +123,20 @@ function followedEnd(end: RulerEndV2, moves: ReadonlyArray<PlacementMove>): Rule
   };
 }
 
+export function withSettledEnds(
+  notes: ReadonlyArray<NoteRecordV2>,
+  placed: (end: ModelEndV2) => ModelEndV2 | null,
+): ReadonlyArray<NoteRecordV2> {
+  const settled = (end: RulerEndV2): RulerEndV2 =>
+    end.on === "point" ? end : (placed(end) ?? { on: "point", ...rulerEndPoint(end) });
+  return notes.flatMap((note) => {
+    if (attachedEnds(note).length === 0 || note.kind !== "ruler") return [note];
+    const from = settled(note.from);
+    const to = settled(note.to);
+    return sameRulerEnd(from, to) ? [] : [{ ...note, from, to }];
+  });
+}
+
 function reindexed(entries: ReadonlyArray<NoteEntry>): NoteEntry[] {
   return entries.map((entry, index) =>
     entry.note.index === index ? entry : { id: entry.id, note: { ...entry.note, index } },

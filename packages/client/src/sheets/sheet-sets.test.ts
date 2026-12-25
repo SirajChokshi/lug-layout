@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { planEditOutcome } from "../outcomes/plan-outcome.ts";
-import { BASE_LAYER } from "@brr/schema/world";
+import { decode } from "@brr/schema/decode";
+import { BASE_LAYER, SheetSetRecordV2 } from "@brr/schema/world";
 import { NO_PLANS, planStateOf, tableIdOf, withPlanState } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
@@ -355,6 +356,28 @@ it("writes each sheet's area into its plan's record, the room left out and one t
   });
 });
 
+it("saves no sheet sets over the stored ones when reading them failed, and says why at each change", async () => {
+  const services = sheetServices();
+  const planId = services.get(PLAN_SERVICE).createPlan({ name: "Hall", ...NEW_PLAN });
+  const sets = services.get(SHEET_SETS);
+  const saved: StoredSheetSets[] = [];
+  const failure = new Error("the disk failed");
+  const refusals: unknown[] = [];
+  sets.showWorld({
+    load: () => Promise.reject(failure),
+    save: (record) => saved.push(record),
+    refused: (unreadable) => refusals.push(unreadable),
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+
+  sets.add(planId);
+
+  expect({ saved, refusals }).toEqual({
+    saved: [],
+    refusals: [{ error: failure }, { error: failure }],
+  });
+});
+
 it("a table's own sheet set still names that table after it is renamed, saved and reopened", async () => {
   const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
@@ -554,4 +577,48 @@ it("a table's sheet set stays on that table when removing or adding another tabl
     afterRedo: "Yard@0",
     afterPlanUndo: "Table 1@512",
   });
+});
+
+it("keeps a sheet left with a half-typed overlap or pixel size through a reload, and exports it as a world file can hold it", async () => {
+  const services = sheetServices();
+  const planId = services.get(PLAN_SERVICE).createPlan({ name: "Hall", ...NEW_PLAN });
+  const sets = services.get(SHEET_SETS);
+  const saved: StoredSheetSets[] = [];
+  const world = (stored: StoredSheetSets | null) => ({
+    load: () => Promise.resolve(stored),
+    save: (record: StoredSheetSets) => saved.push(record),
+    refused: () => undefined,
+  });
+  sets.showWorld(world(null));
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const [tiled, image] = sets.sets(planId);
+  if (!tiled || !image) throw new Error("the defaults are there");
+  sets.update(planId, tiled.id, {
+    name: `  ${"Yard ".repeat(60)}`,
+    layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: -5 },
+  });
+  sets.update(planId, image.id, {
+    name: "Poster",
+    layout: { kind: "image", pixelsPerStud: 2.5 },
+  });
+
+  const exported = sets.records(planId)?.map((record) => decode(SheetSetRecordV2, record).ok);
+  sets.showWorld(world(saved.at(-1) ?? null));
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const reopened = sets.sets(planId).map(({ name, layout }) => ({ name: name.trim(), layout }));
+
+  expect(exported).toEqual([true, true, true]);
+  expect(reopened.slice(0, 2)).toEqual([
+    {
+      name: "Yard ".repeat(60).trim(),
+      layout: {
+        kind: "tiled",
+        paper: "a4",
+        orientation: "auto",
+        denominator: 1,
+        overlapMm: DEFAULT_OVERLAP_MM,
+      },
+    },
+    { name: "Poster", layout: { kind: "image", pixelsPerStud: "auto" } },
+  ]);
 });
