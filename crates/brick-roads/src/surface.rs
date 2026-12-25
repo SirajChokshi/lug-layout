@@ -118,7 +118,7 @@ impl RoadSurface {
             .road
             .iter()
             .zip(&surface.top)
-            .filter(|(&road, _)| road != 0)
+            .filter(|(&road, &top)| road != 0 && top != NO_TOP)
             .map(|(_, &top)| i64::from(top))
             .min();
         surface.open_runs = surface.local_open_runs();
