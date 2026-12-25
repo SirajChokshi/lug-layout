@@ -121,7 +121,7 @@ function rulesOf(issues: ReadonlyArray<PlanIssue>): Array<[string, ReadonlyArray
 }
 
 function seamMoves(plan: PlanRegion, placement: PlanPlacement): ReadonlyArray<string | undefined> {
-  return checkPlan(plan, [placement])
+  return checkPlan(plan, [placement], null, ON_KERNEL)
     .issues.filter((issue) => issue.rule === "seam")
     .map((issue) => /placements\. (.*?\.) (?:Between|If these)/u.exec(issue.message)?.[1]);
 }
@@ -156,7 +156,7 @@ describe("seams between two tables pushed together", () => {
     const longest = { footing: [0, 0, 4400, 640] };
     expect({
       now: seamMoves(aisleRow, placed(0, 2000, 0, longModule)),
-      moved: checkPlan(aisleRow, [placed(0, 800, 0, longModule)]).issues,
+      moved: checkPlan(aisleRow, [placed(0, 800, 0, longModule)], null, ON_KERNEL).issues,
       longest: seamMoves(aisleRow, placed(0, 1000, 0, longest)),
     }).toEqual({
       now: ['Move it 150 studs toward "Station".'],
@@ -236,7 +236,9 @@ describe("tables butted into one top", () => {
         ] as const,
       },
     };
-    expect(rulesOf(checkPlan(joined, [acrossTheLastJoint]).issues)).toEqual([["seam", [1]]]);
+    expect(rulesOf(checkPlan(joined, [acrossTheLastJoint], null, ON_KERNEL).issues)).toEqual([
+      ["seam", [1]],
+    ]);
   });
 });
 
@@ -688,32 +690,34 @@ describe("a pinned official set's own file", () => {
   };
 
   it("warns that it is drawn with pairs that were never produced and says to build it from the set, where the same pairs in a builder's own file stay an error, and a pair a set's inventory explains warns in both", () => {
-    expect(elementIssues(checkPlan(plan, [station, buildersCopy]).issues)).toEqual([
+    expect(elementIssues(checkPlan(plan, [station, buildersCopy], null, ON_KERNEL).issues)).toEqual(
       [
-        "realElements",
-        "warning",
-        "4554-1 Metro Station (1991) is drawn with 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1. Set 4554-1 is sold with its own parts, so build it from the set.",
+        [
+          "realElements",
+          "warning",
+          "4554-1 Metro Station (1991) is drawn with 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1. Set 4554-1 is sold with its own parts, so build it from the set.",
+        ],
+        [
+          "realElements",
+          "warning",
+          "4554-1 Metro Station (1991) uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        ],
+        [
+          "realElements",
+          "error",
+          "my-metro-station.mpd uses 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1.",
+        ],
+        [
+          "realElements",
+          "warning",
+          "my-metro-station.mpd uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        ],
       ],
-      [
-        "realElements",
-        "warning",
-        "4554-1 Metro Station (1991) uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
-      ],
-      [
-        "realElements",
-        "error",
-        "my-metro-station.mpd uses 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1.",
-      ],
-      [
-        "realElements",
-        "warning",
-        "my-metro-station.mpd uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
-      ],
-    ]);
+    );
   });
 
   it("lists the same rows, and counts as many, when the plan is kept edit by edit as when it is checked whole", () => {
-    const whole = checkPlan(plan, [station, buildersCopy]).issues;
+    const whole = checkPlan(plan, [station, buildersCopy], null, ON_KERNEL).issues;
     expect(editByEdit(plan, [station, buildersCopy])).toEqual({
       issues: elementIssues(whole),
       counted: whole.length,
@@ -722,7 +726,7 @@ describe("a pinned official set's own file", () => {
 
   it("still warns, without the set's number or its pairs, before the plan is told which they are", () => {
     const undescribed = placed(0, 200, 200, { facts: { setDrawnNeverProduced: 1 } });
-    expect(elementIssues(checkPlan(plan, [undescribed]).issues)).toEqual([
+    expect(elementIssues(checkPlan(plan, [undescribed], null, ON_KERNEL).issues)).toEqual([
       [
         "realElements",
         "warning",
