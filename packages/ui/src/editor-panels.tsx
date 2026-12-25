@@ -39,6 +39,7 @@ import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
+import { SelectionJoins } from "./selection-joins.tsx";
 import {
   useEffect,
   useId,
@@ -792,6 +793,7 @@ export function SelectionPanel({
           )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {snapshot.selectionJoins !== null && <SelectionJoins joins={snapshot.selectionJoins} />}
           {levers.length > 0 && (
             <p className="selection-switch" data-lever={levers.join(" ")}>
               {setLeversText(levers)}

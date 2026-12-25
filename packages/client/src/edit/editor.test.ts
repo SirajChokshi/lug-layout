@@ -23749,6 +23749,195 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
       );
   });
 }
+
+it("says what a selected model is joined to, from the mates the ghost reads and the track network: Market Street alone, pinned to the Corner Garage and with its First floor part selected, my own MILS straight alone, flush with a copy through the pins the editor set in, between two copies, joined to one again once a neighbour is undone, and still joined when grouped with laid track, its neighbour naming that group", async () => {
+  const { editor, backend } = await startEditor(
+    ["10190-1", "10264-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const selected = (x: number, z: number) => {
+    selectAt(editor, backend, x, z);
+    return editor.snapshot().selectionJoins;
+  };
+  const placeNow = placer(editor, backend);
+  const place = async (item: string, x: number, z: number) => {
+    await placeNow(item, x, z);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  };
+  await place("omr:10190-1", 320, 320);
+  const marketAlone = selected(320, 320);
+  await place("omr:10264-1", 960, 320);
+  const marketPinned = selected(320, 320);
+  const market = editor.snapshot().selection?.primary;
+  const floor =
+    market?.kind === "model"
+      ? market.assembly?.children.find((child) => child.label === "First floor")?.node
+      : undefined;
+  if (floor === undefined) throw new Error("Market Street lists no First floor part");
+  editor.selectInAssembly(floor);
+  const marketPart = {
+    kind: editor.snapshot().selection?.primary.kind,
+    joins: editor.snapshot().selectionJoins,
+  };
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  await place(straight, 320, 1600);
+  const straightAlone = selected(320, 1600);
+  await place(straight, 960, 1600);
+  const copy = selected(960, 1600);
+  await place(straight, 1600, 1600);
+  const between = selected(960, 1600);
+  editor.undo(0);
+  const undone = editor.snapshot().selectionJoins;
+  await place(straight, 320, 2880);
+  await place(straight, 1040, 2880);
+  const short = selected(1040, 2880);
+  await place(straight, 320, 4160);
+  await place(straight, 960, 4160);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [160, 4800], [480, 4800]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  selected(320, 4160);
+  toggleAt(editor, backend, [320, 4800]);
+  editor.groupSelection(0);
+  editor.labelSelection({ name: "North yard", owner: null }, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [480, 4800], [800, 4800]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  const groupedWithLaid = selected(320, 4160);
+  const groupedKinds = editor.snapshot().selection?.members.map((member) => member.kind) ?? [];
+  const neighbourOfYard = selected(960, 4160);
+
+  const besideStraight = [
+    "Mates at 6 joints",
+    `4 pin holes on ${MY_MILS_STRAIGHT} line up flush, 4 pins go in`,
+    `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+    `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+  ];
+  expect({
+    marketAlone,
+    marketPinned,
+    marketPart,
+    straightAlone,
+    copy,
+    between,
+    undone,
+    short,
+    groupedWithLaid,
+    groupedKinds,
+    neighbourOfYard,
+  }).toEqual({
+    marketAlone: { joined: false, lines: ["Not joined to anything"] },
+    marketPinned: {
+      joined: true,
+      lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+    },
+    marketPart: {
+      kind: "child",
+      joins: {
+        joined: true,
+        lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+      },
+    },
+    straightAlone: {
+      joined: false,
+      lines: ["Not joined to anything", "track joins at 0 of 2 ends"],
+    },
+    copy: { joined: true, lines: besideStraight },
+    between: {
+      joined: true,
+      lines: [
+        "Mates at 12 joints",
+        `6 pin holes on ${MY_MILS_STRAIGHT} line up flush, 6 pins go in`,
+        `6 pin holes line up flush with ${MY_MILS_STRAIGHT}, 6 pins go in`,
+        `track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`,
+      ],
+    },
+    undone: { joined: true, lines: besideStraight },
+    short: { joined: false, lines: ["Not joined to anything", "track joins at 0 of 2 ends"] },
+    groupedWithLaid: {
+      joined: true,
+      lines: [
+        "Mates at 6 joints",
+        `4 pin holes line up flush with ${MY_MILS_STRAIGHT}, 4 pins go in`,
+        `2 pin holes on ${MY_MILS_STRAIGHT} line up flush, 2 pins go in`,
+        `track joins at 2 of 4 ends · ${MY_MILS_STRAIGHT} and laid track`,
+      ],
+    },
+    groupedKinds: ["track", "model"],
+    neighbourOfYard: {
+      joined: true,
+      lines: [
+        "Mates at 6 joints",
+        "4 pin holes on North yard line up flush, 4 pins go in",
+        "2 pin holes line up flush with North yard, 2 pins go in",
+        "track joins at 1 of 2 ends · North yard",
+      ],
+    },
+  });
+}, 180_000);
+
+it("keeps reading a selected model's joins through edits that replace its placement: my own MILS straight beside its twin is moved, grouped with laid track, deleted and brought back by undo", async () => {
+  const { editor, backend } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const placeNow = placer(editor, backend);
+  for (const x of [320, 960]) {
+    await placeNow(straight, x, 320);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [160, 960], [480, 960]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  selectAt(editor, backend, 960, 320);
+  const joins = () => editor.snapshot().selectionJoins;
+  const before = joins();
+  editor.moveSelectionBy(0, 0, 0);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const moved = joins();
+  editor.undo(0);
+  const movedBack = joins();
+  toggleAt(editor, backend, [320, 960]);
+  editor.groupSelection(0);
+  const grouped = joins();
+  editor.deleteSelection(0);
+  const deleted = joins();
+  editor.undo(0);
+  editor.undo(0);
+  selectAt(editor, backend, 960, 320);
+  const restored = joins();
+
+  const besideTwin = {
+    joined: true,
+    lines: [
+      "Mates at 6 joints",
+      `4 pin holes on ${MY_MILS_STRAIGHT} line up flush, 4 pins go in`,
+      `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+      `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+    ],
+  };
+  expect({ before, moved, movedBack, grouped, deleted, restored }).toEqual({
+    before: besideTwin,
+    moved: { joined: false, lines: ["Not joined to anything", "track joins at 0 of 2 ends"] },
+    movedBack: besideTwin,
+    grouped: {
+      joined: true,
+      lines: [...besideTwin.lines.slice(0, 3), `track joins at 1 of 4 ends · ${MY_MILS_STRAIGHT}`],
+    },
+    deleted: null,
+    restored: besideTwin,
+  });
+}, 180_000);
 const DECK_TOP_PLATES = 4;
 const CORNER_AT = -1600;
 const DECK_AT = 1600;
