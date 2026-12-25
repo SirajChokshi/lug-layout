@@ -1940,6 +1940,15 @@ export class LayoutKernel {
     installTrackDrag(this);
   }
 
+  answers(): boolean {
+    try {
+      this.exports.brr_layout_out();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
     const [low, high] = partHalves(part);
     this.mirror(shapes);
