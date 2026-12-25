@@ -214,23 +214,38 @@ class MergedMesh extends Mesh {
   }
 }
 
+interface MergedSpan {
+  readonly rows: ReadonlyArray<ColorIndexedMesh>;
+  readonly corners: number;
+  readonly sortsBy: Sphere;
+}
+
+function spanOf(rows: ReadonlyArray<ColorIndexedMesh>, shapes: RowShapes): MergedSpan {
+  let corners = 0;
+  for (const row of rows) corners += row.count * shapes.of(row.geometry).corners.length;
+  return { rows, corners, sortsBy: sphereRowsSortBy(rows) };
+}
+
 export class MergedRows {
   readonly mesh: MergedMesh;
   readonly bytes: number;
+  private readonly far: MergedSpan;
+  private readonly whole: MergedSpan;
+  private shown: MergedSpan | null = null;
 
   constructor(
-    private readonly rows: ReadonlyArray<ColorIndexedMesh>,
+    readonly tier: number,
+    farRows: ReadonlyArray<ColorIndexedMesh>,
+    nearerRows: ReadonlyArray<ColorIndexedMesh>,
     shapes: RowShapes,
     material: Material,
   ) {
+    const rows = [...farRows, ...nearerRows];
+    this.far = spanOf(farRows, shapes);
+    this.whole = spanOf(rows, shapes);
     let vertices = 0;
-    let corners = 0;
-    for (const row of rows) {
-      const shape = shapes.of(row.geometry);
-      vertices += row.count * shape.vertices.length;
-      corners += row.count * shape.corners.length;
-    }
-    const merged = new MergedVertices(vertices, corners);
+    for (const row of rows) vertices += row.count * shapes.of(row.geometry).vertices.length;
+    const merged = new MergedVertices(vertices, this.whole.corners);
     for (const row of rows) {
       const shape = shapes.of(row.geometry);
       const matrices = row.instanceMatrix.array;
@@ -242,7 +257,6 @@ export class MergedRows {
     }
     const geometry = merged.geometry();
     this.bytes = bytesIn(geometry);
-    geometry.boundingSphere = sphereRowsSortBy(rows);
     const around = new Box3().setFromArray(merged.positions).getBoundingSphere(new Sphere());
     this.mesh = new MergedMesh(geometry, material, around);
     this.mesh.renderOrder = rows[0]?.renderOrder ?? PART_RENDER_ORDER;
@@ -253,15 +267,23 @@ export class MergedRows {
     };
   }
 
-  show(merged: boolean): void {
-    this.mesh.visible = merged;
-    if (!merged) return;
-    for (const row of this.rows) row.visible = false;
+  show(onlyFarRows: boolean): void {
+    const span = onlyFarRows ? this.far : this.whole;
+    this.shown = span;
+    this.mesh.geometry.setDrawRange(0, span.corners);
+    this.mesh.geometry.boundingSphere = span.sortsBy;
+    this.mesh.visible = span.corners > 0;
+    for (const row of span.rows) row.visible = false;
+  }
+
+  hide(): void {
+    this.shown = null;
+    this.mesh.visible = false;
   }
 
   giveBack(): void {
-    if (this.mesh.visible) for (const row of this.rows) row.visible = true;
-    this.mesh.visible = false;
+    if (this.shown) for (const row of this.shown.rows) row.visible = true;
+    this.hide();
     this.mesh.geometry.dispose();
     this.mesh.dispose();
   }
