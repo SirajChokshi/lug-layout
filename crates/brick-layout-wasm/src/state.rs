@@ -12,11 +12,11 @@ use brick_layout::solid_contact::{
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
-    Probes, Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
-    WorldError, CANDIDATES,
+    Probes, Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable,
+    StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 31;
+pub const PROTOCOL: u32 = 44;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -54,6 +54,8 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) changes: Vec<f64>,
+    pub(crate) held_changes: Vec<brick_layout::changes::Footprint>,
     pub(crate) solvers: crate::solver::Solvers,
     pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
@@ -64,6 +66,7 @@ pub struct State {
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
     pub(crate) support: brick_layout::support::SupportChains,
+    pub(crate) covers: crate::cover::Covers,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
@@ -74,6 +77,7 @@ pub struct State {
     pub(crate) probes: Probes,
     tip_faces: Vec<PlacedFace>,
     pub(crate) checker: brick_layout::check::Checker,
+    pub(crate) edits: crate::edits::Edits,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
     pub(crate) walkers: crate::walk::Walkers,
     connectors: Vec<Connector>,
@@ -198,6 +202,8 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            changes: Vec::new(),
+            held_changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
@@ -208,6 +214,7 @@ impl State {
             network: Network::default(),
             rests: crate::rest::Rests::default(),
             support: brick_layout::support::SupportChains::default(),
+            covers: crate::cover::Covers::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
@@ -218,6 +225,7 @@ impl State {
             probes: Probes::default(),
             tip_faces: Vec::new(),
             checker: brick_layout::check::Checker::default(),
+            edits: crate::edits::Edits::default(),
             check_mates: Vec::new(),
             walkers: crate::walk::Walkers::default(),
             connectors: Vec::new(),
@@ -358,7 +366,10 @@ impl State {
             group_units,
         };
         match self.shapes.extend(&staged) {
-            Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
+            Ok(()) => {
+                crate::faces::twin_profiles(&self.shapes.all()[held..], &mut self.out);
+                i32::try_from(self.shapes.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
@@ -541,6 +552,27 @@ impl State {
         self.words.as_mut_ptr() as usize
     }
 
+    #[cfg(feature = "track")]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = lug_engine::track::run_frame::judge(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        if self.floats.get(..length).is_none() {
+            return REFUSED;
+        }
+        NO_SUCH_PLUGIN
+    }
+
     pub fn floats(&mut self, length: usize) -> usize {
         if self.floats.len() < length {
             self.floats.resize(length, 0.0);
@@ -676,7 +708,29 @@ impl State {
         LOADED
     }
 
+    fn staged_screen(&self) -> Option<ScreenReach> {
+        const SCREEN_FLOATS: usize = 5;
+        let &[x_to_x, z_to_x, x_to_y, z_to_y, px] = self.floats.get(..SCREEN_FLOATS)? else {
+            return None;
+        };
+        let finite = [x_to_x, z_to_x, x_to_y, z_to_y, px]
+            .iter()
+            .all(|v| v.is_finite());
+        (finite && px > 0.0).then_some(ScreenReach {
+            x_to_x,
+            z_to_x,
+            x_to_y,
+            z_to_y,
+            px,
+        })
+    }
+
     pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let screen = if aim.reach < 0.0 {
+            self.staged_screen()
+        } else {
+            None
+        };
         let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
@@ -686,13 +740,14 @@ impl State {
         let query = SnapQuery {
             cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
             anchor: usize::try_from(aim.anchor).ok(),
-            reach: aim.reach,
+            reach: aim.reach.abs(),
             reach_behind: aim.reach_behind,
             rise: i64::from(aim.rise),
             target: u32::try_from(aim.target_placement)
                 .ok()
                 .zip(u32::try_from(aim.target).ok())
                 .map(|(placement, target)| (PlacementId(placement), target)),
+            screen,
         };
         let mut written = 0;
         for candidate in layout.snap(&query) {
@@ -720,7 +775,7 @@ impl State {
         self.candidates.as_mut_ptr() as usize
     }
 
-    fn staged_text(&self, length: usize) -> Option<&str> {
+    pub(crate) fn staged_text(&self, length: usize) -> Option<&str> {
         self.text
             .get(..length)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -768,8 +823,8 @@ pub(crate) mod tests {
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
     #[cfg(feature = "track")]
     use crate::track::{
-        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
-        NO_RUN, ODD_OUTLINE,
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, ENTRY_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT,
+        KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::REACH_SIXTEENTHS;
@@ -1345,8 +1400,8 @@ pub(crate) mod tests {
         let refused = |code: StagingError| (FACES_REFUSED, code.code(), 0);
         for (what, edit, expected) in [
             (
-                "caps past root and far",
-                Edit::Word(second_shape, 4),
+                "caps past the known bits",
+                Edit::Word(second_shape, 16),
                 refused(StagingError::Caps { shape: 1 }),
             ),
             (
@@ -1356,7 +1411,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 7),
+                Edit::Word(second_code, 8),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (
@@ -1423,9 +1478,9 @@ pub(crate) mod tests {
                 StagingError::Gender { face: 1 },
             ),
             (
-                "an axis past negative z",
+                "an axis past the directionless axes",
                 second + 3,
-                6,
+                8,
                 StagingError::Axis { face: 1 },
             ),
             (
@@ -1679,6 +1734,47 @@ pub(crate) mod tests {
         let [withdrawn_afresh, voted, mated, proposed] = answers;
         assert!(voted > 0 && mated > 0 && proposed > 0, "{answers:?}");
         assert_eq!((withdrawn_afresh, bytes), (0, 0));
+    }
+
+    #[test]
+    fn withdraws_and_restores_the_same_overlapping_group_again_and_again_without_allocating_once_warm(
+    ) {
+        let mut state = State::new(None);
+        let solver = new_solver(&mut state, &[0, 1]);
+        stage_pin_and_holes(&mut state);
+        let plate = part_key(4, 0);
+        let studs = (0..16).flat_map(|i| {
+            (0..16).map(move |j| connector(160 + i * 320, 160 + j * 320, POS_Y, PIN, 0))
+        });
+        let holes = (0..4).map(|k| connector(0, 160 + k * 320, NEG_X, HOLE, 0));
+        let connectors: Vec<[u32; 9]> = studs.chain(holes).collect();
+        load(
+            &mut state,
+            solver,
+            plate,
+            &connectors,
+            &[0, connectors.len() as u32],
+            false,
+        );
+        let owners_and_offsets = [(1, 0), (2, 40)];
+        for (owner, x) in owners_and_offsets {
+            assert_eq!(state.solver_place(solver, aim(plate, x, 0), owner, true), 0);
+        }
+        let group: Vec<u32> = owners_and_offsets
+            .iter()
+            .flat_map(|&(owner, x)| [owner as u32, plate.0 as u32, 0, x as u32, 0, 0, 0])
+            .collect();
+        let cycle = |state: &mut State| {
+            staged(state, &group);
+            let withdrawal = state.solver_withdraw(solver, owners_and_offsets.len());
+            assert_eq!(state.solver_withdrawn(solver), 0);
+            [withdrawal, state.solver_restore(solver)]
+        };
+        assert_eq!(cycle(&mut state), [crate::solver::AFRESH, 0]);
+        let (every_cycle_withdrew_afresh, bytes) = bytes_allocated_by(|| {
+            (0..REPEATED_COUNTS).all(|_| cycle(&mut state) == [crate::solver::AFRESH, 0])
+        });
+        assert_eq!((every_cycle_withdrew_afresh, bytes), (true, 0));
     }
 
     #[test]
@@ -2107,7 +2203,7 @@ pub(crate) mod tests {
         state.words(lengths);
         state.words[..lengths].fill(0);
         state.words[0] = first_outline as u32;
-        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * (FRAME_FLOATS + ENTRY_FLOATS) + first_outline;
         state.floats(floats);
         state.floats[..floats].fill(0.0);
         floats

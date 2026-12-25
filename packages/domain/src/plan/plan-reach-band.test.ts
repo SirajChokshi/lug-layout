@@ -1,9 +1,13 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { lduFromMm } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { reachBands, type ReachBands } from "./plan-reach-band.ts";
-import { ReachScratch, reachFails } from "./plan-reach.ts";
+import { rectsOutOfReach } from "../kernel-track-plan.ts";
 import type { PlanAisle, PlanRegion, PlanTable } from "./plan-region.ts";
 import { regionContext } from "./plan-rules.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const PROBE_LDU = 1;
 const PROBE_STEP_LDU = 37;
@@ -39,7 +43,7 @@ function crewAisle(x: number, z: number, width: number, depth: number): PlanAisl
 }
 
 function bandsOf(plan: PlanRegion): ReachBands {
-  const ctx = regionContext(plan);
+  const ctx = regionContext(plan, ON_KERNEL);
   if (!ctx.reach) throw new Error("the plan measures no reach");
   return reachBands(ctx.reach, ctx.coverage.surfaces);
 }
@@ -75,25 +79,17 @@ describe("the reach band drawn on the plan", () => {
       [crewAisle(768, 768, 2064, 1632)],
       750,
     );
-    const ctx = regionContext(room);
+    const ctx = regionContext(room, ON_KERNEL);
     const reach = ctx.reach;
     if (!reach) throw new Error("the room measures no reach");
     const { within, beyond } = reachBands(reach, ctx.coverage.surfaces);
-    const scratch = new ReachScratch();
     const contradictions: string[] = [];
     let probed = 0;
     for (const surface of ctx.coverage.surfaces) {
       for (let x = surface.minX; x + PROBE_LDU <= surface.maxX; x += PROBE_STEP_LDU) {
         for (let z = surface.minZ; z + PROBE_LDU <= surface.maxZ; z += PROBE_STEP_LDU) {
           const probe = Float64Array.of(x, z, x + PROBE_LDU, z + PROBE_LDU);
-          const fails = reachFails(
-            reach,
-            ctx.coverage.surfaceEdges,
-            ctx.coverage.surfaces,
-            probe,
-            1,
-            scratch,
-          );
+          const fails = rectsOutOfReach(ctx.coverage, reach, probe, 1);
           probed++;
           if (fails && inside(within, x, z)) contradictions.push(`${x},${z} drawn in reach`);
           if (!fails && !inside(within, x, z) && !inside(beyond, x, z)) {

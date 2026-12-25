@@ -1,0 +1,28 @@
+0 FILE my-own-socket-arm.mpd
+0 my-own-socket-arm.mpd, a user's own trailer tongue built around a custom socket-joint part
+0 Name: my-own-socket-arm.mpd
+0 !LDRAW_ORG Model
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 8 0 1 0 0 0 1 0 0 0 1 3004.dat
+1 1 0 0 0 -1 0 0 0 1 0 0 0 -1 my-socket-arm.dat
+1 14 10 -8 0 1 0 0 0 1 0 0 0 1 3005.dat
+0 NOFILE
+0 FILE my-socket-arm.dat
+0 my-socket-arm.dat, modified from LDraw 14418.dat for a user's own model
+0 Name: my-socket-arm.dat
+0 Author: Tim Gould [timgould]
+0 !LDRAW_ORG Unofficial_Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2014-01-06 [MMR1988] Removed t-junctions
+0 !HISTORY 2014-01-06 [MMR1988] Used subpart
+0 !HISTORY 2017-12-30 [PTadmin] Official Update 2017-01
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw 14418.dat: renamed
+0 BFC CERTIFY CCW
+0 BFC CERTIFY CCW
+
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\14418s01.dat
+
+1 16 30 4 0 0 0 -1 0 1 0 1 0 0 joint8socket1.dat
+
+0 NOFILE

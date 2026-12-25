@@ -24,6 +24,8 @@ import {
   type SectionProfile,
 } from "./placement-hover.ts";
 import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
+import { mixedRailText } from "./mixed-rails.ts";
+import type { RailMismatch } from "./track-drag.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 
@@ -90,6 +92,7 @@ type PlacementGestureView =
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
+      readonly mixedRails?: RailMismatch | null;
     }
   | { readonly kind: "train"; readonly refusal: string | null };
 
@@ -140,7 +143,6 @@ export interface SettleView extends PlacementModeView {
   readonly mode: string;
   readonly hover: { readonly x: number; readonly z: number } | null;
   readonly placements: number;
-  readonly refusedClicks: number;
   readonly ghostRot: number;
   readonly activeItem: string | null;
   readonly ghostSettled: boolean;
@@ -187,6 +189,7 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
   const mode = chosenMode(view);
   const plan = groupPlan(group);
   const placement = groupPlacement(group);
+  const mixed = group.kind === "train" ? null : (group.mixedRails ?? null);
   if (placement) {
     const hover = { refusal: group.refusal, placement };
     const placed = placementTone(hover);
@@ -199,18 +202,25 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
       };
     }
     const lines = placementLines(hover, placement);
+    if (mixed !== null) lines.push(line("rails", mixedRailText(mixed)));
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = warnedTone(placed, plan.length > 0 || seamShort(placement));
+    const tone = warnedTone(
+      placed,
+      plan.length > 0 || seamShort(placement) || mixed?.mixedSystems === true,
+    );
     if (tone === "warns" && plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
     return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  const tone = warnedTone("fits", plan.length > 0);
-  return { tone, mode, lines: tone === "warns" ? [line("plan", heldPlanText(plan))] : NO_LINES };
+  const tone = warnedTone("fits", plan.length > 0 || mixed?.mixedSystems === true);
+  if (tone !== "warns" && mixed === null) return { tone, mode, lines: NO_LINES };
+  const lines = mixed === null ? [] : [line("rails", mixedRailText(mixed))];
+  if (plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
+  return { tone, mode, lines };
 }
 
 export interface LeftJoins {
@@ -248,8 +258,7 @@ function sameHeldCell(before: SettleView, after: SettleView): boolean {
 function sameAsk(before: SettleView, after: SettleView): boolean {
   return (
     before.placementMode === after.placementMode &&
-    before.placementModeOverride === after.placementModeOverride &&
-    before.refusedClicks === after.refusedClicks
+    before.placementModeOverride === after.placementModeOverride
   );
 }
 
@@ -277,6 +286,8 @@ const PIN_HOLE = noun("pin hole");
 const AXLE = noun("axle");
 const AXLE_HOLE = noun("axle hole");
 const HINGE_FINGER = noun("hinge finger");
+const BALL = noun("ball");
+const BALL_SOCKET = noun("ball socket");
 const SQUARE_PEG = noun("square peg");
 const SQUARE_SOCKET = noun("square socket");
 const ROUND_PEG = noun("round peg");
@@ -305,6 +316,7 @@ function connectorNoun(kind: ConnectorKindView): ConnectorNoun {
   const male = kind.gender === "male";
   if (hasProfile(kind, "axle")) return male ? AXLE : AXLE_HOLE;
   if (hasProfile(kind, "finger")) return HINGE_FINGER;
+  if (hasProfile(kind, "sphere")) return male ? BALL : BALL_SOCKET;
   if (male && hasProfile(kind, "flare")) return PIN;
   const allRound = kind.sections.every((section) => section.profile === "round");
   if (!male && kind.slides && allRound && counterbored(kind.sections)) return PIN_HOLE;
@@ -419,11 +431,20 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
-function trackLines({ trackEnds, trackJoins, trackMiss, seam }: PlacementHover): PlacementLine[] {
+function trackLines({
+  trackEnds,
+  trackJoins,
+  trackMiss,
+  mixedRails,
+  seam,
+}: PlacementHover): PlacementLine[] {
   const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
-  if (trackMiss !== undefined) return [...joins, line("track-miss", reasonText(trackMiss))];
+  const rails = mixedRails === undefined ? [] : [line("rails", mixedRailText(mixedRails))];
+  if (trackMiss !== undefined) {
+    return [...joins, ...rails, line("track-miss", reasonText(trackMiss))];
+  }
   const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
-  return [...joins, ...misses.map((row) => line("track-miss", seamMissText(row)))];
+  return [...joins, ...rails, ...misses.map((row) => line("track-miss", seamMissText(row)))];
 }
 
 const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
@@ -699,6 +720,7 @@ function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolea
   const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
   return (
     planWarns ||
+    hover.placement?.mixedRails?.mixedSystems === true ||
     seamShort(hover.placement) ||
     roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
   );
@@ -728,10 +750,6 @@ function partnerNames(
   return names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
 }
 
-function studCount(count: number): string {
-  return `${count} ${count === 1 ? "stud" : "studs"}`;
-}
-
 function cellsOf(
   partners: ReadonlyArray<RoadPartnerInput>,
   count: (partner: RoadPartnerInput) => number,
@@ -759,7 +777,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road-issue",
-        `Road edge doesn't line up with ${partnerNames(catalog, mismatched)} on ${studCount(cells)}: another width or curb`,
+        `Road edge doesn't line up with ${partnerNames(catalog, mismatched)} on ${counted(cells, STUD)}: another width or curb`,
       ),
     );
   }
@@ -769,7 +787,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road-issue",
-        `Road or sidewalk dead-ends against ${partnerNames(catalog, ended)} on ${studCount(cells)}`,
+        `Road or sidewalk dead-ends against ${partnerNames(catalog, ended)} on ${counted(cells, STUD)}`,
       ),
     );
   }
@@ -779,7 +797,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road",
-        `Road or sidewalk continues into ${partnerNames(catalog, continued)} on ${studCount(cells)}`,
+        `Road or sidewalk continues into ${partnerNames(catalog, continued)} on ${counted(cells, STUD)}`,
       ),
     );
   }
@@ -795,7 +813,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road",
-        `Flush with ${partnerNames(catalog, flush)} along ${studCount(cells)}${stepText(flush)}`,
+        `Flush with ${partnerNames(catalog, flush)} along ${counted(cells, STUD)}${stepText(flush)}`,
       ),
     );
   }
@@ -885,24 +903,12 @@ export function ghostVerdict(
     const placement = groupPlacement(group);
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
     const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
-    if (placement) {
-      const placed = placementTone({ refusal: group.refusal, placement });
-      if (placed === "pending" || placed === "waiting") {
-        return { tone: null, hit: null, blockers: shownBlockers, precise };
-      }
-      return {
-        tone: warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement)),
-        hit: null,
-        blockers: shownBlockers,
-        precise,
-      };
-    }
-    return {
-      tone: warnedTone(group.refusal === null ? "fits" : "refused", groupPlan(group).length > 0),
-      hit: null,
-      blockers: shownBlockers,
-      precise,
-    };
+    const placed = placementTone({ refusal: group.refusal, placement });
+    const tone =
+      placed === "pending" || placed === "waiting"
+        ? null
+        : warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement));
+    return { tone, hit: null, blockers: shownBlockers, precise };
   }
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;

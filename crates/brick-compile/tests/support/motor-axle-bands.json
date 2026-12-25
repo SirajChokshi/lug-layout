@@ -1,0 +1,562 @@
+[
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -848,
+    "to": -832,
+    "radii": [320, 320]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -832,
+    "to": -800,
+    "radii": [96, 96]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "10",
+      "numerator": "-8319"
+    },
+    "to": {
+      "denominator": "2500",
+      "numerator": "-2072929"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "3125000",
+          "numerator": "257775016981"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "2500",
+      "numerator": "-2072929"
+    },
+    "to": {
+      "denominator": "3125",
+      "numerator": "-2566839"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "3125",
+      "numerator": "-2566839"
+    },
+    "to": {
+      "denominator": "6250",
+      "numerator": "-5060801"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      },
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "-5060801"
+    },
+    "to": -796,
+    "radii": [
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "16312244045941"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -796,
+    "to": {
+      "denominator": "6250",
+      "numerator": "-4889199"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "16312244045941"
+        }
+      },
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "-4889199"
+    },
+    "to": {
+      "denominator": "3125",
+      "numerator": "-2408161"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "3125",
+      "numerator": "-2408161"
+    },
+    "to": {
+      "denominator": "2500",
+      "numerator": "-1907071"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "2500",
+      "numerator": "-1907071"
+    },
+    "to": {
+      "denominator": "10",
+      "numerator": "-7601"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      },
+      {
+        "root": {
+          "denominator": "3125000",
+          "numerator": "257775016981"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -760,
+    "to": -744,
+    "radii": [304, 304]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "-4749933"
+    },
+    "to": {
+      "denominator": "125",
+      "numerator": "-92332"
+    },
+    "radii": [320, 384]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "-4616633"
+    },
+    "to": {
+      "denominator": "125",
+      "numerator": "-89666"
+    },
+    "radii": [384, 448]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "62500",
+      "numerator": "-44833333"
+    },
+    "to": -712,
+    "radii": [448, 464]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -712,
+    "to": -672,
+    "radii": [464, 464]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -704,
+    "to": -640,
+    "radii": [96, 96]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": -672,
+    "to": -640,
+    "radii": [160, 160]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 640,
+    "to": 672,
+    "radii": [160, 160]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 640,
+    "to": 704,
+    "radii": [96, 96]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 672,
+    "to": 712,
+    "radii": [464, 464]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 712,
+    "to": {
+      "denominator": "62500",
+      "numerator": "44833333"
+    },
+    "radii": [464, 448]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "125",
+      "numerator": "89666"
+    },
+    "to": {
+      "denominator": "6250",
+      "numerator": "4616633"
+    },
+    "radii": [448, 384]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "125",
+      "numerator": "92332"
+    },
+    "to": {
+      "denominator": "6250",
+      "numerator": "4749933"
+    },
+    "radii": [384, 320]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 744,
+    "to": 760,
+    "radii": [304, 304]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "10",
+      "numerator": "7601"
+    },
+    "to": {
+      "denominator": "2500",
+      "numerator": "1907071"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "3125000",
+          "numerator": "257775016981"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "2500",
+      "numerator": "1907071"
+    },
+    "to": {
+      "denominator": "3125",
+      "numerator": "2408161"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "3125",
+      "numerator": "2408161"
+    },
+    "to": {
+      "denominator": "6250",
+      "numerator": "4889199"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      },
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "4889199"
+    },
+    "to": 796,
+    "radii": [
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "16312244045941"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 796,
+    "to": {
+      "denominator": "6250",
+      "numerator": "5060801"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "16312244045941"
+        }
+      },
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 800,
+    "to": 832,
+    "radii": [96, 96]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "6250",
+      "numerator": "5060801"
+    },
+    "to": {
+      "denominator": "3125",
+      "numerator": "2566839"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "9765625",
+          "numerator": "1002380741408"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "3125",
+      "numerator": "2566839"
+    },
+    "to": {
+      "denominator": "2500",
+      "numerator": "2072929"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "15268578596041"
+        }
+      },
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": {
+      "denominator": "2500",
+      "numerator": "2072929"
+    },
+    "to": {
+      "denominator": "10",
+      "numerator": "8319"
+    },
+    "radii": [
+      {
+        "root": {
+          "denominator": "156250000",
+          "numerator": "14151373647541"
+        }
+      },
+      {
+        "root": {
+          "denominator": "3125000",
+          "numerator": "257775016981"
+        }
+      }
+    ]
+  },
+  {
+    "axis": 0,
+    "at": [-672, -960],
+    "from": 832,
+    "to": 848,
+    "radii": [320, 320]
+  }
+]

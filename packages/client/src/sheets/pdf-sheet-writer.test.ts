@@ -173,6 +173,7 @@ const SHEET: PlanSheet = {
   originX: 0,
   originZ: 0,
   room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
+  rooms: [],
   tables: REGION.footprint.tables.map((table) => ({
     id: table.id,
     name: table.name,
@@ -206,11 +207,12 @@ const SHEET: PlanSheet = {
     },
   ],
   notes: [],
-  partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
+  partsList: { placements: 1, vehicles: 0, parts: 13, lines: 3, uncounted: 0 },
   verdict: {
     buildable: true,
     issues: { errors: 0, warnings: 0 },
     unmeasured: 0,
+    waitingChecks: 0,
     notChecked: [],
     unchecked: null,
     problems: [],
