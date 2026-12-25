@@ -12,12 +12,14 @@ import {
   type MRTNode,
   type Node,
   type NodeBuilder,
+  type NodeMaterialObserver,
   type Texture,
   type TextureNode,
   type UniformNode,
 } from "three/webgpu";
 import {
   attribute,
+  float,
   instanceColor,
   int,
   ivec2,
@@ -38,6 +40,8 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import { unpackEdgeId } from "./edge-ids.ts";
+import { LookObserver, type LookInputs } from "./look-observer.ts";
 import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
@@ -84,6 +88,8 @@ export function materialLookOf(alpha: number, finish: number, glow: boolean): Ma
 export const OPAQUE_PLASTIC = materialLookOf(OPAQUE_ALPHA, finishIndexOf(undefined), false);
 
 export const EDGE_OUTPUT = "edge";
+const ID_OUTPUT = "id";
+export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
 export class ColorIndexedMesh extends InstancedMesh {
@@ -148,8 +154,38 @@ function instanceColorIndex(): Node<"uint"> {
   return node;
 }
 
+function colorIndicesOf(object: Object3D): InstancedBufferAttribute | null {
+  return object instanceof ColorIndexedMesh ? object[INSTANCE_COLOR_INDEX] : null;
+}
+
+function inputsOf(lookups: StudLookups): LookInputs {
+  return {
+    textures: [
+      lookups.studBasisTexture,
+      lookups.linearColorTexture,
+      lookups.linearEdgeTexture,
+      lookups.linearGlowTexture,
+    ],
+    pitch: lookups.studPitchPxAtUnitDistance,
+    colorIndicesOf,
+  };
+}
+
 function studColorIndex(): Node<"uint"> {
   return attribute("studBasisAndColorIndex", "uint").shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
+}
+
+function mergedColorIndex(): Node<"uint"> {
+  return attribute(MERGED_COLOR_AND_EDGE, "uvec2").x;
+}
+
+function mergedIdOutput(): MRTNode {
+  const edgeId = varying(attribute(MERGED_COLOR_AND_EDGE, "uvec2").y);
+  return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId.toFloat(), float(0)) });
+}
+
+function applyMergedColor(lookups: StudLookups): void {
+  instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(mergedColorIndex())).rgb);
 }
 
 function applyStudBasis(lookups: StudLookups): void {
@@ -184,8 +220,17 @@ function outputsJoiningPass(builder: NodeBuilder, outputs: MRTNode | null): MRTN
   return passOutputs === null ? null : outputs;
 }
 
+function observerOf(inputs: LookInputs | null, builder: NodeBuilder): LookObserver | null {
+  return inputs === null ? null : new LookObserver(builder, inputs);
+}
+
 class LookStandardMaterial extends MeshStandardNodeMaterial {
   lookOutputs: MRTNode | null = null;
+  watchedInputs: LookInputs | null = null;
+
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return observerOf(this.watchedInputs, builder) ?? super.setupObserver(builder);
+  }
 
   override setup(builder: NodeBuilder): void {
     this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
@@ -195,6 +240,11 @@ class LookStandardMaterial extends MeshStandardNodeMaterial {
 
 class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
   lookOutputs: MRTNode | null = null;
+  watchedInputs: LookInputs | null = null;
+
+  override setupObserver(builder: NodeBuilder): NodeMaterialObserver {
+    return observerOf(this.watchedInputs, builder) ?? super.setupObserver(builder);
+  }
 
   override setup(builder: NodeBuilder): void {
     this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
@@ -204,10 +254,13 @@ class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
 
 type LookMaterial = LookStandardMaterial | LookPhysicalMaterial;
 
-class BasisInstancedStandardMaterial extends LookStandardMaterial {
+type VertexSetup = (lookups: StudLookups) => void;
+
+class VertexPlacedStandardMaterial extends LookStandardMaterial {
   constructor(
     parameters: MeshStandardNodeMaterialParameters,
     private readonly lookups: StudLookups,
+    private readonly setUpVertex: VertexSetup,
   ) {
     super(parameters);
     this.colorNode = materialColor.mul(instanceColor);
@@ -215,15 +268,16 @@ class BasisInstancedStandardMaterial extends LookStandardMaterial {
 
   override setupPosition(builder: NodeBuilder): Node {
     const position = super.setupPosition(builder);
-    applyStudBasis(this.lookups);
+    this.setUpVertex(this.lookups);
     return position;
   }
 }
 
-class BasisInstancedPhysicalMaterial extends LookPhysicalMaterial {
+class VertexPlacedPhysicalMaterial extends LookPhysicalMaterial {
   constructor(
     parameters: MeshPhysicalNodeMaterialParameters,
     private readonly lookups: StudLookups,
+    private readonly setUpVertex: VertexSetup,
   ) {
     super(parameters);
     this.colorNode = materialColor.mul(instanceColor);
@@ -231,7 +285,7 @@ class BasisInstancedPhysicalMaterial extends LookPhysicalMaterial {
 
   override setupPosition(builder: NodeBuilder): Node {
     const position = super.setupPosition(builder);
-    applyStudBasis(this.lookups);
+    this.setUpVertex(this.lookups);
     return position;
   }
 }
@@ -268,18 +322,24 @@ function plasticMaterial(
     : new LookStandardMaterial({ ...shared, roughness: finish.roughness ?? M0_ROUGHNESS });
 }
 
-function basisInstancedMaterial(
+function vertexPlacedMaterial(
   plastic: boolean,
   opacity: number,
   finish: FinishLook,
   lookups: StudLookups,
+  setUpVertex: VertexSetup,
 ): LookMaterial {
   const shared = sharedParameters(false, opacity, finish);
   return plastic
-    ? new BasisInstancedPhysicalMaterial({ ...shared, ...physicalParameters(finish) }, lookups)
-    : new BasisInstancedStandardMaterial(
+    ? new VertexPlacedPhysicalMaterial(
+        { ...shared, ...physicalParameters(finish) },
+        lookups,
+        setUpVertex,
+      )
+    : new VertexPlacedStandardMaterial(
         { ...shared, roughness: finish.roughness ?? M0_ROUGHNESS },
         lookups,
+        setUpVertex,
       );
 }
 
@@ -291,7 +351,7 @@ function withLookOutputs(
   lookups: StudLookups,
   colorIndex: Node<"uint">,
   emissiveOver: EmissiveOver | null,
-): MeshStandardNodeMaterial {
+): LookMaterial {
   material.lookOutputs = edgeOutputOf(lookups, colorIndex);
   const own = look.glow
     ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
@@ -333,12 +393,14 @@ export class PlasticMaterials {
   private readonly instanced = new Map<number, MeshStandardNodeMaterial>();
   private readonly fixed = new Map<number, MeshStandardNodeMaterial>();
   private readonly basis = new Map<number, MeshStandardNodeMaterial>();
+  private readonly merged = new Map<number, MeshStandardNodeMaterial>();
   private readonly tinted: MeshStandardNodeMaterial[] = [];
   private shownTint: MaterialTint = UNTINTED;
   private shownLinear: LinearTint = linearTintOf(UNTINTED);
   private environment: SceneEnvironment | null = null;
   private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
   private inTransparentPass = false;
+  private readonly inputs: LookInputs;
 
   constructor(
     private readonly plastic: boolean,
@@ -346,7 +408,9 @@ export class PlasticMaterials {
     private readonly lookups: StudLookups,
     private readonly hatch: Node<"float"> | null = null,
     private readonly emissiveOver: EmissiveOver | null = null,
-  ) {}
+  ) {
+    this.inputs = inputsOf(lookups);
+  }
 
   get tint(): MaterialTint {
     return this.shownTint;
@@ -369,10 +433,7 @@ export class PlasticMaterials {
     }
   }
 
-  private scaledByFinish(
-    material: MeshStandardNodeMaterial,
-    look: MaterialLook,
-  ): MeshStandardNodeMaterial {
+  private scaledByFinish(material: LookMaterial, look: MaterialLook): LookMaterial {
     const factor = finishLookAt(look.finish).environmentIntensity;
     if (factor === 1) return material;
     this.environmentScaled.set(material, factor);
@@ -389,7 +450,7 @@ export class PlasticMaterials {
   drawInTransparentPass(shown: boolean): void {
     if (shown === this.inTransparentPass) return;
     this.inTransparentPass = shown;
-    for (const cache of [this.instanced, this.fixed, this.basis]) {
+    for (const cache of [this.instanced, this.fixed, this.basis, this.merged]) {
       for (const material of cache.values()) this.applyPass(material);
     }
   }
@@ -457,11 +518,12 @@ export class PlasticMaterials {
       look.key,
       this.scaledByFinish(
         withLookOutputs(
-          basisInstancedMaterial(
+          vertexPlacedMaterial(
             this.plastic,
             this.opacityOf(look.alpha),
             finishLookAt(look.finish),
             this.lookups,
+            applyStudBasis,
           ),
           look,
           this.lookups,
@@ -473,6 +535,23 @@ export class PlasticMaterials {
     );
   }
 
+  mergedRows(look: MaterialLook): MeshStandardNodeMaterial {
+    return this.merged.get(look.key) ?? this.createMergedRows(look);
+  }
+
+  private createMergedRows(look: MaterialLook): MeshStandardNodeMaterial {
+    const material = vertexPlacedMaterial(
+      this.plastic,
+      this.opacityOf(look.alpha),
+      finishLookAt(look.finish),
+      this.lookups,
+      applyMergedColor,
+    );
+    withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
+    material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
+    return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
+  }
+
   private opacityOf(alpha: number): number {
     return (alpha / OPAQUE_ALPHA) * this.opacityScale;
   }
@@ -480,8 +559,9 @@ export class PlasticMaterials {
   private adopt(
     cache: Map<number, MeshStandardNodeMaterial>,
     key: number,
-    material: MeshStandardNodeMaterial,
+    material: LookMaterial,
   ): MeshStandardNodeMaterial {
+    if (!this.hatch && !this.emissiveOver) material.watchedInputs = this.inputs;
     if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
     this.applyTint(material);
     this.applyPass(material);
