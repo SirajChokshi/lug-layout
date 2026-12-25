@@ -250,12 +250,8 @@ export class KernelBodyIndex implements IBodyIndex {
     for (let e = 0; e < entries; e++) words[at++] = parts.instance[e] ?? 0;
     for (let e = 0; e < entries * 4; e++) words[at++] = parts.cellBox[e] ?? 0;
     for (let e = 0; e < entries * 2; e++) words[at++] = parts.heightBox[e] ?? 0;
-    this.kernel.volumesLoad(this.world, key, words, {
-      cells: local.count,
-      groups,
-      entries,
-      turn: local.turn,
-      sixteenthsUp: local.sixteenthsUp,
-    });
+    const shape = { cells: local.count, groups, entries, turn: local.turn, parts };
+    const sixteenthsUp = local.sixteenthsUp;
+    this.kernel.volumesLoad(this.world, key, words, { ...shape, sixteenthsUp });
   }
 }

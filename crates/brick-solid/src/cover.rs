@@ -1097,7 +1097,7 @@ pub fn model_cover_resting_on(
                 solids,
                 physical.as_mut().unwrap_or(&mut coverers),
                 aabb,
-                [underside_y, floor_y],
+                [underside_y, floor_y, stud.height],
                 lattice,
             )
         })
@@ -1292,7 +1292,7 @@ fn model_cells(
     solids: &[PartSolid],
     coverers: &mut Coverers,
     aabb: Bounds,
-    [underside_y, bottom_y]: [f64; 2],
+    [underside_y, bottom_y, stud_rise]: [f64; 3],
     lattice: CellLattice,
 ) -> Result<ModelCells, CellsTooLarge> {
     let [phase_x, phase_z] = lattice.phase.map(f64::from);
@@ -1381,6 +1381,7 @@ fn model_cells(
             width,
             depth,
             bottom_y,
+            stud_rise,
         },
     );
     let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
