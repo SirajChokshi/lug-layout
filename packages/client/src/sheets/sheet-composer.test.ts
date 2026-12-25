@@ -539,7 +539,7 @@ describe("tiled sheets", () => {
     expect(covered).toEqual([]);
   });
 
-  it("shrink the plan by the chosen ISO 5455 scale and need fewer pages at 1:5", () => {
+  it("shrink the plan by the chosen scale and need fewer pages at 1:5", () => {
     const life = tilePages(TILED);
     const fifth = tilePages({ ...TILED, denominator: 5 });
     const front = fifth
@@ -578,7 +578,37 @@ describe("tiled sheets", () => {
     );
   });
 
-  it("refuse an overlap the registration marks can't fit in, and a scale off the ISO series", () => {
+  it("print at 1:25 and 1:75, the steps a metric scale ruler carries between 1:20, 1:50 and 1:100, and say so on every page", () => {
+    const printed = [25, 75].map((denominator) => {
+      const tiles = tilePages({ ...TILED, denominator });
+      return {
+        front: tiles
+          .flatMap(tablesOn)
+          .some((table) => Math.abs(table.width - 1234 / denominator) < 1e-9),
+        footers: tiles.map((page) =>
+          textsIn(page, "footer").find((line) => line.includes("print at 100%")),
+        ),
+      };
+    });
+
+    expect(printed).toEqual([
+      { front: true, footers: ["Club show · 1:25, print at 100% (actual size)"] },
+      { front: true, footers: ["Club show · 1:75, print at 100% (actual size)"] },
+    ]);
+  });
+
+  it("draw the cover's index at the largest scale that fits it, a scale ruler's 1:75 where 1:50 is too big", () => {
+    const hall: PlanSheet = { ...sheetWith([]), room: at(0, 0, 4400, 1200), tables: [] };
+    const [cover] = composer.compose(
+      hall,
+      { ...TILED, denominator: 5 },
+      WHOLE_PLAN_SELECTION,
+    ).pages;
+
+    expect(titleLines(cover as SheetPage).join(" ")).toContain("this index is at 1:75");
+  });
+
+  it("refuse an overlap the registration marks can't fit in, and a scale that isn't one of the sheet scales", () => {
     expect(() => composer.compose(SHEET, { ...TILED, overlapMm: 2 }, WHOLE_PLAN_SELECTION)).toThrow(
       RangeError,
     );
@@ -817,7 +847,7 @@ describe("every page", () => {
 });
 
 describe("a sheet fitted to one page", () => {
-  it("draws at the largest ISO 5455 scale whose drawing fits the paper, says so, and stays inside the margins", () => {
+  it("draws at the largest sheet scale whose drawing fits the paper, says so, and stays inside the margins", () => {
     const [page] = composer.compose(
       SHEET,
       { kind: "fit", paper: "a4", orientation: "auto" },
@@ -837,6 +867,54 @@ describe("a sheet fitted to one page", () => {
       expect(x + item.box.width * transform.scale).toBeLessThanOrEqual(page.size.widthMm);
       expect(y + item.box.height * transform.scale).toBeLessThanOrEqual(page.size.heightMm);
     }
+  });
+
+  it("draws a square room 4, 6, 12, 18 and 24 m a side on A3 at 1:20, 1:25, 1:50, 1:75 and 1:100, so a 6 m room prints 240 mm wide at a scale a metric scale ruler carries rather than 120 mm wide at 1:50", () => {
+    const fitted = [4000, 6000, 12_000, 18_000, 24_000].map((side) => {
+      const hall: PlanSheet = { ...sheetWith([]), room: at(0, 0, side, side), tables: [] };
+      const [page] = composer.compose(
+        hall,
+        { kind: "fit", paper: "a3", orientation: "auto" },
+        WHOLE_PLAN_SELECTION,
+      ).pages;
+      if (!page) throw new Error("a fitted sheet has a page");
+      const widths = walk(page.items).flatMap(({ item, transform }) =>
+        item.kind === "rect" && item.role === "room" ? [item.box.width * transform.scale] : [],
+      );
+      return {
+        scale: /drawn at (1:\d+) to fit one A3 page/u.exec(titleLines(page).join(" "))?.[1],
+        roomMm: widths.map((width) => width.toFixed(6)),
+        bar: textsIn(page, "check").join(" "),
+      };
+    });
+
+    expect(fitted).toEqual([
+      {
+        scale: "1:20",
+        roomMm: ["200.000000"],
+        bar: "this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20",
+      },
+      {
+        scale: "1:25",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 200 studs · 160 cm at 1:25",
+      },
+      {
+        scale: "1:50",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 400 studs · 320 cm at 1:50",
+      },
+      {
+        scale: "1:75",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 600 studs · 480 cm at 1:75",
+      },
+      {
+        scale: "1:100",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
+      },
+    ]);
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
@@ -3067,7 +3145,7 @@ describe("stud grid on printed sheets", () => {
   });
 
   it("spaces the grid wider on smaller scales and leaves it off a sheet too small to read it", () => {
-    const steps = [2, 5, 10, 20, 50].map((denominator) => {
+    const steps = [2, 5, 10, 20, 25, 50].map((denominator) => {
       const { lines } = gridOf(denominator);
       const xs = [
         ...new Set(
@@ -3081,7 +3159,7 @@ describe("stud grid on printed sheets", () => {
       return xs.length < 2 ? 0 : ((xs[1] ?? 0) - (xs[0] ?? 0)) / STUD_LDU;
     });
 
-    expect(steps).toEqual([1, 2, 4, 8, 0]);
+    expect(steps).toEqual([1, 2, 4, 8, 0, 0]);
   });
 });
 

@@ -7,9 +7,9 @@ import { PLAN_DRAWING, SHEET_TILER, SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import { group, IDENTITY, translation, type Box, type DrawItem, type Point } from "./draw-list.ts";
 import {
-  ISO_SCALE_DENOMINATORS,
   largestFittingScale,
   scaleText,
+  SHEET_SCALE_DENOMINATORS,
   studGridSteps,
   studGridText,
 } from "./drawing-scale.ts";
@@ -255,8 +255,8 @@ interface KeyRegion {
 
 type TitleFor = (denominator: number) => TitleContent;
 
-const LONGEST_SCALE = ISO_SCALE_DENOMINATORS.at(-1) ?? 1;
-const GRID_SCALES = ISO_SCALE_DENOMINATORS.filter(
+const LONGEST_SCALE = SHEET_SCALE_DENOMINATORS.at(-1) ?? 1;
+const GRID_SCALES = SHEET_SCALE_DENOMINATORS.filter(
   (denominator) => studGridSteps(denominator) !== null,
 );
 
@@ -332,8 +332,8 @@ function bestBy<T extends object>(candidates: ReadonlyArray<T>, cost: (candidate
 const MOST_SHRINK_FOR_THE_KEY = 2;
 
 function nextScaleDown(denominator: number): number | null {
-  const at = ISO_SCALE_DENOMINATORS.indexOf(denominator);
-  const next = at < 0 ? undefined : ISO_SCALE_DENOMINATORS[at + 1];
+  const at = SHEET_SCALE_DENOMINATORS.indexOf(denominator);
+  const next = at < 0 ? undefined : SHEET_SCALE_DENOMINATORS[at + 1];
   return next !== undefined && next <= denominator * MOST_SHRINK_FOR_THE_KEY ? next : null;
 }
 
