@@ -172,18 +172,6 @@ pub struct BodyConnectors {
     lines: Vec<(LineKey, u32)>,
 }
 
-fn dimension(axis: Axis) -> usize {
-    usize::from(axis.code() >> 1)
-}
-
-fn sign(axis: Axis) -> i32 {
-    if axis.code() & 1 == 0 {
-        1
-    } else {
-        -1
-    }
-}
-
 fn across_u(dimension: usize) -> usize {
     (dimension + 1) % AXES
 }
@@ -203,7 +191,7 @@ impl BodyConnectors {
             .enumerate()
             .filter_map(|(k, connector)| {
                 let axis = connector.axis?;
-                let d = dimension(axis);
+                let d = axis.dimension();
                 Some((
                     LineKey {
                         dimension: d as u8,
@@ -262,7 +250,7 @@ pub fn solid_meets(
     let Some(axis) = axis else {
         return (0..AXES).all(|k| overlaps_along(solid, region, k));
     };
-    let along = dimension(axis);
+    let along = axis.dimension();
     if !overlaps_along(solid, region, along) {
         return false;
     }
@@ -312,18 +300,15 @@ fn engages_at(
         return false;
     }
     let (male, female, offset) = if own.male {
-        (own.class, other.class, (other_along - along) * sign(axis))
+        (own.class, other.class, (other_along - along) * axis.sign())
     } else {
         (
             other.class,
             own.class,
-            (along - other_along) * sign(axis.opposite()),
+            (along - other_along) * axis.opposite().sign(),
         )
     };
-    classes
-        .pairs_of(male)
-        .find(|&pair| classes.partner(pair) == female)
-        .is_some_and(|pair| classes.engages(pair, offset))
+    classes.pair_engages(male, female, offset)
 }
 
 fn engages_on_line(
@@ -340,7 +325,7 @@ fn engages_on_line(
         };
         let axis = axis.turned(own_turn).turned(other_turn.inverse());
         let turned = origin_in(connector.origin, own.pose, other.pose);
-        let d = dimension(axis);
+        let d = axis.dimension();
         let along = turned[d];
         other
             .connectors
