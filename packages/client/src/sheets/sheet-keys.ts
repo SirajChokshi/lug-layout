@@ -2,7 +2,7 @@ import type { LduRect, TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { cmText, studsText } from "../edit/size-labels.ts";
 import { issueNote, mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
-import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetPlacement, SheetTable } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
 import { drawableRings } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
@@ -443,6 +443,17 @@ type ScheduleRow =
       readonly continues: boolean;
     };
 
+function scheduledNames(tables: ReadonlyArray<SheetTable>): ReadonlyArray<string> {
+  if (tables.every((table) => table.broughtBy === undefined)) {
+    return tables.map((table) => table.name);
+  }
+  return tables.map(({ name, broughtBy }) =>
+    broughtBy === undefined
+      ? `${name} · nobody brings it yet`
+      : `${name} · brought by ${broughtBy}`,
+  );
+}
+
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
   readonly rowHeightMm: number;
@@ -462,6 +473,7 @@ export class TableSchedule implements KeyTable {
     this.keyType = new KeyType(type);
     this.rowHeightMm = this.keyType.rowMm;
     const { tables, room } = sheet;
+    const names = scheduledNames(tables);
     this.columns = [
       { header: "No.", values: tables.map((table) => String(table.number)) },
       { header: "Height", values: tables.map((t) => `${cmText(lduFromMm(t.heightMm))} cm`) },
@@ -482,7 +494,7 @@ export class TableSchedule implements KeyTable {
           (t) => `${cmText(t.surface.minX - room.minX)}, ${cmText(t.surface.minZ - room.minZ)} cm`,
         ),
       },
-      { header: "Table", values: tables.map((t) => t.name) },
+      { header: "Table", values: names },
     ];
     const size = type.smallMm;
     const lefts: number[] = [];
@@ -502,10 +514,10 @@ export class TableSchedule implements KeyTable {
     this.rows = [
       { kind: "title" },
       { kind: "header" },
-      ...tables.flatMap((table, index): ScheduleRow[] => {
+      ...names.flatMap((scheduled, index): ScheduleRow[] => {
         const [name = "", ...more] = wrappedName(
           typeface,
-          table.name,
+          scheduled,
           size,
           this.widthMm - nameLeftMm,
         ).lines;

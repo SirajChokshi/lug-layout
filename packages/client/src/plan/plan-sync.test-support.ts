@@ -23,7 +23,8 @@ import {
   reachBands,
   regionContext,
   LABEL_NUMBERED,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
   mmRectFromWorld,
@@ -565,7 +566,7 @@ class TodaysPlanService {
     const originChunkX = chunkOf(rect.minX);
     const originChunkZ = chunkOf(rect.minZ);
     return this.createPlan({
-      name: lowestFreePlanName(this.state.plans),
+      name: lowestFreeName(PLAN_NOUN, this.state.plans),
       roomWidthMm: mmFromLdu(rect.maxX - originChunkX * CHUNK_LDU),
       roomDepthMm: mmFromLdu(rect.maxZ - originChunkZ * CHUNK_LDU),
       originChunkX,
