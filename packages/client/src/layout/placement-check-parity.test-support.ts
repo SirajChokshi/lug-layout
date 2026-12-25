@@ -32,6 +32,7 @@ import {
   TRACK_WORLD,
 } from "../tokens.ts";
 import { installTestLayoutKernel } from "./layout-module.test-support.ts";
+import { seeded } from "../seeded.test-support.ts";
 
 export const TABLE_Y_PLATES = 0;
 const TURNS = 4;
@@ -84,17 +85,6 @@ interface Scene {
   readonly checksPerHeld: number;
   readonly searchesPerHeld: number;
   readonly seed: number;
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function choose<T>(random: () => number, from: ReadonlyArray<T>): T {

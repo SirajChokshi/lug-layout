@@ -18,6 +18,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { PLACEABLE_CATALOG } from "../tokens.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { seeded } from "../seeded.test-support.ts";
 
 const TRACK_PARTS: ReadonlyArray<string> = ["ldraw:74746", "ldraw:53401"];
 const MODEL = "omr:10133-1";
@@ -60,17 +61,6 @@ const SEED = 0x5eed_0989;
 
 type Vec3 = readonly [number, number, number];
 type Face = readonly [Vec3, Vec3, Vec3];
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
 
 async function realSolids(): Promise<{ solids: IPartSolids; parts: ReadonlyArray<number> }> {
   const container = new Container();

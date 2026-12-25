@@ -1,15 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import type {
-  BlueBrickLayout,
-  BlueBrickPartPlacements,
-  BlueBrickPartTarget,
-  ImportResult,
-  LayoutPart,
-  PlacementListener,
-  RollingDiagnosticsRows,
-  StudioSource,
-} from "@brr/import";
+import type { ImportResult, PlacementListener } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
 import type { BundleLod } from "@brr/schema/bundle";
 import { INDEXED_DB } from "@brr/storage";
@@ -18,6 +9,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { ForwardingImporter } from "../import/forwarding-importer.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
@@ -55,21 +47,19 @@ class BundleDirectoryFetcher implements IAssetFetcher {
   }
 }
 
-class RestCopyImporter implements IModelImporter {
-  cancelImports(): void {}
-
+class RestCopyImporter extends ForwardingImporter {
   copyImports = 0;
 
   constructor(
-    private readonly inner: IModelImporter,
+    inner: IModelImporter,
     private readonly copy: CopyImport,
-  ) {}
-
-  warmCompiler(): Promise<void> {
-    return this.inner.warmCompiler();
+  ) {
+    super(inner);
   }
 
-  importText(
+  override cancelImports(): void {}
+
+  override importText(
     fileName: string,
     text: string,
     lod?: BundleLod,
@@ -92,43 +82,8 @@ class RestCopyImporter implements IModelImporter {
     }
   }
 
-  importPiece(fileName: string): Promise<ImportResult> {
+  override importPiece(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
-  }
-
-  importStudio(
-    fileName: string,
-    bytes: Uint8Array,
-    lod?: BundleLod,
-    onPlaced?: PlacementListener,
-  ): Promise<ImportResult> {
-    return this.inner.importStudio(fileName, bytes, lod, onPlaced);
-  }
-
-  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
-    return this.inner.studioSource(fileName, bytes, lod);
-  }
-
-  rollingDiagnostics(
-    partIds: ReadonlyArray<string>,
-    lod?: BundleLod,
-  ): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics(partIds, lod);
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
-    return this.inner.blueBrickLayout(bytes);
-  }
-
-  blueBrickParts(
-    bytes: Uint8Array,
-    targets: ReadonlyArray<BlueBrickPartTarget>,
-  ): Promise<BlueBrickPartPlacements> {
-    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 

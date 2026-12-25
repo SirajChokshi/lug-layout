@@ -8,38 +8,26 @@ import {
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
-  type BricklinkPartCandidates,
   type CatalogCrosswalk,
-  type CompiledPartGlb,
   type FetchPriority,
   type IAssetFetcher,
-  type ImportContext,
   type IPartBundleLoader,
-  type ModelBundle,
   type ModelRecord,
   type PartAsset,
   type PartBundle,
   type PartFilter,
   type PartMesh,
   type PartShapeAsset,
-  type PartShapeRecord,
-  type StudPrimitiveAsset,
-  type PackageAttribution,
   type ConnectorLoad,
   type PartConnectors,
 } from "@brr/catalog";
 import type {
   BundleIndex,
   BundleLod,
-  BundleManifest,
   BundleModelEntry,
-  CatalogPart,
-  ElementExistenceFile,
-  LibraryPartsFile,
   OmrSetsFile,
   RealSetInputsFile,
   RecordedIdentification,
-  RollingDiagnosticsFile,
   TrackCatalog,
 } from "@brr/schema/bundle";
 import {
@@ -236,6 +224,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import { ImportCancelled } from "../import/import-cancelled.ts";
+import { ForwardingImporter } from "../import/forwarding-importer.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { pinnedOmrModel as pinnedOmrIndexEntry } from "../catalog/omr-set-index.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -383,13 +372,15 @@ import {
   planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
-import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
+import { fixtureBundleLoader, ForwardingPartBundleLoader } from "./fixture-model.test-support.ts";
 import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { PlacedChunks, posedBox, topBoxesOf, writePosedWorldBox } from "./placed-chunks.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
+import { clearSiteData } from "./site-data.test-support.ts";
+import { seeded } from "../seeded.test-support.ts";
 import {
   TYPED_ARRAYS,
   constructedDuring,
@@ -559,20 +550,18 @@ function importedByUser(entry: BundleModelEntry): BundleModelEntry {
   return { ...entry, origin: "omr" };
 }
 
-class ModelSubsetLoader implements IPartBundleLoader {
+class ModelSubsetLoader extends ForwardingPartBundleLoader {
   constructor(
-    private readonly loader: IPartBundleLoader,
+    loader: IPartBundleLoader,
     private readonly models: ReadonlyArray<string>,
     private readonly userModels: ReadonlyArray<string> = [],
     private readonly userLoader: IPartBundleLoader | null = null,
-  ) {}
-
-  loadManifestFile(): Promise<string> {
-    return this.loader.loadManifestFile();
+  ) {
+    super(loader);
   }
 
-  async loadIndex(lod: BundleLod): Promise<BundleIndex> {
-    const index = await this.loader.loadIndex(lod);
+  override async loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    const index = await this.inner.loadIndex(lod);
     const imported = this.userLoader
       ? (await this.userLoader.loadIndex(lod)).models
           .filter((m) => this.userModels.includes(m.name))
@@ -584,116 +573,17 @@ class ModelSubsetLoader implements IPartBundleLoader {
     };
   }
 
-  loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
-    return this.loader.loadStudPrimitives(lod);
-  }
-
-  loadPartShapes(
-    lod: BundleLod,
-    parts: ReadonlyArray<CatalogPart>,
-  ): Promise<ReadonlyArray<PartShapeRecord>> {
-    return this.loader.loadPartShapes(lod, parts);
-  }
-
-  async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
+  override async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
     if (!this.userLoader || !this.userModels.includes(name)) {
-      return this.loader.loadModelRecord(lod, name);
+      return this.inner.loadModelRecord(lod, name);
     }
     const record = await this.userLoader.loadModelRecord(lod, name);
     return { ...record, entry: importedByUser(record.entry) };
   }
 
-  loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
-    return this.loader.loadPartMesh(lod, file, priority);
-  }
-
-  setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void {
-    this.loader.setPartMeshPriority(lod, file, priority);
-  }
-
-  loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
-    return this.loader.loadFarModelMesh(name, priority);
-  }
-
-  loadPartFiles(lod: BundleLod): Promise<ReadonlyMap<string, string>> {
-    return this.loader.loadPartFiles(lod);
-  }
-
-  loadManifest(lod: BundleLod): Promise<BundleManifest> {
-    return this.loader.loadManifest(lod);
-  }
-
-  async load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {
-    const bundle = await this.loader.load(lod, include);
+  override async load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {
+    const bundle = await this.inner.load(lod, include);
     return { ...bundle, models: bundle.models.filter((m) => this.models.includes(m.name)) };
-  }
-
-  loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
-    return this.loader.loadModel(lod, name);
-  }
-
-  importContext(lod: BundleLod): Promise<ImportContext> {
-    return this.loader.importContext(lod);
-  }
-
-  loadPartConnectors(lod: BundleLod, partId: string): Promise<PartConnectors | null> {
-    return this.loader.loadPartConnectors(lod, partId);
-  }
-
-  readPartConnectors(lod: BundleLod, partId: string): Promise<ConnectorLoad> {
-    return this.loader.readPartConnectors(lod, partId);
-  }
-
-  prefetchPartConnectors(lod: BundleLod): Promise<void> {
-    return this.loader.prefetchPartConnectors(lod);
-  }
-
-  loadConnectivityAttribution(lod: BundleLod): Promise<PackageAttribution> {
-    return this.loader.loadConnectivityAttribution(lod);
-  }
-
-  loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
-    return this.loader.loadSectionVocabularyAttribution(lod);
-  }
-
-  loadPartSet(
-    lod: BundleLod,
-    partIds: ReadonlyArray<string>,
-    compiled: ReadonlyArray<CompiledPartGlb>,
-  ): Promise<PartBundle> {
-    return this.loader.loadPartSet(lod, partIds, compiled);
-  }
-
-  loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    return this.loader.loadCrosswalk(lod);
-  }
-
-  loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
-    return this.loader.loadBricklinkParts(lod);
-  }
-
-  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
-    return this.loader.loadBlueBrickParts(lod);
-  }
-
-  loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
-    return this.loader.loadRollingDiagnostics(lod);
-  }
-
-  loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
-    return this.loader.loadLibraryParts(lod);
-  }
-
-  loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
-    return this.loader.loadOmrSets(lod);
-  }
-
-  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
-    return this.loader.loadRealSetInputs(lod);
-  }
-
-  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
-    return this.loader.loadElementExistence(lod);
   }
 }
 
@@ -1986,14 +1876,7 @@ function legsMarked(
     .toSorted((a, b) => a.to.localeCompare(b.to));
 }
 
-it("marks a switch's legs along their own routes, from the points to each leg's far end, with the leg trains take set: as laid, after a Build throw, after a Play throw, and after Play again", async () => {
-  const sim = new InThreadSim();
-  const { editor, backend, container, catalog } = await startEditor(
-    [LOCOMOTIVE.slice(4)],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
-  );
+function straightIntoSwitch(editor: IEditor, backend: AimedBackend): void {
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
   editor.dropTrackEnd();
@@ -2001,10 +1884,27 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
+}
+
+async function locomotiveBeforeSwitch(sim: InThreadSim) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  const { editor, backend, catalog } = started;
+  straightIntoSwitch(editor, backend);
   editor.chooseItem(null);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
   editor.chooseItem(null);
+  return started;
+}
+
+it("marks a switch's legs along their own routes, from the points to each leg's far end, with the leg trains take set: as laid, after a Build throw, after a Play throw, and after Play again", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container } = await locomotiveBeforeSwitch(sim);
   const unsubscribe = container.get(SWITCH_ROUTES).subscribe(() => {});
   const { points, branch, straight } = switchLegEnds(editor);
   const marked = () => legsMarked(container, points, branch, straight);
@@ -2042,23 +1942,7 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
 
 it("throws a switch in Play once for each throw when two throws come before the first lands, so a quick double throw leaves it as it was", async () => {
   const sim = new InThreadSim();
-  const { editor, backend, container, catalog } = await startEditor(
-    [LOCOMOTIVE.slice(4)],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
-  );
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
-  editor.dropTrackEnd();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-  backend.aim(0, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  editor.chooseItem(null);
-  await loadCatalogItem(catalog, LOCOMOTIVE);
-  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
-  editor.chooseItem(null);
+  const { container } = await locomotiveBeforeSwitch(sim);
   const play = container.get(TRAIN_PLAY);
   const sent: number[] = [];
   const command = sim.command.bind(sim);
@@ -2152,13 +2036,7 @@ it("marks a switch set by a train when a train trailing through it reverses a se
 
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
   const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
-  editor.dropTrackEnd();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-  backend.aim(0, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+  straightIntoSwitch(editor, backend);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   const place = placer(editor, backend);
   const { points, branch, straight, side } = switchLegEnds(editor);
@@ -4454,6 +4332,26 @@ function laidGroups(editor: IEditor): ReadonlyArray<number | null> {
   return editor.dump().laidTrack.map((piece) => piece.group ?? null);
 }
 
+async function editorOverMyTower() {
+  const { editor, backend, container } = await startImportingEditor();
+  const tower = await importUserFile(
+    editor,
+    "my-tower.ldr",
+    userRoadFile(
+      "my-tower.ldr",
+      [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ),
+  );
+  await placer(editor, backend)(tower, 0, 640);
+  editor.chooseItem(null);
+  const camera = container.get(EDITOR_CAMERA);
+  const input = container.get(INPUT_CONTROLLER);
+  backend.aim(0, 640);
+  const top = new Float64Array(3);
+  const found = editor.surfaceAt(0, 0, top);
+  return { editor, backend, camera, input, found, top };
+}
+
 describe("groups", () => {
   it("groups a user's own models so a click on any one selects its outermost group, nests a group in a new one, ungroups one level at a time, keeps each as one undo step, moves a group whole, pastes copies ungrouped and reopens with every group kept", async () => {
     const repository = new MemoryRepository();
@@ -4741,22 +4639,7 @@ describe("groups", () => {
   }, 240_000);
 
   it("zooms toward the surface under the pointer: over a user's own tower of bricks, a Ctrl+wheel notch through the input controller moves the orbit target toward the tower's top by the zoom's own factor", async () => {
-    const { editor, backend, container } = await startImportingEditor();
-    const tower = await importUserFile(
-      editor,
-      "my-tower.ldr",
-      userRoadFile(
-        "my-tower.ldr",
-        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
-      ),
-    );
-    await placer(editor, backend)(tower, 0, 640);
-    editor.chooseItem(null);
-    const camera = container.get(EDITOR_CAMERA);
-    const input = container.get(INPUT_CONTROLLER);
-    backend.aim(0, 640);
-    const top = new Float64Array(3);
-    const found = editor.surfaceAt(0, 0, top);
+    const { camera, input, found, top } = await editorOverMyTower();
     const [topX = 0, topY = 0, topZ = 0] = top;
     const before = camera.savedView();
     input.wheel({
@@ -4783,22 +4666,7 @@ describe("groups", () => {
   }, 240_000);
 
   it("zooms toward the surface under the pointer on a plain wheel notch: over a user's own tower of bricks, the notch's glide, stepped through camera.frame until it settles, moves the orbit target toward the tower's top by the zoom's own factor", async () => {
-    const { editor, backend, container } = await startImportingEditor();
-    const tower = await importUserFile(
-      editor,
-      "my-tower.ldr",
-      userRoadFile(
-        "my-tower.ldr",
-        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
-      ),
-    );
-    await placer(editor, backend)(tower, 0, 640);
-    editor.chooseItem(null);
-    const camera = container.get(EDITOR_CAMERA);
-    const input = container.get(INPUT_CONTROLLER);
-    backend.aim(0, 640);
-    const top = new Float64Array(3);
-    const found = editor.surfaceAt(0, 0, top);
+    const { camera, input, found, top } = await editorOverMyTower();
     const [topX = 0, topY = 0, topZ = 0] = top;
     camera.frame(0);
     const before = camera.savedView();
@@ -4829,23 +4697,8 @@ describe("groups", () => {
   }, 240_000);
 
   it("centres on the surface under the pointer with C, as a framing the user asked for: over a user's own tower of bricks, the view's target moves to the tower's top under the pointer and Follow is told the user took the view", async () => {
-    const { editor, backend, container } = await startImportingEditor();
-    const tower = await importUserFile(
-      editor,
-      "my-tower.ldr",
-      userRoadFile(
-        "my-tower.ldr",
-        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
-      ),
-    );
-    await placer(editor, backend)(tower, 0, 640);
-    editor.chooseItem(null);
-    const camera = container.get(EDITOR_CAMERA);
-    const input = container.get(INPUT_CONTROLLER);
-    backend.aim(0, 640);
+    const { editor, camera, input, found, top } = await editorOverMyTower();
     editor.pointerMove(0, 0);
-    const top = new Float64Array(3);
-    const found = editor.surfaceAt(0, 0, top);
     let framings = 0;
     camera.subscribeFraming(() => framings++);
     camera.frame(0);
@@ -4869,22 +4722,7 @@ describe("groups", () => {
   }, 240_000);
 
   it("pinches about the surface under the fingers' midpoint, picked once as the second finger lands: over a user's own tower, a two-finger spread brings the orbit target's height toward the tower's top by the zoom's own factor, even after the pointer's ray moves off the tower", async () => {
-    const { editor, backend, container } = await startImportingEditor();
-    const tower = await importUserFile(
-      editor,
-      "my-tower.ldr",
-      userRoadFile(
-        "my-tower.ldr",
-        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
-      ),
-    );
-    await placer(editor, backend)(tower, 0, 640);
-    editor.chooseItem(null);
-    const camera = container.get(EDITOR_CAMERA);
-    const input = container.get(INPUT_CONTROLLER);
-    backend.aim(0, 640);
-    const top = new Float64Array(3);
-    const found = editor.surfaceAt(0, 0, top);
+    const { backend, camera, input, found, top } = await editorOverMyTower();
     const topY = top[1] ?? 0;
     input.pointerDown(touchFinger(FIRST_TOUCH, 600));
     input.pointerDown(touchFinger(SECOND_TOUCH, 680));
@@ -5189,19 +5027,21 @@ function storingEditor(factory: IDBFactory, rebind: (bound: Container) => void =
 
 const DRAWS_NOTHING = "0 a model this build reads as drawing nothing\n";
 
-class HeldImporter implements IModelImporter {
-  cancelImports(): void {}
-
+class HeldImporter extends ForwardingImporter {
   constructor(
-    private readonly inner: IModelImporter,
+    inner: IModelImporter,
     private readonly held: Promise<void>,
     private readonly holds: (fileName: string) => boolean = () => true,
     private readonly drawsNothing: (fileName: string) => boolean = () => false,
-  ) {}
+  ) {
+    super(inner);
+  }
 
-  async warmCompiler(): Promise<void> {}
+  override cancelImports(): void {}
 
-  async importText(
+  override async warmCompiler(): Promise<void> {}
+
+  override async importText(
     fileName: string,
     text: string,
     lod?: BundleLod,
@@ -5212,7 +5052,7 @@ class HeldImporter implements IModelImporter {
     return this.inner.importText(fileName, read, lod, onPlaced);
   }
 
-  async importStudio(
+  override async importStudio(
     fileName: string,
     bytes: Uint8Array,
     lod?: BundleLod,
@@ -5222,7 +5062,7 @@ class HeldImporter implements IModelImporter {
     return this.inner.importStudio(fileName, bytes, lod, onPlaced);
   }
 
-  async importPiece(
+  override async importPiece(
     fileName: string,
     bytes: Uint8Array,
     piece: ModelPiece,
@@ -5232,40 +5072,6 @@ class HeldImporter implements IModelImporter {
     if (this.holds(fileName)) await this.held;
     return this.inner.importPiece(fileName, bytes, piece, lod, recorded);
   }
-
-  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
-    return this.inner.studioSource(fileName, bytes, lod);
-  }
-
-  rollingDiagnostics(
-    partIds: ReadonlyArray<string>,
-    lod?: BundleLod,
-  ): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics(partIds, lod);
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
-    return this.inner.blueBrickLayout(bytes);
-  }
-
-  blueBrickParts(
-    bytes: Uint8Array,
-    targets: ReadonlyArray<BlueBrickPartTarget>,
-  ): Promise<BlueBrickPartPlacements> {
-    return this.inner.blueBrickParts(bytes, targets);
-  }
-}
-
-function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = factory.deleteDatabase(name);
-    request.addEventListener("success", () => resolve());
-    request.addEventListener("error", () => reject(request.error));
-  });
 }
 
 function heldEditor(
@@ -5780,13 +5586,7 @@ describe("a reopened world whose own models are still importing", () => {
     authoring.editor.chooseItem(null);
     const [placed] = placedRefs(authoring.editor);
     if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
-    clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
-    clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
-    const set = authoring.editor.snapshot().selection?.primary;
-    const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
-    authoring.editor.selectInAssembly(
-      nodes.find((child) => child.label === "My figure (2)")?.node ?? -1,
-    );
+    selectPieceOfSet(authoring.editor, authoring.backend, placed, "My figure (2)");
     await authoring.editor.takeOutSelected(0);
     await vi.waitFor(() =>
       expect(authoring.editor.snapshot()).toMatchObject({
@@ -5828,9 +5628,7 @@ it("stores the whole world again from the open tab, with the user's own model it
     expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
   );
   const name = editor.snapshot().world?.name;
-  for (const { name: stored } of await factory.databases()) {
-    if (stored !== undefined && stored !== "brr-assets") await deleteDatabase(factory, stored);
-  }
+  await clearSiteData(factory);
 
   await place(BASEPLATE, 0, 3200);
   await vi.waitFor(() =>
@@ -5848,12 +5646,6 @@ it("stores the whole world again from the open tab, with the user's own model it
     reopened: edited,
   });
 }, 240_000);
-
-async function clearSiteData(factory: IDBFactory): Promise<void> {
-  for (const { name } of await factory.databases()) {
-    if (name !== undefined && name !== "brr-assets") await deleteDatabase(factory, name);
-  }
-}
 
 class MemoryStarterFiles implements IStarterFiles {
   private files: ReadonlyMap<string, Uint8Array> = new Map();
@@ -6373,6 +6165,26 @@ function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: numbe
   editor.click(0, 0, 0);
 }
 
+function selectPieceOfSet(
+  editor: IEditor,
+  backend: AimedBackend,
+  at: { readonly x: number; readonly z: number },
+  piece: string | number,
+): void {
+  clickGround(editor, backend, at.x, at.z);
+  if (editor.snapshot().selection?.primary.kind !== "model") {
+    clickGround(editor, backend, at.x, at.z);
+  }
+  const set = editor.snapshot().selection?.primary;
+  const pieces = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+  const node =
+    typeof piece === "number"
+      ? pieces[piece]?.node
+      : pieces.find((child) => child.label === piece)?.node;
+  if (node === undefined) throw new Error(`the set at ${at.x},${at.z} has no piece ${piece}`);
+  editor.selectInAssembly(node);
+}
+
 const MY_STATION_PLATFORM = "my-station-platform.mpd";
 
 function myStationPlatform(): Uint8Array {
@@ -6525,11 +6337,7 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
   const [placed] = placedRefs(editor);
   if (!placed) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
   const file = await catalog.load(catalog.itemRefId(item) ?? -1);
-  clickGround(editor, backend, placed.x, placed.z);
-  clickGround(editor, backend, placed.x, placed.z);
-  const whole = editor.snapshot().selection?.primary;
-  const figure = whole?.kind === "model" ? whole.assembly?.children[1]?.node : undefined;
-  editor.selectInAssembly(figure ?? -1);
+  selectPieceOfSet(editor, backend, placed, 1);
 
   const tookOut = await editor.takeOutSelected(0);
 
@@ -6702,11 +6510,7 @@ it("takes a piece out of a user's own set in a translucent colour its file defin
       Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
     );
   const tintedBefore = drawn().filter((color) => color.srgb === tinted.srgb);
-  clickGround(editor, backend, placed.x, placed.z);
-  clickGround(editor, backend, placed.x, placed.z);
-  const set = editor.snapshot().selection?.primary;
-  const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
-  editor.selectInAssembly(nodes.find((child) => child.label === "My figure (2)")?.node ?? -1);
+  selectPieceOfSet(editor, backend, placed, "My figure (2)");
 
   const tookOut = await editor.takeOutSelected(0);
 
@@ -6739,14 +6543,7 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
   readerLocks.held.add(id);
   const reader = await startTab(repository, saves, readerLocks);
   await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(2), { timeout: 120_000 });
-  clickGround(reader.editor, reader.backend, set.x, set.z);
-  clickGround(reader.editor, reader.backend, set.x, set.z);
-  const whole = reader.editor.snapshot().selection?.primary;
-  const figure =
-    whole?.kind === "model"
-      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
-      : undefined;
-  reader.editor.selectInAssembly(figure ?? -1);
+  selectPieceOfSet(reader.editor, reader.backend, set, "My figure (2)");
   const picked = {
     readOnly: reader.editor.snapshot().readOnly,
     piece: selectedPiece(reader.editor),
@@ -6839,17 +6636,7 @@ async function placedSet(fileName: string, bytes: Uint8Array, models: ReadonlyAr
   if (!onSet) throw new Error(`no point selects ${fileName}`);
   const pieceOfSet = (label: string) => {
     editor.chooseItem(null);
-    clickGround(editor, backend, onSet.x, onSet.z);
-    if (editor.snapshot().selection?.primary.kind !== "model") {
-      clickGround(editor, backend, onSet.x, onSet.z);
-    }
-    const set = editor.snapshot().selection?.primary;
-    const node =
-      set?.kind === "model"
-        ? set.assembly?.children.find((child) => child.label === label)?.node
-        : undefined;
-    if (node === undefined) throw new Error(`${fileName} has no piece ${label}`);
-    editor.selectInAssembly(node);
+    selectPieceOfSet(editor, backend, onSet, label);
   };
   return { ...started, item, place, pieceOfSet };
 }
@@ -6976,10 +6763,6 @@ async function placedRows(
   return pieces.flatMap(instanceRows).toSorted();
 }
 
-function byRef(a: { readonly ref: string }, b: { readonly ref: string }): number {
-  return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
-}
-
 function differencesFromSet(
   catalog: IPlaceableCatalog,
   own: Placeable,
@@ -7086,82 +6869,9 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
     async (set) => {
       declarePinnedSetParts(set);
-      const pinned = servingPinnedOmrFiles();
-      try {
-        const repository = new MemoryRepository();
-        const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
-        const item = `omr:${set}`;
-        await loadCatalogItem(catalog, item);
-        await settledPlacer(editor, backend)(item, 0, 0);
-        editor.chooseItem(null);
-        const [placed] = placedRefs(editor);
-        if (!placed) throw new Error(`${set} wasn't placed`);
-        const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
-        const onSet = [0, 100, -100, 200, -200]
-          .flatMap((dx) =>
-            [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
-          )
-          .find((point) => {
-            editor.chooseItem(null);
-            clickGround(editor, backend, point.x, point.z);
-            return editor.snapshot().selection !== null;
-          });
-        if (!onSet) throw new Error(`no point selects ${set}`);
-        if (editor.snapshot().selection?.primary.kind !== "model") {
-          clickGround(editor, backend, onSet.x, onSet.z);
-        }
-        const whole = editor.snapshot().selection?.primary;
-        const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-        editor.selectInAssembly(first ?? -1);
-
-        const tookOut = await editor.takeOutSelected(0);
-
-        const after = placedRefs(editor);
-        const rows = await placedRows(catalog, after);
-        await vi.waitFor(() =>
-          expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
-        );
-        const reopened = await startSeatingEditor(repository, [set]);
-        await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
-          timeout: 240_000,
-        });
-        await loadCatalogItem(reopened.catalog, item);
-        const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
-        const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
-        expect({
-          tookOut,
-          refusal: editor.snapshot().selectionRefusal,
-          refs: after.map(({ ref }) => ref),
-          poses: after.map(poseOfPlacement),
-          rows,
-          reopened: {
-            placed: placedRefs(reopened.editor).toSorted(byRef),
-            rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
-          },
-        }).toEqual({
-          tookOut: true,
-          refusal: null,
-          refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
-          poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-          rows: instanceRows(bundleCopy),
-          reopened: {
-            placed: after.toSorted(byRef),
-            rows: instanceRows(reopenedCopy),
-          },
-        });
-      } finally {
-        pinned.mockRestore();
-      }
-    },
-    480_000,
-  );
-
-  it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
-    const set = "10218-1";
-    declarePinnedSetParts(set);
-    const pinned = servingPinnedOmrFiles();
-    try {
-      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+      servingPinnedOmrFiles();
+      const repository = new MemoryRepository();
+      const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
       const item = `omr:${set}`;
       await loadCatalogItem(catalog, item);
       await settledPlacer(editor, backend)(item, 0, 0);
@@ -7169,95 +6879,137 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       const [placed] = placedRefs(editor);
       if (!placed) throw new Error(`${set} wasn't placed`);
       const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
-      clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
-      const whole = editor.snapshot().selection?.primary;
-      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-      editor.selectInAssembly(first ?? -1);
+      const onSet = [0, 100, -100, 200, -200]
+        .flatMap((dx) =>
+          [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+        )
+        .find((point) => {
+          editor.chooseItem(null);
+          clickGround(editor, backend, point.x, point.z);
+          return editor.snapshot().selection !== null;
+        });
+      if (!onSet) throw new Error(`no point selects ${set}`);
+      selectPieceOfSet(editor, backend, onSet, 0);
 
       const tookOut = await editor.takeOutSelected(0);
 
       const after = placedRefs(editor);
-      const [pieceRows = [], restRows = []] = await Promise.all(
-        after.map(async ({ ref }) =>
-          instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1)),
-        ),
+      const rows = await placedRows(catalog, after);
+      await vi.waitFor(() =>
+        expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
       );
+      const reopened = await startSeatingEditor(repository, [set]);
+      await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+        timeout: 240_000,
+      });
+      await loadCatalogItem(reopened.catalog, item);
+      const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
       const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
       expect({
         tookOut,
         refusal: editor.snapshot().selectionRefusal,
         refs: after.map(({ ref }) => ref),
         poses: after.map(poseOfPlacement),
-        pieceHoldsSome: pieceRows.length > 0,
-        inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
-        missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+        rows,
+        reopened: {
+          placed: placedRefs(reopened.editor),
+          rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
+        },
       }).toEqual({
         tookOut: true,
         refusal: null,
         refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
         poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-        pieceHoldsSome: true,
-        inBoth: [],
-        missing: [],
+        rows: instanceRows(bundleCopy),
+        reopened: {
+          placed: after,
+          rows: instanceRows(reopenedCopy),
+        },
       });
-    } finally {
-      pinned.mockRestore();
-    }
+    },
+    480_000,
+  );
+
+  it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
+    const set = "10218-1";
+    declarePinnedSetParts(set);
+    servingPinnedOmrFiles();
+    const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const [placed] = placedRefs(editor);
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+    selectPieceOfSet(editor, backend, placed, 0);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    const after = placedRefs(editor);
+    const [pieceRows = [], restRows = []] = await Promise.all(
+      after.map(async ({ ref }) => instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1))),
+    );
+    const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      refs: after.map(({ ref }) => ref),
+      poses: after.map(poseOfPlacement),
+      pieceHoldsSome: pieceRows.length > 0,
+      inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+      missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+    }).toEqual({
+      tookOut: true,
+      refusal: null,
+      refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+      poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+      pieceHoldsSome: true,
+      inBoth: [],
+      missing: [],
+    });
   }, 480_000);
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
     const set = "10264-1";
     declarePinnedSetParts(set);
-    const pinned = servingPinnedOmrFiles();
-    try {
-      const { editor, backend, catalog } = await startEditor(
-        [set],
-        new BundleDirectoryFetcher(),
-        [],
-        (bound) => {
-          const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
-          bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-          const records = {
-            read: (partId: string) => loader.readPartConnectors("standard", partId),
-          };
-          bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-          bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-        },
-      );
-      const item = `omr:${set}`;
-      await loadCatalogItem(catalog, item);
-      await settledPlacer(editor, backend)(item, 0, 0);
-      editor.chooseItem(null);
-      const before = placedRefs(editor);
-      const [placed] = before;
-      if (!placed) throw new Error(`${set} wasn't placed`);
-      clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
-      const whole = editor.snapshot().selection?.primary;
-      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-      editor.selectInAssembly(first ?? -1);
+    servingPinnedOmrFiles();
+    const { editor, backend, catalog } = await startEditor(
+      [set],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
+        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+        const records = {
+          read: (partId: string) => loader.readPartConnectors("standard", partId),
+        };
+        bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+        bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      },
+    );
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const before = placedRefs(editor);
+    const [placed] = before;
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    selectPieceOfSet(editor, backend, placed, 0);
 
-      const tookOut = await editor.takeOutSelected(0);
+    const tookOut = await editor.takeOutSelected(0);
 
-      expect({
-        tookOut,
-        refusal: editor.snapshot().selectionRefusal,
-        placed: placedRefs(editor),
-      }).toEqual({
-        tookOut: false,
-        refusal: expect.stringMatching(
-          /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
-        ),
-        placed: before,
-      });
-    } finally {
-      pinned.mockRestore();
-    }
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      placed: placedRefs(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: expect.stringMatching(
+        /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+      ),
+      placed: before,
+    });
   }, 480_000);
 });
 
@@ -7809,6 +7561,13 @@ async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart
   return started;
 }
 
+function pasteRefusalAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  const gesture = editor.snapshot().gesture;
+  return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
+}
+
 describe("adding a member's file to this world", () => {
   it("holds a member's world under the cursor like a kit, turns it with R, places its parts and track at their relative poses as one new group in one undo step with its run joining the show's end to end, names the train, room and table it leaves behind, and holds the member's plan file the same way", async () => {
     const member = await startTrainImportingEditor([
@@ -8066,12 +7825,7 @@ describe("adding a member's file to this world", () => {
     await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
     const start = posesOf(show.editor);
     const added = await show.editor.addToWorld({ name: exported.fileName, bytes: exported.bytes });
-    const heldAt = (x: number) => {
-      show.backend.aim(x, 0);
-      show.editor.pointerMove(0, 0);
-      const gesture = show.editor.snapshot().gesture;
-      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
-    };
+    const heldAt = (x: number) => pasteRefusalAt(show.editor, show.backend, x, 0);
     show.editor.setPlacementMode("precise");
     const precise = heldAt(600);
     show.editor.setPlacementMode("assist");
@@ -8112,12 +7866,7 @@ describe("adding a member's file to this world", () => {
     await place(cottage, 0, 0);
     await place(BASEPLATE, 1280, 1280);
     await place(BASEPLATE, 0, 1280);
-    const heldAt = (x: number, z: number) => {
-      backend.aim(x, z);
-      editor.pointerMove(0, 0);
-      const gesture = editor.snapshot().gesture;
-      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
-    };
+    const heldAt = (x: number, z: number) => pasteRefusalAt(editor, backend, x, z);
     const poses = () => groupedPoses(editor);
     const start = poses();
 
@@ -8654,24 +8403,20 @@ describe("replacing a module after the first attempt", () => {
     );
 
     const session = container.get(WORLD_SESSION);
-    const seated = await session.addFrameVariant(old, [8, 0, 0], null);
-    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
-    await vi.waitFor(() =>
-      expect(editor.snapshot().catalog.some((c) => c.id === seated.item)).toBe(true),
-    );
-    editor.setPlacementMode("precise");
-    await place(seated.item, 1200, 0);
-    editor.setPlacementMode("assist");
-    editor.chooseItem(null);
-    const nestedSeat = await session.addFrameVariant(seated.item, [0, 0, 16], null);
-    if (nestedSeat.kind !== "added") throw new Error("the twice-seated copy wasn't made");
-    await vi.waitFor(() =>
-      expect(editor.snapshot().catalog.some((c) => c.id === nestedSeat.item)).toBe(true),
-    );
-    editor.setPlacementMode("precise");
-    await place(nestedSeat.item, 2000, 0);
-    editor.setPlacementMode("assist");
-    editor.chooseItem(null);
+    const seatedCopy = async (source: string, offset: ReadonlyArray<number>, x: number) => {
+      const copy = await session.addFrameVariant(source, offset, null);
+      if (copy.kind !== "added") throw new Error(`the seated copy of ${source} wasn't made`);
+      await vi.waitFor(() =>
+        expect(editor.snapshot().catalog.some((c) => c.id === copy.item)).toBe(true),
+      );
+      editor.setPlacementMode("precise");
+      await place(copy.item, x, 0);
+      editor.setPlacementMode("assist");
+      editor.chooseItem(null);
+      return copy.item;
+    };
+    const seated = await seatedCopy(old, [8, 0, 0], 1200);
+    const nestedSeat = await seatedCopy(seated, [0, 0, 16], 2000);
     const seatedBefore = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const next = await importUserFile(
       editor,
@@ -8684,21 +8429,13 @@ describe("replacing a module after the first attempt", () => {
       ]),
     );
     const withSeated = editor.moduleUpdate;
-    const laterSeat = await session.addFrameVariant(old, [0, 0, 8], null);
-    if (laterSeat.kind !== "added") throw new Error("the later seated copy wasn't made");
-    await vi.waitFor(() =>
-      expect(editor.snapshot().catalog.some((c) => c.id === laterSeat.item)).toBe(true),
-    );
-    editor.setPlacementMode("precise");
-    await place(laterSeat.item, 1600, 0);
-    editor.setPlacementMode("assist");
-    editor.chooseItem(null);
+    const laterSeat = await seatedCopy(old, [0, 0, 8], 1600);
     const afterLaterSeat = editor.moduleUpdate;
     await vi.waitFor(() => {
       editor.replacePlacedCopies(next, 0);
-      expect(editor.placedModels.get(seated.item)).toBeUndefined();
-      expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
-      expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
+      expect(editor.placedModels.get(seated)).toBeUndefined();
+      expect(editor.placedModels.get(laterSeat)).toBeUndefined();
+      expect(editor.placedModels.get(nestedSeat)).toBeUndefined();
     });
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
@@ -8707,7 +8444,7 @@ describe("replacing a module after the first attempt", () => {
       .filter(
         (placeable) =>
           placeable !== null &&
-          placeable.id !== seated.item &&
+          placeable.id !== seated &&
           frameOffsetSixteenths(placeable.credit) !== null &&
           (editor.placedModels.get(placeable.id) ?? 0) > 0,
       );
@@ -8770,9 +8507,9 @@ describe("replacing a module after the first attempt", () => {
     await editor.newWorld("Another world");
     const afterNewWorld = editor.moduleUpdate;
 
-    expect(withSeated?.earlier).toEqual(expect.arrayContaining([seated.item, nestedSeat.item]));
+    expect(withSeated?.earlier).toEqual(expect.arrayContaining([seated, nestedSeat]));
     expect({ earlier: afterLaterSeat?.earlier, copies: afterLaterSeat?.copies }).toEqual({
-      earlier: expect.arrayContaining([old, seated.item, laterSeat.item, nestedSeat.item]),
+      earlier: expect.arrayContaining([old, seated, laterSeat, nestedSeat]),
       copies: 5,
     });
     expect(newVariants.length).toBe(3);
@@ -8913,6 +8650,11 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
   );
 }
 
+async function placeHeldLayout(editor: IEditor, backend: AimedBackend): Promise<void> {
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  clickGround(editor, backend, OPEN_TABLE_X, 0);
+}
+
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   const notices = new Set<string>();
@@ -8931,10 +8673,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   stopWatching();
   const notice = editor.snapshot().modelImport;
   const [, resolved, total] = /(\d+) of (\d+) files$/u.exec(counted.at(-1) ?? "") ?? [];
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  backend.aim(OPEN_TABLE_X, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+  await placeHeldLayout(editor, backend);
 
   expect(held).toBe(true);
   expect({ counted: counted.length > 0, resolved }).toEqual({ counted: true, resolved: total });
@@ -8982,12 +8721,7 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
     bytes: await readFile(MY_SIGNAL_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
-  saving.backend.aim(OPEN_TABLE_X, 0);
-  saving.editor.pointerMove(0, 0);
-  saving.editor.click(0, 0, 0);
+  await placeHeldLayout(saving.editor, saving.backend);
   await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3), { timeout: 60_000 });
   const [stored] = await repository.list();
   const read = await repository.read(stored?.id ?? "");
@@ -9037,12 +8771,7 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
     bytes: await readFile(MY_SEATED_YARD),
   });
   const notice = saving.editor.snapshot().modelImport;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
-  saving.backend.aim(OPEN_TABLE_X, 0);
-  saving.editor.pointerMove(0, 0);
-  saving.editor.click(0, 0, 0);
+  await placeHeldLayout(saving.editor, saving.backend);
   await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
   const reopened = await startImportingEditor(() => repository);
 
@@ -9130,12 +8859,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     bytes: await readFile(MY_FRACTION_YARD),
   });
   const held = saving.editor.snapshot().modelImport?.leftOut;
-  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
-    timeout: 60_000,
-  });
-  saving.backend.aim(OPEN_TABLE_X, 0);
-  saving.editor.pointerMove(0, 0);
-  saving.editor.click(0, 0, 0);
+  await placeHeldLayout(saving.editor, saving.backend);
   const placements = saving.editor.snapshot().placements;
   await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"), {
     timeout: 60_000,
@@ -9213,59 +8937,49 @@ function usersFigure(stationText: string, x: number, z: number): Uint8Array {
   );
 }
 
-const OMR_FIGURE_FILES: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
-  [
-    "r2-omr-whole.ldr",
-    [
-      "0 R2 OMR whole minifig (off-grid origin)",
-      "0 Name: r2-omr-whole.ldr",
-      "0 Author: critic R2-03 from 4557-1 minifig 1",
-      "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
-      "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
-      "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
-      "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
-      "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
-      "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
-      "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
-      "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
-      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
-      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
-    ],
-  ],
-  [
-    "r2-omr-legs.ldr",
-    [
-      "0 R2 OMR legs (off-grid origin)",
-      "0 Name: r2-omr-legs.ldr",
-      "0 Author: critic R2-03",
-      "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
-      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
-      "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
-    ],
-  ],
-  [
-    "r2-omr-head.ldr",
-    [
-      "0 R2 OMR head with hair (off-grid origin)",
-      "0 Name: r2-omr-head.ldr",
-      "0 Author: critic R2-03",
-      "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
-      "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
-    ],
-  ],
-  [
-    "r2-omr-torso.ldr",
-    [
-      "0 R2 OMR torso with arms (off-grid origin)",
-      "0 Name: r2-omr-torso.ldr",
-      "0 Author: critic R2-03",
-      "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
-      "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
-      "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
-      "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
-      "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
-    ],
-  ],
+const FIGURE_HAIR_AND_HEAD = [
+  "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+];
+const FIGURE_TORSO = "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat";
+const FIGURE_HIPS = "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat";
+const FIGURE_ARMS_AND_HANDS = [
+  "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+];
+const FIGURE_LEGS = [
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+];
+
+function omrFigureFile(
+  name: string,
+  title: string,
+  author: string,
+  parts: ReadonlyArray<string>,
+): readonly [string, ReadonlyArray<string>] {
+  return [
+    name,
+    [`0 R2 OMR ${title} (off-grid origin)`, `0 Name: ${name}`, `0 Author: ${author}`, ...parts],
+  ];
+}
+
+const OMR_FIGURE_FILES = [
+  omrFigureFile("r2-omr-whole.ldr", "whole minifig", "critic R2-03 from 4557-1 minifig 1", [
+    ...FIGURE_HAIR_AND_HEAD,
+    FIGURE_TORSO,
+    FIGURE_HIPS,
+    ...FIGURE_ARMS_AND_HANDS,
+    ...FIGURE_LEGS,
+  ]),
+  omrFigureFile("r2-omr-legs.ldr", "legs", "critic R2-03", [FIGURE_HIPS, ...FIGURE_LEGS]),
+  omrFigureFile("r2-omr-head.ldr", "head with hair", "critic R2-03", FIGURE_HAIR_AND_HEAD),
+  omrFigureFile("r2-omr-torso.ldr", "torso with arms", "critic R2-03", [
+    FIGURE_TORSO,
+    ...FIGURE_ARMS_AND_HANDS,
+  ]),
 ];
 
 it("places a user's whole minifig, and its legs, head and torso on their own, wherever its file puts its origin, framed by the connectors it stands on", async () => {
@@ -9333,17 +9047,10 @@ interface UsersFile {
   readonly lines: ReadonlyArray<string>;
 }
 
-interface PlanBox {
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minZ: number;
-  readonly maxZ: number;
-}
-
 async function plateAimedOver(
   under: UsersFile,
   plate: UsersFile,
-  aimOver: (box: PlanBox) => { x: number; z: number },
+  aimOver: (box: LduRect) => { x: number; z: number },
   rot = UNTURNED,
 ) {
   const { editor, backend, frame } = await startServedEditor(new IDBFactory());
@@ -9614,14 +9321,7 @@ async function checkedPlan(plans: IPlanService) {
 const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
 const STAGE_BORDER_LDU = 8 * STUD;
 
-interface FlatRect {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxZ: number;
-}
-
-function roundOnWholeStuds(rects: ReadonlyArray<FlatRect>) {
+function roundOnWholeStuds(rects: ReadonlyArray<LduRect>) {
   return {
     minX: Math.floor(Math.min(...rects.map((rect) => rect.minX)) / STUD) * STUD - STAGE_BORDER_LDU,
     minZ: Math.floor(Math.min(...rects.map((rect) => rect.minZ)) / STUD) * STUD - STAGE_BORDER_LDU,
@@ -48211,17 +47911,6 @@ async function recordedRun(
   return run;
 }
 
-function parityRandom(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
 
 function parityText(value: unknown): string {
@@ -48246,7 +47935,7 @@ for (const seed of ROAD_PARITY_SEEDS) {
       const recorded = await recordedRun("road", seed);
       const span = recorded.span ?? 0;
       const { editor, backend, frame } = await startImportingEditor();
-      const rand = parityRandom(seed);
+      const rand = seeded(seed);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const userL = await importUserFile(
         editor,
@@ -48435,7 +48124,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
         "my-one-straight.ldr",
         usersBricks("my-one-straight.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
       );
-      const rand = parityRandom(seed * TRACK_PARITY_SEED_STRIDE);
+      const rand = seeded(seed * TRACK_PARITY_SEED_STRIDE);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const studs = (span: number): number => Math.round((rand() - 0.5) * span) * STUD;
       const spot = (): [number, number] => {

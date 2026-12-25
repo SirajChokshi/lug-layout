@@ -16,6 +16,7 @@ import {
   placedScene,
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
+import { seeded } from "../seeded.test-support.ts";
 
 export type Stepper = (search: IPlacementSearch, ticket: number, budget: number) => SearchStep;
 
@@ -54,17 +55,6 @@ const TRACK_TURNS = [0, 2];
 const EDITED_ID = 9_999;
 const EDITED_AT: LatticePose = { x: -9000, z: -9000, yPlates: 0, rot: 0 };
 const WITH_TRACK_WORLD = { trackWorld: true };
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function choose<T>(random: () => number, from: ReadonlyArray<T>): T {
   const chosen = from[Math.floor(random() * from.length)];

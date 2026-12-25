@@ -110,6 +110,7 @@ import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { OriginLocks } from "./origin-locks.test-support.ts";
+import { clearSiteData, deleteDatabase } from "./site-data.test-support.ts";
 
 const BASEPLATE = "ldraw:3811";
 const BASEPLATE_LDU = 640;
@@ -1115,14 +1116,6 @@ async function refusePrintSheets(
   repository.failSheetSets = false;
 }
 
-function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = factory.deleteDatabase(name);
-    request.addEventListener("success", () => resolve());
-    request.addEventListener("error", () => reject(request.error));
-  });
-}
-
 function refuseSheetSetWrites(refusals: number): () => void {
   const put = IDBObjectStore.prototype.put;
   let left = refusals;
@@ -2012,7 +2005,7 @@ describe("a world the user deleted", () => {
 
     const deleted = await tab.session.deleteWorld(id);
     const tombstoned = await tab.repository.tombstoned(id);
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const listed = (await tab.repository.list()).map((world) => world.id);
 
@@ -2072,7 +2065,7 @@ describe("a world the user deleted", () => {
     );
 
     const deleted = await tab.session.deleteWorld(id);
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const listed = (await tab.repository.list()).map((world) => world.id);
 
@@ -2152,7 +2145,7 @@ describe("a world the user deleted", () => {
       const save = vi
         .spyOn(tab.repository, "save")
         .mockRejectedValue(new Error("the disk is full"));
-      await deletedDatabase(origin, worldDatabaseName(id));
+      await deleteDatabase(origin, worldDatabaseName(id));
       await tab.session.keepStoredWorld();
       const lostCopy = tab.session.view().unsavedEdits;
       vi.spyOn(tab.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
@@ -2193,7 +2186,7 @@ describe("a world the user deleted", () => {
       new DOMException("The database couldn't be opened.", "UnknownError"),
     );
 
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const listed = (await tab.repository.list()).map((world) => world.id);
     const storedTombstone = await (await sessionOnIndexedDb({ origin })).repository.tombstoned(id);
@@ -2383,7 +2376,7 @@ describe("a world the user deleted", () => {
     const deleted = await tab.session.deleteWorld(id);
     await tab.repository.restore(id, SHOW, [], []);
     const reopened = await tab.session.openWorld(id);
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const listed = (await tab.repository.list()).map((world) => world.id);
 
@@ -2669,7 +2662,7 @@ describe("a world the user deleted", () => {
 
     const deleted = await tab.session.deleteWorld(id);
     const tombstoned = await tab.repository.tombstoned(id);
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const { manifest } = await tab.repository.checkStored(id, []);
 
@@ -2691,7 +2684,7 @@ describe("a world the user deleted", () => {
       new DOMException("The tombstone database couldn't be opened.", "UnknownError"),
     );
 
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await tab.session.keepStoredWorld();
     const reloaded = await sessionOnIndexedDb({ origin });
 
@@ -2756,7 +2749,7 @@ describe("the watch on the open world's stored copy", () => {
 
     for (let clear = 0; clear < 3; clear += 1) {
       const before = checks.mock.calls.length;
-      await deletedDatabase(origin, worldDatabaseName(id));
+      await deleteDatabase(origin, worldDatabaseName(id));
       await new Promise((resolve) => setTimeout(resolve, 1200));
       const after = checks.mock.calls.length;
       storedAfter.push(await stored());
@@ -2779,7 +2772,7 @@ describe("the watch on the open world's stored copy", () => {
     await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
     const id = tab.session.view().world?.id ?? "";
 
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await vi.waitFor(() => expect(restores).toHaveBeenCalledTimes(3));
     await new Promise((resolve) => setTimeout(resolve, 300));
     const onItsOwn = restores.mock.calls.length;
@@ -2802,7 +2795,7 @@ describe("the watch on the open world's stored copy", () => {
       new DOMException("The connection was closed.", "AbortError"),
     );
 
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
     const reloaded = await sessionOnIndexedDb({ origin });
 
@@ -2829,7 +2822,7 @@ describe("the watch on the open world's stored copy", () => {
       }
 
       const deleted = await tab.session.deleteWorld(id);
-      await deletedDatabase(origin, worldDatabaseName(id));
+      await deleteDatabase(origin, worldDatabaseName(id));
       await vi.waitFor(() => expect(tab.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
       const reloaded = await sessionOnIndexedDb({ origin });
 
@@ -2852,7 +2845,7 @@ describe("the watch on the open world's stored copy", () => {
 
     await holder.session.newWorld("Other");
     await vi.waitFor(() => expect(reader.session.view().readOnly).toBe(false));
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await vi.waitFor(() => expect(reader.session.view().fileError).toBe(WORLD_1_STORED_AGAIN));
     const { manifest } = await reader.repository.checkStored(id, []);
 
@@ -2871,7 +2864,7 @@ describe("the watch on the open world's stored copy", () => {
     const told = tab.session.view().fileError;
     const checks = vi.spyOn(tab.repository, "checkStored");
 
-    await deletedDatabase(origin, worldDatabaseName(id));
+    await deleteDatabase(origin, worldDatabaseName(id));
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect({ told, checksAfterTheDatabaseWent: checks.mock.calls.length }).toEqual({
@@ -3011,12 +3004,6 @@ function watchingNothing(stored: IWorldRepository): IWorldRepository {
   });
 }
 
-async function clearSiteData(origin: IDBFactory): Promise<void> {
-  for (const { name } of await origin.databases()) {
-    if (name !== undefined && name !== "brr-assets") await deletedDatabase(origin, name);
-  }
-}
-
 function removedListEntry(origin: IDBFactory, id: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = origin.open("brr-worlds");
@@ -3030,14 +3017,6 @@ function removedListEntry(origin: IDBFactory, id: string): Promise<void> {
       });
       transaction.addEventListener("error", () => reject(transaction.error));
     });
-    request.addEventListener("error", () => reject(request.error));
-  });
-}
-
-function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = origin.deleteDatabase(name);
-    request.addEventListener("success", () => resolve());
     request.addEventListener("error", () => reject(request.error));
   });
 }
@@ -4195,7 +4174,7 @@ function listEntryRemovalFails(origin: IDBFactory): (stored: IWorldRepository) =
       get: (target, key, receiver) =>
         key === "remove"
           ? async (id: string) => {
-              await deletedDatabase(origin, worldDatabaseName(id));
+              await deleteDatabase(origin, worldDatabaseName(id));
               throw new Error("UnknownError: the world list couldn't be written");
             }
           : Reflect.get(target, key, receiver),
@@ -4213,7 +4192,7 @@ function copiesDontStay(
           ? async (...args: Parameters<IWorldRepository["restore"]>) => {
               const summary = await target.restore(...args);
               restored(args[0]);
-              await deletedDatabase(origin, worldDatabaseName(args[0]));
+              await deleteDatabase(origin, worldDatabaseName(args[0]));
               return summary;
             }
           : Reflect.get(target, key, receiver),

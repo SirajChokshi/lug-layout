@@ -2,6 +2,7 @@ import type { PartBundle } from "@brr/catalog";
 import { STUD_LDU, planeHypot, pose16, zeta16, type Pose16 } from "@brr/math";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
+import { seeded } from "../seeded.test-support.ts";
 
 export type StudPoint = readonly [number, number];
 
@@ -87,17 +88,6 @@ function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
     const previous = points[i - 1];
     return previous ? linePoints(previous, point).slice(1) : [point];
   });
-}
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
 }
 
 const AIMED_STROKES: ReadonlyArray<CorpusStroke> = [

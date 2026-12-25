@@ -106,91 +106,82 @@ export async function fixtureModel(name: string): Promise<Placeable> {
   );
 }
 
-export class WithFixtureModels implements IPartBundleLoader {
-  constructor(
-    private readonly shipped: IPartBundleLoader,
-    private readonly names: ReadonlyArray<string>,
-    private readonly fixtures: IPartBundleLoader = fixtureBundleLoader(),
-  ) {}
+export class ForwardingPartBundleLoader implements IPartBundleLoader {
+  constructor(protected readonly inner: IPartBundleLoader) {}
 
   loadManifestFile(): Promise<string> {
-    return this.shipped.loadManifestFile();
+    return this.inner.loadManifestFile();
   }
 
-  async loadIndex(lod: BundleLod): Promise<BundleIndex> {
-    const [index, fixtures] = await Promise.all([
-      this.shipped.loadIndex(lod),
-      this.fixtures.loadIndex(lod),
-    ]);
-    const added = fixtures.models.filter((entry) => this.names.includes(entry.name));
-    return { ...index, models: [...index.models, ...added] };
+  loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    return this.inner.loadIndex(lod);
   }
 
   loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
-    return this.shipped.loadStudPrimitives(lod);
+    return this.inner.loadStudPrimitives(lod);
   }
 
   loadPartShapes(
     lod: BundleLod,
     parts: ReadonlyArray<CatalogPart>,
   ): Promise<ReadonlyArray<PartShapeRecord>> {
-    return this.shipped.loadPartShapes(lod, parts);
+    return this.inner.loadPartShapes(lod, parts);
   }
 
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
-    return this.from(name).loadModelRecord(lod, name);
+    return this.inner.loadModelRecord(lod, name);
   }
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
-    return this.shipped.loadPartMesh(lod, file, priority);
+    return this.inner.loadPartMesh(lod, file, priority);
   }
 
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void {
-    this.shipped.setPartMeshPriority(lod, file, priority);
+    this.inner.setPartMeshPriority(lod, file, priority);
   }
 
   loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
-    return this.from(name).loadFarModelMesh(name, priority);
+    return this.inner.loadFarModelMesh(name, priority);
   }
 
   loadPartFiles(lod: BundleLod): Promise<ReadonlyMap<string, string>> {
-    return this.shipped.loadPartFiles(lod);
+    return this.inner.loadPartFiles(lod);
   }
 
   loadManifest(lod: BundleLod): Promise<BundleManifest> {
-    return this.shipped.loadManifest(lod);
+    return this.inner.loadManifest(lod);
   }
 
   load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {
-    return this.shipped.load(lod, include);
+    return this.inner.load(lod, include);
   }
 
   loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
-    return this.from(name).loadModel(lod, name);
+    return this.inner.loadModel(lod, name);
   }
 
   loadPartConnectors(lod: BundleLod, partId: string): Promise<PartConnectors | null> {
-    return this.shipped.loadPartConnectors(lod, partId);
+    return this.inner.loadPartConnectors(lod, partId);
   }
 
   readPartConnectors(lod: BundleLod, partId: string): Promise<ConnectorLoad> {
-    return this.shipped.readPartConnectors(lod, partId);
+    return this.inner.readPartConnectors(lod, partId);
   }
 
   prefetchPartConnectors(lod: BundleLod): Promise<void> {
-    return this.shipped.prefetchPartConnectors(lod);
+    return this.inner.prefetchPartConnectors(lod);
   }
 
   loadConnectivityAttribution(lod: BundleLod): Promise<PackageAttribution> {
-    return this.shipped.loadConnectivityAttribution(lod);
+    return this.inner.loadConnectivityAttribution(lod);
   }
 
   loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
-    return this.shipped.loadSectionVocabularyAttribution(lod);
+    return this.inner.loadSectionVocabularyAttribution(lod);
   }
 
   importContext(lod: BundleLod): Promise<ImportContext> {
-    return this.shipped.importContext(lod);
+    return this.inner.importContext(lod);
   }
 
   loadPartSet(
@@ -198,42 +189,73 @@ export class WithFixtureModels implements IPartBundleLoader {
     partIds: ReadonlyArray<string>,
     compiled: ReadonlyArray<CompiledPartGlb>,
   ): Promise<PartBundle> {
-    return this.shipped.loadPartSet(lod, partIds, compiled);
+    return this.inner.loadPartSet(lod, partIds, compiled);
   }
 
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    return this.shipped.loadCrosswalk(lod);
+    return this.inner.loadCrosswalk(lod);
   }
 
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
-    return this.shipped.loadBricklinkParts(lod);
+    return this.inner.loadBricklinkParts(lod);
   }
 
   loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
-    return this.shipped.loadBlueBrickParts(lod);
+    return this.inner.loadBlueBrickParts(lod);
   }
 
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
-    return this.shipped.loadRollingDiagnostics(lod);
+    return this.inner.loadRollingDiagnostics(lod);
   }
 
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null> {
-    return this.shipped.loadLibraryParts(lod);
+    return this.inner.loadLibraryParts(lod);
   }
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
-    return this.shipped.loadOmrSets(lod);
+    return this.inner.loadOmrSets(lod);
   }
 
   loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
-    return this.shipped.loadRealSetInputs(lod);
+    return this.inner.loadRealSetInputs(lod);
   }
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
-    return this.shipped.loadElementExistence(lod);
+    return this.inner.loadElementExistence(lod);
+  }
+}
+
+export class WithFixtureModels extends ForwardingPartBundleLoader {
+  constructor(
+    shipped: IPartBundleLoader,
+    private readonly names: ReadonlyArray<string>,
+    private readonly fixtures: IPartBundleLoader = fixtureBundleLoader(),
+  ) {
+    super(shipped);
+  }
+
+  override async loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    const [index, fixtures] = await Promise.all([
+      this.inner.loadIndex(lod),
+      this.fixtures.loadIndex(lod),
+    ]);
+    const added = fixtures.models.filter((entry) => this.names.includes(entry.name));
+    return { ...index, models: [...index.models, ...added] };
+  }
+
+  override loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
+    return this.from(name).loadModelRecord(lod, name);
+  }
+
+  override loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
+    return this.from(name).loadFarModelMesh(name, priority);
+  }
+
+  override loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
+    return this.from(name).loadModel(lod, name);
   }
 
   private from(name: string): IPartBundleLoader {
-    return this.names.includes(name) ? this.fixtures : this.shipped;
+    return this.names.includes(name) ? this.fixtures : this.inner;
   }
 }
