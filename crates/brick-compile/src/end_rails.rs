@@ -109,14 +109,6 @@ pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<Measu
     rails
 }
 
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
-}
-
 fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
     let inward = face.outward + PI;
     let direction = PlanPoint {
@@ -257,7 +249,7 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         .flat_map(|band| [&band.from, &band.to])
         .enumerate()
         .fold(ExactRational::integer(0), |largest, (at, end)| {
-            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
+            let deviation = end.sub(rail.band_ends.get(at).unwrap_or(end)).abs();
             if deviation.compare(&largest) == Ordering::Greater {
                 deviation
             } else {
@@ -330,18 +322,10 @@ pub fn identify_end_rail(
     }
 }
 
-pub fn midpoint_of(extremes: &[PlanPoint; 2]) -> PlanPoint {
+pub fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
     let two = ExactRational::integer(2);
     PlanPoint {
-        x: extremes[0]
-            .x
-            .add(&extremes[1].x)
-            .div(&two)
-            .expect("two is not zero"),
-        z: extremes[0]
-            .z
-            .add(&extremes[1].z)
-            .div(&two)
-            .expect("two is not zero"),
+        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
+        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
     }
 }

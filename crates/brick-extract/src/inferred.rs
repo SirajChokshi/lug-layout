@@ -17,6 +17,7 @@ use brick_ldraw::round::{
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, Exact, ExactAffine};
 use brick_math::trig::{cos, sin};
+use brick_math::vec3::norm;
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::meta::{parse_metas, Meta};
@@ -24,7 +25,7 @@ use super::primitive::{InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::{finished, Issue};
-use brick_connect::NO_PIECE;
+use brick_connect::{column, NO_PIECE};
 use brick_connect::{
     joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
     Source, Status,
@@ -71,6 +72,17 @@ pub struct Inference {
     pub connectors: Vec<Connector>,
     pub off_lattice: Vec<Connector>,
     pub issues: Vec<Issue>,
+}
+
+impl Inference {
+    fn finish(mut self) -> Inference {
+        for connectors in [&mut self.connectors, &mut self.off_lattice] {
+            for connector in connectors {
+                *connector = finished(connector, &mut self.issues);
+            }
+        }
+        self
+    }
 }
 
 const SHAPE_CODES: [(SectionShape, &str); 5] = [
@@ -354,18 +366,6 @@ impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn source(&self, path: &str) -> Option<&str> {
         self.0.source(path)
     }
-}
-
-fn column(m: &Affine, c: usize) -> Vec3 {
-    [m.m[c], m.m[4 + c], m.m[8 + c]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(a: Vec3) -> f64 {
-    dot(a, a).sqrt()
 }
 
 fn key(value: f64) -> i64 {
@@ -720,17 +720,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 }),
             }
         }
-        let kept = std::mem::take(&mut inference.connectors);
-        inference.connectors = kept
-            .iter()
-            .map(|connector| finished(connector, &mut inference.issues))
-            .collect();
-        let refused = std::mem::take(&mut inference.off_lattice);
-        inference.off_lattice = refused
-            .iter()
-            .map(|connector| finished(connector, &mut inference.issues))
-            .collect();
-        inference
+        inference.finish()
     }
 
     fn identified(&self, connector: Connector, inference: &mut Inference) {
@@ -782,33 +772,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             if male.identified {
                 self.keep(male.connector, male.exact_anchor, &mut inference);
             } else {
-                let m = &male.connector.placement.m;
                 let (size, length) = match &male.connector.shape {
                     Shape::Cylinder { sections, .. } => (sections[0].radius, sections[0].length),
                     _ => (0.0, 0.0),
                 };
-                inference.issues.push(Issue::Uninferred {
-                    origin: [m[3], m[7], m[11]],
-                    reason: Uninferred::UnidentifiedSize { size, length },
-                });
-                inference.off_lattice.push(male.connector);
+                self.unidentified(male.connector, size, length, &mut inference);
             }
         }
-        let finish = |connectors: Vec<Connector>, issues: &mut Vec<Issue>| -> Vec<Connector> {
-            connectors
-                .iter()
-                .map(|connector| finished(connector, issues))
-                .collect()
-        };
-        inference.connectors = finish(
-            std::mem::take(&mut inference.connectors),
-            &mut inference.issues,
-        );
-        inference.off_lattice = finish(
-            std::mem::take(&mut inference.off_lattice),
-            &mut inference.issues,
-        );
-        inference
+        inference.finish()
     }
 
     pub fn drawn_receptors(&mut self, path: &str) -> Vec<DrawnReceptor> {

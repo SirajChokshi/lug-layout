@@ -5,6 +5,7 @@ use crate::end_rails::{end_face_bands, residual_limit};
 use crate::rail_scan::Interval;
 use brick_ldraw::exact_tree::{apply, FlatPolygon, PlacementTree};
 use brick_math::exact::{Exact, ExactRational};
+use brick_solid::disjoint::DisjointSet;
 
 const X_AXIS: usize = 0;
 const Y_AXIS: usize = 1;
@@ -376,14 +377,6 @@ pub fn bands_identify(first: &[Interval], second: &[Interval]) -> bool {
             .all(|(a, b)| within(&a.from, &b.from) && within(&a.to, &b.to))
 }
 
-fn root(parents: &mut [usize], mut at: usize) -> usize {
-    while parents[at] != at {
-        parents[at] = parents[parents[at]];
-        at = parents[at];
-    }
-    at
-}
-
 pub fn interlock_classes(pieces: &[Vec<EndShape>]) -> InterlockClasses {
     let mut shapes: Vec<FaceShape> = Vec::new();
     let mut representatives: Vec<&[FaceTriangle]> = Vec::new();
@@ -416,7 +409,7 @@ pub fn interlock_classes(pieces: &[Vec<EndShape>]) -> InterlockClasses {
         }
         shape_of.push(row);
     }
-    let mut parents: Vec<usize> = (0..pieces.len()).collect();
+    let mut sets = DisjointSet::new(pieces.len());
     let ends: Vec<(usize, usize)> = pieces
         .iter()
         .enumerate()
@@ -432,14 +425,11 @@ pub fn interlock_classes(pieces: &[Vec<EndShape>]) -> InterlockClasses {
                     &pieces[other_piece][other_end].bands,
                 )
             {
-                let (a, b) = (root(&mut parents, piece), root(&mut parents, other_piece));
-                parents[a.max(b)] = a.min(b);
+                sets.union(piece, other_piece);
             }
         }
     }
-    let roots: Vec<usize> = (0..pieces.len())
-        .map(|piece| root(&mut parents, piece))
-        .collect();
+    let roots: Vec<usize> = (0..pieces.len()).map(|piece| sets.find(piece)).collect();
     let mut firsts: Vec<usize> = Vec::new();
     let class_of = roots
         .iter()

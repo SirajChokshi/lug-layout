@@ -1,14 +1,15 @@
 use rustc_hash::FxHashMap;
 
-use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use super::triangle_tree::TriangleTree;
 use super::{
     broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
+use crate::ray::{Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;
+use brick_math::vec3::{cross, dot, sub, unit};
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
 const SAME_POSE_BOUND_LDU: f64 = 1e-9;
@@ -1103,10 +1104,7 @@ mod tests {
             })
             .collect();
         let opacity = Opacity::new([CLEAR]);
-        let boxes: Vec<[Vec3; 2]> = instances
-            .iter()
-            .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-            .collect();
+        let boxes = super::super::world_boxes(&instances, solids);
         let model = ModelSolids::new(&instances, &boxes, solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);
         let mut below = BelowCertifier::new(&model, STUD);

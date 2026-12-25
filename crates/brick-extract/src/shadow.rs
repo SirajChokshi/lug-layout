@@ -8,7 +8,7 @@ use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
 use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
-use super::meta::{parse_metas, Meta, ParsedMeta};
+use super::meta::{parse_metas, Meta, ParsedMeta, IDENTITY_ROTATION};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
 };
@@ -17,7 +17,6 @@ use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 const MAX_DEPTH: usize = 64;
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
-const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 const SUBFILE_LINE: &str = "1";
 const SUBFILE_POSITION: std::ops::Range<usize> = 2..5;
 const SUBFILE_ORIENTATION: std::ops::Range<usize> = 5..14;
@@ -357,7 +356,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             if source == path {
                 continue;
             }
-            if !copy.digests_alike(&here) {
+            if copy.digest != here.digest {
                 continue;
             }
             let Some(faces) = files.source(&faces_path(&copy.part)) else {

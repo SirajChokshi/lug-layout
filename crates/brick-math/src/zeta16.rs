@@ -68,17 +68,13 @@ pub fn rotate<T: Copy + Neg<Output = T>>(
     steps: i64,
 ) -> [T; COEFFICIENTS] {
     let turns = normalize_heading(steps);
-    let count = i64::try_from(COEFFICIENTS).unwrap_or(8);
     std::array::from_fn(|power| {
-        let source = i64::try_from(power).unwrap_or(0) - turns;
-        if source >= 0 {
-            return value[usize::try_from(source).unwrap_or(0)];
+        let at = (power as i64 - turns).rem_euclid(ORDER) as usize;
+        if at < COEFFICIENTS {
+            value[at]
+        } else {
+            -value[at - COEFFICIENTS]
         }
-        let wrapped = source + count;
-        if wrapped >= 0 {
-            return -value[usize::try_from(wrapped).unwrap_or(0)];
-        }
-        value[usize::try_from(wrapped + count).unwrap_or(0)]
     })
 }
 
@@ -240,19 +236,6 @@ fn pair_table(b1: f64, b2: f64, bound: i64) -> Rc<PairTable> {
     table
 }
 
-fn first_at_least(sorted: &[f64], value: f64) -> usize {
-    let (mut low, mut high) = (0, sorted.len());
-    while low < high {
-        let middle = (low + high) / 2;
-        if sorted[middle] < value {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    low
-}
-
 fn axis_hits(target: f64, basis: [f64; 3], bound: i64, tolerance: f64) -> Vec<AxisHit> {
     let [b1, b2, b3] = basis;
     let table = pair_table(b1, b2, bound);
@@ -277,8 +260,8 @@ fn axis_hits(target: f64, basis: [f64; 3], bound: i64, tolerance: f64) -> Vec<Ax
         }
     };
     let scan = |low: f64, high: f64, third: i64, consider: &mut dyn FnMut(usize, i64)| {
-        let end = first_at_least(&table.fractions, high);
-        for index in first_at_least(&table.fractions, low)..end {
+        let end = table.fractions.partition_point(|&entry| entry < high);
+        for index in table.fractions.partition_point(|&entry| entry < low)..end {
             consider(index, third);
         }
     };

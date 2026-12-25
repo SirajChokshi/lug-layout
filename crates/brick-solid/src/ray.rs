@@ -1,28 +1,8 @@
 use brick_math::affine::Vec3;
+use brick_math::vec3::{cross, dot, sub};
 
 pub(super) const HIT_EPSILON: f64 = 1e-9;
 const EDGE_TOLERANCE: f64 = 1e-9;
-
-pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub(super) fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-pub(super) fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn unit(v: Vec3) -> Vec3 {
-    let length = dot(v, v).sqrt();
-    v.map(|c| c / length)
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct Ray {

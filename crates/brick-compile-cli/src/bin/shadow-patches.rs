@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile_cli::{
-    library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
-    LazyLibrary,
+    library_parts, patch_path, read_json, read_section_vocabulary, verified_patch_paths,
+    DirectoryLibrary, LazyLibrary, PART_EXTENSION, PART_FOLDER,
 };
 use brick_connect::{
-    mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
+    mating_faces, same_connector, Caps, Connector, Gender, Section, SectionShape, Shape, Source,
+    Status,
 };
 use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -25,6 +26,7 @@ use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{cross, ldraw_point_to_y_up};
 use serde_json::{json, Value};
 
 const PATCH_FOLDERS: [&str; 2] = ["parts", "p"];
@@ -36,8 +38,6 @@ const MEASURED_GENDER: &str = "measuredGender";
 const MEASURED_POSITION: &str = "measuredPosition";
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const REFUSALS: &str = "refusals";
-const PART_FOLDER: &str = "parts";
-const PART_EXTENSION: &str = ".dat";
 const MALE_GENDER_KEY: &str = "[gender=M]";
 const FEMALE_GENDER_KEY: &str = "[gender=F]";
 const CAPS_KEY: &str = "[caps=";
@@ -72,7 +72,7 @@ struct DrawnPatch {
 struct Entry {
     part: String,
     feature: Feature,
-    status: String,
+    status: Status,
     added: String,
 }
 
@@ -149,48 +149,42 @@ fn text(value: &Value, key: &str) -> Result<String, String> {
         .ok_or(format!("manifest entry needs a string {key}"))
 }
 
+fn snap_index(entry: &Value, subject: &str) -> Result<usize, String> {
+    entry["snap"]
+        .as_u64()
+        .and_then(|i| usize::try_from(i).ok())
+        .ok_or(format!("{subject} needs a snap index"))
+}
+
 fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
     manifest["patches"]
         .as_array()
         .ok_or("manifest needs a patches array")?
         .iter()
         .map(|entry| {
-            let status = text(entry, "status")?;
-            if status != VERIFIED && status != UNVERIFIED {
-                return Err(format!(
-                    "status must be {VERIFIED} or {UNVERIFIED}, not {status}"
-                ));
-            }
-            let feature = match text(entry, "feature")?.as_str() {
+            let status = match text(entry, "status")?.as_str() {
+                VERIFIED => Status::Verified,
+                UNVERIFIED => Status::Unverified,
+                status => {
+                    return Err(format!(
+                        "status must be {VERIFIED} or {UNVERIFIED}, not {status}"
+                    ))
+                }
+            };
+            let name = text(entry, "feature")?;
+            let snap = || snap_index(entry, &format!("a {name} entry"));
+            let feature = match name.as_str() {
                 WIDEST_BAND_END_FACES => Feature::CouplingFaces {
                     id: text(entry, "id")?,
                     group: text(entry, "group")?,
                 },
-                name @ (MEASURED_SECTIONS | UNGROUPED_TWIN) => Feature::MeasuredSections {
-                    snap: entry["snap"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or(format!("a {name} entry needs a snap index"))?,
+                MEASURED_SECTIONS | UNGROUPED_TWIN => Feature::MeasuredSections {
+                    snap: snap()?,
                     twin: name == UNGROUPED_TWIN,
                 },
-                MEASURED_CAPS => Feature::MeasuredCaps {
-                    snap: entry["snap"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or(format!("a {MEASURED_CAPS} entry needs a snap index"))?,
-                },
-                MEASURED_GENDER => Feature::MeasuredGender {
-                    snap: entry["snap"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or(format!("a {MEASURED_GENDER} entry needs a snap index"))?,
-                },
-                MEASURED_POSITION => Feature::MeasuredPosition {
-                    snap: entry["snap"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or(format!("a {MEASURED_POSITION} entry needs a snap index"))?,
-                },
+                MEASURED_CAPS => Feature::MeasuredCaps { snap: snap()? },
+                MEASURED_GENDER => Feature::MeasuredGender { snap: snap()? },
+                MEASURED_POSITION => Feature::MeasuredPosition { snap: snap()? },
                 DRAWN_RECEPTORS => Feature::DrawnReceptors,
                 other => return Err(format!("unknown feature {other}")),
             };
@@ -204,7 +198,7 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
         .collect()
 }
 
-fn refusals(manifest: &Value) -> Result<Vec<Entry>, String> {
+fn refusals(manifest: &Value) -> Result<Vec<(Entry, usize)>, String> {
     manifest[REFUSALS]
         .as_array()
         .map(Vec::as_slice)
@@ -217,17 +211,14 @@ fn refusals(manifest: &Value) -> Result<Vec<Entry>, String> {
                     "a refusal records a {MEASURED_GENDER} measurement, not {feature}"
                 ));
             }
-            Ok(Entry {
+            let snap = snap_index(entry, "a refusal")?;
+            let refused = Entry {
                 part: text(entry, "part")?,
-                feature: Feature::MeasuredGender {
-                    snap: entry["snap"]
-                        .as_u64()
-                        .and_then(|i| usize::try_from(i).ok())
-                        .ok_or("a refusal needs a snap index")?,
-                },
-                status: UNVERIFIED.to_string(),
+                feature: Feature::MeasuredGender { snap },
+                status: Status::Unverified,
                 added: text(entry, "added")?,
-            })
+            };
+            Ok((refused, snap))
         })
         .collect()
 }
@@ -339,14 +330,6 @@ fn measure(
     })
 }
 
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 fn unit(v: Vec3) -> Vec3 {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     v.map(|c| c / l + 0.0)
@@ -430,31 +413,28 @@ fn patch_text(
     Ok(lines.join("\n") + "\n")
 }
 
-fn upstream_snaps(
-    part: &str,
-    row: &Value,
-    shadow: Option<&LazyLibrary>,
-) -> Result<Vec<String>, String> {
-    if let Some(files) = shadow {
-        let text = files
-            .source(&patch_path(part))
-            .ok_or(format!("{part} has no upstream shadow file"))?;
-        return Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with(SNAP_PREFIX))
-            .map(str::to_string)
-            .collect());
+fn upstream_snaps(part: &str, shadow: &LazyLibrary) -> Result<Vec<String>, String> {
+    let text = shadow
+        .source(&patch_path(part))
+        .ok_or(format!("{part} has no upstream shadow file"))?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with(SNAP_PREFIX))
+        .map(str::to_string)
+        .collect())
+}
+
+fn patched_text(
+    mut lines: Vec<String>,
+    upstream: &[String],
+    snap: usize,
+    corrected: &str,
+) -> String {
+    for (index, line) in upstream.iter().enumerate() {
+        lines.push(if index == snap { corrected } else { line }.to_string());
     }
-    row["upstream"]["snaps"]
-        .as_array()
-        .map(|lines| {
-            lines
-                .iter()
-                .filter_map(|line| line.as_str().map(str::to_string))
-                .collect()
-        })
-        .ok_or(format!("{part}: no recorded upstream snaps; pass --shadow"))
+    lines.join("\n") + "\n"
 }
 
 fn secs_value(line: &str) -> Option<&str> {
@@ -477,15 +457,11 @@ fn secs_text(sections: &[BoreSection]) -> String {
         .join(SECTION_GAP)
 }
 
-fn measure_sections(
-    library: &LazyLibrary,
-    entry: &Entry,
+fn female_cylinder(
+    path: &str,
     snap: usize,
-    twin: bool,
     upstream: &[String],
-    source: &Value,
-) -> Result<Sections, String> {
-    let path = patch_path(&entry.part);
+) -> Result<(Vec<Section>, BoreAxis), String> {
     let target = upstream
         .get(snap)
         .ok_or(format!("{path}: no upstream snap {snap}"))?;
@@ -517,6 +493,20 @@ fn measure_sections(
         from,
         to: from + total,
     };
+    Ok((sections.clone(), axis))
+}
+
+fn measure_sections(
+    library: &LazyLibrary,
+    entry: &Entry,
+    snap: usize,
+    twin: bool,
+    upstream: &[String],
+    source: &Value,
+) -> Result<Sections, String> {
+    let path = patch_path(&entry.part);
+    let (sections, axis) = female_cylinder(&path, snap, upstream)?;
+    let target = &upstream[snap];
     let axle_tip = sections
         .iter()
         .find(|s| s.shape == SectionShape::Axle)
@@ -582,11 +572,6 @@ fn sections_round_trip(
         .flat_map(|line| parse_metas(line))
         .filter(|parsed| matches!(parsed, Ok(p) if matches!(p.meta, Meta::Snap(_))))
         .count();
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let measured: Vec<(SectionShape, f64, f64)> = sections
         .measured
         .iter()
@@ -613,7 +598,7 @@ fn sections_round_trip(
     let all_patched = extraction
         .connectors
         .iter()
-        .all(|c| c.source == Source::Patch && c.status == status);
+        .all(|c| c.source == Source::Patch && c.status == entry.status);
     let expected = snaps + usize::from(sections.twin);
     if extraction.connectors.len() != expected || corrected != 1 || !all_patched {
         return Err(format!(
@@ -722,19 +707,12 @@ fn measure_caps(
     let title = title(library, &path)?;
     let mut lines = header(&title, &entry.added, source);
     lines.push("0 !LDCAD SNAP_CLEAR".to_string());
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(CapsPatch {
         title,
         replaced,
         caps,
         ends: readings,
-        text: lines.join("\n") + "\n",
+        text: patched_text(lines, upstream, snap, &corrected),
     })
 }
 
@@ -748,11 +726,6 @@ fn caps_round_trip(
     patch: &CapsPatch,
 ) -> Result<(), String> {
     let path = patch_path(&entry.part);
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let target = extracted(library, &path, &upstream[snap..=snap]);
     let expected: Vec<Connector> = extracted(library, &path, upstream)
         .into_iter()
@@ -764,7 +737,7 @@ fn caps_round_trip(
             }
             Connector {
                 source: Source::Patch,
-                status,
+                status: entry.status,
                 ..c
             }
         })
@@ -834,26 +807,8 @@ fn measure_position(
     source: &Value,
 ) -> Result<PositionPatch, String> {
     let path = patch_path(&entry.part);
-    let target = upstream
-        .get(snap)
-        .ok_or(format!("{path}: no upstream snap {snap}"))?;
-    let parsed = parse_metas(target)
-        .into_iter()
-        .next()
-        .ok_or(format!("{path}: snap {snap} doesn't parse"))?
-        .map_err(|e| format!("{path}: {e:?}"))?;
-    let Meta::Snap(connector) = parsed.meta else {
-        return Err(format!("{path}: snap {snap} isn't a snap"));
-    };
-    let Shape::Cylinder {
-        gender: Gender::Female,
-        sections,
-        center,
-        ..
-    } = &connector.shape
-    else {
-        return Err(format!("{path}: snap {snap} isn't a female SNAP_CYL"));
-    };
+    let (sections, axis) = female_cylinder(&path, snap, upstream)?;
+    let target = &upstream[snap];
     let half = sections.first().map_or(0.0, |s| s.radius);
     if sections.is_empty()
         || !sections
@@ -864,16 +819,10 @@ fn measure_position(
             "{path}: snap {snap} isn't a socket of one square section size"
         ));
     }
-    let total: f64 = sections.iter().map(|s| s.length).sum();
-    let m = &connector.placement.m;
-    let origin = [m[3], m[7], m[11]];
-    let local_y = [m[1], m[5], m[9]];
-    let scale = local_y.iter().map(|c| c * c).sum::<f64>().sqrt();
-    let direction = local_y.map(|c| -c / scale + 0.0);
+    let (origin, direction) = (axis.point, axis.direction);
     let along = (0..3)
         .find(|&k| identifies(direction[k].abs() - 1.0))
         .ok_or(format!("{path}: snap {snap}'s axis isn't axis-aligned"))?;
-    let from = if *center { -total / 2.0 } else { 0.0 };
     let flattened = Flattener::new(library, Lod::Standard, &[])
         .flatten(&path)
         .map_err(|e| format!("{path}: {e:?}"))?;
@@ -885,7 +834,7 @@ fn measure_position(
             origin,
             along,
             direction[along],
-            (from, from + total),
+            (axis.from, axis.to),
             across,
             half,
         )
@@ -933,20 +882,13 @@ fn measure_position(
     let title = title(library, &path)?;
     let mut lines = header(&title, &entry.added, source);
     lines.push("0 !LDCAD SNAP_CLEAR".to_string());
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(PositionPatch {
+        text: patched_text(lines, upstream, snap, &corrected),
         title,
         replaced,
         corrected,
         position,
         walls,
-        text: lines.join("\n") + "\n",
     })
 }
 
@@ -960,18 +902,13 @@ fn position_round_trip(
     patch: &PositionPatch,
 ) -> Result<(), String> {
     let path = patch_path(&entry.part);
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let mut corrected = upstream.to_vec();
     corrected[snap] = patch.corrected.clone();
     let expected: Vec<Connector> = extracted(library, &path, &corrected)
         .into_iter()
         .map(|c| Connector {
             source: Source::Patch,
-            status,
+            status: entry.status,
             ..c
         })
         .collect();
@@ -1060,18 +997,11 @@ fn measure_gender(
                 ),
             })?,
     );
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(GenderMeasurement::Contradicted(GenderPatch {
         title,
         replaced: target.clone(),
         positions,
-        text: lines.join("\n") + "\n",
+        text: patched_text(lines, upstream, snap, &corrected),
     }))
 }
 
@@ -1085,11 +1015,6 @@ fn gender_round_trip(
     snap: usize,
 ) -> Result<(), String> {
     let path = patch_path(&entry.part);
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let target = extracted(library, &path, &upstream[snap..=snap]);
     let own = extracted(library, &path, upstream);
     let whole = ShadowSnaps::new(library, shadow).snaps(&path).connectors;
@@ -1111,7 +1036,7 @@ fn gender_round_trip(
             }
             Connector {
                 source: Source::Patch,
-                status,
+                status: entry.status,
                 ..c
             }
         }))
@@ -1234,11 +1159,6 @@ fn drawn_round_trip(
     patch: &DrawnPatch,
 ) -> Result<(), String> {
     let path = patch_path(&entry.part);
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let upstream = ShadowFiles::Directory(shadow);
     let generated = ShadowFiles::Generated(patches);
     let mut extractor = ConnectorExtractor::new(
@@ -1256,7 +1176,7 @@ fn drawn_round_trip(
     let read_as_patches = own.iter().all(|connector| {
         let patched = Connector {
             source: Source::Patch,
-            status,
+            status: entry.status,
             ..connector.clone()
         };
         extraction
@@ -1349,10 +1269,6 @@ fn survey(
     Ok(listed.len())
 }
 
-fn y_up(v: Vec3) -> Vec3 {
-    [v[0], -v[1], -v[2]].map(|c| c + 0.0)
-}
-
 fn round_trip(
     library: &LazyLibrary,
     patches: &MemoryLibrary,
@@ -1370,11 +1286,6 @@ fn round_trip(
             copies: &[],
         })
         .snaps(&path);
-    let status = if entry.status == VERIFIED {
-        Status::Verified
-    } else {
-        Status::Unverified
-    };
     let mut faces = Vec::new();
     for connector in extraction
         .connectors
@@ -1387,11 +1298,11 @@ fn round_trip(
         for gender in [Gender::Male, Gender::Female] {
             let found = faces.iter().filter(|f| {
                 f.gender == gender
-                    && f.status == status
+                    && f.status == entry.status
                     && f.group.as_deref() == Some(group)
                     && (0..3).all(|k| {
-                        identifies(f.origin[k] - y_up(face.origin)[k])
-                            && identifies(f.axis[k] - y_up(face.normal)[k])
+                        identifies(f.origin[k] - ldraw_point_to_y_up(face.origin)[k])
+                            && identifies(f.axis[k] - ldraw_point_to_y_up(face.normal)[k])
                     })
                     && f.sections.len() == 1
                     && identified_radius(face.radius).is_ok_and(|r| f.sections[0].size == r)
@@ -1554,20 +1465,14 @@ fn run() -> Result<bool, String> {
     let library = LazyLibrary::new(ldraw_root.clone());
     let patches_root = PathBuf::from(take("--patches")?);
     let manifest_path = patches_root.join("manifest.json");
-    let read_json = |path: &Path| -> Result<Value, String> {
-        serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-            .map_err(|e| format!("{}: {e}", path.display()))
-    };
     let mut manifest = read_json(&manifest_path)?;
     let source = ldraw_source(&read_json(Path::new(&take("--lock")?))?)?;
     let list = entries(&manifest)?;
     let patched: HashSet<String> = list.iter().map(|e| patch_path(&e.part)).collect();
     let verified = verified_patch_paths(&manifest);
-    let shadow = values
-        .get("--shadow")
-        .map(|root| LazyLibrary::new(PathBuf::from(root)));
+    let shadow_root = take("--shadow")?;
+    let shadow = LazyLibrary::new(PathBuf::from(&shadow_root));
     let shadow_source = ldraw_shadow_source(&read_json(Path::new(&take("--lock")?))?);
-    let rows: Vec<Value> = manifest["patches"].as_array().cloned().unwrap_or_default();
     let mut texts = HashMap::new();
     let mut measured_rows: Vec<(Value, Option<Value>)> = Vec::new();
     let mut faces_checks = Vec::new();
@@ -1576,61 +1481,35 @@ fn run() -> Result<bool, String> {
     let mut gender_checks = Vec::new();
     let mut position_checks = Vec::new();
     let mut drawn_checks = Vec::new();
-    let vocabulary = values
-        .get("--vocabulary")
-        .map(|path| read_section_vocabulary(Path::new(path)))
-        .transpose()?;
-    let probe = values
-        .get("--inferred")
-        .map(|inferred| {
-            read_json(Path::new(inferred))?["cavityProbe"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or(format!("{inferred}: cavityProbe must be a part path"))
-        })
-        .transpose()?;
-    let table = values
-        .get("--primitives")
-        .map(|path| PrimitiveTable::from_json(&read_json(Path::new(path))?))
-        .transpose()?;
-    let mut features = match (&vocabulary, &probe) {
-        (Some(vocabulary), Some(probe)) => {
-            Some(InferredFeatures::new(&library, vocabulary.clone(), probe)?)
-        }
-        _ => None,
-    };
-    let inputs = match (&table, &vocabulary, &probe) {
-        (Some(table), Some(vocabulary), Some(probe)) => Some(ExtractionInputs {
-            table,
-            vocabulary,
-            probe,
-        }),
-        _ => None,
+    let vocabulary = read_section_vocabulary(Path::new(&take("--vocabulary")?))?;
+    let inferred = take("--inferred")?;
+    let probe = read_json(Path::new(&inferred))?["cavityProbe"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or(format!("{inferred}: cavityProbe must be a part path"))?;
+    let table = PrimitiveTable::from_json(&read_json(Path::new(&take("--primitives")?))?)?;
+    let mut features = InferredFeatures::new(&library, vocabulary.clone(), &probe)?;
+    let inputs = ExtractionInputs {
+        table: &table,
+        vocabulary: &vocabulary,
+        probe: &probe,
     };
     if let Some(out) = values.get("--survey") {
-        let (Some(inputs), Some(shadow_root)) = (inputs.as_ref(), values.get("--shadow")) else {
-            return Err(
-                "--survey needs --shadow, --primitives, --vocabulary and --inferred".to_string(),
-            );
-        };
         let roots = [
             ldraw_root.as_path(),
-            Path::new(shadow_root),
+            Path::new(&shadow_root),
             patches_root.as_path(),
         ];
-        let count = survey(roots, &verified, inputs, out)?;
+        let count = survey(roots, &verified, &inputs, out)?;
         println!("shadow-patches: {count} parts have a drawn stud receptor that no tier holds; listed in {out}");
         return Ok(true);
     }
-    let mut drawn: Option<Extractor> = match (&inputs, shadow.as_ref()) {
-        (Some(inputs), Some(shadow)) => Some(ConnectorExtractor::new(
-            ShadowSnaps::new(&library, shadow),
-            PrimitiveConnectors::new(&library, inputs.table.clone()),
-            InferredFeatures::new(&library, inputs.vocabulary.clone(), inputs.probe)?,
-        )),
-        _ => None,
-    };
-    for (entry, row) in list.iter().zip(&rows) {
+    let mut drawn: Extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, table.clone()),
+        InferredFeatures::new(&library, vocabulary.clone(), &probe)?,
+    );
+    for entry in &list {
         match &entry.feature {
             Feature::CouplingFaces { id, group } => {
                 let measured = measure(&library, &entry.part, &patched)?;
@@ -1642,7 +1521,7 @@ fn run() -> Result<bool, String> {
                 faces_checks.push((entry, group, measured));
             }
             Feature::MeasuredSections { snap, twin } => {
-                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let upstream = upstream_snaps(&entry.part, &shadow)?;
                 let sections = measure_sections(&library, entry, *snap, *twin, &upstream, &source)?;
                 texts.insert(patch_path(&entry.part), sections.text.clone());
                 measured_rows.push((
@@ -1656,7 +1535,7 @@ fn run() -> Result<bool, String> {
                 sections_checks.push((entry, upstream, sections));
             }
             Feature::MeasuredCaps { snap } => {
-                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let upstream = upstream_snaps(&entry.part, &shadow)?;
                 let patch = measure_caps(&library, entry, *snap, &upstream, &source)?;
                 texts.insert(patch_path(&entry.part), patch.text.clone());
                 measured_rows.push((
@@ -1671,17 +1550,11 @@ fn run() -> Result<bool, String> {
                 caps_checks.push((entry, upstream, *snap, patch));
             }
             Feature::MeasuredGender { snap } => {
-                let features = features.as_mut().ok_or(format!(
-                    "a {MEASURED_GENDER} entry needs --vocabulary and --inferred"
-                ))?;
-                let shadow_files = shadow
-                    .as_ref()
-                    .ok_or(format!("a {MEASURED_GENDER} entry needs --shadow"))?;
-                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let upstream = upstream_snaps(&entry.part, &shadow)?;
                 let patch = match measure_gender(
                     &library,
-                    shadow_files,
-                    features,
+                    &shadow,
+                    &mut features,
                     entry,
                     *snap,
                     &upstream,
@@ -1703,7 +1576,7 @@ fn run() -> Result<bool, String> {
                 gender_checks.push((entry, upstream, *snap));
             }
             Feature::MeasuredPosition { snap } => {
-                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let upstream = upstream_snaps(&entry.part, &shadow)?;
                 let patch = measure_position(&library, entry, *snap, &upstream, &source)?;
                 texts.insert(patch_path(&entry.part), patch.text.clone());
                 let walls: serde_json::Map<String, Value> = patch
@@ -1728,10 +1601,7 @@ fn run() -> Result<bool, String> {
                 position_checks.push((entry, upstream, *snap, patch));
             }
             Feature::DrawnReceptors => {
-                let extractor = drawn.as_mut().ok_or(format!(
-                    "a {DRAWN_RECEPTORS} entry needs --shadow, --primitives, --vocabulary and --inferred"
-                ))?;
-                let patch = measure_drawn_receptors(&library, extractor, entry, &source)?;
+                let patch = measure_drawn_receptors(&library, &mut drawn, entry, &source)?;
                 texts.insert(patch_path(&entry.part), patch.text.clone());
                 let receptors = patch
                     .receptors
@@ -1753,28 +1623,15 @@ fn run() -> Result<bool, String> {
             }
         }
     }
-    let refusal_rows: Vec<Value> = manifest[REFUSALS].as_array().cloned().unwrap_or_default();
     let mut refused_rows = Vec::new();
-    for (entry, row) in refusals(&manifest)?.iter().zip(&refusal_rows) {
-        let Feature::MeasuredGender { snap } = entry.feature else {
-            return Err(format!(
-                "{}: a refusal must be {MEASURED_GENDER}",
-                entry.part
-            ));
-        };
-        let features = features.as_mut().ok_or(format!(
-            "a {MEASURED_GENDER} refusal needs --vocabulary and --inferred"
-        ))?;
-        let shadow_files = shadow
-            .as_ref()
-            .ok_or(format!("a {MEASURED_GENDER} refusal needs --shadow"))?;
-        let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+    for (entry, snap) in &refusals(&manifest)? {
+        let upstream = upstream_snaps(&entry.part, &shadow)?;
         let reason = match measure_gender(
             &library,
-            shadow_files,
-            features,
+            &shadow,
+            &mut features,
             entry,
-            snap,
+            *snap,
             &upstream,
             &source,
         )? {
@@ -1827,38 +1684,33 @@ fn run() -> Result<bool, String> {
             patch,
         )?;
     }
-    if let (Some(shadow_files), Some(inputs)) = (shadow.as_ref(), inputs.as_ref()) {
-        for (entry, patch) in &drawn_checks {
-            drawn_round_trip(
-                &library,
-                shadow_files,
-                &patch_library,
-                &verified,
-                inputs,
-                entry,
-                patch,
-            )?;
-        }
+    for (entry, patch) in &drawn_checks {
+        drawn_round_trip(
+            &library,
+            &shadow,
+            &patch_library,
+            &verified,
+            &inputs,
+            entry,
+            patch,
+        )?;
     }
-    if let Some(shadow_files) = shadow.as_ref() {
-        for (entry, upstream, snap) in &gender_checks {
-            gender_round_trip(
-                &library,
-                shadow_files,
-                upstream,
-                &patch_library,
-                &verified,
-                entry,
-                *snap,
-            )?;
-        }
+    for (entry, upstream, snap) in &gender_checks {
+        gender_round_trip(
+            &library,
+            &shadow,
+            upstream,
+            &patch_library,
+            &verified,
+            entry,
+            *snap,
+        )?;
     }
     if let Some(report) = values.get("--report") {
-        let shadow = shadow.as_ref().ok_or("--report needs --shadow")?;
         let rows = coverage(
             &ldraw_root,
             &library,
-            shadow,
+            &shadow,
             &patch_library,
             &verified,
             &patched,

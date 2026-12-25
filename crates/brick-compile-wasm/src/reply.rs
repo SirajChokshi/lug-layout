@@ -23,7 +23,7 @@ use brick_solid::seat::{RefusedSeat, StudIntrusion};
 use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
-use crate::request::{CarriedParts, KeptAuthored, Range};
+use crate::request::{CarriedParts, InlinePair, KeptAuthored, Range};
 
 pub type Blobs = BTreeMap<&'static str, Range>;
 
@@ -263,12 +263,6 @@ pub struct CustomFileReply {
 pub struct LsynthGroup {
     pub label: String,
     pub color: u32,
-}
-
-#[derive(Serialize)]
-pub struct InlinePair {
-    pub inline: String,
-    pub official: String,
 }
 
 #[derive(Serialize)]

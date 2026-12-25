@@ -104,7 +104,7 @@ pub enum FlattenError {
     TooDeep { path: String },
 }
 
-pub struct Flattener<'a, L: Library> {
+pub struct Flattener<'a, L: Library + ?Sized> {
     library: &'a L,
     lod: Lod,
     stud_primitives: &'a [String],
@@ -136,7 +136,7 @@ enum Exactness {
     Matrix(Rc<ExactAffine>),
 }
 
-impl<'a, L: Library> Flattener<'a, L> {
+impl<'a, L: Library + ?Sized> Flattener<'a, L> {
     pub fn new(library: &'a L, lod: Lod, stud_primitives: &'a [String]) -> Self {
         Flattener {
             library,
@@ -415,7 +415,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                     self.check_line(path, points.as_flattened(), placed.as_flattened());
                     let culling = frame.culling && certified;
                     let local = exact_points(exact, [0, 1, 2]);
-                    emit(out, frame, *color, culling, winding, *points, local);
+                    emit(out, frame, *color, culling, winding, placed, local);
                 }
                 Line::Quad { color, points } => {
                     let placed = points.map(|point| frame.matrix.apply(point));
@@ -427,7 +427,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                         *color,
                         culling,
                         winding,
-                        [points[0], points[1], points[2]],
+                        [placed[0], placed[1], placed[2]],
                         exact_points(exact, [0, 1, 2]),
                     );
                     emit(
@@ -436,7 +436,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                         *color,
                         culling,
                         winding,
-                        [points[0], points[2], points[3]],
+                        [placed[0], placed[2], placed[3]],
                         exact_points(exact, [0, 2, 3]),
                     );
                 }
@@ -446,7 +446,7 @@ impl<'a, L: Library> Flattener<'a, L> {
     }
 }
 
-fn resolve_color(color: u32, inherited: u32) -> u32 {
+pub fn resolve_color(color: u32, inherited: u32) -> u32 {
     if color == INHERIT_COLOR {
         inherited
     } else {
@@ -468,19 +468,14 @@ fn emit(
     color: u32,
     culling: bool,
     winding: Winding,
-    points: [Vec3; 3],
+    placed: [Vec3; 3],
     local: Option<[[Decimal; 3]; 3]>,
 ) {
-    let transformed = [
-        frame.matrix.apply(points[0]),
-        frame.matrix.apply(points[1]),
-        frame.matrix.apply(points[2]),
-    ];
     let clockwise = (winding == Winding::Cw) ^ frame.flipped;
     let ordered = if clockwise {
-        [transformed[0], transformed[2], transformed[1]]
+        [placed[0], placed[2], placed[1]]
     } else {
-        transformed
+        placed
     };
     out.triangles.push(Triangle {
         color: resolve_color(color, frame.color),

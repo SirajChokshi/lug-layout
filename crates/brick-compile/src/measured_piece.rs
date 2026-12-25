@@ -8,17 +8,15 @@ use crate::rail_scan::{rail_heads_at_end, rail_section, Interval, RailSection};
 use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use crate::track_piece::{
-    entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
-    signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
+    arc_exit, end_scan_line, entry_frame, no_path_message, part_frame_in_bundle,
+    pose_in_entry_frame, signed_turn, to_part_frame, EntryFrame, PartFrame,
 };
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::exact::ExactRational;
 use brick_math::identify::{sixteenths, IDENTIFY_ACCEPTED_LDU};
 use brick_math::trig::{atan2, cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::zeta16::{
-    js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN, ORDER, ZERO,
-};
+use brick_math::zeta16::{js_round, step_radians, to_studs, Zeta16, HALF_TURN, ORDER, ZERO};
 
 #[derive(Clone, Debug)]
 pub enum MeasuredReason {
@@ -156,14 +154,6 @@ pub fn measured_curve_faces(curve: &CurveMeasurement) -> Vec<EndFaceLine> {
         .collect()
 }
 
-fn arc_exit(radius_studs: f64, turn: i64) -> Zeta16 {
-    let quarter = ORDER / 4;
-    scale(
-        &subtract(&unit(quarter), &unit(quarter + turn)),
-        turn.signum() * radius_studs as i64,
-    )
-}
-
 fn heading_from(from: &EndPose, to: &EndPose) -> i64 {
     let frame = entry_frame(from);
     (js_round(normalize_angle(to.outward - frame.inward) / step_radians()) % (ORDER as f64)) as i64
@@ -230,23 +220,14 @@ pub fn build_measured_curve(
     let exit_residual = (exit_studs.x * LDU_PER_STUD - measured_exit.x)
         .abs()
         .max((exit_studs.z * LDU_PER_STUD - measured_exit.z).abs());
-    let scan = |position: &Zeta16, heading: i64, measured: &MeasuredEnd| {
-        let pose = pose_in_entry_frame(position, heading);
-        scan_line_for(
-            to_part_frame(
-                &frame,
-                FloatPoint {
-                    x: pose.x,
-                    z: pose.z,
-                },
-            ),
-            pose.heading + PI + frame.inward,
-            &face_extremes(curve, measured),
-        )
-    };
     let scans = [
-        scan(&ZERO, HALF_TURN, entry_end),
-        scan(&exit_position, exit_heading, exit_end),
+        end_scan_line(&frame, &ZERO, HALF_TURN, &face_extremes(curve, entry_end)),
+        end_scan_line(
+            &frame,
+            &exit_position,
+            exit_heading,
+            &face_extremes(curve, exit_end),
+        ),
     ];
     let rails_at = [entry_end, exit_end]
         .map(|end| identify_end_rail(flat, &end_face(curve, end, radius_ldu), rails, contacts));

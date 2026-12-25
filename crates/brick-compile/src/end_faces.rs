@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
+use crate::end_rails::{midpoint, residual_limit, EndFaceLine};
 use crate::rail_scan::{
     crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, run_heads,
     running_rails, scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
@@ -119,14 +119,6 @@ fn rational(value: i64) -> ExactRational {
     ExactRational::integer(value)
 }
 
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
-}
-
 fn float(value: &ExactRational) -> f64 {
     rational_to_f64(value)
 }
@@ -206,7 +198,7 @@ fn vertical_planes(tree: &PlacementTree) -> Vec<Plane> {
         let (from, to) = (plan_point(from), plan_point(to));
         let a = from.z.sub(&to.z);
         let b = to.x.sub(&from.x);
-        let scale = if absolute(&a).compare(&absolute(&b)) != Ordering::Less {
+        let scale = if a.abs().compare(&b.abs()) != Ordering::Less {
             a.clone()
         } else {
             b.clone()
@@ -470,14 +462,6 @@ fn nothing_rises_across(index: &FlatIndex, line: &ScanLine, lowest: &Exact) -> b
 
 fn overlaps(a: &Interval, b: &Interval) -> bool {
     a.from.compare(&b.to) == Ordering::Less && b.from.compare(&a.to) == Ordering::Less
-}
-
-fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
-    let two = rational(2);
-    PlanPoint {
-        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
-        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
-    }
 }
 
 fn scaled(point: &PlanPoint, factor: &ExactRational) -> PlanPoint {
@@ -840,7 +824,7 @@ fn local_vertex(tree: &PlacementTree, holder: usize, vertex: &FaceVertex) -> Loc
 fn placed_row(matrix: &[f64; 12], row: usize, direction: &[ExactRational; 3]) -> f64 {
     let largest = direction
         .iter()
-        .map(absolute)
+        .map(ExactRational::abs)
         .reduce(|a, b| {
             if b.compare(&a) == Ordering::Greater {
                 b
@@ -971,15 +955,14 @@ fn level_beneath(levels: &[LevelScan], head: &Interval) -> Option<Exact> {
 
 fn within_residual(plane: &Plane, point: &ExactPoint) -> bool {
     let at = plan_point(point);
-    let off = absolute(
-        &plane
-            .normal
-            .x
-            .mul(&at.x)
-            .add(&plane.normal.z.mul(&at.z))
-            .sub(&plane.offset),
-    );
-    let scale = absolute(&plane.normal.x).add(&absolute(&plane.normal.z));
+    let off = plane
+        .normal
+        .x
+        .mul(&at.x)
+        .add(&plane.normal.z.mul(&at.z))
+        .sub(&plane.offset)
+        .abs();
+    let scale = plane.normal.x.abs().add(&plane.normal.z.abs());
     off.compare(&residual_limit().mul(&scale)) != Ordering::Greater
 }
 
@@ -1163,7 +1146,7 @@ fn end_of(
 impl FaceEnd {
     pub fn line(&self) -> EndFaceLine {
         EndFaceLine {
-            centre: midpoint_of(&self.face),
+            centre: midpoint(&self.face[0], &self.face[1]),
             outward: self.outward,
             extremes: self.span.clone(),
             rail_ends: self.rail_ends.clone(),

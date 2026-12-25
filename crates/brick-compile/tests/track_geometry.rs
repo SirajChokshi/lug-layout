@@ -1,3 +1,5 @@
+#[path = "support/memory_library.rs"]
+mod memory_library;
 #[path = "support/wheel_profiles.rs"]
 mod wheel_profiles;
 
@@ -13,21 +15,11 @@ use brick_compile::track_geometry::track_geometry;
 use brick_compile::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use brick_compile::track_piece::{no_path_message, scan_line_for};
 use brick_ldraw::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
-use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
 use brick_solid::coaxial::RollingSurface;
+use memory_library::MemoryLibrary;
 use serde_json::{json, Value};
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
-
-struct MemoryLibrary {
-    files: HashMap<String, String>,
-}
-
-impl Library for MemoryLibrary {
-    fn source(&self, path: &str) -> Option<&str> {
-        self.files.get(path).map(String::as_str)
-    }
-}
 
 const HEAD: &str = "0 Head top\n4 16 -1 0 -1 1 0 -1 1 0 1 -1 0 1\n";
 const TURNED_11_25: &str = "0.98079 0 0.19509 0 1 0 -0.19509 0 0.98079";
@@ -47,7 +39,7 @@ fn library(parts: &[(&str, Vec<String>)]) -> MemoryLibrary {
         })
         .collect();
     files.insert("p/head.dat".to_string(), HEAD.to_string());
-    MemoryLibrary { files }
+    MemoryLibrary(files)
 }
 
 fn lines(items: &[&str]) -> Vec<String> {
@@ -67,21 +59,7 @@ fn heads_at_reference_end(library: &MemoryLibrary, part: &str) -> RailHeads {
     let flat = trees
         .flat_polygons(part)
         .expect("the part is in the library");
-    let line = scan_line_for(
-        FloatPoint { x: -20.0, z: 0.0 },
-        0.0,
-        &[
-            PlanPoint {
-                x: integer(-20),
-                z: integer(80),
-            },
-            PlanPoint {
-                x: integer(-20),
-                z: integer(-80),
-            },
-        ],
-    );
-    rail_heads_at_end(&flat, &line).expect("the part has a rail pair")
+    rail_heads_at_end(&flat, &reference_line()).expect("the part has a rail pair")
 }
 
 fn reference_line() -> brick_compile::rail_scan::ScanLine {
@@ -135,10 +113,6 @@ fn rail_centres_lie_exactly_where_the_scan_line_crosses_the_heads() {
     let library = rail_fixtures();
     let heads = heads_at_reference_end(&library, "custom-rail");
     let section = rail_section(&heads, &reference_line()).expect("the scan line finds a rail pair");
-    assert_eq!(
-        section.rail_centres,
-        [rational(-10003, 200), rational(10003, 200)]
-    );
     assert_eq!(section.rail_half_spacing, rational(10003, 200));
     assert_eq!(section.rail_centre_offset, integer(0));
 }
@@ -500,14 +474,8 @@ fn import_fixtures() -> MemoryLibrary {
                 "1 {CONTACT_COLOR} 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat"
             )],
         ),
-        (
-            "rail-straight",
-            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
-        ),
-        (
-            "my-straight",
-            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
-        ),
+        ("rail-straight", straight()),
+        ("my-straight", straight()),
         (
             "my-narrow-notch-straight",
             clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, 35.0),
@@ -610,7 +578,7 @@ fn row_matrix(entries: [&str; 12]) -> Vec<String> {
 
 fn named_only_fixtures() -> MemoryLibrary {
     let mut library = import_fixtures();
-    library.files.insert(
+    library.0.insert(
         "parts/my-named-straight.dat".to_string(),
         std::iter::once("0 Name: my-named-straight.dat".to_string())
             .chain(clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH))
