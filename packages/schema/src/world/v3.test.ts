@@ -262,6 +262,34 @@ describe("world schema v3 poses that can't be read", () => {
   });
 });
 
+function firstRefusal(coefficient: string): string | undefined {
+  const position = CURVE.pose.position.map((kept, i) => (i === 3 ? coefficient : kept));
+  const [first] = shardIssues([BRICK], [{ ...CURVE, pose: { ...CURVE.pose, position } }]);
+  return first === undefined ? undefined : `${first.path}: ${first.message}`;
+}
+
+describe("a coefficient far too long to be a number this app stores", () => {
+  it("refuses a track coefficient twenty million digits long as outside the int64 range, without working the number out", () => {
+    expect(firstRefusal("9".repeat(20_000_000))).toBe(
+      `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`,
+    );
+  }, 5_000);
+
+  it("still reads the longest coefficients an int64 holds, which the pose then refuses as further than a world reaches", () => {
+    const tooFar = `${SHARD_FILE}.track.0.pose.position: is outside the int32 LDU range`;
+    const tooLong = `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`;
+
+    expect(
+      [
+        "-9223372036854775808",
+        "9223372036854775807",
+        "-9223372036854775809",
+        "9223372036854775808",
+      ].map(firstRefusal),
+    ).toEqual([tooFar, tooFar, tooLong, tooLong]);
+  });
+});
+
 describe("a shard filled with things that aren't records", () => {
   it("names every one of 200,000 entries that isn't a placement without the work growing with the square of their number", () => {
     const junk = { ...richShardV3, placements: Array.from({ length: 200_000 }, () => 0) };
