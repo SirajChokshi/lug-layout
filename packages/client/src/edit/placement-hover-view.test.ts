@@ -7,7 +7,66 @@ import {
   SnapShapes,
 } from "@brr/domain";
 import { describe, expect, it } from "vitest";
-import { connectorKind } from "./placement-hover-view.ts";
+import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import { hiddenLayerSubject } from "../outcomes/reason-subjects.ts";
+import type { ConnectorKindView, HoverMateCount, PlacedModelView } from "./placement-hover.ts";
+import { connectorKind, hiddenFootingReasons } from "./placement-hover-view.ts";
+
+describe("hiddenFootingReasons", () => {
+  const ada = hiddenLayerSubject(2, "Ada");
+  const bea = hiddenLayerSubject(5, "Bea");
+  const socket: ConnectorKindView = { gender: "female", slides: false, stud: false, sections: [] };
+  const placed = (id: string, hiddenLayer?: typeof ada): PlacedModelView => ({
+    id,
+    item: `custom:${id}`,
+    label: id,
+    pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
+    ...(hiddenLayer && { hiddenLayer }),
+  });
+  const mate = (joints: number, partners: ReadonlyArray<PlacedModelView>): HoverMateCount => ({
+    kind: socket,
+    partnerKinds: [],
+    connectors: joints,
+    seatable: joints,
+    joints,
+    jointIds: new Set(),
+    partners,
+    inferred: 0,
+  });
+  const named = (id: string) => ({ kind: "core:placement", id, name: id });
+  const remedies = [{ code: REMEDY.showLayer, subjects: [] }];
+
+  it("gives no warning for a model that stands on and joins only models a builder can see", () => {
+    expect(
+      hiddenFootingReasons({
+        restsOn: [placed("plate")],
+        mates: [mate(4, [placed("plate")])],
+        bridges: [{ pin: "Technic Pin", holes: 2, partners: [placed("module")], waiting: false }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("names each hidden model a placed model stands on once, by its layer, then the hidden models it only joins, and leaves out a joint that didn't seat and a pin that doesn't fit", () => {
+    expect(
+      hiddenFootingReasons({
+        restsOn: [placed("plate", ada), placed("kiosk", ada), placed("deck", bea), placed("seen")],
+        mates: [
+          mate(4, [placed("plate", ada), placed("wall", ada)]),
+          mate(0, [placed("unseated", ada)]),
+        ],
+        bridges: [
+          { pin: "Technic Pin", holes: 2, partners: [placed("module", bea)], waiting: false },
+          { pin: null, holes: 2, partners: [placed("unpinned", bea)], waiting: false },
+        ],
+      }),
+    ).toEqual([
+      { code: REASON.standsOnHidden, subjects: [named("plate"), named("kiosk"), ada], remedies },
+      { code: REASON.standsOnHidden, subjects: [named("deck"), bea], remedies },
+      { code: REASON.joinsHidden, subjects: [named("wall"), ada], remedies },
+      { code: REASON.joinsHidden, subjects: [named("module"), bea], remedies },
+    ]);
+  });
+});
 
 describe("connectorKind", () => {
   it("reports a friction pin's flare at its own size, the section that tells a pin from a plain round peg", () => {

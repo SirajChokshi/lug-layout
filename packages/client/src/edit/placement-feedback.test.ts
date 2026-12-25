@@ -9,6 +9,7 @@ import {
 } from "./placement-feedback.ts";
 import { distinctJoints } from "./placement-hover.ts";
 import { hitReason } from "./placement-hover-view.ts";
+import { hiddenLayerSubject } from "../outcomes/reason-subjects.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import type {
   ConnectorKindView,
@@ -186,6 +187,83 @@ const HIT: HoverRefusalHit = {
   heldBottomLdu: 8,
   heldTopLdu: 32,
 };
+
+it("says which hidden layer a model is on wherever the card names it: in the way, holding the held model up, joined by pins, along a seam or left behind by a move", () => {
+  const ada = hiddenLayerSubject(2, "Ada");
+  const bea = hiddenLayerSubject(5, "Bea");
+  const onAda = (shown: PlacedModelView): PlacedModelView => ({ ...shown, hiddenLayer: ada });
+  const street = onAda(HIT.placed);
+  const lines = (placement: Partial<PlacementHover>): ReadonlyArray<string> =>
+    (placementFeedback(hover(placement))?.lines ?? []).map(lineText);
+  const landed = { pose: { x: 0, z: 0, yPlates: 3, rot: 0 }, lifted: true };
+  const seam: SeamShortfall = {
+    partner: onAda(PINNED),
+    pinsMet: 1,
+    pinPlaces: 2,
+    endsMissed: 1,
+    missAlongLdu: 40,
+    missAsideLdu: 0,
+    missPlates: 0,
+  };
+  const leaves = [{ placed: onAda(HOLED), joints: 2 }];
+  const move = { kind: "move" as const, refusal: null, leaves };
+  const moved = hover({}, { mode: "select", hover: null });
+  expect({
+    refused: lines({ accepted: false, hit: { ...HIT, placed: street } }),
+    piece: reasonLine(
+      hitReason({
+        ...HIT,
+        placed: street,
+        hasCopies: true,
+        inTheWay: { of: "placed", label: "Tow Truck", instance: 4 },
+      }),
+    ),
+    landsOn: lines({
+      ...landed,
+      restsOn: [onAda(BASEPLATE)],
+      mates: [mate(BRICK_SOCKET, [STUD], 4, [onAda(BASEPLATE)])],
+    }),
+    loose: lines({ ...landed, restsOn: [onAda(BASEPLATE)] }),
+    bothHidden: lines({ mates: [mate(BRICK_SOCKET, [STUD], 4, [onAda(PINNED), onAda(HOLED)])] }),
+    oneHidden: lines({ mates: [mate(BRICK_SOCKET, [STUD], 4, [PINNED, onAda(HOLED)])] }),
+    twoLayers: lines({
+      mates: [mate(BRICK_SOCKET, [STUD], 4, [onAda(PINNED), { ...HOLED, hiddenLayer: bea }])],
+    }),
+    pins: lines({
+      bridges: [{ pin: "Technic Pin", holes: 2, partners: [street], waiting: false }],
+    }),
+    seam: lines({ seam: [seam] }),
+    leaves: (
+      placementFeedback({
+        ...moved,
+        gesture: { ...move, placement: hover({}).hover?.placement ?? null },
+      })?.lines ?? []
+    ).map(lineText),
+  }).toEqual({
+    refused: ['Overlaps Market Street on hidden layer "Ada"'],
+    piece: 'Overlaps the Tow Truck of Market Street at stud 0, 0 on hidden layer "Ada"',
+    landsOn: [
+      '4 studs of Baseplate 32 x 32 on hidden layer "Ada" hold it',
+      'Lands 3 plates up on Baseplate 32 x 32 on hidden layer "Ada"',
+    ],
+    loose: ['Stands loose 3 plates up on Baseplate 32 x 32 on hidden layer "Ada", not clipped'],
+    bothHidden: [
+      '4 studs of custom-modular-pinned and custom-modular-holes on hidden layer "Ada" hold it',
+    ],
+    oneHidden: [
+      '4 studs of custom-modular-holes on hidden layer "Ada" and custom-modular-pinned hold it',
+    ],
+    twoLayers: [
+      '4 studs of custom-modular-pinned on hidden layer "Ada" and custom-modular-holes on hidden layer "Bea" hold it',
+    ],
+    pins: ['Adds 2 × Technic Pin to join Market Street on hidden layer "Ada"'],
+    seam: [
+      'Pins meet at 1 of 2 places along custom-modular-pinned on hidden layer "Ada"',
+      'its track misses the track of custom-modular-pinned on hidden layer "Ada" by 2 studs along',
+    ],
+    leaves: ['Unjoins from custom-modular-holes on hidden layer "Ada" (2 joints)'],
+  });
+});
 
 it("names the piece that is in the way, of the placed model or of the held one, and still says another for a copy of the held model", () => {
   const said = (inTheWay: HoverRefusalHit["inTheWay"], held?: string): string =>

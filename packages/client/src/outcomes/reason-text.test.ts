@@ -10,6 +10,7 @@ import { PLAN_TRACK_REASON, PLAN_TRACK_REMEDY } from "@brr/domain";
 import {
   colourSubject,
   heldSubject,
+  hiddenLayerSubject,
   layerSubject,
   oldPartSubject,
   partSubject,
@@ -29,6 +30,8 @@ const garage = placement("1:0:2", "10264-1 Corner Garage");
 const curve = trackPieceSubject(2, "Train Track 9V Curved");
 const train = trainSubject("10205-1 Locomotive (2002)");
 const cottages = layerSubject(3, "Cottages");
+const ada = hiddenLayerSubject(2, "Ada");
+const showLayer = { remedies: [{ code: REMEDY.showLayer, subjects: [] }] };
 const held = { held: "3811 Baseplate 32 × 32, Green" };
 
 function reason(code: Reason["code"], subjects: ReadonlyArray<Subject> = [], extra = {}): Reason {
@@ -121,6 +124,55 @@ it.each<[Reason, string]>([
   ],
   [reason(ROAD_REASON.overlap, [], { count: 1 }), "Overlaps 1 stud of road"],
   [reason(ROAD_REASON.overlap, [], { count: 12 }), "Overlaps 12 studs of road"],
+  [
+    reason(CORE_REASON.collides, [plate, ada]),
+    'Overlaps another 3811 Baseplate 32 × 32, Green on hidden layer "Ada"',
+  ],
+  [
+    reason(CORE_REASON.collides, [{ ...plate, at: { x: 10240, y: 0, z: 0 } }, ada], showLayer),
+    'Overlaps 3811 Baseplate 32 × 32, Green at stud 32, 0 on hidden layer "Ada" · click its eye in Layers to show it',
+  ],
+  [
+    reason(CORE_REASON.collides, [garage, partSubject("1", "Brick 2 x 4"), ada]),
+    'Overlaps the Brick 2 × 4 of 10264-1 Corner Garage on hidden layer "Ada"',
+  ],
+  [
+    reason(CORE_REASON.collides, [garage, { kind: SUBJECT.held, id: "4", name: "Awning" }, ada]),
+    'Its Awning overlaps 10264-1 Corner Garage on hidden layer "Ada"',
+  ],
+  [
+    reason(REASON.standsOnHidden, [cottage, ada], showLayer),
+    'It stands on my cottage on hidden layer "Ada" · click its eye in Layers to show it',
+  ],
+  [
+    reason(REASON.standsOnHidden, [plate, ada]),
+    'It stands on another 3811 Baseplate 32 × 32, Green on hidden layer "Ada"',
+  ],
+  [
+    reason(REASON.joinsHidden, [cottage, garage, ada], showLayer),
+    'It joins my cottage and 10264-1 Corner Garage on hidden layer "Ada" · click its eye in Layers to show it',
+  ],
+  [
+    reason(REASON.tipsOff, [cottage, ada]),
+    'Would tip off my cottage on hidden layer "Ada", its weight isn\'t over what it stands on',
+  ],
+  [
+    reason(TRACK_REASON.crossesPiece, [curve, ada]),
+    'Crosses the Train Track 9V Curved laid there on hidden layer "Ada"',
+  ],
+  [reason(TRACK_REASON.runsInto, [cottage, ada]), 'Runs into my cottage on hidden layer "Ada"'],
+  [
+    reason(TRACK_REASON.onStudlessTop, [garage, ada]),
+    'Would sit on 10264-1 Corner Garage on hidden layer "Ada" where it has no studs',
+  ],
+  [
+    reason(CORE_REASON.shapesPending, [garage, ada]),
+    'Waiting for part shapes to check it against 10264-1 Corner Garage on hidden layer "Ada"…',
+  ],
+  [
+    reason(CORE_REASON.shapeMissing, [garage, partSubject("ldraw:3001", "Brick 2 x 4"), ada]),
+    "Can't check it against 10264-1 Corner Garage on hidden layer \"Ada\": the shape of Brick 2 × 4 didn't load",
+  ],
 ])("says %j as a builder reads it", (said, line) => {
   expect(reasonLine(said, held)).toBe(line);
 });
@@ -402,6 +454,7 @@ it("leads with the member or layout piece a reason names as its own subject, cal
   expect({
     other: reasonLine(ledBy(reason(CORE_REASON.collides, [garage]), brick)),
     copy: reasonLine(ledBy(reason(CORE_REASON.collides, [cottage]), myCottage)),
+    hidden: reasonLine(ledBy(reason(CORE_REASON.collides, [garage, ada]), brick)),
     piece: reasonText(ledBy(reason(CORE_REASON.noParts), grid)),
     heightApart: reasonText(
       ledBy(
@@ -417,6 +470,7 @@ it("leads with the member or layout piece a reason names as its own subject, cal
   }).toEqual({
     other: "brick-2x4: overlaps 10264-1 Corner Garage",
     copy: "my cottage: overlaps another my cottage",
+    hidden: 'brick-2x4: overlaps 10264-1 Corner Garage on hidden layer "Ada"',
     piece: "Grid.ldr: it has only comments, no parts",
     heightApart: "tower.ldr: sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
     loop: "Grid.ldr: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",

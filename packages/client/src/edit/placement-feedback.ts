@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
+import { onHiddenLayer, reasonText } from "../outcomes/reason-text.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -324,19 +324,49 @@ function verb(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-function modelNames(models: ReadonlyArray<PlacedModelView>): string | null {
+function shownName(model: PlacedModelView): string {
+  return model.label || model.item;
+}
+
+function modelName(model: PlacedModelView): string {
+  return `${shownName(model)}${onHiddenLayer(model.hiddenLayer)}`;
+}
+
+function isHidden(model: PlacedModelView): boolean {
+  return model.hiddenLayer !== undefined;
+}
+
+function isShown(model: PlacedModelView): boolean {
+  return model.hiddenLayer === undefined;
+}
+
+function distinctModels(models: ReadonlyArray<PlacedModelView>): PlacedModelView[] {
   const seen = new Set<string>();
-  const labels: string[] = [];
+  const distinct: PlacedModelView[] = [];
   for (const model of models) {
     const key = `${model.item}@${model.pose.x},${model.pose.yPlates},${model.pose.z}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    labels.push(model.label || model.item);
+    distinct.push(model);
   }
+  return distinct;
+}
+
+function listedNames(labels: ReadonlyArray<string>): string | null {
   const [first, second] = labels;
   if (first === undefined) return null;
   if (second === undefined) return first;
   return labels.length === 2 ? `${first} and ${second}` : `${first} and ${labels.length - 1} more`;
+}
+
+function modelNames(models: ReadonlyArray<PlacedModelView>): string | null {
+  const distinct = distinctModels(models);
+  const layer = distinct[0]?.hiddenLayer;
+  if (distinct.every((model) => model.hiddenLayer?.id === layer?.id)) {
+    const listed = listedNames(distinct.map(shownName));
+    return listed === null ? null : `${listed}${onHiddenLayer(layer)}`;
+  }
+  return listedNames([...distinct.filter(isHidden), ...distinct.filter(isShown)].map(modelName));
 }
 
 function plates(count: number): string {
@@ -431,6 +461,10 @@ function studsApart(ldu: number): string {
   return `${studs} ${studs === "1" ? "stud" : "studs"}`;
 }
 
+function trackOf(partner: PlacedModelView): string {
+  return isHidden(partner) ? `the track of ${modelName(partner)}` : `${shownName(partner)}'s track`;
+}
+
 function seamMissText(row: SeamShortfall): string {
   const apart: string[] = [];
   if (row.missAlongLdu !== 0) apart.push(`${studsApart(row.missAlongLdu)} along`);
@@ -438,7 +472,7 @@ function seamMissText(row: SeamShortfall): string {
   if (row.missPlates !== 0) {
     apart.push(`${plates(Math.abs(row.missPlates))} ${row.missPlates > 0 ? "lower" : "higher"}`);
   }
-  const whose = row.partner ? `${row.partner.label || row.partner.item}'s track` : "the laid track";
+  const whose = row.partner ? trackOf(row.partner) : "the laid track";
   return `its track misses ${whose} by ${apart.join(" and ")}`;
 }
 
@@ -446,7 +480,7 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
   const lines: PlacementLine[] = [];
   for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
     if (pinsMet >= pinPlaces) continue;
-    const along = partner ? ` along ${partner.label || partner.item}` : "";
+    const along = partner ? ` along ${modelName(partner)}` : "";
     lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} places${along}`));
   }
   return lines;
