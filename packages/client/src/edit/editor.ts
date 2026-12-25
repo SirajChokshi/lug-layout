@@ -17,6 +17,7 @@ import {
   type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
+  type UnseatableConnectors,
   type PartAsset,
   type PartModelLattice,
 } from "@brr/catalog";
@@ -155,6 +156,7 @@ import {
   NETWORK_SEAT_WORDS,
   NO_REFILL,
   RefillTiles,
+  type KernelConnectorModel,
 } from "@brr/domain";
 import { FootprintColumns, KernelChanges } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
@@ -576,6 +578,8 @@ import {
   type ImportedReferences,
   type OffLatticePart,
 } from "./off-lattice-parts.ts";
+
+import { ConnectorSites } from "./connector-sites.ts";
 import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
 import {
   PlacementQuery,
@@ -4552,6 +4556,22 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly snapMates = new MateReport();
   private shownMixedRails: ShownMixedRails | null = null;
   private shownGroupRails: ShownGroupRails | null = null;
+  private readonly unseatableMates = new MateReport();
+  private readonly connectorSites = new ConnectorSites();
+  private readonly unseatablePlaced: KernelConnectorModel[] = [];
+  private readonly unseatableHeld: KernelConnectorModel = {
+    owner: 0,
+    pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
+    shift: [0, 0, 0],
+    connectors: { count: 0, floats: new Float64Array(0) },
+    sites: { count: 0, floats: new Float64Array(0) },
+  };
+  private readonly unseatableWarmPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private unseatableUnwarmed: Placeable[] = [];
+  private readonly unseatableTokens = new Map<string, number>();
+  private unseatableCount = 0;
+  private unseatableHeldSites = 0;
+  private unseatableLifted: ReadonlySet<PlacedModel> = NO_MODELS;
   private readonly heldTrackMiss: HeldTrackMiss = {
     track: null,
     drawing: null,
@@ -5494,6 +5514,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.placed.useLayoutKernel(kernel);
     this.heldPlan.useLayoutKernel(kernel);
     this.heldGroupPlan.useLayoutKernel(kernel);
+    for (const placeable of this.unseatableUnwarmed.splice(0)) {
+      const connected = this.connected.get(placeable.id);
+      if (connected !== undefined) this.warmUnseatable(placeable, connected.model);
+    }
+    this.searchModels.forEach((model, id) => this.reserveUnseatableCopy(id, model));
     return true;
   }
 
@@ -6292,6 +6317,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.slantedIds.delete(checked.id);
     }
     this.connected.delete(checked.id);
+    this.releaseUnseatable(checked.id);
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
       if (!replaced) return;
@@ -9557,6 +9583,7 @@ export class Editor implements IEditor, IEditedWorld {
       refusalHit: (overlap) => this.refusalHit(overlap),
       liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
+      unseatableRefusal: (placeable, pose) => this.unseatableReason(placeable, pose, NO_MODELS),
       heldPoseWaits: () => this.heldShapesWait,
       restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
@@ -9652,9 +9679,66 @@ export class Editor implements IEditor, IEditedWorld {
       this.heldTrackReason(placeable, pose, lifted) ??
       (trainOffRails ? OFF_RAILS : null) ??
       this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
-      this.standingTrainCut(placeable, pose)
+      this.standingTrainCut(placeable, pose) ??
+      this.unseatableReason(placeable, pose, lifted)
     );
   }
+
+  private connectorSitesOf(placeable: Placeable): UnseatableConnectors | undefined {
+    return this.catalog.baked(placeable)?.cells?.unseatable;
+  }
+
+  private unseatableReason(
+    placeable: Placeable,
+    pose: LatticePose,
+    lifted: ReadonlySet<PlacedModel>,
+  ): Reason | null {
+    const kernel = this.layoutKernel.kernel;
+    const connected = this.connected.get(placeable.id);
+    if (kernel === null || connected === undefined) return null;
+    const sites = this.connectorSites;
+    const heldSites = sites.tilted(this.connectorSitesOf(placeable));
+    this.unseatableCount = 0;
+    this.unseatableHeldSites = heldSites.count;
+    this.unseatableLifted = lifted;
+    this.searchModels.forEach(this.gatherUnseatable);
+    if (this.unseatableCount === 0) return null;
+    this.search.evaluate(connected.model, pose, this.unseatableMates);
+    if (this.unseatableMates.jointCount > 0) return null;
+    const held = this.unseatableHeld;
+    held.pose = pose;
+    held.shift = placeable.frameShift;
+    held.connectors = sites.model(connected.model, this.shapes);
+    held.sites = heldSites;
+    const owner = kernel.unseatableOwner(held, this.unseatablePlaced, this.unseatableCount);
+    const model = owner < 0 ? undefined : this.searchModels.get(owner);
+    return model === undefined ? null : reasonFor(REASON.cannotSeatExactly, [modelSubject(model)]);
+  }
+
+  private readonly gatherUnseatable = (model: PlacedModel, owner: number): void => {
+    if (this.unseatableLifted.has(model)) return;
+    const sites = this.connectorSites.tilted(this.connectorSitesOf(model.placeable));
+    if (sites.count === 0 && this.unseatableHeldSites === 0) return;
+    const theirs = this.connected.get(model.placeable.id);
+    if (theirs === undefined) return;
+    let staged = this.unseatablePlaced[this.unseatableCount];
+    if (staged === undefined) {
+      staged = {
+        owner,
+        pose: model.handle,
+        shift: model.placeable.frameShift,
+        connectors: sites,
+        sites,
+      };
+      this.unseatablePlaced.push(staged);
+    }
+    staged.owner = owner;
+    staged.pose = model.handle;
+    staged.shift = model.placeable.frameShift;
+    staged.connectors = this.connectorSites.model(theirs.model, this.shapes);
+    staged.sites = sites;
+    this.unseatableCount++;
+  };
 
   private liftOffer(
     placeable: Placeable,
@@ -19553,8 +19637,58 @@ export class Editor implements IEditor, IEditedWorld {
       this.slantedParts.set(connected.studs.model, placeable);
       this.slantedPartsCount++;
       this.noteStudShapes(placeable, connected.model);
+      this.warmUnseatable(placeable, connected.model);
     }
     return connected;
+  }
+
+  private warmUnseatable(placeable: Placeable, model: ModelConnectors): void {
+    const kernel = this.layoutKernel.kernel;
+    if (kernel === null) {
+      this.unseatableUnwarmed.push(placeable);
+      return;
+    }
+    const held = this.unseatableHeld;
+    held.pose = this.unseatableWarmPose;
+    held.shift = placeable.frameShift;
+    held.connectors = this.connectorSites.model(model, this.shapes);
+    held.sites = this.connectorSites.tilted(this.connectorSitesOf(placeable));
+    let token = this.unseatableTokens.get(placeable.id);
+    if (token === undefined) {
+      token = this.unseatableTokens.size + 1;
+      this.unseatableTokens.set(placeable.id, token);
+    }
+    kernel.unseatableOwner(held, this.unseatablePlaced, 0, token);
+    this.reserveUnseatableCopies();
+  }
+
+  private releaseUnseatable(id: string): void {
+    const token = this.unseatableTokens.get(id);
+    const kernel = this.layoutKernel.kernel;
+    if (token !== undefined && kernel !== null) kernel.unseatableRelease(token);
+    this.unseatableUnwarmed = this.unseatableUnwarmed.filter((placeable) => placeable.id !== id);
+  }
+
+  private reserveUnseatableCopy(copy: number, model: PlacedModel): void {
+    const kernel = this.layoutKernel.kernel;
+    const token = this.unseatableTokens.get(model.placeable.id);
+    if (kernel === null || token === undefined) return;
+    kernel.unseatableCopy(copy, token);
+    this.reserveUnseatableCopies();
+  }
+
+  private reserveUnseatableCopies(): void {
+    const held = this.unseatableHeld;
+    const wanted = this.connected.size + this.searchModels.size;
+    while (this.unseatablePlaced.length < wanted) {
+      this.unseatablePlaced.push({
+        owner: 0,
+        pose: this.unseatableWarmPose,
+        shift: held.shift,
+        connectors: held.connectors,
+        sites: held.sites,
+      });
+    }
   }
 
   private volumesOf(placeable: Placeable): FrozenVolumes {
@@ -19577,6 +19711,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
+    this.reserveUnseatableCopy(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
   }
 
@@ -19586,6 +19721,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchModels.set(id, model);
+    this.reserveUnseatableCopy(id, model);
   }
 
   private unsearchable(model: PlacedModel): void {
@@ -19594,6 +19730,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.searchIds.delete(model.id);
     this.searchModels.delete(id);
+    this.layoutKernel.kernel?.unseatableCopy(id, null);
     this.placedViews.delete(id);
     this.blockerModels.delete(placementSubjectId(model.handle));
   }
@@ -20287,6 +20424,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncedLaidSets = null;
     this.syncedLaidRevision = UNSYNCED_LAID_REVISION;
     this.searchIds.clear();
+    const kernel = this.layoutKernel.kernel;
+    if (kernel !== null) this.searchModels.forEach((_, id) => kernel.unseatableCopy(id, null));
     this.searchModels.clear();
     this.placedViews.clear();
     this.blockerModels.clear();
