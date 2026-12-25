@@ -27,10 +27,14 @@ function geometry(
   return result;
 }
 
-export function emptyGeometryLike(bounds: BufferGeometry): BufferGeometry {
+function emptyGeometryAround(positions: Float32Array): BufferGeometry {
+  const bounds = new BufferGeometry();
+  bounds.setAttribute("position", new BufferAttribute(positions, 3));
+  bounds.computeBoundingBox();
+  bounds.computeBoundingSphere();
   const empty = geometry(new Float32Array(0), new Float32Array(0), new Uint32Array(0));
-  empty.boundingBox = bounds.boundingBox?.clone() ?? null;
-  empty.boundingSphere = bounds.boundingSphere?.clone() ?? null;
+  empty.boundingBox = bounds.boundingBox;
+  empty.boundingSphere = bounds.boundingSphere;
   return empty;
 }
 
@@ -45,25 +49,16 @@ export function inheritBodyGeometry(part: PartAsset): BufferGeometry | undefined
 
 type PartStuds = Pick<PartShapeAsset, "studPrimitiveIndex" | "studColors" | "studMatrices">;
 
-function placedStud(primitive: MeshArrays, studs: PartStuds, stud: number): MeshArrays {
-  const m = studs.studMatrices.subarray(
+function studMatrix(studs: PartStuds, stud: number): Float32Array {
+  return studs.studMatrices.subarray(
     stud * INSTANCE_MATRIX_FLOATS,
     (stud + 1) * INSTANCE_MATRIX_FLOATS,
   );
-  const [
-    xx = 0,
-    xy = 0,
-    xz = 0,
-    tx = 0,
-    yx = 0,
-    yy = 0,
-    yz = 0,
-    ty = 0,
-    zx = 0,
-    zy = 0,
-    zz = 0,
-    tz = 0,
-  ] = m;
+}
+
+function placedStud(primitive: MeshArrays, studs: PartStuds, stud: number): MeshArrays {
+  const matrix = studMatrix(studs, stud);
+  const [xx = 0, xy = 0, xz = 0, , yx = 0, yy = 0, yz = 0, , zx = 0, zy = 0, zz = 0] = matrix;
   const cofactors = [
     yy * zz - yz * zy,
     yz * zx - yx * zz,
@@ -80,13 +75,8 @@ function placedStud(primitive: MeshArrays, studs: PartStuds, stud: number): Mesh
   const vertices = primitive.positions.length / 3;
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
+  placeStudPositions(primitive, matrix, positions, 0);
   for (let v = 0; v < vertices; v++) {
-    const x = primitive.positions[v * 3] ?? 0;
-    const y = primitive.positions[v * 3 + 1] ?? 0;
-    const z = primitive.positions[v * 3 + 2] ?? 0;
-    positions[v * 3] = xx * x + xy * y + xz * z + tx;
-    positions[v * 3 + 1] = yx * x + yy * y + yz * z + ty;
-    positions[v * 3 + 2] = zx * x + zy * y + zz * z + tz;
     const a = primitive.normals[v * 3] ?? 0;
     const b = primitive.normals[v * 3 + 1] ?? 0;
     const c = primitive.normals[v * 3 + 2] ?? 0;
@@ -122,6 +112,62 @@ function placedStuds(
     }
   }
   return placed;
+}
+
+function placeStudPositions(
+  primitive: MeshArrays,
+  matrix: Float32Array,
+  out: Float32Array,
+  offset: number,
+): void {
+  const [
+    xx = 0,
+    xy = 0,
+    xz = 0,
+    tx = 0,
+    yx = 0,
+    yy = 0,
+    yz = 0,
+    ty = 0,
+    zx = 0,
+    zy = 0,
+    zz = 0,
+    tz = 0,
+  ] = matrix;
+  for (let v = 0; v < primitive.positions.length; v += 3) {
+    const x = primitive.positions[v] ?? 0;
+    const y = primitive.positions[v + 1] ?? 0;
+    const z = primitive.positions[v + 2] ?? 0;
+    out[offset + v] = xx * x + xy * y + xz * z + tx;
+    out[offset + v + 1] = yx * x + yy * y + yz * z + ty;
+    out[offset + v + 2] = zx * x + zy * y + zz * z + tz;
+  }
+}
+
+export function studlessBodyGeometry(
+  part: PartAsset,
+  studPrimitives: ReadonlyArray<MeshArrays>,
+): BufferGeometry {
+  const studs = Array.from(part.studPrimitiveIndex, (primitive, stud) => ({
+    primitive: studPrimitives[primitive],
+    stud,
+  })).flatMap(({ primitive, stud }) =>
+    primitive && (part.studColors[stud] ?? INHERIT_COLOR) === INHERIT_COLOR
+      ? [{ primitive, stud }]
+      : [],
+  );
+  const floats = studs.reduce(
+    (total, { primitive }) => total + primitive.positions.length,
+    part.mesh.positions.length,
+  );
+  const positions = new Float32Array(floats);
+  positions.set(part.mesh.positions);
+  let offset = part.mesh.positions.length;
+  for (const { primitive, stud } of studs) {
+    placeStudPositions(primitive, studMatrix(part, stud), positions, offset);
+    offset += primitive.positions.length;
+  }
+  return emptyGeometryAround(positions);
 }
 
 export function hasStuddedBody(

@@ -361,14 +361,7 @@ fn free_pose(cursor: &Pose, anchor: Option<&Connector>) -> Pose {
     let Some(anchor) = anchor else {
         return *cursor;
     };
-    let local = anchor.frame;
-    let heading = i64::from(cursor.heading()) + i64::from(HALF_TURN) - i64::from(local.heading());
-    let turned = zeta16::rotate(&local.position(), heading);
-    Pose::new(
-        zeta16::subtract(&cursor.position(), &turned),
-        heading,
-        cursor.height() - local.height(),
-    )
+    cursor.carrying(anchor.frame, i64::from(HALF_TURN))
 }
 
 impl Snapper<'_> {
@@ -455,19 +448,11 @@ impl Snapper<'_> {
             return;
         }
         let turns = self.mates.turns(held.kind, placed.kind);
-        let local = held.frame;
         for turn in 0..HEADINGS {
             if !turns.contains(turn) {
                 continue;
             }
-            let heading =
-                i64::from(placed.frame.heading()) + i64::from(turn) - i64::from(local.heading());
-            let turned = zeta16::rotate(&local.position(), heading);
-            let pose = Pose::new(
-                zeta16::subtract(&placed.frame.position(), &turned),
-                heading,
-                placed.frame.height() - local.height(),
-            );
+            let pose = placed.frame.carrying(held.frame, i64::from(turn));
             if self.lattice.admits(&pose) {
                 visit(pose);
             }
@@ -522,8 +507,7 @@ impl Snapper<'_> {
         if self.mates.turns(connector.kind, placed.kind).is_empty() {
             return;
         }
-        let local = connector.frame;
-        let height = placed.frame.height() - local.height();
+        let height = placed.frame.height() - connector.frame.height();
         if (height - free.height()).abs() > query.rise {
             return;
         }
@@ -553,5 +537,60 @@ impl Snapper<'_> {
                 rank,
             );
         });
+    }
+}
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const STREAMS: u64 = 4_000;
+    const OFFERS: u64 = 90;
+    const POSES: u64 = 40;
+    const GAPS: u64 = 6;
+
+    fn offered(seed: u64) -> Candidate {
+        let mixed = (seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let drawn = mixed ^ (mixed >> 29);
+        Candidate {
+            pose: Pose::new([(drawn % POSES) as i64; COEFFICIENTS], 0, 0),
+            gap: (drawn / POSES % GAPS) as f64,
+            turned: (drawn / (POSES * GAPS) % 3) as u8,
+            held: (drawn / (POSES * GAPS * 3) % 4) as u32,
+            ..NO_CANDIDATE
+        }
+    }
+
+    #[test]
+    fn keeps_the_best_offer_of_each_pose_and_the_best_sixteen_poses_in_order() {
+        for stream in 0..STREAMS {
+            let mut kept = Candidates::default();
+            let mut best: HashMap<Pose, Candidate> = HashMap::new();
+            for offer in 0..OFFERS {
+                let candidate = offered(stream * OFFERS + offer);
+                kept.offer(candidate, rank);
+                let known = best.entry(candidate.pose).or_insert(candidate);
+                if rank(&candidate, known).is_lt() {
+                    *known = candidate;
+                }
+            }
+            let mut ranks: Vec<Candidate> = best.into_values().collect();
+            ranks.sort_by(rank);
+            let kept: Vec<_> = kept
+                .as_slice()
+                .iter()
+                .map(|c| (c.gap, c.turned, c.held))
+                .collect();
+            let ranks: Vec<_> = ranks
+                .iter()
+                .map(|c| (c.gap, c.turned, c.held))
+                .take(CANDIDATES)
+                .collect();
+            assert_eq!(kept, ranks, "stream {stream}");
+        }
     }
 }

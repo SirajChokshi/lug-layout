@@ -1,4 +1,6 @@
-import type { PlanRegion } from "./plan-region.ts";
+import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
+import { RECT_FLOATS } from "./plan-shape.ts";
+import { tableEdgesOf } from "./plan-table-edges.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
@@ -15,6 +17,7 @@ import {
   FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -53,6 +56,7 @@ import {
   PlanRows,
   RowList,
   SUPPORT_UNMEASURED,
+  MODEL_SEGMENT,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import {
@@ -91,14 +95,18 @@ export interface PlanContents {
   readonly trackCarriers: number;
   readonly raisedTrack: number;
   readonly tables: number;
+  readonly rooms: number;
   readonly seams: number;
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
   readonly holdUnknownModels: number;
+  readonly offGridTrackModels: number;
+  readonly trackOverRoad: number;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
   readonly clearanceMeasured: boolean;
   readonly trains: number;
+  readonly trainsChecked: boolean;
 }
 
 const BOM_SUMS = 2;
@@ -193,6 +201,7 @@ class RegionState {
   raisedTrack = 0;
   roadPartSkippedModels = 0;
   holdUnknownModels = 0;
+  offGridTrackModels = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -231,6 +240,7 @@ class RegionState {
     this.raisedTrack = 0;
     this.roadPartSkippedModels = 0;
     this.holdUnknownModels = 0;
+    this.offGridTrackModels = 0;
     this.seams.fill(0);
   }
 
@@ -250,9 +260,14 @@ class RegionState {
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_ROAD_PART_SKIPPED) !== 0)
       this.roadPartSkippedModels += sign;
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_HOLD_UNKNOWN) !== 0) this.holdUnknownModels += sign;
+    if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_TRACK_OFF_GRID) !== 0)
+      this.offGridTrackModels += sign;
   }
 
-  contents(): Omit<PlanContents, "clearanceMeasured" | "trains"> {
+  contents(): Omit<
+    PlanContents,
+    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked"
+  > {
     return {
       placements: this.insideCount,
       models: this.insideCount - this.trackPieces,
@@ -260,10 +275,12 @@ class RegionState {
       trackCarriers: this.trackCarriers,
       raisedTrack: this.raisedTrack,
       tables: this.ctx.tables.length,
+      rooms: this.ctx.region.footprint.rooms.length,
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
       roadPartSkippedModels: this.roadPartSkippedModels,
       holdUnknownModels: this.holdUnknownModels,
+      offGridTrackModels: this.offGridTrackModels,
       unmeasured: this.unmeasured,
       reachMeasured: this.ctx.reach !== null,
     };
@@ -497,6 +514,15 @@ function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   return true;
 }
 
+function trackLiesOn(outline: TrackOutline, surface: LduRect): boolean {
+  const table = Float64Array.of(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
+  if (!outline.meetsOpenRect(table, 0)) return false;
+  return !tableEdgesOf(surface).some(({ axis, line, from, to, outward }) => {
+    const facing = outline.endFacingOff(Float64Array.of(axis, line, from, to), 0);
+    return facing !== 0 && facing !== outward;
+  });
+}
+
 export class PlanEvaluation {
   readonly rows = new PlanRows();
   version = 0;
@@ -525,6 +551,7 @@ export class PlanEvaluation {
   private readonly trainBlockSources = new Map<number, ReadonlyMap<number, TrainBlock>>();
   private trainGap: TrainClearanceGap | null = null;
   private trains = 0;
+  private readonly trackOverRoad = new Map<number, ReadonlySet<number>>();
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -571,6 +598,36 @@ export class PlanEvaluation {
     return this.state(region).ctx;
   }
 
+  tablesUnder(region: number, row: number): ReadonlyArray<string> {
+    const { rows } = this;
+    const laid = rows.outline[row] ?? null;
+    const tracks = laid === null ? (rows.carried[row]?.outlines ?? []) : [laid];
+    const footing = this.footingOf(row);
+    return this.context(region)
+      .tables.filter(
+        ({ surface }) =>
+          footing.some((rect) => rectsOverlap(rect, surface)) ||
+          tracks.some((track) => trackLiesOn(track, surface)),
+      )
+      .map((table) => table.id);
+  }
+
+  private footingOf(row: number): ReadonlyArray<LduRect> {
+    const { rows } = this;
+    const footing = rows.shapeOf(row)?.footing ?? new Float64Array(0);
+    const x = rows.labelA[row] ?? Number.NaN;
+    const z = rows.labelB[row] ?? Number.NaN;
+    return Array.from({ length: footing.length / RECT_FLOATS }, (_, i): LduRect => {
+      const at = i * RECT_FLOATS;
+      return {
+        minX: x + (footing[at] ?? Number.NaN),
+        minZ: z + (footing[at + 1] ?? Number.NaN),
+        maxX: x + (footing[at + 2] ?? Number.NaN),
+        maxZ: z + (footing[at + 3] ?? Number.NaN),
+      };
+    });
+  }
+
   unchecked(): boolean {
     return this.planUnreadableCount > 0;
   }
@@ -608,8 +665,21 @@ export class PlanEvaluation {
     return {
       ...this.state(region).contents(),
       clearanceMeasured: this.rows.clearanceTrain !== "",
+      trackOverRoad:
+        this.countTrackOverRoad(region, TRACK_SEGMENT) +
+        this.countTrackOverRoad(region, MODEL_SEGMENT),
       trains: this.trains,
+      trainsChecked: this.trainGap === null,
     };
+  }
+
+  private countTrackOverRoad(region: number, segment: number): number {
+    let count = 0;
+    for (const source of this.trackOverRoad.get(segment) ?? NO_SOURCES) {
+      const row = this.rows.find(segment, source);
+      if (row !== NO_ROW && this.isInside(region, row)) count++;
+    }
+    return count;
   }
 
   seamTally(region: number): SeamTally {
@@ -989,6 +1059,13 @@ export class PlanEvaluation {
   setTrains(count: number): boolean {
     if (this.trains === count) return false;
     this.trains = count;
+    this.version++;
+    return true;
+  }
+
+  setTrackOverRoad(segment: number, sources: ReadonlySet<number>): boolean {
+    if (sameMembers(this.trackOverRoad.get(segment) ?? NO_SOURCES, sources)) return false;
+    this.trackOverRoad.set(segment, new Set(sources));
     this.version++;
     return true;
   }

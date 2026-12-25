@@ -199,10 +199,12 @@ function compareLines(order: LineOrder): (a: NamedLine, b: NamedLine) => number 
   }
 }
 
-function rebrickableText(line: OwnBuyLine): string {
-  return line.rebrickable
-    ? `Rebrickable ${line.rebrickable.part} / ${line.rebrickable.color}`
-    : "no Rebrickable id";
+function rebrickableText({ rebrickable, inOtherMoulds }: OwnBuyLine): string {
+  if (rebrickable === null) return "no Rebrickable id";
+  return [
+    `Rebrickable ${rebrickable.part} / ${rebrickable.color}`,
+    ...inOtherMoulds.map(({ part, quantity }) => `${integer.format(quantity)} owned as ${part}`),
+  ].join(" · ");
 }
 
 function PerLine({

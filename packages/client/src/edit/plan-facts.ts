@@ -15,6 +15,7 @@ import {
   FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   MEETING_AXIS,
   MEETING_FLOATS,
@@ -74,6 +75,7 @@ export type TrackOverlap =
 export interface PlanTrackFacts {
   overlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null;
   tableCovered(model: PlacedModel): TableCellCovered;
+  offGrid(model: PlacedModel): boolean;
 }
 
 function trackSegment(overlap: TrackOverlap): number {
@@ -619,7 +621,8 @@ export class PlanFacts {
       searchable && this.search.connectorCount(id) === 0 && !this.stands(model, id)
         ? FLAG_HOLD_UNKNOWN
         : 0;
-    facts[FACT_FLAGS] = unmeasured | skipped | holdUnknown;
+    const offGrid = this.track.offGrid(model) ? FLAG_TRACK_OFF_GRID : 0;
+    facts[FACT_FLAGS] = unmeasured | skipped | holdUnknown | offGrid;
     let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);
