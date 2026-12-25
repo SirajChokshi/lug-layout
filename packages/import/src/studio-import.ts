@@ -1,4 +1,3 @@
-import type { StudioRejection } from "@brr/schema/bundle";
 import { ReasonError } from "@brr/schema/outcome";
 import type { BrickCompiler } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
@@ -14,7 +13,6 @@ import {
 import {
   BricklinkPartsCrosswalk,
   mapStudioParts,
-  type BricklinkToLdraw,
   type LdrawPartExists,
   type StudioColor,
   type StudioPart,
@@ -35,19 +33,14 @@ export interface StudioReport {
   readonly unknownColors: ReadonlyArray<StudioColor>;
 }
 
-export type StudioPrepared =
-  | { readonly kind: "rejected"; readonly file: string; readonly rejection: StudioRejection }
-  | {
-      readonly kind: "ready";
-      readonly fileName: string;
-      readonly ldraw: string;
-      readonly report: StudioReport;
-      readonly customFiles: ReadonlyArray<CustomSource>;
-    };
+interface StudioPrepared extends StudioSource {
+  readonly fileName: string;
+  readonly report: StudioReport;
+}
 
 const LIBRARY_PART_DIRECTORY = "parts/";
 
-export class MirrorPartExists implements LdrawPartExists {
+class MirrorPartExists implements LdrawPartExists {
   constructor(
     private readonly mirror: LdrawMirror,
     private readonly bundlePartIds: ReadonlySet<string>,
@@ -59,23 +52,24 @@ export class MirrorPartExists implements LdrawPartExists {
   }
 }
 
-export async function prepareStudioImport(
+async function preparedFrom(
   compiler: BrickCompiler,
-  file: string,
-  bytes: Uint8Array,
-  crosswalk: BricklinkToLdraw,
-  exists: LdrawPartExists,
-  knownColors: ReadonlySet<number>,
+  mirror: LdrawMirror,
+  { job, bytes, bricklinkParts }: StudioFileInput,
 ): Promise<StudioPrepared> {
   const archive = compiler.readStudio(bytes);
-  if (archive.status === "rejected") return { kind: "rejected", file, rejection: archive };
-  const mapping = await mapStudioParts(archive, crosswalk, exists, knownColors);
+  if (archive.status === "rejected") throw new ReasonError(archive.reason, archive.message);
+  const mapping = await mapStudioParts(
+    archive,
+    new BricklinkPartsCrosswalk(bricklinkParts),
+    new MirrorPartExists(mirror, new Set(job.bundlePartIds)),
+    new Set(job.ldconfigCodes),
+  );
   return {
-    kind: "ready",
-    fileName: `${file}!${archive.entry}`,
+    fileName: `${job.fileName}!${archive.entry}`,
     ldraw: mapping.ldraw,
     report: {
-      file,
+      file: job.fileName,
       entry: archive.entry,
       studioVersion: archive.studioVersion,
       convertedLines: archive.convertedLines,
@@ -87,33 +81,13 @@ export async function prepareStudioImport(
   };
 }
 
-function preparedFrom(
-  compiler: BrickCompiler,
-  mirror: LdrawMirror,
-  input: StudioFileInput,
-): Promise<StudioPrepared> {
-  return prepareStudioImport(
-    compiler,
-    input.job.fileName,
-    input.bytes,
-    new BricklinkPartsCrosswalk(input.bricklinkParts),
-    new MirrorPartExists(mirror, new Set(input.job.bundlePartIds)),
-    new Set(input.job.ldconfigCodes),
-  );
-}
-
-function rejectionError({ reason, message }: StudioRejection): ReasonError {
-  return new ReasonError(reason, message);
-}
-
 export async function studioSource(
   compiler: BrickCompiler,
   mirror: LdrawMirror,
   input: StudioFileInput,
 ): Promise<StudioSource> {
-  const prepared = await preparedFrom(compiler, mirror, input);
-  if (prepared.kind === "rejected") throw rejectionError(prepared.rejection);
-  return { ldraw: prepared.ldraw, customFiles: prepared.customFiles };
+  const { ldraw, customFiles } = await preparedFrom(compiler, mirror, input);
+  return { ldraw, customFiles };
 }
 
 export async function importStudioFile(
@@ -124,7 +98,6 @@ export async function importStudioFile(
   onPlaced: PlacementListener = IGNORE_PLACEMENT,
 ): Promise<ImportResult> {
   const prepared = await preparedFrom(compiler, mirror, input);
-  if (prepared.kind === "rejected") throw rejectionError(prepared.rejection);
   const result = await engine.importText(
     {
       ...input.job,

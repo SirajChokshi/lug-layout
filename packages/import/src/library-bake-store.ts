@@ -11,7 +11,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
 import { sameSource, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
-import { VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
+import { json, VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
 
 export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
 
@@ -46,14 +46,6 @@ interface ListedBucket {
 }
 
 const EMPTY_BUCKET: ListedBucket = { parts: new Map(), rollingDiagnostics: null };
-
-function json(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
-
-function sameList(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
-  return a.length === b.length && a.every((item, i) => item === b[i]);
-}
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -93,8 +85,8 @@ export class LibraryBakeStore implements IPartRecords {
     if (
       index === null ||
       !sameSource(index.source, options.source) ||
-      !sameList(index.options.studPrimitives, options.studPrimitives) ||
-      !sameList(index.options.unofficialAllowlist, options.unofficialAllowlist) ||
+      !sameValue(index.options.studPrimitives, options.studPrimitives) ||
+      !sameValue(index.options.unofficialAllowlist, options.unofficialAllowlist) ||
       !sameValue(index.options.primitives, options.primitives)
     ) {
       return new Map();

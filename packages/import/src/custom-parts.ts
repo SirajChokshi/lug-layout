@@ -1,4 +1,5 @@
 import { CUSTOM_PART_NAMESPACE } from "@brr/schema/bundle";
+import { sha256Hex } from "./verified-files.ts";
 
 const CUSTOM_LIBRARY_DIRECTORY = "brr-custom/";
 
@@ -128,14 +129,6 @@ export function withoutReservedPaths(text: string): string {
   return text.replaceAll(RESERVED_PATH_PREFIX, "");
 }
 
-async function digestHex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", utf8.encode(text));
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, DIGEST_HEX_DIGITS);
-}
-
 function cycleFrom(
   root: string,
   sources: ReadonlyMap<string, string>,
@@ -178,7 +171,7 @@ export async function customClosure(
       ),
     );
     const renamed = renameReferences(text, new Map(paths));
-    const hex = await digestHex(renamed);
+    const hex = (await sha256Hex(utf8.encode(renamed))).slice(0, DIGEST_HEX_DIGITS);
     const path = `${CUSTOM_LIBRARY_DIRECTORY}${hex}/${file}`;
     files.set(path, renamed);
     return { path, hex };

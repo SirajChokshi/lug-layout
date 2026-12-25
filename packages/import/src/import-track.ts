@@ -3,8 +3,6 @@ import type { ImportTrackContext } from "@brr/catalog";
 import { TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 
-export type ImportTrackInputs = ImportTrackContext;
-
 export interface PoolWheelset {
   readonly surfaces: ReadonlyArray<RollingSurface>;
   readonly wheelset: number;
@@ -133,7 +131,7 @@ function outcomeOf(row: ImportedTrackRow, track: ImportedTrack): TrackPartOutcom
 
 export function placedLibraryReport(
   partIds: ReadonlyArray<string>,
-  inputs: ImportTrackInputs | null,
+  inputs: ImportTrackContext | null,
 ): ReadonlyArray<TrackPartReport> {
   const used = new Set(partIds);
   return (inputs?.placedBy ?? [])

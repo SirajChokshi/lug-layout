@@ -7,7 +7,7 @@ import {
 import { decode, issueText } from "@brr/schema/decode";
 import { sameSource, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
 import type { PartConnectorSource } from "./model-import.ts";
-import { VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
+import { json, VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
 
 const SHORT_SHA256 = 12;
 
@@ -23,10 +23,6 @@ type Opened =
       readonly records: ConnectorRecords;
     }
   | { readonly kind: "unreadable"; readonly reason: string };
-
-function json(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -109,7 +109,6 @@ export interface CompileRequest {
 
 type RawCompile = CompilerCompile;
 type RawPartOutcome = RawCompile["parts"][number];
-type RawInlineOutcome = RawCompile["inline"][number];
 
 export type Failure = Omit<Extract<RawPartOutcome, { status: "failed" }>, "reference">;
 export type FailureKind = Failure["kind"];
@@ -123,7 +122,7 @@ export type PartOutcome =
       readonly glyph: Uint8Array | null;
     });
 
-export type InlineOutcome = RawInlineOutcome;
+export type InlineOutcome = RawCompile["inline"][number];
 
 export interface CompileOutput {
   readonly parts: ReadonlyArray<PartOutcome>;
@@ -131,7 +130,7 @@ export interface CompileOutput {
   readonly weldEpsilonLdu: number;
 }
 
-export interface BakeInputs {
+export interface BakeInputs extends ModelBakeOptions {
   readonly source: string;
   readonly drawn: Uint8Array;
   readonly piece?: Uint8Array;
@@ -141,10 +140,6 @@ export interface BakeInputs {
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
-  readonly omrAuthoringIdentification?: boolean;
-  readonly authoredPoseParts?: ReadonlyArray<string>;
-  readonly keptAuthored?: KeptAuthored;
-  readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }

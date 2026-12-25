@@ -38,7 +38,7 @@ interface Served {
   readonly parts: ReadonlyMap<string, LibraryBakePart>;
 }
 
-function served(change: (index: LibraryBakeIndex) => LibraryBakeIndex = (index) => index): Served {
+function served(): Served {
   const files = new Map<string, Uint8Array>();
   const add = (file: string, bytes: Uint8Array): string => {
     const name = contentAddressedFile(file, sha256(bytes));
@@ -66,7 +66,7 @@ function served(change: (index: LibraryBakeIndex) => LibraryBakeIndex = (index) 
       new TextEncoder().encode(JSON.stringify({ bucket, parts: bucketParts })),
     ),
   );
-  const index = change({
+  const index: LibraryBakeIndex = {
     format: LIBRARY_BAKE_FORMAT,
     source: { kind: "github-mirror", ...SOURCE },
     options: {
@@ -77,7 +77,7 @@ function served(change: (index: LibraryBakeIndex) => LibraryBakeIndex = (index) 
     licenses: [],
     buckets: bucketFiles,
     failed: {},
-  });
+  };
   const text = new TextEncoder().encode(JSON.stringify(index));
   add(LIBRARY_BAKE_INDEX_FILE, text);
   return { files, pin: { file: LIBRARY_BAKE_INDEX_FILE, sha256: sha256(text) }, parts };

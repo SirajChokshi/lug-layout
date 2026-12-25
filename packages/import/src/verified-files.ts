@@ -26,6 +26,10 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...digest].map((byte) => byte.toString(HEX_RADIX).padStart(HEX_PAIR, "0")).join("");
 }
 
+export function json(bytes: Uint8Array): unknown {
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 export class VerifiedFiles {
   private readonly baseUrl: string;
   private fetched = 0;
@@ -43,16 +47,8 @@ export class VerifiedFiles {
   async addressed(file: string): Promise<Uint8Array> {
     const digest = contentDigestOf(file);
     if (digest === null) throw new Error(`${file} is not content-addressed`);
-    const hit = await this.cache.get(file);
-    if (hit !== undefined && (await sha256Hex(hit)).startsWith(digest)) {
-      this.cached++;
-      return hit;
-    }
-    const bytes = await this.download(file);
-    if (!(await sha256Hex(bytes)).startsWith(digest)) {
-      throw new Error(`${file} differs from its content address`);
-    }
-    await this.cache.put(file, bytes);
+    const bytes = await this.verified(file, (sha256) => sha256.startsWith(digest));
+    if (bytes === null) throw new Error(`${file} differs from its content address`);
     return bytes;
   }
 
@@ -61,27 +57,27 @@ export class VerifiedFiles {
     if (digest === null || !sha256.startsWith(digest)) {
       throw new Error(`${file} is not content-addressed by ${sha256}`);
     }
+    const bytes = await this.verified(file, (found) => found === sha256);
+    if (bytes === null) throw new Error(`${file} differs from its SHA-256`);
+    return bytes;
+  }
+
+  pinned(file: string, sha256: string): Promise<Uint8Array | null> {
+    return this.verified(contentAddressedFile(file, sha256), (found) => found === sha256);
+  }
+
+  private async verified(
+    file: string,
+    matches: (sha256: string) => boolean,
+  ): Promise<Uint8Array | null> {
     const hit = await this.cache.get(file);
-    if (hit !== undefined && (await sha256Hex(hit)) === sha256) {
+    if (hit !== undefined && matches(await sha256Hex(hit))) {
       this.cached++;
       return hit;
     }
     const bytes = await this.download(file);
-    if ((await sha256Hex(bytes)) !== sha256) throw new Error(`${file} differs from its SHA-256`);
+    if (!matches(await sha256Hex(bytes))) return null;
     await this.cache.put(file, bytes);
-    return bytes;
-  }
-
-  async pinned(file: string, sha256: string): Promise<Uint8Array | null> {
-    const addressed = contentAddressedFile(file, sha256);
-    const cached = await this.cache.get(addressed);
-    if (cached !== undefined && (await sha256Hex(cached)) === sha256) {
-      this.cached++;
-      return cached;
-    }
-    const bytes = await this.download(addressed);
-    if ((await sha256Hex(bytes)) !== sha256) return null;
-    await this.cache.put(addressed, bytes);
     return bytes;
   }
 

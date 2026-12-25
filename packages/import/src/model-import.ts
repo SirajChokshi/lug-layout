@@ -36,6 +36,7 @@ import {
   type CustomCycle,
   type CustomSource,
 } from "./custom-parts.ts";
+import type { ImportTrackContext } from "@brr/catalog";
 import { isDirectColor, MAIN_COLOR } from "@brr/catalog/colors";
 import { parseGlb } from "@brr/catalog/glb";
 import {
@@ -74,7 +75,6 @@ import {
   trackReport,
   withoutExtension,
   type ImportedTrack,
-  type ImportTrackInputs,
   type PoolWheelset,
   type TrackPartReport,
 } from "./import-track.ts";
@@ -95,7 +95,7 @@ export interface ImportJob {
   readonly colors: ReadonlyArray<CompilerColor>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
-  readonly track: ImportTrackInputs | null;
+  readonly track: ImportTrackContext | null;
   readonly piece?: ModelPiece;
   readonly recordedIdentification?: RecordedIdentification;
 }
@@ -432,7 +432,7 @@ function placementBake(baked: BakedModel): PlacementBake {
   };
 }
 
-function trackPoseParts(track: ImportTrackInputs | null): ReadonlyArray<string> {
+function trackPoseParts(track: ImportTrackContext | null): ReadonlyArray<string> {
   if (track === null) return [];
   return [
     ...new Set([
@@ -446,11 +446,7 @@ export function bundlePartId(reference: string): string {
   return `ldraw:${reference.replace(/(\.dat)+$/u, "").replaceAll("/", "-")}`;
 }
 
-interface Outcomes {
-  readonly parts: Map<string, Exclude<PartOutcome, { status: "need" }>>;
-  readonly inline: Map<string, Exclude<InlineOutcome, { status: "need" }>>;
-  readonly rounds: number;
-  readonly weldEpsilonLdu: number;
+interface Outcomes extends CompiledClosure {
   readonly fromLibraryBake: ReadonlySet<string>;
 }
 
@@ -955,7 +951,7 @@ export class ModelImportEngine {
   private async poolWheelsets(
     job: ImportJob,
     library: ImportLibrary,
-    inputs: ImportTrackInputs,
+    inputs: ImportTrackContext,
     spent: TimeSpent,
   ): Promise<ReadonlyArray<PoolWheelset>> {
     const key = JSON.stringify(inputs.railwayWheelsets);

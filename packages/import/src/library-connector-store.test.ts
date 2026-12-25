@@ -72,9 +72,7 @@ interface Served {
   readonly recordFile: ReadonlyMap<string, string>;
 }
 
-function served(
-  change: (index: LibraryConnectorsIndex) => LibraryConnectorsIndex = (index) => index,
-): Served {
+function served(): Served {
   const files = new Map<string, Uint8Array>();
   const add = (file: string, value: unknown): string => {
     const bytes = new TextEncoder().encode(JSON.stringify(value));
@@ -113,14 +111,14 @@ function served(
     source: { kind: "github-mirror", ...SOURCE },
     parts: entries("connectors", rest),
   });
-  const index = change({
+  const index: LibraryConnectorsIndex = {
     format: LIBRARY_CONNECTORS_FORMAT,
     ldraw: { kind: "github-mirror", ...SOURCE },
     shadow: SHADOW,
     sectionVocabulary: VOCABULARY,
     connectivity: { file: connectivity },
     connectors: { file: connectors },
-  });
+  };
   const text = new TextEncoder().encode(JSON.stringify(index));
   files.set(contentAddressedFile(LIBRARY_CONNECTORS_INDEX_FILE, sha256(text)), text);
   const both = [tier1.get(WITH_BOTH), rest.get(WITH_BOTH)].filter((r) => r !== undefined);
