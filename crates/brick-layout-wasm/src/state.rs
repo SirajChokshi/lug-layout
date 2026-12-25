@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 63;
+pub const PROTOCOL: u32 = 64;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -62,6 +62,8 @@ pub struct State {
     pub(crate) tracks: Tracks,
     #[cfg(feature = "rolling")]
     pub(crate) envelopes: Envelopes,
+    #[cfg(feature = "rolling")]
+    pub(crate) routes: crate::routes::Routes,
     #[cfg(feature = "track")]
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
@@ -212,6 +214,8 @@ impl State {
             tracks: Tracks::default(),
             #[cfg(feature = "rolling")]
             envelopes: Envelopes::default(),
+            #[cfg(feature = "rolling")]
+            routes: crate::routes::Routes::default(),
             #[cfg(feature = "track")]
             network: Network::default(),
             rests: crate::rest::Rests::default(),

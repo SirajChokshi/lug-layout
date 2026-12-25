@@ -3155,6 +3155,86 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   expect(sameStanding(standingPoses(backend), parked)).toBe(true);
 }, 240_000);
 
+it("runs a palette train and the builder's own imported trains each on a route of its own, and hands a train back to the throttle when the builder drives it", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({
+    name: "my-blue-caboose.mpd",
+    bytes: await myBlueCaboose(),
+  });
+  const custom = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({
+    name: "my-container-and-tank-wagons.ldr",
+    bytes: await myWagons(),
+  });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(custom, -100, 1600);
+  const curve = curveFarthestFrom(editor, [
+    { x: 0, z: 0 },
+    { x: -100, z: 1600 },
+  ]);
+  await place(wagons, curve.x, curve.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const started = play.snapshot();
+  play.runAll();
+  await Promise.resolve();
+  await Promise.resolve();
+  sim.advance(RUN_TICKS);
+  const frame = sim.latestFrame()?.data ?? new Float64Array(0);
+  const layout = sim.frameLayout();
+  const running = [0, 1, 2].map((t) => ({
+    routed: (frame[layout.trainRouteStart + t] ?? -1) >= 0,
+    moving: (frame[layout.trainSpeedStart + t] ?? 0) > 0,
+  }));
+  const laps = new Set<number>();
+  for (let i = 0; i < 20; i++) {
+    sim.advance(RUN_TICKS);
+    const data = sim.latestFrame()?.data ?? new Float64Array(0);
+    laps.add(data[sim.frameLayout().trainEdgeStart + 1] ?? -1);
+  }
+  play.chooseDriven(1);
+  play.drive(0);
+  await Promise.resolve();
+  sim.advance(RUN_TICKS);
+  const after = sim.latestFrame()?.data ?? new Float64Array(0);
+  const released = [0, 1, 2].map((t) => (after[layout.trainRouteStart + t] ?? -1) >= 0);
+  play.chooseDriven(1);
+  const lines = play.routeLines().lines.map((line) => line.train);
+  play.stop();
+
+  expect(started.routable).toBe(true);
+  expect(started.trains.map((train) => train.routes[0]?.kind)).toEqual(["loop", "loop", "loop"]);
+  expect(running).toEqual([
+    { routed: true, moving: true },
+    { routed: true, moving: true },
+    { routed: true, moving: true },
+  ]);
+  expect(laps.size).toBeGreaterThan(4);
+  expect(released).toEqual([true, false, true]);
+  expect(new Set(lines)).toEqual(new Set([0, 2]));
+}, 240_000);
+
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 
 function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Array {
