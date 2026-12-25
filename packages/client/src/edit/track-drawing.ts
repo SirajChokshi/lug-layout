@@ -148,7 +148,6 @@ import {
   NO_TRACK_INSTANCE,
   ObstacleSkips,
   type NetworkMember,
-  type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
   type KernelEndMiss,
@@ -2082,7 +2081,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
-  private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
   private readonly blockSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
@@ -2105,6 +2103,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartFitsTables = -1;
   private closures: { readonly kernel: LayoutKernel; readonly engine: KernelClearClosure } | null =
     null;
+  private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
   private kernelClosures(): KernelClearClosure {
     const kernel = this.kernel();
@@ -2222,6 +2221,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       raised: (p) => this.framedSurfaces[p]?.raisedHull ?? null,
     };
     this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn);
+    this.bands.clearing = (field, yPlates) => this.clearedBlock(field, yPlates);
     this.extension = new TrackExtension(this);
     this.closer = new LoopCloser(this);
   }
@@ -2252,6 +2252,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const result = drawingKit(parts.map((part) => part.def));
     if (!straight || !straightPart || result.kind !== "kit") return null;
     const outlines = new KitOutlines(result.kit, (piece) => this.placeablePiece(piece.id).outline);
+    for (const frame of outlines.frames) this.outlinesOfFrame.set(frame, outlines);
     return {
       system: straight.piece.system,
       members,
@@ -2439,10 +2440,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   setModelMeets(meets: ModelMeets | null): void {
     this.modelMeets = meets;
-    this.endsChanged();
+    this.clearingChanged();
   }
 
   modelSolidsChanged(): void {
+    this.clearingChanged();
+  }
+
+  private clearingChanged(): void {
+    this.bandsChanges++;
+    this.bands.clear();
+    this.skipped.clear();
+    this.reseatDrag(this.dragPlates);
+    this.drag?.reroute();
     this.endsChanged();
   }
 
@@ -3313,7 +3323,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
       level ? (field, blocker) => this.smartSkip(field, blocker, smart.liftRefusal) : null,
-      (field) => this.clearedBlock(field),
       this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
   }
@@ -3323,23 +3332,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return (placement) => (placement < laid ? liftRefusal(placement) : null);
   }
 
-  private clearedBlock(field: DragField): ClearedBlock | null {
-    if (!this.modelMeets) return null;
-    const known = this.clearedFor.get(field);
-    if (known) return known;
-    const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
+  private clearedBlock(field: DragField, yPlates: number): void {
+    if (!this.modelMeets || field.support.clears) return;
+    field.support.clears = (blocker, frame, xStuds, zStuds, heading, skips) =>
       this.clearsModel(
         field,
         blocker,
-        this.movePart(move),
-        placementStuds[0] ?? 0,
-        placementStuds[1] ?? 0,
+        this.movePart(frame.move),
+        xStuds,
+        zStuds,
         heading,
-        this.dragPlates,
+        yPlates,
         skips,
       );
-    this.clearedFor.set(field, cleared);
-    return cleared;
+    field.support.place = (frame, originX, originZ, coefficients, heading) => {
+      const outlines = this.outlinesOfFrame.get(frame);
+      if (!outlines) throw new RangeError(`${frame.move.piece.id} is in no track kit`);
+      const engine = this.kernelClosures();
+      return engine.kernel.trackPlacement(
+        engine.kitHandle(outlines),
+        outlines.frames.indexOf(frame),
+        heading,
+        originX,
+        originZ,
+        coefficients,
+      );
+    };
   }
 
   private clearsModel(
