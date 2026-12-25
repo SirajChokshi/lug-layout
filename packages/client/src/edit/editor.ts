@@ -54,6 +54,7 @@ import {
   ConsistLayout,
   consistPoseProblem,
   type AppliedEdit,
+  type KernelModelAt,
   type AppliedGroupChange,
   type ConsistHandle,
   type ConsistAnchor,
@@ -150,6 +151,7 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
+  NETWORK_SEAT_WORDS,
   NO_REFILL,
   RefillTiles,
 } from "@brr/domain";
@@ -418,6 +420,7 @@ import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left
 import { ComponentSupport } from "./component-support.ts";
 import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
+import { SEAT_POSE_X, SEAT_POSE_Z, SEAT_X, SEAT_Z } from "./model-track-frame.ts";
 import {
   hitReason,
   liftStrandsReason,
@@ -491,6 +494,7 @@ import {
   type PlanPieceSource,
   type TrackBlock,
   type TrackDrawing,
+  type TrackFitMiss,
   type TrackPieceHit,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -1476,6 +1480,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setTrackRampPlates(plates: number): void;
   setTrackBuildPiers(on: boolean): void;
   selectTrackChoice(index: number): void;
+  downToTable(eventTimeMs: number): void;
   dropTrackEnd(): boolean;
   previewTrackLoop(key: string | null): void;
   closeTrackLoop(key: string | null, eventTimeMs: number): void;
@@ -1542,6 +1547,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
+const PART_ITEM_REF = /^(?<part>ldraw:[^@]+)@(?<color>\d+)$/u;
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -4725,6 +4731,11 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
+      const pending = this.trackSeatPending.get(held);
+      if (pending !== undefined) {
+        this.trackSeatPending.delete(held);
+        this.trackSeatVariants.set(variant, pending);
+      }
       this.resumeModuleUpdate();
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -4740,6 +4751,10 @@ export class Editor implements IEditor, IEditedWorld {
       else this.rehover();
     },
   });
+  private readonly trackSeatVariants = new Map<string, Placeable>();
+  private readonly trackSeatPending = new Map<string, Placeable>();
+  private readonly trackSeat = new Int32Array(NETWORK_SEAT_WORDS);
+  private readonly trackSeatOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
   private unansweredTip: string | null = null;
@@ -8525,6 +8540,22 @@ export class Editor implements IEditor, IEditedWorld {
     if (view) this.update(view);
   }
 
+  downToTable(eventTimeMs: number): void {
+    if (this.state.mode !== "track" || this.state.readOnly) return;
+    if (this.tracks.dragging()) {
+      this.raiseTrack(-this.tracks.drawingPlates());
+      return;
+    }
+    if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
+    const descent = this.tracks.selectDescent();
+    if (descent) {
+      this.update(descent);
+      this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
+      return;
+    }
+    this.raiseTrack(-this.tracks.drawingPlates());
+  }
+
   selectTrackChoice(index: number): void {
     if (this.state.mode !== "track") return;
     const view = this.tracks.selectChoice(index);
@@ -9111,12 +9142,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
+    const trackSeated = this.trackSeatVariants.has(placeable.id);
+    if (this.followTrackSeat(placeable, mode)) return;
     const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
-    const refusal = framed
-      ? this.followFrame(placeable, connected.model, mode === "assist")
-      : seatsByConnector
-        ? this.followConnectorSeat(placeable, connected.model)
-        : null;
+    const refusal = trackSeated
+      ? null
+      : framed
+        ? this.followFrame(placeable, connected.model, mode === "assist")
+        : seatsByConnector
+          ? this.followConnectorSeat(placeable, connected.model)
+          : null;
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
@@ -9223,6 +9258,53 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return false;
+  }
+
+  private followTrackSeat(placeable: Placeable, mode: PlacementMode): boolean {
+    const held = this.trackSeatVariants.get(placeable.id);
+    const source = held ?? placeable;
+    const seat = this.trackSeat;
+    const pick = this.pick;
+    const found =
+      mode === "assist" &&
+      this.trackWorld.trackSeat(
+        source,
+        pick.x,
+        pick.z,
+        pick.yPlates,
+        pick.rot,
+        Math.max(1, pick.cells),
+        seat,
+      );
+    if (!found) {
+      if (held === undefined) return false;
+      this.holdFrameVariant(held.id);
+      return true;
+    }
+    pick.x = seat[SEAT_POSE_X] ?? 0;
+    pick.z = seat[SEAT_POSE_Z] ?? 0;
+    if (held !== undefined) return false;
+    this.trackSeatOffset[0] = seat[SEAT_X] ?? 0;
+    this.trackSeatOffset[1] = 0;
+    this.trackSeatOffset[2] = seat[SEAT_Z] ?? 0;
+    const lookup = this.frameVariants.variantFor(placeable.id, this.trackSeatOffset);
+    switch (lookup.kind) {
+      case "variant":
+        if (this.catalog.itemRefId(lookup.item) === null) return false;
+        this.trackSeatVariants.set(lookup.item, placeable);
+        this.holdFrameVariant(lookup.item);
+        return true;
+      case "building":
+        this.trackSeatPending.set(placeable.id, placeable);
+        this.frameCopyBuilding = true;
+        return false;
+      case "refused":
+        return false;
+      default: {
+        const unhandled: never = lookup;
+        throw new Error(`unhandled frame variant lookup ${String(unhandled)}`);
+      }
+    }
   }
 
   private followFrame(
@@ -9502,6 +9584,13 @@ export class Editor implements IEditor, IEditedWorld {
         ? drawing.openEndsJoining(heldOpenEnds(carried, frame, pose.yPlates))
         : NO_END_TARGETS,
     );
+    const fit =
+      drawing && carried && frame && this.active
+        ? this.carriedTrackMiss(this.active, pose)?.trackFit
+        : null;
+    this.backend.placeFitGhost(
+      fit ? { x: fit.x, yLdu: fit.yPlates * PLATE_LDU, z: fit.z, rot: fit.rot } : null,
+    );
   }
 
   private showJoinTargets(targets: ReadonlyArray<number>): void {
@@ -9514,6 +9603,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private releaseHeldJoins(): void {
+    this.backend.placeFitGhost(null);
     if (this.heldJoinTargets === NO_END_TARGETS) return;
     this.heldJoinTargets = NO_END_TARGETS;
     this.tracks.clearEnds();
@@ -12367,13 +12457,20 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const frame = latticeFrame(pose.x, pose.z, pose.rot);
     if (!frame) return null;
-    let miss: Reason | null = null;
+    let miss: TrackFitMiss | null = null;
+    const model: KernelModelAt = {
+      x: pose.x / STUD_LDU,
+      z: pose.z / STUD_LDU,
+      plates: pose.yPlates,
+      rot: pose.rot,
+    };
     for (const end of carried.openEnds) {
       const placed = composePose16(frame, end.pose);
       const yPlates = pose.yPlates + end.yPlates;
       if (drawing.meetsOpenEnd(placed, yPlates)) continue;
-      miss = drawing.nearMiss(placed, yPlates);
-      if (miss) break;
+      const found = drawing.modelNearMiss(model, end.pose, end.yPlates, placed);
+      if (found && (miss === null || (miss.fit === null && found.fit !== null))) miss = found;
+      if (miss?.fit) break;
     }
     missed.track = carried;
     missed.drawing = drawing;
@@ -12382,7 +12479,7 @@ export class Editor implements IEditor, IEditedWorld {
     missed.z = pose.z;
     missed.yPlates = pose.yPlates;
     missed.rot = pose.rot;
-    missed.miss = miss ? { trackMiss: miss } : null;
+    missed.miss = miss ? { trackMiss: miss.reasons, trackFit: miss.fit } : null;
     return missed.miss;
   }
 
@@ -12875,9 +12972,33 @@ export class Editor implements IEditor, IEditedWorld {
     return (refId === null ? undefined : this.catalog.placeables()[refId]?.label) ?? id;
   }
 
+  private async variantSourceOf(source: string): Promise<string> {
+    const placeable = this.active?.id === source ? this.active : null;
+    const model = placeable ? this.catalog.modelSource(placeable) : null;
+    if (model === null) {
+      const part = PART_ITEM_REF.exec(source)?.groups;
+      if (!part?.["part"] || !part["color"]) return source;
+      const file = part["part"].replace(/^ldraw:/u, "");
+      const text = `0 ${source}\n1 ${part["color"]} 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 ${file}.dat\n`;
+      const added = await this.session.addModelFile(
+        { name: `${file}.ldr`, bytes: new TextEncoder().encode(text) },
+        "quiet",
+      );
+      return added.kind === "refused" ? source : added.item;
+    }
+    const ref = importRef(model.sha256);
+    if (this.catalog.itemRefId(ref) !== null) return ref;
+    const bytes = await pinnedSourceBytes(model);
+    if (typeof bytes === "string") return source;
+    const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
+    return added.kind === "refused" ? source : added.item;
+  }
+
   private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
     const piece = pieceOfRef(source);
-    if (piece === null) return this.session.addFrameVariant(source, offset, null);
+    if (piece === null) {
+      return this.session.addFrameVariant(await this.variantSourceOf(source), offset, null);
+    }
     const label = this.labelOf(source);
     if (piece.seat !== "own") {
       return { kind: "refused", reason: `${label} sits in its set's frame` };

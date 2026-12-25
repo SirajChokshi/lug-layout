@@ -472,6 +472,7 @@ export {
   QUERY_Z,
   StrokePath,
 } from "./track/stroke-path.ts";
+export { trackDragOf } from "./kernel-track-drag.ts";
 export {
   StrokeRouter,
   type FollowedRun,
@@ -690,7 +691,8 @@ export {
   type KernelSegment,
   type KernelTrackPose,
   type KernelZetaPose,
-  type KernelEndMiss,
+  type KernelEndFit,
+  type KernelModelAt,
   type KernelBranchSide,
   type KernelFitMiss,
   type KernelTrainSection,
@@ -744,6 +746,8 @@ export {
   LAYOUT_IMPORTS,
   type KernelPluginPoses,
   type KernelPoseList,
+  type KernelDescent,
+  type KernelDescentPlan,
   type KernelSearchAim,
   type KernelSearchWindow,
   SOLVER_FAMILIES,
@@ -769,6 +773,8 @@ export {
   PLAN_PIECE_WORDS,
   PLAN_PIECE_FLOATS,
   writeNetworkPose,
+  NETWORK_POSE_WORDS,
+  NETWORK_SEAT_WORDS,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
   RAILS_MIXED,

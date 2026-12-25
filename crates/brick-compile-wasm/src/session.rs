@@ -1109,6 +1109,7 @@ fn bake_drawn(
             origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
+            off_grid_instances: Vec::new(),
             seat_refusals: Vec::new(),
             cover: Cover::from(&cover),
             vehicles: None,
@@ -1194,6 +1195,12 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        off_grid_instances: brick_compile::layout_frames::off_grid_instances(
+            &geometry
+                .iter()
+                .map(|instance| instance.matrix.m)
+                .collect::<Vec<_>>(),
+        ),
         origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
@@ -1264,6 +1271,19 @@ fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
         body.blob(wire::blob::PART_CELL, &cells.part_cells.cell);
         body.blob(wire::blob::PART_INSTANCE, &cells.part_cells.instance);
         body.blob(wire::blob::PART_BOXES, &cells.part_cells.boxes);
+        let meshes = &cells.part_cells.surface_meshes;
+        body.blob(wire::blob::PART_SURFACE_VERTICES, &meshes.vertices);
+        body.blob(wire::blob::PART_SURFACE_INDICES, &meshes.indices);
+        body.blob(wire::blob::PART_SURFACE_MESHES, &meshes.meshes);
+        body.blob(
+            wire::blob::PART_SURFACE_INSTANCE_MESH,
+            &meshes.instance_mesh,
+        );
+        body.blob(
+            wire::blob::PART_SURFACE_INSTANCE_MATRIX,
+            &meshes.instance_matrix,
+        );
+        body.blob(wire::blob::PART_AIMS, &cells.part_cells.aims);
     }
     body.blob(wire::blob::VISIBLE_BITS, &cover.visible_bits());
     Ok(())

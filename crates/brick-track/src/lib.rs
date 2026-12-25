@@ -5,6 +5,7 @@ pub mod clear_closure;
 pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
+pub mod descent;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
@@ -17,6 +18,8 @@ pub mod plan_track;
 pub mod polygon;
 pub mod rails;
 pub mod run_frame;
+#[cfg(feature = "layout")]
+pub mod seat;
 pub mod stroke;
 pub mod studded_top;
 pub mod swap;
@@ -29,16 +32,22 @@ pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use descent::{
+    descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
+    DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
+};
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
-pub use miss::{end_gap, end_miss, fit_miss, EndAt, EndGap, EndMiss, FitMiss};
+pub use miss::{end_fit, end_gap, fit_miss, EndAt, EndFit, EndGap, FitMiss, ModelAt};
 #[cfg(feature = "layout")]
 pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
     SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
+#[cfg(feature = "layout")]
+pub use seat::{ModelSeats, RecordedPiece, SeatOffset, TrackSeat};
 pub use studded_top::rests_on_studded_top;
 pub use swap::{Exchange, LaidAt};
 pub use wide::{Position, WidePose};
