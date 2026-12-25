@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile_cli::layout_inputs::record_faces;
+use brick_compile_cli::layout_inputs::{self, record_faces};
 use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
     record_json, ConnectorExtractor, GeometryCopy, InferredFeatures, PartRecords,
@@ -12,7 +12,6 @@ use brick_extract::{
 };
 use brick_layout::RecordFace;
 use brick_ldraw::ldraw::parse;
-use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
@@ -86,14 +85,11 @@ fn bundle_parts(bundle: &Path) -> Result<BTreeSet<String>, String> {
 
 fn model_parts(model: &Path) -> Result<BTreeSet<String>, String> {
     let source = fs::read_to_string(model).map_err(|e| format!("{}: {e}", model.display()))?;
-    let baked = bake_model(&source).map_err(|e| format!("{}: {e:?}", model.display()))?;
-    Ok(baked
-        .instances
+    let parts =
+        layout_inputs::model_parts(&source).map_err(|e| format!("{}: {e}", model.display()))?;
+    Ok(parts
         .iter()
-        .map(|instance| {
-            let name = instance.part.to_lowercase();
-            format!("{PART_ID_PREFIX}{}", name.trim_end_matches(PART_EXTENSION))
-        })
+        .map(|name| format!("{PART_ID_PREFIX}{}", name.trim_end_matches(PART_EXTENSION)))
         .collect())
 }
 
