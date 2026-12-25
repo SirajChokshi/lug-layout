@@ -213,25 +213,21 @@ fn exact_numbers<const N: usize>(tokens: &[&str]) -> Option<[Decimal; N]> {
     parsed.try_into().ok()
 }
 
+fn exact_points<const N: usize>(tokens: &[&str]) -> Option<ExactNumbers> {
+    let points = exact_numbers::<N>(tokens)?
+        .chunks(3)
+        .map(|p| [p[0].clone(), p[1].clone(), p[2].clone()])
+        .collect();
+    Some(ExactNumbers::Points(points))
+}
+
 fn exact_line(kind: &str, rest: &[&str]) -> ExactNumbers {
     let numbers = rest.get(1..).unwrap_or_default();
     let found = match kind {
         "1" => exact_numbers::<SUBFILE_NUMBER_COUNT>(numbers)
             .map(|n| ExactNumbers::Matrix(Box::new(n))),
-        "3" => exact_numbers::<9>(numbers).map(|n| {
-            ExactNumbers::Points(
-                n.chunks(3)
-                    .map(|p| [p[0].clone(), p[1].clone(), p[2].clone()])
-                    .collect(),
-            )
-        }),
-        "4" => exact_numbers::<12>(numbers).map(|n| {
-            ExactNumbers::Points(
-                n.chunks(3)
-                    .map(|p| [p[0].clone(), p[1].clone(), p[2].clone()])
-                    .collect(),
-            )
-        }),
+        "3" => exact_points::<9>(numbers),
+        "4" => exact_points::<12>(numbers),
         _ => None,
     };
     found.unwrap_or(ExactNumbers::Unavailable)
