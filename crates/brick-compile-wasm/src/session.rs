@@ -57,8 +57,8 @@ use crate::reply::{
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
-    colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
-    RecordedIdentificationInput, VehicleInputs,
+    colour_table, FlexibleDonorsInput, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range,
+    RationalInput, RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
 use crate::wire;
@@ -158,7 +158,15 @@ impl Session {
 
     fn dispatch(&mut self, input: &[u8], body: &mut Body) -> Result<Reply, String> {
         let request = split(input)?;
+        let flexible_donors = request
+            .envelope
+            .flexible_donors
+            .as_ref()
+            .map(FlexibleDonorsInput::table);
         self.extend_library(&request)?;
+        if let Some(donors) = flexible_donors.as_ref() {
+            self.library.rebuild_paths(donors);
+        }
         self.shelve_records(&request)?;
         match &request.envelope.request {
             Operation::ReadModel {
@@ -182,6 +190,7 @@ impl Session {
                             omr_authoring_identification: *omr_authoring_identification,
                             authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                             recorded: recorded.as_ref(),
+                            flexible_donors: flexible_donors.as_ref(),
                             ..BakeOptions::default()
                         }),
                     body,
@@ -320,7 +329,10 @@ impl Session {
                 let drawn = drawn_instances(
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
-                    BakeOptions::default(),
+                    BakeOptions {
+                        flexible_donors: flexible_donors.as_ref(),
+                        ..BakeOptions::default()
+                    },
                 )?
                 .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
@@ -372,6 +384,7 @@ impl Session {
                     omr_authoring_identification: *omr_authoring_identification,
                     authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                     recorded: recorded.as_ref(),
+                    flexible_donors: flexible_donors.as_ref(),
                     ..BakeOptions::default()
                 };
                 let given = kept_authored
@@ -607,10 +620,12 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             .lsynth
             .labels
             .iter()
-            .zip(&model.lsynth.colors)
-            .map(|(label, &color)| LsynthGroup {
+            .enumerate()
+            .map(|(at, label)| LsynthGroup {
                 label: label.clone(),
-                color,
+                color: model.lsynth.colors[at],
+                unverified: model.lsynth.unverified[at],
+                provenance: model.lsynth.provenance[at].clone(),
             })
             .collect(),
         authored_identification: model
