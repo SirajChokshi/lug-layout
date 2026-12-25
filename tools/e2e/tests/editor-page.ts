@@ -1,5 +1,6 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
+import { PLATE_LDU } from "@brr/math";
 import type { GraphicsApi } from "@brr/render";
 import {
   expect,
@@ -12,10 +13,18 @@ import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
+import {
+  screenProjection,
+  type CameraView,
+  type CanvasBox,
+  type ScreenPoint,
+  type ScreenProjection,
+} from "./screen-projection.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
+
+export type { CameraView, ScreenPoint } from "./screen-projection.ts";
 
 export const STUD = 20;
 export const TRACK_ITEM = "track:ldraw:74746";
@@ -24,15 +33,14 @@ const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
-const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
-const SAMPLE_STEPS_PX = [140, 70] as const;
-const MIN_SAMPLE_ROWS = 2;
-const MIN_ROW_SAMPLES = 2;
-const LOCAL_SAMPLES_PX = [-12, 0, 12] as const;
 const SEEK_ATTEMPTS = 4;
+const STILL_FRAMES = 3;
+const RESTING_TIMEOUT_MS = 30_000;
 const DRAG_STEPS = 10;
 const QUARTER_TURNS = 4;
-const SETTLED_STATUS = /^(?:ready|error)$/u;
+const OPENED_OR_FAILED =
+  '.editor[data-status="error"], .editor[data-status="ready"][data-opening=""]';
+const FAR_TIER_AND_MESHES_SETTLED = '.editor[data-meshes="settled"]:not([data-far-tier="loading"])';
 const STUDS_META = /(\d+(?:\.\d+)?) ?× ?(\d+(?:\.\d+)?)/u;
 const PIECE_LENGTH_META = /(\d+) studs? long/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
@@ -45,12 +53,6 @@ const PINNED_LDRAW: ReadonlyArray<URL> = [
 ];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
-
-function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
-  const rows = new Map<number, number>();
-  for (const { sy } of samples) rows.set(sy, (rows.get(sy) ?? 0) + 1);
-  return [...rows.values()].filter((count) => count >= MIN_ROW_SAMPLES).length >= MIN_SAMPLE_ROWS;
-}
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
@@ -113,11 +115,6 @@ const BUNDLE_MODEL_RECORD = /\/standard\/model-[^/]+\.json$/u;
 
 export interface RawLibrary {
   served(): number;
-}
-
-export interface ScreenPoint {
-  readonly sx: number;
-  readonly sy: number;
 }
 
 export interface LatticePoint {
@@ -212,15 +209,6 @@ export interface CatalogEntry {
   readonly id: string;
   readonly label: string;
   readonly section: string;
-}
-
-export interface CameraView {
-  readonly targetX: number;
-  readonly targetY: number;
-  readonly targetZ: number;
-  readonly distance: number;
-  readonly yaw: number;
-  readonly pitch: number;
 }
 
 interface PlacementColumns {
@@ -360,6 +348,12 @@ export function byPosition(a: Pose, b: Pose): number {
   return a.x - b.x || a.z - b.z || a.yPlates - b.yPlates;
 }
 
+async function appears(page: Page, selector: string, timeout: number): Promise<void> {
+  await page.waitForFunction((wanted) => document.querySelector(wanted) !== null, selector, {
+    timeout,
+  });
+}
+
 export async function startEmpty(page: Page): Promise<void> {
   const welcome = page.locator(".welcome");
   if ((await welcome.count()) === 0) return;
@@ -490,10 +484,6 @@ export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
   private readonly stateDump: Locator;
-  private readonly samples: GroundSample[] = [];
-  private map: GroundMap | null = null;
-  private mappedView = "";
-  private mappedPlane = "";
 
   private constructor(
     readonly page: Page,
@@ -530,9 +520,7 @@ export class EditorPage {
     const bake = await ServedBake.install(page.context());
     await page.goto(`/?api=${api}&state=1&dev=1${query}`);
     const editor = new EditorPage(page, bake);
-    await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
-      timeout: READY_TIMEOUT_MS,
-    });
+    await appears(page, OPENED_OR_FAILED, READY_TIMEOUT_MS);
     const shown = await page.locator(".editor .error").allInnerTexts();
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
@@ -565,14 +553,13 @@ export class EditorPage {
   }
 
   async reopened(): Promise<void> {
-    await expect(this.root).toHaveAttribute("data-status", SETTLED_STATUS, {
-      timeout: READY_TIMEOUT_MS,
-    });
+    await appears(this.page, OPENED_OR_FAILED, READY_TIMEOUT_MS);
     expect(await this.root.getAttribute("data-status")).toBe("ready");
     await this.worldOpened();
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
+    await appears(this.page, FAR_TIER_AND_MESHES_SETTLED, READY_TIMEOUT_MS);
     await expect(this.root).not.toHaveAttribute("data-far-tier", "loading", {
       timeout: READY_TIMEOUT_MS,
     });
@@ -610,9 +597,14 @@ export class EditorPage {
     }
   }
 
-  async canvasCentre(): Promise<ScreenPoint> {
+  private async canvasBox(): Promise<CanvasBox> {
     const box = await this.canvas.boundingBox();
     if (!box) throw new Error("the editor canvas is not laid out");
+    return box;
+  }
+
+  async canvasCentre(): Promise<ScreenPoint> {
+    const box = await this.canvasBox();
     return { sx: box.x + box.width / 2, sy: box.y + box.height / 2 };
   }
 
@@ -627,16 +619,9 @@ export class EditorPage {
     return (await this.projection())(x, y, z);
   }
 
-  private async projection(): Promise<(x: number, y: number, z: number) => ScreenPoint> {
-    const map = await this.groundMap();
-    const view: CameraView = JSON.parse(this.mappedView);
-    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
-    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
-    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
-    return (x, y, z) => {
-      const toGround = eyeY / (eyeY - y);
-      return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
-    };
+  private async projection(): Promise<ScreenProjection> {
+    const view = await this.restingCameraView();
+    return screenProjection(view, await this.canvasBox());
   }
 
   async placementsOffCanvas(): Promise<ReadonlyArray<string>> {
@@ -676,44 +661,13 @@ export class EditorPage {
     return { x, z };
   }
 
-  private async sample(point: ScreenPoint): Promise<void> {
-    if (!(await this.onCanvas(point))) return;
-    const hover = await this.hoverAt(point);
-    if (hover) this.samples.push({ ...point, ...hover });
-  }
-
-  private async readoutPlane(): Promise<string> {
-    return this.root.evaluate((root) => {
-      if (root.getAttribute("data-mode") !== "track") return "ground";
-      const plates = document
-        .querySelector("[data-drawing-plates]")
-        ?.getAttribute("data-drawing-plates");
-      return `track drawn ${plates ?? "unknown"} plates up`;
-    });
-  }
-
-  private async groundMap(): Promise<GroundMap> {
-    const view = await this.viewAtRest();
-    const plane = await this.readoutPlane();
-    if (this.map && view === this.mappedView && plane === this.mappedPlane) return this.map;
-    this.samples.length = 0;
-    const centre = await this.canvasCentre();
-    for (const step of SAMPLE_STEPS_PX) {
-      for (const gx of SAMPLE_GRID) {
-        for (const gy of SAMPLE_GRID) {
-          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
-        }
-      }
-      if (samplesSpanRows(this.samples)) break;
-    }
-    if ((await this.viewAtRest()) !== view) {
-      throw new Error("the camera moved while the harness sampled the ground under the cursor");
-    }
-    const map = fitGroundMap(this.samples);
-    this.map = map;
-    this.mappedView = view;
-    this.mappedPlane = plane;
-    return map;
+  private async hoverPlaneLdu(): Promise<number> {
+    const plates = await this.root.evaluate((root) =>
+      root.getAttribute("data-mode") === "track"
+        ? document.querySelector("[data-drawing-plates]")?.getAttribute("data-drawing-plates")
+        : "0",
+    );
+    return Number(plates ?? "0") * PLATE_LDU;
   }
 
   async topFaceCentre(box: Box): Promise<ScreenPoint> {
@@ -738,49 +692,32 @@ export class EditorPage {
   }
 
   async screenOf(target: LatticePoint): Promise<ScreenPoint> {
+    const project = await this.projection();
+    const point = project(target.x, await this.hoverPlaneLdu(), target.z);
+    if (!(await this.onCanvas(point))) {
+      throw new Error(`${target.x}, ${target.z} LDU is off screen or under a panel`);
+    }
     for (let attempt = 0; attempt < SEEK_ATTEMPTS; attempt++) {
-      const point = (await this.groundMap()).screenOf(target.x, target.z);
-      if (!(await this.onCanvas(point))) {
-        throw new Error(`${target.x}, ${target.z} LDU is off screen or under a panel`);
-      }
       const hover = await this.hoverAt(point);
       if (hover?.x === target.x && hover.z === target.z) return point;
-      for (const dx of LOCAL_SAMPLES_PX) {
-        for (const dy of LOCAL_SAMPLES_PX) {
-          await this.sample({ sx: point.sx + dx, sy: point.sy + dy });
-        }
-      }
-      this.map = fitGroundMap(this.samples);
+      await this.settle();
     }
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
   }
 
   private async viewAtRest(): Promise<string> {
-    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
-    let resting = "";
-    await expect
-      .poll(
-        async () => {
-          resting = await this.page.evaluate(
-            () =>
-              new Promise<string>((resolve) => {
-                const dump = document.getElementById("camera-state");
-                const before = dump?.textContent ?? "";
-                requestAnimationFrame(() =>
-                  requestAnimationFrame(() =>
-                    requestAnimationFrame(() =>
-                      resolve(dump?.textContent === before ? before : ""),
-                    ),
-                  ),
-                );
-              }),
-          );
-          return resting !== "";
-        },
-        { message: "the camera's view holds still across consecutive frames" },
-      )
-      .toBe(true);
-    return resting;
+    const resting = await this.page.waitForFunction(
+      (seen) => {
+        const dump = document.getElementById("camera-state");
+        const view = dump?.dataset["glideSettled"] === "true" ? (dump.textContent ?? "") : "";
+        seen.frames = view !== "" && view === seen.view ? seen.frames + 1 : 0;
+        seen.view = view;
+        return seen.frames >= seen.stillFrames && view;
+      },
+      { view: "", frames: 0, stillFrames: STILL_FRAMES },
+      { timeout: RESTING_TIMEOUT_MS },
+    );
+    return String(await resting.jsonValue());
   }
 
   async openStats(): Promise<Locator> {
@@ -1063,12 +1000,13 @@ export class EditorPage {
     const [first, ...rest] = points;
     if (!first) throw new Error("a stroke has at least one point");
     const start = await this.screenOf(first);
-    const map = await this.groundMap();
+    const project = await this.projection();
+    const planeLdu = await this.hoverPlaneLdu();
     await this.page.mouse.move(start.sx, start.sy);
     await this.settle();
     await this.page.mouse.down();
     for (const point of rest) {
-      const at = map.screenOf(point.x, point.z);
+      const at = project(point.x, planeLdu, point.z);
       await this.page.mouse.move(at.sx, at.sy);
     }
     await this.page.mouse.up();
@@ -1246,10 +1184,17 @@ export class EditorPage {
       const parsed: EditState = JSON.parse(text);
       return parsed;
     };
+    let state = await read();
     await expect
-      .poll(async () => (await read()).world.studChecks, { timeout: MODEL_IMPORT_TIMEOUT_MS })
+      .poll(
+        async () => {
+          if (state.world.studChecks > 0) state = await read();
+          return state.world.studChecks;
+        },
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
       .toBe(0);
-    return read();
+    return state;
   }
 
   serveLdrawLibrary(): Promise<RawLibrary> {
@@ -1297,9 +1242,9 @@ export class EditorPage {
   }
 
   private async importOutcome(name: string): Promise<ModelImport> {
-    const status = this.page.locator(
-      `.model-import[data-file="${name}"]:not([data-status="importing"]):not([data-status="checking"])`,
-    );
+    const finished = `.model-import[data-file="${name}"]:not([data-status="importing"]):not([data-status="checking"])`;
+    const status = this.page.locator(finished);
+    await appears(this.page, finished, MODEL_IMPORT_TIMEOUT_MS);
     await expect(status).toHaveCount(1, { timeout: MODEL_IMPORT_TIMEOUT_MS });
     if ((await status.getAttribute("data-status")) === PLACEABLE) this.bake.expectIndexServed();
     return {

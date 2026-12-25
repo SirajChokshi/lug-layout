@@ -16,12 +16,12 @@ const HALT = [
 const EAST = 0;
 const HALT_AT: LatticePoint = { x: -400, z: 0 };
 const WEST_TABLE: readonly [LatticePoint, LatticePoint] = [
-  { x: -800, z: -400 },
-  { x: 0, z: 400 },
+  { x: -800, z: -320 },
+  { x: 0, z: 480 },
 ];
 const EAST_TABLE: readonly [LatticePoint, LatticePoint] = [
-  { x: 0, z: -400 },
-  { x: 800, z: 400 },
+  { x: 0, z: -320 },
+  { x: 800, z: 480 },
 ];
 const DRAG_STEPS = 8;
 const TABLE_FRONT_LDU = 480;

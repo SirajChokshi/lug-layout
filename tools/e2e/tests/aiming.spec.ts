@@ -23,7 +23,7 @@ test("aims at a lattice point first thing after the 2D plan button, while the ca
   expect(await editor.poses()).toHaveLength(1);
 });
 
-test("after a ground fit fails under a new view, the next aim maps that view afresh instead of reusing the previous view's map", async ({
+test("under a cover no aim is made, and once the cover goes the next aim is right for the view the camera has moved to since the last one", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -36,14 +36,14 @@ test("after a ground fit fails under a new view, the next aim maps that view afr
     cover.style.cssText = "position: fixed; inset: 0; z-index: 2147483647";
     document.body.append(cover);
   });
-  await expect(editor.screenOf(AFTER_ZOOM)).rejects.toThrow("too few ground samples");
+  await expect(editor.screenOf(AFTER_ZOOM)).rejects.toThrow("off screen or under a panel");
   await page.evaluate(() => document.getElementById("aiming-cover")?.remove());
 
   const point = await editor.screenOfPoint(AFTER_ZOOM.x, 0, AFTER_ZOOM.z);
   expect(await editor.hoverAt(point)).toEqual(AFTER_ZOOM);
 });
 
-test("a ground aim after drawing track twelve plates up maps the ground afresh, never fitting the drawing plane's readouts together with the ground's", async ({
+test("track drawn twelve plates up is aimed at the drawing plane, and the next ground aim is back on the ground", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
