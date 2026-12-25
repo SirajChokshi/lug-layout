@@ -236,7 +236,7 @@ async function land(
         waiting = group.later.map(({ number }) => number);
         if (testOnly) {
           say(`passed together on ${mainTip}: ${names(group.landings)}`);
-          continue;
+          break;
         }
         const refused = await ownFailures(group.landings, ready);
         if (refused.length > 0) {
