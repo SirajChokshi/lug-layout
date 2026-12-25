@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::ldraw::Line;
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
-use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
+use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline, TriangleCounts};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
@@ -15,6 +15,7 @@ use super::{
 use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
+const INLINE_SNAP: &str = "0 !LDCAD ";
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -76,6 +77,7 @@ pub struct ShadowSnaps<'a, L: Library + ?Sized, S: Library + ?Sized> {
     gathered: HashMap<String, Rc<Gathered>>,
     executed_clears: HashMap<String, Rc<Vec<Option<String>>>>,
     numbering: PieceNumbering<'a, L>,
+    triangle_counts: TriangleCounts,
 }
 
 fn shifted(offset: Vec3) -> Affine {
@@ -91,12 +93,20 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             gathered: HashMap::new(),
             executed_clears: HashMap::new(),
             numbering: PieceNumbering::new(library),
+            triangle_counts: TriangleCounts::default(),
         }
     }
 
     pub fn patched(mut self, patches: ShadowPatches<'a, S>) -> Self {
         self.patches = Some(patches);
         self
+    }
+
+    pub fn is_path_part(&self, path: &str) -> bool {
+        self.library.source(path).is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == brick_ldraw::model::PATH_PART_META)
+        })
     }
 
     pub fn snaps(&mut self, path: &str) -> Extraction {
@@ -255,13 +265,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             });
             return Rc::new(out);
         }
-        if let Some(source) = self.library.source(path) {
-            let parsed = ldraw::parse(source);
+        if let Some(parsed) = self.library.parsed(path) {
             if !parsed.unparsed.is_empty() {
                 report(&mut out, path, Malformation::Unparsed);
             }
             let mut next_ordinal: u32 = 0;
-            for line in parsed.lines {
+            for line in &parsed.lines {
                 let Line::Subfile {
                     matrix, reference, ..
                 } = line
@@ -274,7 +283,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     report(&mut out, path, Malformation::NonFinite);
                     continue;
                 }
-                let Some(child) = resolve_reference(self.library, Lod::Standard, &reference) else {
+                let Some(child) = resolve_reference(self.library, Lod::Standard, reference) else {
                     continue;
                 };
                 let inherited = self.gather(&child, depth + 1);
@@ -283,13 +292,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     inherited
                         .connectors
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.suppressed.extend(
                     inherited
                         .suppressed
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.children.push(child);
             }
@@ -298,6 +307,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
+        if let Some(text) = self.library.source(path) {
+            if text.contains(INLINE_SNAP) {
+                let inline = Tier {
+                    source: Source::Shadow,
+                    status: Status::Unverified,
+                };
+                self.read_tier(path, text, inline, depth, &mut out);
+            }
+        }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);
         }
@@ -329,6 +347,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         let copies = patches.copies;
         let files = patches.files;
+        let drawn = self.triangle_counts.count(self.library, path);
+        if drawn.is_some_and(|drawn| !copies.iter().any(|copy| copy.may_draw(drawn))) {
+            return;
+        }
         let Some(outline) = Outline::of(self.library, path) else {
             return;
         };

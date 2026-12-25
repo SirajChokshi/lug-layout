@@ -8,9 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@brr/oxlint-plugin':
-        specifier: workspace:*
-        version: link:tools/oxlint-plugin
       '@swc/core':
         specifier: 1.16.22
         version: 1.16.22
@@ -519,6 +516,9 @@ importers:
 
   packages/workers/sim-worker:
     dependencies:
+      '@brr/domain':
+        specifier: workspace:*
+        version: link:../../domain
       '@brr/rpc':
         specifier: workspace:*
         version: link:../../rpc
@@ -532,9 +532,6 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../../config
-      '@brr/domain':
-        specifier: workspace:*
-        version: link:../../domain
       '@brr/math':
         specifier: workspace:*
         version: link:../../math

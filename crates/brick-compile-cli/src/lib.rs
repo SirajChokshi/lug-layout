@@ -2,10 +2,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::OnceLock;
 
 use brick_extract::SectionVocabulary;
 pub use brick_extract::{patch_path, verified_patch_paths};
+use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
+use brick_ldraw::ldraw::{parse_exact, LdrawFile};
 use brick_ldraw::library::Library;
+use brick_math::affine::Affine;
 
 pub mod errata;
 pub mod layout_inputs;
@@ -16,10 +21,30 @@ pub mod shipped;
 const COMMENTED_SNAP: &str = "0 //!LDCAD SNAP_";
 const LIVE_SNAP: &str = "0 !LDCAD SNAP_";
 
+const PARSED_SOURCE_BUDGET_BYTES: usize = 16 << 20;
+
+#[derive(Default)]
+struct ParsedFiles {
+    files: HashMap<String, Rc<LdrawFile>>,
+    source_bytes: usize,
+}
+
+impl ParsedFiles {
+    fn keep(&mut self, path: &str, source: &str, file: &Rc<LdrawFile>) {
+        if self.source_bytes + source.len() > PARSED_SOURCE_BUDGET_BYTES {
+            self.files.clear();
+            self.source_bytes = 0;
+        }
+        self.source_bytes += source.len();
+        self.files.insert(path.to_string(), Rc::clone(file));
+    }
+}
+
 pub struct LazyLibrary {
     root: PathBuf,
     revive_commented_snaps: bool,
     loaded: RefCell<HashMap<String, Option<&'static str>>>,
+    parsed: RefCell<ParsedFiles>,
 }
 
 impl LazyLibrary {
@@ -28,6 +53,7 @@ impl LazyLibrary {
             root,
             revive_commented_snaps: false,
             loaded: RefCell::new(HashMap::new()),
+            parsed: RefCell::default(),
         }
     }
 
@@ -55,6 +81,20 @@ impl Library for LazyLibrary {
         });
         self.loaded.borrow_mut().insert(path.to_string(), found);
         found
+    }
+
+    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
+        self.parsed_exact(path)
+    }
+
+    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
+        if let Some(file) = self.parsed.borrow().files.get(path) {
+            return Some(Rc::clone(file));
+        }
+        let source = self.source(path)?;
+        let file = Rc::new(parse_exact(source));
+        self.parsed.borrow_mut().keep(path, source, &file);
+        Some(file)
     }
 }
 
@@ -258,4 +298,81 @@ pub fn read_section_vocabulary(path: &Path) -> Result<SectionVocabulary, String>
 
 pub fn stem(reference: &str) -> String {
     reference.trim_end_matches(".dat").replace('/', "-")
+}
+
+const FLEXIBLE_DONORS: &str = include_str!("../flexible-donors.json");
+const MALFORMED_DONOR: &str = "flexible-donors.json donor is malformed";
+const VERIFIED: &str = "verified";
+
+pub fn flexible_donors() -> &'static FlexibleDonors {
+    static TABLE: OnceLock<FlexibleDonors> = OnceLock::new();
+    TABLE.get_or_init(|| read_flexible_donors(FLEXIBLE_DONORS))
+}
+
+fn read_flexible_donors(text: &str) -> FlexibleDonors {
+    let table: serde_json::Value =
+        serde_json::from_str(text).expect("flexible-donors.json is JSON");
+    let strings = |key: &str| -> Vec<String> {
+        table[key]
+            .as_array()
+            .expect("flexible-donors.json lists names")
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .expect("flexible-donors.json names are strings")
+                    .to_string()
+            })
+            .collect()
+    };
+    let matrix = |value: &serde_json::Value| -> [f64; 12] {
+        value
+            .as_array()
+            .expect(MALFORMED_DONOR)
+            .iter()
+            .map(|v| v.as_f64().expect(MALFORMED_DONOR))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect(MALFORMED_DONOR)
+    };
+    let donors = table["donors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let donor_y = entry["donorY"].as_array().expect(MALFORMED_DONOR);
+            FlexibleDonor {
+                donor: entry["donor"].as_str().expect(MALFORMED_DONOR).to_string(),
+                pieces: entry["pieces"]
+                    .as_array()
+                    .expect(MALFORMED_DONOR)
+                    .iter()
+                    .map(|piece| DonorPiece {
+                        part: piece["part"].as_str().expect(MALFORMED_DONOR).to_string(),
+                        placement: Affine {
+                            m: matrix(&piece["placement"]),
+                        },
+                        inverted: piece["inverted"].as_bool().expect(MALFORMED_DONOR),
+                    })
+                    .collect(),
+                donor_from: donor_y
+                    .first()
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+                donor_to: donor_y
+                    .get(1)
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+                provenance: entry["provenance"]
+                    .as_str()
+                    .expect(MALFORMED_DONOR)
+                    .to_string(),
+                unverified: entry["status"].as_str() != Some(VERIFIED),
+            }
+        })
+        .collect();
+    FlexibleDonors {
+        donors,
+        fallback_primitives: strings("fallbackPrimitives"),
+        private_donor_prefixes: strings("privateDonorPrefixes"),
+    }
 }

@@ -1,9 +1,10 @@
 import type { LatticePose } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
+import type { RailMismatch } from "./track-drag.ts";
 
 export type ConnectorGender = "male" | "female";
 
-export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger";
+export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger" | "sphere";
 
 export interface ConnectorSectionView {
   readonly profile: SectionProfile;
@@ -86,6 +87,10 @@ export interface SeamShortfall {
   readonly missPlates: number;
 }
 
+export interface TrackMixed {
+  readonly mixedRails: RailMismatch;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -111,6 +116,7 @@ export interface PlacementHover {
   readonly trackJoins: number;
   readonly trackMiss?: Reason;
   readonly seam?: ReadonlyArray<SeamShortfall>;
+  readonly mixedRails?: RailMismatch;
 }
 
 export interface LeftJoinView {

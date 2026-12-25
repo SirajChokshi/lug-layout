@@ -8,6 +8,7 @@ import {
   SectionVocabularyFile,
   TablePlane,
   TrackCatalog,
+  type RailRides,
   type PlanOutline,
   type TrackStudSurface,
   type CatalogSourceUse,
@@ -21,14 +22,14 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
-import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import { bundleInputKey, compilerSourcesOutsideTheKey, remoteManifestFile } from "./bundle-key.ts";
 import {
   MILS_FIXTURES,
   renderCommittedFixtureAttribution,
@@ -187,6 +188,7 @@ import {
   attachOmrSets,
   attachRealSetInputs,
   attachRollingDiagnostics,
+  attachFlexibleDonors,
   attachSectionVocabulary,
   MANIFEST_FILE,
   publishBundle,
@@ -862,6 +864,18 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
   );
 }
 
+const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
+
+async function rideLibraryRoot(lock: InputLock): Promise<string> {
+  const { extractLibrary, pinnedArchive } = await import("./library/ldraw-library.ts");
+  const archive = pinnedArchive(lock);
+  const directory = catalogSourceDirectory(catalogRoot, archive.name);
+  await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, directory);
+  const extracted = await extractLibrary(join(directory, archive.file), lock, ldrawLibraryRoot);
+  if (extracted.problems.length > 0) throw new Error(extracted.problems.join("; "));
+  return ldrawLibraryRoot;
+}
+
 async function factsCommand(check: boolean): Promise<void> {
   const lock = await readLock();
   const palette = await readPalette(palettePath);
@@ -895,6 +909,7 @@ async function factsCommand(check: boolean): Promise<void> {
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
     ldraw: ldrawRoot,
+    rideLibrary: await rideLibraryRoot(lock),
     palette: palettePath,
     primitives: primitiveTablePath,
   });
@@ -1160,10 +1175,26 @@ async function trackBrushesCommand(
 }
 
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+const COMPILER_DEP_INFO = join(
+  process.env["CARGO_TARGET_DIR"] ?? join(repoRoot, "target"),
+  "release",
+  "brick-compile.d",
+);
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
+}
+
+function runCargoBesideOthers(args: ReadonlyArray<string>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`cargo ${args.join(" ")} exited with ${code}`));
+    });
+  });
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1208,18 +1239,19 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
     endFacesPath,
   );
+  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
+  const gate = decodedOrThrow(
+    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
+    gatePath,
+  );
   const bundledCatalog = {
     n: catalog["n"],
     pieces: catalog["pieces"],
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
+    railRides: railRidesOf(gate),
   };
-  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
-  const gate = decodedOrThrow(
-    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
-    gatePath,
-  );
   const trackGate = {
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
@@ -1240,7 +1272,23 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
   );
 }
 
-const TrackGateReport = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
+const TrackGateReport = v.object({
+  pool: v.object({ railway: v.array(v.string()) }),
+  parts: v.array(
+    v.object({
+      part: v.string(),
+      ends: v.array(v.object({ libraryRiders: v.array(v.string()) })),
+    }),
+  ),
+});
+
+function railRidesOf(gate: v.InferOutput<typeof TrackGateReport>): RailRides[] {
+  return gate.parts.flatMap(({ part, ends }) =>
+    ends.some((end) => end.libraryRiders.length > 0)
+      ? [{ railPart: part, ends: ends.map((end) => end.libraryRiders.toSorted()) }]
+      : [],
+  );
+}
 const WHEELSET_MARK = "#";
 
 function railwayWheelset(entry: string): { readonly part: string; readonly wheelset: number } {
@@ -1346,6 +1394,7 @@ interface LodBuild {
   readonly palette: string;
   readonly out: string;
   readonly lod: BundleLod;
+  readonly fixture: boolean;
   readonly offersSearchFiles: boolean;
 }
 
@@ -1365,6 +1414,12 @@ interface SharedBuild {
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
+const COVER_LOD: BundleLod = "standard";
+const FIXTURE_COVERS = "fixture";
+
+function writesTheCoversOthersRead({ lod, fixture }: LodBuild): boolean {
+  return lod === COVER_LOD && !fixture;
+}
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
   const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
@@ -1379,7 +1434,7 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
-  runCargo([
+  await runCargoBesideOthers([
     "run",
     "--release",
     "--quiet",
@@ -1428,6 +1483,7 @@ async function buildLod(
     libraryProducedColors(shared.libraryParts.file.parts, shared.crosswalk),
   );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
+  await attachFlexibleDonors(out, join(repoRoot, BUNDLE_DATA_FILES.flexibleDonors));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await attachMovedFrom(
     join(out, MANIFEST_FILE),
@@ -1498,6 +1554,7 @@ async function bundleCommand(): Promise<void> {
     palette: fixture ? fixturePalette : palettePath,
     out,
     lod,
+    fixture,
     offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
   }));
   const outputs = builds.map((build) => build.out);
@@ -1532,6 +1589,15 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
+  const unhashed = compilerSourcesOutsideTheKey(
+    repoRoot,
+    await readFile(COMPILER_DEP_INFO, "utf8"),
+  );
+  if (unhashed.length > 0) {
+    throw new Error(
+      `the bundle's key leaves out files its compiler is built from, so editing them wouldn't rebuild the bundle:\n${unhashed.join("\n")}\nlist them in the inputs of @brr/asset-pipeline#build in turbo.json`,
+    );
+  }
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1622,8 +1688,14 @@ async function bundleCommand(): Promise<void> {
     realSetInputs: importSets,
     outlines,
   };
-  await withRunDirectory(coverCachePrefix, async (coverCache) => {
-    for (const build of builds) await compileLod(build, { ...shared, coverCache });
+  await withRunDirectory(coverCachePrefix, async (covers) => {
+    const compile = (build: LodBuild) =>
+      compileLod(build, {
+        ...shared,
+        coverCache: build.fixture ? join(covers, FIXTURE_COVERS) : covers,
+      });
+    for (const build of builds.filter(writesTheCoversOthersRead)) await compile(build);
+    await Promise.all(builds.filter((build) => !writesTheCoversOthersRead(build)).map(compile));
   });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");

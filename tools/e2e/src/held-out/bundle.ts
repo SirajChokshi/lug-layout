@@ -18,6 +18,7 @@ import {
   ElementExistence,
   ElementExistenceFile,
   PartTableFile,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   type BundleColor,
   type ManifestPart,
@@ -139,6 +140,11 @@ export async function openBundle(
     engineModuleBytes("compiler"),
     decodedFile(SectionVocabularyFile, join(directory, index.compiler.sectionVocabulary.file)),
   ]);
+  const donorPin = index.compiler.flexibleDonors;
+  const flexibleDonors =
+    donorPin === undefined
+      ? null
+      : await decodedFile(CompilerFlexibleDonors, join(directory, donorPin.file));
   const elements = await elementTablesOf(directory, index, crosswalk);
   const records = await localRecords(recordsRoot, index.compiler.libraryBake);
   const libraryConnectors = await localLibraryConnectors(
@@ -180,6 +186,7 @@ export async function openBundle(
       unofficialAllowlist: index.compiler.unofficialAllowlist,
       primitives: index.compiler.primitives ?? null,
       sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
+      flexibleDonors,
       cavityProbe: index.compiler.cavityProbe,
       bundlePartIds: table.parts.map((part) => part.id),
       ldconfigCodes: index.colors.map((color) => color.code),
