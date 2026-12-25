@@ -159,7 +159,8 @@ export function venueOf(
 
 function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2 {
   const record = planRecord(region);
-  const { joinedTables: _byPosition, ...footprint } = record.footprint;
+  const { joinedTables: _byPosition, aisles: _unowned, ...footprint } = record.footprint;
+  const { aisles } = region.footprint;
   return {
     ...record,
     footprint: {
@@ -168,6 +169,7 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
         ...table,
         ...(typeId === undefined ? {} : { type: typeId }),
       })),
+      ...(aisles.length === 0 ? {} : { aisles: aisles.map(({ id: _id, ...aisle }) => aisle) }),
       ...marksRecord(
         region.footprint.joinedTables ?? [],
         region.footprint.markedEnds ?? [],
