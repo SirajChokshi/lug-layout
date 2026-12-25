@@ -925,9 +925,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.laidPieces = NO_LAID;
     this.showGhost(null);
     this.trackWorld.requestPieceMeshes();
-    this.lastCommit = null;
-    this.lastBlock = null;
-    this.lastMismatched = NO_MISMATCHES;
+    this.clearLayOutcome();
     return true;
   }
 
@@ -1295,16 +1293,7 @@ export class TrackEditSession implements ITrackEditSession {
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };
-    this.lastCommit = null;
-    this.lastBlock = null;
-    this.lastWithheld = null;
-    this.lastNoFit = null;
-    this.lastFitMiss = NO_FIT_MISS;
-    this.lastUnsupported = null;
-    this.lastPiers = 0;
-    this.lastOverhangs = 0;
-    this.lastSmartSkip = null;
-    this.lastLow = null;
+    this.clearLayOutcome();
     this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
@@ -1394,20 +1383,11 @@ export class TrackEditSession implements ITrackEditSession {
     if (turn !== null && !track.extension.choose(turn)) return NOTHING;
     const plan = track.extensionPlan();
     if (!plan) return NOTHING;
-    this.lastWithheld = null;
-    this.lastNoFit = null;
-    this.lastFitMiss = NO_FIT_MISS;
-    this.lastUnsupported = null;
-    this.lastPiers = 0;
-    this.lastOverhangs = 0;
-    this.lastSmartSkip = null;
-    this.lastLow = null;
+    this.clearLayOutcome();
     if (plan.run.choice.blocked !== null) {
-      this.lastCommit = null;
       this.lastBlock = plan.run.choice.blocked;
       return { kind: "blocked" };
     }
-    this.lastBlock = null;
     return {
       kind: "lay",
       lay: {
@@ -1494,15 +1474,7 @@ export class TrackEditSession implements ITrackEditSession {
     const plan = track.loopPlan(key);
     if (!plan) return null;
     track.closer.preview(null);
-    this.lastBlock = null;
-    this.lastWithheld = null;
-    this.lastNoFit = null;
-    this.lastFitMiss = NO_FIT_MISS;
-    this.lastUnsupported = null;
-    this.lastPiers = 0;
-    this.lastOverhangs = 0;
-    this.lastSmartSkip = null;
-    this.lastLow = null;
+    this.clearLayOutcome();
     return {
       change: plan.change,
       sample: null,
@@ -1517,17 +1489,9 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track || !held || !snap || this.placingPiers) return NOTHING;
     this.trackWorld.setObstacles();
     const block = this.snapBlock(track, held, snap);
-    this.lastWithheld = null;
-    this.lastNoFit = null;
-    this.lastFitMiss = NO_FIT_MISS;
-    this.lastUnsupported = null;
-    this.lastPiers = 0;
-    this.lastOverhangs = 0;
-    this.lastSmartSkip = null;
-    this.lastLow = null;
+    this.clearLayOutcome();
     if (block) {
       const subject = this.heldLabel(track, held);
-      this.lastCommit = null;
       this.lastBlock = block;
       return {
         kind: "refused",
@@ -1548,7 +1512,6 @@ export class TrackEditSession implements ITrackEditSession {
       snap.yPlates,
       snap.replaces,
     );
-    this.lastBlock = null;
     return {
       kind: "lay",
       lay: { change, sample: null, origin: { kind: "held", joinsBefore } },
@@ -1794,7 +1757,10 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
+    this.lastNoFit = null;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
     this.lastLow = null;
     this.lastSmartSkip = null;

@@ -40680,6 +40680,36 @@ it("warns before the click that a ramp whose low end lands on the roadway of a u
   });
 }, 300_000);
 
+it("stops saying what the last lay did once another track tool is chosen, so track laid with its end left open isn't then called not laid", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 64 * STUD);
+  await supportChecked(editor);
+  const draw = trackDrawer(editor, backend);
+  draw([0, 16 * STUD], [0, 32 * STUD]);
+  draw([0, 112 * STUD], [0, 96 * STUD]);
+  const { lastWithheld } = draw([0, 32 * STUD], [0, 96 * STUD]);
+  const afterLaying = toolHints(editor.snapshot()).title;
+  editor.chooseItem(PLASTIC_TRACK);
+
+  expect({ lastWithheld, afterLaying }).toEqual({
+    lastWithheld: "unsupported",
+    afterLaying: "Laid, end left open",
+  });
+  expect(toolHints(editor.snapshot()).title).toBe("Next piece: straight");
+}, 180_000);
+
+it("forgets how many piers the last run built when a new world opens", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  const built = editor.snapshot().track?.lastPiers;
+  await editor.newWorld("Second");
+
+  expect(built).toBeGreaterThan(0);
+  expect(editor.snapshot().track?.lastPiers).toBe(0);
+}, 180_000);
+
 it("says before the click how many raised pieces it will build piers under, says how many it built, and builds none when the builder turns piers off", async () => {
   const { editor, backend, catalog, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
