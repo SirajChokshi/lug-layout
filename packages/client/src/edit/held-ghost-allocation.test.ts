@@ -1,10 +1,9 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -12,9 +11,9 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
 const CANVAS_HEIGHT_PX = 480;
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -25,17 +24,6 @@ const WARM_UP_WINDOWS = 15;
 const WINDOW_MOVES = 4000;
 const WINDOWS = 5;
 const TIMEOUT_MS = 240_000;
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -78,7 +66,7 @@ async function startEditor() {
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container

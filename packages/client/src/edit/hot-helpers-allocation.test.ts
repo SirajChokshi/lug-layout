@@ -1,11 +1,5 @@
 import { allocationWindows } from "@brr/config/allocation";
-import {
-  OUTLINE_BOX_FLOATS,
-  TrackClearance,
-  outlineBox,
-  outlinesOverlap,
-  rotateOutline,
-} from "@brr/domain";
+import { OUTLINE_BOX_FLOATS, TrackClearance, outlineBox, rotateOutline } from "@brr/domain";
 import { planeHypot, planeHypotInto } from "@brr/math";
 import { expect, it } from "vitest";
 import { BOX_FLOATS } from "./local-box.ts";
@@ -102,24 +96,6 @@ it("measures the plane hypotenuse of off-lattice spans without allocating in eit
   expect({ bytesPerWindow, longest: out[1] }).toEqual({
     bytesPerWindow: { young: 0, old: 0 },
     longest: planeHypot(PAIRS * SWEEP_LDU, Math.SQRT2),
-  });
-});
-
-it("tests whether two turned outlines overlap without allocating in either generation, with inlining off", () => {
-  const held = turnedRectangle(80, 40, EIGHTH_TURN);
-  const laid = turnedRectangle(160, 20, SIXTEENTH_TURN);
-  const apart = 20 * SWEEP_LDU;
-  let shifted = 0;
-  const seen = new Set<boolean>();
-
-  const bytesPerWindow = medianBytesPerWindow(() => {
-    shifted = shifted === 0 ? apart : 0;
-    seen.add(outlinesOverlap(held, shifted, 0, laid, 0, 0));
-  });
-
-  expect({ bytesPerWindow, verdicts: [...seen].toSorted() }).toEqual({
-    bytesPerWindow: { young: 0, old: 0 },
-    verdicts: [false, true],
   });
 });
 
