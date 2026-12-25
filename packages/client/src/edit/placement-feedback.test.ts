@@ -556,7 +556,7 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
     trackJoins: 0,
     seam: [shortfall({ endsMissed: 1, missAsideLdu: 20, missPlates: 1 })],
   });
-  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: END_SHORT });
+  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: [END_SHORT] });
 
   expect({ partly: graded(partly), aside: graded(aside), short: graded(short) }).toEqual({
     partly: {

@@ -24099,12 +24099,27 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   };
 
   const short = await heldAt(1620, CHAIN_ROW_Z);
+  const shortFit = backend.fitGhost;
   const joined = await heldAt(1600, CHAIN_ROW_Z);
+  const joinedFit = backend.fitGhost;
   const below = await heldAt(1600, RAISED_ROW_Z);
+  const belowFit = backend.fitGhost;
+  const aside = await heldAt(1640, CHAIN_ROW_Z + 2 * STUD);
+  const asideFit = backend.fitGhost;
+  const past = await heldAt(1580, CHAIN_ROW_Z);
   const turned = await heldAt(
     Math.round(((curveEnd?.xLdu ?? 0) + 320) / STUD) * STUD,
     Math.round((curveEnd?.zLdu ?? 0) / STUD) * STUD,
   );
+  expect({ shortFit, joinedFit, belowFit, asideFit }).toEqual({
+    shortFit: { x: 1600, yLdu: 0, z: CHAIN_ROW_Z, rot: 0 },
+    joinedFit: null,
+    belowFit: { x: 1600, yLdu: RAISED_PLATES * PLATE_LDU, z: RAISED_ROW_Z, rot: 0 },
+    asideFit: { x: 1600, yLdu: 0, z: CHAIN_ROW_Z, rot: 0 },
+  });
+  expect(aside).toContain("its track stops 2 studs short");
+  expect(aside).toMatch(/2 studs to its (left|right)/u);
+  expect(past).toContain("its track runs 1 stud past the end of the Train Track 9V Straight");
   expect({ short, joined, below, turned }).toEqual({
     short:
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
@@ -30912,6 +30927,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   }
   placeGhost(...args: Parameters<ISceneBackend["placeGhost"]>): void {
     this.three.placeGhost(...args);
+  }
+  placeFitGhost(...args: Parameters<ISceneBackend["placeFitGhost"]>): void {
+    this.three.placeFitGhost(...args);
   }
   setGhostVerdict(...args: Parameters<ISceneBackend["setGhostVerdict"]>): void {
     this.three.setGhostVerdict(...args);

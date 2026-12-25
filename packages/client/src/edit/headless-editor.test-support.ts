@@ -164,6 +164,10 @@ export class HeadlessBackend implements ISceneBackend {
     this.ghost = { x, z, rot };
     this.ghostPose.splice(0, this.ghostPose.length, x, yLdu, z, rot);
   }
+  fitGhost: { x: number; yLdu: number; z: number; rot: number } | null = null;
+  placeFitGhost(fit: { x: number; yLdu: number; z: number; rot: number } | null): void {
+    this.fitGhost = fit ? { ...fit } : null;
+  }
   selectionBoxes = 0;
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
     this.selectionBoxes = boxes.length;
