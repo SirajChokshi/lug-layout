@@ -273,7 +273,12 @@
 }
 
 .cmdk-empty {
+  margin: 0;
   padding: var(--space-6);
+}
+
+.cmdk-empty:empty {
+  padding: 0;
 }
 
 .cmdk-footer {
@@ -438,6 +443,11 @@
   background: var(--surface-panel-solid);
   box-shadow: var(--elevation-2);
   text-align: center;
+}
+
+.editor[data-layout="narrow"] .tool-outcome {
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .tool-outcome-reserve {

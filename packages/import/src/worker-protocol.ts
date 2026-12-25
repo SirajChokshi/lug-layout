@@ -157,6 +157,12 @@ export interface ImportWorkerPlaced {
   readonly placed: PlacedImport;
 }
 
+export interface ImportWorkerBundleParts {
+  readonly kind: "bundleParts";
+  readonly ticket: number;
+  readonly partIds: ReadonlyArray<string>;
+}
+
 export interface ImportWorkerProgress {
   readonly kind: "progress";
   readonly ticket: number;
