@@ -18794,26 +18794,11 @@ it("counts a kept, unplaced import once across a fill drag of several copies whi
   });
 }, 120_000);
 
-function pierEditorOnDb(factory: IDBFactory, loads: PierEditorLoads = {}) {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-    const inThread = new InThreadModelImporter(loader, records);
-    bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
-    bound.rebind(INDEXED_DB).toConstantValue(factory);
-  });
-}
-
 it("counts a kept, unplaced import once when a kit commit places it while its reopen stud check is still running, rather than skipping it", async () => {
   const factory = new IDBFactory();
-  const first = await pierEditorOnDb(factory);
+  const first = await pierEditor(factory);
   await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
-  await first.editor.importModelFile({
-    name: "my-viaduct-pier.ldr",
-    bytes: new TextEncoder().encode(MY_PIER),
-  });
-  const mine = first.editor.snapshot().modelImport?.item ?? "";
-  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const mine = await importMyPier(first.editor);
   placerNow(first.editor, first.backend)(mine, 0, 256);
   selectFromSide(first.editor, first.backend, 0, 256);
   const kitSaved = await first.editor.saveKit("Pier kit", "personal");
@@ -18822,13 +18807,7 @@ it("counts a kept, unplaced import once when a kit commit places it while its re
   first.editor.deleteSelection(0);
   await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
 
-  let studs: StudsLandLaterImporter | null = null;
-  const { editor, backend } = await pierEditorOnDb(factory, {
-    importer: (inThread) => {
-      studs = new StudsLandLaterImporter(inThread);
-      return studs;
-    },
-  });
+  const { editor, backend, studs } = await pierEditorHoldingStuds(factory);
   await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
     timeout: 60_000,
   });
@@ -18840,7 +18819,7 @@ it("counts a kept, unplaced import once when a kit commit places it while its re
   }
   clickGround(editor, backend, 0, 256);
   const whilePending = editor.snapshot().studChecks;
-  (studs as StudsLandLaterImporter | null)?.release();
+  studs.release();
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   expect({ before, whilePending }).toEqual({ before: 0, whilePending: 1 });
 }, 120_000);
