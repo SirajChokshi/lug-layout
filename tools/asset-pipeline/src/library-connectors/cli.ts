@@ -2,6 +2,7 @@ import {
   LibraryConnectorsPin,
   LibraryEndFaces,
   LibraryMoves,
+  LibraryPins,
   LibrarySeats,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -36,6 +37,7 @@ import {
 } from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
+import { LIBRARY_PINS, surveyPins } from "./pins-survey.ts";
 import { LIBRARY_SEATS, surveySeats } from "./seats-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 
@@ -164,11 +166,12 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
 
 async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
-  buildReleaseBinaries("library-connectors", "track-geometry", "library-seats");
+  buildReleaseBinaries("library-connectors", "track-geometry", "library-seats", "library-pins");
   await precomputeRecords(lock, check);
   await surveyOrCheckEndFaces(lock, availableParallelism(), check);
   await surveyOrCheckMoves(lock, check);
   await surveyOrCheckSeats(lock, check);
+  await surveyOrCheckPins(check);
 }
 
 const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
@@ -258,6 +261,22 @@ async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void
     process.exitCode = 1;
   } else {
     process.stdout.write(`${LIBRARY_MOVES} matches: ${summary}\n`);
+  }
+}
+
+async function surveyOrCheckPins(check: boolean): Promise<void> {
+  const survey = await surveyPins({ libraryRoot: ldrawLibraryRoot, connectorsRoot: outRoot });
+  const summary = `${survey.joining.length} library parts join two pin holes`;
+  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_PINS), LibraryPins, survey, check);
+  if (outcome === "written") {
+    process.stdout.write(`wrote ${LIBRARY_PINS}: ${summary}\n`);
+  } else if (outcome === "differs") {
+    process.stderr.write(
+      `${LIBRARY_PINS} differs from the library parts this code finds joining two pin holes (${summary}); run library-connectors\n`,
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(`${LIBRARY_PINS} matches: ${summary}\n`);
   }
 }
 
