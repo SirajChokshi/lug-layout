@@ -163,6 +163,7 @@ import {
   PLAN_PIECE_WORDS,
   writeNetworkPose,
   type ResumableClearClosure,
+  type SupportSite,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
   ObstacleSkips,
@@ -323,6 +324,7 @@ import {
   type SmartFit,
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
+import { SeamClearRuns } from "./seam-runs.ts";
 const NO_PLAN_FOUND = new Int32Array(0);
 const FITS_TABLES = 0;
 const OVERHANGS = 1;
@@ -395,6 +397,18 @@ interface SystemKit extends TrackSystemView {
 }
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = HEADING_RADIANS / 2;
+
+function heightsBefore(heights: RunHeights, count: number): RunHeights {
+  const last = count - 1;
+  return {
+    yPlates: heights.yPlates.slice(0, count),
+    rise: heights.rise.slice(0, count),
+    endPlates:
+      last < 0
+        ? (heights.yPlates[0] ?? heights.endPlates) + Math.min(0, heights.rise[0] ?? 0)
+        : (heights.yPlates[last] ?? 0) + (heights.rise[last] ?? 0),
+  };
+}
 
 function trackWidthLdu(system: SystemKit): number {
   const box = system.straight.footprints;
@@ -2157,6 +2171,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private dragRunHeightPlates = GROUND_PLATES;
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
+  private dragRunTables = -1;
+  private readonly seamRuns = new SeamClearRuns(() => this.kernel());
   private lastDragRun: DragRun | null = null;
   private shownDragFrom: TrackDragView | null = null;
   private shownDragRun: DragRun | null = null;
@@ -2296,6 +2312,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private laidMoves: ReadonlyArray<TrackMove> | null = null;
   private lastLaid: LaidRunEnd | null = null;
   private previewLaidComputed = false;
+  private previewLaidSeams = -1;
   private previewLaidSource: object | null = null;
   private lastPreviewLaid: LaidPreview | null = null;
   private ghostComputed = false;
@@ -2306,6 +2323,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private previewLabelsSource: LaidPreview | null = null;
   private lastPreviewLabels: ReadonlyArray<LabelView> = [];
   private loopsViewAt = -1;
+  private loopsViewSeams = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
   private readonly blockSkips = new ObstacleSkips();
@@ -2498,6 +2516,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!straight || !straightPart || result.kind !== "kit") return null;
     const outlines = new KitOutlines(result.kit, (piece) => this.placeablePiece(piece.id).outline);
     for (const frame of outlines.frames) this.outlinesOfFrame.set(frame, outlines);
+    this.seamRuns.bind(outlines, (move) => this.seamOutline(move));
     return {
       system: straight.piece.system,
       members,
@@ -3650,6 +3669,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
   }
+
+  private readonly clearedFor = new WeakMap<DragField, SupportSite["clears"]>();
 
   private laidLiftRefusal(liftRefusal: LiftRefusalOf): LiftRefusalOf {
     const laid = this.layout.count;
@@ -5802,6 +5823,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return plan.heights;
   }
 
+  onSeam(from: number, moves: ReadonlyArray<TrackMove>): boolean {
+    const start = this.ends[from];
+    if (!start || !this.seamRuns.active) return false;
+    return this.seamPrefix(start, moves) < moves.length;
+  }
+
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null {
     const start = this.ends[from];
     const placed = start ? layMoves(start, [move]).placed[0] : undefined;
@@ -6109,12 +6136,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.dragPlates === this.dragRunStartPlates &&
       this.heightPlates === this.dragRunHeightPlates &&
       this.risePerPiece === this.dragRunRise &&
-      this.bands.version === this.dragRunBands
+      this.bands.version === this.dragRunBands &&
+      this.seamRuns.version === this.dragRunTables
     ) {
       return this.lastDragRun;
     }
-    const run = this.planDragRun(route);
+    const planned = this.planDragRun(route);
+    const run = planned && this.seamClearRun(planned);
     this.dragRunComputed = true;
+    this.dragRunTables = this.seamRuns.version;
     this.dragRunRoute = route;
     this.dragRunStartPlates = this.dragPlates;
     this.dragRunHeightPlates = this.heightPlates;
@@ -6161,6 +6191,38 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       : { ...cut, refusal: null, blocked: raised.block, lifts: liftsOf(kept) };
   }
 
+  private loopOnSeam(loop: LoopClosure): boolean {
+    if (!this.seamRuns.active) return false;
+    return this.seamPrefix(loop.start, loop.moves, loop.goal) < loop.moves.length;
+  }
+
+  private seamPrefix(
+    start: Pose16,
+    moves: ReadonlyArray<TrackMove>,
+    goal: Pose16 | null = null,
+  ): number {
+    return this.seamRuns.clearPrefix(this.active.outlines, this.seamOutlineOf, start, moves, goal);
+  }
+
+  private readonly seamOutlineOf = (move: TrackMove): KernelPlanOutline => this.seamOutline(move);
+
+  private seamClearRun(run: DragRun): DragRun {
+    if (run.refusal !== null || !this.seamRuns.active) return run;
+    const clear = this.seamPrefix(run.start, run.moves);
+    if (clear >= run.moves.length) return run;
+    const joining = run.route.closure === "exact" && run.route.withheld === null;
+    const kept = replacementsBefore(run.replaces, clear);
+    return {
+      ...run,
+      moves: run.moves.slice(0, clear),
+      heights: heightsBefore(run.heights, clear),
+      refused: run.moves[clear] ?? run.refused,
+      replaces: kept,
+      lifts: joining ? NO_LIFTS : liftsOf(kept),
+      refusal: joining ? "blocked" : null,
+    };
+  }
+
   private laidRun(start: Pose16, moves: ReadonlyArray<TrackMove>): LaidRun {
     return this.laidRunEnd(start, moves).run;
   }
@@ -6195,6 +6257,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
+    if (this.seamRuns.aim(regions)) this.extension.tablesChanged();
     if (regions === this.tableRegions) return false;
     this.tableRegions = regions;
     this.tablesChanged++;
@@ -6271,8 +6334,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const source = this.drag
       ? this.dragRun()
       : (this.closer.previewed() ?? this.extension.chosen());
-    if (this.previewLaidComputed && source === this.previewLaidSource) return this.lastPreviewLaid;
+    const seams = this.seamRuns.version;
+    if (
+      this.previewLaidComputed &&
+      source === this.previewLaidSource &&
+      seams === this.previewLaidSeams
+    ) {
+      return this.lastPreviewLaid;
+    }
     this.previewLaidComputed = true;
+    this.previewLaidSeams = seams;
     this.previewLaidSource = source;
     this.lastPreviewLaid = this.layPreview(this.previewRun());
     return this.lastPreviewLaid;
@@ -6290,13 +6361,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const loop = this.closer.previewed();
     if (loop) {
       const { heights } = this.loopHeights(loop);
+      if (this.loopOnSeam(loop)) {
+        return {
+          start: loop.start,
+          moves: [],
+          refused: loop.moves[0] ?? null,
+          heights,
+          lifts: NO_LIFTS,
+        };
+      }
       return { start: loop.start, moves: loop.moves, refused: null, heights, lifts: NO_LIFTS };
     }
     const run = this.extension.chosen();
     if (!run) return null;
     const { choice } = run;
     const { heights } = this.extensionHeights(run);
-    if (choice.blocked === null) {
+    if (choice.blocked === null && !this.onSeam(run.from, choice.moves)) {
       return { start: run.start, moves: choice.moves, refused: null, heights, lifts: NO_LIFTS };
     }
     const refused = choice.moves[0] ?? null;
@@ -6510,6 +6590,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const support = this.support;
     const run = this.drag ? this.dragRun() : this.extension.chosen();
     if (!support || !run) return null;
+    if ("choice" in run && this.onSeam(run.from, run.choice.moves)) return null;
     const at = this.bands.version * 1_000_003 + this.version;
     if (run === this.previewFor && at === this.previewAt) return this.previewSupportView;
     this.previewFor = run;
@@ -6627,7 +6708,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   extensionPlan(): ExtensionPlan | null {
     const run = this.drag ? null : this.extension.chosen();
-    if (!run) return null;
+    if (!run || this.onSeam(run.from, run.choice.moves)) return null;
     const { heights } = this.extensionHeights(run);
     const { change, end } = this.runChange(run.start, run.choice.moves, heights);
     const goal = run.choice.joins === null ? null : (this.ends[run.choice.joins] ?? null);
@@ -6648,7 +6729,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   loopPlan(key: string | null): LoopPlan | null {
     const closure = this.drag ? null : this.closer.find(key);
-    if (!closure) return null;
+    if (!closure || this.loopOnSeam(closure)) return null;
     const { heights } = this.loopHeights(closure);
     const laid = { start: closure.start, moves: closure.moves, heights };
     return {
@@ -6660,10 +6741,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   loops(): TrackLoopsView {
     const { closer } = this;
-    if (this.loopsView && closer.version === this.loopsViewAt) return this.loopsView;
+    const seams = this.seamRuns.version;
+    if (this.loopsView && closer.version === this.loopsViewAt && seams === this.loopsViewSeams) {
+      return this.loopsView;
+    }
     this.loopsViewAt = closer.version;
+    this.loopsViewSeams = seams;
     this.loopsView = {
-      closures: closer.closures().map((closure) => this.loopView(closure)),
+      closures: closer
+        .closures()
+        .filter((closure) => !this.loopOnSeam(closure))
+        .map((closure) => this.loopView(closure)),
       checked: closer.checked,
       pairs: closer.pairCount,
       waiting: closer.waiting,
@@ -8801,6 +8889,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const source = { vertices, edges: links, ends: connectors.map((connector) => connector.pose) };
     this.runSources.set(catalogIndex, source);
     return source;
+  }
+
+  private seamOutline(move: TrackMove): KernelPlanOutline {
+    return this.planOutlineOf(this.placeablePiece(move.piece.id).catalogIndex);
   }
 
   private planOutlineOf(catalogIndex: number): KernelPlanOutline {
