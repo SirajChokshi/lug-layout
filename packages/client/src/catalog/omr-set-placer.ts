@@ -32,6 +32,7 @@ function transientStatus(status: number): boolean {
 export interface IOmrSetPlacer {
   view(): OmrPlacementView;
   subscribe(listener: () => void): () => void;
+  warm(): void;
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
@@ -70,7 +71,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow"
+      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow" | "warmModelImports"
     >,
   ) {}
 
@@ -81,6 +82,10 @@ export class OmrSetPlacer implements IOmrSetPlacer {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  warm(): void {
+    this.editor.warmModelImports();
   }
 
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
