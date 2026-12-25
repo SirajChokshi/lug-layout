@@ -26,6 +26,7 @@ export interface TrackSelectionView {
   readonly heading: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly otherHand: string | null;
   readonly size: ItemSize;
 }
 

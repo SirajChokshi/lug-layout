@@ -932,6 +932,11 @@ interface LedMemberCause {
   readonly told: Reason;
 }
 
+interface AwaitedHandSwap {
+  readonly members: ReadonlyArray<SelectionMember>;
+  readonly eventTimeMs: number;
+}
+
 interface QueuedClick extends QueuedPlacement {
   readonly mode: PlacementMode;
   readonly ray: Float64Array;
@@ -1283,7 +1288,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dragMove(ndcX: number, ndcY: number): void;
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
   rotate(eventTimeMs: number, direction?: TurnDirection): void;
-  mirrorPiece(): void;
+  mirrorPiece(eventTimeMs: number): void;
   cycleConnector(): void;
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void;
   cycleTrackChoice(step: 1 | -1): void;
@@ -3179,6 +3184,10 @@ const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
 const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
 const DRAW_TRACK: OutcomeAction = { name: "Draw track", done: "Drew track" };
 const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
+const SWAP_SWITCH_HAND: OutcomeAction = {
+  name: "Swap the switch's hand",
+  done: "Swapped the switch's hand",
+};
 const DELETE: OutcomeAction = { name: "Delete", done: "Deleted" };
 const RENAME: OutcomeAction = { name: "Rename", done: "Renamed" };
 const CARRIED_TRAIN_KEEPS_NAME =
@@ -3338,6 +3347,8 @@ function editLabel(edit: EditSummary | null): string | null {
     }
     case "throw-switch":
       return "throw switch";
+    case "swap-switch":
+      return "swap switch hand";
     case "plan":
       return "plan edit";
     case "note":
@@ -3881,6 +3892,7 @@ export class Editor implements IEditor, IEditedWorld {
   private railRefusal: string | null = null;
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
+  private handSwapAwaitingShapes: AwaitedHandSwap | null = null;
   private queuedGroup: QueuedGroupCommit | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
   private readonly pick = new CursorPick();
@@ -7702,7 +7714,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private throwRefusal(next: EditSummary): TrackClickRefusal | null {
-    if (next.kind !== "throw-switch") return null;
+    if (next.kind !== "throw-switch" && next.kind !== "swap-switch") return null;
     const levers = this.trackWorld.drawing()?.switchLevers() ?? [];
     for (const placement of next.switches) {
       const lever = levers.find((view) => view.placement === placement);
@@ -7752,11 +7764,45 @@ export class Editor implements IEditor, IEditedWorld {
     this.repaintTrackPreview();
   }
 
-  mirrorPiece(): void {
+  mirrorPiece(eventTimeMs: number): void {
     const item = this.tracks.mirror();
-    if (item === null) return;
-    this.update({ activeItem: item });
-    this.showHeldPiece();
+    if (item !== null) {
+      this.update({ activeItem: item });
+      this.showHeldPiece();
+      return;
+    }
+    this.swapSelectedSwitchHand(eventTimeMs);
+  }
+
+  private swapSelectedSwitchHand(eventTimeMs: number): void {
+    this.handSwapAwaitingShapes = null;
+    if (this.state.mode !== "select" || this.gesture || this.state.readOnly) return;
+    const attempt = this.tracks.swapSwitchHand(this.selection.pieces);
+    switch (attempt.kind) {
+      case "none":
+        return;
+      case "shapes-awaited":
+        this.handSwapAwaitingShapes = { members: this.selection.members, eventTimeMs };
+        return;
+      case "refused":
+        this.refuseTrack(attempt.refusal, SWAP_SWITCH_HAND);
+        return;
+      case "swap":
+        this.show(this.history.commit("swap-switch", [], attempt.change), eventTimeMs);
+        return;
+      default: {
+        const unhandled: never = attempt;
+        throw new Error(`unhandled hand swap ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private replayHandSwap(): void {
+    const awaited = this.handSwapAwaitingShapes;
+    if (!awaited) return;
+    this.handSwapAwaitingShapes = null;
+    if (awaited.members === this.selection.members)
+      this.swapSelectedSwitchHand(awaited.eventTimeMs);
   }
 
   private groundPoint(
@@ -13533,6 +13579,7 @@ export class Editor implements IEditor, IEditedWorld {
       heading: piece.heading,
       box: piece.box,
       lever: piece.lever,
+      otherHand: piece.otherHand,
       size: piece.size,
     };
   }
@@ -17267,6 +17314,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.rehover();
     this.refreshTrackPreview();
     this.replayShapesWaits();
+    this.replayHandSwap();
   }
 
   private solidsArrived(): void {
