@@ -1491,6 +1491,16 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     baking["omrAuthoringIdentification"] = json!(true);
     baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
+    baking["freeConnectors"] = json!([{
+        "part": 0,
+        "male": true,
+        "origin": [0.0, 0.0, 0.0],
+        "axis": [0.0, 0.9659258262890683, 0.25881904510252074],
+        "caps": 1,
+        "slide": false,
+        "group": "peg",
+        "sections": [{ "code": 0, "size": 2.0, "length": 6.0 }],
+    }]);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
     assert_eq!(needing.status(), "need", "{}", needing.header);
