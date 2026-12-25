@@ -15,7 +15,7 @@ use brick_math::exact::{Decimal, ExactRational};
 use brick_math::trig::{cos, sin};
 use brick_math::units;
 use brick_math::zeta16::{
-    attach_pose16, connector_pose, step_radians, to_studs, Pose16, Zeta16, ORDER,
+    attach_pose16, connector_pose, step_radians, to_studs, PlaneStuds, Pose16, Zeta16, ORDER,
 };
 use serde_json::{json, Value};
 
@@ -25,6 +25,10 @@ use super::harness::{
 };
 use super::host_interface;
 use crate::wire;
+use bluebrick_map::{map_bytes, Drawn, DrawnLink};
+
+#[path = "../../../brick-compile/tests/support/bluebrick_map.rs"]
+mod bluebrick_map;
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
 const PROTOCOL_PIN: &str = "protocol.json";
@@ -778,25 +782,13 @@ const RELAY_STRAIGHT: usize = 0;
 const RELAY_CURVE: usize = 1;
 const RELAY_STUD_LDU: f64 = units::STUD_LDU as f64;
 const RELAY_DEGREES_PER_STEP: f64 = 360.0 / ORDER as f64;
-const RELAY_LAYER_ID: u64 = 9000;
-const RELAY_FIRST_CONNECTION_ID: u64 = 1000;
 const RELAY_PLATE_PLAN: [f64; 4] = [-320.0, -320.0, 320.0, 320.0];
 const RELAY_PLATE_STUDS: [f64; 2] = [32.0, 32.0];
 const RELAY_TRACK_STUDS: [f64; 2] = [2.0, 2.0];
 
-type RelayEnd = (usize, usize);
-
 struct RelayPiece {
     connectors: Vec<Pose16>,
     record: Value,
-}
-
-struct RelayBrick {
-    part: &'static str,
-    centre: [f64; 2],
-    size: [f64; 2],
-    orientation: String,
-    altitude: &'static str,
 }
 
 fn relay_piece(catalog: &Value, id: &str) -> RelayPiece {
@@ -857,7 +849,7 @@ fn relay_laid(pieces: &[RelayPiece], sequence: &[usize]) -> Vec<Pose16> {
     poses
 }
 
-fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> RelayBrick {
+fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> Drawn {
     let turn = pose.heading as f64 * step_radians();
     let (cos, sin) = (cos(turn), sin(turn));
     let ends: Vec<[f64; 2]> = piece
@@ -880,88 +872,29 @@ fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> RelayBric
         (low + high) / 2.0
     };
     let origin = to_studs(&pose.position);
-    RelayBrick {
+    Drawn {
         part: "track",
-        centre: [
-            origin.x + middle(0) + offset[0],
-            origin.z + middle(1) + offset[1],
-        ],
+        centre: PlaneStuds {
+            x: origin.x + middle(0) + offset[0],
+            z: origin.z + middle(1) + offset[1],
+        },
         size: RELAY_TRACK_STUDS,
         orientation: (pose.heading as f64 * RELAY_DEGREES_PER_STEP).to_string(),
         altitude: "0",
     }
 }
 
-fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> RelayBrick {
-    RelayBrick {
+fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> Drawn {
+    Drawn {
         part: "plate",
-        centre,
+        centre: PlaneStuds {
+            x: centre[0],
+            z: centre[1],
+        },
         size: RELAY_PLATE_STUDS,
         orientation: orientation.to_string(),
         altitude,
     }
-}
-
-fn relay_connection(brick: usize, end: usize) -> u64 {
-    RELAY_FIRST_CONNECTION_ID + 2 * brick as u64 + end as u64
-}
-
-fn relay_map(bricks: &[RelayBrick], links: &[(RelayEnd, RelayEnd)]) -> Vec<u8> {
-    let linked = |end: RelayEnd| {
-        links.iter().find_map(|&(a, b)| {
-            if a == end {
-                Some(relay_connection(b.0, b.1))
-            } else if b == end {
-                Some(relay_connection(a.0, a.1))
-            } else {
-                None
-            }
-        })
-    };
-    let xml: String = bricks
-        .iter()
-        .enumerate()
-        .map(|(i, brick)| {
-            let ends = links
-                .iter()
-                .flat_map(|&(a, b)| [a, b])
-                .filter(|&(owner, _)| owner == i)
-                .map(|(_, end)| end + 1)
-                .max()
-                .unwrap_or(0);
-            let connections: String = (0..ends)
-                .map(|end| {
-                    let to = linked((i, end)).map(|id| id.to_string()).unwrap_or_default();
-                    format!(
-                        "<Connexion id=\"{}\"><LinkedTo>{to}</LinkedTo></Connexion>",
-                        relay_connection(i, end)
-                    )
-                })
-                .collect();
-            format!(
-                "<Brick id=\"{}\"><DisplayArea><X>{:.4}</X><Y>{:.4}</Y><Width>{}</Width><Height>{}</Height></DisplayArea>\
-                 <MyGroup /><PartNumber>{}</PartNumber><Orientation>{}</Orientation>\
-                 <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>{}</Altitude>\
-                 <Connexions count=\"{ends}\">{connections}</Connexions></Brick>",
-                i + 1,
-                brick.centre[0] - brick.size[0] / 2.0,
-                brick.centre[1] - brick.size[1] / 2.0,
-                brick.size[0],
-                brick.size[1],
-                brick.part,
-                brick.orientation,
-                brick.altitude,
-            )
-        })
-        .collect();
-    format!(
-        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
-         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment><Layers>\
-         <Layer type=\"brick\" id=\"{RELAY_LAYER_ID}\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>\
-         <HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>\
-         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{xml}</Bricks><Groups /></Layer></Layers></Map>"
-    )
-    .into_bytes()
 }
 
 fn relay_track_target(brick: usize, piece: usize) -> Value {
@@ -993,7 +926,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     let joined = relay_laid(&pieces, &[RELAY_STRAIGHT, RELAY_STRAIGHT]);
     let across = connector_pose(&Pose16::IDENTITY, &straight.connectors[1]);
     let across = Pose16::new(across.position, ORDER / 4);
-    let stacked = |orientation: &str| RelayBrick {
+    let stacked = |orientation: &str| Drawn {
         orientation: orientation.to_string(),
         ..relay_track(straight, &Pose16::IDENTITY, [40.3456, 7.891])
     };
@@ -1017,7 +950,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
         json!({ "targets": targets, "pieces": records, "parts": [{ "plan": RELAY_PLATE_PLAN }] });
     let relayed = compiler.call(
         &json!({ "op": "relayBlueBrick", "query": query }),
-        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        &[(wire::segment::BBM, map_bytes(&bricks, &links))],
         None,
     );
     assert_eq!(relayed.status(), "relayed", "{}", relayed.header);
@@ -1047,13 +980,12 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     ]
     .concat();
     let poses = relay_laid(&pieces, &open_loop);
-    let bricks: Vec<RelayBrick> = poses
+    let bricks: Vec<Drawn> = poses
         .iter()
         .zip(&open_loop)
         .map(|(pose, &piece)| relay_track(&pieces[piece], pose, [5.5, 5.5]))
         .collect();
-    let mut links: Vec<(RelayEnd, RelayEnd)> =
-        (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
+    let mut links: Vec<DrawnLink> = (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
     links.push(((open_loop.len() - 1, 1), (0, 0)));
     let targets: Vec<Value> = open_loop
         .iter()
@@ -1063,7 +995,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     let query = json!({ "targets": targets, "pieces": records, "parts": [] });
     let not_closing = compiler.call(
         &json!({ "op": "relayBlueBrick", "query": query }),
-        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        &[(wire::segment::BBM, map_bytes(&bricks, &links))],
         None,
     );
     assert_eq!(not_closing.status(), "relayed", "{}", not_closing.header);
