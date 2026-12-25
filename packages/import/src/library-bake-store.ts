@@ -34,11 +34,6 @@ export interface IPartRecords {
     options: RecordOptions,
   ): Promise<ReadonlyMap<string, LibraryBakePart>>;
   bytes(file: string): Promise<Uint8Array>;
-  loadedLookup?(
-    partIds: ReadonlyArray<string>,
-    options: RecordOptions,
-  ): ReadonlyMap<string, LibraryBakePart>;
-  loadedBytes?(file: string): Uint8Array | undefined;
   rollingDiagnostics(
     partIds: ReadonlyArray<string>,
   ): Promise<ReadonlyMap<string, ReadonlyArray<UnreadBandDiagnostic>>>;
@@ -74,26 +69,11 @@ function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
-function appliesTo(
-  index: LibraryBakeIndex | null,
-  options: RecordOptions,
-): index is LibraryBakeIndex {
-  return (
-    index !== null &&
-    sameSource(index.source, options.source) &&
-    sameList(index.options.studPrimitives, options.studPrimitives) &&
-    sameList(index.options.unofficialAllowlist, options.unofficialAllowlist) &&
-    sameValue(index.options.primitives, options.primitives)
-  );
-}
-
 export class LibraryBakeStore implements IPartRecords {
   readonly key: string;
   private readonly files: VerifiedFiles;
   private index: Promise<LibraryBakeIndex | null> | null = null;
-  private indexLoaded: LibraryBakeIndex | null | undefined = undefined;
   private readonly buckets = new Map<number, Promise<ListedBucket>>();
-  private readonly bucketsLoaded = new Map<number, ListedBucket>();
 
   constructor(
     baseUrl: string,
@@ -110,7 +90,15 @@ export class LibraryBakeStore implements IPartRecords {
     options: RecordOptions,
   ): Promise<ReadonlyMap<string, LibraryBakePart>> {
     const index = await this.loadIndex();
-    if (!appliesTo(index, options)) return new Map();
+    if (
+      index === null ||
+      !sameSource(index.source, options.source) ||
+      !sameList(index.options.studPrimitives, options.studPrimitives) ||
+      !sameList(index.options.unofficialAllowlist, options.unofficialAllowlist) ||
+      !sameValue(index.options.primitives, options.primitives)
+    ) {
+      return new Map();
+    }
     const wanted = new Set(partIds);
     const buckets = [...new Set([...wanted].map(libraryBakeBucket))];
     const listed = await Promise.all(buckets.map((bucket) => this.bucket(index, bucket)));
@@ -121,48 +109,8 @@ export class LibraryBakeStore implements IPartRecords {
     return found;
   }
 
-  loadedLookup(
-    partIds: ReadonlyArray<string>,
-    options: RecordOptions,
-  ): ReadonlyMap<string, LibraryBakePart> {
-    const index = this.indexLoaded;
-    if (index === undefined) {
-      this.warm(partIds, options);
-      return new Map();
-    }
-    if (!appliesTo(index, options)) return new Map();
-    const wanted = new Set(partIds);
-    const found = new Map<string, LibraryBakePart>();
-    let missing = false;
-    for (const bucket of new Set([...wanted].map(libraryBakeBucket))) {
-      const listed = this.bucketsLoaded.get(bucket);
-      if (listed === undefined) {
-        missing = true;
-        continue;
-      }
-      for (const [id, part] of listed.parts) if (wanted.has(id)) found.set(id, part);
-    }
-    if (missing) this.warm(partIds, options);
-    return found;
-  }
-
-  private warm(partIds: ReadonlyArray<string>, options: RecordOptions): void {
-    void this.lookup(partIds, options).then(
-      (found) => {
-        for (const part of found.values()) this.files.addressed(part.record).catch(() => undefined);
-      },
-      () => undefined,
-    );
-  }
-
   bytes(file: string): Promise<Uint8Array> {
     return this.files.addressed(file);
-  }
-
-  loadedBytes(file: string): Uint8Array | undefined {
-    const bytes = this.files.loaded(file);
-    if (bytes === undefined) void this.files.addressed(file).catch(() => undefined);
-    return bytes;
   }
 
   async rollingDiagnostics(
@@ -193,13 +141,7 @@ export class LibraryBakeStore implements IPartRecords {
   private async loadIndex(): Promise<LibraryBakeIndex | null> {
     const loading = (this.index ??= this.readIndex().catch(() => null));
     const index = await loading;
-    if (this.index === loading) {
-      this.indexLoaded = index;
-      if (index === null) {
-        this.index = null;
-        this.indexLoaded = undefined;
-      }
-    }
+    if (index === null && this.index === loading) this.index = null;
     return index;
   }
 
@@ -214,17 +156,10 @@ export class LibraryBakeStore implements IPartRecords {
   private bucket(index: LibraryBakeIndex, bucket: number): Promise<ListedBucket> {
     let loading = this.buckets.get(bucket);
     if (loading === undefined) {
-      const reading = this.readBucket(index, bucket).then(
-        (listed) => {
-          if (this.buckets.get(bucket) === reading) this.bucketsLoaded.set(bucket, listed);
-          return listed;
-        },
-        () => {
-          this.buckets.delete(bucket);
-          return EMPTY_BUCKET;
-        },
-      );
-      loading = reading;
+      loading = this.readBucket(index, bucket).catch(() => {
+        this.buckets.delete(bucket);
+        return EMPTY_BUCKET;
+      });
       this.buckets.set(bucket, loading);
     }
     return loading;

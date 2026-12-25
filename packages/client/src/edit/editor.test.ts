@@ -19576,6 +19576,7 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
     if (!box) throw new Error("nothing is held");
     return box.max[1] - box.min[1] > box.max[0] - box.min[0];
   };
+  const standsInTheHole = () => standing() && (editor.snapshot().hover?.placement?.joints ?? 0) > 0;
   const tipsRefused = () =>
     importer.refused.filter((name) => name === "my-pin (tipped).ldr").length;
 
@@ -19591,7 +19592,7 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
   pointAt(OUT_OF_ASSIST_REACH_LDU);
   pointAt(0);
 
-  await vi.waitFor(() => expect(standing()).toBe(true), { timeout: 20_000 });
+  await vi.waitFor(() => expect(standsInTheHole()).toBe(true), { timeout: 20_000 });
   expect(offline).toEqual({ standing: false, tipsRefused: 1 });
   expect(editor.snapshot().fileError).toBeNull();
 }, 120_000);
@@ -20688,6 +20689,7 @@ it("turns a user's held modular beside its own copy through every facing in six 
     editor.rotate(0, 1);
     reads.push(await read());
   }
+  await pinImportsSettled(editor);
   const offers = reads.flatMap((before, k) =>
     before.offered === null ? [] : [{ offered: before.offered, took: reads[k + 1]?.rot }],
   );
