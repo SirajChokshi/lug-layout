@@ -175,3 +175,17 @@ it("draws a picture asked for ahead of the queue before the library rows still w
 
   expect(drawn).toEqual([WALL, depot, SHED, GATE]);
 });
+
+it("moves a picture that already waits in the queue behind other rows to the front when it's asked for ahead of the queue", async () => {
+  const drawn: string[] = [];
+  const { thumbnails } = paletteOf([WALL, GATE, SHED], (item) => {
+    drawn.push(item);
+    return null;
+  });
+  for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
+  await settled();
+  thumbnails.request(SHED, true);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(3));
+
+  expect(drawn).toEqual([WALL, SHED, GATE]);
+});
