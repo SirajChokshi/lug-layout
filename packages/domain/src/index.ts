@@ -901,7 +901,6 @@ export {
   composeAffine,
   invertAffine,
   posedBoxBounds,
-  solidsCross,
   type PartSolid,
   type StudSolid,
 } from "./solid-contact.ts";
