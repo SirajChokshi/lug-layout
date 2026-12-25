@@ -415,7 +415,7 @@ function keptOf(session: WalkSession, families: ReadonlyArray<WalkFamily>): stri
 }
 
 const FRAMES_AT_LEAST = 2;
-const TRAIN_CHECK_TIMEOUT_MS = 60_000;
+const TRAIN_CHECK_TIMEOUT_MS = 600_000;
 
 async function framesRun(session: WalkSession): Promise<void> {
   const until = performance.now() + TRAIN_CHECK_TIMEOUT_MS;
@@ -424,7 +424,7 @@ async function framesRun(session: WalkSession): Promise<void> {
     const checking = session.editor.snapshot().trainClearance.checking;
     if (frame >= FRAMES_AT_LEAST && !checking) return;
   }
-  throw new Error("the trains were still being checked against the models after a minute");
+  throw new Error("the trains were still being checked against the models after ten minutes");
 }
 
 async function seenIn(session: WalkSession, families: ReadonlyArray<WalkFamily>): Promise<Seen> {

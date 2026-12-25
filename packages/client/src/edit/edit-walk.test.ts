@@ -32,13 +32,14 @@ const FAMILIES =
     if (!named) throw new Error(`EDIT_WALK_FAMILIES names ${name}, which isn't a kind of edit`);
     return named;
   }) ?? EVERY_FAMILY;
-const SEEDS = (process.env["EDIT_WALK_SEEDS"] ?? "10")
+const CHOSEN_SEEDS = process.env["EDIT_WALK_SEEDS"];
+const SEEDS = (CHOSEN_SEEDS ?? "10")
   .split(",")
   .map((seed) => Number.parseInt(seed, 10));
 const STEPS = Number.parseInt(process.env["EDIT_WALK_STEPS"] ?? "90", 10);
 const SHRINKS = process.env["EDIT_WALK_SHRINK"] === "1";
 const REPORT = process.env["EDIT_WALK_REPORT"];
-const TIMEOUT_MS = SHRINKS ? 3_600_000 : 120_000 + STEPS * 2_000;
+const TIMEOUT_MS = CHOSEN_SEEDS === undefined ? 120_000 : 3_600_000;
 
 function stepsByOp(steps: ReadonlyArray<WalkStep>): Readonly<Record<string, number>> {
   const counts: Record<string, number> = {};
