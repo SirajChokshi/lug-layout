@@ -1235,7 +1235,7 @@ export const PalettePanel = memo(function PalettePanel({
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     switch (event.key) {
       case "ArrowDown":
-        setHighlight(Math.min(shownHighlight + 1, highlightable - 1));
+        setHighlight(Math.min(shownHighlight + 1, Math.max(highlightable - 1, 0)));
         break;
       case "ArrowUp":
         setHighlight(Math.max(shownHighlight - 1, 0));
@@ -1458,14 +1458,14 @@ export const PalettePanel = memo(function PalettePanel({
             ) : listing ? (
               <>
                 <ul className="palette-results" aria-label="Favourites" data-results={hits.length}>
-                  {hits.map((row) => (
+                  {hits.map((row, i) => (
                     <ResultRow
                       key={row.entry.key}
                       {...props}
                       row={row}
                       color={color}
                       showsCategory
-                      highlighted={false}
+                      highlighted={i === shownHighlight}
                     />
                   ))}
                 </ul>

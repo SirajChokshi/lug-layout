@@ -291,17 +291,6 @@ it("finds a baseplate typed as two words as exactly as the one word", () => {
   expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "exact" });
 });
 
-function trackPiece(part: string, title: string): CatalogItemView {
-  return {
-    ...trackSiding,
-    id: `track-piece:ldraw:${part}`,
-    label: `${part} ${title}`,
-    group: "track-pieces",
-    groupLabel: "Track pieces",
-    kind: "track",
-  };
-}
-
 it("finds a switch by the names railway builders use for it, and lists track before a road that names the same word", () => {
   const railway = new PaletteIndex([
     ...plate("44342p02", "Baseplate 32 x 32 Road 6-Stud Curve", "road-plate", 32, [DARK_GREY]),

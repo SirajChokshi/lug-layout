@@ -266,6 +266,7 @@ export function CommandPalette({
     if (result.kind === "part") {
       const [color] = result.hit.colors;
       if (!color || snapshot.readOnly) return;
+      if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       void placer.place(result.hit.part, color);
       onClose();
       return;
