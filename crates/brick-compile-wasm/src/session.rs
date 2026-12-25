@@ -1076,14 +1076,9 @@ fn bake_drawn(
             let around: Vec<LatticeInstance> = geometry
                 .iter()
                 .map(|instance| {
-                    let shape = &shapes[instance.part.as_str()].1;
-                    LatticeInstance {
-                        matrix: &instance.matrix,
-                        studs: &shape.studs,
-                        receptors: &[],
-                        bounds_min: shape.bounds[0],
-                        bounds_max: shape.bounds[1],
-                    }
+                    shapes[instance.part.as_str()]
+                        .1
+                        .placed(&instance.matrix, &[])
                 })
                 .collect();
             (
