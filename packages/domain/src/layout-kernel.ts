@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 67;
+export const LAYOUT_PROTOCOL = 68;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -554,37 +554,37 @@ const UNJOINED_END = 0xffffffff;
 const CUT_IN_FLOAT = new DataView(new ArrayBuffer(8));
 const STRAIGHT_LEVEL = 1;
 const STRAIGHT_RAMP = 2;
+const INSERTIONS_PREPARE = 0;
+const INSERTIONS_QUERY = 1;
+const INSERTIONS_STRAIGHT = 2;
 
 export type KernelStraight =
   | { readonly kind: "level"; readonly studs: number }
   | { readonly kind: "ramp" };
 
-export interface KernelCutInSurvey {
-  readonly straight: KernelStraight | null;
-  readonly choices: ReadonlyArray<ReadonlyArray<KernelCutIn>>;
-}
-
 export interface KernelLaidEnds {
   readonly piece: number;
   readonly yPlates: number;
   readonly rise: number;
+  readonly pose: Pose16;
   readonly ends: ReadonlyArray<Pose16>;
   readonly partners: ReadonlyArray<number>;
 }
 
 export interface KernelHeldBlueprint {
-  readonly pieces: ReadonlyArray<number>;
+  readonly pieces: ReadonlyArray<{ readonly piece: number; readonly placement: Pose16 }>;
   readonly ends: ReadonlyArray<Pose16>;
 }
 
 export interface KernelCutIn {
-  readonly position: ReadonlyArray<bigint>;
-  readonly heading: number;
+  readonly placement: KernelZetaPose;
   readonly yPlates: number;
   readonly joins: number;
   readonly ends: readonly [number, number];
   readonly otherRuns: number;
   readonly offJointStuds: number | null;
+  readonly line: KernelZetaPose;
+  readonly bypass: -1 | 0 | 1;
   readonly replaces: ReadonlyArray<number>;
 }
 
@@ -899,12 +899,12 @@ export interface LayoutExports {
   readonly brr_layout_track_branch_side: Call;
   readonly brr_layout_track_straight_run: Call;
   readonly brr_layout_track_descent: Call;
-  readonly brr_layout_track_cut_in: Call;
   readonly brr_layout_track_beside: Call;
   readonly brr_layout_track_room: Call;
   readonly brr_layout_track_seam_runs: Call;
   readonly brr_layout_track_seam_kit_new: Call;
   readonly brr_layout_track_seams_set: Call;
+  readonly brr_layout_track_insertions: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -1099,12 +1099,12 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_branch_side",
   "brr_layout_track_straight_run",
   "brr_layout_track_descent",
-  "brr_layout_track_cut_in",
   "brr_layout_track_beside",
   "brr_layout_track_room",
   "brr_layout_track_seam_runs",
   "brr_layout_track_seam_kit_new",
   "brr_layout_track_seams_set",
+  "brr_layout_track_insertions",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1323,12 +1323,12 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
     brr_layout_track_descent: take("brr_layout_track_descent"),
-    brr_layout_track_cut_in: take("brr_layout_track_cut_in"),
     brr_layout_track_beside: take("brr_layout_track_beside"),
     brr_layout_track_room: take("brr_layout_track_room"),
     brr_layout_track_seam_runs: take("brr_layout_track_seam_runs"),
     brr_layout_track_seam_kit_new: take("brr_layout_track_seam_kit_new"),
     brr_layout_track_seams_set: take("brr_layout_track_seams_set"),
+    brr_layout_track_insertions: take("brr_layout_track_insertions"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -4106,96 +4106,98 @@ export class LayoutKernel {
     };
   }
 
-  trackCutIn(
-    laid: ReadonlyArray<KernelLaidEnds>,
-    held: ReadonlyArray<KernelHeldBlueprint>,
-    liftable: number,
-    through: number,
-  ): KernelCutInSurvey {
+  trackInsertionsPrepare(laid: ReadonlyArray<KernelLaidEnds>): void {
     const words: number[] = [laid.length];
-    const pose = (at: KernelZetaPose): void => {
-      for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-        const bits = BigInt.asUintN(NETWORK_COEFFICIENT_BITS, at.position[k] ?? 0n);
-        words.push(Number(bits & NETWORK_WORD_MASK), Number(bits >> NETWORK_WORD_BITS));
-      }
-      words.push(at.heading >>> 0);
-    };
     for (const placement of laid) {
-      words.push(
-        placement.piece,
-        placement.yPlates >>> 0,
-        placement.rise >>> 0,
-        placement.ends.length,
-      );
+      words.push(placement.piece, placement.yPlates >>> 0, placement.rise >>> 0);
+      this.pushZetaPose(words, placement.pose);
+      words.push(placement.ends.length);
       placement.ends.forEach((end, k) => {
-        pose(end);
+        this.pushZetaPose(words, end);
         const partner = placement.partners[k] ?? -1;
         words.push(partner < 0 ? UNJOINED_END : partner);
       });
     }
-    words.push(held.length);
-    for (const blueprint of held) {
-      words.push(blueprint.pieces.length, ...blueprint.pieces, blueprint.ends.length);
-      for (const end of blueprint.ends) pose(end);
+    this.trackInsertionsCall(INSERTIONS_PREPARE, 0, 0, words);
+  }
+
+  trackInsertions(
+    held: KernelHeldBlueprint,
+    liftable: number,
+    through: number,
+  ): ReadonlyArray<KernelCutIn> {
+    const words: number[] = [held.ends.length];
+    for (const end of held.ends) this.pushZetaPose(words, end);
+    words.push(held.pieces.length);
+    for (const { piece, placement } of held.pieces) {
+      words.push(piece);
+      this.pushZetaPose(words, placement);
     }
+    const read = this.trackInsertionsCall(INSERTIONS_QUERY, through, liftable, words);
+    const cuts: KernelCutIn[] = [];
+    for (let c = 0; c < read.count; c++) {
+      const placement = read.pose();
+      const yPlates = read.word() | 0;
+      const joins = read.word();
+      const ends = [read.word(), read.word()] as const;
+      const otherRuns = read.word();
+      const off = read.word() === 1;
+      const offStuds = read.float();
+      const line = read.pose();
+      const bypass = (read.word() | 0) as -1 | 0 | 1;
+      const replaces = Array.from({ length: read.word() }, () => read.word());
+      const offJointStuds = off ? offStuds : null;
+      cuts.push({
+        placement,
+        yPlates,
+        joins,
+        ends,
+        otherRuns,
+        offJointStuds,
+        line,
+        bypass,
+        replaces,
+      });
+    }
+    return cuts;
+  }
+
+  trackStraightThrough(liftable: number, through: number): KernelStraight | null {
+    const read = this.trackInsertionsCall(INSERTIONS_STRAIGHT, through, liftable, []);
+    const kind = read.word();
+    const studs = read.float();
+    if (kind === STRAIGHT_LEVEL) return { kind: "level", studs };
+    return kind === STRAIGHT_RAMP ? { kind: "ramp" } : null;
+  }
+
+  private pushZetaPose(words: number[], at: KernelZetaPose): void {
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const bits = BigInt.asUintN(NETWORK_COEFFICIENT_BITS, at.position[k] ?? 0n);
+      words.push(Number(bits & NETWORK_WORD_MASK), Number(bits >> NETWORK_WORD_BITS));
+    }
+    words.push(at.heading >>> 0);
+  }
+
+  private trackInsertionsCall(mode: number, through: number, liftable: number, words: number[]) {
     this.stageWords(Uint32Array.from(words));
-    const length = this.exports.brr_layout_track_cut_in(liftable, through, words.length);
-    if (length < 0) throw this.failure(length);
-    const start = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const count = this.exports.brr_layout_track_insertions(mode, through, liftable, words.length);
+    if (count < 0) throw this.failure(count);
     const memory = this.memoryWords();
-    let at = start;
+    let at = (this.exports.brr_layout_out() >>> WORD_SHIFT) + 1;
     const word = (): number => memory[at++] ?? 0;
-    const signed = (): number => word() | 0;
     const float = (): number => {
       const low = BigInt(word());
-      const high = BigInt(word());
-      CUT_IN_FLOAT.setBigUint64(0, (high << 32n) | low, true);
+      CUT_IN_FLOAT.setBigUint64(0, (BigInt(word()) << 32n) | low, true);
       return CUT_IN_FLOAT.getFloat64(0, true);
     };
-    const straightKind = word();
-    const straightStuds = float();
-    const straight: KernelStraight | null =
-      straightKind === STRAIGHT_LEVEL
-        ? { kind: "level", studs: straightStuds }
-        : straightKind === STRAIGHT_RAMP
-          ? { kind: "ramp" }
-          : null;
-    const choices: KernelCutIn[][] = [];
-    for (let blueprint = 0; blueprint < held.length; blueprint++) {
-      const cuts: KernelCutIn[] = [];
-      const count = word();
-      for (let c = 0; c < count; c++) {
-        const position: bigint[] = [];
-        for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-          const low = BigInt(word());
-          const high = BigInt(word());
-          position.push(BigInt.asIntN(64, (high << 32n) | low));
-        }
-        const heading = signed();
-        const yPlates = signed();
-        const joins = word();
-        const first = word();
-        const second = word();
-        const otherRuns = word();
-        const off = word() === 1;
-        const offStuds = float();
-        const replaced = word();
-        const replaces: number[] = [];
-        for (let r = 0; r < replaced; r++) replaces.push(word());
-        cuts.push({
-          position,
-          heading,
-          yPlates,
-          joins,
-          ends: [first, second],
-          otherRuns,
-          offJointStuds: off ? offStuds : null,
-          replaces,
-        });
-      }
-      choices.push(cuts);
-    }
-    return { straight, choices };
+    const pose = (): KernelZetaPose => {
+      const position = Array.from({ length: ZETA_COEFFICIENTS }, () => {
+        const low = BigInt(word());
+        return BigInt.asIntN(64, (BigInt(word()) << 32n) | low);
+      });
+      return { position, heading: word() | 0 };
+    };
+    return { count, word, float, pose };
   }
 
   private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
