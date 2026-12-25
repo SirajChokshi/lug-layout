@@ -65,6 +65,14 @@ it.each<[Reason, string]>([
     "Can't check it against 10264-1 Corner Garage: the shape of Brick 2 × 4 didn't load",
   ],
   [
+    reason(REASON.stayedLocked, [cottage, cottages]),
+    'My cottage stayed where it was, because layer "Cottages" is locked',
+  ],
+  [
+    reason(REASON.stayedLocked, [cottage, garage, trackPieceSubject(5, null)]),
+    "2 models and 1 track piece stayed where they were, because of locked layers",
+  ],
+  [
     reason(REASON.layerLocked, [cottages]),
     'Layer "Cottages" is locked, so nothing can be added to it',
   ],

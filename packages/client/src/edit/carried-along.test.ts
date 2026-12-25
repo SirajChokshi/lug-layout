@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
 import { BASE_LAYER_ID } from "@brr/schema/world";
 import {
   InThreadModelImporter,
@@ -140,6 +141,10 @@ async function builder(outsidePart?: string) {
       .toSorted();
   const refusal = () => editor.snapshot().selectionRefusal;
   const said = () => container.get(OUTCOMES).latest()?.text ?? null;
+  const line = () => {
+    const text = said();
+    return text === null ? null : spokenText(text);
+  };
   const layers = container.get(LAYER_SERVICE);
   return {
     editor,
@@ -154,6 +159,7 @@ async function builder(outsidePart?: string) {
     track,
     refusal,
     said,
+    line,
     layers,
     search: container.get(PLACEMENT_SEARCH),
   };
@@ -320,6 +326,126 @@ it(
       "my-fuel-pump.ldr 120,200 y9",
       "my-fuel-pump.ldr 320,0 y1",
     ]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says which model a locked layer kept back when the baseplate under it is nudged, moved to a stud, turned or dragged, and takes it along with no such note once the layer is unlocked",
+  async () => {
+    const { editor, imported, place, select, drag, standing, line, layers } = await builder();
+    const pump = await imported(PUMP, await readFile(FUEL_PUMP));
+    await place(BASEPLATE, [0, 0]);
+    const ada = layers.create("Ada", "parts");
+    if (!ada.ok) throw new Error("the layer wasn't created");
+    layers.setActiveLayer(ada.value);
+    await place(pump, [100, 100]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    layers.setLocked(ada.value, true);
+    const built = standing();
+    select(PLATE_CORNER);
+
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { standing: standing(), line: line() };
+    editor.undo(0);
+    editor.moveSelectionTo(0, 2, 0);
+    const movedTo = { standing: standing(), line: line() };
+    editor.undo(0);
+    editor.rotate(0, 1);
+    const turned = { standing: standing(), line: line() };
+    editor.undo(0);
+    drag(PLATE_CORNER, CLEAR_OF_IT);
+    const dragged = { standing: standing(), line: line() };
+    editor.undo(0);
+    const undone = standing();
+    layers.setLocked(ada.value, false);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const unlocked = { standing: standing(), line: line() };
+
+    const stayed = 'my-fuel-pump stayed where it was, because layer "Ada" is locked';
+    expect(built).toEqual(["ldraw:3811@2 0,0 y0", "my-fuel-pump.ldr 100,100 y0"]);
+    expect(nudged).toEqual({
+      standing: ["ldraw:3811@2 20,0 y0", "my-fuel-pump.ldr 100,100 y0"],
+      line: `Moved 3811 Baseplate 32 x 32, Green: ${stayed}`,
+    });
+    expect(movedTo).toEqual({
+      standing: ["ldraw:3811@2 0,40 y0", "my-fuel-pump.ldr 100,100 y0"],
+      line: `Moved 3811 Baseplate 32 x 32, Green: ${stayed}`,
+    });
+    expect(turned).toEqual({
+      standing: ["ldraw:3811@2 0,0 y0", "my-fuel-pump.ldr 100,100 y0"],
+      line: `Rotated 3811 Baseplate 32 x 32, Green: ${stayed}`,
+    });
+    expect(dragged).toEqual({
+      standing: ["ldraw:3811@2 0,800 y0", "my-fuel-pump.ldr 100,100 y0"],
+      line: `Moved 3811 Baseplate 32 x 32, Green: ${stayed}`,
+    });
+    expect(undone).toEqual(built);
+    expect(unlocked).toEqual({
+      standing: ["ldraw:3811@2 20,0 y0", "my-fuel-pump.ldr 120,100 y0"],
+      line: "Moved 2 models",
+    });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "counts what stands on a locked model with it, names no layer when two locks keep models back, names the layer of locked track, and adds nothing on a Ctrl- or Cmd-drag that leaves everything",
+  async () => {
+    const { editor, imported, place, select, drag, lay, track, said, layers } = await builder();
+    const pump = await imported(PUMP, await readFile(FUEL_PUMP));
+    await place(BASEPLATE, [0, 0]);
+    const [ada, bo, rails] = ["Ada", "Bo", "Rails"].map((name) => {
+      const made = layers.create(name, "parts");
+      if (!made.ok) throw new Error(`layer ${name} wasn't created`);
+      return made.value;
+    });
+    if (ada === undefined || bo === undefined || rails === undefined) {
+      throw new Error("a layer is missing");
+    }
+    layers.setActiveLayer(ada);
+    await place(pump, [100, 100]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    await place(pump, [100, 100]);
+    layers.setActiveLayer(bo);
+    await place(pump, [-100, 100]);
+    layers.setActiveLayer(rails);
+    lay([-160, -160], [160, -160]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    const laid = track();
+    const nudgedWith = (locked: ReadonlyArray<number>) => {
+      for (const layer of [ada, bo, rails]) layers.setLocked(layer, locked.includes(layer));
+      select([-250, 250]);
+      editor.moveSelectionBy(STUD, 0, 0);
+      const told = { detail: said()?.detail, trackStayed: track().join() === laid.join() };
+      editor.undo(0);
+      return told;
+    };
+
+    const oneLock = nudgedWith([ada]);
+    const twoLocks = nudgedWith([ada, bo]);
+    const trackLock = nudgedWith([rails]);
+    const noLock = nudgedWith([]);
+    for (const layer of [ada, bo, rails]) layers.setLocked(layer, true);
+    select([-250, 250]);
+    drag([-250, 250], [-250, 1050], true);
+    const alone = said()?.detail;
+
+    expect(laid.length).toBeGreaterThan(0);
+    expect(oneLock).toEqual({
+      detail: '2 models stayed where they were, because layer "Ada" is locked',
+      trackStayed: false,
+    });
+    expect(twoLocks).toEqual({
+      detail: "3 models stayed where they were, because of locked layers",
+      trackStayed: false,
+    });
+    expect(trackLock).toEqual({
+      detail: 'a track piece stayed where it was, because layer "Rails" is locked',
+      trackStayed: true,
+    });
+    expect(noLock).toEqual({ detail: null, trackStayed: false });
+    expect(alone).toBeNull();
   },
   TIMEOUT_MS,
 );

@@ -103,6 +103,21 @@ function standingText(subjects: ReadonlyArray<Subject>): string {
   ].join(" and ");
 }
 
+function isLayer({ kind }: Subject): boolean {
+  return kind === SUBJECT.layer;
+}
+
+function stayedText(subjects: ReadonlyArray<Subject>): string {
+  const layer = subjects.find(isLayer);
+  const stayed = subjects.filter((subject) => !isLayer(subject));
+  const where = stayed.length === 1 ? "where it was" : "where they were";
+  const lock =
+    layer === undefined
+      ? "because of locked layers"
+      : `because layer "${layer.name ?? SOMETHING}" is locked`;
+  return `${standingText(stayed)} stayed ${where}, ${lock}`;
+}
+
 const LISTED_NAMES = 3;
 
 function namesOf(subjects: ReadonlyArray<Subject>): string {
@@ -229,6 +244,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftStanding]: ({ subjects }) =>
     `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
+  [REASON.stayedLocked]: ({ subjects }) => stayedText(subjects),
   [REASON.leftOffTables]: ({ subjects }) =>
     `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
   [REASON.dragToLay]:

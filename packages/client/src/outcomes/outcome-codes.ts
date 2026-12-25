@@ -62,6 +62,7 @@ export const REASON = {
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
   leftStanding: "lug:left-standing",
+  stayedLocked: "lug:stayed-on-locked-layer",
   leftOffTables: "lug:left-off-tables",
   dragToLay: "lug:drag-to-lay",
   alreadyThereMove: "lug:already-at-position",
