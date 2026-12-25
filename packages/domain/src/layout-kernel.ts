@@ -11,6 +11,7 @@ import type { ConnectorTable } from "./connect/connector-table.ts";
 
 import type { PartInstances } from "./connect/submodel-frames.ts";
 const MODEL_TRANSFORM_FLOATS = 12;
+import { instanceRotations } from "./instance-rotations.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
@@ -23,7 +24,30 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 61;
+export function boxSeatOf<M>(
+  engine: {
+    readonly kernel: LayoutKernel;
+    readonly handle: number;
+    readonly keys: { keyOf(model: M): number };
+  },
+  model: M,
+  rot: number,
+  ray: ArrayLike<number>,
+  reach: number,
+  out: Int32Array,
+): boolean {
+  return engine.kernel.solverBoxSeat(
+    engine.handle,
+    engine.keys.keyOf(model),
+    rot,
+    ray,
+    reach,
+    null,
+    out,
+  );
+}
+
+export const LAYOUT_PROTOCOL = 62;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -95,6 +119,10 @@ const SOLVER_UNKNOWN_FAMILY_KIND = -132;
 const SOLVER_STUDS = 0;
 const SOLVER_SPARSE = 1;
 const SOLVER_CONNECTOR_WORDS = 9;
+const INSTANCE_MATRIX_FLOATS = 12;
+const ROTATION_FLOATS = 9;
+const BOX_SEAT_FLOATS = 7;
+const BOX_SEAT_WORDS = 7;
 const SOLVER_PLACED_WORDS = 7;
 const SOLVER_RANKED_WORDS = 5;
 const SOLVER_PROGRESS_IN_WORDS = 6;
@@ -892,6 +920,7 @@ export interface LayoutExports {
   readonly brr_layout_solver_new: Call;
   readonly brr_layout_solver_reach: Call;
   readonly brr_layout_solver_load: Call;
+  readonly brr_layout_solver_load_rotated: Call;
   readonly brr_layout_solver_unload: Call;
   readonly brr_layout_solver_pin: Call;
   readonly brr_layout_solver_insert: Call;
@@ -901,6 +930,7 @@ export interface LayoutExports {
   readonly brr_layout_solver_withdrawn: Call;
   readonly brr_layout_solver_restore: Call;
   readonly brr_layout_solver_revision: Call;
+  readonly brr_layout_solver_box_seat: Call;
   readonly brr_layout_solver_votes: Call;
   readonly brr_layout_solver_mates: Call;
   readonly brr_layout_solver_joins: Call;
@@ -1080,6 +1110,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_solver_new",
   "brr_layout_solver_reach",
   "brr_layout_solver_load",
+  "brr_layout_solver_load_rotated",
   "brr_layout_solver_unload",
   "brr_layout_solver_pin",
   "brr_layout_solver_insert",
@@ -1089,6 +1120,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_solver_withdrawn",
   "brr_layout_solver_restore",
   "brr_layout_solver_revision",
+  "brr_layout_solver_box_seat",
   "brr_layout_solver_votes",
   "brr_layout_solver_mates",
   "brr_layout_solver_joins",
@@ -1311,6 +1343,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_solver_new: take("brr_layout_solver_new"),
     brr_layout_solver_reach: take("brr_layout_solver_reach"),
     brr_layout_solver_load: take("brr_layout_solver_load"),
+    brr_layout_solver_load_rotated: take("brr_layout_solver_load_rotated"),
     brr_layout_solver_unload: take("brr_layout_solver_unload"),
     brr_layout_solver_pin: take("brr_layout_solver_pin"),
     brr_layout_solver_insert: take("brr_layout_solver_insert"),
@@ -1320,6 +1353,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_solver_withdrawn: take("brr_layout_solver_withdrawn"),
     brr_layout_solver_restore: take("brr_layout_solver_restore"),
     brr_layout_solver_revision: take("brr_layout_solver_revision"),
+    brr_layout_solver_box_seat: take("brr_layout_solver_box_seat"),
     brr_layout_solver_votes: take("brr_layout_solver_votes"),
     brr_layout_solver_mates: take("brr_layout_solver_mates"),
     brr_layout_solver_joins: take("brr_layout_solver_joins"),
@@ -1878,6 +1912,7 @@ export interface KernelConnectorColumns {
   readonly shape: Uint16Array;
   readonly instanceStart: Int32Array;
   readonly transient: boolean;
+  readonly trackHeading?: object;
 }
 
 export type KernelWithdrawn<T> = readonly [
@@ -4752,8 +4787,23 @@ export class LayoutKernel {
       words[w++] = model.shape[i] ?? 0;
     }
     for (let k = 0; k <= instances; k++) words[w++] = model.instanceStart[k] ?? 0;
+    const matrices = instanceRotations(model);
+    const rotations = this.stageFloats(instances * ROTATION_FLOATS);
+    const floats = this.floatView;
+    for (let k = 0; k < instances; k++) {
+      const from = k * INSTANCE_MATRIX_FLOATS;
+      const to = rotations + k * ROTATION_FLOATS;
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          floats[to + r * 3 + c] =
+            matrices.length >= from + INSTANCE_MATRIX_FLOATS
+              ? (matrices[from + r * 4 + c] ?? 0)
+              : Number(r === c);
+        }
+      }
+    }
     this.solver(
-      this.exports.brr_layout_solver_load(
+      this.exports.brr_layout_solver_load_rotated(
         handle,
         lowHalf(part),
         highHalf(part),
@@ -4852,6 +4902,35 @@ export class LayoutKernel {
 
   solverRevision(handle: number): number {
     return this.solver(this.exports.brr_layout_solver_revision(handle));
+  }
+
+  solverBoxSeat(
+    handle: number,
+    part: number,
+    rot: number,
+    ray: ArrayLike<number>,
+    reach: number,
+    skipOwner: number | null,
+    out: Int32Array,
+  ): boolean {
+    const at = this.stageFloats(BOX_SEAT_FLOATS);
+    const floats = this.floatView;
+    for (let k = 0; k < 6; k++) floats[at + k] = ray[k] ?? 0;
+    floats[at + 6] = reach;
+    const found = this.solver(
+      this.exports.brr_layout_solver_box_seat(
+        handle,
+        lowHalf(part),
+        highHalf(part),
+        rot,
+        skipOwner ?? 0,
+        skipOwner === null ? 0 : 1,
+      ),
+    );
+    if (found !== 1) return false;
+    const from = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    out.set(this.memoryInts().subarray(from, from + BOX_SEAT_WORDS));
+    return true;
   }
 
   solverVotes(handle: number, part: number, pose: KernelPose, which: number): number {
