@@ -262,13 +262,8 @@ import {
   type SupportedPiece,
   type TrackDragView,
 } from "./track-drag.ts";
-import {
-  NO_SEAT_OWNER,
-  OBSTACLE_RECT_FLOATS,
-  cellKey,
-  seatOwner,
-  type StudSeats,
-} from "./track-obstacles.ts";
+import { TrackRampInputs } from "./track-ramp-inputs.ts";
+import { OBSTACLE_RECT_FLOATS, cellKey, type StudSeats } from "./track-obstacles.ts";
 import {
   PLACED_STUD_FLOATS,
   STUD_SECTION_CODE,
@@ -550,6 +545,7 @@ const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
+
 const HELD_VERDICT_CHECKS = 2 ** 30;
 const NO_LIFTS: ReadonlyArray<number> = [];
 const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
@@ -913,6 +909,8 @@ export interface RampEndRest {
   readonly rows: ReadonlyArray<Int32Array>;
   readonly points: ReadonlyArray<Float64Array>;
   readonly restPoints: Float64Array;
+  readonly poses: ReadonlyArray<Pose16>;
+  readonly ends: ReadonlyArray<number>;
   readonly xLdu: number;
   readonly zLdu: number;
 }
@@ -923,12 +921,12 @@ interface RampEndDraft {
   readonly held: Int32Array[];
   readonly rows: Int32Array[];
   readonly points: Float64Array[];
+  readonly poses: Pose16[];
+  readonly ends: number[];
   readonly yPlates: number;
   readonly xLdu: number;
   readonly zLdu: number;
 }
-
-const NO_REST_POINTS = new Float64Array(0);
 
 export type StudSeatProbe = (cellX: number, cellZ: number, baseLdu: number) => boolean;
 export type StudTakeProbe = (x16: number, z16: number, y16: number, maleShape: number) => boolean;
@@ -2080,7 +2078,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly ownerBox = new Float64Array(PIECE_BOX_FLOATS);
   private readonly headingOutlines = new Map<number, HeadingOutline>();
   private readonly joinedOwners: number[] = [];
-  private readonly coveringFlatTops: number[] = [];
   private readonly carriedJoinOwners = new OwnerList();
   private readonly heldPieceOwners = new OwnerList();
   private readonly heldTurnEnds = new WeakMap<HeldTrackTurn, HeldTurnEnds>();
@@ -2246,8 +2243,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private newOpenEndsFor: TrackInsertion | null = null;
   private newOpenEndsCount = 0;
   private drag: TrackDrag | null = null;
-  private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
+  private lastSolveMs = 0;
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private joinViews: { readonly graph: TrackGraph | null; readonly joins: TrackJoinView[] } = {
@@ -3667,6 +3664,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       level ? (field, blocker) => this.smartSkip(field, blocker, smart.liftRefusal) : null,
       this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
+    this.drag.armRamps(this.armRamp);
   }
 
   private readonly clearedFor = new WeakMap<DragField, SupportSite["clears"]>();
@@ -3690,6 +3688,43 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         skips,
       );
   }
+
+  private readonly rampInputs = new TrackRampInputs();
+  private rampKitOf: StrokeRouter | null = null;
+  private rampSupportOf: TrackSupport | null = null;
+
+  private rampKit(): void {
+    const { router, kit } = this.active;
+    const engine = this.kernelClosures().engine;
+    const handle = router.kitHandle(engine);
+    const support = this.support;
+    if (!support) return;
+    if (this.rampKitOf === router && this.rampSupportOf === support) return;
+    this.rampKitOf = router;
+    this.rampSupportOf = support;
+    const parts = this.pieces.map((piece, catalogIndex) => {
+      const part = this.byCatalogIndex.get(catalogIndex);
+      return {
+        catalogIndex,
+        partFrame: piece.partFrame,
+        connectors: part?.def.connectors ?? [],
+        origins: support.undersideOrigins(catalogIndex),
+      };
+    });
+    this.rampInputs.useKit({
+      engine,
+      kit: handle,
+      moves: [kit.straight, kit.left, kit.right],
+      parts,
+      partOf: (move) => this.movePart(move).catalogIndex,
+    });
+  }
+
+  private readonly armRamp = (field: DragField, target: number | null): void => {
+    this.rampKit();
+    const toward = target === null ? this.heightPlates : this.endHeight(target);
+    this.rampInputs.arm(this.bands, field, this.dragPlates, toward, this.risePerPiece);
+  };
 
   private clearsModel(
     field: DragField,
@@ -4559,11 +4594,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const studs = this.placementStuds(placement);
     const xStuds = studs[0] ?? 0;
     const zStuds = studs[1] ?? 0;
-    const holders = this.rampEndHolders(part, placement, yPlates, rise);
-    const skipping =
-      holders.size === 0
-        ? this.skippedIds(field, moving, movingOwners)
-        : field.ownedIds(moving, new Set([...movingOwners, ...holders]));
+    const skipping = this.skippedIds(field, moving, movingOwners);
     const blocker =
       rise === 0
         ? this.meetingBlocker(
@@ -4578,11 +4609,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
             joined,
             skipping,
           )
-        : field.clearance.blockerExcept(
+        : this.rampBlocker(
+            field,
+            catalogIndex,
+            placement,
+            yPlates,
+            rise,
             outline,
             box,
-            xStuds * STUD_LDU,
-            zStuds * STUD_LDU,
             joined,
             skipping,
           );
@@ -4611,61 +4645,47 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return joined;
   }
 
-  private rampEndHolders(
-    part: KitPart,
+  private rampBlocker(
+    field: DragField,
+    catalogIndex: number,
     placement: Pose16,
     yPlates: number,
     rise: number,
-  ): ReadonlySet<number> {
-    const support = this.support;
-    if (!support || rise === 0) return NO_OWNERS;
-    const holders = new Set<number>();
-    const ends = part.def.connectors.length;
-    const { catalogIndex } = part;
-    const { partFrame } = part.piece;
-    for (let c = 0; c < ends; c++) {
-      const plates = c === RAMP_HIGH_END ? yPlates + rise : yPlates;
-      const pose = this.connectorPose(catalogIndex, placement, c);
-      const studs = zeta16ToStuds(pose.position);
-      const end = { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: pose.heading };
-      this.rampEndRowHeld(
-        this.bands.laying(plates, plates),
-        support.endRowCells(catalogIndex, partFrame, placement, end),
-        support.endRowPoints(catalogIndex, partFrame, placement, end),
-        holders,
+    outline: Float64Array,
+    box: Float64Array,
+    joined: ArrayLike<number>,
+    skipping: ArrayLike<number>,
+  ): number {
+    const studs = this.placementStuds(placement);
+    const x = (studs[0] ?? 0) * STUD_LDU;
+    const z = (studs[1] ?? 0) * STUD_LDU;
+    const skips = this.rampSkips;
+    skips.clear();
+    skips.pushAll(skipping);
+    this.rampKit();
+    for (;;) {
+      const blocker = field.clearance.blockerExcept(
+        outline,
+        box,
+        x,
+        z,
+        joined,
+        skips.ids,
+        skips.length,
       );
+      const owner = field.ownerOf(blocker);
+      if (
+        owner === NO_OBSTACLE ||
+        !this.rampInputs.rests(this.bands, field, blocker, catalogIndex, placement, yPlates, rise)
+      ) {
+        return blocker;
+      }
+      skips.push(blocker);
+      field.pushOwnerIds(owner, skips);
     }
-    return holders;
   }
 
-  private rampEndRowHeld(
-    { seats, field }: LayingBand,
-    row: ArrayLike<number>,
-    points: ArrayLike<number>,
-    holders: Set<number> | null,
-  ): boolean {
-    let held = false;
-    for (let i = 0; i < row.length; i += 2) {
-      const key = cellKey(row[i] ?? 0, row[i + 1] ?? 0);
-      if (!seats.has(key)) continue;
-      if (holders === null) return true;
-      held = true;
-      const owner = seatOwner(seats, key);
-      if (owner !== NO_SEAT_OWNER) holders.add(owner);
-    }
-    const covering = this.coveringFlatTops;
-    for (let i = 0; i < points.length; i += 2) {
-      field.flatTops.coveringIds(points[i] ?? 0, points[i + 1] ?? 0, covering);
-      if (covering.length === 0) continue;
-      if (holders === null) return true;
-      held = true;
-      for (let k = 0; k < covering.length; k++) {
-        const owner = field.flatTopOwner(covering[k] ?? NO_OBSTACLE);
-        if (owner !== NO_OBSTACLE) holders.add(owner);
-      }
-    }
-    return held;
-  }
+  private readonly rampSkips = new ObstacleSkips();
 
   private joinedAt(
     field: Pick<DragField, "pieceOwner">,
@@ -5856,9 +5876,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         skips.length,
       );
       const heading = placed.placement.heading;
-      if (!this.clearsModel(field, blocker, part, xStuds, zStuds, heading, startPlates, skips)) {
+      if (this.clearsModel(field, blocker, part, xStuds, zStuds, heading, startPlates, skips)) {
+        continue;
+      }
+      const owner = field.ownerOf(blocker);
+      this.rampKit();
+      if (
+        owner === NO_OBSTACLE ||
+        !this.rampInputs.rests(
+          this.bands,
+          field,
+          blocker,
+          part.catalogIndex,
+          placed.placement,
+          heights.yPlates[0] ?? startPlates,
+          heights.rise[0] ?? 0,
+        )
+      ) {
         return field.describe(blocker);
       }
+      field.pushOwnerIds(owner, skips);
+      skips.push(blocker);
     }
   }
 
@@ -6518,6 +6556,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   cancelDrag(): void {
     this.drag = null;
+    this.rampInputs.disarm();
     this.active.closures.cancel();
   }
 
@@ -6553,6 +6592,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const run = this.dragRun();
     const route = this.drag?.route();
     this.drag = null;
+    this.rampInputs.disarm();
     if (!route) return NOTHING_LAID;
     const { closure, withheld } = route;
     if (run?.refusal) return { ...NOTHING_LAID, refusal: run.refusal, blocked: run.blocked };
@@ -7369,7 +7409,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         studlessTops,
       );
       if (bare > 0) hanging++;
-      if (bare < support.antiStudCount(catalogIndex)) resting++;
+      if (bare < support.undersideOrigins(catalogIndex).length / 2) resting++;
     }
     return resting > 0 ? hanging : 0;
   }
@@ -8462,6 +8502,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           held: [],
           rows: [],
           points: [],
+          poses: [],
+          ends: [],
           yPlates,
           ...end,
         };
@@ -8470,11 +8512,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         draft.held.push(support.antiStudCells(at.piece, part.piece.partFrame, at.pose));
         draft.rows.push(support.endRowCells(at.piece, part.piece.partFrame, at.pose, end));
         draft.points.push(support.endRowPoints(at.piece, part.piece.partFrame, at.pose, end));
+        draft.poses.push(at.pose);
+        draft.ends.push(c);
         drafts.set(key, draft);
       }
     }
     return [...drafts.values()].map(
-      ({ indices, catalogIndices, held, rows, points, yPlates, xLdu, zLdu }) => ({
+      ({ indices, catalogIndices, held, rows, points, poses, ends, yPlates, xLdu, zLdu }) => ({
         indices,
         catalogIndices,
         yPlates,
@@ -8482,6 +8526,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         heldAntiStuds: joinedCells(held),
         rows,
         points,
+        poses,
+        ends,
         restPoints: joinedPoints(points),
         xLdu,
         zLdu,
@@ -8490,10 +8536,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   rampEndSeated(rest: RampEndRest): boolean {
-    const band = this.bands.laying(rest.yPlates, rest.yPlates);
-    return rest.rows.every((row, k) =>
-      this.rampEndRowHeld(band, row, rest.points[k] ?? NO_REST_POINTS, null),
-    );
+    this.rampKit();
+    return rest.poses.every((pose, k) => {
+      const catalogIndex = rest.catalogIndices[k];
+      const end = rest.ends[k];
+      return (
+        catalogIndex !== undefined &&
+        end !== undefined &&
+        this.rampInputs.endSeated(this.bands, catalogIndex, pose, end, rest.yPlates)
+      );
+    });
   }
 
   raisedCount(): number {

@@ -95,6 +95,8 @@ pub struct Tracks {
     pub(crate) seam_of_kit: Vec<Option<u32>>,
     pub(crate) seams: Vec<SeamLine>,
     pub(crate) siding_drag: bool,
+    pub(crate) ramps: lug_engine::track::ramp_rest::RampScene,
+    pub(crate) ramp_covering: Vec<i32>,
 }
 
 pub(crate) fn taken<T>(
