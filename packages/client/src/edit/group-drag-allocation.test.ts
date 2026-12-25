@@ -6,27 +6,22 @@ import {
   type PlacementPose,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
-import { Session } from "node:inspector/promises";
 import { expect, it } from "vitest";
-import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { translated } from "./group-transform.ts";
 import { posedBox } from "./placed-chunks.ts";
+import { allocatingStacks } from "./allocating-stacks.test-support.ts";
 import {
+  BASEPLATE_LDU,
+  centreOf,
+  displayBase,
   importUsersBricks,
+  placeAt,
+  siteOf,
   startAimedEditor,
-  type AimedBackend,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
-const COLUMNS = 3;
-const BASEPLATE_LDU = 640;
-const BASEPLATES_ACROSS = 4;
-const BASEPLATES_DEEP = 2;
-const SPACING_X_LDU = 2800;
-const SPACING_Z_LDU = 1400;
-const BASE_CENTRE_X_LDU = 960;
-const BASE_CENTRE_Z_LDU = 320;
 const BRICK_ON = [0, 4];
 const MY_BRICK = "my-red-brick.ldr";
 const STUD_LDU = 20;
@@ -47,44 +42,10 @@ const AIM_WINDOWS = { windowCalls: 1000, warmWindows: 20, windows: 7 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
-const PROFILED_MOVES = 400;
-const ALLOCATION_SAMPLING_BYTES = 256;
-const ALLOCATING_STACKS = 8;
-const FRAMES_PER_STACK = 5;
+const MOVE_SAMPLING = { calls: 400, samplingBytes: 256, framesPerStack: 5, subject: null };
 const NO_FRAMES: ReadonlyArray<string> = [];
 const POSE_SHAPE_TAGS = ["first", "second", "third", "fourth", "fifth"];
 const HALF_LDU = 0.5;
-
-function displayBase(k: number): ReadonlyArray<string> {
-  const lines: string[] = [];
-  for (let i = 0; i < BASEPLATES_ACROSS; i++) {
-    for (let j = 0; j < BASEPLATES_DEEP; j++) {
-      lines.push(
-        `1 ${k + 1} ${i * BASEPLATE_LDU} 0 ${j * BASEPLATE_LDU} 1 0 0 0 1 0 0 0 1 3811.dat`,
-      );
-    }
-  }
-  return lines;
-}
-
-function siteOf(k: number): { readonly x: number; readonly z: number } {
-  return {
-    x: ((k % COLUMNS) - 1) * SPACING_X_LDU,
-    z: (Math.floor(k / COLUMNS) - 1) * SPACING_Z_LDU,
-  };
-}
-
-function centreOf(k: number): { readonly x: number; readonly z: number } {
-  const site = siteOf(k);
-  return { x: site.x + BASE_CENTRE_X_LDU, z: site.z + BASE_CENTRE_Z_LDU };
-}
-
-async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
-  await chosen(editor, item);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-}
 
 async function holdingMyNineBases() {
   const { editor, backend, solver } = await startAimedEditor();
@@ -131,62 +92,12 @@ async function holdingMyNineBases() {
   };
 }
 
-interface AllocationNode {
-  readonly selfSize: number;
-  readonly callFrame: {
-    readonly functionName: string;
-    readonly url: string;
-  };
-  readonly children: ReadonlyArray<AllocationNode>;
-}
-
 function isQuiet(window: HeapAllocation): boolean {
   return (
     window.young === QUIET_WINDOW.young &&
     window.old === QUIET_WINDOW.old &&
     window.collections === QUIET_WINDOW.collections
   );
-}
-
-function frameName({ callFrame }: AllocationNode): string {
-  const file = callFrame.url.slice(callFrame.url.lastIndexOf("/") + 1);
-  return `${callFrame.functionName || "(anonymous)"} (${file})`;
-}
-
-function allocatingStacks(
-  node: AllocationNode,
-  callers: ReadonlyArray<string>,
-  out: Map<string, number>,
-): void {
-  const stack = [frameName(node), ...callers].slice(0, FRAMES_PER_STACK);
-  if (node.selfSize > 0) {
-    const key = stack.join(" < ");
-    out.set(key, (out.get(key) ?? 0) + node.selfSize);
-  }
-  for (const child of node.children) allocatingStacks(child, stack, out);
-}
-
-async function topAllocatingFrames(
-  move: () => void,
-  moves: number,
-): Promise<ReadonlyArray<string>> {
-  const session = new Session();
-  session.connect();
-  await session.post("HeapProfiler.enable");
-  await session.post("HeapProfiler.startSampling", {
-    samplingInterval: ALLOCATION_SAMPLING_BYTES,
-    includeObjectsCollectedByMajorGC: true,
-    includeObjectsCollectedByMinorGC: true,
-  });
-  for (let call = 0; call < moves; call++) move();
-  const { profile } = await session.post("HeapProfiler.stopSampling");
-  session.disconnect();
-  const stacks = new Map<string, number>();
-  allocatingStacks(profile.head, [], stacks);
-  return [...stacks]
-    .toSorted((a, b) => b[1] - a[1])
-    .slice(0, ALLOCATING_STACKS)
-    .map(([stack, bytes]) => `${(bytes / moves).toFixed(1)} B a move: ${stack}`);
 }
 
 function poseOfAnotherShape<P extends PlacementPose>(pose: P, tag: string): P {
@@ -263,7 +174,7 @@ it(
     };
     const allocatingFrames = windows.every(isQuiet)
       ? NO_FRAMES
-      : await topAllocatingFrames(move, PROFILED_MOVES);
+      : await allocatingStacks(move, MOVE_SAMPLING);
 
     expect({ ...reading, allocatingFrames }).toEqual({
       holeWorldStarted: true,

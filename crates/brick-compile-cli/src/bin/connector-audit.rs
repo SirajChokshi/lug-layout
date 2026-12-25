@@ -15,11 +15,11 @@ use brick_extract::{
 };
 use brick_ldraw::ldraw::{parse, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
-use brick_ldraw::model::{bake_model, official_reference};
+use brick_ldraw::model::{bake_model_with, official_reference, BakeOptions};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{self, identifies};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{dot, norm, origin, sub, unit};
+use brick_math::vec3::{dot, norm, normalized, origin, sub};
 use serde_json::{json, Value};
 
 const SAME_LDU: f64 = 0.01;
@@ -127,7 +127,7 @@ fn poses(connector: &Connector) -> Vec<Pose> {
     let offsets = connector
         .grid
         .map_or_else(|| vec![[0.0; 3]], |g| g.offsets());
-    let axis = unit(column(&connector.placement, 1));
+    let axis = normalized(column(&connector.placement, 1));
     offsets
         .into_iter()
         .map(|o| Pose {
@@ -147,7 +147,7 @@ fn gender_of(connector: &Connector) -> Option<Gender> {
 
 fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
     let origin = y_up_point(origin(at));
-    let up = unit(y_up_point(column(at, 1))).map(|c| -c);
+    let up = normalized(y_up_point(column(at, 1))).map(|c| -c);
     connectors.iter().any(|connector| {
         let Shape::Cylinder { gender, .. } = &connector.shape else {
             return false;
@@ -171,7 +171,7 @@ fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
 
 fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
     let origin = y_up_point(origin(at));
-    let along = unit(y_up_point(column(at, 1)));
+    let along = normalized(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(f.origin, origin);
         f.sections.iter().any(|s| s.code == 1)
@@ -182,7 +182,7 @@ fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 
 fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
     let origin = y_up_point(origin(at));
-    let along = unit(y_up_point(column(at, 1)));
+    let along = normalized(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(origin, f.origin);
         let off_axis = norm(sub(v, f.axis.map(|c| c * dot(v, f.axis))));
@@ -195,7 +195,7 @@ fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 
 fn on_tube_axis(at: &Affine, face: &MatingFace) -> bool {
     let origin = y_up_point(origin(at));
-    let along = unit(y_up_point(column(at, 1)));
+    let along = normalized(y_up_point(column(at, 1)));
     let v = sub(face.origin, origin);
     face.gender == Gender::Female
         && dot(face.axis, along).abs() >= 1.0 - PARALLEL
@@ -443,7 +443,7 @@ struct Worldly {
 fn to_world(matrix: &Affine, face: &MatingFace) -> (Vec3, Vec3) {
     let origin = matrix.apply(face.origin);
     let tip = matrix.apply([0, 1, 2].map(|k| face.origin[k] + face.axis[k]));
-    (origin, unit(sub(tip, origin)))
+    (origin, normalized(sub(tip, origin)))
 }
 
 fn omr_tube_check(
@@ -468,7 +468,14 @@ fn omr_tube_check(
     let mut by_part: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     for model_path in &models {
         let source = fs::read_to_string(model_path).map_err(|e| e.to_string())?;
-        let baked = bake_model(&source).map_err(|e| format!("{}: {e}", model_path.display()))?;
+        let baked = bake_model_with(
+            &source,
+            BakeOptions {
+                flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                ..BakeOptions::default()
+            },
+        )
+        .map_err(|e| format!("{}: {e}", model_path.display()))?;
         let mut studs: Vec<Worldly> = Vec::new();
         let mut candidates: Vec<(Worldly, bool, String, Vec3)> = Vec::new();
         let mut seen_candidates: std::collections::HashSet<(usize, [i64; 3])> =

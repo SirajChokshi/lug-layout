@@ -34,8 +34,8 @@ use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
-    UndrawnSections,
+    bake_model_with, official_reference, submodel_index, AuthoredColumns, BakeOptions,
+    ModelInstance, RationalText, UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -653,7 +653,7 @@ fn run(args: &Args) -> Result<(), String> {
         },
         &mut files,
     )?;
-    let library = FsLibrary { files };
+    let mut library = FsLibrary { files };
     let palette = read_json(&args.palette)?;
     let unofficial_allowlist = strings(&palette, "unofficialAllowlist")?;
     let primitive_table = read_json(&args.primitives)?;
@@ -672,7 +672,7 @@ fn run(args: &Args) -> Result<(), String> {
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
     };
-    let part_options = CompileOptions {
+    let mut part_options = CompileOptions {
         lod: args.lod,
         stud_primitives: stud_primitives.clone(),
         unofficial_allowlist: unofficial_allowlist.clone(),
@@ -682,7 +682,8 @@ fn run(args: &Args) -> Result<(), String> {
     fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
     let ldconfig = library
         .source(LDCONFIG)
-        .ok_or("LDConfig.ldr is missing from the LDraw library")?;
+        .ok_or("LDConfig.ldr is missing from the LDraw library")?
+        .to_string();
     let geometry = read_json(&args.geometry)?;
     let rail_texts = rail_head_texts(&geometry)?;
     let compiler = json!({
@@ -699,11 +700,27 @@ fn run(args: &Args) -> Result<(), String> {
     let table_depth = geometry["tablePlane"]["depthBelowTopLdu"]
         .as_f64()
         .ok_or("geometry.tablePlane.depthBelowTopLdu must be a number")?;
+    let mut unofficial_allowlist = unofficial_allowlist;
+    let errata = read_errata(&args.omr_errata)?;
+    for entry in palette["models"].as_array().cloned().unwrap_or_default() {
+        let model = palette_model(&entry, &args.omr, &args.fixtures, &errata)?;
+        for (section, part) in
+            brick_ldraw::model::path_sources(&model.text, brick_compile_cli::flexible_donors())
+        {
+            let official = official_reference(&section);
+            let path = format!("parts/{}", official.replace('\\', "/"));
+            if !unofficial_allowlist.contains(&path) {
+                unofficial_allowlist.push(path.clone());
+                part_options.unofficial_allowlist.push(path.clone());
+            }
+            library.files.insert(path, part);
+        }
+    }
     let mut baker = ModelBaker::new(
         &library,
         stud_primitives.clone(),
         unofficial_allowlist,
-        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -800,17 +817,17 @@ fn run(args: &Args) -> Result<(), String> {
     }
 
     let rails = rail_heads(&rail_texts)?;
-    if parse_ldconfig(ldconfig).is_empty() {
+    if parse_ldconfig(&ldconfig).is_empty() {
         return Err("LDConfig.ldr is missing or has no !COLOUR lines".into());
     }
 
-    let errata = read_errata(&args.omr_errata)?;
     let mut models = Vec::new();
     for entry in palette["models"].as_array().cloned().unwrap_or_default() {
         let model = palette_model(&entry, &args.omr, &args.fixtures, &errata)?;
         let (name, file, options) = (model.name, model.file, model.options);
         let (text, applied_errata) = (model.text, model.errata);
         let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
+        let paths = brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors());
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         let mut not_drawn: Vec<Value> = Vec::new();
         let mut used: HashSet<String> = HashSet::new();
@@ -840,6 +857,9 @@ fn run(args: &Args) -> Result<(), String> {
                     .map(|(color, count)| json!({ "color": color, "instances": count }))
                     .collect();
                 not_drawn.push(json!({ "section": part.inline, "kind": "customPart", "instances": instances, "colors": colors, "reason": reason }));
+                continue;
+            }
+            if paths.contains_key(&part.inline) {
                 continue;
             }
             let comparison = compare_inline_part(&library, &text, &part.inline, &part.official)
@@ -914,6 +934,14 @@ fn run(args: &Args) -> Result<(), String> {
                     let shape =
                         with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
                     pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
+                    let mut summary = summary;
+                    if let Some(source) = instance
+                        .inline
+                        .as_ref()
+                        .and_then(|inline| paths.get(inline))
+                    {
+                        summary["flexibleHeader"] = json!(source);
+                    }
                     part_index.insert(instance.part.clone(), parts.len());
                     parts.push(summary);
                     shapes.push(shape);
@@ -1086,6 +1114,32 @@ fn run(args: &Args) -> Result<(), String> {
         if !not_drawn.is_empty() {
             model["notDrawn"] = json!(not_drawn);
         }
+        if !baked.lsynth.labels.is_empty() {
+            let mut drawn_at = 0usize;
+            let mut elements: Vec<Vec<usize>> = vec![Vec::new(); baked.lsynth.labels.len()];
+            for (index, element) in baked.lsynth.instance_element.iter().enumerate() {
+                if !drawn_mask.get(index).copied().unwrap_or(false) {
+                    continue;
+                }
+                if let Ok(element) = usize::try_from(*element) {
+                    elements[element].push(drawn_at);
+                }
+                drawn_at += 1;
+            }
+            model["lsynth"] = json!(baked
+                .lsynth
+                .labels
+                .iter()
+                .enumerate()
+                .map(|(element, label)| json!({
+                    "label": label,
+                    "color": baked.lsynth.colors[element],
+                    "unverified": baked.lsynth.unverified[element],
+                    "provenance": baked.lsynth.provenance[element],
+                    "instances": elements[element],
+                }))
+                .collect::<Vec<_>>());
+        }
         if let Some(issue) = vehicle_issue {
             model["vehicleIssue"] = json!(issue);
         }
@@ -1159,7 +1213,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         third_party_options.unofficial_allowlist.clone(),
-        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -1239,12 +1293,12 @@ fn run(args: &Args) -> Result<(), String> {
         fs::write(args.out.join(file), text).map_err(|e| format!("{file}: {e}"))?;
     }
 
-    let ldconfig_header = parse_ldraw(ldconfig).header;
+    let ldconfig_header = parse_ldraw(&ldconfig).header;
     credits.insert(
         LDCONFIG.to_string(),
         credit(&ldconfig_header.name, &ldconfig_header),
     );
-    let colors = ldconfig_colors_json(ldconfig)?;
+    let colors = ldconfig_colors_json(&ldconfig)?;
 
     let manifest = json!({
         "unit": "LDU",

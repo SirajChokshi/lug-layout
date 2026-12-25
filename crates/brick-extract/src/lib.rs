@@ -7,6 +7,7 @@ mod covered;
 mod depth_bands;
 pub mod ends;
 mod geometry_copy;
+pub mod grouped_balls;
 mod inferred;
 mod meta;
 mod primitive;
@@ -14,6 +15,7 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod spheres;
 pub mod technic;
 
 use std::collections::{HashMap, HashSet};
@@ -404,6 +406,8 @@ fn anchor_keys(connector: &Connector) -> Vec<SlotKey> {
     slots(connector).into_iter().map(SlotKey::Anchor).collect()
 }
 
+const SPHERE_POLARITY: u8 = 2;
+
 fn face_polarity(gender: Gender) -> u8 {
     match gender {
         Gender::Male => 0,
@@ -412,7 +416,15 @@ fn face_polarity(gender: Gender) -> u8 {
 }
 
 fn face_slot(face: &MatingFace) -> Slot {
-    slot_at(face_polarity(face.gender), face.origin, face.axis)
+    let polarity = face_polarity(face.gender);
+    if !records::sphere(face) {
+        return slot_at(polarity, face.origin, face.axis);
+    }
+    let mut slot = slot_at(SPHERE_POLARITY + polarity, face.origin, face.axis);
+    if let Slot::Lattice { axis, .. } = &mut slot {
+        *axis = 0;
+    }
+    slot
 }
 
 fn entrance_slot(origin: Vec3) -> Slot {
@@ -509,7 +521,19 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
     }
 
     pub fn extract(&mut self, path: &str) -> Extraction {
+        if self.shadow.is_path_part(path) {
+            return Extraction {
+                connectors: Vec::new(),
+                suppressed: Vec::new(),
+                off_lattice: Vec::new(),
+                curated: false,
+                issues: Vec::new(),
+                withheld: Vec::new(),
+            };
+        }
         let mut extraction = self.shadow.snaps(path);
+        self.inferred
+            .promote_grouped_balls(path, &mut extraction.connectors);
         let (primitive, issues) = self.primitives.connectors(path);
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);
@@ -529,7 +553,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             .iter()
             .filter_map(|c| mating_faces(c).ok())
             .flatten()
-            .filter(|face| face.gender == Gender::Female)
+            .filter(|face| face.gender == Gender::Female && !records::sphere(face))
             .map(|face| entrance_slot(face.origin))
             .collect();
         extraction

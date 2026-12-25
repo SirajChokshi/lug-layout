@@ -9,7 +9,7 @@ use crate::ray::{Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;
-use brick_math::vec3::{cross, dot, sub, unit};
+use brick_math::vec3::{cross, dot, normalized, sub};
 
 const FLOAT_ERROR_BOUND_LDU: f64 = 1e-6;
 const SAME_POSE_BOUND_LDU: f64 = 1e-9;
@@ -575,11 +575,11 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
             return false;
         };
         let [a, b, c] = self.model.solids[placed.part].tree_points[slide.triangle];
-        let normal = unit(cross(sub(b, a), sub(c, a)));
+        let normal = normalized(cross(sub(b, a), sub(c, a)));
         if dot(normal, delta).abs() > SAME_POSE_BOUND_LDU {
             return false;
         }
-        let inward = [sub(c, b), sub(a, c), sub(b, a)].map(|edge| unit(cross(normal, edge)));
+        let inward = [sub(c, b), sub(a, c), sub(b, a)].map(|edge| normalized(cross(normal, edge)));
         (0..3).all(|k| {
             slide.clearance.edges[k] + dot(inward[k], delta) >= 0.0
                 && slide.clearance.low[k] + delta[k] >= 0.0

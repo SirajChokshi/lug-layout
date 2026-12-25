@@ -6,7 +6,7 @@ use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::trig::{cos, sin};
-use brick_math::vec3::{cross, dot, sub, unit};
+use brick_math::vec3::{cross, dot, normalized, sub};
 
 const DIRECTIONS: usize = 64;
 const ARMS: usize = 4;
@@ -51,7 +51,7 @@ fn across(direction: Vec3) -> (Vec3, Vec3) {
                 .total_cmp(&dot(*b, direction).abs())
         })
         .unwrap_or(basis[0]);
-    let first = unit(sub(seed, direction.map(|c| c * dot(seed, direction))));
+    let first = normalized(sub(seed, direction.map(|c| c * dot(seed, direction))));
     (first, cross(direction, first))
 }
 

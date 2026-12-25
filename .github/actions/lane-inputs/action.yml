@@ -55,7 +55,8 @@ runs:
         pnpm install --frozen-lockfile
         tasks=(build shadow-library:check library-connectors:records library-connectors:extractor)
         pnpm turbo run "${tasks[@]}" --filter=@brr/asset-pipeline
-        pnpm --silent exec turbo run "${tasks[@]}" --filter=@brr/asset-pipeline --dry=json | node tools/verify/src/prune-turbo-cache.ts .turbo/cache
+        pnpm --silent exec turbo run "${tasks[@]}" --filter=@brr/asset-pipeline --dry=json > "$RUNNER_TEMP/turbo-dry-run.json"
+        node tools/verify/src/prune-turbo-cache.ts .turbo/cache "$RUNNER_TEMP/turbo-dry-run.json"
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:

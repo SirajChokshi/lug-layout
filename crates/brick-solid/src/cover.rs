@@ -35,7 +35,7 @@ use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
 use brick_math::units;
-use brick_math::vec3::{dot, origin, sub, unit};
+use brick_math::vec3::{dot, normalized, origin, sub};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const PLATE_LDU: f64 = units::PLATE_LDU as f64;
@@ -317,8 +317,8 @@ impl StudFrame {
         StudFrame {
             base: origin(matrix),
             up: up_of(matrix),
-            across: unit([matrix.m[0], matrix.m[4], matrix.m[8]]),
-            along: unit([matrix.m[2], matrix.m[6], matrix.m[10]]),
+            across: normalized([matrix.m[0], matrix.m[4], matrix.m[8]]),
+            along: normalized([matrix.m[2], matrix.m[6], matrix.m[10]]),
         }
     }
 
@@ -362,7 +362,7 @@ impl StudFrame {
             if dot(flat, flat) < HIT_EPSILON {
                 continue;
             }
-            let flat = unit(flat);
+            let flat = normalized(flat);
             if radials.iter().all(|r| dot(*r, flat) < UPRIGHT_COSINE) {
                 radials.push(flat);
             }
@@ -473,7 +473,7 @@ fn rotation_bits(matrix: &Affine) -> [u64; 9] {
 }
 
 fn up_of(matrix: &Affine) -> Vec3 {
-    unit([matrix.m[1], matrix.m[5], matrix.m[9]])
+    normalized([matrix.m[1], matrix.m[5], matrix.m[9]])
 }
 
 fn inverse(matrix: &Affine) -> Option<Affine> {
@@ -1695,7 +1695,7 @@ mod tests {
                     min + (max - min) * (draws.unit() * 1.2 - 0.1)
                 });
                 let random = (0..EXTRA_DIRECTIONS)
-                    .map(|_| unit([0, 1, 2].map(|_| draws.unit() * 2.0 - 1.0)));
+                    .map(|_| normalized([0, 1, 2].map(|_| draws.unit() * 2.0 - 1.0)));
                 let directions: Vec<Vec3> = enclosure_directions()
                     .into_iter()
                     .chain([DOWN])

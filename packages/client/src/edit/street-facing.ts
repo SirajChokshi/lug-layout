@@ -62,11 +62,8 @@ export class HeldStreetFacing {
   }
 
   private sides(streets: ReadonlyArray<StreetSide>, rot: number): ReadonlyArray<ScreenSide> {
-    const sides: ScreenSide[] = [];
-    for (let k = 0; k < streets.length; k++) {
-      const street = streets[k];
-      if (street) sides.push(screenSideOf(street.outwardX, street.outwardZ, rot, this.ground));
-    }
-    return sides;
+    return streets.map((street) =>
+      screenSideOf(street.outwardX, street.outwardZ, rot, this.ground),
+    );
   }
 }
