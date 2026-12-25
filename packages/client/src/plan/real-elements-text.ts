@@ -47,6 +47,7 @@ interface NeverProducedSplit {
 
 export interface ElementCounts {
   readonly neverProduced: number;
+  readonly setDrawn: number;
   readonly explained: number;
   readonly unverifiable: number;
 }
@@ -65,10 +66,15 @@ function splitNeverProduced(
   return { unexplained, explained };
 }
 
-export function elementCounts(result: RealElements, standIns: RealElementStandIns): ElementCounts {
+export function elementCounts(
+  result: RealElements,
+  standIns: RealElementStandIns,
+  officialSet: string | null,
+): ElementCounts {
   const { unexplained, explained } = splitNeverProduced(result, standIns);
   return {
-    neverProduced: unexplained.length,
+    neverProduced: officialSet === null ? unexplained.length : 0,
+    setDrawn: officialSet === null ? 0 : unexplained.length,
     explained: explained.length,
     unverifiable: result.unverifiable.length,
   };
@@ -108,8 +114,13 @@ export class PlaceableElementCounts {
     return this.counted.get(placeable);
   }
 
-  remember(placeable: object, result: RealElements, standIns: RealElementStandIns): ElementCounts {
-    const counts = elementCounts(result, standIns);
+  remember(
+    placeable: object,
+    result: RealElements,
+    standIns: RealElementStandIns,
+    officialSet: string | null,
+  ): ElementCounts {
+    const counts = elementCounts(result, standIns, officialSet);
     this.counted.set(placeable, counts);
     return counts;
   }
@@ -119,6 +130,7 @@ export function describeRealElements(
   result: RealElements,
   colorName: ColorName,
   standIns: RealElementStandIns,
+  officialSet: string | null,
 ): RealElementsDescription {
   const { unexplained, explained } = splitNeverProduced(result, standIns);
   return {
@@ -127,6 +139,7 @@ export function describeRealElements(
     unverifiable: result.unverifiable.map(
       (element) => `${pairText(element, colorName)} (${UNVERIFIABLE_REASON_TEXT[element.reason]})`,
     ),
+    officialSet,
   };
 }
 

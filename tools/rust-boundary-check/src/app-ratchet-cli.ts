@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { run } from "./crate-graph-cargo.ts";
 import {
   parseBasePolicy,
   parseRatchet,
@@ -19,7 +20,7 @@ const MAIN = "origin/main";
 const TEST_TARGET = /\/(?:tests|benches|examples)\//u;
 
 function git(args: ReadonlyArray<string>): string {
-  return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+  return run("git", args, repoRoot).trim();
 }
 
 function atBase(base: string, path: string): string | null {
