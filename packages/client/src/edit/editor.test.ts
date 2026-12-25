@@ -14635,14 +14635,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
 it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr stops short without cutting into it", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
@@ -14691,14 +14684,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
@@ -14759,15 +14745,14 @@ function strokeHints(
   return { during, released: toolHints(editor.snapshot()).detail };
 }
 
+function startSmartTrackEditor(on = true) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(on));
+  });
+}
+
 it('says what Smart track does as S turns it off and on, says "Smart track is off (S)" when that is what stops a stroke across or pressed on a laid 6 Studs Wide run, and names Smart track when it finds no part that fits', async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    },
-  );
+  const { editor, backend, container } = await startSmartTrackEditor();
   const camera = container.get(EDITOR_CAMERA);
   const notices = container.get(NOTICES);
   const said = () => notices.notices().map((notice) => notice.text);
@@ -14804,9 +14789,7 @@ const NO_EXACT_CROSSING =
   "Smart track: no part fits there exactly: the nearest Train Track 9V Crossing sits 5 studs to the left of this run's line; this run starts 8 studs too far from it to meet it with whole straights";
 
 it("a Smart run drawn from an open end that no exact run takes across a laid line stops short there and says, while drawn and once let go, how far the nearest crossing sits from its line and from whole straights", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-  });
+  const { editor, backend } = await startSmartTrackEditor();
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   dragTrack(editor, backend, [67 * STUD, -48 * STUD], [67 * STUD, -32 * STUD]);
@@ -14817,14 +14800,7 @@ it("a Smart run drawn from an open end that no exact run takes across a laid lin
 }, 120_000);
 
 it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
-    },
-  );
+  const { editor, backend, container } = await startSmartTrackEditor(false);
   const camera = container.get(EDITOR_CAMERA);
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
@@ -14847,14 +14823,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
   const store = new MemorySmartTrackStore(true);
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
+    importsInThread(bound);
   });
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
@@ -14944,14 +14913,7 @@ function heldTrackStroke(
 }
 
 it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, names the 9V piece and both rail head widths, and its ghost marks those laid straights as lifted, as release then lifts them and names the 9V piece again", async () => {
-  const { editor, backend, catalog } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-    },
-  );
+  const { editor, backend, catalog } = await startSmartTrackEditor();
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -15051,9 +15013,7 @@ const RIGHT_SWITCH_IN_THE_WAY =
   "Smart track: a right switch toward the stroke crosses the Train Track 9V Straight laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
-  });
+  const { editor, backend } = await startSmartTrackEditor();
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   dragTrack(
