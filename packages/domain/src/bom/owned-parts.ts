@@ -6,6 +6,7 @@ import {
   type MissingMapping,
   type ResolvedLine,
 } from "./catalog-ids.ts";
+import type { AssemblyComponent } from "./set-match.ts";
 
 interface OwnedPart {
   readonly part: string;
@@ -29,10 +30,26 @@ export type OwnedPartsRead =
   | { readonly ok: true; readonly owned: OwnedParts }
   | { readonly ok: false; readonly problem: string };
 
+export interface OwnedEquivalents {
+  mouldOf(rebrickablePart: string): string;
+  compositionOf(rebrickablePart: string): ReadonlyArray<AssemblyComponent> | undefined;
+}
+
+export const EXACT_PARTS_ONLY: OwnedEquivalents = {
+  mouldOf: (part) => part,
+  compositionOf: () => undefined,
+};
+
+interface OtherMould {
+  readonly part: string;
+  readonly quantity: number;
+}
+
 export interface OwnBuyLine extends ResolvedLine {
   readonly rebrickable: { readonly part: string; readonly color: number } | null;
   readonly own: number;
   readonly buy: number;
+  readonly inOtherMoulds: ReadonlyArray<OtherMould>;
 }
 
 export interface UnknownOwnedPart extends OwnedPart {
@@ -158,7 +175,11 @@ export function readOwnedPartsCsv(name: string, text: string): OwnedPartsRead {
   };
 }
 
-function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart[] {
+function unknownParts(
+  crosswalk: Crosswalk,
+  owned: OwnedParts,
+  equivalents: OwnedEquivalents,
+): UnknownOwnedPart[] {
   const knownParts = new Set<string>();
   const knownColors = new Set<number>();
   for (const entry of crosswalk.parts.values()) {
@@ -167,8 +188,12 @@ function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart
   for (const entry of [...crosswalk.colors.values(), crosswalk.stickerSheetColor]) {
     if (entry?.rebrickable != null) knownColors.add(entry.rebrickable);
   }
+  const knownMoulds = new Set([...knownParts].map((part) => equivalents.mouldOf(part)));
   return owned.parts.flatMap((owning): UnknownOwnedPart[] => {
-    const partKnown = knownParts.has(owning.part);
+    const partKnown =
+      knownParts.has(owning.part) ||
+      knownMoulds.has(equivalents.mouldOf(owning.part)) ||
+      equivalents.compositionOf(owning.part) !== undefined;
     const colorKnown = knownColors.has(owning.color);
     if (partKnown && colorKnown) return [];
     const missing: MissingMapping = partKnown ? "color" : colorKnown ? "part" : "part-and-color";
@@ -176,68 +201,152 @@ function unknownParts(crosswalk: Crosswalk, owned: OwnedParts): UnknownOwnedPart
   });
 }
 
-function takeOwned(key: string, wanted: number, available: Map<string, number>): number {
-  const left = available.get(key) ?? 0;
+type PartCounts = Map<string, Map<number, number>>;
+
+function addPart(counts: PartCounts, part: string, color: number, quantity: number): void {
+  const byColor = counts.get(part) ?? new Map<number, number>();
+  byColor.set(color, (byColor.get(color) ?? 0) + quantity);
+  counts.set(part, byColor);
+}
+
+function takePart(counts: PartCounts, part: string, color: number, wanted: number): number {
+  const byColor = counts.get(part);
+  const left = byColor?.get(color) ?? 0;
   const taken = Math.min(left, wanted);
-  available.set(key, left - taken);
+  if (taken > 0) byColor?.set(color, left - taken);
   return taken;
 }
 
-function takeSheet(
-  key: string,
-  stickers: number,
-  available: Map<string, number>,
-  sheets: Map<string, boolean>,
-): number {
-  const owned = sheets.get(key) ?? takeOwned(key, ONE_SHEET, available) === ONE_SHEET;
-  sheets.set(key, owned);
-  return owned ? stickers : 0;
+class OwnedStock {
+  private left: PartCounts = new Map();
+  private readonly sheets = new Map<string, boolean>();
+
+  constructor(
+    owned: OwnedParts,
+    private readonly equivalents: OwnedEquivalents,
+  ) {
+    for (const { part, color, quantity } of owned.parts) addPart(this.left, part, color, quantity);
+  }
+
+  take(part: string, color: number, wanted: number): number {
+    return takePart(this.left, part, color, wanted);
+  }
+
+  takeSheet(part: string, color: number, stickers: number): number {
+    const key = ownedKey(part, color);
+    const owned = this.sheets.get(key) ?? this.take(part, color, ONE_SHEET) === ONE_SHEET;
+    this.sheets.set(key, owned);
+    return owned ? stickers : 0;
+  }
+
+  otherMoulds(): ReadonlyMap<string, ReadonlyArray<string>> {
+    const byMould = new Map<string, string[]>();
+    for (const part of this.left.keys()) {
+      const mould = this.equivalents.mouldOf(part);
+      const parts = byMould.get(mould);
+      if (parts) parts.push(part);
+      else byMould.set(mould, [part]);
+    }
+    return byMould;
+  }
+
+  splitAssemblies(): void {
+    const split: PartCounts = new Map();
+    for (const [part, byColor] of this.left) {
+      const components = this.equivalents.compositionOf(part);
+      for (const [color, quantity] of byColor) {
+        if (components === undefined) addPart(split, part, color, quantity);
+        for (const component of components ?? []) {
+          addPart(split, component.part, component.color ?? color, component.quantity * quantity);
+        }
+      }
+    }
+    this.left = split;
+  }
+}
+
+interface NeededLine {
+  readonly line: ResolvedLine;
+  readonly rebrickable: { readonly part: string; readonly color: number } | null;
+  readonly sheet: boolean;
+  buy: number;
+  readonly inOtherMoulds: Map<string, number>;
+}
+
+function takeSameAndOtherMoulds(
+  needed: ReadonlyArray<NeededLine>,
+  stock: OwnedStock,
+  equivalents: OwnedEquivalents,
+): void {
+  for (const need of needed) {
+    if (need.rebrickable === null || need.buy === 0) continue;
+    const { part, color } = need.rebrickable;
+    need.buy -= need.sheet
+      ? stock.takeSheet(part, color, need.buy)
+      : stock.take(part, color, need.buy);
+  }
+  const byMould = stock.otherMoulds();
+  for (const need of needed) {
+    if (need.rebrickable === null || need.sheet) continue;
+    const { part, color } = need.rebrickable;
+    for (const other of byMould.get(equivalents.mouldOf(part)) ?? []) {
+      const taken = stock.take(other, color, need.buy);
+      if (taken === 0) continue;
+      need.buy -= taken;
+      need.inOtherMoulds.set(other, (need.inOtherMoulds.get(other) ?? 0) + taken);
+    }
+  }
+}
+
+function neededLine(line: ResolvedLine, crosswalk: Crosswalk): NeededLine {
+  const entry = crosswalk.parts.get(line.part);
+  const part = entry?.rebrickable ?? null;
+  const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
+  return {
+    line,
+    rebrickable: part === null || color === null ? null : { part, color },
+    sheet: entry?.stickerSheet === true,
+    buy: line.quantity,
+    inOtherMoulds: new Map(),
+  };
+}
+
+function ownBuyLine({ line, rebrickable, buy, inOtherMoulds }: NeededLine): OwnBuyLine {
+  return {
+    ...line,
+    rebrickable,
+    own: line.quantity - buy,
+    buy,
+    inOtherMoulds: [...inOtherMoulds].map(([part, quantity]) => ({ part, quantity })),
+  };
+}
+
+function quantityOf(lines: ReadonlyArray<ResolvedLine>): number {
+  return lines.reduce((sum, line) => sum + line.quantity, 0);
 }
 
 export function ownVsBuy(
   resolved: ReadonlyArray<ResolvedLine>,
   crosswalk: Crosswalk,
   owned: OwnedParts,
+  equivalents: OwnedEquivalents,
 ): OwnVsBuy {
-  const available = new Map<string, number>();
-  for (const owning of owned.parts) {
-    const key = ownedKey(owning.part, owning.color);
-    available.set(key, (available.get(key) ?? 0) + owning.quantity);
-  }
-  const sheets = new Map<string, boolean>();
-  let own = 0;
-  let unmatched = 0;
-  let custom = 0;
-  const lines: OwnBuyLine[] = [];
-  for (const line of resolved) {
-    if (isCustomPartId(line.part)) {
-      custom += line.quantity;
-      continue;
-    }
-    const entry = crosswalk.parts.get(line.part);
-    const part = entry?.rebrickable ?? null;
-    const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
-    if (part === null || color === null) {
-      unmatched += line.quantity;
-      lines.push({ ...line, rebrickable: null, own: 0, buy: line.quantity });
-      continue;
-    }
-    const key = ownedKey(part, color);
-    const taken =
-      entry?.stickerSheet === true
-        ? takeSheet(key, line.quantity, available, sheets)
-        : takeOwned(key, line.quantity, available);
-    own += taken;
-    lines.push({ ...line, rebrickable: { part, color }, own: taken, buy: line.quantity - taken });
-  }
-  const need = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const custom = resolved.filter((line) => isCustomPartId(line.part));
+  const needed = resolved
+    .filter((line) => !isCustomPartId(line.part))
+    .map((line) => neededLine(line, crosswalk));
+  const stock = new OwnedStock(owned, equivalents);
+  takeSameAndOtherMoulds(needed, stock, equivalents);
+  stock.splitAssemblies();
+  takeSameAndOtherMoulds(needed, stock, equivalents);
+  const lines = needed.map(ownBuyLine);
   return {
     lines,
-    own,
-    buy: need - own,
-    unmatched,
-    custom,
-    unknown: unknownParts(crosswalk, owned),
+    own: lines.reduce((sum, line) => sum + line.own, 0),
+    buy: lines.reduce((sum, line) => sum + line.buy, 0),
+    unmatched: quantityOf(lines.filter((line) => line.rebrickable === null)),
+    custom: quantityOf(custom),
+    unknown: unknownParts(crosswalk, owned, equivalents),
     shortfall: lines.flatMap((line): ResolvedLine[] =>
       line.buy > 0
         ? [
