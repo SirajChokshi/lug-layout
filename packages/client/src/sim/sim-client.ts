@@ -16,7 +16,6 @@ export interface ISimClient {
   run(running: boolean): void;
   command(command: SimCommand): Promise<boolean>;
   latestFrame(): SimFrameMessage | null;
-  nextFrame(): Promise<SimFrameMessage>;
 }
 
 function unexpected(reply: SimReply, wanted: SimReply["kind"]): Error {
@@ -29,7 +28,6 @@ export class SimWorkerProxy implements ISimClient {
   private readonly endpoint: RpcEndpoint<SimRequest, SimReply>;
   private latest: SimFrameMessage | null = null;
   private unansweredLoads = 0;
-  private readonly frameWaiters: Array<(frame: SimFrameMessage) => void> = [];
 
   constructor(
     @inject(SIM_WORKER_PORT) port: RpcPort,
@@ -40,7 +38,6 @@ export class SimWorkerProxy implements ISimClient {
       if (reply.kind !== "frame" || this.unansweredLoads > 0) return;
       const previous = this.latest;
       this.latest = reply.frame;
-      for (const resolve of this.frameWaiters.splice(0)) resolve(reply.frame);
       if (previous) {
         this.endpoint.post({ kind: "recycle", buffer: previous.data }, [previous.data.buffer]);
       }
@@ -72,9 +69,5 @@ export class SimWorkerProxy implements ISimClient {
 
   latestFrame(): SimFrameMessage | null {
     return this.latest;
-  }
-
-  nextFrame(): Promise<SimFrameMessage> {
-    return new Promise((resolve) => this.frameWaiters.push(resolve));
   }
 }

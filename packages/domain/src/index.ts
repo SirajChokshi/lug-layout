@@ -62,6 +62,7 @@ export {
 export {
   attachedEnds,
   followPlacements,
+  withSettledEnds,
   modelEnd,
   noteAt,
   rulerEndPoint,
@@ -163,6 +164,7 @@ export {
   VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
+  raiseVehicle,
   rigidLift,
   rigidPitch,
   writeRigidFrame,
@@ -281,7 +283,8 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   numberedByName,
   placedTableCounts,
@@ -358,7 +361,16 @@ export {
   type PlateHeights,
 } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
-export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export {
+  ALONG_X,
+  ALONG_Z,
+  EDGE_AXIS,
+  EDGE_FLOATS,
+  EDGE_FROM,
+  EDGE_LINE,
+  EDGE_TO,
+  freeTableEdges,
+} from "./plan/plan-table-edges.ts";
 export {
   MEETING_AXIS,
   MEETING_FLOATS,
@@ -386,6 +398,7 @@ export {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -405,7 +418,7 @@ export {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
-  planPointText,
+  studPointText,
 } from "./plan/track-issue-rows.ts";
 export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {
@@ -539,9 +552,11 @@ export {
   type UncountedWhy,
 } from "./bom/export-formats.ts";
 export {
+  EXACT_PARTS_ONLY,
   ownVsBuy,
   readOwnedPartsCsv,
   type OwnBuyLine,
+  type OwnedEquivalents,
   type OwnedParts,
   type UnknownOwnedPart,
   type OwnedPartsRead,

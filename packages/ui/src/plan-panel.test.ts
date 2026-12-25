@@ -1,5 +1,6 @@
 import {
   CHUNK_LDU,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   lduFromMm,
@@ -70,7 +71,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -80,11 +85,12 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -100,6 +106,21 @@ it("opens the Plan section in a world with no plan yet, so New plan here and the
     newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
     tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
   }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
+it("keeps a read-only world's marked track ends as they are, with every mark button disabled", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.markEnd(planId, { x: 137, z: 211 }, "continues");
+  const before = plans.markedEnds(planId);
+  renderPanel(container, null, true);
+
+  const marks = [...document.querySelectorAll<HTMLButtonElement>("[data-marked-end] button")];
+  marks.forEach((button) => fireEvent.click(button));
+
+  expect(marks.map((button) => button.matches(":disabled"))).toEqual([true, true]);
+  expect(plans.markedEnds(planId)).toEqual(before);
 });
 
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
@@ -211,7 +232,7 @@ it("New plan here puts the middle of the view at the middle of its room, to the 
   ]);
 });
 
-it("reads a plan with only a table as nothing to fix but waiting on each check not made yet, and says its rules have nothing to check rather than ok", () => {
+it("reads a plan with only a table as buildable as planned, still lists the aisle width as not checked, and says its other rules have nothing to check rather than ok", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -233,12 +254,12 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
   }).toEqual({
-    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    verdict: "Buildable as planned",
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
-    listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    listed: { open: false, rows: UNCHECKED_PLAN_RULES.length },
     applying: [
-      "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+      'not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set, so this doesn\'t hold back "Buildable as planned".',
     ],
   });
 });
@@ -558,13 +579,12 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
-  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: `Plan rules: Nothing to fix · ${notMade}`,
-    shown: `Plan rules: 1 error · ${notMade}`,
-    atOnce: `Plan rules: Nothing to fix · ${notMade}`,
-    justBefore: `Plan rules: Nothing to fix · ${notMade}`,
-    held: `Plan rules: 1 error · ${notMade}`,
+    opened: "Plan rules: Buildable as planned",
+    shown: "Plan rules: 1 error",
+    atOnce: "Plan rules: Buildable as planned",
+    justBefore: "Plan rules: Buildable as planned",
+    held: "Plan rules: 1 error",
   });
 });
 
@@ -604,7 +624,7 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
 
   const verdict = document.querySelector("[data-plan-verdict]");
   expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
-    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    text: "2 placements not measured yet",
     tone: "plan-warnings",
   });
 });
@@ -651,6 +671,7 @@ it.each([
           held: null,
           fillGridStuds: 8,
           plans: container.get(PLAN_SERVICE),
+          roster: container.get(CONTRIBUTOR_ROSTER),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
           underlay: container.get(UNDERLAY_SERVICE),
@@ -689,7 +710,7 @@ it("counts a table type the club owns too few of among the plan's warnings in th
   renderPanel(container);
 
   expect({
-    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[1],
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ").at(-1),
     planRules: document.querySelector("[data-plan-warnings]")?.getAttribute("data-plan-warnings"),
   }).toEqual({ glance: "1 warning", planRules: "1" });
 });
@@ -726,6 +747,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -773,6 +795,7 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -857,8 +880,8 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
     switched: {
-      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      shown: "Plan rules: 1 error",
+      heard: "Plan rules: 1 error",
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);

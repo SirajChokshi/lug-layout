@@ -63,8 +63,10 @@ import {
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type ImportName,
   type LibraryImport,
   type StoredImport,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -239,6 +241,13 @@ class MemoryWorldRepository implements IWorldRepository {
     };
   }
 
+  async relist(id: string): Promise<WorldIndexEntry | null> {
+    const world = this.worlds.get(id);
+    return world === undefined ? null : this.entry(id, world);
+  }
+
+  async relistStored(): Promise<void> {}
+
   watchStored(): () => void {
     return UNWATCHED;
   }
@@ -336,16 +345,24 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.files.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.files.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.files.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.files.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
@@ -445,6 +462,8 @@ class InProcessImportPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {}
+
+  async prefetchRecords(): Promise<void> {}
 }
 
 export interface HeadlessEditor {

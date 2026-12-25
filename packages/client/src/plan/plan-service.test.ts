@@ -10,7 +10,10 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
   emptyFacts,
+  FACT_FLAGS,
   FACT_NEVER_PRODUCED,
+  FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -21,8 +24,10 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { planCoverage } from "./plan-coverage.ts";
+import { notMadeReach, planCoverage } from "./plan-coverage.ts";
+import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
+import type { IPlanService } from "./plan-service.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
@@ -206,6 +211,86 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
       why: "until a train is measured",
     },
     measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
+  });
+});
+
+const MODULE_LDU = 640;
+
+function myModule(id: number, minX: number, flags = 0): PlanModelSource {
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = flags;
+  const square = Float64Array.of(0, 0, MODULE_LDU, MODULE_LDU);
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 1, slot: id, x: minX, z: 0, name: null },
+    placeable: { id: "my-module.ldr", label: "my-module.ldr" },
+    box: { minX, minY: -24, minZ: 0, maxX: minX + MODULE_LDU, maxY: 0, maxZ: MODULE_LDU },
+    shape: { footing: square, occupancy: square },
+    carried: null,
+    facts,
+    meetings: NO_MEETINGS,
+  };
+}
+
+function onATable(
+  models: ReadonlyArray<PlanModelSource>,
+  prepare: (plans: IPlanService) => void = () => {},
+) {
+  const { plans } = planService();
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 3 * MODULE_LDU, maxZ: MODULE_LDU });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  prepare(plans);
+  return {
+    buildable: buildableAsPlanned(plans, planId),
+    notMade: planCoverage(plans, planId)
+      .notMade.filter((row) => notMadeReach(row) === "applies")
+      .map((row) => row.id),
+  };
+}
+
+const NO_TRACK: ReadonlySet<number> = new Set();
+
+function raiseTrack(plans: IPlanService): void {
+  plans.setRaisedTrack(new Map(), new Map([[1, 3]]));
+}
+
+it("reads a user's modules on a table as buildable as planned with the aisle width and parallel track spacing listed as not checked, and holds it back while any other check that applies to them isn't made", () => {
+  const modules = [myModule(1, 0), myModule(2, MODULE_LDU)];
+  const checking = { kind: "checking" } as const;
+
+  expect({
+    modules: onATable(modules),
+    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
+    skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
+    raisedWithNoTrain: onATable(modules, raiseTrack),
+    raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
+      raiseTrack(plans);
+      plans.setLowClearance(new Map(), new Map(), "my-train.ldr");
+    }),
+    trainsBeingChecked: onATable(modules, (plans) => {
+      plans.setTrainClearance(new Map(), checking);
+      plans.setTrains(1);
+    }),
+    noTrainsToCheck: onATable(modules, (plans) => plans.setTrainClearance(new Map(), checking)),
+    trackOverRoad: onATable(modules, (plans) => plans.setTrackOverRoad(NO_TRACK, new Set([1]))),
+    trackOverRoadElsewhere: onATable(modules, (plans) =>
+      plans.setTrackOverRoad(NO_TRACK, new Set([3])),
+    ),
+    ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
+  }).toEqual({
+    modules: { buildable: true, notMade: ["aisleWidth"] },
+    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
+    skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
+    raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
+    raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },
+    trainsBeingChecked: { buildable: false, notMade: ["trainsPastModels", "aisleWidth"] },
+    noTrainsToCheck: { buildable: true, notMade: ["aisleWidth"] },
+    trackOverRoad: { buildable: false, notMade: ["crossingParts", "aisleWidth"] },
+    trackOverRoadElsewhere: { buildable: true, notMade: ["aisleWidth"] },
+    ownTrack: { buildable: true, notMade: ["aisleWidth", "parallelTrack"] },
   });
 });
 
@@ -502,6 +587,88 @@ it("adds each new table the size of the last, beside it in the room and clear of
       { x: 0, z: 0, width: 1920, depth: 768 },
       { x: 0, z: 768, width: 1920, depth: 768 },
     ],
+  });
+});
+
+it("keeps a plan as large as its rooms when a smaller width is typed, and adds a table clear of an aisle", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Two rooms",
+    roomWidthMm: 6400,
+    roomDepthMm: 1600,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["Hall", 0],
+    ["Annex", 3200],
+  ] as const) {
+    plans.addVenueItem(planId, "rooms", { name, rect: { x, z: 0, width: 3200, depth: 1600 } });
+  }
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1600, depth: 800 },
+    heightMm: 800,
+  });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Aisle 1",
+    rect: { x: 1600, z: 0, width: 800, depth: 1600 },
+    side: "crew",
+  });
+  plans.updatePlan(planId, { roomWidthMm: 3200, roomDepthMm: 800 });
+  plans.addNextTable(planId);
+  const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
+
+  expect({
+    size: [footprint?.roomWidthMm, footprint?.roomDepthMm],
+    added: footprint?.tables.at(-1)?.rect,
+  }).toEqual({
+    size: [6400, 1600],
+    added: { x: 0, z: 800, width: 1600, depth: 800 },
+  });
+});
+
+it("keeps a plan the size of its rooms as one is added, narrowed or removed, never cutting off a table, and leaves a larger size typed for it alone", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const size = () => {
+    const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
+    return [footprint?.roomWidthMm, footprint?.roomDepthMm];
+  };
+  const room = (name: string, x: number, width: number) =>
+    plans.addVenueItem(planId, "rooms", { name, rect: { x, z: 0, width, depth: 3000 } });
+  const resized = (id: string, width: number) => {
+    plans.updateVenueItem(planId, "rooms", id, { rect: { x: 4000, z: 0, width, depth: 1600 } });
+    return size();
+  };
+  room("Hall", 0, 4000);
+  const annex = room("Annex", 4000, 4000);
+  const added = size();
+  const narrowed = resized(annex, 1200);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 4000, z: 0, width: 1100, depth: 800 },
+    heightMm: 800,
+  });
+  const underATable = resized(annex, 600);
+  plans.updatePlan(planId, { roomWidthMm: 6000 });
+  const typed = resized(annex, 1200);
+  plans.updatePlan(planId, { roomWidthMm: 0 });
+  plans.removeTable(planId, plans.regionView(planId).tables[0]?.id ?? "");
+  plans.removeVenueItem(planId, "rooms", annex);
+
+  expect({ added, narrowed, underATable, typed, removed: size() }).toEqual({
+    added: [8000, 3000],
+    narrowed: [5200, 3000],
+    underATable: [5100, 3000],
+    typed: [6000, 3000],
+    removed: [4000, 3000],
   });
 });
 
