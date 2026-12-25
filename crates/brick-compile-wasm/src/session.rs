@@ -266,8 +266,74 @@ impl Session {
                 if !paths.is_empty() {
                     return Ok(Reply::Need { paths });
                 }
-                let result = track_geometry(query, &self.library, &|_| {
+                #[cfg(feature = "plugins")]
+                let mut asked = lug_engine::track::joint_replies::without_models(
+                    &lug_engine::track::subplacements::SubplacementMode::without_identification(
+                        query,
+                    ),
+                );
+                #[cfg(not(feature = "plugins"))]
+                let asked = query.clone();
+                #[cfg(feature = "plugins")]
+                let mut result = track_geometry(&asked, &self.library, &|_| {
                     Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                #[cfg(not(feature = "plugins"))]
+                let result = track_geometry(&asked, &self.library, &|_| {
+                    Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                #[cfg(feature = "plugins")]
+                let mut failure = None;
+                #[cfg(feature = "plugins")]
+                while let Err(error) = &result {
+                    let Some(next) = lug_engine::track::joint_replies::without_joint_curves(
+                        &asked,
+                        &self.library,
+                        error,
+                    ) else {
+                        if let Some(first) = failure.take() {
+                            result = Err(first);
+                        }
+                        break;
+                    };
+                    failure.get_or_insert_with(|| error.clone());
+                    asked = next;
+                    result = track_geometry(&asked, &self.library, &|_| {
+                        Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                    });
+                }
+                #[cfg(feature = "plugins")]
+                let result = match (result, failure) {
+                    (Ok(reply), Some(first))
+                        if !lug_engine::track::joint_replies::recovered_joint_curves(
+                            query,
+                            &asked,
+                            &reply,
+                            &self.library,
+                        ) =>
+                    {
+                        Err(first)
+                    }
+                    (result, _) => result,
+                };
+                #[cfg(feature = "plugins")]
+                let result = result.map(|reply| {
+                    let probe = lug_engine::track::joint_replies::gate_probe(query, &self.library)
+                        .and_then(|probe| {
+                            track_geometry(&probe, &self.library, &|_| {
+                                Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                            })
+                            .ok()
+                        });
+                    lug_engine::track::joint_replies::complete(
+                        &lug_engine::track::subplacements::SubplacementMode::without_identification(
+                            query,
+                        ),
+                        reply,
+                        probe.as_ref(),
+                        &self.library,
+                        &wheelset_rides_json,
+                    )
                 });
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {

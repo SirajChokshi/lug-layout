@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseFromFileMenu, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  serveLdrawLibrary,
+  chooseFromFileMenu,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 
@@ -43,6 +48,7 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   await editor.placeAt(BASEPLATE, UNSAVED_AT);
   await editor.escape();
   await expect(page.locator(".world-title")).toHaveAttribute("data-save", "failed");
+  await serveLdrawLibrary(page.context());
   await chooseFromFileMenu(page, "show-starters");
   await page.locator(`.welcome [data-starter="${TRAIN_LOOP}"]`).click();
   const discard = page.locator('[data-action="discard-unsaved-and-open"]');

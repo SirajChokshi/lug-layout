@@ -100,6 +100,7 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
+  await serveLdrawLibrary(page.context());
   const welcome = page.locator(".welcome");
   await welcome.locator('[data-starter="train-loop"]').click();
   await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });

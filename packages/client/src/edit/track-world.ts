@@ -727,6 +727,39 @@ export class TrackWorld implements ITrackWorld {
     }
   }
 
+  private static withPairedRails(
+    instances: ReturnType<typeof withPlacedTrackParts>,
+    parts: ReadonlyArray<{ readonly id: string }>,
+    paired: ReadonlyArray<{ readonly catalogPart: string; readonly matrix: Float64Array }>,
+    shift: readonly [number, number, number],
+  ): ReturnType<typeof withPlacedTrackParts> {
+    const known = paired.flatMap((pair) => {
+      const index = parts.findIndex((part) => part.id === pair.catalogPart);
+      const matrix = Float64Array.from(pair.matrix);
+      matrix[3] = (matrix[3] ?? 0) + shift[0];
+      matrix[7] = (matrix[7] ?? 0) + shift[1];
+      matrix[11] = (matrix[11] ?? 0) + shift[2];
+      return index < 0 ? [] : [{ index, matrix }];
+    });
+    if (known.length === 0) return instances;
+    const count = instances.count + known.length;
+    const partIndex = new Int32Array(count);
+    const owner = new Int32Array(count);
+    const matrices = new Float64Array(count * 12);
+    for (let i = 0; i < instances.count; i++) {
+      partIndex[i] = instances.partIndex[i] ?? -1;
+      owner[i] = instances.owner?.[i] ?? i;
+    }
+    matrices.set(instances.matrices.subarray(0, instances.count * 12));
+    known.forEach((pair, k) => {
+      const at = instances.count + k;
+      partIndex[at] = pair.index;
+      owner[at] = at;
+      matrices.set(pair.matrix, at * 12);
+    });
+    return { count, partIndex, owner, matrices };
+  }
+
   modelTrack(placeable: Placeable): ModelTrackEnds | null {
     const catalog = this.trackCatalog;
     if (!catalog) return null;
@@ -765,7 +798,12 @@ export class TrackWorld implements ITrackWorld {
     const parts = this.catalog.parts();
     const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
     return {
-      instances: withPlacedTrackParts(placeable.partTransforms, parts, placed),
+      instances: TrackWorld.withPairedRails(
+        withPlacedTrackParts(placeable.partTransforms, parts, placed),
+        parts,
+        imported?.paired ?? [],
+        placeable.frameShift,
+      ),
       catalog: this.withDerived(catalog),
       imported,
     };
@@ -830,7 +868,12 @@ export class TrackWorld implements ITrackWorld {
     if (imported) this.adoptDerived(imported.pieces);
     const parts = this.catalog.parts();
     const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
-    const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
+    const instances = TrackWorld.withPairedRails(
+      withPlacedTrackParts(placeable.partTransforms, parts, placed),
+      parts,
+      imported?.paired ?? [],
+      placeable.frameShift,
+    );
     const recorded = new Map(baked.map((entry) => [entry.instance, entry]));
     const offGridInstances = Array.from({ length: instances.count }, (_, at) => {
       const owner = instances.owner?.[at] ?? at;
