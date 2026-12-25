@@ -87,6 +87,7 @@ const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
 const SHELF_LOCALE = "en";
 const PARTS_PER_PAUSE = 64;
 const NO_COLORS_NAMED: NamedColors = { start: new Set(), whole: new Set() };
+const VERSIONED_NUMBER = /^(\d+)\p{L}$/u;
 const PRINT_NAMED = /\bpatt(?:ern\b|\.)/iu;
 const PRINT_INTRODUCED = /\s(?:with|w\/|w\.)\s/giu;
 
@@ -124,6 +125,11 @@ function lookup(term: QueryTerm): WordLookup {
       throw new Error(`unhandled query term ${String(unhandled)}`);
     }
   }
+}
+
+function versionless(id: string): ReadonlyArray<string> {
+  const [, design] = VERSIONED_NUMBER.exec(id) ?? [];
+  return design === undefined ? [] : [design];
 }
 
 function byUses(a: LibraryPartView, b: LibraryPartView): number {
@@ -223,7 +229,11 @@ class LibraryPartRows {
     this.titlePhrase.push(spaced(ownTitle));
     this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
     this.numberText.push(
-      spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
+      spaced(
+        [part.id, ...versionless(part.id), part.rebrickable, ...keywordNumbers].map(
+          normalizedSearchText,
+        ),
+      ),
     );
     this.leadWord.push(ownTitle[0] ?? "");
     this.titleWords[i] = ownTitle.length + printedWords.length;
