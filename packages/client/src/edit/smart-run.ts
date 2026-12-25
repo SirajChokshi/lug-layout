@@ -36,6 +36,7 @@ import {
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
+  type KernelBranchAim,
   type KernelBranchSide,
   type KernelFitMiss,
   type TrackFrame,
@@ -89,6 +90,7 @@ export interface SmartParts {
   turnoutsAlong(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
   onLaidTrack(x: number, z: number): boolean;
+  dropsBranch(branched: boolean, aim: KernelBranchAim, finished: boolean): boolean;
   curved(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
   fitMissed(anchor: Pose16, entry: Pose16): KernelFitMiss | null;
@@ -532,22 +534,6 @@ export class SmartRun {
         );
         const { crossed } = stepped;
         if (!crossed) {
-          if (this.fallback && branched) {
-            return this.finish(
-              {
-                start: runStart,
-                moves,
-                replaces: replacementsOf(replaced, replacedAt),
-                anchor,
-                owner,
-              },
-              segment,
-              stroke,
-              field,
-              null,
-              base,
-            );
-          }
           const noFit = stepped.missed ?? this.noFitAt(kind, through, branched ? leaving : null);
           const miss = stepped.missed ? NO_FIT_MISS : stepped.miss;
           if (moves.length === 0 && kind !== "leave" && goal === null) {
@@ -606,15 +592,11 @@ export class SmartRun {
             ? this.liftedAt(field, segment.blocker, replaces)
             : null;
       }
-      if (
-        !this.fallback &&
-        goal === null &&
-        segment.blocked !== null &&
-        this.aimedPast(branched, stroke)
-      ) {
-        return this.refused(runStart, segment.blocker, base, null, NO_FIT_MISS);
+      const aim = this.aimOf(goal, stroke);
+      if (goal === null && this.parts.dropsBranch(branched, aim, false)) {
+        return this.refused(runStart, segment.blocker, base, "no-exact", NO_FIT_MISS);
       }
-      return this.finish(
+      const finished = this.finish(
         { start: runStart, moves, replaces: replacementsOf(replaced, replacedAt), anchor, owner },
         segment,
         stroke,
@@ -622,6 +604,10 @@ export class SmartRun {
         goal,
         base,
       );
+      if (this.parts.dropsBranch(branched, aim, finished.closure === "exact")) {
+        return this.refused(runStart, segment.blocker, base, "no-exact", NO_FIT_MISS);
+      }
+      return finished;
     } finally {
       clearance.truncate(base);
     }
@@ -642,10 +628,10 @@ export class SmartRun {
     return !this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
   }
 
-  private aimedPast(branched: boolean, stroke: StrokePath): boolean {
-    if (!branched) return false;
+  private aimOf(goal: StrokeGoal | null, stroke: StrokePath): KernelBranchAim {
+    if (goal !== null) return "openEnd";
     stroke.pointAt(stroke.length, this.at);
-    return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
+    return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0) ? "laidTrack" : "openGround";
   }
 
   private noFitAt(kind: StepKind, through: number, left: number | null): NoFit {
@@ -767,7 +753,7 @@ export class SmartRun {
     const join = this.router.join(anchor, stroke, segment, goal, site, (closureSite) =>
       this.closeWhole(anchor, goal.pose, closureSite, signature),
     );
-    if ((goal.closesRun || (this.fallback && moves.length > 0)) && join.kind !== "exact") {
+    if (goal.closesRun && join.kind !== "exact") {
       return route([...moves, ...segment.moves], segment.blocked, segment.blocker, null, null);
     }
     switch (join.kind) {
