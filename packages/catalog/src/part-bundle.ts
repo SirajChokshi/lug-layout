@@ -14,6 +14,7 @@ import {
   type CatalogPart,
   type CompilerColor,
   type BundleSource,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type ElementExistenceFile,
   type LibraryBakeIndexRef,
@@ -166,6 +167,14 @@ interface PartModelSubmodels {
   readonly names: ReadonlyArray<string>;
 }
 
+export interface PartModelLsynth {
+  readonly label: string;
+  readonly color: number;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
+  readonly instances: ReadonlyArray<number>;
+}
+
 export interface PartModel {
   readonly sections: ReadonlyArray<ModelSection>;
   readonly lattice: PartModelLattice | null;
@@ -179,6 +188,7 @@ export interface PartModel {
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly vehicleIssue?: string;
+  readonly lsynth?: ReadonlyArray<PartModelLsynth>;
   readonly glyph?: Uint8Array;
 }
 
@@ -242,10 +252,12 @@ export interface ImportContext {
   readonly bundleVersion: string;
   readonly source: BundleSource;
   readonly connectorIndexes: ConnectorIndexPaths;
+  readonly connectorPacks: ConnectorIndexPaths | null;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly studPrimitiveNames: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: PinnedSectionVocabulary;
+  readonly flexibleDonors: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;

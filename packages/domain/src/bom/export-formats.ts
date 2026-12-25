@@ -8,6 +8,8 @@ import {
 } from "./catalog-ids.ts";
 
 const CSV_SPECIAL = /[",\r\n]/u;
+const SPREADSHEET_FORMULA = /^[=+\-@\t\r]/u;
+const SHOWN_AS_TEXT = "'";
 const BRICKLINK_PART_ITEM_TYPE = "P";
 const KEYWORD_ONLY_NOTE = "BrickLink id from an LDraw keyword only";
 
@@ -15,6 +17,10 @@ function csvCell(value: string | number | null): string {
   if (value === null) return "";
   const text = String(value);
   return CSV_SPECIAL.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function asSpreadsheetText(text: string): string {
+  return SPREADSHEET_FORMULA.test(text) ? SHOWN_AS_TEXT + text : text;
 }
 
 function csv(rows: ReadonlyArray<ReadonlyArray<string | number | null>>): string {
@@ -134,7 +140,7 @@ export function plainBomCsv(
       ];
     }),
     ...uncounted.map((item) => [
-      item.item,
+      asSpreadsheetText(item.item),
       item.ldrawColor,
       item.quantity,
       null,
