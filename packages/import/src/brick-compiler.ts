@@ -32,6 +32,7 @@ import {
   type ModelSection,
   type RidesHead,
   type RollingSurface,
+  type OffGridInstance,
   type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
@@ -183,6 +184,7 @@ export interface BakedModel {
   readonly latticeIssue: string | null;
   readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
+  readonly offGridInstances?: ReadonlyArray<OffGridInstance>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
   readonly vehicles: ReadonlyArray<PartVehicle>;
@@ -405,6 +407,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
+    offGridInstances: header.offGridInstances ?? [],
     keptAuthored: header.keptAuthored ?? null,
     studCover: {
       studs: cover.studs,

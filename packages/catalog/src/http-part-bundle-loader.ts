@@ -916,6 +916,7 @@ function partModel(file: ModelFile): PartModel {
     ldrawColor: Uint32Array.from(file.instances.color),
     matrices: Float32Array.from(file.instances.matrix),
     partTransforms: Float64Array.from(file.partTransforms),
+    offGridInstances: file.offGridInstances ?? [],
     submodels: {
       count: file.submodels.parent.length,
       parent: Int32Array.from(file.submodels.parent),

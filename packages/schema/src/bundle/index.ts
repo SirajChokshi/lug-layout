@@ -2452,6 +2452,13 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+export const OffGridInstance = v.strictObject({
+  instance: Count,
+  at: v.pipe(v.tuple([Integer, Integer, Integer]), v.readonly()),
+  heading: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(15)),
+});
+export type OffGridInstance = v.InferOutput<typeof OffGridInstance>;
+
 const FrameOffset = v.pipe(Vec3, v.readonly());
 const OriginFrame = v.strictObject({
   offset: v.pipe(
@@ -2793,6 +2800,7 @@ export const CompilerBaked = v.strictObject({
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
+  offGridInstances: v.exactOptional(v.array(OffGridInstance)),
   cover: v.strictObject({
     studs: Count,
     coveredStuds: Count,
@@ -3047,6 +3055,7 @@ export const ModelFile = v.pipe(
       matrix: v.array(Finite),
     }),
     partTransforms: v.array(Finite),
+    offGridInstances: v.optional(v.array(OffGridInstance)),
     submodels: SubmodelTree,
     authoredIdentification: v.optional(AuthoredIdentification),
   }),
