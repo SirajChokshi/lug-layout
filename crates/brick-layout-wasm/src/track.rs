@@ -11,11 +11,11 @@ use lug_engine::track::plan_track::{
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
     beside_sites, cut_in_survey, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
-    rests_on_studded_top, yard_ladder, Algebraic, BesideCandidate, BesideEnd, BesidePiece,
-    BesideRole, BesideRoute, BesideSite, ClearClosure, Clearance, ClosureEnds, CutIn, DescentError,
-    DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames, LaidAt,
-    LaidEnds, ModelAt, Outcome, PieceMove, Placed, Step, StraightThrough, SupportQuery, Turnout,
-    WidePose, DESCENT_CANDIDATES, HEADINGS,
+    rests_on_studded_top, run_clear, yard_ladder, Algebraic, BesideCandidate, BesideEnd,
+    BesidePiece, BesideRole, BesideRoute, BesideSite, ClearClosure, Clearance, ClosureEnds, CutIn,
+    DescentError, DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames,
+    LaidAt, LaidEnds, ModelAt, Outcome, PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step,
+    StraightThrough, SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -54,6 +54,8 @@ const BESIDE_LIFTABLE: u32 = 1;
 const BESIDE_ATTACHED: u32 = 2;
 const BESIDE_REACHED: u32 = 3;
 const RUN_MIN_WORDS: usize = 1;
+const SEAM_FLOATS: usize = 4;
+const SEAM_POSE_FLOATS: usize = COEFFICIENTS + 1;
 const POINT_FLOATS: usize = 2;
 
 fn odd_outline(lengths: &[u32]) -> bool {
@@ -89,6 +91,10 @@ pub struct Tracks {
     pub(crate) kits: Vec<Option<KitFrames>>,
     pub(crate) jobs: Vec<Option<Job>>,
     pub(crate) query: crate::drag::QueryScratch,
+    pub(crate) seam_kits: Vec<Option<SeamKit>>,
+    pub(crate) seam_of_kit: Vec<Option<u32>>,
+    pub(crate) seams: Vec<SeamLine>,
+    pub(crate) siding_drag: bool,
 }
 
 pub(crate) fn taken<T>(
@@ -180,6 +186,93 @@ fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
         basis_x: coefficients(&header[2..])?,
         basis_z: coefficients(&header[2 + COEFFICIENTS..])?,
     })
+}
+
+fn seam_pose(floats: &[f64]) -> Option<Pose16> {
+    let block = floats.get(..SEAM_POSE_FLOATS)?;
+    if block.iter().any(|v| v.fract() != 0.0) {
+        return None;
+    }
+    let mut position = [0i64; COEFFICIENTS];
+    for (slot, value) in position.iter_mut().zip(block) {
+        *slot = *value as i64;
+    }
+    Some(Pose16::new(position, block[COEFFICIENTS] as i64))
+}
+
+struct SeamReader<'a> {
+    floats: &'a [f64],
+    at: usize,
+}
+
+impl SeamReader<'_> {
+    fn next(&mut self) -> Option<f64> {
+        let value = *self.floats.get(self.at)?;
+        self.at += 1;
+        Some(value)
+    }
+
+    fn whole(&mut self) -> Option<i64> {
+        let value = self.next()?;
+        (value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0)
+            .then_some(value as i64)
+    }
+
+    fn count(&mut self) -> Option<usize> {
+        let value = self.next()?;
+        (value >= 0.0 && value.fract() == 0.0).then_some(value as usize)
+    }
+
+    fn pose(&mut self) -> Option<Pose16> {
+        let pose = seam_pose(self.floats.get(self.at..)?)?;
+        self.at += SEAM_POSE_FLOATS;
+        Some(pose)
+    }
+}
+
+fn seam_kit_of(floats: &[f64]) -> Option<SeamKit> {
+    let mut read = SeamReader { floats, at: 0 };
+    let count = read.count()?;
+    let mut frames = Vec::with_capacity(count);
+    for _ in 0..count {
+        let entry = read.pose()?;
+        let exit = read.pose()?;
+        let units_per_ldu = read.whole()?;
+        let point_count = read.count()?;
+        let edge_count = read.count()?;
+        let end_count = read.count()?;
+        let mut points = Vec::with_capacity(point_count);
+        for _ in 0..point_count {
+            points.push([read.whole()?, read.whole()?]);
+        }
+        let mut edges = Vec::with_capacity(edge_count);
+        for _ in 0..edge_count {
+            edges.push(PlanOutlineEdge {
+                from: read.count()?,
+                to: read.count()?,
+                weight: i32::try_from(read.whole()?).ok()?,
+            });
+        }
+        let mut ends = Vec::with_capacity(end_count);
+        for _ in 0..end_count {
+            ends.push(read.pose()?);
+        }
+        let outline = PlanOutline {
+            units_per_ldu,
+            points,
+            edges,
+            ends,
+        };
+        if !outline.coherent() {
+            return None;
+        }
+        frames.push(SeamFrame {
+            entry,
+            exit,
+            outline,
+        });
+    }
+    (read.at == floats.len()).then_some(SeamKit::new(frames))
 }
 
 fn run_of(words: &[u32], at: &mut usize) -> Option<Vec<u8>> {
@@ -989,6 +1082,99 @@ impl State {
         laid.len() as i32
     }
 
+    pub fn track_seam_kit_new(&mut self, kit: u32, floats: usize) -> i32 {
+        if get(&self.tracks.kits, kit).is_none() {
+            return UNKNOWN_KIT;
+        }
+        let Some(seam_kit) = self.floats.get(..floats).and_then(seam_kit_of) else {
+            return BAD_TRACK_STAGING;
+        };
+        let handle = slot(&mut self.tracks.seam_kits, seam_kit);
+        let at = kit as usize;
+        if self.tracks.seam_of_kit.len() <= at {
+            self.tracks.seam_of_kit.resize(at + 1, None);
+        }
+        if let Some(old) = self.tracks.seam_of_kit[at] {
+            if let Some(cell) = self.tracks.seam_kits.get_mut(old as usize) {
+                *cell = None;
+            }
+        }
+        self.tracks.seam_of_kit[at] = Some(handle as u32);
+        handle
+    }
+
+    pub fn track_seams_set(&mut self, floats: usize) -> i32 {
+        let Some(floats) = self.floats.get(..floats) else {
+            return BAD_TRACK_STAGING;
+        };
+        if !floats.len().is_multiple_of(SEAM_FLOATS) {
+            return BAD_TRACK_STAGING;
+        }
+        self.tracks.seams = floats
+            .as_chunks::<SEAM_FLOATS>()
+            .0
+            .iter()
+            .map(|s| SeamLine {
+                along_x: s[0] == 0.0,
+                line: s[1],
+                from: s[2],
+                to: s[3],
+            })
+            .collect();
+        self.tracks.seams.len() as i32
+    }
+
+    pub fn track_seam_runs(&mut self, kit: u32, floats: usize, words: usize) -> i32 {
+        let seam_kit = self
+            .tracks
+            .seam_of_kit
+            .get(kit as usize)
+            .copied()
+            .flatten()
+            .and_then(|handle| get(&self.tracks.seam_kits, handle));
+        let Some(kit) = seam_kit else {
+            return UNKNOWN_KIT;
+        };
+        let (Some(floats), Some(words)) = (self.floats.get(..floats), self.words.get(..words))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(start) = seam_pose(floats) else {
+            return BAD_TRACK_STAGING;
+        };
+        let goal = match floats.get(SEAM_POSE_FLOATS..) {
+            Some(rest) if !rest.is_empty() => match seam_pose(rest) {
+                Some(goal) => Some(goal),
+                None => return BAD_TRACK_STAGING,
+            },
+            _ => None,
+        };
+        let mut at = 0;
+        let Some(run) = run_of(words, &mut at) else {
+            return BAD_TRACK_STAGING;
+        };
+        if run
+            .iter()
+            .any(|&frame| usize::from(frame) >= kit.frames.len())
+        {
+            return FRAME_NOT_IN_KIT;
+        }
+        let index = &self.network.index;
+        let siding = index.off_diverging_leg(&start)
+            || goal.is_some_and(|goal| index.off_diverging_leg(&goal));
+        let clear = if siding {
+            run_clear(kit, start, &run, &self.tracks.seams)
+        } else {
+            run.len()
+        };
+        self.out.clear();
+        self.out.push(u32::from(clear == run.len()));
+        self.out.push(clear as u32);
+        self.out
+            .extend(run[..clear].iter().map(|&frame| u32::from(frame)));
+        1
+    }
+
     pub fn track_descent(&mut self, kit: u32, start: DescentStart, words: usize) -> i32 {
         let Some(kit) = get(&self.tracks.kits, kit) else {
             return UNKNOWN_KIT;
@@ -1407,6 +1593,24 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_seam_runs(kit: u32, floats: usize, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_seam_runs(kit, floats, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_seam_kit_new(kit: u32, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_seam_kit_new(kit, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_seams_set(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_seams_set(floats))
 }
 
 #[allow(unsafe_code)]

@@ -22,6 +22,12 @@ export function askedFrame<Frame>(frames: ReadonlyArray<Frame>, index: number): 
 const INITIAL_WORDS = 256;
 const INITIAL_FLOATS = 512;
 
+const seamKits = new WeakMap<object, (kit: number) => void>();
+
+export function bindSeamKit(owner: object, bind: (kit: number) => void): void {
+  seamKits.set(owner, bind);
+}
+
 export class TrackDrag {
   private words = new Uint32Array(INITIAL_WORDS);
   private floats = new Float64Array(INITIAL_FLOATS);
@@ -56,9 +62,13 @@ export class TrackDrag {
 
   kit(owner: object, kit: () => KernelKit): number {
     const known = this.kits.get(owner);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      seamKits.get(owner)?.(known);
+      return known;
+    }
     const handle = this.kernel.trackKitNew(kit());
     this.kits.set(owner, handle);
+    seamKits.get(owner)?.(handle);
     this.kitsReleased.register(owner, handle);
     return handle;
   }
