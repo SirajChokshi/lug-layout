@@ -23829,6 +23829,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
   await sweep(beyondItsHoles, 0);
   await pinImportsSettled(editor);
   await sweep(beyondItsHoles, 0);
+  await frame();
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
@@ -30897,6 +30898,7 @@ describe("laid track and a held model's own track in one track network, on the l
       }
     };
     await sweep();
+    await frame();
     joined = 0;
     const constructed = await typedArraysConstructedDuring(sweep);
 
@@ -31216,6 +31218,7 @@ it("constructs no typed array once warm while a user's file is held joined to la
     }
   };
   await sweep();
+  await frame();
   joined = 0;
   const constructed = await typedArraysConstructedDuring(sweep);
 
