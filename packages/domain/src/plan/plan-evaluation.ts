@@ -431,6 +431,10 @@ function sameBlock(a: TrainBlock | null, b: TrainBlock | null): boolean {
   return a.train === b.train && a.piece === b.piece && a.proved === b.proved;
 }
 
+function insetBy({ minX, minZ, maxX, maxZ }: LduRect, by: number): LduRect {
+  return { minX: minX + by, minZ: minZ + by, maxX: maxX - by, maxZ: maxZ - by };
+}
+
 function boxRect(box: Float64Array, offset: number): LduRect {
   return {
     minX: box[offset + BOX_MIN_X] ?? Number.NaN,
@@ -611,13 +615,17 @@ export class PlanEvaluation {
   }
 
   tablesHolding(region: number, row: number): ReadonlyArray<string> {
-    return this.tablesMeeting(region, row, this.standingOf(row));
+    const standing = this.standingOf(row);
+    const { slackLdu } = this.context(region).seams;
+    const held = slackLdu > 0 ? this.tablesMeeting(region, row, standing, slackLdu) : [];
+    return held.length > 0 ? held : this.tablesMeeting(region, row, standing);
   }
 
   private tablesMeeting(
     region: number,
     row: number,
     standing: ReadonlyArray<LduRect>,
+    pastEdge = 0,
   ): ReadonlyArray<string> {
     const { rows } = this;
     const laid = rows.outline[row] ?? null;
@@ -625,7 +633,7 @@ export class PlanEvaluation {
     return this.context(region)
       .tables.filter(
         ({ surface }) =>
-          standing.some((rect) => rectsOverlap(rect, surface)) ||
+          standing.some((rect) => rectsOverlap(rect, insetBy(surface, pastEdge))) ||
           tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
       )
       .map((table) => table.id);

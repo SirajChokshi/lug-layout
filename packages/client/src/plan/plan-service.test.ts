@@ -170,6 +170,30 @@ it("counts a user's truck on its tyres, which seats on no stud, as standing wher
   ]);
 });
 
+it("counts a user's hut that passes a seam by no more than the plan's allowed overhang as standing on the table it's mostly on, one that passes it further as standing on both, and a lamp post right beside the seam as standing where it is", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const lampPost: PlanShape = { ...HUT_SHAPE, footing: Float64Array.of(-10, -10, 10, 10) };
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 1260, HUT_SHAPE),
+    standingAt(2, 1270, HUT_SHAPE),
+    standingAt(3, 1290, lampPost),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const noOverhang = standing();
+  plans.updatePlan(planId, { maxOverhangMm: 10 });
+
+  expect({ noOverhang, tenMm: standing() }).toEqual({
+    noOverhang: [[], [3]],
+    tenMm: [[1], [3]],
+  });
+});
+
 it("knows what stands on a table before its models' part numbers are read, and says it can't tell only while a model on that very table hasn't loaded", () => {
   const { plans } = planService();
   const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
