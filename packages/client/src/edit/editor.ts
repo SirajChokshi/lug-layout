@@ -767,7 +767,12 @@ import type {
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
-import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
+import {
+  IMPORT_LABEL_DIGITS,
+  modelImportFailureSentence,
+  readOnlyReason,
+  worldReadOnly,
+} from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import {
   BLUEBRICK_MAP_FILE,
@@ -1779,8 +1784,6 @@ function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
     first,
   );
 }
-
-const IMPORT_LABEL_DIGITS = 8;
 
 function partNumber(ref: string): string {
   return ref.slice(ref.indexOf(":") + 1);
