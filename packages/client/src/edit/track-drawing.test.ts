@@ -1691,7 +1691,12 @@ function blockSeen(block: TrackBlock | null | undefined) {
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
   const history = new EditHistory(new World());
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {
     const placeable = refs[refId];
