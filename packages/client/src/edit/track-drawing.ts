@@ -3609,13 +3609,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [bottom, top];
   }
 
-  private bandOf(part: KitPart, yPlates: number, rise: number): LayingBand {
-    const headLdu = part.yLdu + part.meshY[1] - this.bands.bandTopLdu(GROUND_PLATES);
-    return this.bands
-      .reachingAbove(headLdu)
-      .laying(Math.min(yPlates, yPlates + rise), Math.max(yPlates, yPlates + rise));
-  }
-
   pieceBlock(
     catalogIndex: number,
     placement: Pose16,
@@ -3625,7 +3618,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     movingOwners: ReadonlySet<number> = NO_OWNERS,
   ): TrackBlock | null {
     const part = this.pieceByIndex(catalogIndex);
-    const { field } = this.bandOf(part, yPlates, rise);
+    const low = Math.min(yPlates, yPlates + rise);
+    const high = Math.max(yPlates, yPlates + rise);
+    const inBand = this.blockIn(
+      this.bands.laying(low, high),
+      part,
+      placement,
+      yPlates,
+      rise,
+      moving,
+      movingOwners,
+    );
+    const headLdu = part.yLdu + part.meshY[1] - this.bands.bandTopLdu(GROUND_PLATES);
+    if (inBand !== null || !(headLdu > 0)) return inBand;
+    return this.blockIn(
+      this.bands.reachingAbove(headLdu).laying(low, high),
+      part,
+      placement,
+      yPlates,
+      rise,
+      moving,
+      movingOwners,
+    );
+  }
+
+  private blockIn(
+    { field }: LayingBand,
+    part: KitPart,
+    placement: Pose16,
+    yPlates: number,
+    rise: number,
+    moving: ReadonlySet<number>,
+    movingOwners: ReadonlySet<number>,
+  ): TrackBlock | null {
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
     const studs = this.placementStuds(placement);

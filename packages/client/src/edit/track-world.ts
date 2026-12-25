@@ -1169,9 +1169,10 @@ export class TrackWorld implements ITrackWorld {
     headLdu = 0,
   ): SupportBand {
     const [bottom, top] = track.verticalRange();
-    const band = [bottom + lowPlates * PLATE_LDU, top + headLdu + highPlates * PLATE_LDU] as const;
+    const rails = [bottom + lowPlates * PLATE_LDU, top + highPlates * PLATE_LDU] as const;
+    const band = [rails[0], rails[1] + headLdu] as const;
     const modelBand = this.modelBands.band(this.placed, this.trackCatalog, band, reach);
-    return withStanding(modelBand, band, this.railYard.standingFootprints());
+    return withStanding(modelBand, rails, this.railYard.standingFootprints());
   }
 
   private rampClearance(

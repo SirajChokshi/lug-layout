@@ -2771,6 +2771,38 @@ it("refuses a switch under raised track that clears a straight's rails but not t
   expect(overTheLever).toEqual({ straight: null, turnout: null });
 });
 
+it("names the track a switch crosses at its own level, not the raised track its lever would also reach", async () => {
+  const layout = await bareDrawing();
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  const [, railTop] = layout.verticalRange();
+  layAt(layout, studPose(0, -halfLength, ACROSS), Math.ceil(railTop / PLATE_LDU));
+  layout.applyTrack({
+    lift: [],
+    lay: [
+      {
+        index: layout.pieceCount,
+        piece: placeableIndex(layout, NINE_VOLT_CURVE),
+        pose: studPose(0, -halfLength, ACROSS),
+        yPlates: 0,
+        rise: 0,
+        layer: 0,
+        group: null,
+        color: null,
+      },
+    ],
+  });
+
+  const block = layout.pieceBlock(
+    placeableIndex(layout, RIGHT_SWITCH),
+    studPose(-halfLength, 0, 0),
+  );
+
+  expect(blockSeen(block)).toEqual({
+    code: TRACK_REASON.crossesPiece,
+    on: ["Train Track 9V Curved"],
+  });
+});
+
 it("refuses a model that reaches into raised track's own band and passes one that stops at its underside", async () => {
   const layout = await bareDrawing();
   const halfLength = Number(layout.kit.straightStuds) / 2;
