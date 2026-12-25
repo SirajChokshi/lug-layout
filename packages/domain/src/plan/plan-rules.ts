@@ -855,7 +855,7 @@ function crossesSeam(
   seam: number,
   rects: Float64Array,
   count: number,
-  slackLdu = 0,
+  slackLdu: number,
 ): boolean {
   const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
   const line = seams[seam + EDGE_LINE] ?? Number.NaN;
@@ -1486,24 +1486,23 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
       true,
       (move) =>
         clearedByMove(ctx.coverage, edges, axis, outlines, move) &&
-        footingClearedByMove(edges, axis, body, move),
+        footingClearedByMove(ctx.seams, axis, body, move),
     ),
   };
 }
 
 function footingClearedByMove(
-  edges: Float64Array,
+  { edges, slackLdu }: TableSeams,
   axis: number,
   body: MovingBody,
   move: number,
 ): boolean {
   const footing = body.footing ?? new Float64Array(0);
-  const count = footing.length / RECT_FLOATS;
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (edges[seam + EDGE_AXIS] !== axis) continue;
     movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
     movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    if (crossesSeam(movedSeam, 0, footing, count)) return false;
+    if (crossesSeam(movedSeam, 0, footing, footing.length / RECT_FLOATS, slackLdu)) return false;
   }
   return true;
 }
@@ -1529,9 +1528,8 @@ function footingClearances(
 }
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
-  const edges = ctx.seams.edges;
   const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
-  const clears = (move: number): boolean => footingClearedByMove(edges, axis, body, move);
+  const clears = (move: number): boolean => footingClearedByMove(ctx.seams, axis, body, move);
   return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
