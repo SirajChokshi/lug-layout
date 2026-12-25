@@ -21022,6 +21022,7 @@ it("outlines the one plate a held 3811 would overlap among many placed plates by
     }
     return seen;
   };
+  await frame();
   const scans = vi.spyOn(PlacedChunks.prototype, "models");
   const lookups = vi.spyOn(Editor.prototype as unknown as { boxOf(): unknown }, "boxOf");
   await hoverAlong(SPREAD_LDU / 2);
