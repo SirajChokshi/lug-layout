@@ -12,6 +12,7 @@
     "flexible-donors": "node src/flexible-donors.ts",
     "inventory-errata": "node src/cli.ts inventory-errata",
     "assembly-compositions": "node src/cli.ts assembly-compositions",
+    "omr-shapes": "node src/cli.ts omr-shapes",
     "library-connectors": "node src/library-connectors/cli.ts",
     "library-connectors:records": "node src/library-connectors/cli.ts records",
     "library-connectors:extractor": "cargo build --release --quiet -p brick-compile-cli --bin library-connectors",
