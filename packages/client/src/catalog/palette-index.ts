@@ -6,6 +6,7 @@ import {
   asNamed,
   continuesNumber,
   initials,
+  isSize,
   joinedWords,
   normalizedSearchText,
   qualityRank,
@@ -335,10 +336,6 @@ function strictScore(token: string, words: ReadonlyArray<string>): number {
   return words.some((word) => word.startsWith(token)) ? PREFIX : 0;
 }
 
-function isLatticeSize(word: string): boolean {
-  return /^\d+x\d+(?:x\d+)?$/u.test(word);
-}
-
 function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch): MatchQuality {
   if (filedUnder(indexed, term)) return "filed";
   const quality = scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX);
@@ -393,7 +390,7 @@ export class PaletteIndex {
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
-          ...ownWords.filter((word) => /^\d/u.test(word) && !isLatticeSize(word)),
+          ...ownWords.filter((word) => /^\d/u.test(word) && !isSize(word)),
         ],
         words: [...ownWords, ...withStems(filed.flat())],
         phrases,
