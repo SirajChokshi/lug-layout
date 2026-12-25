@@ -13773,9 +13773,10 @@ const MY_ROAD_AMONG_GRASS = [
   "1 2 -640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 2 640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
 ];
+const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const GREY_ROAD = "ldraw:44336p04@72";
 const THE_GAP: Ground = [960, 320];
-const GAP_ON_THE_GRID = `${GREY_ROAD} ${THE_GAP[0]},${THE_GAP[1]} y0`;
+const GAP_ON_THE_GRID = `${ROAD_STRAIGHT} ${THE_GAP[0]},${THE_GAP[1]} y0`;
 const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
   [40, 40],
   [-60, 80],
@@ -13792,7 +13793,7 @@ async function besideMyRoadAmongGrass() {
   const file = userRoadFile("my-road-among-grass.ldr", MY_ROAD_AMONG_GRASS);
   const street = await importUserFile(editor, "my-road-among-grass.ldr", file);
   await placer(editor, backend)(street, 960, 640);
-  await chosen(editor, GREY_ROAD);
+  await chosen(editor, ROAD_STRAIGHT);
   return started;
 }
 
@@ -13804,7 +13805,7 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   }
   editor.click(0, 0, 0);
   const clicked = {
-    placed: posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD)),
+    placed: posesOf(editor).filter((pose) => pose.startsWith(ROAD_STRAIGHT)),
     refusedClicks: editor.refusedClicks,
     roads: editor.snapshot().roads,
   };
@@ -13814,9 +13815,9 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
   editor.setSnapRoads(true);
-  await placer(editor, backend)(GREY_ROAD, 3200, 320);
+  await placer(editor, backend)(ROAD_STRAIGHT, 3200, 320);
   editor.chooseItem(null);
-  expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
+  expect(selectAt(editor, backend, 3200, 320)?.item).toBe(ROAD_STRAIGHT);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
   expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
@@ -13829,7 +13830,9 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
     onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
     snapOff: { pose: [offX, offZ], snap: null },
   });
-  expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
+  expect(posesOf(editor).filter((pose) => pose.startsWith(ROAD_STRAIGHT))).toEqual([
+    GAP_ON_THE_GRID,
+  ]);
 }, 240_000);
 
 async function besideTheLevelCrossing() {
@@ -14528,7 +14531,6 @@ function layoutState(editor: IEditor) {
 }
 
 const HALF_TURN_CURVES = 8;
-const ROAD_STRAIGHT = "ldraw:44336p04@72";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 
