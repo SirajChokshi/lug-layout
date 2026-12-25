@@ -13,6 +13,7 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -95,6 +96,11 @@ const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const NAMED_AND_FILED = 3;
 const DIGIT = /\d/u;
 
+function lookup(term: QueryTerm): WordLookup {
+  const [first = ""] = termWords(term);
+  return { word: first, whole: term.kind === "phrase" && term.words.length > 1 };
+}
+
 function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
   return term.kind === "word" && own > 0 && filed >= TAG.exact
     ? own + NAMED_AND_FILED
@@ -148,6 +154,7 @@ export class OmrSetIndex {
   private readonly nameStems: string[] = [];
   private readonly tagStems: string[] = [];
   private readonly nameWords: Uint16Array;
+  private readonly words = new WordIndex();
   readonly modelled: number;
 
   constructor(file: OmrSetsFile) {
@@ -182,6 +189,9 @@ export class OmrSetIndex {
       this.nameStems.push(spaced(withStems(ownName)));
       this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
+      this.words.add(i, this.numberText[i] ?? "");
+      this.words.add(i, this.nameStems[i] ?? "");
+      this.words.add(i, this.tagStems[i] ?? "");
     }
   }
 
@@ -241,7 +251,8 @@ export class OmrSetIndex {
     this.indexForSearch(this.sets.length);
     const ranked: Ranked[] = [];
     let withoutModel = 0;
-    for (let i = 0; i < this.sets.length; i++) {
+    const included = query.terms.filter((term) => !term.negated);
+    for (const i of this.words.rowsWithEvery(included.map(lookup))) {
       const set = this.sets[i];
       if (set === undefined || !inTheme(set, filter.theme)) continue;
       const models = this.offered(set.models, inCatalog);
