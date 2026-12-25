@@ -13,7 +13,11 @@ import type {
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
-import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
+import {
+  replacedKindsOf,
+  type TrackPieceView,
+  type TrackView,
+} from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
 import { heldPlanText, type HeldPlanHint } from "../edit/held-plan-hint.ts";
@@ -765,7 +769,16 @@ function heldFitText(held: TrackPieceView): string | null {
       ? shortfallText(held, shortfall)
       : reasonText(blocked);
   }
-  if (held.replaces > 0) return replacedText(held.replaces, held.newOpenEnds);
+  if (held.replaces > 0) {
+    const replaced = replacedKindsOf(held) ?? [];
+    const named =
+      replaced.length > 0
+        ? `replaces ${listText(byKind(replaced).map(kindText))}`
+        : `replaces ${pieces(held.replaces)}`;
+    return held.newOpenEnds > 0
+      ? `${named} · ${counted(held.newOpenEnds, "end", "ends")} open`
+      : named;
+  }
   return held.snapped ? "attaches exactly" : null;
 }
 
