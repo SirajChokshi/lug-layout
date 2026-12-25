@@ -136,6 +136,25 @@ it("moves a waiting part mesh load to the end of the queue of its new priority",
   await Promise.all(loads);
 });
 
+it("starts a part mesh load the view wants now before the ones that can wait, when they were asked for first in the same task", async () => {
+  const container = new Container();
+  await container.load(catalogModule);
+  container
+    .rebind(FETCH_POOL_POLICY)
+    .toConstantValue({ slots: 2, reservedStructuralSlots: RESERVED_STRUCTURAL_SLOTS });
+  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
+  const fetcher = new GatedFetcher();
+  container.bind(ASSET_FETCHER).toConstantValue(fetcher);
+  const loader = container.get(PART_BUNDLE_LOADER);
+  void settled(loader.loadPartMesh("standard", "low-a.glb", "low"));
+  void settled(loader.loadPartMesh("standard", "low-b.glb", "low"));
+  void settled(loader.loadPartMesh("far", "high-a.glb", "high"));
+
+  await vi.waitFor(() => expect(fetcher.started).toEqual(["far/high-a.glb"]));
+  fetcher.open("far/high-a.glb");
+  await vi.waitFor(() => expect(fetcher.started).toEqual(["far/high-a.glb", "standard/low-a.glb"]));
+});
+
 it("starts a waiting JSON load before the part mesh loads waiting ahead of it", async () => {
   const container = new Container();
   await container.load(catalogModule);
