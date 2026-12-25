@@ -87,6 +87,7 @@ export class StarterWorlds implements IStarterWorlds {
   private ready = false;
   private seenWorld = false;
   private worldId: string | null = null;
+  private shownWhole = false;
 
   constructor(
     @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
@@ -94,7 +95,7 @@ export class StarterWorlds implements IStarterWorlds {
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
-    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll">,
+    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll" | "showAll">,
   ) {
     editor.subscribe(() => this.editorChanged());
     this.editorChanged();
@@ -134,8 +135,9 @@ export class StarterWorlds implements IStarterWorlds {
     }
     if (outcome === "done") {
       this.offer = "none";
-      this.camera.fitAll();
+      if (!this.shownWhole) this.camera.fitAll();
     }
+    this.shownWhole = false;
     const world = this.editor.snapshot().world?.name ?? "";
     const blockedByUnsaved = outcome === "refusedUnsaved" ? { starter: id, world } : null;
     this.publish({ opening: null, error, blockedByUnsaved });
@@ -164,6 +166,10 @@ export class StarterWorlds implements IStarterWorlds {
         this.seenWorld = true;
         this.worldId = world.id;
         this.offer = empty && !readOnly ? "emptyWorld" : "none";
+        if (this.state.opening !== null && !empty) {
+          this.camera.showAll();
+          this.shownWhole = true;
+        }
       } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }

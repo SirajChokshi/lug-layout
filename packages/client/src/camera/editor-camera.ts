@@ -70,6 +70,7 @@ export interface IEditorCamera {
   focus(box: WorldBox): void;
   frameFollowed(box: WorldBox): void;
   fitAll(): void;
+  showAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
   setHeld(held: boolean): void;
   isHeld(): boolean;
@@ -454,6 +455,15 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
+    this.view.fitAll(this.boxesToFit());
+  }
+
+  showAll(): void {
+    this.view.showAll(this.boxesToFit());
+    this.view.apply(this.backend);
+  }
+
+  private boxesToFit(): Float64Array {
     const plans = this.plans;
     const active = this.activePlanToFit();
     const boxes = active
@@ -462,7 +472,7 @@ export class EditorCamera implements IEditorCamera {
           active,
         )
       : withTables(placementBoxes(plans.placements()), plans);
-    this.view.fitAll(boxes.length > 0 ? boxes : boxFloats(fitAllBox(plans)));
+    return boxes.length > 0 ? boxes : boxFloats(fitAllBox(plans));
   }
 
   private activePlanToFit(): PlanRegion | undefined {

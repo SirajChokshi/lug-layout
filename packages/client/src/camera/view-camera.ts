@@ -660,6 +660,13 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
+  showAll(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
+    this.fitAll(boxes);
+    this.tweenStartMs = 0;
+    this.stepTween(TWEEN_MS);
+  }
+
   frameBoxes(boxes: Float64Array): void {
     if (boxes.length < BOX_FLOATS) return;
     if (!this.tweening) this.to.copy(this.pose);

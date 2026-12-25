@@ -72,7 +72,14 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  HOLE_PINS,
+  MODEL_IMPORTER,
+  STARTER_FILES,
+  STARTER_WORLDS,
+} from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -523,6 +530,8 @@ function shelfFiles(
   return files;
 }
 
+const FIT_GLIDE_MS = 5_000;
+
 let authored: AuthoredWorld;
 let starterFiles: ReadonlyMap<string, Uint8Array>;
 
@@ -609,6 +618,32 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     openEnds: authored.openEnds,
     trains: authored.trains,
   });
+}, 120_000);
+
+it("shows a starter's whole world from the moment it is placed, where Fit all brings the view, with no glide", async () => {
+  const { container, editor, starters } = await startEditor(starterFiles);
+  const camera = container.get(EDITOR_CAMERA);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const home = camera.savedView();
+  const seen: Array<{ view: ReturnType<typeof camera.savedView>; gliding: boolean }> = [];
+  editor.subscribe(() => {
+    if (editor.snapshot().world?.name !== "Loop and brick") return;
+    seen.push({ view: camera.savedView(), gliding: !camera.glideSettled() });
+  });
+
+  const opened = await starters.open(LOOP);
+  const whenOpened = { view: camera.savedView(), gliding: !camera.glideSettled() };
+  camera.fitAll();
+  camera.frame(0);
+  camera.frame(FIT_GLIDE_MS);
+  const fitted = camera.savedView();
+
+  expect(opened).toBe(true);
+  expect(fitted).not.toEqual(home);
+  expect(seen.length).toBeGreaterThan(0);
+  expect([...seen, whenOpened]).toEqual(
+    [...seen, whenOpened].map(() => ({ view: fitted, gliding: false })),
+  );
 }, 120_000);
 
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
