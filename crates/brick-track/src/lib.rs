@@ -5,6 +5,7 @@ pub mod clear_closure;
 pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
+pub mod descent;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
@@ -29,6 +30,10 @@ pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use descent::{
+    descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
+    DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
+};
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};

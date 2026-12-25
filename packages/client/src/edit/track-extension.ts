@@ -36,6 +36,13 @@ export type ExtensionChoice =
       readonly moves: ReadonlyArray<TrackMove>;
       readonly joins: number;
       readonly blocked: null;
+    }
+  | {
+      readonly kind: "descent";
+      readonly moves: ReadonlyArray<TrackMove>;
+      readonly joins: number | null;
+      readonly blocked: TrackBlock | null;
+      readonly rises: Int8Array;
     };
 
 export type ExtensionJoin =
@@ -58,6 +65,7 @@ export interface ExtensionSite {
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null;
   pieceFit(from: number, move: TrackMove): PieceFit;
   pieceLabel(piece: TrackPieceDef): string;
+  descent(from: number): DescentRun | null;
   branchEnd(end: number): boolean;
 }
 
@@ -80,8 +88,15 @@ export interface TrackChoicePiece {
   readonly ends: number;
 }
 
+export interface DescentRun {
+  readonly moves: ReadonlyArray<TrackMove>;
+  readonly joins: number | null;
+  readonly blocked: TrackBlock | null;
+  readonly rises: Int8Array;
+}
+
 export type TrackChoiceView =
-  | (ChoiceCounts & { readonly kind: ExtensionTurn | "join" })
+  | (ChoiceCounts & { readonly kind: ExtensionTurn | "join" | "descent" })
   | (ChoiceCounts & { readonly kind: "piece"; readonly piece: TrackChoicePiece });
 
 export interface InLineGap {
@@ -267,7 +282,9 @@ export class TrackExtension {
   }
 
   laid(run: ExtensionRun, end: Pose16): void {
-    if (run.choice.kind !== "join") this.preferred = run.choice.kind;
+    if (run.choice.kind !== "join" && run.choice.kind !== "descent") {
+      this.preferred = run.choice.kind;
+    }
     this.continueFrom(end);
   }
 
@@ -325,6 +342,16 @@ export class TrackExtension {
 
   choose(turn: ExtensionTurn): boolean {
     const index = this.focus?.options.choices.findIndex((choice) => choice.kind === turn) ?? -1;
+    return this.select(index);
+  }
+
+  chooseDescent(): boolean {
+    if (!this.focus && this.anchorEnd !== null) {
+      this.focusWith(this.anchorEnd);
+      this.changes++;
+    }
+    const index =
+      this.focus?.options.choices.findIndex((choice) => choice.kind === "descent") ?? -1;
     return this.select(index);
   }
 
@@ -479,8 +506,17 @@ export class TrackExtension {
       const moves = runMoves(kit, result.run);
       if (moves.length > 1) joins.push({ kind: "join", moves, joins: index, blocked: null });
     });
+    const descent = this.site.descent(from);
+    const descents: ReadonlyArray<ExtensionChoice> = descent
+      ? [{ kind: "descent", ...descent }]
+      : [];
     const options: EndOptions = {
-      choices: [...turns, ...library, ...joins.toSorted((a, b) => a.moves.length - b.moves.length)],
+      choices: [
+        ...turns,
+        ...descents,
+        ...library,
+        ...joins.toSorted((a, b) => a.moves.length - b.moves.length),
+      ],
       unjoined,
     };
     this.options.set(from, options);

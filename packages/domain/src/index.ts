@@ -472,6 +472,7 @@ export {
   QUERY_Z,
   StrokePath,
 } from "./track/stroke-path.ts";
+export { trackDragOf } from "./kernel-track-drag.ts";
 export {
   StrokeRouter,
   type FollowedRun,
@@ -745,6 +746,8 @@ export {
   LAYOUT_IMPORTS,
   type KernelPluginPoses,
   type KernelPoseList,
+  type KernelDescent,
+  type KernelDescentPlan,
   type KernelSearchAim,
   type KernelSearchWindow,
   SOLVER_FAMILIES,

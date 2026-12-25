@@ -124,7 +124,11 @@ async function greenNear(page: Page, points: ReadonlyArray<ScreenPoint>): Promis
   );
 }
 
-async function marksAt(page: Page, editor: EditorPage, ends: ReadonlyArray<TrackEnd>) {
+async function marksAt(
+  page: Page,
+  editor: EditorPage,
+  ends: ReadonlyArray<Pick<TrackEnd, "xLdu" | "zLdu" | "heading">>,
+) {
   const across = ends.flatMap((end) => {
     const heading = end.heading * HEADING_RADIANS;
     return ACROSS_LDU.map((offset) =>
