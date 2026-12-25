@@ -73,10 +73,9 @@ function standsOn(
   tables: ReadonlyArray<TableTop>,
 ): boolean {
   if (!drawableRings(placement.rings)) return false;
-  const box = ringsBounds(placement.rings);
-  return placement.straddles === true
-    ? overlapArea(box, table.surface) > 0
-    : homeTable(box, tables)?.id === table.id;
+  return placement.acrossTables === undefined
+    ? homeTable(ringsBounds(placement.rings), tables)?.id === table.id
+    : placement.acrossTables.includes(table.id);
 }
 
 function onTable(
@@ -278,7 +277,8 @@ function tablesView(sheet: PlanSheet): AreaView {
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
   const tables = sheet.tables.filter((table) => finite(table.surface));
-  const whole: AreaView = { sheet, crop: null, table: null };
+  const inRoom = notesOver(sheet, finite(sheet.room) ? sheet.room : null);
+  const whole: AreaView = { sheet: { ...sheet, notes: inRoom }, crop: null, table: null };
   switch (area.kind) {
     case "room":
       return [whole];
