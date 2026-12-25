@@ -318,6 +318,11 @@ impl BodyWorld {
         }
     }
 
+    pub fn local_volumes(&self, owner: i32) -> Option<&LocalVolumes> {
+        let placed = self.placed.get(&owner)?;
+        self.volumes.volumes(placed.body.volumes)
+    }
+
     pub fn remove(&mut self, owner: i32) -> Result<(), BodyError> {
         self.volumes.remove(owner)?;
         if let Some(placed) = self.placed.remove(&owner) {

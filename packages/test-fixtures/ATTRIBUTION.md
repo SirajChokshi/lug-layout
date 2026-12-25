@@ -2451,6 +2451,13 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `my-stacked-yard.mpd` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lower.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `upper.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `turned.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `offset.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `floating.ldr` |  | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-stacked-yard.mpd` | `lowerdeck.ldr` |  | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-models/cottage-on-baseplate.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-02 Synthetic model built from official LDraw library parts 3811, 3001 and 3031 |
 

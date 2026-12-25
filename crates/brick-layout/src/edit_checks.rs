@@ -5,6 +5,7 @@ use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError, RestFaces};
 use crate::solver::{ConnectionSolver, Placed, SolverConnector, SolverError};
+use crate::stud_rest::StudRest;
 use crate::support::SupportChains;
 use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
 
@@ -153,6 +154,44 @@ impl ConnectorBoxes {
         self.buckets.clear();
     }
 
+    pub fn over(&self, low: [i32; 2], high: [i32; 2], out: &mut Vec<i32>) {
+        let boxed: Box6 = [
+            i64::from(low[0]),
+            0,
+            i64::from(low[1]),
+            i64::from(high[0]),
+            0,
+            i64::from(high[1]),
+        ];
+        let start = out.len();
+        for cell in cells_of(&boxed) {
+            let Some(owners) = self.buckets.get(&cell) else {
+                continue;
+            };
+            for &other in owners {
+                let Some(theirs) = self.posed.get(&other) else {
+                    continue;
+                };
+                if theirs[0] <= boxed[3]
+                    && theirs[3] >= boxed[0]
+                    && theirs[2] <= boxed[5]
+                    && theirs[5] >= boxed[2]
+                {
+                    out.push(other);
+                }
+            }
+        }
+        out[start..].sort_unstable();
+        let mut kept = start;
+        for at in start..out.len() {
+            if at == start || out[at] != out[at - 1] {
+                out[kept] = out[at];
+                kept += 1;
+            }
+        }
+        out.truncate(kept);
+    }
+
     pub fn reaching(&self, owner: i32, reach: i64, out: &mut Owners) {
         let Some(boxed) = self.posed.get(&owner) else {
             return;
@@ -199,6 +238,8 @@ pub struct EditChecks {
     resting: Vec<PlacementId>,
     withdrawn: Vec<(i32, PartKey, LatticePose)>,
     holders: Vec<u32>,
+    stud_rest: StudRest,
+    stud_holders: Vec<i32>,
     nodes: Vec<u32>,
     partners: Vec<i32>,
 }
@@ -453,6 +494,24 @@ impl EditChecks {
                         rooted = true;
                     } else {
                         self.nodes.push(holder);
+                    }
+                }
+                if let (Some(volumes), Some((surface, pose))) = (
+                    worlds.bodies.local_volumes(owner),
+                    worlds.solver.stud_surface(owner),
+                ) {
+                    self.stud_rest.holders(
+                        &*worlds.solver,
+                        owner,
+                        (surface, volumes, pose),
+                        &mut self.stud_holders,
+                    );
+                    for &holder in &self.stud_holders {
+                        if !worlds.bodies.holds(holder) {
+                            rooted = true;
+                        } else {
+                            self.nodes.push(holder as u32);
+                        }
                     }
                 }
             }
