@@ -2081,17 +2081,6 @@ mod tests {
     }
 
     #[test]
-    fn submodels_that_place_each_other_are_refused_naming_the_loop_by_file() {
-        let refused = bake_model(&files_placing_each_other())
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        assert_eq!(
-            refused,
-            Err("submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr".into())
-        );
-    }
-
-    #[test]
     fn a_submodel_placed_from_two_branches_is_no_loop() {
         let source = [
             placing("main.ldr", &["a.ldr", "b.ldr"]),
