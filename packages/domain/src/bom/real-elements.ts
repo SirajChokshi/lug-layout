@@ -1,6 +1,6 @@
 import { isCustomPartId, type ElementExistence } from "@brr/schema/bundle";
 import type { BomLine } from "./bom-counter.ts";
-import { resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
+import { catalogColor, resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
 
 export type UnverifiableReason =
   | "custom"
@@ -10,19 +10,12 @@ export type UnverifiableReason =
   | "part-and-color"
   | "unlisted";
 
-interface CheckedElement {
-  readonly part: string;
-  readonly ldrawColor: number;
-  readonly quantity: number;
-  readonly expandedFrom: string | null;
-}
-
-export interface MappedElement extends CheckedElement {
+export interface MappedElement extends ResolvedLine {
   readonly rebrickablePart: string;
   readonly rebrickableColor: number;
 }
 
-export interface UnverifiableElement extends CheckedElement {
+export interface UnverifiableElement extends ResolvedLine {
   readonly reason: UnverifiableReason;
 }
 
@@ -36,21 +29,12 @@ export interface RealElements {
   readonly unverifiable: ReadonlyArray<UnverifiableElement>;
 }
 
-function checkedElement({
-  part,
-  ldrawColor,
-  quantity,
-  expandedFrom,
-}: ResolvedLine): CheckedElement {
-  return { part, ldrawColor, quantity, expandedFrom };
-}
-
 function unmappedReason(part: string | null, color: number | null): UnverifiableReason {
   if (color === null) return part === null ? "part-and-color" : "color";
   return "part";
 }
 
-function byPartThenColorOf(a: CheckedElement, b: CheckedElement): number {
+function byPartThenColorOf(a: ResolvedLine, b: ResolvedLine): number {
   if (a.part !== b.part) return a.part < b.part ? -1 : 1;
   return a.ldrawColor - b.ldrawColor;
 }
@@ -70,19 +54,19 @@ export function realElementsOf(
   const unverifiable: UnverifiableElement[] = [];
   let checked = 0;
   for (const line of resolveLines(lines, crosswalk)) {
-    const element = checkedElement(line);
     if (isCustomPartId(line.part)) {
-      unverifiable.push({ ...element, reason: "custom" });
+      unverifiable.push({ ...line, reason: "custom" });
       continue;
     }
     if (crosswalk.thirdParty?.has(line.part)) {
-      unverifiable.push({ ...element, reason: "third-party" });
+      unverifiable.push({ ...line, reason: "third-party" });
       continue;
     }
-    const rebrickablePart = crosswalk.parts.get(line.part)?.rebrickable ?? null;
-    const rebrickableColor = crosswalk.colors.get(line.ldrawColor)?.rebrickable ?? null;
+    const entry = crosswalk.parts.get(line.part);
+    const rebrickablePart = entry?.rebrickable ?? null;
+    const rebrickableColor = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
     if (rebrickablePart === null || rebrickableColor === null) {
-      unverifiable.push({ ...element, reason: unmappedReason(rebrickablePart, rebrickableColor) });
+      unverifiable.push({ ...line, reason: unmappedReason(rebrickablePart, rebrickableColor) });
       continue;
     }
     const status = existence.status(rebrickablePart, rebrickableColor);
@@ -92,13 +76,13 @@ export function realElementsOf(
         break;
       case "relative":
         checked++;
-        relative.push({ ...element, rebrickablePart, rebrickableColor });
+        relative.push({ ...line, rebrickablePart, rebrickableColor });
         break;
       case "never":
-        neverProduced.push({ ...element, rebrickablePart, rebrickableColor });
+        neverProduced.push({ ...line, rebrickablePart, rebrickableColor });
         break;
       case "unlisted":
-        unverifiable.push({ ...element, reason: "unlisted" });
+        unverifiable.push({ ...line, reason: "unlisted" });
         break;
       default: {
         const unhandled: never = status;
