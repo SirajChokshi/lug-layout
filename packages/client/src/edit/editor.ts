@@ -1455,6 +1455,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
   exportLdraw(): Promise<ExportedWorld>;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
+  dispose(): void;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
   onWorldClosed(listener: () => void): void;
@@ -4099,6 +4100,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageError: null,
     storageWarnings: [],
     readOnly: false,
+    savedElsewhere: false,
     opening: null,
     unsavedEdits: false,
     storageKept: "unknown",
@@ -5465,6 +5467,11 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       this.update({ status: "error", error: String(error), startNotice: null });
     }
+  }
+
+  dispose(): void {
+    this.session.dispose();
+    this.link.close?.();
   }
 
   retryStart(): void {
