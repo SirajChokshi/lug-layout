@@ -34333,7 +34333,7 @@ it("swaps a selected laid switch for its other hand where it lies from Swap swit
     said: {
       status: "refused",
       headline: "Swap the switch's hand",
-      detail: `${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`,
+      detail: `${LOCOMOTIVE_NAME} stands on this track · move it off to unlock this track`,
     },
   });
 }, 120_000);
