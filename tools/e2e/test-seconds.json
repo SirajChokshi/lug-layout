@@ -312,5 +312,6 @@
   "wheel-gestures.spec.ts › a fast straight two-finger flick keeps panning while its events grow past a line of scroll": 13,
   "wheel-gestures.spec.ts › a mouse wheel notch still zooms at 110% page zoom, which Chrome divides wheel deltas by": 15,
   "wheel-gestures.spec.ts › a mouse wheel notch zooms after a diagonal trackpad swipe has panned, and the next swipe pans again": 33,
-  "wheel-gestures.spec.ts › the first two-finger trackpad swipe straight up pans the view instead of zooming it": 15
+  "wheel-gestures.spec.ts › the first two-finger trackpad swipe straight up pans the view instead of zooming it": 15,
+  "world-moved-parts.spec.ts › a world file saved when the baseplate and the 9V straight had their older LDraw numbers opens with both, following the library's own ~Moved to, and says so": 18
 }
