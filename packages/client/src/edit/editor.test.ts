@@ -332,7 +332,12 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { layoutExportsOf, layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import {
+  type BillOfMaterials,
+  NO_PART_NAMES,
+  type BomScope,
+  type IBomSource,
+} from "../bom/bom-service.ts";
 import { memberSheetsHtml } from "../bom/member-sheet.ts";
 import { UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
@@ -10620,6 +10625,69 @@ function notCountedRows(csv: string | undefined): number {
   return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
 }
 
+it("lists a hose once after a figure is taken out of the user's own file that holds it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const file = "my-pump-and-figure.mpd";
+  const pump = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const text = [
+    `0 FILE ${file}`,
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 pump.ldr",
+    "1 16 60 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+    "0 FILE pump.ldr",
+    pump,
+    "0 FILE figure.ldr",
+    new TextDecoder().decode(myFigure()),
+  ].join("\n");
+  const item = await importUserFile(editor, file, new TextEncoder().encode(text));
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${file} wasn't placed`);
+  const listed = async () => {
+    const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+    return {
+      parts: bom.parts,
+      custom: bom.rebrickable.custom.length,
+      hoses: bom.lsynth.map((line) => [line.quantity, line.label, line.segmentsNotCounted]),
+    };
+  };
+  const whole = await listed();
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const selected = editor.snapshot().selection?.primary;
+  const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  expect(whole.hoses).toEqual([[1, "HOSE_FLEXIBLE_8.5L", 50]]);
+  expect(await listed()).toEqual(whole);
+}, 240_000);
+
+it("lists the parts of a user's own file it couldn't draw as not counted, once for each copy placed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const shed = [
+    "0 My shed",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 my-lost-part.dat",
+    "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 my-lost-part.dat",
+    `1 ${COLOUR_NO_LDCONFIG_NAMES} 0 -72 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+  ].join("\n");
+  const item = await importUserFile(editor, "my-shed.ldr", new TextEncoder().encode(shed));
+  const place = placer(editor, backend);
+  await place(item, 0, 0);
+  await place(item, 640, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(bom.parts).toBe(2);
+  expect(
+    bom.notCounted.map(({ source, item: name, quantity, why }) => [source, name, quantity, why]),
+  ).toEqual([
+    ["my-shed.ldr", "my-lost-part.dat", 4, "partNotFound"],
+    ["my-shed.ldr", `colour ${COLOUR_NO_LDCONFIG_NAMES}`, 2, "unknownColour"],
+  ]);
+}, 120_000);
+
 it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const pump = await importUserFile(
@@ -12968,6 +13036,44 @@ function shoppedParts(groups: ReadonlyArray<ShoppingGroup> | undefined): number 
   return lines.reduce((sum, line) => sum + line.quantity * line.partsEach, 0);
 }
 
+function placedAndSheets(bom: BillOfMaterials): ReadonlyArray<number | string> {
+  return [
+    bom.placements,
+    ...bom.bricklink.lines.map(({ part, quantity }) => `${part} ×${quantity}`),
+  ];
+}
+
+it("asks BrickLink for a sticker sheet per copy placed of a user's model that uses it", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    declareOutsideParts("my-tv-van-stickers.ldr", ["ldraw:003672a"]),
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  const place = placer(editor, backend);
+  await place(stickers, 0, 0);
+  await place(stickers, 640, 0);
+  const service = container.get(BOM_SERVICE);
+
+  const both = await service.billOfMaterials(editor, { kind: "world" });
+  editor.undo(0);
+  const one = await service.billOfMaterials(editor, { kind: "world" });
+
+  expect({ both: placedAndSheets(both), one: placedAndSheets(one) }).toEqual({
+    both: [2, "664stk01 ×2"],
+    one: [1, "664stk01 ×1"],
+  });
+}, 120_000);
+
 it("lists a layout for a shopper by what each placement is, from its parts and where it came from: track by piece, baseplates and road plates by part and colour however they were placed, a set as one set, the user's own model as theirs and a single part as a loose part, and shows the set as its parts on request, counting every part once either way", async () => {
   const set = `omr:${PLACEABLE_SET}`;
   const { editor, backend, container } = await startImportingEditor(undefined, [PLACEABLE_SET]);
@@ -13156,7 +13262,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -13187,13 +13293,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
   await place(own, 4000, 6000);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const issues = plans.issues(planId);
-  const sameIssues = [
-    [
-      "realElements",
-      "error",
-      true,
-      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
-    ],
+  const inEitherFile = [
     [
       "realElements",
       "warning",
@@ -13204,7 +13304,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
       "realElementsUnverifiable",
       "warning",
       false,
-      "has 8 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 3660 in Red ×2 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
+      "has 7 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
     ],
   ];
 
@@ -13215,8 +13315,24 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
-    pinned: sameIssues,
-    own: sameIssues,
+    pinned: [
+      [
+        "realElements",
+        "warning",
+        false,
+        "is drawn with 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1. Set 2150-1 is sold with its own parts, so build it from the set.",
+      ],
+      ...inEitherFile,
+    ],
+    own: [
+      [
+        "realElements",
+        "error",
+        true,
+        "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+      ],
+      ...inEitherFile,
+    ],
     realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
@@ -15015,7 +15131,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     coverageMatching: "ok",
     mismatchedWider: 4,
     coverageWider: "failing",
-    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark Bluish Grey", file],
     notMade: 2,
     roadChecksNotMade: [],
     verdict: expect.not.stringContaining("not made yet"),
@@ -15172,6 +15288,18 @@ it("offers none of the world's editing commands in a world another tab holds, an
   editor.turnSelectedModelTo(2, 0);
   expect({ poses: posesOf(editor), turns: turnsOf(editor) }).toEqual(held);
 
+  const kept = plans.plans();
+  const planId = kept[0]?.id ?? "";
+  plans.markEnd(planId, { x: 0, z: 0 }, "dead-end");
+  plans.updatePlan(planId, { maxReachMm: 1 });
+  plans.createPlan({
+    name: "Annexe",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 9,
+    originChunkZ: 9,
+  });
+  expect(plans.plans()).toEqual(kept);
   drawTable(editor, backend, [640, 640], [1280, 1280]);
   editor.undo(0);
   expect({ inSecond, readOnly: tablesAndTools() }).toEqual({
@@ -38959,6 +39087,36 @@ it("marks two laid strings as two track runs on a plan sheet when they join only
   });
 }, 120_000);
 
+it("lists two switches of one part on one line of a printed plan's key and names both by that part in its issues, though one's lever is thrown", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -3200, minZ: -1600, maxX: 3200, maxZ: 1600 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [-32 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [0, 0]);
+  editor.chooseItem(null);
+  const [lever] = editor.snapshot().track?.switches ?? [];
+  if (!lever) throw new Error("a laid switch has a lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  await supportChecked(editor);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
+
+  expect({
+    levers: editor.snapshot().track?.switches.map((laid) => laid.lever),
+    run: texts.find((text) => text.startsWith("Track run")),
+    issuesOnSwitches: texts
+      .filter((text) => text.startsWith("· Error") && text.includes("Switch"))
+      .map((text) => text.slice(text.indexOf(" on ") + 4)),
+  }).toEqual({
+    levers: ["branching", "straight"],
+    run: "Track run, 6 pieces: 4 × Train Track 9V Straight, 2 × Train Track 9V Switch Right · error: open end",
+    issuesOnSwitches: ["1 · Train Track 9V Switch Right", "1 · Train Track 9V Switch Right"],
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, each model and each joined track run numbered once in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -39016,7 +39174,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
     "Table 1",
     "1",
     "1",
-    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark_Bluish_Grey",
+    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark Bluish Grey",
     "3",
     "3",
     expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u),

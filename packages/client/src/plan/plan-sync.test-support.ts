@@ -12,6 +12,7 @@ import {
   FACT_ROAD_MISMATCHED,
   FACT_NEVER_PRODUCED,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_UNMAPPED_REBRICKABLE,
@@ -322,6 +323,7 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
     unmappedRebrickable: facts[FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[FACT_UNMAPPED_BRICKLINK] ?? 0,
     neverProduced: facts[FACT_NEVER_PRODUCED] ?? 0,
+    setDrawnNeverProduced: facts[FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
