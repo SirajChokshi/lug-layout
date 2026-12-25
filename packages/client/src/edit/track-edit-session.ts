@@ -357,6 +357,7 @@ export interface ITrackEditSession {
   nextPreviewEnd(): TrackEditView | null;
   cycleChoice(step: 1 | -1): TrackEditView | null;
   selectChoice(index: number): TrackEditView | null;
+  selectDescent(): TrackEditView | null;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
   scanLoops(deadlineMs: number): TrackEditView | null;
@@ -379,6 +380,7 @@ export interface ITrackEditSession {
   abandonLay(): void;
   refuseOnLayer(): void;
   raise(plates: number): number | null;
+  drawingPlates(): number;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
@@ -1490,6 +1492,12 @@ export class TrackEditSession implements ITrackEditSession {
     return track.extension.select(index) ? this.paint(track) : null;
   }
 
+  selectDescent(): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track || this.held || track.isDragging()) return null;
+    return track.extension.chooseDescent() ? this.paint(track) : null;
+  }
+
   dropExtension(): boolean {
     this.lastMismatched = NO_MISMATCHES;
     return this.trackWorld.drawing()?.extension.drop() ?? false;
@@ -1728,6 +1736,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
+        if (origin.run.choice.kind === "descent") track.setDrawingPlates(0);
         return;
       case "loop":
         this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
@@ -1809,6 +1818,10 @@ export class TrackEditSession implements ITrackEditSession {
     if (height === track.drawingPlates) return null;
     track.setDrawingPlates(height);
     return height;
+  }
+
+  drawingPlates(): number {
+    return this.trackWorld.drawing()?.drawingPlates ?? 0;
   }
 
   setRampPlates(plates: number): boolean {

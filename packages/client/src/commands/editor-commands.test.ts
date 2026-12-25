@@ -220,6 +220,7 @@ describe("play commands", () => {
       "lower-track",
       "raise-track-brick",
       "lower-track-brick",
+      "down-to-table",
       "delete",
       "clear-rulers",
       "select-all",
