@@ -865,6 +865,7 @@ impl<'m, 'a> BelowCertifier<'m, 'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::quad;
     use super::super::{CoverInstance, Coverers, Opacity, PartSolid};
     use super::*;
     use crate::mesh;
@@ -918,31 +919,25 @@ mod tests {
         });
     }
 
-    fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
-        triangle(out, [a, b, c]);
-        triangle(out, [a, c, d]);
-    }
-
-    fn gabled(half: [f64; 2], depth: f64) -> PartSolid {
+    fn open_box(half: [f64; 2], depth: f64) -> Vec<Triangle> {
         let ([x0, z0], [x1, z1]) = ([-half[0], -half[1]], half);
         let (y0, y1) = (-depth, 0.0);
         let mut t = Vec::new();
-        quad(
-            &mut t,
+        for face in [
             [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
-        );
-        quad(
-            &mut t,
             [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]],
-        );
-        quad(
-            &mut t,
             [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
-        );
-        quad(
-            &mut t,
             [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
-        );
+        ] {
+            quad(&mut t, face);
+        }
+        t
+    }
+
+    fn gabled(half: [f64; 2], depth: f64) -> PartSolid {
+        let ([x0, _], [x1, z1]) = ([-half[0], -half[1]], half);
+        let (y0, y1) = (-depth, 0.0);
+        let mut t = open_box(half, depth);
         let slant = y0 + GABLE_SLANT_LDU;
         triangle(&mut t, [[x0, y0, z1], [x1, slant, z1], [x0, y1, z1]]);
         triangle(&mut t, [[x1, slant, z1], [x1, y1, z1], [x0, y1, z1]]);
@@ -952,23 +947,7 @@ mod tests {
     fn shell(half: [f64; 2], depth: f64, open_side: bool, floor: bool) -> PartSolid {
         let ([x0, z0], [x1, z1]) = ([-half[0], -half[1]], half);
         let (y0, y1) = (-depth, 0.0);
-        let mut t = Vec::new();
-        quad(
-            &mut t,
-            [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
-        );
-        quad(
-            &mut t,
-            [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]],
-        );
-        quad(
-            &mut t,
-            [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
-        );
-        quad(
-            &mut t,
-            [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
-        );
+        let mut t = open_box(half, depth);
         if !open_side {
             quad(
                 &mut t,
@@ -1107,11 +1086,77 @@ mod tests {
         studs
     }
 
-    #[test]
-    fn a_witness_certified_at_both_end_heights_blocks_every_height_between() {
+    fn assert_closed_as_every_ray(
+        label: &str,
+        parts: &[(usize, u32, Affine)],
+        studs: &[Vec<Affine>],
+        solids: &[PartSolid],
+        mut each: impl FnMut(&mut BelowCertifier, &BelowStud, bool),
+    ) -> (usize, usize, Vec<Certificate>) {
+        let instances: Vec<CoverInstance> = parts
+            .iter()
+            .map(|(part, color, matrix)| CoverInstance {
+                matrix,
+                color: *color,
+                part: *part,
+                studs: &studs[*part],
+            })
+            .collect();
         let opacity = Opacity::new([CLEAR]);
-        let mut scene = Scene { state: 2026 };
-        let (mut spans, mut near_bound, mut middle_refusals) = (0, 0, 0);
+        let boxes: Vec<[Vec3; 2]> = instances
+            .iter()
+            .map(|instance| super::super::world_box(instance, &solids[instance.part]))
+            .collect();
+        let model = ModelSolids::new(&instances, &boxes, solids, &opacity);
+        let mut coverers = Coverers::new(&model, STUD);
+        let mut below = BelowCertifier::new(&model, STUD);
+        let mut reference = BelowCertifier::new(&model, STUD);
+        let (mut closed, mut open) = (0, 0);
+        for (owner, instance) in instances.iter().enumerate() {
+            for stud_matrix in instance.studs {
+                let world = instance.matrix.then(stud_matrix);
+                let frame = StudFrame::of(&world);
+                let Some((_, coverer)) = coverers.covers(frame, Some(owner)) else {
+                    continue;
+                };
+                let stud = BelowStud {
+                    frame,
+                    rotation: super::super::rotation_bits(&world),
+                    owner,
+                    coverer,
+                };
+                reference.radials = frame.radials();
+                let rays = reference.radials.len() * RAYS_PER_RADIAL;
+                let every_ray = (0..rays).all(|index| {
+                    let (origin, direction) = reference.ray(&frame, index);
+                    model
+                        .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
+                        .is_some()
+                });
+                each(&mut below, &stud, every_ray);
+                assert_eq!(below.closed(&stud), every_ray, "{label}, owner {owner}");
+                assert_eq!(
+                    BelowCertifier::new(&model, STUD).closed(&stud),
+                    every_ray,
+                    "{label}, owner {owner}, with no history"
+                );
+                if every_ray {
+                    closed += 1;
+                } else {
+                    open += 1;
+                }
+            }
+        }
+        let certificates = below.certificates.into_values().flatten().collect();
+        (closed, open, certificates)
+    }
+
+    fn each_witness(
+        state: u64,
+        mut check: impl FnMut(&mut BelowCertifier, &ModelSolids, StudFrame, &Affine),
+    ) {
+        let opacity = Opacity::new([CLEAR]);
+        let mut scene = Scene { state };
         for _ in 0..WITNESS_SCENES {
             let mut t = Vec::new();
             let points = [0, 1, 2].map(|_| around(&mut scene, WITNESS_REACH_LDU));
@@ -1138,9 +1183,17 @@ mod tests {
             let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
             let mut certifier = BelowCertifier::new(&model, STUD);
             certifier.radials = frame.radials();
+            check(&mut certifier, &model, frame, &stud);
+        }
+    }
+
+    #[test]
+    fn a_witness_certified_at_both_end_heights_blocks_every_height_between() {
+        let (mut spans, mut near_bound, mut middle_refusals) = (0, 0, 0);
+        each_witness(2026, |certifier, model, frame, stud| {
             let below = BelowStud {
                 frame,
-                rotation: super::super::rotation_bits(&stud),
+                rotation: super::super::rotation_bits(stud),
                 owner: 0,
                 coverer: 0,
             };
@@ -1148,7 +1201,7 @@ mod tests {
                 let first = radial * BELOW_HEIGHT_STEPS;
                 let last = first + BELOW_HEIGHT_STEPS - 1;
                 let fan = |index: usize| certifier.fan_at(&frame, index);
-                for triangle in 0..solids[0].tree_points.len() {
+                for triangle in 0..model.solids[0].tree_points.len() {
                     let mut proof = Proof {
                         owner: 0,
                         slides: Vec::new(),
@@ -1199,7 +1252,7 @@ mod tests {
                     }
                 }
             }
-        }
+        });
         assert!(
             spans > 1000 && near_bound > 10,
             "{spans} steps certified at both end heights, {near_bound} within {NEAR_BOUND_LDU} LDU of the bound"
@@ -1209,35 +1262,8 @@ mod tests {
 
     #[test]
     fn a_witness_certified_at_two_elevations_blocks_every_elevation_between() {
-        let opacity = Opacity::new([CLEAR]);
-        let mut scene = Scene { state: 2027 };
         let (mut spans, mut near_bound, mut middle_refusals, mut stretched) = (0, 0, 0, 0);
-        for _ in 0..WITNESS_SCENES {
-            let mut t = Vec::new();
-            let points = [0, 1, 2].map(|_| around(&mut scene, WITNESS_REACH_LDU));
-            triangle(&mut t, points);
-            let solids = [PartSolid::from_mesh(&mesh::build(&t, &[]))];
-            let far = around(&mut scene, FAR_LDU);
-            let stud = turned(&mut scene, [1.0; 3], far);
-            let frame = StudFrame::of(&stud);
-            let scale = match scene.next(3) {
-                0 => [1.0; 3],
-                1 => [-1.0, 1.0, 1.0],
-                _ => [STRETCH_X, 1.0, STRETCH_Z],
-            };
-            let offset = around(&mut scene, WITNESS_REACH_LDU);
-            let at = [0, 1, 2].map(|axis| frame.base[axis] + offset[axis]);
-            let witness = turned(&mut scene, scale, at);
-            let instances = [CoverInstance {
-                matrix: &witness,
-                color: OPAQUE,
-                part: 0,
-                studs: &[],
-            }];
-            let boxes = [super::super::world_box(&instances[0], &solids[0])];
-            let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-            let mut certifier = BelowCertifier::new(&model, STUD);
-            certifier.radials = frame.radials();
+        each_witness(2027, |certifier, model, frame, _| {
             for radial in 0..certifier.radials.len() {
                 let first = radial * BELOW_HEIGHT_STEPS;
                 for index in [first, first + BELOW_HEIGHT_STEPS - 1] {
@@ -1290,7 +1316,7 @@ mod tests {
                     middle_refusals += (between & !alone).count_ones();
                 }
             }
-        }
+        });
         assert!(
             spans > 1000 && near_bound > 10 && stretched > 100,
             "{spans} spans, {near_bound} within {NEAR_BOUND_LDU} LDU of the bound, {stretched} stretched steps"
@@ -1454,73 +1480,28 @@ mod tests {
                     }
                 }
             }
-            let instances: Vec<CoverInstance> = parts
-                .iter()
-                .map(|(part, color, matrix)| CoverInstance {
-                    matrix,
-                    color: *color,
-                    part: *part,
-                    studs: &studs[*part],
-                })
-                .collect();
-            let opacity = Opacity::new([CLEAR]);
-            let boxes: Vec<[Vec3; 2]> = instances
-                .iter()
-                .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-                .collect();
-            let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-            let mut coverers = Coverers::new(&model, STUD);
-            let mut below = BelowCertifier::new(&model, STUD);
-            let mut reference = BelowCertifier::new(&model, STUD);
-            for (owner, instance) in instances.iter().enumerate() {
-                for stud_matrix in instance.studs {
-                    let world = instance.matrix.then(stud_matrix);
-                    let frame = StudFrame::of(&world);
-                    let Some((_, coverer)) = coverers.covers(frame, Some(owner)) else {
-                        continue;
-                    };
-                    let stud = BelowStud {
-                        frame,
-                        rotation: super::super::rotation_bits(&world),
-                        owner,
-                        coverer,
-                    };
-                    unusual += usize::from(instances[coverer].matrix.m[0] != 1.0);
-                    under_squeezed_gable += usize::from(coverer == squeezed_gable);
-                    reference.radials = frame.radials();
-                    let rays = reference.radials.len() * RAYS_PER_RADIAL;
-                    let every_ray = (0..rays).all(|index| {
-                        let (origin, direction) = reference.ray(&frame, index);
-                        model
-                            .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                            .is_some()
-                    });
-                    below.radials = frame.radials();
+            let label = format!("scene {seed}");
+            let (shut, seen, certificates) = assert_closed_as_every_ray(
+                &label,
+                &parts,
+                &studs,
+                &solids,
+                |below, stud, every_ray| {
+                    unusual += usize::from(parts[stud.coverer].2.m[0] != 1.0);
+                    under_squeezed_gable += usize::from(stud.coverer == squeezed_gable);
+                    below.radials = stud.frame.radials();
                     if let Some(verdict) = below
-                        .setting(&stud)
-                        .and_then(|setting| below.reuse(&setting, &stud))
+                        .setting(stud)
+                        .and_then(|setting| below.reuse(&setting, stud))
                     {
-                        assert_eq!(verdict, every_ray, "reused, scene {seed}, owner {owner}");
+                        assert_eq!(verdict, every_ray, "reused, {label}, owner {}", stud.owner);
                         reused += 1;
                     }
-                    assert_eq!(
-                        below.closed(&stud),
-                        every_ray,
-                        "scene {seed}, owner {owner}"
-                    );
-                    assert_eq!(
-                        BelowCertifier::new(&model, STUD).closed(&stud),
-                        every_ray,
-                        "scene {seed}, owner {owner}, with no history"
-                    );
-                    if every_ray {
-                        closed += 1;
-                    } else {
-                        open += 1;
-                    }
-                }
-            }
-            for certificate in below.certificates.values().flatten() {
+                },
+            );
+            closed += shut;
+            open += seen;
+            for certificate in &certificates {
                 with_slides |= !certificate.slides.is_empty();
                 with_anchors |= !certificate.anchors.is_empty();
             }
@@ -1663,62 +1644,11 @@ mod tests {
                 ));
                 level[i][j] = top;
             }
-            let instances: Vec<CoverInstance> = parts
-                .iter()
-                .map(|(part, color, matrix)| CoverInstance {
-                    matrix,
-                    color: *color,
-                    part: *part,
-                    studs: &studs[*part],
-                })
-                .collect();
-            let opacity = Opacity::new([CLEAR]);
-            let boxes: Vec<[Vec3; 2]> = instances
-                .iter()
-                .map(|instance| super::super::world_box(instance, &solids[instance.part]))
-                .collect();
-            let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
-            let mut coverers = Coverers::new(&model, STUD);
-            let mut below = BelowCertifier::new(&model, STUD);
-            let mut reference = BelowCertifier::new(&model, STUD);
-            for (owner, instance) in instances.iter().enumerate() {
-                for stud_matrix in instance.studs {
-                    let world = instance.matrix.then(stud_matrix);
-                    let frame = StudFrame::of(&world);
-                    let Some((_, coverer)) = coverers.covers(frame, Some(owner)) else {
-                        continue;
-                    };
-                    let stud = BelowStud {
-                        frame,
-                        rotation: super::super::rotation_bits(&world),
-                        owner,
-                        coverer,
-                    };
-                    reference.radials = frame.radials();
-                    let rays = reference.radials.len() * RAYS_PER_RADIAL;
-                    let every_ray = (0..rays).all(|index| {
-                        let (origin, direction) = reference.ray(&frame, index);
-                        model
-                            .search(&Segment::new(origin, direction, BELOW_REACH_LDU))
-                            .is_some()
-                    });
-                    assert_eq!(
-                        below.closed(&stud),
-                        every_ray,
-                        "build {seed}, owner {owner}"
-                    );
-                    assert_eq!(
-                        BelowCertifier::new(&model, STUD).closed(&stud),
-                        every_ray,
-                        "build {seed}, owner {owner}, with no history"
-                    );
-                    if every_ray {
-                        closed += 1;
-                    } else {
-                        open += 1;
-                    }
-                }
-            }
+            let label = format!("build {seed}");
+            let (shut, seen, _) =
+                assert_closed_as_every_ray(&label, &parts, &studs, &solids, |_, _, _| ());
+            closed += shut;
+            open += seen;
         }
         assert!(closed > 10 && open > 5, "{closed} closed, {open} open");
     }

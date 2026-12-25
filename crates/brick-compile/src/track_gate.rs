@@ -1,60 +1,11 @@
 use std::cmp::Ordering;
 
 use crate::vehicle::wheelset_rides;
-use crate::wheelset::{wheelsets, Wheel, WheelsetProfile};
+use crate::wheelset::{Wheel, WheelsetProfile};
 use brick_math::exact::ExactRational;
 use brick_solid::coaxial::RollingSurface;
 
 const HALVES: i64 = 2;
-
-#[derive(Clone, Copy, Debug)]
-struct Ratio {
-    numerator: i128,
-    denominator: i128,
-}
-
-impl Ratio {
-    fn whole(value: i128) -> Ratio {
-        Ratio {
-            numerator: value,
-            denominator: 1,
-        }
-    }
-
-    fn new(numerator: i128, denominator: i128) -> Ratio {
-        if denominator < 0 {
-            Ratio {
-                numerator: -numerator,
-                denominator: -denominator,
-            }
-        } else {
-            Ratio {
-                numerator,
-                denominator,
-            }
-        }
-    }
-
-    fn compare(self, other: Ratio) -> Ordering {
-        (self.numerator * other.denominator).cmp(&(other.numerator * self.denominator))
-    }
-
-    fn min(self, other: Ratio) -> Ratio {
-        if other.compare(self) == Ordering::Less {
-            other
-        } else {
-            self
-        }
-    }
-
-    fn max(self, other: Ratio) -> Ratio {
-        if other.compare(self) == Ordering::Greater {
-            other
-        } else {
-            self
-        }
-    }
-}
 
 struct Band {
     from: i128,
@@ -114,11 +65,15 @@ fn breakpoints(bands: &[Band], lo: i128, hi: i128) -> Vec<i128> {
     points
 }
 
+fn ratio(numerator: i128, denominator: i128) -> ExactRational {
+    ExactRational::new(numerator.into(), denominator.into()).expect("the denominator is not zero")
+}
+
 fn dips_below(bands: &[Band], lo: i128, hi: i128, radius: i128) -> bool {
     breakpoints(bands, lo, hi).windows(2).any(|pair| {
         let (start, end) = (pair[0], pair[1]);
-        let mut low = Ratio::whole(start);
-        let mut high = Ratio::whole(end);
+        let mut low = ratio(start, 1);
+        let mut high = ratio(end, 1);
         for band in bands
             .iter()
             .filter(|band| band.from <= start && end <= band.to)
@@ -132,17 +87,19 @@ fn dips_below(bands: &[Band], lo: i128, hi: i128, radius: i128) -> bool {
             if at_start < level && at_end < level {
                 continue;
             }
-            let crossing = Ratio::new(
+            let crossing = ratio(
                 start * (at_end - at_start) + (level - at_start) * (end - start),
                 at_end - at_start,
             );
-            if at_start < level {
-                high = high.min(crossing);
-            } else {
-                low = low.max(crossing);
+            if at_start >= level {
+                if crossing.compare(&low) == Ordering::Greater {
+                    low = crossing;
+                }
+            } else if crossing.compare(&high) == Ordering::Less {
+                high = crossing;
             }
         }
-        low.compare(high) == Ordering::Less
+        low.compare(&high) == Ordering::Less
     })
 }
 
@@ -190,13 +147,6 @@ pub fn is_railway_wheelset(surfaces: &[RollingSurface], set: &WheelsetProfile) -
     set.wheels
         .iter()
         .all(|wheel| railway_wheel(set.centre_halves, wheel, &line))
-}
-
-pub fn railway_wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
-    wheelsets(surfaces)
-        .into_iter()
-        .filter(|set| is_railway_wheelset(surfaces, set))
-        .collect()
 }
 
 pub type HeadBand = (ExactRational, ExactRational);

@@ -344,7 +344,6 @@ fn strictly_outboard(interval: &Interval, heads: &[Interval]) -> bool {
 #[derive(Clone, Debug)]
 pub struct RunningRails {
     pub levels: Vec<Exact>,
-    pub rail_y: Exact,
     pub heads: [Interval; 2],
 }
 
@@ -355,7 +354,7 @@ fn level_of(levels: &[LevelScan], head: &Interval) -> Option<Exact> {
         .map(|level| level.y.clone())
 }
 
-fn run_heads(levels: &[LevelScan]) -> Vec<Interval> {
+pub fn run_heads(levels: &[LevelScan]) -> Vec<Interval> {
     merged_intervals(
         &levels
             .iter()
@@ -376,20 +375,19 @@ fn running_from(levels: &[LevelScan], run: usize) -> Option<RunningRails> {
         length += 1;
     }
     let used = &levels[..length];
-    let rails = |rail_y: Exact, heads: [Interval; 2]| RunningRails {
+    let rails = |heads: [Interval; 2]| RunningRails {
         levels: used.iter().map(|level| level.y.clone()).collect(),
-        rail_y,
         heads,
     };
     if let [near, far] = heads.as_slice() {
         if length == run {
-            return Some(rails(levels[0].y.clone(), [near.clone(), far.clone()]));
+            return Some(rails([near.clone(), far.clone()]));
         }
     }
     let pair = outermost_pair(&heads)?;
     let near = level_of(used, &pair[0])?;
     let far = level_of(used, &pair[1])?;
-    (near.compare(&far) == Ordering::Equal).then(|| rails(near, pair))
+    (near.compare(&far) == Ordering::Equal).then(|| rails(pair))
 }
 
 pub fn running_rails(levels: &[LevelScan]) -> Option<RunningRails> {
@@ -397,16 +395,12 @@ pub fn running_rails(levels: &[LevelScan]) -> Option<RunningRails> {
     running_from(levels, run)
 }
 
-pub fn top_rail_pair(levels: &[LevelScan]) -> Option<TopRailPair> {
+pub fn top_rail_pair(levels: &[LevelScan]) -> Option<(TopRailPair, Exact)> {
     (1..=levels.len()).find_map(|length| {
         let run = &levels[..length];
-        let intervals: Vec<Interval> = run
-            .iter()
-            .flat_map(|level| level.intervals.iter().cloned())
-            .collect();
-        rail_pair_intervals(&intervals).map(|heads| TopRailPair {
-            top_y: run[0].y.clone(),
-            heads,
+        rail_pair_intervals(&run_heads(run)).map(|heads| {
+            let top_y = run[0].y.clone();
+            (TopRailPair { top_y, heads }, run[length - 1].y.clone())
         })
     })
 }

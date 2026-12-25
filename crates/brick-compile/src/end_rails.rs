@@ -186,24 +186,11 @@ fn outermost_each_side(heads: Vec<Interval>) -> Vec<Interval> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FaceColor {
-    NoHead,
-    Read(u32),
-    Unmeasured(Vec<Option<u32>>),
-}
-
-impl FaceColor {
-    fn split(self) -> (Option<u32>, Option<Vec<Option<u32>>>) {
-        match self {
-            FaceColor::NoHead => (None, None),
-            FaceColor::Read(color) => (Some(color), None),
-            FaceColor::Unmeasured(colors) => (None, Some(colors)),
-        }
-    }
-}
-
-pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32]) -> FaceColor {
+pub fn face_rail_color(
+    flat: &[FlatPolygon],
+    face: &EndFaceLine,
+    contacts: &[u32],
+) -> (Option<u32>, Option<Vec<Option<u32>>>) {
     let line = face_scan(face);
     let crossing: Vec<&FlatPolygon> = flat
         .iter()
@@ -214,7 +201,7 @@ pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32
         .map(|polygon| &polygon.y)
         .min_by(|a, b| a.compare(b))
     else {
-        return FaceColor::NoHead;
+        return (None, None);
     };
     let mut colors: Vec<Option<u32>> = crossing
         .iter()
@@ -224,7 +211,7 @@ pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32
     colors.sort_unstable();
     colors.dedup();
     if let [Some(only)] = colors.as_slice() {
-        return FaceColor::Read(*only);
+        return (Some(*only), None);
     }
     let conductors: Vec<u32> = colors
         .iter()
@@ -233,8 +220,8 @@ pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32
         .filter(|color| contacts.contains(color))
         .collect();
     match conductors.as_slice() {
-        [conductor] => FaceColor::Read(*conductor),
-        _ => FaceColor::Unmeasured(colors),
+        [conductor] => (Some(*conductor), None),
+        _ => (None, Some(colors)),
     }
 }
 
@@ -279,6 +266,36 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         })
 }
 
+fn matched_rail(
+    bands: &[Interval],
+    rails: &[MeasuredRail],
+) -> (Option<String>, Option<ExactRational>, RailReason) {
+    let residual = residual_limit();
+    let deviations: Vec<(&MeasuredRail, ExactRational)> = rails
+        .iter()
+        .map(|rail| (rail, largest_deviation(bands, rail)))
+        .collect();
+    let within: Vec<&(&MeasuredRail, ExactRational)> = deviations
+        .iter()
+        .filter(|(_, deviation)| deviation.compare(&residual) != Ordering::Greater)
+        .collect();
+    match within.as_slice() {
+        [(rail, deviation)] => (
+            Some(rail.part.clone()),
+            Some(deviation.clone()),
+            RailReason::Identified,
+        ),
+        [] => {
+            let nearest = deviations
+                .iter()
+                .min_by(|a, b| a.1.compare(&b.1))
+                .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
+            (None, None, RailReason::Unmatched(nearest))
+        }
+        several => (None, None, RailReason::Ambiguous(several.len())),
+    }
+}
+
 pub fn identify_end_rail(
     flat: &[FlatPolygon],
     face: &EndFaceLine,
@@ -297,60 +314,19 @@ pub fn identify_end_rail(
         };
     }
     let bands = closed_under_half_turn(&raw);
-    let (color, unmeasured_color) = face_rail_color(flat, face, contacts).split();
-    if bands.len() != BANDS_PER_PAIR {
-        let count = bands.len();
-        return EndRail {
-            rail_part: None,
-            color,
-            unmeasured_color: unmeasured_color.clone(),
-            bands,
-            deviation: None,
-            reason: RailReason::BandCount(count),
-        };
-    }
-    let residual = residual_limit();
-    let deviations: Vec<(&MeasuredRail, ExactRational)> = rails
-        .iter()
-        .map(|rail| (rail, largest_deviation(&bands, rail)))
-        .collect();
-    let within: Vec<&(&MeasuredRail, ExactRational)> = deviations
-        .iter()
-        .filter(|(_, deviation)| deviation.compare(&residual) != Ordering::Greater)
-        .collect();
-    if let [only] = within.as_slice() {
-        return EndRail {
-            rail_part: Some(only.0.part.clone()),
-            color,
-            unmeasured_color: unmeasured_color.clone(),
-            bands,
-            deviation: Some(only.1.clone()),
-            reason: RailReason::Identified,
-        };
-    }
-    if within.len() > 1 {
-        let count = within.len();
-        return EndRail {
-            rail_part: None,
-            color,
-            unmeasured_color: unmeasured_color.clone(),
-            bands,
-            deviation: None,
-            reason: RailReason::Ambiguous(count),
-        };
-    }
-    let mut sorted: Vec<&(&MeasuredRail, ExactRational)> = deviations.iter().collect();
-    sorted.sort_by(|a, b| a.1.compare(&b.1));
-    let nearest = sorted
-        .first()
-        .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
+    let (color, unmeasured_color) = face_rail_color(flat, face, contacts);
+    let (rail_part, deviation, reason) = if bands.len() == BANDS_PER_PAIR {
+        matched_rail(&bands, rails)
+    } else {
+        (None, None, RailReason::BandCount(bands.len()))
+    };
     EndRail {
-        rail_part: None,
+        rail_part,
         color,
         unmeasured_color,
         bands,
-        deviation: None,
-        reason: RailReason::Unmatched(nearest),
+        deviation,
+        reason,
     }
 }
 

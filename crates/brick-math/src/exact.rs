@@ -85,12 +85,8 @@ impl Decimal {
             return None;
         }
         let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        let shaped = if whole.is_empty() {
-            !fraction.is_empty()
-        } else {
-            true
-        };
-        if !shaped || !all_digits(whole) || !all_digits(fraction) {
+        if (whole.is_empty() && fraction.is_empty()) || !all_digits(whole) || !all_digits(fraction)
+        {
             return None;
         }
         let digits = format!("{whole}{fraction}");
@@ -102,14 +98,7 @@ impl Decimal {
         if places < 0 && significant as i64 - places > MAX_DIGITS as i64 {
             return None;
         }
-        let magnitude = BigInt::parse_bytes(
-            if digits.is_empty() {
-                b"0"
-            } else {
-                digits.as_bytes()
-            },
-            10,
-        )?;
+        let magnitude = BigInt::parse_bytes(digits.as_bytes(), 10)?;
         let signed = if negative { -magnitude } else { magnitude };
         let (coefficient, places) = if places < 0 {
             (
@@ -425,7 +414,7 @@ pub struct ExactRational {
     denominator: BigInt,
 }
 
-fn greatest_common_divisor(a: &BigInt, b: &BigInt) -> BigInt {
+pub fn greatest_common_divisor(a: &BigInt, b: &BigInt) -> BigInt {
     let (mut a, mut b) = (a.magnitude().clone(), b.magnitude().clone());
     while b != num_bigint::BigUint::from(0u32) {
         let remainder = &a % &b;

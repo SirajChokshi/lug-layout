@@ -1425,7 +1425,7 @@ mod tests {
     const TABLE_DEPTH: f64 = 4.0;
     const PHASE: [u32; 2] = [10, 10];
 
-    fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
+    pub(super) fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
         for points in [[a, b, c], [a, c, d]] {
             out.push(Triangle {
                 color: INHERIT_COLOR,

@@ -356,7 +356,7 @@ pub fn approximate_span(ends: Vec<Approximate>) -> Option<ApproximateSpan> {
     Some((sorted[(widest + 1) % count], sorted[widest]))
 }
 
-fn float_covers(arcs: &[ApproximateSpan], optimistic: bool) -> Option<bool> {
+fn float_covers(arcs: &[ApproximateSpan]) -> Option<bool> {
     let half = f64::from(TURNS / 2);
     let mut pieces: Vec<(f64, f64)> = Vec::with_capacity(arcs.len() + 1);
     for (low, high) in arcs {
@@ -364,9 +364,8 @@ fn float_covers(arcs: &[ApproximateSpan], optimistic: bool) -> Option<bool> {
         if spread > 0.0 && (high.nominal() - low.nominal()).abs() <= spread {
             return None;
         }
-        let widen = if optimistic { 1.0 } else { -1.0 };
-        let from = low.nominal() - widen * low.error();
-        let to = high.nominal() + widen * high.error();
+        let from = low.nominal() - low.error();
+        let to = high.nominal() + high.error();
         if high.nominal() < low.nominal() {
             pieces.push((from, half));
             pieces.push((-half, to));
@@ -493,7 +492,7 @@ pub fn certainly_uncovered<K>(arcs: &[(Junction<K>, Junction<K>)]) -> bool {
         .iter()
         .map(|(low, high)| (low.approximate, high.approximate))
         .collect();
-    float_covers(&spans, true) == Some(false)
+    float_covers(&spans) == Some(false)
 }
 
 pub fn covers_circle_filtered<K: Copy>(

@@ -169,11 +169,7 @@ impl MappedLine {
 
 struct Member<'b> {
     own: Spindle,
-    instance: usize,
-    axis: usize,
-    at: [i32; 2],
-    from: i32,
-    to: i32,
+    placed: Spindle,
     bands: &'b [RollingSurface],
 }
 
@@ -187,11 +183,13 @@ fn placed_on<'b>(
     let (a, b) = (line.along(spindle.from)?, line.along(spindle.to)?);
     Some(Member {
         own: *spindle,
-        instance: spindle.instance,
-        axis: line.axis,
-        at: line.at,
-        from: a.min(b),
-        to: a.max(b),
+        placed: Spindle {
+            instance: spindle.instance,
+            axis: line.axis,
+            at: line.at,
+            from: a.min(b),
+            to: a.max(b),
+        },
         bands,
     })
 }
@@ -208,11 +206,7 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
         let frame = matrices[anchor.instance];
         let mut members = vec![Member {
             own: anchor,
-            instance: anchor.instance,
-            axis: anchor.axis,
-            at: anchor.at,
-            from: anchor.from,
-            to: anchor.to,
+            placed: anchor,
             bands: anchor_bands,
         }];
         for other in seed + 1..spindles.len() {
@@ -223,21 +217,21 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
             let Some(member) = placed_on(frame, &spindle, bands, matrices[spindle.instance]) else {
                 continue;
             };
-            if member.axis != anchor.axis || member.at != anchor.at {
+            if member.placed.axis != anchor.axis || member.placed.at != anchor.at {
                 continue;
             }
             used[other] = true;
             members.push(member);
         }
-        members.sort_by_key(|member| (member.from, member.instance));
+        members.sort_by_key(|member| (member.placed.from, member.placed.instance));
         let mut chain: Vec<Member> = Vec::new();
         let mut reach = i32::MIN;
         for member in members {
-            if !chain.is_empty() && member.from > reach {
+            if !chain.is_empty() && member.placed.from > reach {
                 close_chain(matrices, std::mem::take(&mut chain), &mut found);
                 reach = i32::MIN;
             }
-            reach = reach.max(member.to);
+            reach = reach.max(member.placed.to);
             chain.push(member);
         }
         close_chain(matrices, chain, &mut found);
@@ -249,18 +243,20 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
     if chain.len() < 2 {
         return;
     }
-    let Some(owner) = chain
-        .iter()
-        .max_by_key(|member| (member.to - member.from, std::cmp::Reverse(member.instance)))
-    else {
+    let Some(owner) = chain.iter().max_by_key(|member| {
+        (
+            member.placed.to - member.placed.from,
+            std::cmp::Reverse(member.placed.instance),
+        )
+    }) else {
         return;
     };
-    let owner = owner.instance;
+    let owner = owner.placed.instance;
     let mut members = Vec::with_capacity(chain.len());
     let mut bands = Vec::new();
     for member in chain {
         let Some(line) = map_line(
-            matrices[member.instance],
+            matrices[member.placed.instance],
             matrices[owner],
             member.own.axis,
             member.own.at,
