@@ -96,8 +96,7 @@ async function run(): Promise<void> {
 
 function groupRun(): boolean {
   return (
-    env["GITHUB_EVENT_NAME"] === "push" &&
-    (env["GITHUB_REF_NAME"] ?? "").startsWith(GROUP_PREFIX)
+    env["GITHUB_EVENT_NAME"] === "push" && (env["GITHUB_REF_NAME"] ?? "").startsWith(GROUP_PREFIX)
   );
 }
 

@@ -300,7 +300,12 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: rust,
     readBy: "verifyRust",
   },
-  { id: "test-wasm", lane: "wire-corpus", command: "pnpm test:wasm", when: whole((scope) => scope.rust) },
+  {
+    id: "test-wasm",
+    lane: "wire-corpus",
+    command: "pnpm test:wasm",
+    when: whole((scope) => scope.rust),
+  },
   { id: "prove", lane: "prove", command: "pnpm prove", when: proven },
   {
     id: "part-faces-parity",
