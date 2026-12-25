@@ -377,11 +377,15 @@ export class NoticeService implements INotices {
     }
     this.smartTrack = smartTrack;
     if (openingFile !== this.openingFile) {
+      const sameFile = openingFile !== null && openingFile.file === this.openingFile?.file;
       this.openingFile = openingFile;
-      this.show(
-        "world-open",
-        openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
-      );
+      if (sameFile) this.retext("world-open", openingText(openingFile));
+      else {
+        this.show(
+          "world-open",
+          openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
+        );
+      }
     }
     if (modelImport !== this.modelImport) {
       const shownBefore = this.modelImport;

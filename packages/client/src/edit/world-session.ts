@@ -322,6 +322,7 @@ export interface ReportedWorldExport extends WorldExport {
 export interface WorldFileOpeningView {
   readonly file: string;
   readonly model: string | null;
+  readonly starter?: true;
 }
 
 export interface WorldRetryView {
@@ -549,7 +550,10 @@ export interface IWorldSession extends IWorldFiles {
     copyOf: string | null,
   ): Promise<ModelFileOutcome>;
   addTippedVariant(item: string, orientation: number): Promise<ModelFileOutcome>;
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
+  importWorldFiles(
+    files: ReadonlyMap<string, Uint8Array>,
+    name: string,
+  ): Promise<FileActionOutcome>;
 }
 
 export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
@@ -2727,7 +2731,9 @@ export class WorldSession implements IWorldSession {
 
   private addWorldModel(file: LibraryImport, forPlacement: boolean): Promise<ModelFileOutcome> {
     const openingFile = this.state.openingFile;
-    if (openingFile !== null) this.update({ openingFile: { ...openingFile, model: file.name } });
+    if (openingFile !== null && !openingFile.starter) {
+      this.update({ openingFile: { ...openingFile, model: file.name } });
+    }
     return this.editedWorld()
       .addImportedModel(file, "quiet", forPlacement)
       .catch((error: unknown) => {
@@ -3246,10 +3252,13 @@ export class WorldSession implements IWorldSession {
     return outcome === "done";
   }
 
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome> {
+  importWorldFiles(
+    files: ReadonlyMap<string, Uint8Array>,
+    name: string,
+  ): Promise<FileActionOutcome> {
     return this.importArchive(
       () => this.repository.readWorldFiles(files),
-      WORLD_FILE,
+      quotedName(name),
       REPLACES_UNTOUCHED_FIRST_WORLD,
       STARTER_ACTION,
     );
@@ -3739,9 +3748,10 @@ export class WorldSession implements IWorldSession {
   ): Promise<FileActionOutcome> {
     this.retryOpening = null;
     const opened = async (): Promise<void> => {
-      this.update({ openingFile: { file, model: null }, worldRetry: null });
+      const starter = action === STARTER_ACTION ? { starter: true as const } : {};
+      this.update({ openingFile: { file, model: null, ...starter }, worldRetry: null });
       try {
-        await this.importArchiveNow(read, replacesUntouchedFirstWorld);
+        await this.importArchiveNow(read, replacesUntouchedFirstWorld, action);
       } catch (error) {
         if (libraryFailureOf(error) !== null) {
           this.retryOpening = () =>
@@ -3774,7 +3784,9 @@ export class WorldSession implements IWorldSession {
   private async importArchiveNow(
     read: () => Promise<Decoded<WorldFiles>>,
     replacesUntouchedFirstWorld: boolean,
+    action: FileActionName,
   ): Promise<void> {
+    const historyNote = action === STARTER_ACTION ? [] : [reasonFor(REASON.historyPerWorld)];
     const started = performance.now();
     const kept = await this.keepOpenWorld();
     const archive = await read();
@@ -3818,9 +3830,7 @@ export class WorldSession implements IWorldSession {
       await this.loadShards(null, archive.value, stored, started, "opened", null, underlay);
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
-      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
-        reasonFor(REASON.historyPerWorld),
-      ]);
+      this.reportOpened(FILE_ACTIONS[action], quotedName(manifest.name), historyNote);
       return;
     }
     const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
@@ -3843,8 +3853,8 @@ export class WorldSession implements IWorldSession {
     }
     await this.refreshWorlds();
     this.noteKept(kept);
-    this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
-      reasonFor(REASON.historyPerWorld),
+    this.reportOpened(FILE_ACTIONS[action], quotedName(this.current?.name ?? summary.name), [
+      ...historyNote,
       ...this.keptReasons(kept),
       ...(firstWorldNote === null
         ? []

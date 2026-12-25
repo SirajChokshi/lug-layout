@@ -1,29 +1,16 @@
 import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
 import { useId, useRef } from "react";
-import { exportWorldFile } from "./file-menu.tsx";
+import { contentsText, exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { pictureStatusText, useShowcaseSnapshot } from "./showcase-bar.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
-
-const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-
-function plural(count: number, one: string, many: string): string {
-  return `${integer.format(count)} ${count === 1 ? one : many}`;
-}
-
-function contentsText(world: WorldFileView): string {
-  const placements = plural(world.placements, "placement", "placements");
-  return world.track > 0
-    ? `${placements} · ${plural(world.track, "track piece", "track pieces")}`
-    : placements;
-}
 
 function mayBeCleared(snapshot: ShellSnapshot): boolean {
   return (
     snapshot.status === "ready" &&
     snapshot.storageError === null &&
     snapshot.storageKept === "best-effort" &&
-    snapshot.placements > 0
+    (snapshot.placements > 0 || (snapshot.world?.track ?? 0) > 0)
   );
 }
 

@@ -14,6 +14,7 @@ import {
   planTally,
   lduFromMm,
   loopKey,
+  lowestFreeName,
   lowestFreePlanName,
   notMadeReach,
   notMadeSummary,
@@ -932,9 +933,7 @@ function VenueSection<L extends VenueList, T extends string>({
           <button
             type="button"
             data-action={`add-${list}`}
-            onClick={() =>
-              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
-            }
+            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
           >
             Add {noun.toLowerCase()}
           </button>
@@ -1123,9 +1122,11 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
 
 function LoopActions({
   issue,
+  readOnly,
   onMarkLoop,
 }: {
   readonly issue: PlanIssue;
+  readonly readOnly: boolean;
   readonly onMarkLoop: MarkLoop;
 }) {
   const isolated = issue.loop?.isolated === true;
@@ -1134,6 +1135,7 @@ function LoopActions({
       {isolated && <span className="plan-note">Marked as isolated</span>}
       <button
         type="button"
+        disabled={readOnly}
         data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
         onClick={() => onMarkLoop(issue, !isolated)}
       >
@@ -1147,6 +1149,7 @@ function IssueRow({
   issue,
   selected,
   currentRow,
+  readOnly = false,
   onShow,
   onMarkEnd,
   onMarkLoop,
@@ -1154,6 +1157,7 @@ function IssueRow({
   readonly issue: PlanIssue;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
+  readonly readOnly?: boolean | undefined;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
@@ -1195,6 +1199,7 @@ function IssueRow({
             <button
               key={kind}
               type="button"
+              disabled={readOnly}
               data-action={`mark-end-${kind}`}
               onClick={() => onMarkEnd(issue, kind)}
             >
@@ -1203,7 +1208,9 @@ function IssueRow({
           ))}
         </span>
       )}
-      {issue.loop && onMarkLoop && <LoopActions issue={issue} onMarkLoop={onMarkLoop} />}
+      {issue.loop && onMarkLoop && (
+        <LoopActions issue={issue} readOnly={readOnly} onMarkLoop={onMarkLoop} />
+      )}
     </li>
   );
 }
@@ -1278,6 +1285,7 @@ export function IssueRows({
   issues,
   selection,
   currentRow,
+  readOnly,
   onShow,
   onMarkEnd,
   onMarkLoop,
@@ -1285,6 +1293,7 @@ export function IssueRows({
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
+  readonly readOnly?: boolean;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
@@ -1300,6 +1309,7 @@ export function IssueRows({
             issue={entry.issue}
             selected={selected}
             currentRow={currentRow}
+            readOnly={readOnly}
             onShow={onShow}
             onMarkEnd={onMarkEnd}
             onMarkLoop={onMarkLoop}
@@ -1555,6 +1565,7 @@ function RuleRow({
   seams,
   plan,
   plans,
+  readOnly,
   selection,
   currentRow,
   onShow,
@@ -1565,6 +1576,7 @@ function RuleRow({
   readonly seams: SeamTally;
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
+  readonly readOnly: boolean;
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
@@ -1586,12 +1598,15 @@ function RuleRow({
       {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
       {row.rule === "seam" && <SeamsMet tally={seams} />}
       {row.rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
-      {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
-      {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
+      <PlanEdits readOnly={readOnly}>
+        {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
+        {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
+      </PlanEdits>
       <IssueRows
         issues={row.issues}
         selection={selection}
         currentRow={currentRow}
+        readOnly={readOnly}
         onShow={onShow}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
         {...(row.rule === "trackReversing" ? { onMarkLoop } : {})}
@@ -1665,11 +1680,13 @@ function PlanChecks({
   editor,
   plans,
   plan,
+  readOnly,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly plan: PlanRegion;
+  readonly readOnly: boolean;
 }) {
   const planId = plan.id;
   const coverage = planCoverage(plans, planId);
@@ -1733,6 +1750,7 @@ function PlanChecks({
             seams={seams}
             plan={plan}
             plans={plans}
+            readOnly={readOnly}
             onMarkEnd={markEnd}
             onMarkLoop={markLoop}
             selection={selected}
@@ -1882,7 +1900,7 @@ function ActivePlan({
           </span>
         )}
       </p>
-      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
@@ -2105,7 +2123,9 @@ export function PlanPanel({
               </button>
             </div>
             <p className="plan-note">
-              Draws a table under everything you've laid and checks it against the plan rules.
+              {plans.placementCount() === 0
+                ? "Place a model or lay track first, then check the layout or print its sheets."
+                : "Draws a table under everything you've laid and checks it against the plan rules."}
             </p>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />

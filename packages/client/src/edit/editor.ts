@@ -1658,6 +1658,12 @@ const OFF_RAILS: Reason = {
   remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
 };
 
+const NO_RAILS_LAID: Reason = {
+  code: RAIL_REASON.offRails,
+  subjects: [],
+  remedies: [{ code: RAIL_REMEDY.layTrack, subjects: [] }],
+};
+
 function offRails(block: TrackBlock): Reason {
   return {
     ...OFF_RAILS,
@@ -7931,7 +7937,7 @@ export class Editor implements IEditor, IEditedWorld {
       return check;
     }
     if (train) {
-      check.refusal = check.trackBlock ? offRails(check.trackBlock) : OFF_RAILS;
+      check.refusal = check.trackBlock ? offRails(check.trackBlock) : this.awayFromRails();
       return check;
     }
     check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
@@ -8365,7 +8371,7 @@ export class Editor implements IEditor, IEditedWorld {
     return (
       this.layers.activeLayerReason() ??
       this.heldTrackReason(placeable, pose, lifted) ??
-      (trainOffRails ? OFF_RAILS : null) ??
+      (trainOffRails ? this.awayFromRails() : null) ??
       this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
       this.standingTrainCut(placeable, pose)
     );
@@ -9114,6 +9120,10 @@ export class Editor implements IEditor, IEditedWorld {
     return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
   }
 
+  private awayFromRails(): Reason {
+    return this.railYard.rails() === null ? NO_RAILS_LAID : OFF_RAILS;
+  }
+
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
     return this.clearedRailAim(this.railYard.aim(train, ray, reversed), train.label);
   }
@@ -9388,7 +9398,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? null
         : (this.layers.activeLayerReason() ??
           (grouped ? null : this.query.reason) ??
-          (this.activeTrain !== null ? OFF_RAILS : null));
+          (this.activeTrain !== null ? this.awayFromRails() : null));
     const shown = this.state.hover;
     const refusal = onRails ? this.railRefusal : this.causeText(cause, shown);
     const waiting = onRails ? this.railWaiting : null;
@@ -10140,7 +10150,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.activeTrain !== null) {
-      this.refuse(this.refusedFor(active.id, at, OFF_RAILS), null, placeAction(active));
+      this.refuse(this.refusedFor(active.id, at, this.awayFromRails()), null, placeAction(active));
       this.update({ hover: this.hoverView() });
       return;
     }

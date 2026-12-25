@@ -1,5 +1,6 @@
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
+  lowestFreeName,
   lowestFreePlanName,
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -425,7 +426,7 @@ function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanR
   const { aisles } = grown.footprint;
   const aisle: PlanAisle = {
     id: aisleId,
-    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    name: lowestFreeName(AISLE_NOUN, aisles),
     rect: mmRectFromWorld(grown, rect),
     side: DRAWN_AISLE_SIDE,
   };

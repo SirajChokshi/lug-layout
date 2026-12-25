@@ -1,4 +1,5 @@
 import {
+  lowestFreeName,
   studRect,
   zoneContains,
   type NoteEntry,
@@ -264,11 +265,11 @@ export class ZoneTool implements NoteTool {
     }
     const layer = this.host.newLayer();
     if (layer === null) return false;
-    const zones = this.host.entries().filter((entry) => entry.note.kind === "zone").length;
+    const zones = this.host.entries().flatMap(({ note }) => (note.kind === "zone" ? [note] : []));
     const id = this.host.add({
       kind: "zone",
       layer,
-      name: `Zone ${zones + 1}`,
+      name: lowestFreeName("Zone", zones),
       color: this.host.newStyle().zoneColor,
       outline,
     });

@@ -32,6 +32,14 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+export function contentsText({
+  placements,
+  track,
+}: Pick<WorldIndexEntry, "placements" | "track">): string {
+  const placed = plural(placements, "placement", "placements");
+  return track > 0 ? `${placed} · ${plural(track, "track piece", "track pieces")}` : placed;
+}
+
 export function exportWorldFile(editor: IEditor): void {
   void editor.exportWorld().then((exported) => {
     try {
@@ -207,19 +215,19 @@ function WorldRow({
   readonly onOpened: () => void;
 }) {
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
+    if (window.confirm(`Delete "${item.name}"? It has ${contentsText(item)}.`))
+      void editor.deleteWorld(item.id);
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
       <span className="world-row-name">{item.name}</span>
-      <span className="world-row-meta">
-        {current ? "Open now" : plural(item.placements, "placement", "placements")}
-      </span>
+      <span className="world-row-meta">{current ? "Open now" : contentsText(item)}</span>
       {current ? (
         <span />
       ) : (
         <button
           type="button"
+          aria-label={`Open ${item.name}`}
           disabled={disabled}
           onClick={() =>
             void editor.openWorld(item.id).then((opened) => {
@@ -230,7 +238,12 @@ function WorldRow({
           Open
         </button>
       )}
-      <button type="button" disabled={disabled} onClick={onDelete}>
+      <button
+        type="button"
+        aria-label={`Delete ${item.name}`}
+        disabled={disabled}
+        onClick={onDelete}
+      >
         Delete
       </button>
     </li>

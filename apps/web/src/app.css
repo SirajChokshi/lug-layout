@@ -2898,7 +2898,8 @@ footer a {
 }
 
 .part-badge[data-badge="unverified"],
-.part-badge[data-badge="not-placeable"] {
+.part-badge[data-badge="not-placeable"],
+.part-badge[data-badge="no-model"] {
   background: var(--status-warn);
 }
 

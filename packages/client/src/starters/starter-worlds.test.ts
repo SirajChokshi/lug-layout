@@ -72,7 +72,14 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import {
+  EDITOR,
+  HOLE_PINS,
+  MODEL_IMPORTER,
+  NOTICES,
+  STARTER_FILES,
+  STARTER_WORLDS,
+} from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -632,6 +639,31 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
+}, 120_000);
+
+it("keeps the welcome card up against a dismissal while a starter opens, and says only that it's opening and then that it opened, by the starter's name", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const notices = container.get(NOTICES);
+  const said = new Map<number, string>();
+  notices.subscribe(() => {
+    for (const { id, text } of notices.notices()) said.set(id, text);
+  });
+
+  const opening = starters.open(LOOP);
+  starters.dismiss();
+  const whileOpening = starters.view();
+  const opened = await opening;
+
+  expect({ open: whileOpening.open, opening: whileOpening.opening, opened }).toEqual({
+    open: true,
+    opening: LOOP,
+    opened: true,
+  });
+  expect([...said.values()]).toEqual([
+    'Opening "Loop and brick"…',
+    'Opened starter world "Loop and brick"',
+  ]);
 }, 120_000);
 
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;

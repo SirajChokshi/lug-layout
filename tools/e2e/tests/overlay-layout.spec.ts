@@ -55,7 +55,7 @@ const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
 const WHEEL_PX = 120;
 const SCROLL_REST_FRAMES = 10;
 
-const OPENED_NOTICE = 'Imported world "Station Street"';
+const OPENED_NOTICE = 'Opened starter world "Station Street"';
 const UNDRAWN_FILE = {
   name: "nothing-drawn.ldr",
   mimeType: "text/plain",

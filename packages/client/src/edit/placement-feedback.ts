@@ -625,8 +625,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const kindLines = mateLines(mates);
     const pinLines = bridgeLines(placement.bridges);
     const pinned = fittedBridges(placement.bridges);
-    if (kindLines.length + pinLines.length > 1) {
-      lines.push(line("joints", jointsText(placement.joints + pinned)));
+    const joints = placement.joints + pinned;
+    if (joints > 0 && kindLines.length + pinLines.length > 1) {
+      lines.push(line("joints", jointsText(joints)));
     }
     const move = magnetMove(placement);
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));

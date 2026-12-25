@@ -3913,6 +3913,24 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
+  it("name a new zone after the lowest number not in use, so deleting a zone never leaves two of one name", async () => {
+    const { editor, backend, annotations } = await noteToolEditor();
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [1013, 1007], [1295, 1161]);
+    editor.cancelGesture();
+    noteDrag(editor, backend, [2013, 1007], [2295, 1161]);
+    editor.cancelGesture();
+    noteClick(editor, backend, [1160, 1080]);
+    editor.deleteSelection(0);
+    const left = zones(annotations).map((zone) => zone.name);
+    noteDrag(editor, backend, [3013, 1007], [3295, 1161]);
+
+    expect({ left, names: zones(annotations).map((zone) => zone.name) }).toEqual({
+      left: ["Zone 2"],
+      names: ["Zone 2", "Zone 1"],
+    });
+  }, 240_000);
+
   it("keep a zone's corner where it is on a click near it, and move it by the whole studs dragged", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     editor.setNoteTool("zone");
@@ -30651,6 +30669,21 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
   120_000,
 );
 
+it("tells a builder holding a train over a world with no track to lay track first, before and after the click", async () => {
+  const { editor, backend, catalog, container } = await startEditor([LOCOMOTIVE.slice(4)]);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await chosen(editor, LOCOMOTIVE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hovered = editor.snapshot().hover?.refusal;
+  editor.click(0, 0, 0);
+
+  expect({ hovered, clicked: saidLast(container.get(OUTCOMES))?.detail }).toEqual({
+    hovered: "Not on the rails · lay track first",
+    clicked: "not on the rails · lay track first",
+  });
+}, 120_000);
+
 it("refuses a fill tile where a held train would stand on the rails and refuses the rest as off the rails", async () => {
   const { editor, backend, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   drawOval(editor, backend);
@@ -30855,6 +30888,23 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   editor.setSnapRoads(false);
   const onto = await place(RAISED_ROAD, -500, 0);
   expect(onto.reason).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
+}, 120_000);
+
+it("drops the note of a run whose join was withheld when another track system is picked, rather than saying nothing was laid", async () => {
+  const { editor, backend } = await startEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
+  await supportChecked(editor);
+  const draw = trackDrawer(editor, backend);
+  draw([0, -960], [0, -320]);
+  draw([0, 960], [0, 320]);
+  const withheld = draw([0, -320], [0, 320]);
+  const said = toolHints(editor.snapshot())?.title;
+  editor.chooseItem(PLASTIC_TRACK);
+  const picked = toolHints(editor.snapshot())?.title;
+
+  expect(withheld).toMatchObject({ lastCommit: "laid", lastWithheld: "unsupported" });
+  expect(said).toBe("Laid, end left open");
+  expect(picked).toBe("Next piece: straight");
 }, 120_000);
 
 it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece dropped onto the brick, seats the brick dropped onto the track on its sleeper studs between the rails, and lays a run that joins an open end", async () => {
@@ -40605,7 +40655,7 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
     [-16 * STUD, "Track pier 2 x 4, 4 plates"],
     [0, "Track pier 2 x 4, 3 plates"],
     [16 * STUD, "Track pier 2 x 4, 2 plates"],
-    [32 * STUD, "Track pier 2 x 4, 1 plates"],
+    [32 * STUD, "Track pier 2 x 4, 1 plate"],
   ]);
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
     stack([1, 3]),

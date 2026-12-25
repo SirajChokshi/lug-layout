@@ -312,6 +312,20 @@ it.each([
     lines: ["Finding pins to join custom-modular-holes"],
   },
   {
+    name: "empty pin holes that no pin fits beside others whose pins are still loading, which counts no joints",
+    placement: {
+      bridges: [
+        { pin: null, holes: 2, partners: [PINNED], waiting: false },
+        { pin: null, holes: 2, partners: [HOLED], waiting: true },
+      ],
+    },
+    tone: "fits",
+    lines: [
+      "Pin holes line up with custom-modular-pinned, but no pin fits",
+      "Finding pins to join custom-modular-holes",
+    ],
+  },
+  {
     name: "a pose resting 4 plates up on a neighbour with neither a mate nor a pin, which stands loose there",
     placement: { pose: { x: 320, z: 0, yPlates: 4, rot: 0 }, restsOn: [PINNED] },
     tone: "fits",

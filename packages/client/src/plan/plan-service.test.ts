@@ -310,6 +310,20 @@ it("names a plan drawn with no plan active after the lowest plan number not in u
   expect(plans.plans().map((plan) => plan.name)).toEqual(["Plan 1", "Plan 3", "Plan 2"]);
 });
 
+it("names a drawn aisle after the lowest aisle number not in use, so removing an aisle never leaves two of one name", () => {
+  const { plans } = planService();
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const first = plans.drawAisle({ minX: 0, minZ: 640, maxX: 1280, maxZ: 1280 });
+  plans.drawAisle({ minX: 0, minZ: 1280, maxX: 1280, maxZ: 1920 });
+  plans.removeVenueItem(planId, "aisles", first ?? "");
+  plans.drawAisle({ minX: 0, minZ: 1920, maxX: 1280, maxZ: 2560 });
+
+  expect(plans.plans()[0]?.footprint.aisles.map((aisle) => aisle.name)).toEqual([
+    "Aisle 2",
+    "Aisle 1",
+  ]);
+});
+
 const ONE_STUD = 20;
 
 interface TrackRow {

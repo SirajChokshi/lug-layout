@@ -13,6 +13,7 @@ import {
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
   type IPlanService,
+  type PlanIssue,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
@@ -70,7 +71,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -84,7 +89,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -607,6 +612,89 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
     tone: "plan-warnings",
   });
 });
+
+it.each([
+  { action: "add-rooms", list: "rooms", names: ["Room 2", "Room 1"] },
+  { action: "add-obstacles", list: "obstacles", names: ["Obstacle 2", "Obstacle 1"] },
+] as const)(
+  "names a new item in the plan's $list after the lowest number not in use, so removing one never leaves two of one name",
+  ({ action, list, names }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    renderPanel(container);
+    const add = () => {
+      const button = document.querySelector(`[data-action="${action}"]`);
+      if (!button) throw new Error(`no ${action} button`);
+      fireEvent.click(button);
+    };
+    add();
+    add();
+    act(() => plans.removeVenueItem(planId, list, plans.plans()[0]?.footprint[list][0]?.id ?? ""));
+    add();
+
+    expect(plans.plans()[0]?.footprint[list].map((item) => item.name)).toEqual(names);
+  },
+);
+
+function cannotPress(button: HTMLButtonElement): boolean {
+  return button.disabled || button.closest("fieldset")?.disabled === true;
+}
+
+const ON_TABLES = {
+  overhangMm: 0,
+  overhangShownMm: 0,
+  nearestTableMm: 0,
+  entirelyOffTables: false,
+  offTableMm2: 0,
+} as const;
+const OPEN_END: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackOpenEnd",
+  severity: "error",
+  placements: [{ chunkKey: 0, slot: 0 }],
+  message: "Open track end",
+  end: { x: 100, z: 100 },
+};
+const REVERSING_LOOP: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackReversing",
+  severity: "warning",
+  placements: [{ chunkKey: 0, slot: 1 }],
+  message: "Reversing loop",
+  loop: { pieces: [[0, 0, 0, 20, 8, 20]], isolated: false },
+};
+
+it.each([{ readOnly: false }, { readOnly: true }])(
+  "lets a plan's track ends and loops be marked and unmarked only when the world can be edited, and its issues always be shown: read-only $readOnly",
+  ({ readOnly }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 0, z: 0 }, "dead-end");
+    vi.spyOn(plans, "issues").mockReturnValue([OPEN_END, REVERSING_LOOP]);
+    vi.spyOn(plans, "isolatedLoops").mockReturnValue([
+      { pieces: [[40, 0, 0, 60, 8, 20]], stale: true },
+    ]);
+    renderPanel(container, null, readOnly);
+
+    const buttons = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".plan-checks .plan-end-actions button, .plan-checks button.plan-issue",
+      ),
+    ];
+    expect(buttons.map((button) => [button.textContent, cannotPress(button)])).toEqual([
+      ["Continues to the next module", readOnly],
+      ["Unmark", readOnly],
+      ["Error Open track end", false],
+      ["Continues to the next module", readOnly],
+      ["Dead end by design", readOnly],
+      ["Unmark", readOnly],
+      ["Warning Reversing loop", false],
+      ["Mark as isolated (insulated section or auto-reverser)", readOnly],
+    ]);
+  },
+);
 
 function PrintRequests({ children }: { readonly children: ReactNode }) {
   const [count, setCount] = useState(0);

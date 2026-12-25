@@ -17,7 +17,13 @@ function tabStops(root: HTMLElement): ReadonlyArray<HTMLElement> {
   );
 }
 
+function heldByOpenDialog(opener: Element | null): boolean {
+  const open = document.querySelector("[aria-modal='true']");
+  return open !== null && !open.contains(opener);
+}
+
 function returnFocus(opener: Element | null): void {
+  if (heldByOpenDialog(opener)) return;
   if (
     opener instanceof HTMLElement &&
     opener.isConnected &&

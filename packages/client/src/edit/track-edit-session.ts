@@ -923,9 +923,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.laidPieces = NO_LAID;
     this.showGhost(null);
     this.trackWorld.requestPieceMeshes();
-    this.lastCommit = null;
-    this.lastBlock = null;
-    this.lastMismatched = NO_MISMATCHES;
+    this.clearLayOutcome();
     return true;
   }
 
