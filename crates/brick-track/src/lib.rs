@@ -18,6 +18,8 @@ pub mod plan_track;
 pub mod polygon;
 pub mod rails;
 pub mod run_frame;
+#[cfg(feature = "layout")]
+pub mod seat;
 pub mod stroke;
 pub mod studded_top;
 pub mod swap;
@@ -44,6 +46,8 @@ pub use network::{
     SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
+#[cfg(feature = "layout")]
+pub use seat::{ModelSeats, RecordedPiece, SeatOffset, TrackSeat};
 pub use studded_top::rests_on_studded_top;
 pub use swap::{Exchange, LaidAt};
 pub use wide::{Position, WidePose};

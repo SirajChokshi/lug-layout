@@ -496,6 +496,7 @@ function placementBake(baked: BakedModel): PlacementBake {
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
+    offGridInstances: baked.offGridInstances ?? [],
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
