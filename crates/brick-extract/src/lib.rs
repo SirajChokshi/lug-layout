@@ -15,6 +15,7 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod spheres;
 pub mod technic;
 
 use std::collections::{HashMap, HashSet};
