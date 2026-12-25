@@ -829,6 +829,10 @@ function frameOf(result: ImportResult) {
   };
 }
 
+function referencesOf({ report, instanceReference }: ImportResult) {
+  return Array.from(instanceReference, (part) => report.parts[part]?.reference);
+}
+
 function rows(transforms: Float64Array, instances: ReadonlyArray<number>): number[] {
   return instances.flatMap((instance) => [
     ...transforms.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
@@ -859,6 +863,7 @@ describe.each([
       wholeSeat: whole.bake?.lattice?.seatOffset.map((ldu) => Math.round(ldu * MICRO_LDU) + 0),
       frames: [platform, figure, brick].map(frameOf),
       counts: [platform, figure, brick].map((piece) => piece.instanceCount),
+      references: [platform, figure, brick].map(referencesOf),
       rows: [platform, figure, brick].map((piece) => Array.from(piece.partTransforms)),
       figureNames: figure.submodels.names,
       figureHolders: Array.from(figure.submodels.ofPart),
@@ -872,6 +877,7 @@ describe.each([
       wholeSeat: seatOffset.map((ldu) => ldu * MICRO_LDU),
       frames: [frameOf(whole), frameOf(whole), frameOf(whole)],
       counts: [1, 2, 1],
+      references: [["3958.dat"], ["3005.dat", "3062b.dat"], ["3005.dat"]],
       rows: [[0], [3, 4], [5]].map((instances) => rows(whole.partTransforms, instances)),
       figureNames: whole.submodels.names,
       figureHolders: [2, 2],
@@ -2412,6 +2418,39 @@ it(
     expect(alone.report.bakeHelpersFailed).toBe(0);
     expect(failing.report.bakeHelpersFailed).toBe(3);
     expect(failing.bake).toEqual(alone.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "raises no unhandled rejection when a helper crashes while the primary still waits on its bake cache",
+  async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    const slowToRead: IByteCache = {
+      get: () => new Promise((resolve) => setImmediate(() => resolve(undefined))),
+      put: async () => undefined,
+    };
+    process.on("unhandledRejection", record);
+    try {
+      const { report, bake } = await importWith(
+        pinnedMirror,
+        "brick-on-plate.ldr",
+        BRICK_ON_PLATE,
+        {
+          helpers: [crashingHelper],
+          bakes: new BakeCache("compiler", slowToRead),
+        },
+      );
+
+      expect(bake).not.toBeNull();
+      expect(report.bakeHelpersFailed).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   },
   BAKE_TIMEOUT_MS,
 );
