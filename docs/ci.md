@@ -22,6 +22,24 @@ Browser tests in CI run without traces, which took a quarter of their time. When
 
 **What it can't prove:** a PR can change the code that picks and runs its own steps. The full run on `main` is what catches that.
 
+## The full run on `main`
+
+`ci.yml` splits its long jobs over job matrices, so no step waits behind another that doesn't feed it.
+
+`verify` runs as five parts, and each of its steps names the one part it runs in (`matrix.part == '…'`, beside the scope guard it already had). `tools/asset-pipeline/src/run-scope/verify-parts.test.ts` fails when a step names no part, more than one, or one the matrix doesn't list, and when a part has no step.
+
+| Part | Steps |
+| --- | --- |
+| `rust` | `lint:rust`, `lint:rust-ratchet`, `vehicle-schema:check`, `check:rust:lints`, `check:rust:compiler`, `check:rust:crates` |
+| `wasm` | `wire-corpus:check`, `test:wasm` |
+| `code` | `lint`, `lint:engine`, `lint:boundaries`, `check:strip-only`, `format:check`, `check:infra`, `wire-protocol:check`, `shadow-library:check`, `typecheck build`, `part-faces-parity`, `test:bundle-models`, `bench:plan-sync probe` |
+| `pipeline` | `pins-parity`, `verify-ldraw`, `starter-inputs verify`, and the `--check` of `facts`, `section-vocabulary`, `inventory-errata` and `assembly-compositions` |
+| `tests` | the `library-connectors` binary, the connector records, and the tests of every package but the client |
+
+Every part restores the Rust cache `v0-rust-verify-…` and none saves it, because the cache action never replaces a key that exists: a part that saved first would leave only its own builds under the key that the pull request lanes restore (`.github/actions/rust-tools`). The `rust-cache` job fills that key instead. It runs on `main` alone, restores the same key, and only when the key is missing runs every Rust command of the parts, the engine modules' build and the release binaries, then saves, also when a check fails. `check` doesn't need it, so it never holds a landing.
+
+`e2e` runs twenty shards and `client-tests` eight. Both take their count from the matrix (`strategy.job-total`), so changing the list is the whole change. The library bake drive runs on e2e shard 2.
+
 ## What waits for `main`
 
 A landing group runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
