@@ -102,6 +102,7 @@ export interface PlacedModel {
 export interface CarriedTrackParts {
   readonly instances: ReadonlySet<number>;
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs?: CarriedTrack["runs"];
 }
 
 export type PlanPose = Pick<PlacementHandle, "x" | "z" | "yPlates" | "rot">;
@@ -611,7 +612,7 @@ export function planFootprint(
     at.yPlates * PLATE_LDU,
     carried.instances,
   );
-  return { shape, carried: { outlines: carried.outlines, bodyBox } };
+  return { shape, carried: { outlines: carried.outlines, bodyBox, runs: carried.runs ?? null } };
 }
 
 export function posedBoxInto(

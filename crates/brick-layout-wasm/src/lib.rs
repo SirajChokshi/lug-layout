@@ -1,4 +1,7 @@
+mod changes;
 mod check;
+mod cover;
+mod edits;
 #[cfg(feature = "rolling")]
 mod envelope;
 #[cfg(test)]
@@ -16,6 +19,7 @@ mod solver;
 mod sparse;
 mod state;
 mod support;
+mod tiling;
 #[cfg(feature = "track")]
 mod track;
 mod volumes;
@@ -878,4 +882,10 @@ pub extern "C" fn brr_layout_search_aim(handle: u32, words: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_search_advance(handle: u32, budget: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.search_advance(handle, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.run_frame(floats))
 }

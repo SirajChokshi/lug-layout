@@ -3,9 +3,12 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import { lengthText } from "./size-labels.ts";
 import { TableTool, tableCursor, type TablePress } from "./table-tool.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDE = 48 * STUD_LDU;
 const DEEP = 32 * STUD_LDU;
@@ -18,6 +21,7 @@ function table(left: number, top: number): LduRect {
 function planTool(rects: ReadonlyArray<LduRect>) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   for (const rect of rects) plans.drawTable(rect);
   const tool = new TableTool(plans, 0);
@@ -95,6 +99,7 @@ const SIXTY_MM_INSIDE_ITS_FRONT_Z = 6342.5;
 it("stamps a club table flush against the front of the one already placed, never over it, when the pointer is 60 mm short of flush and so out of reach of the edge snap", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType(CLUB_TABLE);
   if (!added.ok) throw new Error("the club table type was refused");
@@ -534,6 +539,7 @@ const PRESSES: ReadonlyArray<TablePress> = [
 it("picks each table handle's cursor from the direction its drag takes on screen, so a camera turned a quarter turn swaps the edge cursors and the corner cursors", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const camera = container.get(EDITOR_CAMERA);
   const cursors = () => PRESSES.map((press) => tableCursor(press, camera));
   const northUp = cursors();
