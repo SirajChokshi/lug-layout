@@ -1,6 +1,8 @@
 import {
   blueBrickParts,
+  correctedPinnedOmr,
   framedLayoutParts,
+  withoutByteOrderMark,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -152,12 +154,22 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) =>
+            .then(async ({ compiler }) =>
               message.frames === undefined
                 ? {
                     parts: framedLayoutParts(
                       compiler,
-                      layoutParts(compiler, message.fileName, message.text),
+                      layoutParts(
+                        compiler,
+                        message.fileName,
+                        (
+                          await correctedPinnedOmr(
+                            message.text,
+                            message.omrErrata ?? null,
+                            message.sourceSha256,
+                          )
+                        )?.text ?? withoutByteOrderMark(message.text),
+                      ),
                     ),
                   }
                 : { parts: [], frames: compiler.layoutFrames(message.frames) },

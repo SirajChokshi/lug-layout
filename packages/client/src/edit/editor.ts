@@ -399,6 +399,8 @@ import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
+import { contentSha256 } from "@brr/storage";
+import { derivedOmrSource, withOmrSource } from "../catalog/recorded-corrections.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
@@ -6927,11 +6929,15 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ modelImport: { ...layout, status: "refused", reason, outcome: told } });
       return false;
     }
+    const omr = await derivedOmrSource(
+      { sha256: await contentSha256(file.bytes), name: file.name, bytes: file.bytes },
+      await this.catalog.pinnedOmrErrata(),
+    );
     const candidates: LayoutCandidate[] = [];
     for (const part of read.parts) {
-      candidates.push({ part, plain: await this.layoutPiece(part), framed: null });
+      candidates.push({ part, plain: await this.layoutPiece(part, omr), framed: null });
     }
-    const frames = await this.layoutFrames(candidates).then(
+    const frames = await this.layoutFrames(candidates, omr).then(
       (decided) => ({ decided, refused: null }),
       (error: unknown) => ({
         decided: null,
@@ -7259,8 +7265,12 @@ export class Editor implements IEditor, IEditedWorld {
     return { refId, placeable: this.placeableAt(refId) };
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
-    const bytes = new TextEncoder().encode(part.text);
+  private async layoutPiece(
+    part: LayoutPart,
+    omr: string | null,
+  ): Promise<LayoutPiece | UnplacedPiece> {
+    const written = new TextEncoder().encode(part.text);
+    const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
       { name: part.name, bytes },
       "offer",
@@ -7279,7 +7289,10 @@ export class Editor implements IEditor, IEditedWorld {
     return { item: added.item, refId, placeable: this.placeableAt(refId), placedAt: part.placedAt };
   }
 
-  private async layoutFrames(candidates: ReadonlyArray<LayoutCandidate>): Promise<LayoutFrames> {
+  private async layoutFrames(
+    candidates: ReadonlyArray<LayoutCandidate>,
+    omr: string | null,
+  ): Promise<LayoutFrames> {
     let decided = await this.catalog.layoutFrames(candidates.map(layoutFrameInput));
     for (let round = 0; round < LAYOUT_FRAME_ROUNDS; round++) {
       const wanted = wrappersWanted(decided);
@@ -7303,6 +7316,7 @@ export class Editor implements IEditor, IEditedWorld {
             member.text,
             member.offset,
             replaced,
+            omr,
           );
         }
       }
@@ -7321,8 +7335,10 @@ export class Editor implements IEditor, IEditedWorld {
     text: string,
     offset: ReadonlyArray<number>,
     standsInFor: string | undefined,
+    omr: string | null,
   ): Promise<FramedLayoutPiece | null> {
-    const bytes = new TextEncoder().encode(text);
+    const written = new TextEncoder().encode(text);
+    const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
       { name: part.name, bytes, ...(standsInFor === undefined ? {} : { standsInFor }) },
       "offer",

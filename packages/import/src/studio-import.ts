@@ -133,6 +133,7 @@ export async function importStudioFile(
       ...input.job,
       fileName: prepared.fileName,
       text: prepared.ldraw,
+      omrErrata: null,
     },
     onPlaced,
     prepared.customFiles,

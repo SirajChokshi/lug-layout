@@ -49,17 +49,22 @@ export class CreditsService implements ICredits {
   constructor(@inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader) {}
 
   async load(): Promise<CreditsView> {
-    const [manifests, connectivity, vocabularies] = await Promise.all([
+    const [manifests, connectivity, vocabularies, imported] = await Promise.all([
       Promise.all(
         BUNDLE_LODS.map(async (lod) => ({ lod, manifest: await this.loader.loadManifest(lod) })),
       ),
       Promise.all(BUNDLE_LODS.map((lod) => this.loader.loadConnectivityAttribution(lod))),
       Promise.all(BUNDLE_LODS.map((lod) => this.loader.loadSectionVocabularyAttribution(lod))),
+      this.loader.importContext("standard"),
     ]);
-    return buildCredits(manifests, [
-      ...distinctCredits(CONNECTIVITY_PACKAGE, CONNECTIVITY_USE, connectivity),
-      ...distinctCredits(SECTION_VOCABULARY, SECTION_VOCABULARY_USE, vocabularies),
-    ]);
+    return buildCredits(
+      manifests,
+      [
+        ...distinctCredits(CONNECTIVITY_PACKAGE, CONNECTIVITY_USE, connectivity),
+        ...distinctCredits(SECTION_VOCABULARY, SECTION_VOCABULARY_USE, vocabularies),
+      ],
+      imported.omrErrata,
+    );
   }
 
   async loadReachable(): Promise<CreditsView> {
