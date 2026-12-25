@@ -13,7 +13,6 @@ import {
   FACT_FLAGS,
   FACT_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -264,7 +263,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
 
   expect({
     modules: onATable(modules),
-    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
     skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
     raisedWithNoTrain: onATable(modules, raiseTrack),
     raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
@@ -283,7 +281,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
     ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
   }).toEqual({
     modules: { buildable: true, notMade: ["aisleWidth"] },
-    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
     skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
     raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
     raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },

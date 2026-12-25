@@ -58,6 +58,8 @@ const shadowLibraryBaseUrl =
   import.meta.env.VITE_SHADOW_LIBRARY_BASE_URL ?? new URL("shadow-library/", bundleBucketUrl).href;
 const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
+const startPlanWorker = (): Worker =>
+  new Worker(new URL("@brr/sim-worker/plan-entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const engine = {
@@ -87,6 +89,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl,
     startSimWorker,
+    startPlanWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined
