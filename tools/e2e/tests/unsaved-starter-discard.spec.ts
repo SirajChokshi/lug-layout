@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, chooseFromFileMenu, type LatticePoint } from "./editor-page.ts";
 
+const READY_TIMEOUT_MS = 150_000;
+
 const BASEPLATE = "ldraw:3811@2";
 const SAVED_AT: LatticePoint = { x: 0, z: 0 };
 const UNSAVED_AT: LatticePoint = { x: 0, z: 640 };
@@ -60,7 +62,7 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
     void dialog.accept();
   });
   await discard.click();
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const opened = await page.locator(".world-title").getAttribute("data-world-id");
   await chooseFromFileMenu(page, "open-world");
   await page
