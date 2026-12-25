@@ -104,6 +104,13 @@ pub fn keep_authored_joints(
         .map(|(&instance, part_faces)| faces_box(&authored.instances[instance], part_faces))
         .collect();
     let dust_only = dust_only_identification(source, options)?;
+    let drawn = Drawn {
+        authored: &authored,
+        dust_only: &dust_only,
+        parts: &parts,
+        faces,
+        reach: &reach,
+    };
     let references = [&authored, &dust_only];
     loop {
         let identified = bake_model_with(
@@ -121,39 +128,19 @@ pub fn keep_authored_joints(
         for reference in references {
             let shifted: Vec<bool> = parts
                 .iter()
-                .map(|&i| {
-                    translation(&reference.instances[i]) != translation(&identified.instances[i])
-                })
+                .map(|&i| reference.instances[i].matrix != identified.instances[i].matrix)
                 .collect();
             for a in (0..parts.len()).filter(|&a| shifted[a]) {
-                let Some(own) = reach[a] else {
-                    continue;
-                };
                 for b in 0..parts.len() {
-                    if b == a || (shifted[b] && b < a) {
-                        continue;
-                    }
-                    if !reach[b].is_some_and(|other| overlaps(&own, &other)) {
-                        continue;
-                    }
-                    let (i, j) = (parts[a], parts[b]);
-                    let held = parts_join(
-                        &reference.instances[i],
-                        faces[a],
-                        &reference.instances[j],
-                        faces[b],
-                    );
-                    if !held
-                        || parts_join(
-                            &identified.instances[i],
-                            faces[a],
-                            &identified.instances[j],
-                            faces[b],
-                        )
+                    if (shifted[b] && b < a)
+                        || !drawn.near(a, b)
+                        || !drawn.joined_either_way(reference, a, b)
+                        || drawn.joined_either_way(&identified, a, b)
                     {
                         continue;
                     }
-                    for coordinate in nearest_moves(&identified, &moved, [i, j], Print::Exact) {
+                    let pair = [parts[a], parts[b]];
+                    for coordinate in nearest_moves(&identified, &moved, pair, Print::Exact) {
                         added |= kept.insert(coordinate);
                     }
                 }
@@ -163,13 +150,6 @@ pub fn keep_authored_joints(
             break;
         }
     }
-    let drawn = Drawn {
-        authored: &authored,
-        dust_only: &dust_only,
-        parts: &parts,
-        faces,
-        reach: &reach,
-    };
     kept.extend(holds_that_keep_every_dust_only_joint(
         source, options, &kept, &drawn,
     )?);
@@ -212,7 +192,7 @@ impl Drawn<'_> {
 
     fn moved(&self, model: &BakedModel, reference: &BakedModel, a: usize) -> bool {
         let instance = self.parts[a];
-        translation(&model.instances[instance]) != translation(&reference.instances[instance])
+        model.instances[instance].matrix != reference.instances[instance].matrix
     }
 
     fn offset(&self, model: &BakedModel, a: usize, b: usize) -> [f64; 3] {
@@ -280,8 +260,8 @@ fn holds_beside_unmoved_partners(
             let parted_from_an_unmoved_partner = (0..drawn.parts.len()).any(|b| {
                 !moved[b]
                     && drawn.near(a, b)
-                    && drawn.join(drawn.authored, a, b)
-                    && !drawn.join(&identified, a, b)
+                    && drawn.joined_either_way(drawn.authored, a, b)
+                    && !drawn.joined_either_way(&identified, a, b)
             });
             if !parted_from_an_unmoved_partner {
                 continue;
@@ -322,8 +302,8 @@ fn holds_that_keep_every_dust_only_joint(
                 drawn.moved(&identified, &unheld, a)
                     && (0..drawn.parts.len()).any(|b| {
                         drawn.near(a, b)
-                            && drawn.join(drawn.dust_only, a, b)
-                            && !drawn.join(&identified, a, b)
+                            && drawn.joined_either_way(drawn.dust_only, a, b)
+                            && !drawn.joined_either_way(&identified, a, b)
                     })
             })
             .flat_map(|a| line_chain(&identified, drawn.parts[a]))
@@ -550,6 +530,12 @@ fn moved_lines(provenance: &AuthoredIdentification) -> MovedLines {
             .entry((coordinate.kind, coordinate.line))
             .or_default()
             .push((coordinate, print));
+    }
+    for &coordinate in &provenance.levelled {
+        moved
+            .entry((coordinate.kind, coordinate.line))
+            .or_default()
+            .push((coordinate, Print::Exact));
     }
     moved
 }
