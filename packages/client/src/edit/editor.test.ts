@@ -418,7 +418,7 @@ import {
   moduleFile,
 } from "./user-module-files.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
+import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
@@ -13220,9 +13220,9 @@ it.each([
   async ({ baseplateZ, landsAt }) => {
     const { editor, backend } = await startEditor([]);
     const place = placer(editor, backend);
-    await place(BASEPLATE_32, 320, 320);
-    await place(BASEPLATE_32, 960, baseplateZ);
-    await place(BASEPLATE_32, 960, 1600);
+    await place(BASEPLATE, 320, 320);
+    await place(BASEPLATE, 960, baseplateZ);
+    await place(BASEPLATE, 960, 1600);
     await place(RECESSED_ROAD_PLATE, 480, 160);
     await place(RECESSED_ROAD_PLATE, 800, 1600);
     const roadPlates = () => posesOf(editor).filter((pose) => pose.startsWith(RECESSED_ROAD_PLATE));
@@ -13675,7 +13675,6 @@ const MY_ROAD_AMONG_GRASS = [
   "1 2 640 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
 ];
 const ROAD_STRAIGHT = "ldraw:44336p04@72";
-const GREY_ROAD = "ldraw:44336p04@72";
 const THE_GAP: Ground = [960, 320];
 const GAP_ON_THE_GRID = `${ROAD_STRAIGHT} ${THE_GAP[0]},${THE_GAP[1]} y0`;
 const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
@@ -17869,7 +17868,7 @@ it.each(["0.004", "0.04"])(
   "still offers to replace the plate under a user's plates when one of them sits %s LDU low, as it does when all four are exact",
   async (low) => {
     const { editor, backend, frame } = await startEditorImportingInThread();
-    await placer(editor, backend)(BASEPLATE_32, 320, 320);
+    await placer(editor, backend)(BASEPLATE, 320, 320);
     editor.chooseItem(null);
     const plate = await importUserFile(
       editor,
@@ -17934,7 +17933,7 @@ it("keeps a user's rest tie, between a brick and one turned on the table 0.004 L
 
 it("rests a user's bricks exactly on the offset most of them share, so bricks within the identification residual of it on either side stay on the lattice and each takes a brick on top", async () => {
   const { editor, backend, frame } = await startEditorImportingInThread();
-  await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
   const bricks = await importUserFile(
     editor,
@@ -17973,7 +17972,7 @@ it("rests a user's bricks exactly on the offset most of them share, so bricks wi
 
 it("rests a user's file on the underside most of what it stands on shares, though one brick, turned on the table, stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
   const { editor, backend, frame } = await startEditorImportingInThread();
-  await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
   const stepped = await importUserFile(
     editor,
@@ -19845,7 +19844,7 @@ it("joins a user's own modules at a table seam through a 9V straight laid across
   const unmeasuredBeforeTheCrosswalk = plans.unmeasuredCount(planId);
   const deliver = await loader.delivery("standard");
 
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${TRACK_SYSTEM}`);
   backend.aim(480, row);
   editor.pointerMove(0, 0);
   deliver();
@@ -21287,7 +21286,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
     };
   };
   const moduleHint = await hintAtCentre();
-  editor.chooseItem(GREY_ROAD);
+  editor.chooseItem(ROAD_STRAIGHT);
   const loading = {
     pending: editor.snapshot().pendingItem,
     placement: editor.snapshot().hover?.placement ?? null,
@@ -21301,7 +21300,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   const back = await verdictHere();
 
   expect({ loading, switched, back: back.hint }).toEqual({
-    loading: { pending: GREY_ROAD, placement: null },
+    loading: { pending: ROAD_STRAIGHT, placement: null },
     switched: moved,
     back: moduleHint,
   });
@@ -23148,22 +23147,7 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
-  const planId = plans.createPlan({
-    name: "Four tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [row, z] of [0, 256].entries()) {
-    for (const [column, x] of [0, 256].entries()) {
-      plans.addTable(planId, {
-        name: `Row ${row + 1} table ${column + 1}`,
-        rect: { x, z, width: 256 + column * 16, depth: 256 },
-        heightMm: 750,
-      });
-    }
-  }
+  const planId = seamTables(plans, [0, 256]);
   const place = settledPlacer(editor, backend);
   await place(straight, 320, 320);
   await place(straight, 960, 320);
@@ -23548,7 +23532,7 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
 it.each([
   {
     name: "the 44336 road plate",
-    hold: () => Promise.resolve(GREY_ROAD),
+    hold: () => Promise.resolve(ROAD_STRAIGHT),
     hint: {
       tone: "caution",
       detail:
@@ -24052,12 +24036,12 @@ it.each([
           usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
         )
       : null;
-    const heldModel = await importUserFile(editor, held, usersBricks(held, heldBricks));
+    const heldBricksFile = await importUserFile(editor, held, usersBricks(held, heldBricks));
     const place = placer(editor, backend);
     await place(BASEPLATE, 0, 0);
     await place(pinned, MY_PINNED_BRICK_AT, 0);
     if (shelf !== null) await place(shelf, MY_PINNED_BRICK_AT - STUD_LDU, -3 * STUD_LDU);
-    await chosen(editor, heldModel);
+    await chosen(editor, heldBricksFile);
     const hoverIn = (mode: PlacementMode) =>
       aimedHover(
         editor,
@@ -25056,7 +25040,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   const place = placer(editor, backend);
   for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
   container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -960, maxX: 0, maxZ: 960 });
-  await chosen(editor, GREY_ROAD);
+  await chosen(editor, ROAD_STRAIGHT);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settledHover(editor, frame);
@@ -26381,8 +26365,6 @@ it("counts Technic, side-stud and track votes only where those finders propose a
   await place(fireBrigade, 960, 320);
   await place(SET, 320, 1600);
   const solver = container.get(CONNECTION_SOLVER);
-  const search = container.get(PLACEMENT_SEARCH);
-  const tables = container.get(CONNECTOR_TABLES);
   const proposals = new CandidatePoses();
   const reach = { cells: 3, plates: 7, turns: 4 };
   const missed: string[] = [];
@@ -26394,9 +26376,7 @@ it("counts Technic, side-stud and track votes only where those finders propose a
     [SET, 320, 1600 + 980, 0],
   ];
   for (const [item, x, z, yPlates] of held) {
-    const placeable = await loadCatalogItem(catalog, item);
-    const loaded = await tables.load(placeable);
-    const model = search.model(loaded.tables, placeable.partTransforms, []);
+    const { model } = await heldModel(container, item);
     solver.proposeMates(model, { x, z, yPlates, rot: 0, ...reach }, proposals);
     const proposed = new Set<string>();
     for (let q = 0; q < proposals.count; q++) {
@@ -26430,17 +26410,10 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
   const solver = container.get(CONNECTION_SOLVER);
-  const search = container.get(PLACEMENT_SEARCH);
-  const tables = container.get(CONNECTOR_TABLES);
   const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
   if (kernel === null) throw new Error("the editor started without its layout module");
   const sparse = new ConnectionSolver(container.get(SNAP_MATING), ["sparse"]).useKernel(kernel);
-  const placedStreet = await loadCatalogItem(catalog, marketStreet);
-  const street = search.model(
-    (await tables.load(placedStreet)).tables,
-    placedStreet.partTransforms,
-    [],
-  );
+  const { model: street } = await heldModel(container, marketStreet);
   const { placements } = editor.dump();
   sparse.insert(
     street,
@@ -26453,9 +26426,7 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
     1,
   );
   const shapes = container.get(SNAP_SHAPES);
-  const placeable = await loadCatalogItem(catalog, petShop);
-  const loaded = await tables.load(placeable);
-  const model = search.model(loaded.tables, placeable.partTransforms, []);
+  const { model } = await heldModel(container, petShop);
   const full = new CandidatePoses();
   const lattice = new CandidatePoses();
   const report = new MateReport();
