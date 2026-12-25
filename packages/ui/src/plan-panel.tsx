@@ -459,24 +459,33 @@ function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   return latticeStudsText(top.studs);
 }
 
+const HOLD_TO_FILL = "Hold a baseplate";
+const DRAW_TO_FILL = "Draw a table first";
+
 function fillTablesText(
   held: HeldItemView | null,
   plate: TableFillPlate | null,
   fillGridStuds: number,
+  tables: number,
 ): string {
   if (held === null) {
-    if (plate === null) return "Fill tables";
+    if (plate === null) return `Fill tables: ${HOLD_TO_FILL.toLowerCase()}`;
+    if (tables === 0) return `Fill tables: ${DRAW_TO_FILL.toLowerCase()}`;
     const grid = fillGridStuds === OWN_SIZE_FILL_STUDS ? "" : ` (${fillGridText(fillGridStuds)})`;
     return `Fill tables with ${plate.label}${grid}`;
   }
-  if (held.tables === "loading") return "Loading…";
+  if (held.tables === "loading") return "Fill tables: loading…";
+  if (tables === 0) return `Fill tables: ${DRAW_TO_FILL.toLowerCase()}`;
   return `Fill tables (${fillGridText(fillGridStuds)})`;
 }
 
 function fillTablesTitle(
   held: HeldItemView | null,
   plate: TableFillPlate | null,
+  tables: number,
 ): string | undefined {
+  if (held === null && plate === null) return HOLD_TO_FILL;
+  if (tables === 0) return DRAW_TO_FILL;
   if (held !== null || plate === null) return undefined;
   return plate.onTable
     ? `Uses ${plate.label}, the baseplate these tables already use`
@@ -501,10 +510,10 @@ function FillTablesButton({
       type="button"
       data-action="fill-tables"
       disabled={!ready || tables === 0}
-      title={fillTablesTitle(held, plate)}
+      title={fillTablesTitle(held, plate, tables)}
       onClick={(event) => editor.fillTables(event.timeStamp)}
     >
-      {fillTablesText(held, plate, fillGridStuds)}
+      {fillTablesText(held, plate, fillGridStuds, tables)}
     </button>
   );
 }
