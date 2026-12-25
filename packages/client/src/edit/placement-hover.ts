@@ -74,7 +74,8 @@ export interface AssistNeighbourhood {
 }
 
 export interface TrackMissed {
-  readonly trackMiss: Reason;
+  readonly trackMiss: ReadonlyArray<Reason>;
+  readonly trackFit: LatticePose | null;
 }
 
 export interface SeamShortfall {
@@ -114,7 +115,8 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
-  readonly trackMiss?: Reason;
+  readonly trackMiss?: ReadonlyArray<Reason>;
+  readonly trackFit?: LatticePose | null;
   readonly seam?: ReadonlyArray<SeamShortfall>;
   readonly mixedRails?: RailMismatch;
 }
