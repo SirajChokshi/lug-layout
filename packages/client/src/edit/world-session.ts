@@ -2626,20 +2626,23 @@ export class WorldSession implements IWorldSession {
 
   private async storeLateEdits(next: string): Promise<void> {
     while (
-      this.unsavedContent() &&
+      (this.unsavedContent() || this.sheetSetsUnsaved()) &&
       this.canSave() &&
       !this.discarding &&
       !this.openWorldDeleted()
     ) {
       await this.saveNow();
+      await this.storeUnstoredSheetSets();
       if (this.openWorldDeleted()) return;
-      if (!this.saveFailed) {
+      const contentRefused = this.saveFailed && this.unsavedContent();
+      if (!contentRefused && this.unstoredSheetSets === null) {
         this.lateEditsStoredIn = this.current?.id ?? null;
         continue;
       }
       const left = this.current?.name ?? "";
+      const why = this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "";
       throw new Error(
-        `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${this.lastSaveError ?? ""}), so "${left}" stays open`,
+        `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
       );
     }
   }
@@ -3061,14 +3064,15 @@ export class WorldSession implements IWorldSession {
     return listed;
   }
 
-  private unsavedRefusal(): Reason | null {
-    if (this.openWorldDeleted() || this.state.storageError !== null || !this.unsavedContent()) {
-      return null;
-    }
+  private unsavedRefusal(action: FileActionName): Reason | null {
+    if (this.openWorldDeleted() || this.state.storageError !== null) return null;
+    const sheetSets = action === "saving the version" ? null : this.unstoredSheetSets;
+    if (!this.unsavedContent() && sheetSets === null) return null;
+    const detail = this.lastSaveError ?? sheetSets?.reason;
     return {
       code: REASON.unsavedEdits,
       subjects: [this.worldSubjectOf()],
-      ...(this.lastSaveError === null ? {} : { detail: this.lastSaveError }),
+      ...(detail === undefined ? {} : { detail }),
       remedies: [
         { code: REMEDY.retrySave, subjects: [] },
         { code: REMEDY.exportWorld, subjects: [] },
@@ -3135,7 +3139,8 @@ export class WorldSession implements IWorldSession {
   ): Promise<FileActionOutcome> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
-      const refusal = keepsCurrentEdits ? null : this.unsavedRefusal();
+      if (!keepsCurrentEdits) await this.storeUnstoredSheetSets();
+      const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
       if (refusal !== null) {
         this.update({ fileError: unsavedRefusalText(action, refusal) });
         reportRefused(this.outcomes, outcomeAction, refusal, "document");

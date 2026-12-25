@@ -5610,6 +5610,29 @@ async function sceneryYard(storage?: IndexedDbTab["storage"]) {
   return { ...tab, origin, edited, id: session.view().world?.id ?? "", undoScenery };
 }
 
+const PRINT_SHEETS_REFUSED = `"World 1" has edits that weren't saved (this browser's storage for the site is full) · retry the save, export the world or discard the unsaved edits to go back to its last save`;
+
+async function sheetedWorld() {
+  const tab = await sessionOnIndexedDb();
+  const { session, repository, container } = tab;
+  const sheetSets = container.get(SHEET_SETS);
+  const id = session.view().world?.id ?? "";
+  session.plansEdited({
+    regions: [emptyPlan("plan-0", "Show floor")],
+    activePlanId: "plan-0",
+    tableTypes: [],
+  });
+  await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const set = sheetSets.add("plan-0");
+  const renameSheets = (name: string): void => {
+    sheetSets.update("plan-0", set.id, { name });
+  };
+  renameSheets("Main yard");
+  await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+  const storedSheets = async () => JSON.stringify(await repository.sheetSets(id));
+  return { ...tab, id, sheetSets, renameSheets, storedSheets };
+}
+
 describe("saving", () => {
   it("leaves a world that opens again after every save when a layer and what's on it are undone while a save is still storing a model file", async () => {
     const { session, edited, repository, id, undoScenery } = await sceneryYard();
@@ -5753,5 +5776,70 @@ describe("saving", () => {
       },
       confirmed: { save: "saved", unsavedEdits: false, told: null },
     });
+  });
+
+  it("refuses to leave a world whose print sheets a full disk refused, and leaves once there's room to store them", async () => {
+    const { session, renameSheets, storedSheets } = await sheetedWorld();
+    const makeRoom = refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+    renameSheets("Yard sheet");
+
+    const leftWhileFull = await session.newWorld("Next");
+    const { world, unsavedEdits, fileError } = session.view();
+    makeRoom();
+    const left = await session.newWorld("Next");
+
+    expect({ leftWhileFull, on: world?.name, unsavedEdits, fileError }).toEqual({
+      leftWhileFull: false,
+      on: "World 1",
+      unsavedEdits: true,
+      fileError: `Can't start a new world yet: ${PRINT_SHEETS_REFUSED}`,
+    });
+    expect({ left, on: session.view().world?.name }).toEqual({ left: true, on: "Next" });
+    expect(await storedSheets()).toContain("Yard sheet");
+  });
+
+  it("goes back to the stored print sheets when changes a full disk refused are discarded, and then leaves", async () => {
+    const { session, sheetSets, renameSheets } = await sheetedWorld();
+    refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+    renameSheets("Yard sheet");
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const names = () => sheetSets.sets("plan-0").map((set) => set.name);
+
+    const discarded = await session.discardUnsavedEdits();
+    await vi.waitFor(() => expect(names()).toContain("Main yard"));
+
+    expect({ discarded, changed: names().includes("Yard sheet") }).toEqual({
+      discarded: true,
+      changed: false,
+    });
+    expect(await session.newWorld("Next")).toBe(true);
+  });
+
+  it("stays on a world whose print sheets are changed while the next one opens and a full disk refuses them", async () => {
+    const { session, repository, renameSheets } = await sheetedWorld();
+    const create = repository.create.bind(repository);
+    vi.spyOn(repository, "create").mockImplementationOnce((...args) => {
+      refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+      renameSheets("Yard sheet");
+      return create(...args);
+    });
+
+    const left = await session.newWorld("Next");
+
+    expect({ left, on: session.view().world?.name, told: session.view().fileError }).toEqual({
+      left: false,
+      on: "World 1",
+      told: expect.stringContaining(
+        `"World 1" was edited while "Next" was opening, and those edits couldn't be saved (this browser's storage for the site is full)`,
+      ),
+    });
+  });
+
+  it("saves a version while a full disk refuses the print sheets, which a version doesn't hold", async () => {
+    const { session, renameSheets } = await sheetedWorld();
+    refuseSheetSetWrites(Number.POSITIVE_INFINITY);
+    renameSheets("Yard sheet");
+
+    expect(await session.saveVersion("Before the show")).toBe(true);
   });
 });
