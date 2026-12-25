@@ -17915,6 +17915,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.replacingWaits.length = 0;
     this.tracks.setPiering(false);
     this.cancelGesture();
+    this.notes.resetWorld();
     for (const listener of this.worldClosedListeners) listener();
     if (this.state.mode === "track") {
       if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());

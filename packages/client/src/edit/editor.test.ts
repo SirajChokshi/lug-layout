@@ -4332,6 +4332,36 @@ describe("layers", () => {
     });
   }, 240_000);
 
+  it("forgets the layer picked for new notes when another world opens, even one with a notes layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const layers = container.get(LAYER_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const signs = layers.create("Signs", "notes");
+    if (!signs.ok) throw new Error("the layer wasn't created");
+    editor.setNoteTool("zone");
+    container.get(NOTE_EDIT_SESSION).setLayer(signs.value);
+    const picked = editor.snapshot().noteTool?.layer;
+    expect(await editor.newWorld("Second")).toBe(true);
+    const wiring = layers.create("Wiring", "notes");
+    if (!wiring.ok) throw new Error("the second world's layer wasn't created");
+    editor.setNoteTool("zone");
+    const offered = editor.snapshot().noteTool?.layer;
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+
+    expect({
+      picked,
+      sameId: wiring.value === signs.value,
+      offered,
+      drawn: zones(annotations).map((zone) => zone.layer),
+    }).toEqual({
+      picked: signs.value,
+      sameId: true,
+      offered: NOTES_LAYER.id,
+      drawn: [NOTES_LAYER.id],
+    });
+  }, 240_000);
+
   it("snaps a saved ruler only to models on shown layers: on a user's own model whose layer is hidden its end is free, and once shown it attaches", async () => {
     const { editor, backend, annotations, placed, container } = await noteToolEditor();
     const layers = container.get(LAYER_SERVICE);

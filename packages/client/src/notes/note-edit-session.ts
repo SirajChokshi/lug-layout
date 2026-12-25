@@ -128,6 +128,7 @@ export interface INoteEditSession {
   select(id: string | null): void;
   updateSelected(body: NoteBody): void;
   setLayer(id: number): void;
+  resetWorld(): void;
   setStyle(patch: Partial<NoteStyle>): void;
   labels(): ReadonlyArray<LabelView>;
   texts(): ReadonlyArray<NoteTextView>;
@@ -280,6 +281,11 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
       return;
     }
     this.chosenLayer = id;
+    this.publish();
+  }
+
+  resetWorld(): void {
+    this.chosenLayer = null;
     this.publish();
   }
 
