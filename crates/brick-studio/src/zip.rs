@@ -62,7 +62,7 @@ pub struct ZipEntry {
 }
 
 impl ZipEntry {
-    fn unpacked_size(&self) -> usize {
+    pub fn unpacked_size(&self) -> usize {
         match self.method {
             METHOD_STORED => self.compressed_size,
             _ => self.uncompressed_size,

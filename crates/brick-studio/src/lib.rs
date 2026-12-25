@@ -28,6 +28,7 @@ const ZIP_LOCAL_HEADER: &[u8] = b"PK\x03\x04";
 pub const MODEL_ENTRIES: [&str; 2] = ["modelv2.ldr", "model.ldr"];
 const METADATA_ENTRY: &str = "model2.ldr";
 const INFO_ENTRY: &str = ".info";
+const MAX_INFO_BYTES: usize = 1 << 20;
 const CUSTOM_PARTS_DIRECTORY: &str = "customparts/";
 const CUSTOM_LIBRARY_DIRECTORIES: [&str; 2] = ["parts/", "p/"];
 const PART_FILE_EXTENSION: &str = ".dat";
@@ -237,6 +238,9 @@ fn custom_files(archive: &ZipArchive) -> Result<Vec<CustomFile>, StudioError> {
 }
 
 fn studio_version(archive: &ZipArchive) -> Option<String> {
+    if archive.entry(INFO_ENTRY)?.unpacked_size() > MAX_INFO_BYTES {
+        return None;
+    }
     let info: Value = serde_json::from_str(&text(archive, INFO_ENTRY).ok()?).ok()?;
     info["version"].as_str().map(str::to_string)
 }
@@ -466,6 +470,22 @@ mod tests {
             read_io(&nearly_full).unwrap_err().reason(),
             Reason::new(TOO_LARGE)
         );
+    }
+
+    #[test]
+    fn a_studio_version_too_large_to_be_one_is_left_out_and_the_model_still_reads() {
+        let mut info = archive(
+            &[
+                ("model.ldr", "0 x\n"),
+                (".info", "{\"version\":\"2.1.6_4\",\"total_parts\":3}"),
+            ],
+            0,
+        );
+        let versions = [MAX_INFO_BYTES, MAX_INFO_BYTES + 1].map(|size| {
+            say_entry_unpacks_to(&mut info, 1, size);
+            read_io(&info).unwrap().studio_version
+        });
+        assert_eq!(versions, [Some("2.1.6_4".to_string()), None]);
     }
 
     #[test]
