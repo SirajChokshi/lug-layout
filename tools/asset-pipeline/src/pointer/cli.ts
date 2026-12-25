@@ -13,14 +13,16 @@ import {
 import { waitUntilServed } from "../remote-bundle.ts";
 import { liveAppProblems } from "./live-app.ts";
 import { bundleBaseUrl } from "./live-bundles.ts";
-import { partBundlePointer } from "./part-bundle-pointer.ts";
+import { formerAppManifests, partBundlePointer } from "./part-bundle-pointer.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const SERVED_WAIT_MS = 5 * 60_000;
 const SERVED_POLL_MS = 15_000;
 
-const pointer = partBundlePointer();
+const pointer = partBundlePointer(async () =>
+  formerAppManifests(httpReader(await bundleBaseUrl(storeConfigPath))),
+);
 
 function pinnedManifestFile(): string {
   return remoteManifestFile(bundleInputKey(repoRoot));
