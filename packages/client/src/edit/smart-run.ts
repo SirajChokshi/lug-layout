@@ -230,6 +230,30 @@ const JOIN_SLACK_PIECES = 2;
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HEADING_WEIGHT_PIECES_PER_RADIAN = 0.5;
 const CACHED_SOLVES = 512;
+const LEAD_CLOSURE_WORK = Number.MAX_SAFE_INTEGER;
+
+function leadClosure(
+  clear: ReturnType<ClosureEngine>,
+  anchor: Pose16,
+  entry: Pose16,
+  site: ClosureSite,
+  arcLeftLdu: number,
+): TrackRun | null {
+  const job = clear.begin(site.outlines.kit, anchor, entry, site, {
+    run: null,
+    fewestPieces: 0,
+    withinTurns: [],
+    arcLeftLdu,
+  });
+  try {
+    for (;;) {
+      const result = job.advance(LEAD_CLOSURE_WORK);
+      if (result !== null) return result.kind === "exact" ? result.run : null;
+    }
+  } finally {
+    job.drop();
+  }
+}
 const NO_REPLACED: ReadonlySet<number> = new Set();
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
 
@@ -1199,7 +1223,24 @@ export class SmartRun {
             moves: [...segment.moves.slice(0, k), ...runMoves(outlines.kit, run)],
           };
       }
-      return null;
+      clearance.truncate(mark);
+      const arcLeftLdu = Math.max(0, ends.entryArc - (segment.progressLdu[0] ?? 0));
+      const key = `${signature}|${poseKey(anchor)}>${poseKey(ends.entryPose)}|whole#${arcLeftLdu}`;
+      let whole = this.leads.get(key);
+      if (whole === undefined) {
+        whole = bounded(
+          this.leads,
+          key,
+          leadClosure(
+            this.closures(),
+            anchor,
+            ends.entryPose,
+            { clearance, support, outlines, startOwner: owner, goalOwner },
+            arcLeftLdu,
+          ),
+        );
+      }
+      return whole ? { start: anchor, moves: runMoves(outlines.kit, whole) } : null;
     } finally {
       clearance.truncate(mark);
     }
