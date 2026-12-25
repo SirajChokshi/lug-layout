@@ -16348,12 +16348,16 @@ it.each([
   120_000,
 );
 
-async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+async function reportedImport(editor: IEditor, file: ModelFileInput) {
   const imported = await editor.importModelFiles([
     { name: file.name, read: () => Promise.resolve(file.bytes) },
   ]);
   await imported.reported;
-  return imported.offered > 0;
+  return imported;
+}
+
+async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+  return (await reportedImport(editor, file)).offered > 0;
 }
 
 it("tells a builder about their own model's import in one notice that follows it into the palette, then shows each later result in its place, a refused import as a warning and a world file that can't open as an error, gone once dismissed", async () => {
@@ -16424,9 +16428,9 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
   };
 
   const holeyFile = (name: string) => ({ name, bytes: holeyWall });
-  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
+  const first = await reportedImport(editor, holeyFile("my-holey-wall.ldr"));
   const partial = imported();
-  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
+  const second = await reportedImport(editor, holeyFile("my-holey-wall.ldr"));
   const again = imported();
   await importedAndSaid(editor, holeyFile("renamed-wall.ldr"));
   const renamed = imported();
@@ -16460,6 +16464,10 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
       file: "renamed-wall.ldr",
       panel: `Import renamed-wall.ldr: ${alreadyText("renamed-wall.ldr")}`,
     },
+  });
+  expect({ first: first.held, again: second.held }).toEqual({
+    first: expect.stringMatching(/^import:/u),
+    again: first.held,
   });
 }, 120_000);
 
@@ -17478,26 +17486,6 @@ it("reports every file of a batch when one of them can't be read: the file befor
   });
 }, 120_000);
 
-it("says a file a builder imports again is already in Your models and holds it, instead of saying nothing", async () => {
-  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
-  const outcomes = container.get(OUTCOMES);
-  const wall = pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n");
-
-  const first = await editor.importModelFiles([wall]);
-  await first.reported;
-  const again = await editor.importModelFiles([wall]);
-  await again.reported;
-
-  expect({ again: again.held, said: saidLast(outcomes) }).toEqual({
-    again: first.held,
-    said: {
-      status: "no-change",
-      headline: "Import my-wall.ldr",
-      detail: "my-wall.ldr is already in Your models, so it isn't added again",
-    },
-  });
-}, 120_000);
-
 it("names a builder's file when it imports but can't be stored on this device, keeps saying so on the World card, and keeps it placeable in this tab", async () => {
   const { editor, backend, container } = await startImportingEditor(
     (archives) => new FileRefusingRepository(archives),
@@ -17979,7 +17967,7 @@ class FailingStudCheckImporter implements IModelImporter {
   }
 }
 
-it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure", async () => {
+it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure, and records them in the saved import report", async () => {
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -17992,7 +17980,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
         ),
       );
   });
-  await importUserFile(
+  const item = await importUserFile(
     editor,
     MY_STRAY_BRICK_FILE,
     usersBricks(MY_STRAY_BRICK_FILE, [
@@ -18018,6 +18006,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
     reported: true,
     offLattice: [{ part: "3001.dat", at: [160.4, 0, 0] }],
   });
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(shown?.offLattice);
 }, 120_000);
 
 function startEditorImportingInThread() {
@@ -18372,35 +18361,6 @@ it("records a user's off-lattice parts in the saved import report through a stud
 
   expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes })).toBe(true);
   expect(editor.snapshot().modelImport?.offLattice).toEqual(live?.offLattice);
-}, 120_000);
-
-it("records a user's off-lattice parts in the saved import report when the model's stud check fails, not only in the live Import report", async () => {
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new FailingStudCheckImporter(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
-      );
-  });
-  const item = await importUserFile(
-    editor,
-    MY_STRAY_BRICK_FILE,
-    usersBricks(MY_STRAY_BRICK_FILE, [
-      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    ]),
-  );
-  const live = editor.snapshot().modelImport;
-  expect(live?.status).toBe("check-failed");
-  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
-  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
 }, 120_000);
 
 it("records a failed import's off-lattice list from its own report, not a later import's live list, when its check fails with no report", async () => {
