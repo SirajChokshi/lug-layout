@@ -3850,6 +3850,33 @@ describe("note tools", () => {
     expect(rulerSpans(annotations)).toEqual(drawn);
   }, 240_000);
 
+  it("pick and delete a ruler whose model end was moved onto its free end", async () => {
+    const { editor, backend, annotations, placed } = await noteToolEditor();
+    selectAt(editor, backend, placed.x, placed.z);
+    const box = selectedBox(editor);
+    editor.setNoteTool("ruler");
+    noteDrag(editor, backend, [box.maxX, box.minZ], [box.maxX + 420, box.minZ]);
+
+    editor.setNoteTool(null);
+    selectAt(editor, backend, placed.x, placed.z);
+    editor.moveSelectionBy(420, 0, 0);
+    const [met] = rulerSpans(annotations);
+    editor.setNoteTool("ruler");
+    noteClick(editor, backend, [box.maxX + 520, box.minZ - 300]);
+    const missed = editor.snapshot().noteTool?.selected ?? null;
+    noteClick(editor, backend, [box.maxX + 420, box.minZ]);
+    const picked = editor.snapshot().noteTool?.selected?.note.kind;
+    editor.deleteSelection(0);
+
+    const corner = { ax: box.maxX + 420, az: box.minZ, bx: box.maxX + 420, bz: box.minZ };
+    expect({ span: met?.span, missed, picked, left: annotations.notes() }).toEqual({
+      span: corner,
+      missed: null,
+      picked: "ruler",
+      left: [],
+    });
+  }, 240_000);
+
   it("draw zones on whole studs as rectangles and polygons, then move, reshape and delete them, one undo step each", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     const depth = editor.snapshot().history.undoDepth;
