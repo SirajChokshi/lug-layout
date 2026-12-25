@@ -6,6 +6,7 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
+import { lduFromMm } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -14,6 +15,7 @@ import {
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_UNMEASURED,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -21,6 +23,8 @@ import {
   TRACK_OPEN_END,
   TRACK_REVERSING,
   type PieceBox,
+  type PlacementKey,
+  type PlanShape,
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
@@ -126,6 +130,92 @@ function baseplateWithBox(box: WorldBox): PlanModelSource {
     meetings: NO_MEETINGS,
   };
 }
+
+const HUT_SHAPE: PlanShape = {
+  footing: Float64Array.of(-40, -20, 40, 20),
+  occupancy: Float64Array.of(-60, -40, 60, 40),
+};
+const ON_TYRES_SHAPE: PlanShape = { ...HUT_SHAPE, footing: new Float64Array(0) };
+
+function standingAt(slot: number, x: number, shape: PlanShape): PlanModelSource {
+  return {
+    ...baseplateWithBox({ minX: x - 60, minY: 0, minZ: 280, maxX: x + 60, maxY: 96, maxZ: 360 }),
+    id: slot,
+    order: slot,
+    handle: { chunkKey: 5, slot, x, z: 320, name: null },
+    shape,
+  };
+}
+
+const slotOf = ({ slot }: PlacementKey): number => slot;
+
+it("counts a user's truck on its tyres, which seats on no stud, as standing where its box is: on the one table under it, and on neither alone once the box crosses the seam its footing would keep clear of", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 320, HUT_SHAPE),
+    standingAt(2, 640, ON_TYRES_SHAPE),
+    standingAt(3, 1230, HUT_SHAPE),
+    standingAt(4, 1230, ON_TYRES_SHAPE),
+    standingAt(5, 1920, ON_TYRES_SHAPE),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+
+  expect([tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf))).toEqual([
+    [1, 2, 3],
+    [5],
+  ]);
+});
+
+it("counts a user's hut that passes a seam by no more than the plan's allowed overhang as standing on the table it's mostly on, one that passes it further as standing on both, and a lamp post right beside the seam as standing where it is", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const lampPost: PlanShape = { ...HUT_SHAPE, footing: Float64Array.of(-10, -10, 10, 10) };
+  const delta = new PlanDelta();
+  const models = [
+    standingAt(1, 1260, HUT_SHAPE),
+    standingAt(2, 1270, HUT_SHAPE),
+    standingAt(3, 1290, lampPost),
+  ];
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const noOverhang = standing();
+  plans.updatePlan(planId, { maxOverhangMm: 10 });
+
+  expect({ noOverhang, tenMm: standing() }).toEqual({
+    noOverhang: [[], [3]],
+    tenMm: [[1], [3]],
+  });
+});
+
+it("knows what stands on a table before its models' part numbers are read, and says it can't tell only while a model on that very table hasn't loaded", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = FLAG_UNMEASURED;
+  const delta = new PlanDelta();
+  const models = [standingAt(1, 320, HUT_SHAPE), standingAt(2, 1920, HUT_SHAPE)];
+  writeFullRebuild(
+    delta,
+    models.map((model) => ({ ...model, facts })),
+    null,
+  );
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const unread = standing();
+  plans.setUnloaded([{ x: 640, z: 640, label: "my-hut.ldr" }]);
+
+  expect(plans.unmeasuredCount(planId)).toBe(2);
+  expect({ unread, unloaded: standing() }).toEqual({ unread: [[1], [2]], unloaded: [null, [2]] });
+});
 
 it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
   const { plans, backend } = planService();
@@ -739,6 +829,94 @@ it("starts a plan's first table clear of a pillar at the room's corner when the 
   const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
 
   expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
+});
+
+it("adds a plan's first table as the club's own table type, at that type's size and height, and the next one beside it", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 4,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addNextTable(planId);
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect, heightMm, typeId }) => ({ ...rect, heightMm, typeId }))).toEqual([
+    { x: 0, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+    { x: 1829, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+  ]);
+});
+
+it("keeps tables that stand flush flush when their type's size is corrected, an L of them with a drawn table on its end included, and leaves a table standing apart where it was", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 5,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 8000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const placed = [
+    { x: 1829, z: 0, width: 1829, depth: 762 },
+    { x: 0, z: 0, width: 1829, depth: 762 },
+    { x: 2896, z: 762, width: 762, depth: 1829 },
+    { x: 0, z: 4000, width: 1829, depth: 762 },
+  ];
+  for (const { x, z, width, depth } of placed) {
+    plans.drawTable(
+      {
+        minX: lduFromMm(x),
+        minZ: lduFromMm(z),
+        maxX: lduFromMm(x + width),
+        maxZ: lduFromMm(z + depth),
+      },
+      trestle.value,
+    );
+  }
+  plans.addTable(planId, {
+    name: "Drawn",
+    rect: { x: 3658, z: 762, width: 600, depth: 800 },
+    heightMm: 740,
+  });
+  const rects = () =>
+    plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.map(({ rect }) => rect);
+
+  plans.updateTableType(trestle.value, { widthMm: 1800, depthMm: 750 });
+  const narrowed = rects();
+  plans.updateTableType(trestle.value, { widthMm: 1829, depthMm: 762 });
+
+  expect(narrowed).toEqual([
+    { x: 1800, z: 0, width: 1800, depth: 750 },
+    { x: 0, z: 0, width: 1800, depth: 750 },
+    { x: 2850, z: 750, width: 750, depth: 1800 },
+    { x: 0, z: 4000, width: 1800, depth: 750 },
+    { x: 3600, z: 750, width: 600, depth: 800 },
+  ]);
+  expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
 });
 
 function tableRectAt(x: number) {

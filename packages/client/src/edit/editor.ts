@@ -90,6 +90,8 @@ import {
   type EventChange,
   type HistoryStep,
   type NoteChange,
+  loopKey,
+  type PieceBox,
   type PlanChange,
   type PlanState,
   type PlacementHandle,
@@ -659,6 +661,7 @@ import {
 import {
   editAction,
   editChanges,
+  layoutChanges,
   placementSubject,
   placementSubjectId,
   type EditSubjectNames,
@@ -688,7 +691,7 @@ import {
   type NotePointer,
   type NoteToolKind,
 } from "../notes/note-tool.ts";
-import type { IPlanService } from "../plan/plan-service.ts";
+import { NO_MARK_MOVES, type IPlanService, type MarkMoves } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import {
   appendTrackChange,
@@ -732,7 +735,13 @@ import {
 } from "./module-update.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
-import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
+import {
+  guideGridAround,
+  TableTool,
+  type ArmedTable,
+  type TableMove,
+  type TablePress,
+} from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -2091,7 +2100,7 @@ const NO_PART_INSTANCES: PartInstances = {
 };
 const TRIED_TRACK_JOIN_SHIFTS = 2;
 
-type GroupAction = "turn" | "move" | "delete" | "replace";
+type GroupAction = "turn" | "move" | "carry" | "delete" | "replace";
 
 type GroupLift =
   | { readonly kind: "lifted"; readonly placement: GroupPlacement }
@@ -2324,6 +2333,7 @@ const PINS_STARTING: PinOffers = {
 const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
   turn: "turning",
   move: "moving",
+  carry: "moving",
   delete: "deleting",
   "take-out": "taking out",
   replace: "replacing",
@@ -2332,6 +2342,7 @@ const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
 const ACTING_ON_IT: Readonly<Record<BlockAction, string>> = {
   turn: "turning it",
   move: "moving it",
+  carry: "moving it",
   delete: "deleting it",
   "take-out": "taking it out",
   replace: "replacing it",
@@ -2352,6 +2363,7 @@ export type VehicleEnd = "front" | "rear";
 const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
   turn: "turn",
   move: "move",
+  carry: "move",
   delete: "delete",
   replace: "replace",
 };
@@ -3185,6 +3197,7 @@ function remedy(action: BlockAction, other: string): string {
     case "delete":
       return `Delete ${other} first, or select it too.`;
     case "take-out":
+    case "carry":
       return `Move or delete ${other} first.`;
     case "turn":
     case "move":
@@ -3332,6 +3345,11 @@ interface EditExtra {
   readonly reasons: ReadonlyArray<Reason>;
 }
 
+interface TableLayoutMove {
+  readonly carried: { readonly edit: GroupEdit; readonly placement: GroupPlacement } | null;
+  readonly reasons: ReadonlyArray<Reason>;
+}
+
 interface PendingAction extends EditSample {
   readonly step: HistoryStep;
   readonly action: EditAction;
@@ -3354,6 +3372,20 @@ const CARRIED_TRAIN_KEEPS_NAME =
   "This train is part of a model, so it can't be given a name of its own.";
 const TAKE_OUT: OutcomeAction = { name: "Take out", done: "Took out" };
 const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
+const MOVE_TABLE_AND_LAYOUT: OutcomeAction = {
+  name: "Move the table and what stands on it",
+  done: "Moved",
+};
+const TABLE_ALONE = 'untick "Dragging a table moves what stands on it" to move the table alone';
+
+function leavesHeldBack(models: number): string {
+  return models === 1
+    ? "leaves 1 model because what it stands on stays"
+    : `leaves ${models} models because what they stand on stays`;
+}
+
+const STANDING_UNKNOWN = "what stands on the table isn't known until every model can be read";
+const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 const DOESNT_FIT = "it doesn't fit there";
 
@@ -3680,6 +3712,10 @@ const NO_LOW_CLEARANCE: ReadonlyMap<number, PlateHeights> = new Map();
 const NO_RAISED_TRACK: ReadonlyMap<number, number> = new Map();
 const NO_PLACEMENT_POSES: ReadonlyArray<PlacementPose> = [];
 const AT_ORIGIN: Pose16 = pose16(ZETA16_ZERO, 0);
+
+function pieceBoxOf({ minX, minY, minZ, maxX, maxY, maxZ }: WorldBox): PieceBox {
+  return [minX, minY, minZ, maxX, maxY, maxZ];
+}
 
 function worldBoxOf(posed: Float64Array): WorldBox {
   const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = posed;
@@ -4506,6 +4542,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly selectionBodyDelta = new PlanDelta();
   private measure: MeasureTool | null = null;
   private tables: TableTool | null = null;
+  private tableLayout: TableLayoutMove | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
   private guideY = 0;
@@ -5108,7 +5145,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.canvas = canvas;
       this.guideY = -index.tablePlane.depthBelowTopLdu;
       this.measure = new MeasureTool(this.guideY);
-      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
+      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
       const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
@@ -12563,11 +12600,167 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private planEdited(change: PlanChange): void {
+    const layout = this.tableLayout;
+    this.tableLayout = null;
     if (this.state.readOnly) {
       this.plans.restore(change.before);
       return;
     }
-    this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
+    const reasons = layout?.reasons ?? [];
+    if (!layout?.carried) {
+      const alone = this.history.commit("plan", [], NO_TRACK_CHANGE, change);
+      this.show(alone, performance.now(), undefined, undefined, { changes: [], reasons });
+      return;
+    }
+    const { edit, placement } = layout.carried;
+    const requests = edit.models.flatMap(({ model }, index) => {
+      const to = placement.modelPoses[index];
+      return model && to ? [{ placement: model.placement, to }] : [];
+    });
+    const applied = this.history.commit(
+      "move",
+      requests,
+      this.trackChange(edit.pieces, placement.piecePoses),
+      change,
+      null,
+      null,
+      this.ridingRequests(edit, placement),
+    );
+    this.show(applied, performance.now(), undefined, undefined, {
+      changes: layoutChanges(applied, this.subjectNames),
+      reasons,
+    });
+    this.select([]);
+  }
+
+  private readonly moveTable: TableMove = (planId, tableId, from, to) => {
+    const dx = nearestStud(to.minX - from.minX);
+    const dz = nearestStud(to.minZ - from.minZ);
+    const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
+    const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
+    const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
+    const carried = this.withoutHeldBack(standing);
+    const left = standing.length - carried.length;
+    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
+      this.tableLayout = layout;
+      try {
+        this.plans.placeTable(planId, tableId, to, marks);
+      } finally {
+        this.tableLayout = null;
+      }
+    };
+    const heldBack = left > 0 ? [explained(leavesHeldBack(left))] : [];
+    if (keys !== null && carried.length === 0) {
+      place({ carried: null, reasons: heldBack });
+      return;
+    }
+    const locked = this.lockedStanding(carried);
+    const edit = keys === null || locked !== null ? null : this.groupEdit(carried, "carry");
+    const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
+    const refusal = placement?.refusal ?? null;
+    if (!edit || !placement || refusal) {
+      const unplaced = locked ?? STANDING_UNKNOWN;
+      const refused = refusal && (refusal.reason.replace(/\.$/u, "") || DOESNT_FIT);
+      const why = refusal?.cause ?? explained(refused ?? unplaced);
+      this.outcomes.report(
+        MOVE_TABLE_AND_LAYOUT,
+        settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
+      );
+      return;
+    }
+    const opens = this.opensJoins(edit, placement);
+    const leaves = this.leftJoins(edit, placement).length;
+    const reasons = [
+      ...heldBack,
+      ...(opens > 0
+        ? [explained(`opens ${counted(opens, "join", "joins")} with track that stays`)]
+        : []),
+      ...(leaves > 0
+        ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
+        : []),
+    ];
+    place({ carried: { edit, placement }, reasons }, this.markMoves(planId, edit, dx, dz));
+  };
+
+  private markMoves(planId: string, edit: GroupEdit, dx: number, dz: number): MarkMoves {
+    const track = this.trackWorld.drawing();
+    if (!track) return NO_MARK_MOVES;
+    const moved = (pose: Pose16) => pieceTranslated(pose, dx, dz);
+    const ends = this.plans.markedEnds(planId).flatMap(({ x, z, kind }) => {
+      const to = track.endPointMoved({ x, z }, edit.trackSkip.moving, moved);
+      return to ? [{ from: { x, z }, to, kind }] : [];
+    });
+    const isolated = this.plans.isolatedLoops(planId);
+    if (isolated.length === 0) return { ends, loops: [] };
+    const landed = new Map<string, PieceBox>();
+    for (const { piece, pose, yPlates, rise } of edit.pieces) {
+      const to = track.pieceBox(piece, moved(pose), yPlates, rise);
+      const from = track.pieceBox(piece, pose, yPlates, rise);
+      landed.set(loopKey([pieceBoxOf(from)]), pieceBoxOf(to));
+    }
+    for (const { model, placeable, pose } of edit.models) {
+      if (!model) continue;
+      const { x, z, yPlates, rot } = translated(pose, dx, dz);
+      const to = posedBox(placeable.box, x, z, yPlates * PLATE_LDU, rot);
+      landed.set(loopKey([pieceBoxOf(model.box)]), pieceBoxOf(to));
+    }
+    const loops = isolated.flatMap(({ pieces }) => {
+      const to = pieces.flatMap((box) => {
+        const at = landed.get(loopKey([box]));
+        return at ? [at] : [];
+      });
+      return to.length === pieces.length ? [{ from: pieces, to }] : [];
+    });
+    return { ends, loops };
+  }
+
+  private withoutHeldBack(
+    standing: ReadonlyArray<SelectionMember>,
+  ): ReadonlyArray<SelectionMember> {
+    const under = this.supportsUnder(standing);
+    const moving = new Set(under.keys());
+    let staying: number[];
+    do {
+      staying = [...moving].filter((id) => under.get(id)?.some((holder) => !moving.has(holder)));
+      for (const id of staying) moving.delete(id);
+    } while (staying.length > 0);
+    return standing.filter((member) => {
+      const id = member.kind === "model" ? this.searchIds.get(member.model.id) : undefined;
+      return id === undefined || moving.has(id);
+    });
+  }
+
+  private supportsUnder(
+    standing: ReadonlyArray<SelectionMember>,
+  ): ReadonlyMap<number, ReadonlyArray<number>> {
+    this.syncLaidTrack();
+    const carried = new Set(
+      standing.flatMap((member) => (member.kind === "track" ? [member.placement] : [])),
+    );
+    const laid = Array.from({ length: this.trackWorld.pieceCount }, (_, index) => index);
+    const track = this.pieceMembers(laid.filter((index) => !carried.has(index)));
+    const stays = new Set(this.laidSupportsOf(track).map(({ owner }) => owner));
+    const under = new Map<number, ReadonlyArray<number>>();
+    for (const member of standing) {
+      if (member.kind !== "model") continue;
+      const id = this.searchIds.get(member.model.id);
+      if (id === undefined) continue;
+      const mated = new Set<number>();
+      if (stays.size > 0) this.search.matedPartnersOf(new Set([id]), mated);
+      under.set(id, [
+        ...this.restsOn(member.model),
+        ...[...mated].filter((owner) => stays.has(owner)),
+      ]);
+    }
+    return under;
+  }
+
+  private lockedStanding(standing: ReadonlyArray<SelectionMember>): string | null {
+    for (const member of standing) {
+      const locked = this.lockedSelectionRefusal(member);
+      if (locked !== null) return locked;
+    }
+    return null;
   }
 
   private notesEdited(change: NoteChange): void {
@@ -16752,7 +16945,7 @@ export class Editor implements IEditor, IEditedWorld {
     const riding = this.ridingTrains(trains, models, pieces, action);
     return {
       action,
-      models: this.modelMembers(models),
+      models: this.modelMembers(models, action === "carry"),
       pieces,
       exempt,
       placedRoads: this.roadsWithout(exempt),
@@ -16833,7 +17026,10 @@ export class Editor implements IEditor, IEditedWorld {
         const reason = `${label} stands on track that isn't selected, so ${verb} it with the selection would leave it off the rails. Select the track it stands on too, or move the train along the rails.`;
         return { trains: riding, block: this.trainRefusal(handle, seat, reason) };
       }
-      const takeAlong = `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
+      const takeAlong =
+        action === "carry"
+          ? `Move ${label} along the rails first.`
+          : `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
       const carrierIndex =
         firstMoving === null ? null : this.carrierMember(models, laid, firstMoving);
       const carrier = carrierIndex === null ? undefined : models[carrierIndex];
@@ -17021,8 +17217,11 @@ export class Editor implements IEditor, IEditedWorld {
     return owner === null ? pose : { ...pose, owner };
   }
 
-  private modelMembers(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<ModelMember> {
-    const components = this.joinedComponents(chosen);
+  private modelMembers(
+    chosen: ReadonlyArray<PlacedModel>,
+    withResting = false,
+  ): ReadonlyArray<ModelMember> {
+    const components = this.joinedComponents(chosen, withResting);
     return chosen.map((model, index) => ({
       model,
       placeable: model.placeable,
@@ -17031,7 +17230,10 @@ export class Editor implements IEditor, IEditedWorld {
     }));
   }
 
-  private joinedComponents(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<number> {
+  private joinedComponents(
+    chosen: ReadonlyArray<PlacedModel>,
+    withResting = false,
+  ): ReadonlyArray<number> {
     const parent = chosen.map((_, index) => index);
     const root = (index: number): number => {
       let at = index;
@@ -17059,6 +17261,15 @@ export class Editor implements IEditor, IEditedWorld {
         }
       });
     });
+    if (withResting) {
+      const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
+      chosen.forEach((model, i) => {
+        for (const under of this.restsOn(model)) {
+          const j = indexOf.get(under);
+          if (j !== undefined) parent[root(i)] = root(j);
+        }
+      });
+    }
     return parent.map((_, index) => root(index));
   }
 
@@ -17537,8 +17748,9 @@ export class Editor implements IEditor, IEditedWorld {
       (strandedModel ? laidCarrierAmong(strandedModel, laid) : null) ?? (only ? null : laid[0]);
     if (piece) return this.laidPieceRefusal(piece.index, rests(this.pieceView(piece.index).label));
     if (!only) return null;
+    const models = action === "carry" ? "the models on the table" : "the selected models";
     const reason = second
-      ? `${left} connects only through the selected models, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
+      ? `${left} connects only through ${models}, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
       : `${subjectOf(only, staged)}: ${left} connects only through it, so ${ACTING_ON_IT[action]} would leave ${left} unconnected. ${remedy(action, left)}`;
     const marker = firstByPlacement(chosen) ?? only;
     return refusedAt(marker.placeable.id, marker.handle, reason);
@@ -17592,6 +17804,11 @@ export class Editor implements IEditor, IEditedWorld {
       rider.pose,
       rider.searchId,
     );
+  }
+
+  private restsOn(model: PlacedModel): ReadonlyArray<number> {
+    const searchId = this.searchIds.get(model.id);
+    return searchId === undefined ? [] : this.carriersOf(this.riderOf(searchId));
   }
 
   private laidSupportsOf(pieces: ReadonlyArray<PieceMember>): ReadonlyArray<LaidSupport> {

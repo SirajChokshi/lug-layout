@@ -1,5 +1,6 @@
 import {
   fillGridText,
+  freeFloorSpot,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -596,6 +597,15 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
+      <label className="plan-layout-toggle">
+        <input
+          type="checkbox"
+          name="tables-take-layout"
+          checked={plans.tablesTakeLayout()}
+          onChange={(event) => plans.takeLayoutWithTables(event.target.checked)}
+        />{" "}
+        Dragging a table moves what stands on it
+      </label>
       <PlanItems
         key={plan.id}
         list="tables"
@@ -1000,7 +1010,11 @@ function VenueEditors({
         title="Obstacles"
         noun="Obstacle"
         nouns="obstacles"
-        newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
+        newItem={(name) => ({
+          name,
+          rect: freeFloorSpot(plan, DEFAULT_OBSTACLE) ?? DEFAULT_OBSTACLE,
+          kind: UNSTATED_OBSTACLE_KIND,
+        })}
         choice={{
           label: "Kind",
           options: OBSTACLE_KINDS,
@@ -1082,11 +1096,19 @@ type IssueEntry =
   | { readonly kind: "single"; readonly issue: PlanIssue }
   | { readonly kind: "group"; readonly group: IssueGroup; readonly issues: PlanIssue[] };
 
+const OFF_THE_TABLES: IssueGroup = {
+  id: "off-the-tables",
+  label: "Entirely off the tables",
+  order: 0,
+};
+
 function issueEntries(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<IssueEntry> {
   const singles: IssueEntry[] = [];
   const groups = new Map<string, { readonly group: IssueGroup; readonly issues: PlanIssue[] }>();
+  const severalOffTheTables = issues.filter((issue) => issue.entirelyOffTables).length > 1;
   for (const issue of issues) {
-    const { group } = issue;
+    const group =
+      issue.group ?? (severalOffTheTables && issue.entirelyOffTables ? OFF_THE_TABLES : undefined);
     if (group === undefined) {
       singles.push({ kind: "single", issue });
       continue;

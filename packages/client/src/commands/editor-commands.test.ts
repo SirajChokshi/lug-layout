@@ -21,6 +21,10 @@ function press(key: string, held: Partial<Omit<KeyInput, "key">> = {}): KeyInput
 }
 
 const anyEnabled = (): boolean => true;
+
+function fromUntouchedField(key: string, held: Parameters<typeof press>[1] = {}): CommandId | null {
+  return commandForKey(press(key, held), true, anyEnabled, true)?.id ?? null;
+}
 const noneEnabled = (): boolean => false;
 const panOnly = (id: CommandId): boolean => id === "pan-left";
 
@@ -115,6 +119,21 @@ describe("shortcut map", () => {
     expect(commandForKey(press("Backspace"), true, anyEnabled)).toBeNull();
     expect(commandForKey(press("z", { ctrlKey: true }), true, anyEnabled)).toBeNull();
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
+  });
+
+  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+    expect([
+      fromUntouchedField("z", { ctrlKey: true }),
+      fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
+      fromUntouchedField("y", { ctrlKey: true }),
+    ]).toEqual(["undo", "redo", "redo"]);
+    expect([
+      fromUntouchedField("a", { ctrlKey: true }),
+      fromUntouchedField("d", { ctrlKey: true }),
+      fromUntouchedField("s", { ctrlKey: true }),
+      fromUntouchedField("Backspace"),
+      fromUntouchedField("3"),
+    ]).toEqual([null, null, null, null, null]);
   });
 
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {

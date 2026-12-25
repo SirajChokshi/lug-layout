@@ -79,6 +79,7 @@ import {
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
+  comparePieceBoxes,
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
   type PlanRecordV2,
@@ -191,6 +192,31 @@ export interface SupportVerdicts {
   readonly unmeasured: ReadonlySet<number>;
 }
 
+export interface MarkMoves {
+  readonly ends: ReadonlyArray<{
+    readonly from: TrackEndPoint;
+    readonly to: TrackEndPoint;
+    readonly kind: EndMark;
+  }>;
+  readonly loops: ReadonlyArray<{
+    readonly from: ReadonlyArray<PieceBox>;
+    readonly to: ReadonlyArray<PieceBox>;
+  }>;
+}
+
+export const NO_MARK_MOVES: MarkMoves = { ends: [], loops: [] };
+
+function withMarksMoved(plan: PlanRegion, { ends, loops }: MarkMoves): PlanRegion {
+  let moved = plan;
+  for (const { from } of ends) moved = withEndMarked(moved, from, null);
+  for (const { to, kind } of ends) moved = withEndMarked(moved, to, kind);
+  for (const { from } of loops) moved = withLoopIsolated(moved, from, false);
+  for (const { to } of loops) {
+    moved = withLoopIsolated(moved, to.toSorted(comparePieceBoxes), true);
+  }
+  return moved;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -214,6 +240,7 @@ export interface IPlanService {
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
   tablesUnder(planId: string, row: number): ReadonlyArray<string>;
+  standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
@@ -257,7 +284,7 @@ export interface IPlanService {
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
-  placeTable(planId: string, tableId: string, rect: LduRect): void;
+  placeTable(planId: string, tableId: string, rect: LduRect, marks?: MarkMoves): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
@@ -277,6 +304,8 @@ export interface IPlanService {
   markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void;
   reachShown(): boolean;
   showReach(shown: boolean): void;
+  tablesTakeLayout(): boolean;
+  takeLayoutWithTables(taken: boolean): void;
   setTableTopY(y: number): void;
   onEdit(listener: (change: PlanChange) => void): () => void;
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
@@ -571,6 +600,7 @@ export class PlanService implements IPlanService {
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
   private reach = false;
+  private layoutTaken = true;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -752,6 +782,19 @@ export class PlanService implements IPlanService {
 
   tablesUnder(planId: string, row: number): ReadonlyArray<string> {
     return this.evaluation.tablesUnder(this.indexOf(planId), row);
+  }
+
+  standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null {
+    const evaluation = this.evaluation;
+    const rows = evaluation.rows;
+    const index = this.indexOf(planId);
+    if (evaluation.unchecked() || evaluation.unloadedOn(index, tableId)) return null;
+    const standing: PlacementKey[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      const [under, other] = evaluation.tablesHolding(index, row);
+      if (under === tableId && other === undefined) standing.push(rows.keyOf(row));
+    }
+    return standing;
   }
 
   containsBox(planId: string, box: WorldBox): boolean {
@@ -1317,17 +1360,14 @@ export class PlanService implements IPlanService {
 
   addNextTable(planId: string): string | null {
     const plan = this.regionOf(planId);
-    const rect = plan && nextTableRect(plan);
+    if (!plan) return null;
+    const last = plan.footprint.tables.at(-1);
+    const type = last
+      ? this.types.find((t) => t.id === last.typeId)
+      : (this.types.find((t) => t.owned > 0) ?? this.types[0]);
+    const rect = nextTableRect(plan, type && { width: type.widthMm, depth: type.depthMm });
     if (!rect) return null;
-    this.editRegion(
-      planId,
-      (region) => {
-        const typeId = region.footprint.tables.at(-1)?.typeId;
-        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        return withDrawnTable(region, rect, type).region;
-      },
-      true,
-    );
+    this.editRegion(planId, (region) => withDrawnTable(region, rect, type).region, true);
     return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null;
   }
 
@@ -1433,6 +1473,17 @@ export class PlanService implements IPlanService {
     this.afterChange(true);
   }
 
+  tablesTakeLayout(): boolean {
+    return this.layoutTaken;
+  }
+
+  takeLayoutWithTables(taken: boolean): void {
+    if (taken === this.layoutTaken) return;
+    this.evaluation.resetChanges();
+    this.layoutTaken = taken;
+    this.afterChange(false);
+  }
+
   drawTable(rect: LduRect, typeId?: number): DrawnTable {
     const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
     if (typeId !== undefined && !type) throw new Error(`no table type ${typeId}`);
@@ -1456,8 +1507,17 @@ export class PlanService implements IPlanService {
     };
   }
 
-  placeTable(planId: string, tableId: string, rect: LduRect): void {
-    this.placeTables(planId, [{ id: tableId, rect }]);
+  placeTable(
+    planId: string,
+    tableId: string,
+    rect: LduRect,
+    marks: MarkMoves = NO_MARK_MOVES,
+  ): void {
+    this.editRegion(
+      planId,
+      (plan) => withMarksMoved(withPlacedTable(plan, tableId, rect, this.types), marks),
+      true,
+    );
   }
 
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void {
