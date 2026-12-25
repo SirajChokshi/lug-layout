@@ -25778,15 +25778,7 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
 }, 120_000);
 
 it("names the pillar that keeps a user's own track module at a table's outer edge out of reach of the crew aisle, but not when the module is out of reach anyway", async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -25897,11 +25889,7 @@ const PLATES_AND_A_BRICK = new URL(
 );
 
 it("rests a user's file of baseplates, road baseplates and a brick on the bare table with every plate's top face at 0 and the brick's underside on the table plane", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     PLATES_AND_A_BRICK_FILE,
