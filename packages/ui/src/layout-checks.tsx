@@ -141,9 +141,8 @@ export function LayoutChecks({
   const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
-    const selection = editor.snapshot().selection;
-    if (!selection) return;
-    camera.focus(selection.box);
+    const box = editor.placementsBox(placements);
+    if (box) camera.focus(box);
     revealCanvas();
   };
   return (

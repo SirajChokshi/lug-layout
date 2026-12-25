@@ -70,6 +70,7 @@ it("lists every left-out piece of an imported layout, two of one name and reason
     name: "World 1",
     scope: { kind: "world" },
     brought: [],
+    broughtTables: [],
     layout: "World 1",
     disclaimer: "",
     lod: "standard",
@@ -89,6 +90,8 @@ it("lists every left-out piece of an imported layout, two of one name and reason
     files: { rebrickableCsv: "", brickLinkXml: "", plainCsv: "" },
     lsynth: [],
     shopping: null,
+    soldWhole: 0,
+    sheetCopies: { rebrickable: new Map(), bricklink: new Map() },
     tables: null,
     names: { part: () => null, color: () => null },
   };

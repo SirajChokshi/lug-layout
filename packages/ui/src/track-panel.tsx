@@ -207,6 +207,8 @@ function commitText(track: TrackView): string {
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
       return "refused: the active layer is locked or hidden";
+    case "refused-piers":
+      return "refused: the run's piers can't be built";
     case "switch-straight":
       return "switch thrown to the straight route";
     case "switch-branching":

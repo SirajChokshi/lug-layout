@@ -1,5 +1,4 @@
 import {
-  lowestFreeName,
   studRect,
   zoneContains,
   type NoteEntry,
@@ -9,6 +8,7 @@ import {
 import { planeHypot } from "@brr/math";
 import { ZONE_VERTEX_MIN, type StudPoint, type ZoneNoteV2 } from "@brr/schema/world";
 import { nearestStud } from "../edit/group-transform.ts";
+import { firstNumberedName } from "../edit/numbered-name.ts";
 import { areaText } from "../edit/size-labels.ts";
 import { DRAFT_RGB, rgbOf, type NoteSketch } from "./note-sketch.ts";
 import {
@@ -156,9 +156,13 @@ export class ZoneTool implements NoteTool {
     }
   }
 
+  dropPress(): void {
+    this.gesture = null;
+  }
+
   cancel(): boolean {
     const drafting = this.gesture !== null || this.corners.length > 0;
-    this.gesture = null;
+    this.dropPress();
     this.corners = [];
     return drafting;
   }
@@ -265,11 +269,13 @@ export class ZoneTool implements NoteTool {
     }
     const layer = this.host.newLayer();
     if (layer === null) return false;
-    const zones = this.host.entries().flatMap(({ note }) => (note.kind === "zone" ? [note] : []));
+    const names = this.host
+      .entries()
+      .flatMap(({ note }) => (note.kind === "zone" ? [note.name] : []));
     const id = this.host.add({
       kind: "zone",
       layer,
-      name: lowestFreeName("Zone", zones),
+      name: firstNumberedName("Zone", new Set(names)),
       color: this.host.newStyle().zoneColor,
       outline,
     });

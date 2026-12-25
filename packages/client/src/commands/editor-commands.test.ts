@@ -34,7 +34,6 @@ describe("shortcut map", () => {
         const input = press(chord.key, {
           ctrlKey: chord.mod ?? false,
           shiftKey: chord.shift ?? false,
-          altKey: chord.alt ?? false,
         });
         const bound = commandsForKey(input, false).map((match) => match.id);
         expect(bound).toContain(spec.id);
