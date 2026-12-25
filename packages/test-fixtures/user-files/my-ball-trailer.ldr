@@ -1,0 +1,7 @@
+0 my-ball-trailer.ldr, a user's own trailer tongue: a brick carrying a socket-joint plate and a 1 x 1 brick
+0 Name: my-ball-trailer.ldr
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 2 0 8 0 1 0 0 0 1 0 0 0 1 3004.dat
+1 1 0 0 0 -1 0 0 0 1 0 0 0 -1 14418.dat
+1 14 10 -8 0 1 0 0 0 1 0 0 0 1 3005.dat
