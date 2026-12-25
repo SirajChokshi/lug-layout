@@ -1,5 +1,5 @@
 use brick_math::exact::{Decimal, Exact, ExactRational};
-use num_bigint::BigInt;
+use num_bigint::{BigInt, BigUint};
 
 const FINEST: u32 = 80;
 const LONGEST_LITERAL: usize = 6;
@@ -100,6 +100,49 @@ fn rationals_compute_as_cross_multiplied_integers_in_lowest_terms() {
                         (a * d * b.signum()).cmp(&(c * b.abs()))
                     );
                 }
+            }
+        }
+    }
+}
+
+fn common_divisor(a: &BigInt, b: &BigInt) -> BigUint {
+    let (mut a, mut b) = (a.magnitude().clone(), b.magnitude().clone());
+    while b != BigUint::from(0u32) {
+        (a, b) = (b.clone(), a % b);
+    }
+    a
+}
+
+#[test]
+fn a_rational_is_in_lowest_terms_on_both_sides_of_the_sixty_four_bit_limit() {
+    let zero = BigInt::from(0u32);
+    let limit = BigInt::from(u64::MAX);
+    let around: Vec<BigInt> = (-2..=2).map(|step| &limit + step).collect();
+    let tops: Vec<BigInt> = around
+        .iter()
+        .flat_map(|top| [top.clone(), -top])
+        .chain([zero.clone(), BigInt::from(6)])
+        .collect();
+    let bottoms: Vec<BigInt> = around
+        .iter()
+        .cloned()
+        .chain([BigInt::from(1), BigInt::from(-9)])
+        .collect();
+    for top in &tops {
+        for bottom in &bottoms {
+            for factor in [BigInt::from(1), BigInt::from(-6), limit.clone()] {
+                let reduced = ExactRational::new(top * &factor, bottom * &factor).unwrap();
+                assert!(reduced.denominator() > &zero, "{top}/{bottom} by {factor}");
+                assert_eq!(
+                    reduced.numerator() * bottom,
+                    reduced.denominator() * top,
+                    "{top}/{bottom} by {factor}"
+                );
+                assert_eq!(
+                    common_divisor(reduced.numerator(), reduced.denominator()),
+                    BigUint::from(1u32),
+                    "{top}/{bottom} by {factor}"
+                );
             }
         }
     }
