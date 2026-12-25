@@ -28,6 +28,8 @@ import { mixedRailText } from "./mixed-rails.ts";
 import type { RailMismatch } from "./track-drag.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
+import type { TrackRoom } from "./track-drawing.ts";
+import { trackRoomText, trackRoomWarns } from "./track-room-text.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
@@ -82,6 +84,7 @@ interface PlacementHoverInput {
   readonly streetFacing?: StreetFacing | null;
   readonly plan?: ReadonlyArray<HeldPlanHint>;
   readonly pastStage?: boolean;
+  readonly trackRoom?: TrackRoom | null;
 }
 
 type PlacementGestureView =
@@ -893,7 +896,11 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
-  if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));
+  const trackRoom = hover.trackRoom ?? null;
+  const roomText = trackRoom === null || !lands ? null : trackRoomText(trackRoom);
+  if (roomText !== null) lines.push(line("plan", roomText));
+  const offPlanTable = trackRoom !== null && trackRoomWarns(trackRoom);
+  if (hover.pastStage === true && lands && !offPlanTable) lines.push(line("stage", PAST_STAGE));
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));
