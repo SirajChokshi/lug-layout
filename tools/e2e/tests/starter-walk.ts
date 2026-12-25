@@ -3,7 +3,13 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseFromFileMenu, chooseShellMode, editStateText, restingView } from "./editor-page.ts";
+import {
+  chooseFromFileMenu,
+  chooseShellMode,
+  editStateText,
+  restingView,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -95,6 +101,7 @@ async function runATrain(page: Page): Promise<PlayOffer> {
 
 export async function walkEveryStarter(page: Page): Promise<void> {
   const shipped = await shippedStarters();
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,

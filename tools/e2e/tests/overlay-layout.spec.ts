@@ -8,6 +8,7 @@ import {
   showDrawer,
   startEmpty,
   twoFrames,
+  serveLdrawLibrary,
 } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -128,6 +129,7 @@ async function openEditor(page: Page, starter: string | null = null): Promise<vo
     await startEmpty(page);
     return;
   }
+  await serveLdrawLibrary(page.context());
   await page.locator(`.welcome [data-starter="${starter}"]`).click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
 }

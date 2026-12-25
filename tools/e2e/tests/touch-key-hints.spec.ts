@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { serveLdrawLibrary } from "./editor-page.ts";
 
 const PHONE = { width: 393, height: 852 };
 const DESKTOP = { width: 1280, height: 800 };
@@ -25,6 +26,7 @@ const MOUSE: Pointer = {
 };
 
 async function openStationStreet(page: Page, pointer: Pointer): Promise<void> {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2");
   await expect(page.locator(".welcome")).toBeVisible({ timeout: READY_TIMEOUT_MS });
   await pointer.press(page.locator('.welcome [data-starter="station-street"]'));

@@ -36,6 +36,7 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW: ReadonlyArray<URL> = [
   new URL("../../../.cache/ldraw/", import.meta.url),
   new URL("../../../.cache/ldraw-audit/", import.meta.url),
+  new URL("../../../.cache/ldraw-starters/", import.meta.url),
 ];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
@@ -463,6 +464,31 @@ async function unpinnedReference(path: string): Promise<string | null> {
   return held.some((file) => file !== null) ? null : reference;
 }
 
+export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLibrary> {
+  let served = 0;
+  const usersOwnParts = UsersOwnParts.of(context);
+  const reported = new Set<string>();
+  await context.route(GITHUB_RAW, async (route) => {
+    const url = route.request().url();
+    const path = pinnedLdrawPath(url);
+    const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
+    if (text !== undefined) {
+      served += 1;
+      await route.fulfill({ status: 200, body: text });
+      return;
+    }
+    const missing = path === undefined ? url : await unpinnedReference(path);
+    if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
+      reported.add(missing);
+      expect
+        .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
+        .toBe(true);
+    }
+    await route.fulfill({ status: HTTP_NOT_FOUND });
+  });
+  return { served: () => served };
+}
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
@@ -492,6 +518,7 @@ export class EditorPage {
     starter: string,
     api: GraphicsApi = "webgl2",
   ): Promise<EditorPage> {
+    await serveLdrawLibrary(page.context());
     const editor = await EditorPage.load(page, "", api);
     const welcome = page.locator(".welcome");
     await welcome.locator(`[data-starter="${starter}"]`).click();
@@ -1176,29 +1203,8 @@ export class EditorPage {
     return read();
   }
 
-  async serveLdrawLibrary(): Promise<RawLibrary> {
-    let served = 0;
-    const usersOwnParts = UsersOwnParts.of(this.page.context());
-    const reported = new Set<string>();
-    await this.page.context().route(GITHUB_RAW, async (route) => {
-      const url = route.request().url();
-      const path = pinnedLdrawPath(url);
-      const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
-      if (text !== undefined) {
-        served += 1;
-        await route.fulfill({ status: 200, body: text });
-        return;
-      }
-      const missing = path === undefined ? url : await unpinnedReference(path);
-      if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
-        reported.add(missing);
-        expect
-          .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
-          .toBe(true);
-      }
-      await route.fulfill({ status: HTTP_NOT_FOUND });
-    });
-    return { served: () => served };
+  serveLdrawLibrary(): Promise<RawLibrary> {
+    return serveLdrawLibrary(this.page.context());
   }
 
   blockLibraryBake(): () => void {

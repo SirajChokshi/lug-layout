@@ -16,25 +16,26 @@ export function CreditLinks() {
 interface SitePageProps {
   readonly title: string;
   readonly disclaimer: string;
+  readonly editorHref?: string;
   readonly children: ReactNode;
 }
 
-function SiteLinks() {
+function SiteLinks({ editorHref }: { readonly editorHref: string }) {
   return (
     <nav className="site-links">
-      <a href={EDITOR_HREF}>Editor</a>
+      <a href={editorHref}>Editor</a>
       <a href={CREDITS_HREF}>Credits</a>
       <a href={ABOUT_HREF}>About</a>
     </nav>
   );
 }
 
-export function SitePage({ title, disclaimer, children }: SitePageProps) {
+export function SitePage({ title, disclaimer, editorHref = EDITOR_HREF, children }: SitePageProps) {
   return (
     <div className="site-page">
       <header className="site-header">
         <h1>Brick Railroad · {title}</h1>
-        <SiteLinks />
+        <SiteLinks editorHref={editorHref} />
       </header>
       <main className="site-main">{children}</main>
       <footer className="site-footer">{disclaimer}</footer>

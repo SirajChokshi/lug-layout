@@ -6,6 +6,7 @@ import {
   openMinimap,
   twoFrames,
   restingView,
+  serveLdrawLibrary,
 } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
@@ -116,6 +117,7 @@ async function trainClearanceChecked(page: Page): Promise<boolean> {
 }
 
 async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
