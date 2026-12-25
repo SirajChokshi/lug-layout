@@ -178,6 +178,7 @@ class HeadlessBackend implements ISceneBackend {
   setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}

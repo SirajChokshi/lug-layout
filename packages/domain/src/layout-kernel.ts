@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 32;
+export const LAYOUT_PROTOCOL = 33;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -396,6 +396,7 @@ export interface KernelFitMiss {
   readonly nearer: boolean;
 }
 const WORD_SHIFT = 2;
+const FLOAT_BYTES = 8;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -540,6 +541,10 @@ export interface LayoutExports {
   readonly brr_layout_place: Call;
   readonly brr_layout_unplace: Call;
   readonly brr_layout_clear: Call;
+  readonly brr_layout_changes_hold: Call;
+  readonly brr_layout_changes_release: Call;
+  readonly brr_layout_changes_compare: Call;
+  readonly brr_layout_changes_out: Call;
   readonly brr_layout_hold: Call;
   readonly brr_layout_release: Call;
   readonly brr_layout_snap: Call;
@@ -696,6 +701,10 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_place",
   "brr_layout_unplace",
   "brr_layout_clear",
+  "brr_layout_changes_hold",
+  "brr_layout_changes_release",
+  "brr_layout_changes_compare",
+  "brr_layout_changes_out",
   "brr_layout_hold",
   "brr_layout_release",
   "brr_layout_snap",
@@ -876,6 +885,10 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_place: take("brr_layout_place"),
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_changes_hold: take("brr_layout_changes_hold"),
+    brr_layout_changes_release: take("brr_layout_changes_release"),
+    brr_layout_changes_compare: take("brr_layout_changes_compare"),
+    brr_layout_changes_out: take("brr_layout_changes_out"),
     brr_layout_hold: take("brr_layout_hold"),
     brr_layout_release: take("brr_layout_release"),
     brr_layout_snap: take("brr_layout_snap"),
@@ -1429,6 +1442,179 @@ function checkWindow(window: KernelSnapWindow): void {
     throw new RangeError(
       `snap window at ${window.x}, ${window.z}, ${window.yPlates} of ${window.cells} cells, ${window.plates} plates and ${window.turns} turns from rotation ${window.rot} is not valid`,
     );
+  }
+}
+
+const FOOTPRINT_LATTICE = 0;
+const FOOTPRINT_FIELD = 1;
+const FOOTPRINT_HEADER_WORDS = 26;
+const FIELD_Z_WORD = 2 + 4 * 2;
+const CHANGE_SEGMENT_FLOATS = 7;
+const BAD_CHANGES_STAGING = -200;
+const FOOTPRINT_GROWTH = 1024;
+const LONG_SPAN = 2 ** 32;
+const UINT32_MASK = 0xffffffffn;
+const WORD_BITS = 32n;
+
+export const FOOTPRINT_SEGMENT_FLOATS = CHANGE_SEGMENT_FLOATS;
+
+export class KernelChanges {
+  added = 0;
+  removed = 0;
+  moved = 0;
+  segments = new Float64Array(FOOTPRINT_SEGMENT_FLOATS * 16);
+  segmentCount = 0;
+}
+
+export class FootprintColumns {
+  words = new Uint32Array(FOOTPRINT_GROWTH);
+  floats = new Float64Array(FOOTPRINT_GROWTH);
+  wordCount = 0;
+  floatCount = 0;
+  private ringsAt = 0;
+
+  reset(): void {
+    this.wordCount = 1;
+    this.floatCount = 0;
+    this.words[0] = 0;
+  }
+
+  private room(words: number, floats: number): void {
+    if (this.wordCount + words > this.words.length) {
+      const grown = new Uint32Array(Math.max(this.words.length * 2, this.wordCount + words));
+      grown.set(this.words.subarray(0, this.wordCount));
+      this.words = grown;
+    }
+    if (this.floatCount + floats > this.floats.length) {
+      const grown = new Float64Array(Math.max(this.floats.length * 2, this.floatCount + floats));
+      grown.set(this.floats.subarray(0, this.floatCount));
+      this.floats = grown;
+    }
+  }
+
+  private header(
+    item: number,
+    frame: number,
+    turn: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+  ): number {
+    this.room(FOOTPRINT_HEADER_WORDS, 0);
+    const at = this.wordCount;
+    const words = this.words;
+    words.fill(0, at, at + FOOTPRINT_HEADER_WORDS);
+    words[at] = item;
+    words[at + 1] = frame;
+    words[at + 18] = turn;
+    words[at + 19] = yPlates;
+    words[at + 20] = risePlates;
+    words[at + 21] = unitsPerLdu;
+    this.ringsAt = at + 25;
+    this.wordCount = at + FOOTPRINT_HEADER_WORDS;
+    words[0] = (words[0] ?? 0) + 1;
+    return at;
+  }
+
+  private coefficient(at: number, value: bigint): void {
+    const bits = BigInt.asUintN(64, value);
+    this.words[at] = Number(bits & UINT32_MASK);
+    this.words[at + 1] = Number(bits >> WORD_BITS);
+  }
+
+  lattice(
+    item: number,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+  ): void {
+    const at = this.header(item, FOOTPRINT_LATTICE, rot, yPlates, 0, 1);
+    this.writeLong(at + 2, x);
+    this.writeLong(at + FIELD_Z_WORD, z);
+    this.localBox(minX, minZ, maxX, maxZ);
+  }
+
+  private writeLong(at: number, value: number): void {
+    const high = Math.floor(value / LONG_SPAN);
+    this.words[at] = value - high * LONG_SPAN;
+    this.words[at + 1] = high;
+  }
+
+  seat(offsetLdu: number, seat: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 22] = offsetLdu;
+    this.words[at + 23] = seat;
+  }
+
+  localBox(minX: number, minZ: number, maxX: number, maxZ: number): void {
+    if (!(minX <= maxX && minZ <= maxZ)) return;
+    this.room(1, 8);
+    const words = this.words;
+    words[this.ringsAt] = 1;
+    words[this.wordCount++] = 4;
+    const floats = this.floats;
+    let f = this.floatCount;
+    floats[f++] = minX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = maxZ;
+    floats[f++] = minX;
+    floats[f++] = maxZ;
+    this.floatCount = f;
+  }
+
+  placed(outlines: Float64Array, stride: number, count: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 21] = 1;
+    this.words[at + 24] = 1;
+    this.room(count, count * stride);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = count;
+    for (let r = 0; r < count; r++) {
+      words[this.wordCount++] = stride / 2;
+      for (let k = 0; k < stride; k++) floats[this.floatCount++] = outlines[r * stride + k] ?? 0;
+    }
+  }
+
+  field(
+    item: number,
+    position: ReadonlyArray<bigint>,
+    heading: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+    rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  ): void {
+    const at = this.header(item, FOOTPRINT_FIELD, heading, yPlates, risePlates, unitsPerLdu);
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const value = position[k] ?? 0n;
+      const exact = Number(value);
+      if (Number.isSafeInteger(exact)) this.writeLong(at + 2 + 2 * k, exact);
+      else this.coefficient(at + 2 + 2 * k, value);
+    }
+    let points = 0;
+    for (let r = 0; r < rings.length; r++) points += rings[r]?.length ?? 0;
+    this.room(rings.length, 2 * points);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = rings.length;
+    for (let r = 0; r < rings.length; r++) {
+      const ring = rings[r] ?? [];
+      words[this.wordCount++] = ring.length;
+      for (let v = 0; v < ring.length; v++) {
+        const point = ring[v];
+        floats[this.floatCount++] = point?.[0] ?? 0;
+        floats[this.floatCount++] = point?.[1] ?? 0;
+      }
+    }
   }
 }
 
@@ -3120,6 +3306,46 @@ export class LayoutKernel {
     return { partner, point };
   }
 
+  holdFootprints(columns: FootprintColumns): void {
+    this.stageFootprints(columns);
+    const held = this.exports.brr_layout_changes_hold(columns.wordCount, columns.floatCount);
+    if (held < 0) throw this.failure(held);
+  }
+
+  releaseFootprints(): void {
+    this.exports.brr_layout_changes_release();
+  }
+
+  compareFootprints(columns: FootprintColumns, guideY: number, changes: KernelChanges): void {
+    this.stageFootprints(columns);
+    const count = this.exports.brr_layout_changes_compare(
+      columns.wordCount,
+      columns.floatCount,
+      guideY,
+    );
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    changes.added = ints[at] ?? 0;
+    changes.removed = ints[at + 1] ?? 0;
+    changes.moved = ints[at + 2] ?? 0;
+    const length = count * CHANGE_SEGMENT_FLOATS;
+    if (changes.segments.length < length) changes.segments = new Float64Array(length * 2);
+    const memory = this.memoryFloats();
+    const from = (this.exports.brr_layout_changes_out() >>> 0) / FLOAT_BYTES;
+    const segments = changes.segments;
+    for (let k = 0; k < length; k++) segments[k] = memory[from + k] ?? 0;
+    changes.segmentCount = count;
+  }
+
+  private stageFootprints(columns: FootprintColumns): void {
+    const from = (this.exports.brr_layout_floats(columns.floatCount) >>> 0) / FLOAT_BYTES;
+    const memory = this.memoryFloats();
+    const floats = columns.floats;
+    for (let k = 0; k < columns.floatCount; k++) memory[from + k] = floats[k] ?? 0;
+    this.stageLeadingWords(columns.words, columns.wordCount);
+  }
+
   private stageWords(words: Uint32Array, length = words.length): void {
     const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
     const memory = this.memoryWords();
@@ -3796,6 +4022,8 @@ export class LayoutKernel {
         return new Error("the layout module has no guideway with that handle");
       case UNKNOWN_ENVELOPE:
         return new Error("the layout module has no envelope with that handle");
+      case BAD_CHANGES_STAGING:
+        return new RangeError("the layout module could not read the staged footprints");
       case BAD_ENVELOPE_STAGING:
         return new RangeError("the layout module could not read the staged guideway or envelope");
       case WORK_PENDING:

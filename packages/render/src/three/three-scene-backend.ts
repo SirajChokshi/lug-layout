@@ -1694,6 +1694,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
   private readonly guides = new GuideLines();
+  private readonly versionGuides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
   private readonly envelope = new EnvelopeLines();
   private detailedLevel: LevelGeometries = emptyLevel();
@@ -3912,6 +3913,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.guides.set(segments, this.renderOriginX, this.renderOriginZ);
   }
 
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.changed = true;
+    this.versionGuides.setTyped(segments, count, this.renderOriginX, this.renderOriginZ);
+  }
+
   setNoteShapes(shapes: NoteShapes): void {
     this.changed = true;
     this.noteShapes.set(shapes);
@@ -4396,6 +4402,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
     for (const anchored of this.blockerObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
+    this.versionGuides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
@@ -4686,6 +4693,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.planBlockers.group,
       this.trackEndArrows.group,
       this.guides.lines,
+      this.versionGuides.lines,
       this.noteShapes.fills,
       this.noteShapes.lines,
       this.envelope.ribbons,

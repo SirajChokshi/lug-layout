@@ -1,4 +1,5 @@
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
+import type { FootprintItems } from "./version-marks.ts";
 import {
   OUTLINE_UNITS_PER_LDU,
   type CompilerVehicles,
@@ -148,6 +149,7 @@ import {
   type GraphMembers,
   type TrackNetworkIndex,
   type KernelEndMiss,
+  type FootprintColumns,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
 import {
@@ -7948,6 +7950,42 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   movedPieceId(ref: string): string | null {
     return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
+  }
+
+  pieceOutline(ref: string): {
+    readonly piece: string;
+    readonly ownColor: number | null;
+    readonly outline: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+  } | null {
+    const part = this.pieceByRef(ref);
+    const shape = part && this.crossingShapes.get(part.catalogIndex);
+    return part && shape
+      ? {
+          piece: part.piece.id,
+          ownColor: this.colors.codeAt(part.color) ?? null,
+          outline: shape.planOutline,
+        }
+      : null;
+  }
+
+  writeLaidFootprints(columns: FootprintColumns, items: FootprintItems, unitsPerLdu: number): void {
+    const layout = this.layout;
+    for (let index = 0; index < layout.count; index++) {
+      const catalogIndex = layout.piece(index);
+      const part = this.byCatalogIndex.get(catalogIndex);
+      const shape = this.crossingShapes.get(catalogIndex);
+      if (!part || !shape) continue;
+      const pose = this.placements.at(index).pose;
+      columns.field(
+        items.laid(catalogIndex, part.piece.id, layout.color(index)),
+        pose.position,
+        pose.heading,
+        layout.yPlates(index),
+        layout.rise(index),
+        unitsPerLdu,
+        shape.planOutline,
+      );
+    }
   }
 
   laysPiece(ref: string): boolean {

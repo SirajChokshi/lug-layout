@@ -830,3 +830,63 @@ it("lists the world saved last first when saves share a millisecond, as New worl
     afterClockSetBack: ["World 1", "Elsewhere", "Fresh"],
   });
 });
+
+it("keeps each named version of a world as it was saved through later edits, deletes one on request, and drops them with their world", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const model = await modelFile(
+    "my wagons.ldr",
+    "0 Wagons\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+  );
+  const ref = importRef(model.sha256);
+  const first = worldShards([{ ref, color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }], []);
+  const later = worldShards(
+    [
+      { ref, color: 0, x: 640, z: 0, yPlates: 0, rot: 1 },
+      { ref: "ldraw:3811", color: 2, x: 1280, z: 0, yPlates: 0, rot: 0 },
+    ],
+    [],
+  );
+  const { id } = await worlds.create(HEADER, first, []);
+
+  await worlds.saveVersion(id, "BW 2027 v1");
+  await worlds.save(id, { header: HEADER, put: later, drop: [], ...NO_NOTES });
+  await worlds.saveVersion(id, "BW 2027 v2");
+  await expect(worlds.saveVersion(id, "   ")).rejects.toThrow("the version wasn't saved");
+
+  const names = async () => (await worlds.versions(id)).map(({ version, name }) => [version, name]);
+  expect(await names()).toEqual([
+    [1, "BW 2027 v1"],
+    [2, "BW 2027 v2"],
+  ]);
+  const saved = await worlds.readVersion(id, 1);
+  expect(saved.ok && saved.value.shards).toEqual(first);
+  expect(await worlds.readVersion(id, 2)).toEqual(await worlds.read(id));
+
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(worldDatabaseName(id));
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+  await worlds.restore(id, HEADER, later, []);
+  const kept = await worlds.readVersion(id, 1);
+  expect(kept.ok && kept.value.shards).toEqual(first);
+
+  await worlds.removeVersion(id, 1);
+  expect(await names()).toEqual([[2, "BW 2027 v2"]]);
+  expect((await worlds.readVersion(id, 1)).ok).toBe(false);
+  expect((await worlds.saveVersion(id, "BW 2027 v3")).version).toBe(3);
+
+  await worlds.remove(id);
+  expect(await worlds.versions(id)).toEqual([]);
+});
+
+it("refuses a version past the most a world keeps until one is deleted", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const { id } = await worlds.create(HEADER, [], []);
+  for (let n = 1; n <= 20; n++) await worlds.saveVersion(id, `Version ${n}`);
+  await expect(worlds.saveVersion(id, "One more")).rejects.toThrow("delete one to save another");
+  expect(await worlds.versions(id)).toHaveLength(20);
+  await worlds.removeVersion(id, 7);
+  expect((await worlds.saveVersion(id, "One more")).name).toBe("One more");
+});
