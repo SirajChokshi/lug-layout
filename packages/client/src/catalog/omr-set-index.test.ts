@@ -47,6 +47,16 @@ function numbers(index: OmrSetIndex, text: string): ReadonlyArray<string> {
     .hits.map((set) => set.number);
 }
 
+function found(index: OmrSetIndex, text: string, filter?: OmrSetFilter) {
+  const { hits, withoutModel } = index.search(
+    LibraryQuery.parse(text),
+    10,
+    NOTHING_IN_CATALOG,
+    filter,
+  );
+  return { sets: hits.map((set) => [set.number, set.quality]), withoutModel };
+}
+
 function counts({ hits, sets, modelled }: OmrSetSearchView) {
   return { listed: hits.map((set) => set.number), sets, modelled };
 }
@@ -180,6 +190,26 @@ describe("OmrSetIndex", () => {
     });
     expect(numbers(numbered, "2000")).toEqual(["2250-1", "20001-1"]);
     expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);
+  });
+
+  it("respells a misspelt word only when the search as typed finds no set, lists what the respelling finds as fuzzy matches, and still counts the sets without a model that a filter leaves out", () => {
+    expect(found(index, "crocodlie")).toEqual({ sets: [["4551-1", "fuzzy"]], withoutModel: 0 });
+    expect(found(index, "pasenger trian")).toEqual({
+      sets: [
+        ["7740-1", "fuzzy"],
+        ["60197-1", "fuzzy"],
+      ],
+      withoutModel: 0,
+    });
+    expect(found(index, "pasenger", { theme: [], modelledOnly: true })).toEqual({
+      sets: [["7740-1", "fuzzy"]],
+      withoutModel: 1,
+    });
+    expect(found(index, "crocodile").sets).toEqual([["4551-1", "named"]]);
+    expect(found(index, "cars").sets).toEqual([["10022-1", "named"]]);
+    expect(found(index, "carz").sets).toEqual([["10022-1", "fuzzy"]]);
+    expect(found(index, "caz").sets).toEqual([]);
+    expect(found(index, "60198").sets).toEqual([]);
   });
 
   it("matches theme and year words, and drops sets an excluded word matches", () => {

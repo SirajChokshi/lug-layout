@@ -13,6 +13,7 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { Vocabulary } from "./spelling.ts";
 import { WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface OmrModelView {
@@ -79,6 +80,11 @@ interface Ranked {
   readonly score: number;
   readonly quality: MatchQuality;
   readonly models: ReadonlyArray<OmrModelView>;
+}
+
+interface RankedSets {
+  readonly ranked: ReadonlyArray<Ranked>;
+  readonly withoutModel: number;
 }
 
 interface Scored {
@@ -156,6 +162,7 @@ export class OmrSetIndex {
   private readonly themeChoices = new Map<string, ReadonlyArray<OmrThemeChoice>>();
   private readonly nameWords: Uint16Array;
   private readonly words = new WordIndex();
+  private spelling: Vocabulary | null = null;
   readonly modelled: number;
 
   constructor(file: OmrSetsFile) {
@@ -259,15 +266,37 @@ export class OmrSetIndex {
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     this.indexForSearch(this.sets.length);
+    const asTyped = this.ranked(query.terms, inCatalog, filter);
+    const { ranked, withoutModel } =
+      asTyped.ranked.length + asTyped.withoutModel > 0
+        ? asTyped
+        : this.respelt(query.terms, inCatalog, filter);
+    return {
+      hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
+        const view = this.sets[set];
+        if (view === undefined) return [];
+        const identified = quality === "named" && this.identifies(set, query.terms);
+        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
+      }),
+      total: ranked.length,
+      withoutModel,
+    };
+  }
+
+  private ranked(
+    terms: ReadonlyArray<QueryTerm>,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter,
+  ): RankedSets {
     const ranked: Ranked[] = [];
     let withoutModel = 0;
-    const included = query.terms.filter((term) => !term.negated);
+    const included = terms.filter((term) => !term.negated);
     for (const i of this.words.rowsWithEvery(included.map(lookup))) {
       const set = this.sets[i];
       if (set === undefined || !inTheme(set, filter.theme)) continue;
       const models = this.offered(set.models, inCatalog);
       if (models === null) continue;
-      const scored = this.score(i, query.terms);
+      const scored = this.score(i, terms);
       if (scored === null) continue;
       if (models.length === 0 && filter.modelledOnly) {
         withoutModel++;
@@ -282,16 +311,25 @@ export class OmrSetIndex {
         (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
         a.set - b.set,
     );
-    return {
-      hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
-        const view = this.sets[set];
-        if (view === undefined) return [];
-        const identified = quality === "named" && this.identifies(set, query.terms);
-        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
-      }),
-      total: ranked.length,
-      withoutModel,
-    };
+    return { ranked, withoutModel };
+  }
+
+  private respelt(
+    terms: ReadonlyArray<QueryTerm>,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter,
+  ): RankedSets {
+    this.spelling ??= new Vocabulary(this.words.uses());
+    const ranked = new Map<number, Ranked>();
+    let withoutModel = 0;
+    for (const respelling of this.spelling.respelt(terms)) {
+      const found = this.ranked(respelling, inCatalog, filter);
+      withoutModel = Math.max(withoutModel, found.withoutModel);
+      for (const match of found.ranked) {
+        if (!ranked.has(match.set)) ranked.set(match.set, { ...match, quality: "fuzzy" });
+      }
+    }
+    return { ranked: [...ranked.values()], withoutModel };
   }
 
   private identifies(index: number, terms: ReadonlyArray<QueryTerm>): boolean {

@@ -21,6 +21,10 @@ export class WordIndex {
     this.ordered = null;
   }
 
+  *uses(): Iterable<readonly [string, number]> {
+    for (const [word, rows] of this.rowsOf) yield [word, rows.length];
+  }
+
   rowsWithEvery(lookups: ReadonlyArray<WordLookup>): ReadonlyArray<number> {
     const met = new Uint16Array(this.rows);
     let rows: number[] = [];
