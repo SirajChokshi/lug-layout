@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 68;
+export const LAYOUT_PROTOCOL = 69;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -700,6 +700,31 @@ export interface KernelBranchSide {
   readonly choices: ReadonlyArray<KernelBranchChoice>;
 }
 
+const FRAME_OFFSET = new Float64Array(1);
+const FRAME_OFFSET_WORDS = new Uint32Array(FRAME_OFFSET.buffer);
+
+export interface KernelLaidTrackPiece {
+  readonly piece: number;
+  readonly placement: Pose16;
+  readonly plates: number;
+  readonly frameX: number;
+  readonly frameZ: number;
+}
+
+export interface KernelOuterLoop {
+  readonly pieces: ReadonlyArray<ReadonlyArray<Pose16>>;
+  readonly turnout: KernelLadder["turnout"];
+  readonly mirror: KernelLadder["turnout"];
+  readonly moves: ReadonlyArray<KernelPieceMove>;
+  readonly laid: ReadonlyArray<KernelLaidTrackPiece>;
+  readonly plates: number;
+}
+
+export interface KernelOuterLoopLaid {
+  readonly apart: number;
+  readonly pieces: ReadonlyArray<KernelLaidPiece>;
+}
+
 export interface KernelLaidPiece {
   readonly piece: number;
   readonly placement: KernelZetaPose;
@@ -905,6 +930,8 @@ export interface LayoutExports {
   readonly brr_layout_track_seam_kit_new: Call;
   readonly brr_layout_track_seams_set: Call;
   readonly brr_layout_track_insertions: Call;
+  readonly brr_layout_track_outer_loop: Call;
+  readonly brr_layout_track_outer_loop_at: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -1105,6 +1132,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_seam_kit_new",
   "brr_layout_track_seams_set",
   "brr_layout_track_insertions",
+  "brr_layout_track_outer_loop",
+  "brr_layout_track_outer_loop_at",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1329,6 +1358,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_seam_kit_new: take("brr_layout_track_seam_kit_new"),
     brr_layout_track_seams_set: take("brr_layout_track_seams_set"),
     brr_layout_track_insertions: take("brr_layout_track_insertions"),
+    brr_layout_track_outer_loop: take("brr_layout_track_outer_loop"),
+    brr_layout_track_outer_loop_at: take("brr_layout_track_outer_loop_at"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -3634,6 +3665,96 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  trackOuterLoopAt(cursorX: number, cursorZ: number): number {
+    return this.exports.brr_layout_track_outer_loop_at(cursorX, cursorZ);
+  }
+
+  trackOuterLoop({
+    pieces,
+    turnout,
+    mirror,
+    moves,
+    laid,
+    plates,
+  }: KernelOuterLoop): ReadonlyArray<KernelOuterLoopLaid | null> {
+    const ends = pieces.reduce((sum, piece) => sum + piece.length, 0);
+    const words = new Uint32Array(
+      1 +
+        pieces.length +
+        ends * NETWORK_POSE_WORDS +
+        8 +
+        1 +
+        3 * moves.length +
+        1 +
+        laid.length * (6 + NETWORK_POSE_WORDS),
+    );
+    let at = 0;
+    words[at++] = pieces.length;
+    for (const piece of pieces) {
+      words[at++] = piece.length;
+      for (const end of piece) {
+        writeNetworkPose(words, at, end);
+        at += NETWORK_POSE_WORDS;
+      }
+    }
+    for (const switchPiece of [turnout, mirror]) {
+      for (const word of [
+        switchPiece.piece,
+        switchPiece.points,
+        switchPiece.straight,
+        switchPiece.branch,
+      ]) {
+        words[at++] = word;
+      }
+    }
+    words[at++] = moves.length;
+    for (const { piece, from, to } of moves) {
+      words[at++] = piece;
+      words[at++] = from;
+      words[at++] = to;
+    }
+    words[at++] = laid.length;
+    for (const piece of laid) {
+      words[at++] = piece.piece;
+      writeNetworkPose(words, at, piece.placement);
+      at += NETWORK_POSE_WORDS;
+      words[at++] = piece.plates;
+      for (const offset of [piece.frameX, piece.frameZ]) {
+        FRAME_OFFSET[0] = offset;
+        words[at++] = FRAME_OFFSET_WORDS[0] ?? 0;
+        words[at++] = FRAME_OFFSET_WORDS[1] ?? 0;
+      }
+    }
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_outer_loop(plates, words.length);
+    if (count < 0) throw this.failure(count);
+    const ints = this.memoryInts();
+    let out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const candidates: Array<KernelOuterLoopLaid | null> = [];
+    for (let c = 0; c < count; c++) {
+      const apart = ints[out] ?? 0;
+      const length = ints[out + 1] ?? 0;
+      out += 2;
+      if (length === 0) {
+        candidates.push(null);
+        continue;
+      }
+      const laidPieces: KernelLaidPiece[] = [];
+      for (let k = 0; k < length; k++) {
+        const position = Array.from({ length: ZETA_COEFFICIENTS }, (_unused, n) =>
+          BigInt(ints[out + 1 + n] ?? 0),
+        );
+        laidPieces.push({
+          piece: ints[out] ?? 0,
+          placement: { position, heading: ints[out + 1 + ZETA_COEFFICIENTS] ?? 0 },
+        });
+        out += LADDER_PIECE_WORDS;
+      }
+      candidates.push({ apart, pieces: laidPieces });
+    }
+    return candidates;
   }
 
   runFrame(input: Float64Array): Float64Array {

@@ -19,6 +19,7 @@ pub mod model_ends;
 pub mod network;
 #[cfg(feature = "facts")]
 pub mod pier_course;
+pub mod outer_loop;
 pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
@@ -53,13 +54,16 @@ pub use insertion::{
     TrackInsertion,
 };
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
-pub use ladder::{yard_ladder, PieceMove, Turnout};
+pub use ladder::{yard_ladder, LaidPiece, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
 pub use miss::{end_fit, end_gap, fit_miss, EndAt, EndFit, EndGap, FitMiss, ModelAt};
 #[cfg(feature = "layout")]
 pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, MissSource, NetworkError, NetworkProbes,
     PieceEnd, SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+};
+pub use outer_loop::{
+    LaidTrackPiece, OuterChoice, OuterLoop, OuterLoopKit, OuterLoops, OuterRefusal,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
 pub use ramp_rest::{ramp_rests_on, RampRest};
