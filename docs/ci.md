@@ -12,7 +12,7 @@ A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run
 ## How a run works
 
 1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. The merge commit is a PR merged into `main`, or `main` with a landing group stacked on it. A PR's own run keeps only the lanes in `OWN_CHECK_LANES` (`tools/verify/src/cli.ts`). Lints and the Rust and WASM test jobs start straight away.
-2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main` fills that cache, so `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile.
+2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main` fills that cache, so `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile. It starts from the newest outputs of earlier inputs and rebuilds only what the group changes.
 3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json` and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs.
 4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
 
