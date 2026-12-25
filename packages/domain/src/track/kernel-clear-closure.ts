@@ -17,12 +17,12 @@ import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
 
-interface MirrorTarget {
+type MirrorTarget = {
   readonly clearance: TrackClearance;
   handle: number;
   count: number;
   paced: number;
-}
+};
 
 class ClearanceMirrors {
   private readonly paced = new WeakMap<TrackClearance, number>();
@@ -195,8 +195,8 @@ export class KernelClearClosure implements ResumableClearClosure {
       finalHeading: normalizeHeading16(goal.heading + HALF_TURN_16),
       startOwner: site.startOwner,
       goalOwner: site.goalOwner,
+      ...algebraic,
       run: algebraic.run ? runFrames(algebraic.run) : null,
-      fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
       asksClearing: Boolean(site.support.clears),
     };
