@@ -1915,6 +1915,17 @@ export type OmrLibraryPin = v.InferOutput<typeof OmrLibraryPin>;
 
 export const OMR_SETS_FORMAT = 1;
 
+export const ModelShape = v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/u));
+
+export const OmrShapesFile = v.strictObject({
+  authoredPoseParts: v.array(v.string()),
+  models: v.record(
+    v.string(),
+    v.strictObject({ sha256: Sha256Hex, shape: v.nullable(ModelShape) }),
+  ),
+});
+export type OmrShapesFile = v.InferOutput<typeof OmrShapesFile>;
+
 export const OmrSetsFile = v.pipe(
   v.strictObject({
     format: v.literal(OMR_SETS_FORMAT),
@@ -1935,17 +1946,39 @@ export const OmrSetsFile = v.pipe(
       sha256: v.array(Sha256Hex),
       bytes: v.array(v.pipe(Count, v.minValue(1))),
       set: v.array(Count),
+      shape: v.array(v.nullable(ModelShape)),
+    }),
+    palette: v.strictObject({
+      file: v.array(v.string()),
+      variant: v.array(v.string()),
+      set: v.array(v.string()),
+      sha256: v.array(Sha256Hex),
+      shape: v.array(v.nullable(ModelShape)),
+      name: v.array(v.string()),
+      year: v.array(Integer),
+      theme: v.array(Count),
     }),
   }),
-  v.check(({ themes, sets, models }) => {
+  v.check(({ themes, sets, models, palette }) => {
     const setCount = sets.number.length;
     const modelCount = models.file.length;
+    const paletteCount = palette.file.length;
     return (
       [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
       [models.variant, models.sha256, models.bytes, models.set].every(
         (c) => c.length === modelCount,
       ) &&
-      sets.theme.every((theme) => theme < themes.length) &&
+      models.shape.length === modelCount &&
+      [
+        palette.variant,
+        palette.set,
+        palette.sha256,
+        palette.shape,
+        palette.name,
+        palette.year,
+        palette.theme,
+      ].every((c) => c.length === paletteCount) &&
+      [...sets.theme, ...palette.theme].every((theme) => theme < themes.length) &&
       models.set.every((set) => set < setCount)
     );
   }, "OMR set columns are inconsistent"),
@@ -2588,6 +2621,7 @@ export const CompilerModelRead = v.strictObject({
   damagedLines: v.array(LineNumber),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
+  shape: v.nullable(ModelShape),
   lsynth: v.array(
     v.strictObject({
       label: v.string(),
