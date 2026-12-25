@@ -80,6 +80,7 @@ import {
   MODEL_IMPORTER,
   STARTER_FILES,
   STARTER_WORLDS,
+  WORLD_SESSION,
 } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
@@ -468,6 +469,19 @@ function trainsOf(editor: IEditor): ReadonlyArray<string> {
   return editor.snapshot().trains.map((train) => `${train.item} on rails ${train.onRails}`);
 }
 
+async function exportedFiles(
+  editor: IEditor,
+  repository: IWorldRepository,
+): Promise<ReadonlyMap<string, Uint8Array>> {
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error("the exported world can't be read back");
+  return new Map(
+    worldArchiveFiles(archive.value)
+      .filter((file) => file.name !== CREDITS_FILE)
+      .map((file) => [file.name, utf8.encode(file.text)]),
+  );
+}
+
 async function authorLoopAndBrick(): Promise<AuthoredWorld> {
   const { editor, backend, repository } = await startEditor(new Map());
   expect(await editor.newWorld("Loop and brick")).toBe(true);
@@ -490,14 +504,8 @@ async function authorLoopAndBrick(): Promise<AuthoredWorld> {
   await click(LOCOMOTIVE, 0, RUN_Z);
   await chosen(editor, null);
   const { track } = editor.snapshot();
-  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
-  if (!archive.ok) throw new Error("the exported world can't be read back");
   return {
-    files: new Map(
-      worldArchiveFiles(archive.value)
-        .filter((file) => file.name !== CREDITS_FILE)
-        .map((file) => [file.name, utf8.encode(file.text)]),
-    ),
+    files: await exportedFiles(editor, repository),
     placed: placed(editor),
     trackPieces: track?.pieces ?? 0,
     openEnds: track?.openEnds ?? 0,
@@ -799,6 +807,34 @@ it("reads the starter list again when asked for after its first read failed", as
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   expect(starters.view().error).toBeNull();
   expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
+it("doesn't offer the starters over a world whose only model couldn't be loaded", async () => {
+  const { container, editor, backend, repository, starters } = await startEditor(starterFiles);
+  starters.dismiss();
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await chosen(editor, null);
+  const files = withMissingPart(await exportedFiles(editor, repository));
+
+  const opened = await container.get(WORLD_SESSION).importWorldFiles(files);
+  const { placements, readOnly, unloaded } = editor.snapshot();
+
+  expect({
+    opened,
+    placements,
+    readOnly,
+    notLoaded: unloaded.length,
+    offered: starters.view().open,
+  }).toEqual({
+    opened: "done",
+    placements: 0,
+    readOnly: false,
+    notLoaded: 1,
+    offered: false,
+  });
 }, 120_000);
 
 it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
