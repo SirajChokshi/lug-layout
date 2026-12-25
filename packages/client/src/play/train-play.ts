@@ -112,6 +112,7 @@ export interface PlayTrainView {
   readonly named: boolean;
   readonly vehicles: number;
   readonly lengthLdu: number;
+  readonly targetLduPerS: number;
   readonly speedLduPerS: number;
   readonly direction: number;
   readonly derailSpeedLduPerS: number;
@@ -869,6 +870,7 @@ export class TrainPlay implements ITrainPlay {
         named: trainNamed(train.members),
         vehicles: train.bodies.consist.vehicles.length,
         lengthLdu: train.lengthLdu,
+        targetLduPerS: train.targetLduPerS,
         speedLduPerS: data[layout.trainSpeedStart + t] ?? 0,
         direction: data[layout.trainDirectionStart + t] ?? 1,
         derailSpeedLduPerS: data[layout.trainDerailSpeedStart + t] ?? 0,
