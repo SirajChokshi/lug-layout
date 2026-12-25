@@ -14,7 +14,6 @@ import {
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -25,6 +24,7 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
@@ -67,6 +67,7 @@ class IssueBoxBackend implements ISceneBackend {
     this.issueBoxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -89,9 +90,12 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   return { plans: container.get(PLAN_SERVICE), backend };
@@ -174,6 +178,7 @@ function carrier(id: number, x: number, minY: number) {
 it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -267,7 +272,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
 
   expect({
     modules: onATable(modules),
-    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
     skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
     raisedWithNoTrain: onATable(modules, raiseTrack),
     raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
@@ -286,7 +290,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
     ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
   }).toEqual({
     modules: { buildable: true, notMade: ["aisleWidth"] },
-    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
     skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
     raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
     raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },
@@ -301,6 +304,7 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
 it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const drawn = [0, 1, 2].map((i) => {
@@ -744,6 +748,7 @@ function tableRectAt(x: number) {
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));
@@ -771,6 +776,7 @@ it("a plan file reopened after a table was removed numbers each table by the num
 it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId } = plans.drawTable(tableRectAt(0));
@@ -788,6 +794,7 @@ it("a table renamed to another number keeps an id of its own when another table 
 it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId: first } = plans.drawTable(tableRectAt(0));
@@ -815,6 +822,7 @@ it("a renamed table takes the number its new name carries, a custom name keeps a
 it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));
