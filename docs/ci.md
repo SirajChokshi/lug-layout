@@ -24,6 +24,8 @@ Browser tests in CI run without traces, which took a quarter of their time. When
 
 ## The full run on `main`
 
+A push to `ci-trial/…` runs the same full suite on a branch without merging anything. Trials wait in one line and run one at a time, oldest first (`queue: max`): several at once would share the same 40 jobs, all finish late and keep landing groups waiting. Every trial runs to its end: up to 100 can wait, and none is cancelled, also not by a newer push to its branch.
+
 `ci.yml` splits its long jobs over job matrices, so no step waits behind another that doesn't feed it.
 
 `verify` runs as five parts, and each of its steps names the one part it runs in (`matrix.part == '…'`, beside the scope guard it already had). `tools/asset-pipeline/src/run-scope/verify-parts.test.ts` fails when a step names no part, more than one, or one the matrix doesn't list, and when a part has no step.

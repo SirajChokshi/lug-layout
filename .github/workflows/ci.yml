@@ -13,8 +13,9 @@ on:
         default: ""
 
 concurrency:
-  group: ci-${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) }}
+  group: ci-${{ startsWith(github.ref, 'refs/heads/ci-trial/') && 'trials' || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && format('branch-{0}', github.head_ref || github.ref_name) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/ci-trial/') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-'))) }}
+  queue: ${{ startsWith(github.ref, 'refs/heads/ci-trial/') && 'max' || 'single' }}
 
 env:
   SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
