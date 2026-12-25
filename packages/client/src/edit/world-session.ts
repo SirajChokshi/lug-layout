@@ -94,6 +94,7 @@ import {
   type IWorldSaves,
   type LibraryImport,
   type StoredImport,
+  type StoredNames,
   type WorldLease,
 } from "@brr/storage";
 import { inject, injectable } from "inversify";
@@ -910,6 +911,8 @@ function openedLayers(document: WorldDocument): LayerTable {
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
   return table.value.withDefaultLayers();
 }
+
+const NO_STORED_NAMES: StoredNames = { stored: new Map(), taken: NO_STORED_NUMBERS };
 
 function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
   return shards.flatMap((shard) => {
@@ -2724,28 +2727,26 @@ export class WorldSession implements IWorldSession {
       });
   }
 
-  private storedNumbers(
-    files: ReadonlyArray<StoredImport>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const names = files.flatMap((file) =>
-      file.number === undefined && !this.importedFiles.has(file.sha256) ? [file.name] : [],
+  private storedNumbers(files: ReadonlyArray<StoredImport>): Promise<StoredNames> {
+    const unnamed = files.filter(
+      (file) => file.number === undefined && !this.importedFiles.has(file.sha256),
     );
-    if (names.length === 0 || this.state.storageError !== null) {
-      return Promise.resolve(NO_STORED_NUMBERS);
+    if (unnamed.length === 0 || this.state.storageError !== null) {
+      return Promise.resolve(NO_STORED_NAMES);
     }
-    return this.repository.importNumbers(names);
+    return this.repository.importNames(unnamed.map(({ sha256, name }) => ({ sha256, name })));
   }
 
-  private numberedImport(
-    file: StoredImport,
-    storedNumbers: ReadonlyMap<string, ReadonlyArray<number>>,
-  ): LibraryImport {
+  private numberedImport(file: StoredImport, storedNumbers: StoredNames): LibraryImport {
     const known = this.importedFiles.get(file.sha256);
     if (known) return known;
-    const { sha256, name } = file;
+    const { sha256 } = file;
     const bytes = ownBuffer(file.bytes);
-    if (file.number !== undefined) return { sha256, name, bytes, number: file.number };
-    const taken = new Set(storedNumbers.get(name));
+    if (file.number !== undefined) return { sha256, name: file.name, bytes, number: file.number };
+    const stored = storedNumbers.stored.get(sha256);
+    const name = stored?.name ?? file.name;
+    if (stored?.number !== undefined) return { sha256, name, bytes, number: stored.number };
+    const taken = new Set(storedNumbers.taken.get(name));
     for (const other of this.importedFiles.values()) {
       if (other.name === name) taken.add(other.number);
     }
