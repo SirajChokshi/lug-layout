@@ -17531,9 +17531,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
-      notes: this.annotations.settled(stored.notes, this.world),
+      notes: this.annotations.settled(stored.notes, this.world, this.unresolved),
       document: stored.document,
       world: this.world,
+      unloaded: this.unresolved,
     });
     if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
@@ -17586,10 +17587,12 @@ export class Editor implements IEditor, IEditedWorld {
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, resolve);
     const handles = addShards(world, resolvable, resolve);
     if (!handles.ok) return handles;
+    const unloaded = unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) }));
     const noteIssues = this.annotations.check({
-      notes: misfits === "kept" ? this.annotations.settled(notes, world) : notes,
+      notes: misfits === "kept" ? this.annotations.settled(notes, world, unloaded) : notes,
       document,
       world,
+      unloaded,
     });
     if (noteIssues.length > 0) return { ok: false, issues: noteIssues };
     const records = worldTrack(shards);
@@ -17616,7 +17619,7 @@ export class Editor implements IEditor, IEditedWorld {
         world,
         handles: handles.value,
         consists: trains.value.poses,
-        unresolved: unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) })),
+        unresolved: unloaded,
         unresolvedTrack,
         unresolvedConsists: trains.value.unresolved,
       },
@@ -17673,10 +17676,7 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { poses, unresolved: unresolvedConsists } };
   }
 
-  async addArrived(
-    worldName: string,
-    notes: Pick<StoredContents, "notes" | "document"> | null,
-  ): Promise<ReadonlyArray<Issue>> {
+  async addArrived(worldName: string): Promise<ReadonlyArray<Issue>> {
     const resolve: ResolveItem = (ref, color) => this.readyTarget(ref, color);
     const resolves = ({ ref, color }: StoredItem) => resolve(ref, color) !== null;
     await this.loadStoredPlaceables({
@@ -17687,7 +17687,7 @@ export class Editor implements IEditor, IEditedWorld {
     const consists = this.unresolvedConsists.filter((record) =>
       [record, ...(record.coupled ?? [])].every(resolves),
     );
-    if (placements.length === 0 && consists.length === 0 && notes === null) {
+    if (placements.length === 0 && consists.length === 0) {
       this.update(this.unloadedState());
       return [];
     }
@@ -17713,6 +17713,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placed = new Set(placements);
     const trainsIn = new Set(consists);
     this.unresolved = this.unresolved.filter((record) => !placed.has(record));
+    this.annotations.unloadedArrived(this.unresolved);
     this.unresolvedConsists = [
       ...this.unresolvedConsists.filter((record) => !trainsIn.has(record)),
       ...trains.value.unresolved,
@@ -17735,15 +17736,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(delta);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
-    const noteIssues =
-      notes === null
-        ? []
-        : this.annotations.load({
-            notes: this.annotations.settled(notes.notes, this.world),
-            document: notes.document,
-            world: this.world,
-          });
-    if (noteIssues.length > 0) return noteIssues;
     this.update({
       placements: this.world.size,
       studs: this.placed.studTotals(),
@@ -17864,6 +17856,9 @@ export class Editor implements IEditor, IEditedWorld {
       unloaded: this.unloadedViews(),
     });
     this.plans.setUnloaded(this.unloadedPoints());
+    if (removedPlacement && this.annotations.unloadedRemoved(removedPlacement, this.unresolved)) {
+      this.session.notesEdited();
+    }
     this.session.unloadedRemoved(removedPlacement ? [removedPlacement] : [], removedTrackRecords);
   }
 

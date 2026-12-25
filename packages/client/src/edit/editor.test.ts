@@ -5363,6 +5363,14 @@ class HeldImporter implements IModelImporter {
   }
 }
 
+function openedDatabase(factory: IDBFactory, name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open(name);
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
@@ -5432,6 +5440,13 @@ async function addRulerOnto(container: Container, item: string) {
     color: "#ff0000",
   });
   if (!ruled.ok) throw new Error(issueText(ruled.issues));
+}
+
+function rulersIn(container: Container): ReadonlyArray<string> {
+  return container
+    .get(ANNOTATION_SERVICE)
+    .records()
+    .flatMap((note) => (note.kind === "ruler" ? [note.from.on] : []));
 }
 
 describe("a reopened world whose own models are still importing", () => {
@@ -5577,7 +5592,7 @@ describe("a reopened world whose own models are still importing", () => {
     240_000,
   );
 
-  it("opens a world with a ruler on one of its own models still importing, and shows the ruler once the model is in", async () => {
+  it("opens a world with a ruler on one of its own models still importing, shows the ruler at once, and keeps it once the model is in", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
     const cottage = await importUserFile(
@@ -5620,7 +5635,7 @@ describe("a reopened world whose own models are still importing", () => {
     expect(whileImporting).toEqual({
       world: authored,
       opening: { models: 1, imported: 0 },
-      rulers: 0,
+      rulers: 1,
     });
     expect({
       world: editor.snapshot().world?.name,
@@ -5844,6 +5859,122 @@ describe("a reopened world whose own models are still importing", () => {
     });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
     expect(reopened.editor.snapshot().worlds.map(({ name }) => name)).toEqual(["World 1"]);
+  }, 240_000);
+
+  async function ruledWorld(factory: IDBFactory, ruled: "cottage" | "baseplate") {
+    const { cottage } = await authoredWorld(factory);
+    const { editor, container } = await storingEditor(factory);
+    const stored = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!stored.ok) throw new Error(issueText(stored.issues));
+    const measured = stored.value.shards
+      .flatMap((shard) => shard.placements)
+      .find((placement) => (placement.ref === cottage) === (ruled === "cottage"));
+    if (!measured) throw new Error(`the ${ruled} wasn't placed`);
+    const added = container.get(ANNOTATION_SERVICE).add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: modelEnd(measured, { x: measured.x + 7, z: measured.z - 3 }),
+      to: { on: "point", x: 300, z: 1280 },
+      color: "#ff0000",
+    });
+    if (!added.ok) throw new Error(issueText(added.issues));
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  }
+
+  it("opens a world with a ruler on a model that can't be placed any more ready to edit, keeps the ruler on it through a save, and frees the ruler's end when the builder removes the model", async () => {
+    const factory = new IDBFactory();
+    await ruledWorld(factory, "cottage");
+    const refusing = () =>
+      heldEditor(
+        factory,
+        Promise.resolve(),
+        () => false,
+        () => true,
+      );
+    const { editor, container } = await refusing();
+    await modelsIn(editor);
+    const opened = {
+      world: editor.snapshot().world?.name,
+      readOnly: editor.snapshot().readOnly,
+      missing: editor.snapshot().unloaded.length,
+      rulers: rulersIn(container),
+    };
+    const note = container.get(ANNOTATION_SERVICE).notes()[0];
+    if (note?.note.kind !== "ruler") throw new Error("the ruler wasn't kept");
+    const { index: _index, ...body } = note.note;
+    expect(
+      container.get(ANNOTATION_SERVICE).update(note.id, { ...body, color: "#00ff00" }),
+    ).toEqual([]);
+    expect(await editor.saveWorld()).toBe(true);
+    const whole = await storingEditor(factory);
+    const attached = {
+      rulers: rulersIn(whole.container),
+      missing: whole.editor.snapshot().unloaded,
+    };
+    editor.removeUnloaded(editor.snapshot().unloaded[0]?.id ?? "");
+    editor.undo(0);
+    const freed = rulersIn(container);
+    expect(await editor.saveWorld()).toBe(true);
+    const again = await refusing();
+    await modelsIn(again.editor);
+
+    expect(opened).toEqual({ world: "World 1", readOnly: false, missing: 1, rulers: ["model"] });
+    expect(attached).toEqual({ rulers: ["model"], missing: [] });
+    expect(freed).toEqual(["point"]);
+    expect({
+      world: again.editor.snapshot().world?.name,
+      missing: again.editor.snapshot().unloaded,
+      rulers: rulersIn(again.container),
+    }).toEqual({ world: "World 1", missing: [], rulers: ["point"] });
+  }, 240_000);
+
+  it("opens a world with a ruler on a part whose connections can't be read, not a new empty world", async () => {
+    const factory = new IDBFactory();
+    await ruledWorld(factory, "baseplate");
+    const { editor, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        const tables = bound.get(CONNECTOR_TABLES);
+        bound.rebind(CONNECTOR_TABLES).toConstantValue({
+          loaded: (placeable) => tables.loaded(placeable),
+          load: (placeable) =>
+            placeable.id === BASEPLATE
+              ? Promise.reject(new TypeError("Failed to fetch"))
+              : tables.load(placeable),
+        });
+      },
+    );
+    await modelsIn(editor);
+
+    expect({
+      worlds: editor.snapshot().worlds.map(({ name }) => name),
+      missing: editor.snapshot().unloaded.length,
+      rulers: rulersIn(container),
+    }).toEqual({ worlds: ["World 1"], missing: 1, rulers: ["model"] });
+  }, 240_000);
+
+  it("doesn't say it saved a world again when the file of one of its models was never stored here", async () => {
+    const factory = new IDBFactory();
+    await authoredWorld(factory);
+    const files = await openedDatabase(factory, "brr-imports");
+    const clearing = files.transaction("files", "readwrite");
+    clearing.objectStore("files").clear();
+    await new Promise((resolve) => clearing.addEventListener("complete", resolve));
+    files.close();
+    const { editor } = await heldEditor(factory, Promise.resolve());
+    await modelsIn(editor);
+    const told = editor.snapshot().fileError;
+    await editor.keepStoredWorld();
+
+    expect(told).toContain("isn't stored here");
+    expect(editor.snapshot().fileError).toBe(told);
+    expect(await editor.newWorld("Next")).toBe(true);
+    expect(editor.snapshot().fileError).toBeNull();
   }, 240_000);
 
   it("opens a world without the one model that can't be placed any more, naming it and keeping it in the file, and carries none of that world's models into the next world opened", async () => {
