@@ -1,10 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
-import { argv, exit, stderr, stdout } from "node:process";
+import { argv, execArgv, execPath, exit, stderr, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { WASI } from "node:wasi";
 
+const ONE = "--one";
 const TARGET = "wasm32-wasip1";
 const OUTPUT_LIMIT_BYTES = 1 << 28;
 const LIBTEST_ARGUMENTS = ["--nocapture"];
@@ -65,12 +67,43 @@ async function exitCodeUnderWasi(binary: string): Promise<number> {
   }
 }
 
-addTarget();
-const binaries = testBinaries(argv.slice(2));
-if (binaries.length === 0) throw new Error(`no ${TARGET} test binary was built`);
-let failed = 0;
-for (const binary of binaries) {
-  stdout.write(`running ${binary} under WASI\n`);
-  if ((await exitCodeUnderWasi(binary)) !== 0) failed += 1;
+function runInItsOwnProcess(binary: string): Promise<number> {
+  const child = spawn(execPath, [...execArgv, fileURLToPath(import.meta.url), ONE, binary], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => output.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => output.push(chunk));
+  return new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => {
+      stdout.write(`running ${binary} under WASI\n`);
+      stdout.write(Buffer.concat(output));
+      resolve(code ?? 1);
+    });
+  });
 }
-exit(failed === 0 ? 0 : 1);
+
+async function failuresAmong(binaries: ReadonlyArray<string>): Promise<number> {
+  const waiting = [...binaries];
+  let failed = 0;
+  const drain = async (): Promise<void> => {
+    for (let binary = waiting.shift(); binary !== undefined; binary = waiting.shift()) {
+      if ((await runInItsOwnProcess(binary)) !== 0) failed += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: availableParallelism() }, drain));
+  return failed;
+}
+
+async function runAll(cargoArguments: ReadonlyArray<string>): Promise<number> {
+  addTarget();
+  const binaries = testBinaries(cargoArguments);
+  if (binaries.length === 0) throw new Error(`no ${TARGET} test binary was built`);
+  return (await failuresAmong(binaries)) === 0 ? 0 : 1;
+}
+
+const [mode, one] = argv.slice(2);
+exit(
+  mode === ONE && one !== undefined ? await exitCodeUnderWasi(one) : await runAll(argv.slice(2)),
+);

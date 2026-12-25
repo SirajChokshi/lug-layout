@@ -6,13 +6,8 @@ export interface PullRequest {
   readonly state: string;
   readonly draft: boolean;
   readonly title: string;
-  readonly body: string | null;
-  readonly head: {
-    readonly sha: string;
-    readonly ref: string;
-    readonly repo: { readonly full_name: string } | null;
-  };
-  readonly base: { readonly ref: string; readonly repo: { readonly full_name: string } };
+  readonly head: { readonly sha: string };
+  readonly base: { readonly ref: string };
 }
 
 interface CheckRun {
@@ -33,12 +28,12 @@ function read<T>(path: string): T {
   return JSON.parse(output("gh", ["api", `repos/${slug()}/${path}`])) as T;
 }
 
-function send(method: "PATCH" | "PUT", path: string, body: object): void {
-  const sent = spawnSync("gh", ["api", "-X", method, `repos/${slug()}/${path}`, "--input", "-"], {
+function send(path: string, body: object): void {
+  const sent = spawnSync("gh", ["api", "-X", "PUT", `repos/${slug()}/${path}`, "--input", "-"], {
     encoding: "utf8",
     input: JSON.stringify(body),
   });
-  if (sent.status !== 0) throw new Error(`${method} ${path} failed: ${sent.stdout}${sent.stderr}`);
+  if (sent.status !== 0) throw new Error(`PUT ${path} failed: ${sent.stdout}${sent.stderr}`);
 }
 
 export function openPullRequestOf(branch: string): PullRequest | undefined {
@@ -50,14 +45,18 @@ export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
 }
 
-export function setBody(number: number, body: string): void {
-  send("PATCH", `pulls/${number}`, { body });
-}
+export type MergeMethod = "squash" | "merge";
 
-export function squash(number: number, sha: string, title: string, message: string): void {
-  send("PUT", `pulls/${number}/merge`, {
+export function merge(
+  number: number,
+  sha: string,
+  method: MergeMethod,
+  title: string,
+  message: string,
+): void {
+  send(`pulls/${number}/merge`, {
     sha,
-    merge_method: "squash",
+    merge_method: method,
     commit_title: `${title} (#${number})`,
     commit_message: message,
   });
