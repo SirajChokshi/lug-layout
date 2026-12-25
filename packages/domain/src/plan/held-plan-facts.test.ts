@@ -21,8 +21,8 @@ const FRACTIONS: ReadonlyArray<number> = [0, 0, 0, 0.5, 0.0625, 0.1, 1 / 3];
 function random(seed: number): () => number {
   let state = seed;
   return () => {
-    state = (state * 1103515245 + 12345) % 2 ** 31;
-    return state / 2 ** 31;
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return state / 2 ** 32;
   };
 }
 

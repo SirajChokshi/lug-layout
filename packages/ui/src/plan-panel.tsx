@@ -10,6 +10,7 @@ import {
   UNSTATED_OBSTACLE_KIND,
   REAL_SET_TITLE,
   cmText,
+  latticeStudsText,
   realSetsText,
   issueTallyText,
   planTally,
@@ -454,7 +455,7 @@ function NewPlanForm({
 function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   const top = tables.find((t) => t.id === tableId);
   if (!top) return "";
-  return `${top.studs.studsWide} × ${top.studs.studsDeep} studs`;
+  return latticeStudsText(top.studs);
 }
 
 const HOLD_TO_FILL = "Hold a baseplate";

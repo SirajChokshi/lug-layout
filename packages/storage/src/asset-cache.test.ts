@@ -1,4 +1,4 @@
-import { IDBFactory } from "fake-indexeddb";
+import { IDBDatabase, IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
@@ -75,6 +75,34 @@ describe("IndexedDB asset cache", () => {
       largeQuota: ["b", "c", "d", "e"],
       unknownQuota: ["b", "c", "d", "e"],
     });
+  });
+
+  it("stores assets put at once in two transactions, keeping the newest within the budget", async () => {
+    const factory = new IDBFactory();
+    const cache = session(factory, 3 * ASSET_BYTES);
+    await cache.put("old", asset(0));
+    const transactions = vi.spyOn(IDBDatabase.prototype, "transaction");
+    const keys = ["a", "b", "c", "d", "e"];
+
+    await Promise.all(keys.map((key, index) => cache.put(key, asset(index))));
+    const writes = transactions.mock.calls.filter(([, mode]) => mode === "readwrite").length;
+    transactions.mockRestore();
+
+    expect(writes).toBeLessThanOrEqual(2);
+    expect(await stored(session(factory), ["old", ...keys])).toEqual(["c", "d", "e"]);
+  });
+
+  it("stores later assets after a transaction fails", async () => {
+    const cache = session(new IDBFactory());
+    await cache.put("a", asset(1));
+    const transactions = vi.spyOn(IDBDatabase.prototype, "transaction");
+    transactions.mockImplementationOnce(() => {
+      throw new DOMException("no room", "QuotaExceededError");
+    });
+    await cache.put("b", asset(2));
+    transactions.mockRestore();
+    await cache.put("c", asset(3));
+    expect(await stored(cache, ["a", "b", "c"])).toEqual(["a", "c"]);
   });
 
   it("empties on clear, and counts what it stores afterwards against the budget from zero", async () => {

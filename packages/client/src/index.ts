@@ -682,6 +682,7 @@ export {
   MM_PER_CM,
   cmText,
   heightText,
+  latticeStudsText,
   sizeText,
   studsText,
   tableDepthText,

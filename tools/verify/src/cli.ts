@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { argv, env, exit, stderr, stdout } from "node:process";
+import { argv, env, stderr, stdout } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
 import { creditProblems } from "./attribution.ts";
 import {
@@ -298,5 +298,5 @@ try {
   await main();
 } catch (error) {
   stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  exit(1);
+  process.exitCode = 1;
 }
