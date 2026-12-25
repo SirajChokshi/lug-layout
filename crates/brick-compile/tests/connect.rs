@@ -1984,12 +1984,14 @@ fn a_face_already_held_gets_no_second_receptor() {
 }
 
 #[test]
-fn a_bore_inside_a_wider_socket_is_a_receptor_of_its_own_and_a_second_reading_of_one_bore_is_not() {
+fn a_bore_in_a_socket_twice_as_wide_is_a_receptor_of_its_own_and_a_closer_reading_is_the_same_hole()
+{
     let library = with_parts(
         pinned("ldraw"),
         &[
             ("parts/socketed.dat", custom_plate(2, 2, &[])),
             ("parts/reread.dat", custom_plate(2, 2, &[])),
+            ("parts/snug.dat", custom_plate(2, 2, &[])),
         ],
     );
     let centre = |sections: &str| {
@@ -2000,6 +2002,7 @@ fn a_bore_inside_a_wider_socket_is_a_receptor_of_its_own_and_a_second_reading_of
         &[
             ("parts/socketed.dat", centre("S 16 4")),
             ("parts/reread.dat", centre("S 6 4")),
+            ("parts/snug.dat", centre("R 8 4")),
         ],
     );
     let mut extractor = ConnectorExtractor::new(
@@ -2035,6 +2038,10 @@ fn a_bore_inside_a_wider_socket_is_a_receptor_of_its_own_and_a_second_reading_of
     assert_eq!(
         read(&at_the_centre("parts/reread.dat")),
         vec![(Source::Shadow, SQUARE, 6.0)]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/snug.dat")),
+        vec![(Source::Shadow, ROUND, 8.0)]
     );
     let stud = SnapShape::new(
         CAP_ROOT,
