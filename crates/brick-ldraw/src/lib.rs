@@ -4,6 +4,7 @@ pub mod authored;
 mod buffer_exchange;
 pub mod colors;
 pub mod exact_tree;
+pub mod export;
 pub mod flatten;
 pub mod ldraw;
 pub mod library;
