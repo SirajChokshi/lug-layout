@@ -4351,6 +4351,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly members: ReadonlyArray<CarriedModel>;
   } | null = null;
   private readonly groupPins = new WeakSet<PlacementRef>();
+  private readonly joiningPins = new WeakSet<PlacementRef>();
   private awaitedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTablesReason = "";
@@ -11622,8 +11623,18 @@ export class Editor implements IEditor, IEditedWorld {
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
-    this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
+    const applied = this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping);
+    this.noteJoiningPins(applied, pinned.length);
+    this.show(applied, eventTimeMs);
     this.keepPlacedChain(placeable.id);
+  }
+
+  private noteJoiningPins(edit: AppliedEdit, pins: number): ReadonlySet<PlacementRef> {
+    const added = new Set(
+      edit.changes.slice(edit.changes.length - pins).map(({ placement }) => placement),
+    );
+    for (const pin of added) this.joiningPins.add(pin);
+    return added;
   }
 
   private historyView(): HistoryView {
@@ -11663,7 +11674,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (summary === null || serial === null) return;
     const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
     const changes = [
-      ...(plan ? plan.changes : editChanges(edit, this.subjectNames)),
+      ...(plan ? plan.changes : editChanges(edit, this.subjectNames, this.joiningPins)),
       ...(extra?.changes ?? []),
     ];
     if (!changes.some((change) => change.kind !== "skipped")) return;
@@ -16536,7 +16547,7 @@ export class Editor implements IEditor, IEditedWorld {
       placement: null,
       to: { ...pin, layer: edit.models[0]?.pose.layer ?? this.layers.activeLayer(), group },
     }));
-    const requests = [...lifts, ...moves, ...pinned, ...(placement.refill ?? NO_REFILL_REQUESTS)];
+    const requests = [...lifts, ...moves, ...(placement.refill ?? NO_REFILL_REQUESTS), ...pinned];
     const change = this.trackChange(
       edit.pieces,
       placement.piecePoses,
@@ -16554,10 +16565,8 @@ export class Editor implements IEditor, IEditedWorld {
       consists,
       landed?.document ?? null,
     );
+    const seatedPins = this.noteJoiningPins(applied, pins.length);
     const view = this.show(applied, eventTimeMs);
-    const seatedPins = new Set(
-      applied.changes.slice(applied.changes.length - pins.length).map((seated) => seated.placement),
-    );
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
       pins.length === 0

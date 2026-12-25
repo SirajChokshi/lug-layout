@@ -321,11 +321,7 @@ export class PlacementQuery<Group> {
     }
     this.drop();
     this.pick.copy(window);
-    this.subject = subject;
-    this.phase = "held";
-    this.ticket = this.begin(subject, this.choice);
-    this.cell.keep(subject, window, this.search);
-    this.revision = this.search.revision();
+    this.seek(subject);
     this.sliceSinceFrame = true;
     if (!this.continue(startedMs, "pointer")) this.publish(subject, "provisional");
   }
@@ -345,6 +341,11 @@ export class PlacementQuery<Group> {
   }
 
   commit(): void {
+    const { subject } = this;
+    const seeking = this.phase === "held" || this.phase === "held-due";
+    if (this.continue(performance.now(), "commit")) return;
+    if (!seeking || subject === null || !this.idle()) return;
+    this.seek(subject);
     this.continue(performance.now(), "commit");
   }
 
@@ -360,6 +361,14 @@ export class PlacementQuery<Group> {
     this.cell.forget();
     this.shown = null;
     this.shownGroup = null;
+  }
+
+  private seek(subject: PlacementSubject): void {
+    this.subject = subject;
+    this.phase = "held";
+    this.ticket = this.begin(subject, this.choice);
+    this.cell.keep(subject, this.pick, this.search);
+    this.revision = this.search.revision();
   }
 
   private idle(): boolean {

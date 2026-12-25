@@ -22622,6 +22622,7 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
   );
 }
 
+const PAST_A_SLICE_MS = 50;
 const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 
 async function topRankedPins(container: Container, item: string, pose: LatticePose) {
@@ -22904,6 +22905,58 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
       refusal: null,
     },
     allDeleted: [],
+  });
+}, 120_000);
+
+it("joins my own module on the first click when its placement search takes longer than a frame, says what I placed and how many pins joined it, and never offers those pins as a replacement for it", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await pinHint(editor, frame);
+  let nowMs = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (nowMs += PAST_A_SLICE_MS));
+  try {
+    backend.aim(600, 0);
+    editor.click(0, 0, 0);
+  } finally {
+    clock.mockRestore();
+  }
+  await queueSettled(editor);
+  const said = container.get(OUTCOMES).latest()?.text.headline;
+  const placed = posesOf(editor);
+  const choices = replaceChoices(editor.snapshot().catalog, module);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 640, 0);
+  editor.deleteSelection(0);
+  editor.undo(0);
+  const deleteUndone = container.get(OUTCOMES).latest()?.text.headline;
+  editor.undo(0);
+
+  const pins = placed.filter((line) => !line.startsWith(module));
+  expect({
+    refusal: editor.lastRefusal,
+    modules: placed.filter((line) => line.startsWith(module)),
+    pins: pins.length,
+    said,
+    choices,
+    deleteUndone,
+    undone: container.get(OUTCOMES).latest()?.text.headline,
+  }).toEqual({
+    refusal: null,
+    modules: [`${module} 0,0 y0`, `${module} 640,0 y0`],
+    pins: PIN_COLUMNS.length,
+    said: `Placed ${PIN_HOLE_MODULE}, joined with ${PIN_COLUMNS.length} pins`,
+    choices: [],
+    deleteUndone: `Undid delete ${PIN_COLUMNS.length + 1} models`,
+    undone: `Undid place ${PIN_HOLE_MODULE}`,
   });
 }, 120_000);
 
