@@ -1,23 +1,38 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { argv, env, exit, stderr, stdout } from "node:process";
+import { setTimeout as wait } from "node:timers/promises";
 import { creditProblems } from "./attribution.ts";
-import { changeBetween, commitsBetween, git, isAncestor, succeeds, treeOf } from "./git.ts";
+import { landBatch, passingBatch, type Candidate, type LeftOut } from "./batch.ts";
 import {
-  latestCheck,
+  changeBetween,
+  commitsBetween,
+  git,
+  inputHashes,
+  isAncestor,
+  mergedTree,
+  REPO_ROOT,
+} from "./git.ts";
+import {
+  merge,
   newestFinishedMainCheck,
   openPullRequestOf,
   pullRequest,
-  setBody,
-  squash,
-  type PullRequest,
+  type MergeMethod,
 } from "./github.ts";
-import { problems, readReport, withReport, type Report } from "./report.ts";
+import { groupTester, ownCheck, type Flake } from "./group.ts";
 import { runSteps } from "./run.ts";
-import { leftToMain, stepsFor } from "./steps.ts";
+import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
+
+interface JobResult {
+  readonly result: string;
+  readonly outputs?: Readonly<Record<string, string>>;
+}
 
 const MAIN = "main";
 const MAIN_COMMITS_READ = 30;
-const QUICK_CHECK = "pnpm install --frozen-lockfile && pnpm lint && pnpm turbo run typecheck";
+const OWN_CHECK_LANES: ReadonlyArray<string> = ["lint"];
+const MAIN_POLL_MS = 60_000;
+const MAIN_WAIT_LIMIT_MS = 120 * 60_000;
 
 function refuseUnless(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -30,12 +45,15 @@ function refuseDirty(when: string): void {
   );
 }
 
-function refuseClaudeCredit(base: string, head: string): void {
+function claudeCredit(base: string, head: string): string | undefined {
   const found = creditProblems(commitsBetween(base, head));
-  refuseUnless(
-    found.length === 0,
-    `${found.join("\n")}\nCommits here never credit Claude; see AGENTS.md, Verify and land`,
-  );
+  if (found.length === 0) return undefined;
+  return `${found.join("\n")}\nCommits here never credit Claude; see AGENTS.md, Verify and land`;
+}
+
+function refuseClaudeCredit(base: string, head: string): void {
+  const found = claudeCredit(base, head);
+  refuseUnless(found === undefined, found ?? "");
 }
 
 function fetched(branch: string): string {
@@ -43,112 +61,202 @@ function fetched(branch: string): string {
   return git("rev-parse", `origin/${branch}`);
 }
 
-async function run(post: boolean): Promise<void> {
+async function run(): Promise<void> {
   refuseDirty("before the run");
   const head = git("rev-parse", "HEAD");
-  const pull = openPullRequestOf(git("branch", "--show-current"));
-  if (post && pull === undefined) {
-    throw new Error("this branch has no open pull request; open it first, or pass --no-post");
-  }
-  const target = pull?.base.ref ?? MAIN;
-  const base = fetched(target);
-  refuseUnless(isAncestor(base, head), `merge origin/${target} into this branch first`);
+  const base = fetched(openPullRequestOf(git("branch", "--show-current"))?.base.ref ?? MAIN);
+  refuseUnless(isAncestor(base, head), "merge the base branch into this one first");
   refuseClaudeCredit(base, head);
   const change = changeBetween(base, head);
-  const steps = stepsFor(change);
-  const tree = treeOf(head);
-  const results = await runSteps(steps, `${tree}-${base}`);
+  const results = await runSteps(stepsFor(change), head, inputHashes(head));
   refuseDirty("after the run");
   refuseUnless(git("rev-parse", "HEAD") === head, "HEAD moved during the run");
-  const report: Report = { version: 1, head, tree, base, steps: results };
-  const found = problems(report, { head, tree, base, steps });
-  refuseUnless(found.length === 0, found.join("\n"));
   stdout.write(`${head} passed ${results.length} steps\n`);
-  if (!post || pull === undefined) return;
-  const current = pullRequest(pull.number);
-  refuseUnless(current.head.sha === head, `push first: #${pull.number} is at ${current.head.sha}`);
-  setBody(pull.number, withReport(current.body ?? "", report, leftToMain(change.scope)));
-  stdout.write(`posted the report on #${pull.number}\n`);
 }
 
-function check(eventFile: string): void {
-  const { pull_request: pull } = JSON.parse(readFileSync(eventFile, "utf8")) as {
-    readonly pull_request: PullRequest;
-  };
-  refuseUnless(
-    pull.head.repo?.full_name === pull.base.repo.full_name,
-    "a fork can't vouch for its own change; a maintainer has to push it to a branch here and verify it",
-  );
-  const report = readReport(pull.body ?? "");
-  if (typeof report === "string") {
-    throw new Error(`${report}. Run \`pnpm verify\` on the pushed head.`);
+function mergeCommit(): Change {
+  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"));
+}
+
+function inOwnCheck(job: LaneJob): boolean {
+  return OWN_CHECK_LANES.includes(job.lane);
+}
+
+function lanesOf(change: Change): {
+  readonly here: ReadonlyArray<LaneJob>;
+  readonly inGroup: ReadonlyArray<LaneJob>;
+} {
+  const jobs = laneJobs(change);
+  if (env["GITHUB_EVENT_NAME"] !== "pull_request") return { here: jobs, inGroup: [] };
+  return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
+}
+
+function planLanes(outputFile: string): void {
+  const { here } = lanesOf(mergeCommit());
+  const early = here.filter((job) => job.early);
+  const built = here.filter((job) => !job.early);
+  appendFileSync(outputFile, `early=${JSON.stringify(early)}\nbuilt=${JSON.stringify(built)}\n`);
+  stdout.write(`this run needs ${here.map(({ name }) => name).join(", ") || "no tests"}\n`);
+}
+
+async function runLane(lane: string | undefined): Promise<void> {
+  const steps = stepsFor(mergeCommit()).filter((step) => step.lane === lane);
+  refuseUnless(steps.length > 0, `this change needs no ${lane} steps, so the lane shouldn't run`);
+  const head = git("rev-parse", "HEAD");
+  await runSteps(steps, head, inputHashes(head), true);
+}
+
+function check(needsJson: string): void {
+  const needs = JSON.parse(needsJson) as Readonly<Record<string, JobResult>>;
+  refuseClaudeCredit(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD^2"));
+  const change = mergeCommit();
+  const { here: jobs, inGroup } = lanesOf(change);
+  const early = jobs.some((job) => job.early);
+  const built = jobs.some((job) => !job.early);
+  const wanted = Object.entries({
+    plan: true,
+    inputs: built && needs["plan"]?.outputs?.["ready"] !== "true",
+    early,
+    built,
+  });
+  const wrong = wanted
+    .map(([job, runs]) => [job, needs[job]?.result, runs ? "success" : "skipped"] as const)
+    .filter(([, result, expected]) => result !== expected)
+    .map(([job, result, expected]) => `${job}'s result is ${result}, not ${expected}`);
+  refuseUnless(wrong.length === 0, wrong.join("\n"));
+  const names = jobs.map(({ name }) => name).join(", ") || "none";
+  stdout.write(`every job this run needs passed: ${names}\n`);
+  if (inGroup.length > 0) {
+    const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
+    stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
   }
-  const head = pull.head.sha;
-  const base = git("merge-base", `origin/${pull.base.ref}`, head);
-  refuseClaudeCredit(base, head);
-  const change = changeBetween(base, head);
-  const expected = { head, base, tree: treeOf(head), steps: stepsFor(change) };
-  const found = problems(report, expected);
-  refuseUnless(found.length === 0, `${found.join("\n")}\nRun \`pnpm verify\` again.`);
-  stdout.write(`${head} passed all ${expected.steps.length} steps its change needs\n`);
+  const later = leftToMain(change.scope);
+  if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
 }
 
-function refuseOnRedMain(mainTip: string): void {
-  const commits = git("rev-list", "--first-parent", "-n", String(MAIN_COMMITS_READ), mainTip);
-  const health = newestFinishedMainCheck(commits.split("\n"));
-  refuseUnless(
-    health === "success",
-    `main's newest finished check is ${health}. Fix main first; a PR that fixes it lands with --fixes-main`,
-  );
+interface Asked extends Candidate {
+  readonly ownCheck: Promise<string>;
 }
 
-function tryWithMain(mainTip: string): void {
-  stdout.write("main has moved since the report, so checking the merge result before landing\n");
-  refuseDirty("before the trial merge");
-  try {
-    refuseUnless(
-      succeeds("git", ["merge", "--no-commit", "--no-ff", mainTip]),
-      "main conflicts with this branch; merge it, verify and land again",
-    );
-    refuseUnless(
-      succeeds("bash", ["-c", QUICK_CHECK]),
-      "the merge with main fails lint or typecheck; merge main, fix it, verify and land again",
-    );
-  } finally {
-    git("reset", "--hard", "HEAD");
-  }
-}
-
-function land(number: number, fixesMain: boolean): void {
+function asked(number: number, mainTip: string, stopped: AbortSignal): Asked | LeftOut {
   const pull = pullRequest(number);
-  refuseUnless(pull.state === "open" && !pull.draft, `#${number} isn't open and ready`);
-  refuseUnless(pull.base.ref === MAIN, `#${number} targets ${pull.base.ref}, not ${MAIN}`);
-  refuseUnless(
-    git("rev-parse", "HEAD") === pull.head.sha,
-    `check out #${number}'s head, ${pull.head.sha}, first`,
-  );
-  const conclusion = latestCheck(pull.head.sha);
-  refuseUnless(conclusion === "success", `#${number}'s check is ${conclusion}`);
-  const mainTip = fetched(MAIN);
-  if (!fixesMain) refuseOnRedMain(mainTip);
-  if (!isAncestor(mainTip, pull.head.sha)) tryWithMain(mainTip);
-  const branchPoint = git("merge-base", mainTip, pull.head.sha);
-  refuseClaudeCredit(branchPoint, pull.head.sha);
-  const message = commitsBetween(branchPoint, pull.head.sha)
+  if (pull.state !== "open" || pull.draft) return { number, why: "isn't open and ready" };
+  if (pull.base.ref !== MAIN) return { number, why: `targets ${pull.base.ref}, not ${MAIN}` };
+  const head = pull.head.sha;
+  git("fetch", "--quiet", "origin", `refs/pull/${number}/head`);
+  if (git("rev-parse", "FETCH_HEAD") !== head) return { number, why: "was pushed to just now" };
+  if (mergedTree(mainTip, head) === null) {
+    return { number, why: `conflicts with ${MAIN}; merge ${MAIN} into it and push` };
+  }
+  const branchPoint = git("merge-base", mainTip, head);
+  const credit = claudeCredit(branchPoint, head);
+  if (credit !== undefined) return { number, why: credit };
+  const message = commitsBetween(branchPoint, head)
     .toReversed()
     .map((commit) => commit.message)
     .join("\n\n");
-  squash(number, pull.head.sha, pull.title, message);
-  stdout.write(`landed #${number}\n`);
+  return { number, head, title: pull.title, message, ownCheck: ownCheck(number, head, stopped) };
+}
+
+function say(line: string): void {
+  stdout.write(`${new Date().toISOString().slice(11, 19)} ${line}\n`);
+}
+
+async function greenMain(mainTip: string): Promise<void> {
+  for (let waited = 0; ; waited += MAIN_POLL_MS) {
+    const commits = git("rev-list", "--first-parent", "-n", String(MAIN_COMMITS_READ), mainTip);
+    const health = newestFinishedMainCheck(commits.split("\n"));
+    if (health === "success") return;
+    const refusal = `main's newest finished check is ${health}. Fix main first; a PR that fixes it lands with --fixes-main`;
+    refuseUnless(waited < MAIN_WAIT_LIMIT_MS, refusal);
+    if (waited === 0)
+      say(`main's newest finished check is ${health}; the group lands once it is green`);
+    await wait(MAIN_POLL_MS);
+    refuseUnless(fetched(MAIN) === mainTip, "main moved while the tested group waited for it");
+  }
+}
+
+async function ownFailures(
+  landings: ReadonlyArray<Candidate>,
+  all: ReadonlyArray<Asked>,
+): Promise<ReadonlyArray<LeftOut>> {
+  const checks = await Promise.all(
+    all
+      .filter(({ number }) => landings.some((landing) => landing.number === number))
+      .map(async ({ number, ownCheck: conclusion }) => ({ number, conclusion: await conclusion })),
+  );
+  return checks
+    .filter(({ conclusion }) => conclusion !== "success")
+    .map(({ number, conclusion }) => ({ number, why: `its own check: ${conclusion}` }));
+}
+
+async function land(
+  numbers: ReadonlyArray<number>,
+  fixesMain: boolean,
+  method: MergeMethod,
+): Promise<void> {
+  const leftOut: LeftOut[] = [];
+  const flaky: Flake[] = [];
+  const stopped = new AbortController();
+  let landed = 0;
+  let waiting = numbers;
+  try {
+    while (waiting.length > 0) {
+      const mainTip = fetched(MAIN);
+      const answers = waiting.map((number) => asked(number, mainTip, stopped.signal));
+      const ready = answers.filter((one): one is Asked => "head" in one);
+      leftOut.push(...answers.filter((one): one is LeftOut => "why" in one));
+      const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
+      try {
+        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes);
+        const refused = await ownFailures(group.landings, ready);
+        leftOut.push(...group.leftOut, ...refused);
+        waiting = group.later.map(({ number }) => number);
+        if (refused.length > 0) {
+          const kept = group.landings.filter(({ number }) =>
+            refused.every((one) => one.number !== number),
+          );
+          waiting = [...kept.map(({ number }) => number), ...waiting];
+          continue;
+        }
+        if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
+        const branch = {
+          tip: () => fetched(MAIN),
+          merge: ({ number, head, title, message }: Candidate) =>
+            merge(number, head, method, title, message),
+        };
+        await landBatch(REPO_ROOT, mainTip, group.landings, branch, ({ number }, commit) => {
+          landed += 1;
+          say(`landed #${number} as ${commit}`);
+        });
+      } finally {
+        tester.done();
+      }
+    }
+  } finally {
+    stopped.abort();
+  }
+  for (const { jobs, url } of flaky) {
+    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}`);
+  }
+  for (const { number, why } of leftOut) say(`left out #${number}: ${why}`);
+  refuseUnless(leftOut.length === 0, `landed ${landed} of ${numbers.length}`);
 }
 
 async function main(): Promise<void> {
   const [command, ...args] = argv.slice(2);
-  if (command === "run") return run(!args.includes("--no-post"));
-  if (command === "check") return check(env["GITHUB_EVENT_PATH"] ?? "");
-  const number = Number(args.find((arg) => /^\d+$/.test(arg)));
-  if (command === "land" && number > 0) return land(number, args.includes("--fixes-main"));
-  throw new Error("usage: cli.ts run [--no-post] | check | land <pull request> [--fixes-main]");
+  if (command === "run") return run();
+  if (command === "plan") return planLanes(env["GITHUB_OUTPUT"] ?? "/dev/null");
+  if (command === "lane") return runLane(args[0]);
+  if (command === "check") return check(env["NEEDS"] ?? "{}");
+  const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
+  if (command === "land" && numbers.length > 0) {
+    const method = args.includes("--keep-commits") ? "merge" : "squash";
+    return land([...new Set(numbers)], args.includes("--fixes-main"), method);
+  }
+  throw new Error(
+    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits]",
+  );
 }
 
 try {
