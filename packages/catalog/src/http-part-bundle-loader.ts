@@ -147,6 +147,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
         )
       : null,
     fieldStuds: cells.fieldStuds,
+    ...(cells.unseatable === undefined ? {} : { unseatable: cells.unseatable }),
   };
 }
 
