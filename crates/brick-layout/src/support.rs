@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn settling_only_what_an_edit_reaches_gives_the_verdicts_of_a_full_walk() {
+    fn settling_only_what_a_batch_of_edits_reaches_gives_the_verdicts_of_a_full_walk() {
         let mut chains = SupportChains::default();
         let mut model: HashMap<u32, (bool, Vec<u32>)> = HashMap::new();
         let mut kept: HashMap<u32, SupportVerdict> = HashMap::new();
@@ -292,34 +292,49 @@ mod tests {
             (seed >> 16) % bound
         };
         for _ in 0..4000 {
-            let node = next(40);
-            if next(5) == 0 {
-                chains.remove(node);
-                model.remove(&node);
-                kept.remove(&node);
-            } else {
-                let anchored = next(6) == 0;
-                let holders: Vec<u32> = (0..next(3)).map(|_| next(40)).collect();
-                chains.set(node, anchored, &holders);
-                let mut unique: Vec<u32> = Vec::new();
-                for h in holders {
-                    if h != node && !unique.contains(&h) {
-                        unique.push(h);
-                    }
-                }
-                model.insert(node, (anchored, unique));
+            if next(100) == 0 {
+                chains.clear();
+                model.clear();
+                kept.clear();
             }
-            let mut out = Vec::new();
-            chains.settle(&mut out);
-            for pair in out.chunks(2) {
-                let verdict = match pair[1] {
-                    0 => SupportVerdict::Held,
-                    1 => SupportVerdict::NotHeld,
-                    _ => SupportVerdict::HeldByUnheld,
-                };
-                kept.insert(pair[0], verdict);
+            for _ in 0..1 + next(4) {
+                let node = next(40);
+                if next(5) == 0 {
+                    chains.remove(node);
+                    model.remove(&node);
+                    kept.remove(&node);
+                } else {
+                    let anchored = next(6) == 0;
+                    let holders: Vec<u32> = (0..next(3)).map(|_| next(40)).collect();
+                    chains.set(node, anchored, &holders);
+                    let mut unique: Vec<u32> = Vec::new();
+                    for h in holders {
+                        if h != node && !unique.contains(&h) {
+                            unique.push(h);
+                        }
+                    }
+                    model.insert(node, (anchored, unique));
+                }
+            }
+            let before = kept.clone();
+            let mut told = HashSet::new();
+            for (node, verdict) in settled(&mut chains) {
+                assert!(told.insert(node), "{node} is told twice");
+                assert_ne!(before.get(&node), Some(&verdict), "{node} did not change");
+                kept.insert(node, verdict);
             }
             assert_eq!(kept, full(&model));
+            for node in 0..40 {
+                let mut holdees = chains.holdees(node).to_vec();
+                holdees.sort_unstable();
+                let mut standing: Vec<u32> = model
+                    .iter()
+                    .filter(|(_, (_, holders))| holders.contains(&node))
+                    .map(|(&holdee, _)| holdee)
+                    .collect();
+                standing.sort_unstable();
+                assert_eq!(holdees, standing);
+            }
         }
     }
 }

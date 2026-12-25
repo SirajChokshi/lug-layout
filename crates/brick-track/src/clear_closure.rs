@@ -385,7 +385,7 @@ struct Search {
     nodes: Vec<Node>,
     links: Vec<Link>,
     open: NodeHeap,
-    best: FxHashMap<Key, f64>,
+    best: FxHashMap<Key, Vec<(Option<u8>, f64)>>,
     final_x: f64,
     final_z: f64,
     lower_bound: f64,
@@ -443,7 +443,7 @@ impl Search {
             laid_box: [0.0; 4],
         });
         search.open.push(0, root.priority);
-        search.best.insert(root_key, 0.0);
+        search.reached(root_key, None, 0.0);
         search
     }
 
@@ -597,7 +597,9 @@ impl Search {
                         return Ok(Some(SearchEnd::Found(self.run_of(current))));
                     }
                     let key = key_of(&node.coefficients, node.heading);
-                    if self.best.get(&key).copied().unwrap_or(-1.0) < node.cost {
+                    if self.beaten(&key, node.frame, node.cost)
+                        || self.best_ending_in(&key, node.frame) < node.cost
+                    {
                         self.expanded += 1;
                         continue;
                     }
@@ -612,6 +614,27 @@ impl Search {
         }
     }
 
+    fn beaten(&self, key: &Key, frame: Option<u8>, cost: f64) -> bool {
+        self.best.get(key).is_some_and(|reached| {
+            reached
+                .iter()
+                .any(|&(ending, seen)| ending != frame && seen + SEGMENT_COST <= cost)
+        })
+    }
+
+    fn best_ending_in(&self, key: &Key, frame: Option<u8>) -> f64 {
+        self.best
+            .get(key)
+            .and_then(|reached| reached.iter().find(|&&(ending, _)| ending == frame))
+            .map_or(f64::INFINITY, |&(_, seen)| seen)
+    }
+
+    fn reached(&mut self, key: Key, frame: Option<u8>, cost: f64) {
+        let reached = self.best.entry(key).or_default();
+        reached.retain(|&(ending, _)| ending != frame);
+        reached.push((frame, cost));
+    }
+
     fn expand(&mut self, site: &Site<'_>, current: u32) -> Result<(), Halt> {
         let node = self.nodes[current as usize];
         for frame in self.next_frame..site.kit.frames.len() {
@@ -624,17 +647,16 @@ impl Search {
             let mut coefficients = node.coefficients;
             add_rotated(&piece.delta, node.heading as i32, &mut coefficients, 1.0);
             let heading = normalize_heading(node.heading as i32 + piece.turn);
-            let segment = if node.frame == Some(frame as u8) {
+            let ending = Some(frame as u8);
+            let segment = if node.frame == ending {
                 0.0
             } else {
                 SEGMENT_COST
             };
             let cost = node.cost + PIECE_COST + piece.length_ldu + segment;
             let key = key_of(&coefficients, heading);
-            if let Some(&seen) = self.best.get(&key) {
-                if seen <= cost {
-                    continue;
-                }
+            if self.beaten(&key, ending, cost) || self.best_ending_in(&key, ending) <= cost {
+                continue;
             }
             let last = site.is_final(&coefficients, heading);
             if self.piece_blocked(site, &node, frame, last)? {
@@ -652,13 +674,13 @@ impl Search {
                     pieces,
                     cost,
                     parent: Some(current),
-                    frame: Some(frame as u8),
+                    frame: ending,
                 },
             );
             if child.priority >= self.ceiling {
                 continue;
             }
-            self.best.insert(key, cost);
+            self.reached(key, ending, cost);
             let index = self.nodes.len() as u32;
             let priority = child.priority;
             let laid = &piece.boxes[node.heading];

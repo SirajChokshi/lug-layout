@@ -1,3 +1,4 @@
+mod random;
 mod worlds;
 
 use std::collections::BTreeSet;
@@ -7,7 +8,8 @@ use brick_layout::stud_lattice::{
 };
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
-use worlds::{classes, engages, Random};
+use random::Random;
+use worlds::{classes, engages};
 
 const SCENES: u64 = 3_000;
 const QUERIES: usize = 12;
