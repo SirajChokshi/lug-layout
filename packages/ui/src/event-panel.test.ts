@@ -35,9 +35,12 @@ function openPanel() {
   const { container: root, rerender } = render(panel(1));
   const details = root.querySelector("details");
   if (!details) throw new Error("the panel has no details element");
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
-  return { editor, events, details, showWorld: (world: number) => rerender(panel(world)) };
+  const fold = (open: boolean) => {
+    details.open = open;
+    fireEvent(details, new Event("toggle"));
+  };
+  fold(true);
+  return { editor, events, details, fold, showWorld: (world: number) => rerender(panel(world)) };
 }
 
 it("drops details typed for one world when another opens", () => {
@@ -51,6 +54,16 @@ it("drops details typed for one world when another opens", () => {
     title: "",
     applyDisabled: true,
   });
+});
+
+it("keeps typed details while the panel is folded", () => {
+  const { fold } = openPanel();
+  fireEvent.change(field("Title"), { target: { value: "Spring show" } });
+
+  fold(false);
+  fold(true);
+
+  expect(field("Title").value).toBe("Spring show");
 });
 
 it("applies typed details as one undo step, holds Apply while a field has an issue, and shows the stored details again after undo", () => {
