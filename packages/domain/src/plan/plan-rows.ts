@@ -36,32 +36,9 @@ export function placementLabel(kind: number, base: string, a: number, b: number)
   return `${base} at stud ${a / STUD_LDU}, ${b / STUD_LDU}`;
 }
 
-function grownInt32(
-  array: Int32Array<ArrayBuffer>,
-  length: number,
-  fill = 0,
-): Int32Array<ArrayBuffer> {
-  const grown = new Int32Array(length).fill(fill);
-  grown.set(array);
-  return grown;
-}
-
-function grownInt16(array: Int16Array<ArrayBuffer>, length: number): Int16Array<ArrayBuffer> {
-  const grown = new Int16Array(length);
-  grown.set(array);
-  return grown;
-}
-
-function grownUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> {
-  const grown = new Uint8Array(length);
-  grown.set(array);
-  return grown;
-}
-
-function grownFloat64(array: Float64Array<ArrayBuffer>, length: number): Float64Array<ArrayBuffer> {
-  const grown = new Float64Array(length);
-  grown.set(array);
-  return grown;
+function grown<T extends Int32Array | Int16Array | Uint8Array | Float64Array>(old: T, next: T): T {
+  next.set(old);
+  return next;
 }
 
 class StringTable {
@@ -95,8 +72,8 @@ export class RowList {
 
   grow(capacity: number): void {
     if (this.prev.length >= capacity) return;
-    this.prev = grownInt32(this.prev, capacity, NO_ROW);
-    this.next = grownInt32(this.next, capacity, NO_ROW);
+    this.prev = grown(this.prev, new Int32Array(capacity).fill(NO_ROW));
+    this.next = grown(this.next, new Int32Array(capacity).fill(NO_ROW));
   }
 
   clear(): void {
@@ -280,29 +257,29 @@ export class PlanRows {
   }
 
   private grow(capacity: number): void {
-    this.chunkKey = grownFloat64(this.chunkKey, capacity);
-    this.slot = grownInt32(this.slot, capacity);
-    this.ref = grownInt32(this.ref, capacity);
-    this.labelBase = grownInt32(this.labelBase, capacity);
-    this.labelKind = grownUint8(this.labelKind, capacity);
-    this.labelA = grownFloat64(this.labelA, capacity);
-    this.labelB = grownFloat64(this.labelB, capacity);
-    this.box = grownFloat64(this.box, capacity * BOX_STRIDE);
-    this.segment = grownUint8(this.segment, capacity);
-    this.source = grownInt32(this.source, capacity);
-    this.rank = grownInt32(this.rank, capacity);
-    this.boxState = grownUint8(this.boxState, capacity);
-    this.unsupported = grownUint8(this.unsupported, capacity);
-    this.clearanceNeed = grownInt16(this.clearanceNeed, capacity);
-    this.clearanceHas = grownInt16(this.clearanceHas, capacity);
-    this.raisedPieces = grownInt32(this.raisedPieces, capacity);
-    this.shape = grownInt32(this.shape, capacity, NO_PLAN_SHAPE);
-    this.facts = grownInt32(this.facts, capacity * FACT_STRIDE);
+    this.chunkKey = grown(this.chunkKey, new Float64Array(capacity));
+    this.slot = grown(this.slot, new Int32Array(capacity));
+    this.ref = grown(this.ref, new Int32Array(capacity));
+    this.labelBase = grown(this.labelBase, new Int32Array(capacity));
+    this.labelKind = grown(this.labelKind, new Uint8Array(capacity));
+    this.labelA = grown(this.labelA, new Float64Array(capacity));
+    this.labelB = grown(this.labelB, new Float64Array(capacity));
+    this.box = grown(this.box, new Float64Array(capacity * BOX_STRIDE));
+    this.segment = grown(this.segment, new Uint8Array(capacity));
+    this.source = grown(this.source, new Int32Array(capacity));
+    this.rank = grown(this.rank, new Int32Array(capacity));
+    this.boxState = grown(this.boxState, new Uint8Array(capacity));
+    this.unsupported = grown(this.unsupported, new Uint8Array(capacity));
+    this.clearanceNeed = grown(this.clearanceNeed, new Int16Array(capacity));
+    this.clearanceHas = grown(this.clearanceHas, new Int16Array(capacity));
+    this.raisedPieces = grown(this.raisedPieces, new Int32Array(capacity));
+    this.shape = grown(this.shape, new Int32Array(capacity).fill(NO_PLAN_SHAPE));
+    this.facts = grown(this.facts, new Int32Array(capacity * FACT_STRIDE));
     for (let row = this.outline.length; row < capacity; row++) this.outline.push(null);
     for (let row = this.carried.length; row < capacity; row++) this.carried.push(null);
     for (let row = this.trainBlock.length; row < capacity; row++) this.trainBlock.push(null);
     for (let row = this.meetings.length; row < capacity; row++) this.meetings.push(NO_MEETINGS);
-    this.free = grownInt32(this.free, capacity);
+    this.free = grown(this.free, new Int32Array(capacity));
     this.order.grow(capacity);
     this.capacity = capacity;
   }
@@ -311,7 +288,7 @@ export class PlanRows {
     if (index >= this.trackRows.length) {
       let length = this.trackRows.length;
       while (length <= index) length *= 2;
-      this.trackRows = grownInt32(this.trackRows, length, NO_ROW);
+      this.trackRows = grown(this.trackRows, new Int32Array(length).fill(NO_ROW));
     }
     this.trackRows[index] = row;
   }
