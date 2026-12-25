@@ -26299,6 +26299,108 @@ it("takes a user's trucks along when their table is dragged, one on its tyres on
   );
 }, 120_000);
 
+const MY_HUT = usersBricks("my-hut.ldr", [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+]);
+
+const MY_BEAM = usersBricks("my-beam.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3007.dat"]);
+
+it("leaves a user's hut on a baseplate that stays across the seam when the table under the hut is dragged, with the beam on top of the hut, and says so, moving the table alone when nothing else stands on it and a hut on the bare table when one does", async () => {
+  const { editor, backend, container } = await startSeatingEditor(new MemoryRepository());
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const hut = await importUserFile(editor, "my-hut.ldr", MY_HUT);
+  const beam = await importUserFile(editor, "my-beam.ldr", MY_BEAM);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 1280, 320);
+  await place(hut, 1120, 320);
+  await place(beam, 1120, 320);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const drag = tableDragger(editor, backend, plans, planId);
+  const state = () => ({
+    table: plans.regionView(planId).tables[0]?.surface.minX,
+    poses: layoutState(editor).poses,
+    undoDepth: editor.snapshot().history.undoDepth,
+  });
+  const start = state();
+  drag(-160, 960);
+  const alone = { ...state(), said: saidLast(outcomes) };
+  editor.undo(0);
+  await place(hut, 320, 320);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const withHut = state();
+  drag(-160, 960);
+  const moved = { ...state(), said: saidLast(outcomes) };
+
+  expect(start.poses).toHaveLength(3);
+  expect({ alone, moved }).toEqual({
+    alone: {
+      ...start,
+      table: -160,
+      undoDepth: start.undoDepth + 1,
+      said: {
+        status: "applied",
+        headline: "Moved Table 1",
+        detail: "leaves 2 models because what they stand on stays",
+      },
+    },
+    moved: {
+      table: -160,
+      poses: withHut.poses
+        .map((pose) => (pose.includes(" 320 320 ") ? shiftedLayoutPose(pose, -160, 0) : pose))
+        .toSorted(),
+      undoDepth: withHut.undoDepth + 1,
+      said: {
+        status: "applied",
+        headline: "Moved 1 table and 1 model",
+        detail: "leaves 2 models because what they stand on stays",
+      },
+    },
+  });
+}, 120_000);
+
+it("leaves a user's platform on the sleeper studs of a straight that stays across the seam when the table under it is dragged, and carries the straight that's all on that table", async () => {
+  const { editor, backend, container, frame } = await startSeatingEditor(new MemoryRepository());
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-320, 0], [320, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: -1120, minZ: -640, maxX: 160, maxZ: 640 });
+  plans.drawTable({ minX: 160, minZ: -640, maxX: 1440, maxZ: 640 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const { poses } = layoutState(editor);
+  tableDragger(editor, backend, plans, planId)(-160, 480);
+
+  expect(poses).toHaveLength(1);
+  expect({ poses: layoutState(editor).poses, said: saidLast(container.get(OUTCOMES)) }).toEqual({
+    poses,
+    said: {
+      status: "applied",
+      headline: "Moved 1 table and 1 track piece",
+      detail:
+        "leaves 1 model because what it stands on stays; opens 1 join with track that stays; my-platform.ldr no longer stands on a table",
+    },
+  });
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

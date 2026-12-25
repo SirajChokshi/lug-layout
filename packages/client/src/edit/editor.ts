@@ -3291,8 +3291,7 @@ interface EditExtra {
 }
 
 interface TableLayoutMove {
-  readonly edit: GroupEdit;
-  readonly placement: GroupPlacement;
+  readonly carried: { readonly edit: GroupEdit; readonly placement: GroupPlacement } | null;
   readonly reasons: ReadonlyArray<Reason>;
 }
 
@@ -3323,6 +3322,13 @@ const MOVE_TABLE_AND_LAYOUT: OutcomeAction = {
   done: "Moved",
 };
 const TABLE_ALONE = 'untick "Dragging a table moves what stands on it" to move the table alone';
+
+function leavesHeldBack(models: number): string {
+  return models === 1
+    ? "leaves 1 model because what it stands on stays"
+    : `leaves ${models} models because what they stand on stays`;
+}
+
 const STANDING_UNKNOWN =
   "what stands on the table isn't known until every model in this plan has been measured";
 const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
@@ -12444,11 +12450,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.restore(change.before);
       return;
     }
-    if (layout === null) {
-      this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
+    const reasons = layout?.reasons ?? [];
+    if (!layout?.carried) {
+      const alone = this.history.commit("plan", [], NO_TRACK_CHANGE, change);
+      this.show(alone, performance.now(), undefined, undefined, { changes: [], reasons });
       return;
     }
-    const { edit, placement, reasons } = layout;
+    const { edit, placement } = layout.carried;
     const requests = edit.models.flatMap(({ model }, index) => {
       const to = placement.modelPoses[index];
       return model && to ? [{ placement: model.placement, to }] : [];
@@ -12475,12 +12483,23 @@ export class Editor implements IEditor, IEditedWorld {
     const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
     const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
-    if (keys !== null && standing.length === 0) {
-      this.plans.placeTable(planId, tableId, to);
+    const carried = this.withoutHeldBack(standing);
+    const left = standing.length - carried.length;
+    const place = (layout: TableLayoutMove): void => {
+      this.tableLayout = layout;
+      try {
+        this.plans.placeTable(planId, tableId, to);
+      } finally {
+        this.tableLayout = null;
+      }
+    };
+    const heldBack = left > 0 ? [explained(leavesHeldBack(left))] : [];
+    if (keys !== null && carried.length === 0) {
+      place({ carried: null, reasons: heldBack });
       return;
     }
-    const locked = this.lockedStanding(standing);
-    const edit = keys === null || locked !== null ? null : this.groupEdit(standing, "carry");
+    const locked = this.lockedStanding(carried);
+    const edit = keys === null || locked !== null ? null : this.groupEdit(carried, "carry");
     const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
     const refusal = placement?.refusal ?? null;
     if (!edit || !placement || refusal) {
@@ -12494,10 +12513,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const opens = this.opensJoins(edit, placement);
     const leaves = this.leftJoins(edit, placement).length;
-    this.tableLayout = {
-      edit,
-      placement,
+    place({
+      carried: { edit, placement },
       reasons: [
+        ...heldBack,
         ...(opens > 0
           ? [explained(`opens ${counted(opens, "join", "joins")} with track that stays`)]
           : []),
@@ -12505,13 +12524,49 @@ export class Editor implements IEditor, IEditedWorld {
           ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
           : []),
       ],
-    };
-    try {
-      this.plans.placeTable(planId, tableId, to);
-    } finally {
-      this.tableLayout = null;
-    }
+    });
   };
+
+  private withoutHeldBack(
+    standing: ReadonlyArray<SelectionMember>,
+  ): ReadonlyArray<SelectionMember> {
+    const under = this.supportsUnder(standing);
+    const moving = new Set(under.keys());
+    let staying: number[];
+    do {
+      staying = [...moving].filter((id) => under.get(id)?.some((holder) => !moving.has(holder)));
+      for (const id of staying) moving.delete(id);
+    } while (staying.length > 0);
+    return standing.filter((member) => {
+      const id = member.kind === "model" ? this.searchIds.get(member.model.id) : undefined;
+      return id === undefined || moving.has(id);
+    });
+  }
+
+  private supportsUnder(
+    standing: ReadonlyArray<SelectionMember>,
+  ): ReadonlyMap<number, ReadonlyArray<number>> {
+    this.syncLaidTrack();
+    const carried = new Set(
+      standing.flatMap((member) => (member.kind === "track" ? [member.placement] : [])),
+    );
+    const laid = Array.from({ length: this.trackWorld.pieceCount }, (_, index) => index);
+    const track = this.pieceMembers(laid.filter((index) => !carried.has(index)));
+    const stays = new Set(this.laidSupportsOf(track).map(({ owner }) => owner));
+    const under = new Map<number, ReadonlyArray<number>>();
+    for (const member of standing) {
+      if (member.kind !== "model") continue;
+      const id = this.searchIds.get(member.model.id);
+      if (id === undefined) continue;
+      const mated = new Set<number>();
+      if (stays.size > 0) this.search.matedPartnersOf(new Set([id]), mated);
+      under.set(id, [
+        ...this.restsOn(member.model),
+        ...[...mated].filter((owner) => stays.has(owner)),
+      ]);
+    }
+    return under;
+  }
 
   private lockedStanding(standing: ReadonlyArray<SelectionMember>): string | null {
     for (const member of standing) {
