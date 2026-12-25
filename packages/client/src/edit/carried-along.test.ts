@@ -11,7 +11,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
-import { EDITOR, LAYER_SERVICE, MODEL_IMPORTER, OUTCOMES } from "../tokens.ts";
+import { EDITOR, LAYER_SERVICE, MODEL_IMPORTER, OUTCOMES, PLACEMENT_SEARCH } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import {
   BundleDirectoryFetcher,
@@ -155,6 +155,7 @@ async function builder(outsidePart?: string) {
     refusal,
     said,
     layers,
+    search: container.get(PLACEMENT_SEARCH),
   };
 }
 
@@ -368,6 +369,34 @@ it(
     expect(gesture).toMatchObject({ models: 1, riders: onPlate.length, refusal: null });
     expect(after.filter((piece) => beside.includes(piece))).toEqual(beside);
     expect(after.filter((piece) => onPlate.includes(piece))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "starts a drag of a baseplate without withdrawing each model standing on it from the search in turn",
+  async () => {
+    const { editor, imported, place, select, search } = await builder();
+    const brick = await imported("my-brick.ldr", ownModel("my-brick.ldr", BRIDGE_LINES));
+    await place(BASEPLATE, [0, 0]);
+    const withdrawn = vi.spyOn(search, "withdrawn");
+    const withdrawnAtStart = () => {
+      select(PLATE_CORNER);
+      withdrawn.mockClear();
+      editor.selectDragStart(0, 0, false);
+      const { gesture } = editor.snapshot();
+      const calls = withdrawn.mock.calls.length;
+      editor.cancelGesture();
+      return { calls, riders: gesture?.kind === "move" ? gesture.riders : null };
+    };
+    await place(brick, [-80, 0]);
+    const one = withdrawnAtStart();
+    for (const x of [0, 80, 160]) await place(brick, [x, 0]);
+    const four = withdrawnAtStart();
+
+    expect([one.riders, four.riders]).toEqual([1, 4]);
+    expect(one.calls).toBeGreaterThan(0);
+    expect(four.calls).toBe(one.calls);
   },
   TIMEOUT_MS,
 );

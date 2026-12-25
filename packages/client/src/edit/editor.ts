@@ -16101,7 +16101,9 @@ export class Editor implements IEditor, IEditedWorld {
       const id = this.searchIds.get(carrier.id);
       if (id === undefined) return;
       const touching = chosen.flatMap((model, i) =>
-        i !== j && (mates[i] ?? 0) > 0 && boxesTouch(model.box, carrier.box) ? [i] : [],
+        i !== j && (mates[i] ?? 0) > 0 && root(i) !== root(j) && boxesTouch(model.box, carrier.box)
+          ? [i]
+          : [],
       );
       if (touching.length === 0) return;
       this.search.withdrawn(new Set([id]), () => {
