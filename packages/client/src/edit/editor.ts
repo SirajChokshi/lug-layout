@@ -806,6 +806,7 @@ import type {
   KitContents,
   MemberLabels,
   MemberRecords,
+  MissingItems,
   ModelImportCredit,
   WorldImportCredit,
   ModelFileInput,
@@ -19548,8 +19549,19 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
+        missing: this.missingFrom(planId),
         labelsLeft: this.labelsAmong(models, pieces),
       },
+    };
+  }
+
+  private missingFrom(planId: string): MissingItems {
+    const inPlan = ({ x, z }: LatticePoint): boolean =>
+      this.scopeHolds({ kind: "plan", planId }, x, z);
+    return {
+      layoutPieces: this.leftOut.filter(inPlan).length,
+      placements: this.unresolved.filter(inPlan).length,
+      trackPieces: this.unresolvedTrack.map(trackRecordSpot).filter(inPlan).length,
     };
   }
 
