@@ -74,6 +74,8 @@ import {
   ASSEMBLY_ROOT,
   BomCounter,
   CandidatePoses,
+  mmRectInWorld,
+  roomRect,
   ConnectionSolver,
   MateReport,
   modelEnd,
@@ -11357,6 +11359,72 @@ describe("display stage", () => {
       stage: { minX: -480, minZ: -480, maxX: 1600, maxZ: 480 },
     });
   }, 240_000);
+});
+
+it("grows the room with a table enlarged past either of its walls in the same undo step, and leaves the room alone when the table shrinks", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  drawTable(editor, backend, [0, 0], [1280, 640]);
+  const planId = plans.activePlanId() ?? "";
+  const plan = () => {
+    const found = plans.plans().find((p) => p.id === planId);
+    if (!found) throw new Error("no plan was drawn");
+    return found;
+  };
+  const table = () => {
+    const found = plan().footprint.tables[0];
+    if (!found) throw new Error("no table was drawn");
+    return found;
+  };
+  const holds = () => {
+    const room = roomRect(plan());
+    const rect = mmRectInWorld(plan(), table().rect);
+    return (
+      rect.minX >= room.minX &&
+      rect.minZ >= room.minZ &&
+      rect.maxX <= room.maxX &&
+      rect.maxZ <= room.maxZ
+    );
+  };
+  const before = plan();
+  const start = table().rect;
+  const tableWorld = mmRectInWorld(before, start);
+  const undoBefore = editor.snapshot().history.undoDepth;
+
+  plans.updateTable(planId, table().id, { rect: { ...start, width: start.width * 4 } });
+  const far = {
+    holds: holds(),
+    room: plan().footprint.roomWidthMm,
+    undo: editor.snapshot().history.undoDepth,
+  };
+  const enlarged = table().rect;
+  plans.updateTable(planId, table().id, {
+    rect: { ...enlarged, x: enlarged.x - 3000, width: enlarged.width + 3000 },
+  });
+  const low = {
+    holds: holds(),
+    tableWorld: mmRectInWorld(plan(), table().rect),
+    undo: editor.snapshot().history.undoDepth,
+  };
+  const lowRoom = plan().footprint;
+  plans.updateTable(planId, table().id, { rect: { ...table().rect, width: start.width } });
+  const shrunk = plan().footprint;
+  editor.undo(0);
+  editor.undo(0);
+  editor.undo(0);
+  const undone = plan();
+
+  expect(far.holds).toBe(true);
+  expect(far.room).toBeGreaterThan(before.footprint.roomWidthMm);
+  expect(far.undo).toBe(undoBefore + 1);
+  expect(low.holds).toBe(true);
+  expect(low.undo).toBe(undoBefore + 2);
+  expect(low.tableWorld.maxX).toBe(
+    mmRectInWorld(before, { ...start, width: start.width * 4 }).maxX,
+  );
+  expect(low.tableWorld.minX).toBeLessThan(tableWorld.minX);
+  expect(shrunk).toEqual({ ...lowRoom, tables: shrunk.tables });
+  expect(undone).toEqual(before);
 });
 
 it("reopens a world with the tables drawn in it, its plans' limits, the active plan and a user's own model checked inside its plan, without an undo step", async () => {

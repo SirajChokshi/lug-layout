@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { PART_BUNDLE_LOADER, ASSET_FETCHER } from "@brr/catalog";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -10,6 +11,8 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlanPose } from "./placed-chunks.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const MY_SIGNAL_BOX = [
   "0 My signal box, a user's own model built from official parts",
@@ -38,6 +41,7 @@ export async function twoSignalBoxesOnATable() {
       engine: await layoutEngine(),
     }),
   );
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new AimedBackend());
   container

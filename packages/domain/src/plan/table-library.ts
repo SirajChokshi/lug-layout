@@ -2,6 +2,7 @@ import { lduFromMm } from "@brr/math";
 import { TABLE_NUMBER_MAX, tableFitsType } from "@brr/schema/world";
 import {
   regionAroundEach,
+  type BoundsGrower,
   type LduRect,
   type PlanRegion,
   type PlanTable,
@@ -215,6 +216,7 @@ export function retypedRegion(
   region: PlanRegion,
   before: ReadonlyArray<TableType>,
   after: ReadonlyArray<TableType>,
+  grow: BoundsGrower,
 ): PlanRegion {
   const tables = region.footprint.tables.map((table) =>
     table.typeId === undefined
@@ -222,7 +224,11 @@ export function retypedRegion(
       : retypedTable(table, typeOf(table, before), typeOf(table, after)),
   );
   if (tables.every((table, i) => table === region.footprint.tables[i])) return region;
-  return regionAroundEach({ ...region, footprint: { ...region.footprint, tables } }, "tables");
+  return regionAroundEach(
+    { ...region, footprint: { ...region.footprint, tables } },
+    "tables",
+    grow,
+  );
 }
 
 export function placedTableCounts(region: PlanRegion): ReadonlyMap<number, number> {
