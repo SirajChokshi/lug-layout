@@ -20,20 +20,34 @@ export interface ITableGround {
   view(): GroundView;
   subscribe(listener: () => void): () => void;
   lay(tablePlane: TablePlane): void;
+  holdEmpty(footprints: ReadonlyArray<GroundRect>): void;
   setShowGrid(show: boolean): void;
   setUnderlay(underlay: GroundUnderlay | null): void;
   topHit(ray: Float64Array): number;
   stage(): GroundRect | null;
+  emptyWorldStage(): GroundRect;
 }
 
 const STAGE_BORDER_STUDS = 8;
 const STAGE_BORDER_LDU = STAGE_BORDER_STUDS * STUD_LDU;
-const EMPTY_WORLD_STAGE: GroundRect = {
+export const TWO_CHUNKS_SQUARE: GroundRect = {
   minX: -CHUNK_LDU,
   minZ: -CHUNK_LDU,
   maxX: CHUNK_LDU,
   maxZ: CHUNK_LDU,
 };
+
+function emptyStageAround(footprints: ReadonlyArray<GroundRect>): GroundRect {
+  const bounds = new Bounds();
+  for (const { minX, minZ, maxX, maxZ } of footprints) {
+    const half = Math.max(maxX - minX, maxZ - minZ) / 2;
+    bounds.take(-half, -half, half, half);
+  }
+  const around = bounds.bordered();
+  if (around === null) return TWO_CHUNKS_SQUARE;
+  const reach = Math.max(CHUNK_LDU, around.maxX, around.maxZ);
+  return { minX: -reach, minZ: -reach, maxX: reach, maxZ: reach };
+}
 
 class Bounds {
   minX = Number.POSITIVE_INFINITY;
@@ -86,6 +100,7 @@ export class TableGround implements ITableGround {
   private state: GroundView = { showGrid: true };
   private topYLdu: number | null = null;
   private shown: GroundSettings | null = null;
+  private emptyStage: GroundRect = TWO_CHUNKS_SQUARE;
   private underlay: GroundUnderlay | null = null;
 
   constructor(
@@ -109,11 +124,15 @@ export class TableGround implements ITableGround {
     this.draw();
   }
 
+  holdEmpty(footprints: ReadonlyArray<GroundRect>): void {
+    this.emptyStage = emptyStageAround(footprints);
+    this.draw();
+  }
+
   setShowGrid(show: boolean): void {
     if (show === this.state.showGrid) return;
     this.state = { showGrid: show };
     this.draw();
-    for (const listener of this.listeners) listener();
   }
 
   setUnderlay(underlay: GroundUnderlay | null): void {
@@ -141,6 +160,10 @@ export class TableGround implements ITableGround {
     return this.shown?.table ?? null;
   }
 
+  emptyWorldStage(): GroundRect {
+    return this.emptyStage;
+  }
+
   private stageRect(): GroundRect {
     const bounds = new Bounds();
     const view = this.plans.placements();
@@ -152,7 +175,7 @@ export class TableGround implements ITableGround {
         bounds.take(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
       }
     }
-    return bounds.bordered() ?? EMPTY_WORLD_STAGE;
+    return bounds.bordered() ?? this.emptyStage;
   }
 
   private planTableHeightMm(): number | null {
@@ -178,5 +201,6 @@ export class TableGround implements ITableGround {
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;
     this.backend.setGround(settings);
+    for (const listener of this.listeners) listener();
   }
 }
