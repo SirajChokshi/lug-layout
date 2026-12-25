@@ -4,212 +4,29 @@ import {
   STUD_LDU,
   ZETA16_COEFFICIENT_COUNT,
   composePose16,
-  conjugateZeta16,
-  multiplyZeta16,
   normalizeHeading16,
-  subtractZeta16,
   zeta16,
-  zeta16ImaginarySign,
-  zeta16RealSign,
   type Pose16,
-  type Sign,
   type Zeta16,
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
-import { dyadic, type ExactRect } from "./exact-rect.ts";
 import type { OutlineRing } from "./placed-outline.ts";
-import { ALONG_X, EDGE_AXIS, EDGE_FROM, EDGE_LINE, EDGE_TO } from "./plan-table-edges.ts";
-
-interface ExactValue {
-  readonly num: bigint;
-  readonly shift: number;
-}
+import { writeNetworkPose, type KernelPlanOutline } from "../layout-kernel.ts";
+import { ALONG_X } from "./plan-table-edges.ts";
 
 const UNIT = OUTLINE_UNITS_PER_LDU;
-const UNIT_BIG = BigInt(OUTLINE_UNITS_PER_LDU);
-const ORIGIN_UNITS = BigInt(STUD_LDU) * UNIT_BIG;
+const ORIGIN_UNITS = BigInt(STUD_LDU) * BigInt(OUTLINE_UNITS_PER_LDU);
 const COS_EIGHTH = Math.sqrt(2 + Math.SQRT2) / 2;
 const COS_QUARTER = Math.SQRT1_2;
 const COS_THREE_EIGHTHS = Math.sqrt(2 - Math.SQRT2) / 2;
-const ROUNDING = 16 * Number.EPSILON;
 const SAFE_COEFFICIENT = 2 ** 50;
-const SAFE_DIFFERENCE = 2 ** 51;
-const SPLITTER = 2 ** 27 + 1;
-const UNSURE = 2;
 const HALF_ORDER = ZETA16_COEFFICIENT_COUNT;
 
-const VERTEX_FLOATS = 6;
 const AT_X = 0;
 const AT_Z = 1;
-const AT_X_ERROR = 2;
-const AT_Z_ERROR = 3;
-const AT_X_EXACT = 4;
-const AT_Z_EXACT = 5;
-const FIRST = 0;
-const SECOND = VERTEX_FLOATS;
 
-const MIN_X = 0;
-const MAX_X = 1;
-const MIN_Z = 2;
-const MAX_Z = 3;
-const PROBE_X = 4;
-const PROBE_Z = 5;
-const QUERY_VALUES = 6;
-const CORNER_X: readonly number[] = [MIN_X, MAX_X, MAX_X, MIN_X];
-const CORNER_Z: readonly number[] = [MIN_Z, MIN_Z, MAX_Z, MAX_Z];
-
-const vertices = new Float64Array(2 * VERTEX_FLOATS);
 const approximated = new Float64Array(2);
 const coefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-const queryUnits = new Float64Array(QUERY_VALUES);
-const queryErrors = new Float64Array(QUERY_VALUES);
-const queryLdu = new Float64Array(QUERY_VALUES);
-const queryExact: Array<ExactValue | null> = Array.from({ length: QUERY_VALUES }, () => null);
-const terms = new Float64Array(4);
-const expansion = new Float64Array(8);
-const UNIT_HIGH = SPLITTER * UNIT - (SPLITTER * UNIT - UNIT);
-const UNIT_LOW = UNIT - UNIT_HIGH;
-let queryHasFloats = true;
-
-function signOfTerms(count: number): Sign {
-  let size = 0;
-  for (let t = 0; t < count; t++) {
-    let q = terms[t] ?? 0;
-    for (let i = 0; i < size; i++) {
-      const e = expansion[i] ?? 0;
-      const sum = q + e;
-      const bv = sum - q;
-      const av = sum - bv;
-      expansion[i] = q - av + (e - bv);
-      q = sum;
-    }
-    expansion[size++] = q;
-  }
-  for (let i = size - 1; i >= 0; i--) {
-    const value = expansion[i] ?? 0;
-    if (value > 0) return 1;
-    if (value < 0) return -1;
-  }
-  return 0;
-}
-
-function planValue(x: bigint, z: bigint): Zeta16 {
-  return zeta16([x, 0n, 0n, 0n, z, 0n, 0n, 0n]);
-}
-
-function scaledBy(value: Zeta16, shift: number): Zeta16 {
-  const factor = 1n << BigInt(shift);
-  return zeta16(value.map((coefficient) => coefficient * factor));
-}
-
-function exactOfLdu(ldu: number): ExactValue {
-  const { mantissa, exponent } = dyadic(ldu);
-  return exponent >= 0
-    ? { num: mantissa << BigInt(exponent), shift: 0 }
-    : { num: mantissa, shift: -exponent };
-}
-
-function aligned(value: ExactValue, shift: number): bigint {
-  return value.num * UNIT_BIG * (1n << BigInt(shift - value.shift));
-}
-
-function exactQueryValue(slot: number): ExactValue {
-  const known = queryExact[slot];
-  if (known) return known;
-  const computed = exactOfLdu(queryLdu[slot] ?? Number.NaN);
-  queryExact[slot] = computed;
-  return computed;
-}
-
-function prepareQueryValue(slot: number): void {
-  const ldu = queryLdu[slot] ?? Number.NaN;
-  const units = ldu * UNIT;
-  const scaled = SPLITTER * ldu;
-  const high = scaled - (scaled - ldu);
-  const low = ldu - high;
-  queryUnits[slot] = units;
-  queryErrors[slot] =
-    low * UNIT_LOW - (units - high * UNIT_HIGH - low * UNIT_HIGH - high * UNIT_LOW);
-  queryExact[slot] = null;
-}
-
-function compareCoordinate(at: number, axis: number, slot: number): number {
-  const value = vertices[at + axis] ?? Number.NaN;
-  const error = vertices[at + AT_X_ERROR + axis] ?? Number.NaN;
-  const target = queryUnits[slot] ?? Number.NaN;
-  const targetError = queryErrors[slot] ?? Number.NaN;
-  if (vertices[at + AT_X_EXACT + axis] === 1 && targetError === 0) {
-    return value > target ? 1 : value < target ? -1 : 0;
-  }
-  const difference = value - target;
-  const bound = error + Math.abs(targetError) + ROUNDING * (Math.abs(value) + Math.abs(target));
-  if (difference > bound) return 1;
-  if (difference < -bound) return -1;
-  return UNSURE;
-}
-
-function orientFloat(a: number, b: number, xSlot: number, zSlot: number): number {
-  const ax = vertices[a + AT_X] ?? Number.NaN;
-  const az = vertices[a + AT_Z] ?? Number.NaN;
-  const bx = vertices[b + AT_X] ?? Number.NaN;
-  const bz = vertices[b + AT_Z] ?? Number.NaN;
-  const cx = queryUnits[xSlot] ?? Number.NaN;
-  const cz = queryUnits[zSlot] ?? Number.NaN;
-  const cxError = Math.abs(queryErrors[xSlot] ?? Number.NaN);
-  const czError = Math.abs(queryErrors[zSlot] ?? Number.NaN);
-  const ux = bx - ax;
-  const uz = bz - az;
-  const wx = cx - ax;
-  const wz = cz - az;
-  const integers =
-    vertices[a + AT_X_EXACT] === 1 &&
-    vertices[a + AT_Z_EXACT] === 1 &&
-    vertices[b + AT_X_EXACT] === 1 &&
-    vertices[b + AT_Z_EXACT] === 1 &&
-    cxError === 0 &&
-    czError === 0 &&
-    Number.isInteger(cx) &&
-    Number.isInteger(cz) &&
-    Math.abs(cx) < SAFE_DIFFERENCE &&
-    Math.abs(cz) < SAFE_DIFFERENCE;
-  if (integers) {
-    const first = ux * wz;
-    const second = uz * wx;
-    let scaled = SPLITTER * ux;
-    const uxHigh = scaled - (scaled - ux);
-    const uxLow = ux - uxHigh;
-    scaled = SPLITTER * wz;
-    const wzHigh = scaled - (scaled - wz);
-    const wzLow = wz - wzHigh;
-    scaled = SPLITTER * uz;
-    const uzHigh = scaled - (scaled - uz);
-    const uzLow = uz - uzHigh;
-    scaled = SPLITTER * wx;
-    const wxHigh = scaled - (scaled - wx);
-    const wxLow = wx - wxHigh;
-    terms[0] = first;
-    terms[1] = uxLow * wzLow - (first - uxHigh * wzHigh - uxLow * wzHigh - uxHigh * wzLow);
-    terms[2] = -second;
-    terms[3] = -(uzLow * wxLow - (second - uzHigh * wxHigh - uzLow * wxHigh - uzHigh * wxLow));
-    return signOfTerms(4);
-  }
-  const axError = vertices[a + AT_X_ERROR] ?? Number.NaN;
-  const azError = vertices[a + AT_Z_ERROR] ?? Number.NaN;
-  const uxError = axError + (vertices[b + AT_X_ERROR] ?? Number.NaN) + ROUNDING * Math.abs(ux);
-  const uzError = azError + (vertices[b + AT_Z_ERROR] ?? Number.NaN) + ROUNDING * Math.abs(uz);
-  const wxError = axError + cxError + ROUNDING * Math.abs(wx);
-  const wzError = azError + czError + ROUNDING * Math.abs(wz);
-  const value = ux * wz - uz * wx;
-  const bound =
-    (Math.abs(ux) + uxError) * wzError +
-    (Math.abs(wz) + wzError) * uxError +
-    (Math.abs(uz) + uzError) * wxError +
-    (Math.abs(wx) + wxError) * uzError +
-    ROUNDING * (Math.abs(ux * wz) + Math.abs(uz * wx));
-  if (value > bound) return 1;
-  if (value < -bound) return -1;
-  return UNSURE;
-}
 
 interface LinePiece {
   readonly low: bigint;
@@ -333,7 +150,6 @@ function seamNormal(heading: number, alongX: boolean): boolean {
 interface PlacedEnds {
   readonly heading: Int32Array;
   readonly coordinates: Float64Array;
-  readonly errors: Float64Array;
   readonly exact: Uint8Array;
   readonly positions: ReadonlyArray<Zeta16>;
 }
@@ -357,34 +173,7 @@ function placeEnd(placed: PlacedEnds, e: number, position: Zeta16): void {
       Number(rational * studs) +
       irrational.reduce((total, term, k) => total + term * (weights[k] ?? Number.NaN), 0);
     placed.exact[at] = exact && Number.isSafeInteger(Number(rational * studs)) ? 1 : 0;
-    placed.errors[at] =
-      placed.exact[at] === 1
-        ? 0
-        : ROUNDING *
-          (Math.abs(Number(rational * studs)) +
-            irrational.reduce((sum, t) => sum + Math.abs(t), 0));
   });
-}
-
-function endSign(ends: PlacedEnds, e: number, axis: number, ldu: number): Sign {
-  const at = 2 * e + axis;
-  const exact = ends.exact[at] === 1;
-  const apart = (ends.coordinates[at] ?? Number.NaN) - ldu;
-  const error = exact ? 0 : 2 * ((ends.errors[at] ?? Number.NaN) + ROUNDING * Math.abs(ldu));
-  if (apart > error) return 1;
-  if (exact || apart < -error) return apart < 0 ? -1 : 0;
-  const target = exactOfLdu(ldu);
-  const position = ends.positions[e];
-  if (!position) throw new RangeError(`track outline has no end ${e}`);
-  const end = scaledBy(
-    zeta16(position.map((coefficient) => coefficient * BigInt(STUD_LDU))),
-    target.shift,
-  );
-  const difference = subtractZeta16(
-    end,
-    axis === AT_X ? planValue(target.num, 0n) : planValue(0n, target.num),
-  );
-  return axis === AT_X ? zeta16RealSign(difference) : zeta16ImaginarySign(difference);
 }
 
 function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
@@ -392,7 +181,6 @@ function placedEnds(pose: Pose16, ends: ReadonlyArray<Pose16>): PlacedEnds {
   const placed: PlacedEnds = {
     heading: Int32Array.from(composed, (end) => end.heading),
     coordinates: new Float64Array(2 * ends.length),
-    errors: new Float64Array(2 * ends.length),
     exact: new Uint8Array(2 * ends.length),
     positions: composed.map((end) => end.position),
   };
@@ -418,11 +206,12 @@ export class TrackOutline {
   private readonly zPower: number;
   private readonly zSign: number;
   private placed: PlacedEnds | null = null;
+  private kernel: KernelPlanOutline | null = null;
 
   constructor(
     readonly edges: OutlineEdges,
-    private readonly pose: Pose16,
-    private readonly ends: ReadonlyArray<Pose16>,
+    readonly pose: Pose16,
+    readonly ends: ReadonlyArray<Pose16>,
   ) {
     const heading = normalizeHeading16(pose.heading);
     this.xPower = heading % HALF_ORDER;
@@ -457,46 +246,35 @@ export class TrackOutline {
     this.maxZ = Math.ceil(maxZ) + 1;
   }
 
+  kernelOutline(): KernelPlanOutline {
+    this.kernel ??= {
+      x: this.edges.x,
+      z: this.edges.z,
+      from: this.edges.from,
+      to: this.edges.to,
+      weight: this.edges.weight,
+      ends: this.ends,
+    };
+    return this.kernel;
+  }
+
+  writeKernelPiece(
+    words: Uint32Array,
+    wordAt: number,
+    floats: Float64Array,
+    floatAt: number,
+  ): void {
+    words[wordAt] = 0;
+    writeNetworkPose(words, wordAt + 1, this.pose);
+    floats[floatAt] = this.minX;
+    floats[floatAt + 1] = this.minZ;
+    floats[floatAt + 2] = this.maxX;
+    floats[floatAt + 3] = this.maxZ;
+  }
+
   private placedEnds(): PlacedEnds {
     this.placed ??= placedEnds(this.pose, this.ends);
     return this.placed;
-  }
-
-  jointOnSeam(seams: Float64Array, seam: number): boolean {
-    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-    const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-    const across = alongX ? AT_Z : AT_X;
-    const along = alongX ? AT_X : AT_Z;
-    const ends = this.placedEnds();
-    for (let e = 0; e < ends.heading.length; e++) {
-      if (!seamNormal(ends.heading[e] ?? -1, alongX)) continue;
-      const at = 2 * e;
-      if (ends.exact[at + across] !== 1 || ends.coordinates[at + across] !== line) continue;
-      if (this.endWithin(ends, e, along, seams, seam)) return true;
-    }
-    return false;
-  }
-
-  endFacingOff(edges: Float64Array, edge: number): Sign {
-    const alongX = edges[edge + EDGE_AXIS] === ALONG_X;
-    const line = edges[edge + EDGE_LINE] ?? Number.NaN;
-    const across = alongX ? AT_Z : AT_X;
-    const along = alongX ? AT_X : AT_Z;
-    const ends = this.placedEnds();
-    for (let e = 0; e < ends.heading.length; e++) {
-      const heading = ends.heading[e] ?? -1;
-      if (!seamNormal(heading, alongX)) continue;
-      const at = 2 * e;
-      if (ends.exact[at + across] !== 1 || ends.coordinates[at + across] !== line) continue;
-      if (!this.endWithin(ends, e, along, edges, edge)) continue;
-      const facing: Sign = heading === (alongX ? QUARTER_TURN_16 : 0) ? 1 : -1;
-      let behind = true;
-      for (let k = 0; k < ends.heading.length && behind; k++) {
-        behind = k === e || endSign(ends, k, across, line) === -facing;
-      }
-      if (behind) return facing;
-    }
-    return 0;
   }
 
   squareEnds(seamAxis: number): SquareEnds {
@@ -514,139 +292,13 @@ export class TrackOutline {
     return { count, across: coordinates };
   }
 
-  private endWithin(
-    ends: PlacedEnds,
-    e: number,
-    axis: number,
-    seams: Float64Array,
-    seam: number,
-  ): boolean {
-    const from = seams[seam + EDGE_FROM] ?? Number.NaN;
-    const to = seams[seam + EDGE_TO] ?? Number.NaN;
-    return endSign(ends, e, axis, from) >= 0 && endSign(ends, e, axis, to) <= 0;
-  }
-
-  meetsOpenRect(rects: Float64Array, at: number): boolean {
-    const minX = rects[at] ?? Number.NaN;
-    const minZ = rects[at + 1] ?? Number.NaN;
-    const maxX = rects[at + 2] ?? Number.NaN;
-    const maxZ = rects[at + 3] ?? Number.NaN;
-    if (!(minX < maxX && minZ < maxZ)) return false;
-    if (!(this.minX < maxX && minX < this.maxX && this.minZ < maxZ && minZ < this.maxZ)) {
-      return false;
+  private approximateLdu(i: number): void {
+    if (!this.floats) {
+      const exact = this.exactVertex(i);
+      approximated[AT_X] = zeta16RealPart(exact) / UNIT;
+      approximated[AT_Z] = zeta16ImaginaryPart(exact) / UNIT;
+      return;
     }
-    queryHasFloats = this.floats;
-    queryLdu[MIN_X] = minX;
-    queryLdu[MAX_X] = maxX;
-    queryLdu[MIN_Z] = minZ;
-    queryLdu[MAX_Z] = maxZ;
-    const probeX = minX + (maxX - minX) / 2;
-    const probeZ = minZ + (maxZ - minZ) / 2;
-    queryLdu[PROBE_X] = probeX;
-    queryLdu[PROBE_Z] = probeZ;
-    for (let slot = 0; slot < QUERY_VALUES; slot++) prepareQueryValue(slot);
-    if (!(minX < probeX && probeX < maxX && minZ < probeZ && probeZ < maxZ)) {
-      queryHasFloats = false;
-      this.setExactProbe();
-    }
-    return this.meetsQuery();
-  }
-
-  meetsExactRect(rect: ExactRect, shift: number): boolean {
-    if (!(rect.minX < rect.maxX && rect.minZ < rect.maxZ)) return false;
-    queryHasFloats = false;
-    queryExact[MIN_X] = { num: rect.minX, shift };
-    queryExact[MAX_X] = { num: rect.maxX, shift };
-    queryExact[MIN_Z] = { num: rect.minZ, shift };
-    queryExact[MAX_Z] = { num: rect.maxZ, shift };
-    this.setExactProbe();
-    return this.meetsQuery();
-  }
-
-  private setExactProbe(): void {
-    const minX = exactQueryValue(MIN_X);
-    const maxX = exactQueryValue(MAX_X);
-    const minZ = exactQueryValue(MIN_Z);
-    const maxZ = exactQueryValue(MAX_Z);
-    const xShift = Math.max(minX.shift, maxX.shift);
-    const zShift = Math.max(minZ.shift, maxZ.shift);
-    queryExact[PROBE_X] = {
-      num: (minX.num << BigInt(xShift - minX.shift)) + (maxX.num << BigInt(xShift - maxX.shift)),
-      shift: xShift + 1,
-    };
-    queryExact[PROBE_Z] = {
-      num: (minZ.num << BigInt(zShift - minZ.shift)) + (maxZ.num << BigInt(zShift - maxZ.shift)),
-      shift: zShift + 1,
-    };
-  }
-
-  private meetsQuery(): boolean {
-    const edges = this.edges;
-    for (let e = 0; e < edges.from.length; e++) {
-      const i = edges.from[e] ?? 0;
-      const j = edges.to[e] ?? 0;
-      this.place(i, FIRST);
-      this.place(j, SECOND);
-      if (this.edgeMeetsQuery(i, j)) return true;
-    }
-    return this.containsProbe();
-  }
-
-  private edgeMeetsQuery(i: number, j: number): boolean {
-    if (
-      this.coordinate(i, FIRST, AT_X, MIN_X) <= 0 &&
-      this.coordinate(j, SECOND, AT_X, MIN_X) <= 0
-    ) {
-      return false;
-    }
-    if (
-      this.coordinate(i, FIRST, AT_X, MAX_X) >= 0 &&
-      this.coordinate(j, SECOND, AT_X, MAX_X) >= 0
-    ) {
-      return false;
-    }
-    if (
-      this.coordinate(i, FIRST, AT_Z, MIN_Z) <= 0 &&
-      this.coordinate(j, SECOND, AT_Z, MIN_Z) <= 0
-    ) {
-      return false;
-    }
-    if (
-      this.coordinate(i, FIRST, AT_Z, MAX_Z) >= 0 &&
-      this.coordinate(j, SECOND, AT_Z, MAX_Z) >= 0
-    ) {
-      return false;
-    }
-    let positive = false;
-    let negative = false;
-    for (let corner = 0; corner < CORNER_X.length; corner++) {
-      const side = this.orient(i, j, CORNER_X[corner] ?? MIN_X, CORNER_Z[corner] ?? MIN_Z);
-      if (side > 0) positive = true;
-      else if (side < 0) negative = true;
-      if (positive && negative) return true;
-    }
-    return false;
-  }
-
-  private containsProbe(): boolean {
-    const edges = this.edges;
-    let winding = 0;
-    for (let e = 0; e < edges.from.length; e++) {
-      const i = edges.from[e] ?? 0;
-      const j = edges.to[e] ?? 0;
-      this.place(i, FIRST);
-      this.place(j, SECOND);
-      const aAbove = this.coordinate(i, FIRST, AT_Z, PROBE_Z) > 0;
-      const bAbove = this.coordinate(j, SECOND, AT_Z, PROBE_Z) > 0;
-      if (aAbove === bAbove) continue;
-      const side = this.orient(i, j, PROBE_X, PROBE_Z);
-      if (bAbove && side > 0) winding += edges.weight[e] ?? 0;
-      else if (aAbove && side < 0) winding -= edges.weight[e] ?? 0;
-    }
-    return winding !== 0;
-  }
-
-  private place(i: number, at: number): void {
     const origin = this.origin;
     for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) coefficients[k] = origin[k] ?? 0;
     const px = this.edges.x[i] ?? 0;
@@ -661,65 +313,12 @@ export class TrackOutline {
     const c5 = coefficients[5] ?? 0;
     const c6 = coefficients[6] ?? 0;
     const c7 = coefficients[7] ?? 0;
-    const d1 = c1 - c7;
-    const d2 = c2 - c6;
-    const d3 = c3 - c5;
-    const e1 = c1 + c7;
-    const e2 = c2 + c6;
-    const e3 = c3 + c5;
-    const xExact = this.floats && d1 === 0 && d2 === 0 && d3 === 0;
-    const zExact = this.floats && e1 === 0 && e2 === 0 && e3 === 0;
-    vertices[at + AT_X] = c0 + d1 * COS_EIGHTH + d2 * COS_QUARTER + d3 * COS_THREE_EIGHTHS;
-    vertices[at + AT_Z] = c4 + e1 * COS_THREE_EIGHTHS + e2 * COS_QUARTER + e3 * COS_EIGHTH;
-    vertices[at + AT_X_ERROR] = xExact
-      ? 0
-      : ROUNDING * (Math.abs(c0) + Math.abs(d1) + Math.abs(d2) + Math.abs(d3));
-    vertices[at + AT_Z_ERROR] = zExact
-      ? 0
-      : ROUNDING * (Math.abs(c4) + Math.abs(e1) + Math.abs(e2) + Math.abs(e3));
-    vertices[at + AT_X_EXACT] = xExact ? 1 : 0;
-    vertices[at + AT_Z_EXACT] = zExact ? 1 : 0;
-  }
-
-  private approximateLdu(i: number): void {
-    this.place(i, FIRST);
-    if (this.floats) {
-      approximated[AT_X] = (vertices[FIRST + AT_X] ?? Number.NaN) / UNIT;
-      approximated[AT_Z] = (vertices[FIRST + AT_Z] ?? Number.NaN) / UNIT;
-      return;
-    }
-    const exact = this.exactVertex(i);
-    approximated[AT_X] = zeta16RealPart(exact) / UNIT;
-    approximated[AT_Z] = zeta16ImaginaryPart(exact) / UNIT;
-  }
-
-  private coordinate(i: number, at: number, axis: number, slot: number): number {
-    if (queryHasFloats) {
-      const sign = compareCoordinate(at, axis, slot);
-      if (sign !== UNSURE) return sign;
-    }
-    const target = exactQueryValue(slot);
-    const vertex = scaledBy(this.exactVertex(i), target.shift);
-    const value =
-      axis === AT_X ? planValue(target.num * UNIT_BIG, 0n) : planValue(0n, target.num * UNIT_BIG);
-    const difference = subtractZeta16(vertex, value);
-    return axis === AT_X ? zeta16RealSign(difference) : zeta16ImaginarySign(difference);
-  }
-
-  private orient(i: number, j: number, xSlot: number, zSlot: number): number {
-    if (queryHasFloats) {
-      const sign = orientFloat(FIRST, SECOND, xSlot, zSlot);
-      if (sign !== UNSURE) return sign;
-    }
-    const cx = exactQueryValue(xSlot);
-    const cz = exactQueryValue(zSlot);
-    const shift = Math.max(cx.shift, cz.shift);
-    const a = scaledBy(this.exactVertex(i), shift);
-    const b = scaledBy(this.exactVertex(j), shift);
-    const c = planValue(aligned(cx, shift), aligned(cz, shift));
-    return zeta16ImaginarySign(
-      multiplyZeta16(conjugateZeta16(subtractZeta16(b, a)), subtractZeta16(c, a)),
-    );
+    approximated[AT_X] =
+      (c0 + (c1 - c7) * COS_EIGHTH + (c2 - c6) * COS_QUARTER + (c3 - c5) * COS_THREE_EIGHTHS) /
+      UNIT;
+    approximated[AT_Z] =
+      (c4 + (c1 + c7) * COS_THREE_EIGHTHS + (c2 + c6) * COS_QUARTER + (c3 + c5) * COS_EIGHTH) /
+      UNIT;
   }
 
   private exactVertex(i: number): Zeta16 {
@@ -729,7 +328,6 @@ export class TrackOutline {
     return zeta16(values);
   }
 }
-
 function zeta16RealPart(value: Zeta16): number {
   const [c0, c1, c2, c3, , c5, c6, c7] = value;
   return (
