@@ -21555,15 +21555,7 @@ it.each(["paste", "drag"] as const)(
 );
 
 it("my own module held across a green and a tan table plate replaces both and lays no plates around it, as the plates it would lay take one colour, and one undo puts both back", async () => {
-  const { editor, backend, frame, catalog } = await startEditor(
-    [USER_BRICK],
-    new BundleDirectoryFetcher(),
-    [USER_BRICK],
-    (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend, frame, catalog } = await startImportingEditor();
   const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
   await loadCatalogItem(catalog, TAN_BASEPLATE);
   const place = placer(editor, backend);
@@ -21713,15 +21705,9 @@ const OVER_ITS_TRACK_END = [40, 320] as const;
 const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
 
 it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
-  const { editor, backend, catalog, frame } = await startEditor(
-    [CABOOSE.slice(4)],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend, catalog, frame } = await startImportingEditor(undefined, [
+    CABOOSE.slice(4),
+  ]);
   const held = await importUserFile(editor, "my-capped-brick.ldr", MY_CAPPED_BRICK);
   const carrying = await importUserFile(
     editor,
