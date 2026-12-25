@@ -46493,6 +46493,7 @@ it("draws drags in flight, a held piece and the height readout at a drawing heig
 const VIADUCT_PLATES = 8;
 const VIADUCT_RAMP_PLATES = 2;
 const MODULE_Z = 64 * STUD;
+const MODULE_DECK_PLATES = 12;
 
 async function viaductAndModule() {
   const plan = new RecordingPlanScene();
@@ -46532,6 +46533,87 @@ it("gives the 2D plan every level raised track stands at, laid ramps and decks a
     rows: [{ text: "4 plates (12.8 mm)" }, { text: "8 plates (25.6 mm)" }],
     rampFoot: expect.anything(),
   });
+}, 180_000);
+
+it("lets a level filter in the 2D plan pick the track under a user's own viaduct module, keeps other levels out of a selection, and puts every level back when all levels show", async () => {
+  const { editor, backend, container, frame } = await viaductAndModule();
+  editor.chooseItem(null);
+  const place = placer(editor, backend);
+  await place(await milsModule(editor, MY_VIADUCT_MODULE), 0, -MODULE_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(-VIADUCT_PLATES);
+  dragTrack(editor, backend, [0, -MODULE_Z - 24 * STUD], [0, -MODULE_Z + 24 * STUD]);
+  editor.chooseItem(null);
+  const heights = container.get(PLAN_TRACK_HEIGHTS);
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(heights.levels()).not.toBeNull();
+  });
+  const chosenAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    if (!primary) return null;
+    return { kind: primary.kind, bottom: Math.round(primary.box.minY / PLATE_LDU) };
+  };
+  const underModule = () => chosenAt(0, -MODULE_Z);
+  const selectedTops = () => {
+    editor.selectAll();
+    return (editor.snapshot().selection?.members ?? []).map((member) =>
+      Math.round(member.box.maxY / PLATE_LDU),
+    );
+  };
+  const offered = heights.levels()?.rows.map((row) => row.plates);
+  const unfiltered = underModule();
+  heights.choose(0);
+  const onTable = underModule();
+  heights.choose(MODULE_DECK_PLATES);
+  const onDeck = underModule();
+  const onDeckAll = selectedTops();
+  editor.click(0, 0, 0);
+  heights.choose(VIADUCT_PLATES);
+  const brick = "my-deck-brick.ldr";
+  await chosen(
+    editor,
+    await importUserFile(
+      editor,
+      brick,
+      userRoadFile(brick, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    ),
+  );
+  editor.setPlacementMode("precise");
+  const heldOver = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return { yPlates: hover?.placement?.pose.yPlates ?? null, refusal: hover?.refusal ?? null };
+  };
+  const overNothing = await heldOver(40 * STUD, 24 * STUD);
+  const before = editor.snapshot().placements;
+  editor.click(0, 0, 0);
+  const placedOverNothing = editor.snapshot().placements - before;
+  heights.choose(MODULE_DECK_PLATES);
+  await frame();
+  const overDeck = await heldOver(0, -MODULE_Z);
+  editor.chooseItem(null);
+  heights.choose(null);
+  const restored = underModule();
+
+  expect(offered).toEqual([0, 4, VIADUCT_PLATES, MODULE_DECK_PLATES]);
+  expect(unfiltered?.kind).toBe("model");
+  expect(onTable).toEqual({ kind: "track", bottom: 0 });
+  expect(onDeck).toEqual(unfiltered);
+  expect(onDeckAll.length).toBeGreaterThan(0);
+  expect(Math.min(...onDeckAll)).toBeGreaterThan(MODULE_DECK_PLATES);
+  expect(overNothing).toEqual({
+    yPlates: VIADUCT_PLATES,
+    refusal: `Nothing on ${heights.levels()?.rows.find((row) => row.plates === VIADUCT_PLATES)?.text} under the pointer`,
+  });
+  expect(placedOverNothing).toBe(0);
+  expect(overDeck.refusal).toBeNull();
+  expect(overDeck.yPlates).toBeGreaterThan(MODULE_DECK_PLATES);
+  expect(restored).toEqual(unfiltered);
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;
@@ -46610,6 +46692,151 @@ it("refuses a train set where its body meets a model over the track and a model 
   });
 }, 180_000);
 
+const MIDDLE_PLATES = 6;
+const GANTRY_WALL_BRICKS = 12;
+const GANTRY_DECK_PLATES = GANTRY_WALL_BRICKS * 3 + 1;
+const RAILED_GANTRY = "my-railed-gantry.mpd";
+
+function railedGantry(): Uint8Array {
+  const wall = (side: number) =>
+    Array.from(
+      { length: GANTRY_WALL_BRICKS },
+      (_, k) => `1 7 ${side} ${-BRICK_LDU * (k + 1)} 0 0 0 1 0 1 0 -1 0 0 2456.dat`,
+    );
+  const roofY = -BRICK_LDU * GANTRY_WALL_BRICKS - PLATE_LDU;
+  const identity = "0 0 0 1 0 0 0 1 0 0 0 1";
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${RAILED_GANTRY}`,
+      `0 ${RAILED_GANTRY}, a user's own model`,
+      `0 Name: ${RAILED_GANTRY}`,
+      `0 Author: lug-layout test`,
+      `0 !LICENSE ${CC_BY_4}`,
+      `1 16 ${identity} gantry foot.ldr`,
+      `1 16 ${identity} gantry deck.ldr`,
+      "0 NOFILE",
+      "0 FILE gantry foot.ldr",
+      "0 Gantry foot",
+      "0 Name: gantry foot.ldr",
+      ...wall(-TUNNEL_WALL_SIDE_LDU),
+      ...wall(TUNNEL_WALL_SIDE_LDU),
+      "0 NOFILE",
+      "0 FILE gantry deck.ldr",
+      "0 Gantry deck",
+      "0 Name: gantry deck.ldr",
+      `1 72 0 ${roofY} 0 1 0 0 0 1 0 0 0 1 3027.dat`,
+      `1 16 0 ${roofY - PLATE_LDU} -480 0 0 1 0 1 0 -1 0 0 74746.dat`,
+      `1 16 0 ${roofY - PLATE_LDU} -160 0 0 1 0 1 0 -1 0 0 74746.dat`,
+      `1 16 0 ${roofY - PLATE_LDU} 160 0 0 1 0 1 0 -1 0 0 74746.dat`,
+      `1 16 0 ${roofY - PLATE_LDU} 480 0 0 1 0 1 0 -1 0 0 74746.dat`,
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+function levelEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+}
+
+async function intoPlan(
+  container: Awaited<ReturnType<typeof startEditor>>["container"],
+  frame: () => Promise<void>,
+) {
+  const heights = container.get(PLAN_TRACK_HEIGHTS);
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(heights.levels()).not.toBeNull();
+  });
+  return heights;
+}
+
+function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
+  backend.aim(4000, 4000);
+  editor.click(0, 0, 0);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const primary = editor.snapshot().selection?.primary;
+  if (!primary) return null;
+  return {
+    kind: primary.kind,
+    label: primary.kind === "child" ? primary.label : primary.kind,
+    bottom: Math.round(primary.box.minY / PLATE_LDU),
+  };
+}
+
+it("lets a train under a user's own gantry be picked on the table through a train on its deck, and picks only the gantry's parts on the chosen level", async () => {
+  const { editor, backend, container, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+    CABOOSE.slice(4),
+  ]);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await loadCatalogItem(catalog, CABOOSE);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  const place = settledPlacer(editor, backend);
+  const railed = await importUserFile(editor, RAILED_GANTRY, railedGantry());
+  await heldAlongTrack(editor, backend, frame, railed, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const step = await importUserFile(
+    editor,
+    "my-step.ldr",
+    userRoadFile("my-step.ldr", [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(step, 0, 30 * STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 50 * STUD], [16 * STUD, 50 * STUD]);
+  editor.raiseTrack(-MIDDLE_PLATES);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  const under = 20 * STUD;
+  heights.choose(GANTRY_DECK_PLATES);
+  await chosen(editor, CABOOSE);
+  backend.aim(under, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  heights.choose(0);
+  await place(LOCOMOTIVE, under, 0);
+  editor.chooseItem(null);
+  heights.choose(null);
+  const stack = pickedAt(editor, backend, under, 0);
+  heights.choose(0);
+  const underDeck = pickedAt(editor, backend, under, 0);
+  const wall = { x: 0, z: -TUNNEL_WALL_SIDE_LDU };
+  const foot = pickedAt(editor, backend, wall.x, wall.z);
+  heights.choose(GANTRY_DECK_PLATES);
+  const footAfter = editor.snapshot().selection?.primary?.kind ?? null;
+  const deck = pickedAt(editor, backend, 0, 0);
+
+  expect(editor.snapshot().trains).toHaveLength(2);
+  expect(stack?.kind).toBe("train");
+  expect(stack?.bottom).toBeGreaterThan(GANTRY_DECK_PLATES);
+  expect(underDeck?.kind).toBe("train");
+  expect(underDeck?.bottom).toBeLessThan(MIDDLE_PLATES);
+  expect(foot).toEqual({ kind: "child", label: "Gantry foot", bottom: 0 });
+  expect(footAfter).toBeNull();
+  expect(deck?.label).toBe("Gantry deck");
+}, 180_000);
+
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;
 
@@ -46625,6 +46852,351 @@ function platformFile(name: string, bricks: number, plates = 0): Uint8Array {
     ),
   ]);
 }
+
+const NEXT_PLATES = 8;
+
+function brickStackFile(name: string, bricks: number): Uint8Array {
+  return userRoadFile(
+    name,
+    Array.from(
+      { length: bricks },
+      (_, k) => `1 4 0 ${-BRICK_LDU * (k + 1)} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ),
+  );
+}
+
+it("seats a held brick on the studs of a user's own floor that ends at the chosen level, under an overhang from above, and on a tall part of that level", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const overhang = await importUserFile(
+    editor,
+    "my-overhang.ldr",
+    userRoadFile("my-overhang.ldr", [
+      ...Array.from(
+        { length: 5 },
+        (_, k) => `1 1 0 ${-BRICK_LDU * (k + 1)} 60 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+      `1 1 0 ${-BRICK_LDU * 6} 40 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 1 0 ${-BRICK_LDU * 6} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 1 0 ${-BRICK_LDU * 6} -40 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 1 0 ${-BRICK_LDU * 6} -80 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await place(floor, 0, 0);
+  await place(overhang, 0, 80);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.raiseTrack(NEXT_PLATES - MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 60 * STUD], [16 * STUD, 60 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  editor.setPlacementMode("assist");
+  await chosen(editor, brick);
+  const seatAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    const pose = hover?.placement?.pose;
+    return {
+      y: pose?.yPlates ?? null,
+      joints: hover?.placement?.joints ?? 0,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const onFloor = await seatAt(0, 0);
+  editor.chooseItem(null);
+  heights.choose(null);
+  const raisedPillar = await importUserFile(
+    editor,
+    "my-raised-pillar.ldr",
+    userRoadFile("my-raised-pillar.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 3} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ...[-100, 100].flatMap((x) => [
+        `1 4 ${x} ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+        `1 2 ${x} ${-NEXT_PLATES * PLATE_LDU - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ]),
+    ]),
+  );
+  await place(raisedPillar, 0, -12 * STUD);
+  const tallBrick = await importUserFile(
+    editor,
+    "my-tall-brick.ldr",
+    brickStackFile("my-tall-brick.ldr", 3),
+  );
+  await place(tallBrick, 12 * STUD, -12 * STUD);
+  heights.choose(MIDDLE_PLATES);
+  await chosen(editor, brick);
+  const onPillar = await seatAt(12 * STUD, -12 * STUD);
+  const besideUpper = -70;
+  const besideUpperOnLevel = await seatAt(besideUpper, -12 * STUD);
+  const tile = await importUserFile(
+    editor,
+    "my-tile.ldr",
+    userRoadFile("my-tile.ldr", ["0 !BRR FRAME ORIGIN", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 87079.dat"]),
+  );
+  await chosen(editor, tile);
+  const tileOnFloorEdge = await seatAt(30, 0);
+  const tileBesideUpperOnLevel = await seatAt(besideUpper, -12 * STUD);
+  heights.choose(null);
+  const tileBesideUpperUnfiltered = await seatAt(besideUpper, -12 * STUD);
+  await chosen(editor, brick);
+  const besideUpperUnfiltered = await seatAt(besideUpper, -12 * STUD);
+  heights.choose(NEXT_PLATES);
+  const abovePillar = await seatAt(12 * STUD, -12 * STUD);
+  heights.choose(0);
+  const tableOverDeck = await seatAt(100, -12 * STUD);
+
+  expect(onFloor).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
+  expect(onPillar).toEqual({ y: MIDDLE_PLATES + 3, joints: 8, refusal: null });
+  expect(besideUpperUnfiltered).toEqual({ y: NEXT_PLATES + 3, joints: 4, refusal: null });
+  expect(besideUpperOnLevel).toEqual({ y: MIDDLE_PLATES + 3, joints: 6, refusal: null });
+  expect(tileOnFloorEdge).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
+  expect(tileBesideUpperUnfiltered).toEqual({ y: NEXT_PLATES + 3, joints: 8, refusal: null });
+  expect(tileBesideUpperOnLevel).toEqual({ y: MIDDLE_PLATES + 3, joints: 8, refusal: null });
+  expect(abovePillar.joints).toBe(0);
+  expect(abovePillar.refusal).not.toBeNull();
+  expect(tableOverDeck.joints).toBe(0);
+  expect(tableOverDeck.refusal).not.toBeNull();
+}, 180_000);
+
+it("refuses to move a group where nothing on the chosen level lies under the pointer, and aims a held model at the top of a deck that ends at the chosen level", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  await place(floor, 0, 0);
+  await place(floor, 0, 20 * STUD);
+  await place(floor, -20 * STUD, 0);
+  await place(BASEPLATE, 30 * STUD, 0);
+  await place(brick, 0, 0);
+  await place(brick, 0, 20 * STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  boxSelect(editor, backend, [-4 * STUD, -4 * STUD], [4 * STUD, 24 * STUD]);
+  backend.aim(0, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(30 * STUD, 0);
+  editor.selectDragMove(0, 0);
+  const overNothing = editor.snapshot().gesture;
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  const overDeck = editor.snapshot().gesture;
+  editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  await chosen(editor, brick);
+  const aimed = editor as unknown as {
+    aimedYPlates(ray: Float64Array, ground: Float64Array): number;
+    readonly ray: Float64Array;
+    readonly aimedOnLevel: boolean;
+  };
+  const aimAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const y = aimed.aimedYPlates(aimed.ray, Float64Array.of(x, z));
+    return { y, onLevel: aimed.aimedOnLevel };
+  };
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(overNothing).toMatchObject({
+    kind: "move",
+    models: 2,
+    refusal: `Nothing on ${level} under the pointer`,
+  });
+  expect(overDeck).toMatchObject({ kind: "move", models: 2, refusal: null });
+  expect(aimAt(-20 * STUD, 0)).toEqual({ y: MIDDLE_PLATES, onLevel: true });
+  expect(aimAt(30 * STUD, 0)).toEqual({ y: MIDDLE_PLATES, onLevel: false });
+}, 180_000);
+
+it("refuses a group moved onto the top of a user's own part on another level, and moves it onto the table", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const tower = await importUserFile(editor, "my-tower.ldr", brickStackFile("my-tower.ldr", 4));
+  await place(brick, 0, 0);
+  await place(brick, 0, 10 * STUD);
+  await place(tower, 20 * STUD, 0);
+  await place(tower, 20 * STUD, 10 * STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(0);
+  boxSelect(editor, backend, [-3 * STUD, -2 * STUD], [3 * STUD, 12 * STUD]);
+  const moveTo = (x: number, z: number) => {
+    backend.aim(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+    return gesture;
+  };
+  const ontoTower = moveTo(20 * STUD, 0);
+  const ontoTable = moveTo(-20 * STUD, 0);
+  const table = heights.levels()?.rows.find((row) => row.plates === 0)?.text;
+
+  expect(ontoTower).toMatchObject({
+    kind: "move",
+    models: 2,
+    refusal: `Nothing on ${table} under the pointer`,
+  });
+  expect(ontoTable).toMatchObject({ kind: "move", models: 2, refusal: null });
+}, 180_000);
+
+it("refuses a deck brick moved onto a covered column whose top brick is on another level, as it refuses the same brick held there", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const step = await importUserFile(
+    editor,
+    "my-step.ldr",
+    userRoadFile("my-step.ldr", [
+      ...[1, 2, 3, 4].map((k) => `1 4 0 ${-PLATE_LDU * k} 0 1 0 0 0 1 0 0 0 1 3020.dat`),
+      `1 4 0 ${-PLATE_LDU * 4 - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const column = await importUserFile(
+    editor,
+    "my-column.ldr",
+    userRoadFile("my-column.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+      `1 2 0 ${-NEXT_PLATES * PLATE_LDU - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await place(floor, 0, 0);
+  await place(brick, 0, 0);
+  await place(step, 0, 10 * STUD);
+  await place(brick, 0, 10 * STUD);
+  await place(column, 80 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.raiseTrack(NEXT_PLATES - MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 60 * STUD], [16 * STUD, 60 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  editor.setPlacementMode("assist");
+  await chosen(editor, brick);
+  backend.aim(80 * STUD, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const held = { y: hover?.placement?.pose.yPlates ?? null, refusal: hover?.refusal ?? null };
+  editor.chooseItem(null);
+  boxSelect(editor, backend, [-3 * STUD, -2 * STUD], [3 * STUD, 2 * STUD]);
+  backend.aim(0, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(80 * STUD, 0);
+  editor.selectDragMove(0, 0);
+  const moved = editor.snapshot().gesture;
+  editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(held.refusal).not.toBeNull();
+  expect(moved).toMatchObject({
+    kind: "move",
+    models: 1,
+    refusal: `Nothing on ${level} under the pointer`,
+  });
+}, 180_000);
+
+it("refuses a pair lifted onto a deck brick when its trailing member straddles its partner's old spot and a plate on another level", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const floorWide = await importUserFile(
+    editor,
+    "my-floor-wide.ldr",
+    userRoadFile(
+      "my-floor-wide.ldr",
+      [-1, 1].flatMap((dz) => [
+        `1 4 0 ${-BRICK_LDU} ${dz * 20} 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 0 ${-BRICK_LDU * 2} ${dz * 20} 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ]),
+    ),
+  );
+  const column = await importUserFile(
+    editor,
+    "my-small-column.ldr",
+    userRoadFile("my-small-column.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+      `1 2 0 ${-BRICK_LDU * 2 - PLATE_LDU * 3} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+    ]),
+  );
+  await place(floorWide, 0, 0);
+  await place(brick, 0, -STUD);
+  await place(brick, 0, STUD);
+  await place(floor, 0, -3 * STUD);
+  await place(brick, 0, -3 * STUD);
+  await place(column, 3 * STUD, -STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.raiseTrack(NEXT_PLATES - MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 60 * STUD], [16 * STUD, 60 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  boxSelect(editor, backend, [-2.5 * STUD, -2.2 * STUD], [2.5 * STUD, 2.2 * STUD]);
+  backend.aim(0, -STUD);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(2 * STUD, -3 * STUD);
+  editor.selectDragMove(0, 0);
+  const moved = editor.snapshot().gesture;
+  editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(moved).toMatchObject({
+    kind: "move",
+    models: 2,
+    refusal: `Nothing on ${level} under the pointer`,
+  });
+}, 180_000);
 
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
   const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [

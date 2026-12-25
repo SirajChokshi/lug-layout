@@ -97,6 +97,7 @@ export interface PlacementHost<Group> {
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   unseatableRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
+  levelRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
@@ -610,7 +611,12 @@ export class PlacementQuery<Group> {
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
     const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
-    const blocked = joining ? null : offeredBlocked;
+    const levelled = joining
+      ? null
+      : hit === null || lifting
+        ? this.host.levelRefusal(placeable, pose)
+        : null;
+    const blocked = joining ? null : (offeredBlocked ?? levelled);
     const seam = this.host.seam(connected, pose, null);
     const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
     this.shownShapesWait = shapesWait;
@@ -618,8 +624,8 @@ export class PlacementQuery<Group> {
     this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
-      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
-      hit: joining || lifting ? null : hit,
+      accepted: joining !== null || ((lifting || choice.accepted) && blocked === null),
+      hit: joining || lifting || blocked !== null ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -648,9 +654,11 @@ export class PlacementQuery<Group> {
         : (this.host.unseatableRefusal(placeable, pose) ??
           this.host.unseatableRefusal(placeable, this.pick));
     this.shownReason =
-      joining || lifting
+      joining || (lifting && blocked === null)
         ? null
-        : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
+        : levelled !== null && !shapesWait
+          ? levelled
+          : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
     return shown.magnetised ? shown : null;
   }
 
