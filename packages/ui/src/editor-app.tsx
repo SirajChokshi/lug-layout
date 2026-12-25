@@ -660,6 +660,10 @@ function EditorShell({
             camera={camera}
             snapshot={snapshot}
             compact={layout !== "wide"}
+            riding={
+              playSnapshot.status === "running" &&
+              (playSnapshot.camera === "chase" || playSnapshot.camera === "cab")
+            }
             showcaseOn={showcaseOn}
             onShowcaseCommand={runShowcase}
           />
