@@ -184,6 +184,7 @@ export interface LegendEntry {
 export const PAPER_COMMENT_LINES = 4;
 const COMMENT_TITLE = "Notes, continued";
 const COMMENT_POINTER = `(more under "${COMMENT_TITLE}")`;
+const COMMENT_ON_FIRST_POINTER = `(more under "${COMMENT_TITLE}", with the first sheet)`;
 const SHOWN_PROBLEMS = 8;
 const NOTE_INDENT = "  ";
 const LEFT_OFF_TITLE = "Left off this sheet";
@@ -223,6 +224,7 @@ export class SheetBlocks {
   constructor(
     private readonly typeface: ISheetTypeface,
     private readonly type: SheetType = SheetType.ACTUAL,
+    private readonly continuesComment = true,
   ) {
     this.titleStyle = type.style(TITLE_MM, { bold: true });
     this.textStyle = type.style(TEXT_MM);
@@ -252,12 +254,14 @@ export class SheetBlocks {
       widthMm,
       line.flows === true ? most : Number.POSITIVE_INFINITY,
     );
-    return rest === "" ? lines : [...lines, COMMENT_POINTER];
+    return rest === ""
+      ? lines
+      : [...lines, this.continuesComment ? COMMENT_POINTER : COMMENT_ON_FIRST_POINTER];
   }
 
   commentRest(sheet: PlanSheet, titleWidthMm: number): string {
     const comment = commentText(sheet);
-    return comment === null
+    return comment === null || !this.continuesComment
       ? ""
       : this.flowed(comment, this.type.smallMm, titleWidthMm, PAPER_COMMENT_LINES).rest;
   }

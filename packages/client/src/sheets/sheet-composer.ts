@@ -98,12 +98,13 @@ class SheetJob {
     readonly selection: SheetSelection,
     readonly type: SheetType,
     typeface: ISheetTypeface,
+    first: boolean,
   ) {
     this.sheet = view.sheet;
     this.table = view.table;
     this.layers = new Set(selection.layers);
     this.heights = selection.content === "tables" ? new TableHeights(view.sheet.tables) : null;
-    this.blocks = new SheetBlocks(typeface, type);
+    this.blocks = new SheetBlocks(typeface, type, first);
     this.drawing = { type, heights: this.heights, crop: view.crop };
   }
 
@@ -465,7 +466,7 @@ export class SheetComposer implements ISheetComposer {
 
   private jobs(sheet: PlanSheet, selection: SheetSelection, type: SheetType): SheetJob[] {
     return areaViews(sheet, selection.area).map(
-      (view) => new SheetJob(view, selection, type, this.typeface),
+      (view, i) => new SheetJob(view, selection, type, this.typeface, i === 0),
     );
   }
 

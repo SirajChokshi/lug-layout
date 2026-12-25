@@ -41,7 +41,7 @@ import {
 import { DrawBounds } from "./draw-bounds.ts";
 import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
-import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
+import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, areaViews } from "./sheet-areas.ts";
 import { SheetType } from "./sheet-type.ts";
 
 const container = new Container();
@@ -1125,6 +1125,10 @@ describe("print notes on a table's own sheet", () => {
   });
 });
 
+function middleOf(rect: LduRect): Point {
+  return [(rect.minX + rect.maxX) / 2, (rect.minZ + rect.maxZ) / 2];
+}
+
 function noteZone(name: string, rect: LduRect): PlanSheet["notes"][number] {
   return {
     kind: "zone",
@@ -1252,6 +1256,40 @@ describe("print notes on the room's sheet", () => {
     }).toEqual({ apart: true, inZone: true, labelAt: drawnBox([label], "CASTLE") });
   });
 
+  it("leaves a zone and a label in the notch of an L-shaped venue off the room's sheet, and keeps the ones on its floor", () => {
+    const { minX, minZ, maxX, maxZ } = room;
+    const [midX, midZ] = [(minX + maxX) / 2, (minZ + maxZ) / 2];
+    const notch: LduRect = {
+      minX: midX + 200,
+      minZ: midZ + 200,
+      maxX: maxX - 200,
+      maxZ: maxZ - 200,
+    };
+    const floor: LduRect = { ...notch, minX: minX + 200, maxX: midX - 200 };
+    const [view] = areaViews(
+      {
+        ...SHEET,
+        rooms: [
+          { minX, minZ, maxX, maxZ: midZ },
+          { minX, minZ: midZ, maxX: midX, maxZ },
+        ],
+        notes: [
+          noteZone("Outside", notch),
+          noteLabel("Car park", ...middleOf(notch), 200),
+          noteZone("Yard", floor),
+          noteLabel("Crew", ...middleOf(floor), 200),
+        ],
+      },
+      { kind: "room" },
+    );
+
+    expect(
+      view?.sheet.notes.map((note) =>
+        note.kind === "text" ? note.text : note.kind === "zone" ? note.name : note.kind,
+      ),
+    ).toEqual(["Yard", "Crew"]);
+  });
+
   it("centres each label on its stud, as the canvas does, level or turned upright, at its own size or raised to the smallest readable one", () => {
     const middle: Point = [room.minX + 3600, room.minZ + 1500];
     const spots: ReadonlyArray<readonly [number, number]> = [
@@ -1348,6 +1386,25 @@ describe("a user's own words in a PDF", () => {
 
     expect(apart?.notes).toEqual([]);
     expect(apart?.pages).toEqual(whole?.pages);
+  });
+
+  it("prints a long comment's continuation once in a document of table setup sheets, with the other sheets pointing to the first", () => {
+    const comment = Array.from({ length: 400 }, (_, i) => `w${i + 100}`).join(" ");
+    const pages = composer.compose(
+      { ...SHEET, event: { ...NOBODY, comment } },
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      { ...WHOLE_PLAN_SELECTION, area: { kind: "each-table" } },
+    ).pages;
+    const texts = pages.flatMap((page) =>
+      walk(page.items).flatMap(({ item }) => (item.kind === "text" ? [item.text] : [])),
+    );
+
+    expect(SHEET.tables.length).toBeGreaterThan(1);
+    expect({
+      endings: texts.filter((line) => line.endsWith("w499")).length,
+      here: texts.filter((line) => line === '(more under "Notes, continued")').length,
+      first: texts.filter((line) => line.endsWith("with the first sheet)")).length,
+    }).toEqual({ endings: 1, here: 1, first: SHEET.tables.length - 1 });
   });
 
   it("prints the longest comment the app takes whole, in order and inside the margins, on every paper, with the plan drawn no smaller than one step below a short comment's", () => {

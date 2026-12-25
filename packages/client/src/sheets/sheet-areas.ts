@@ -247,6 +247,14 @@ function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   );
 }
 
+function notesInRoom(sheet: PlanSheet): PlanSheet["notes"] {
+  const rooms = sheet.rooms.filter(finite);
+  const floors = rooms.length > 0 ? rooms : [sheet.room].filter(finite);
+  if (floors.length === 0) return sheet.notes;
+  const inside = new Set(floors.flatMap((floor) => notesOver(sheet, floor)));
+  return sheet.notes.filter((note) => inside.has(note));
+}
+
 function venueOver(
   sheet: PlanSheet,
   crop: LduRect | null,
@@ -295,7 +303,7 @@ function tablesView(sheet: PlanSheet): AreaView {
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
   const tables = sheet.tables.filter((table) => finite(table.surface));
-  const inRoom = notesOver(sheet, finite(sheet.room) ? sheet.room : null);
+  const inRoom = notesInRoom(sheet);
   const whole: AreaView = { sheet: { ...sheet, notes: inRoom }, crop: null, table: null };
   switch (area.kind) {
     case "room":
