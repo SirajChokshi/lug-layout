@@ -1,19 +1,6 @@
-import v1Manifest from "../../../test-fixtures/world-schema/v1/manifest.json" with { type: "json" };
-import v1ShardWest from "../../../test-fixtures/world-schema/v1/shards/-1_0.json" with { type: "json" };
-import v1Shard from "../../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
-import migratedManifest from "../../../test-fixtures/world-schema/v1-migrated/manifest.json" with { type: "json" };
-import migratedShardWest from "../../../test-fixtures/world-schema/v1-migrated/shards/-1_0.json" with { type: "json" };
-import migratedShard from "../../../test-fixtures/world-schema/v1-migrated/shards/0_0.json" with { type: "json" };
-import richManifest from "../../../test-fixtures/world-schema/v2/manifest.json" with { type: "json" };
-import richNotesWest from "../../../test-fixtures/world-schema/v2/notes/-1_0.json" with { type: "json" };
-import richNotes from "../../../test-fixtures/world-schema/v2/notes/0_0.json" with { type: "json" };
-import richShard from "../../../test-fixtures/world-schema/v2/shards/0_0.json" with { type: "json" };
-import richManifestV3 from "../../../test-fixtures/world-schema/v3/manifest.json" with { type: "json" };
-import richShardV3 from "../../../test-fixtures/world-schema/v3/shards/0_0.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
 import {
-  CREDITS_FILE,
   MANIFEST_FILE,
   NoteShardV2,
   WorldHeader,
@@ -25,7 +12,6 @@ import {
   noteShards,
   readWorldFiles,
   shardEntry,
-  worldArchiveFiles,
   worldHeader,
   worldManifest,
   worldNotes,
@@ -35,49 +21,7 @@ import {
   type PlacementRecordV2,
   type TrackRecordV2,
 } from "./index.ts";
-
-function filesOf(entries: Readonly<Record<string, unknown>>): Map<string, string> {
-  return new Map(Object.entries(entries).map(([name, json]) => [name, canonicalJson(json)]));
-}
-
-const V1 = filesOf({
-  [MANIFEST_FILE]: v1Manifest,
-  "shards/-1_0.json": v1ShardWest,
-  "shards/0_0.json": v1Shard,
-});
-
-const MIGRATED = filesOf({
-  [MANIFEST_FILE]: migratedManifest,
-  "shards/-1_0.json": migratedShardWest,
-  "shards/0_0.json": migratedShard,
-});
-
-const RICH = filesOf({
-  [MANIFEST_FILE]: richManifest,
-  "shards/0_0.json": richShard,
-  "notes/-1_0.json": richNotesWest,
-  "notes/0_0.json": richNotes,
-});
-
-const RICH_WRITTEN = filesOf({
-  [MANIFEST_FILE]: richManifestV3,
-  "shards/0_0.json": richShardV3,
-  "notes/-1_0.json": richNotesWest,
-  "notes/0_0.json": richNotes,
-});
-
-function readOk(files: ReadonlyMap<string, string>) {
-  const read = readWorldFiles(files);
-  if (!read.ok) throw new Error(read.issues.map((i) => `${i.path} ${i.message}`).join("; "));
-  return read.value;
-}
-
-function written(world: ReturnType<typeof readOk>): Map<string, string> {
-  const files = worldArchiveFiles({ ...world, credits: "credits" });
-  return new Map(
-    files.flatMap((file) => (file.name === CREDITS_FILE ? [] : [[file.name, file.text]])),
-  );
-}
+import { MIGRATED, RICH_V2, RICH_V3, V1, readOk, written } from "./world-files.test-support.ts";
 
 function jsonOf(files: ReadonlyMap<string, string>, name: string): Record<string, unknown> {
   return JSON.parse(files.get(name) ?? "{}");
@@ -107,7 +51,7 @@ function replaced(list: ReadonlyArray<Json>, index: number, patch: Json): Json[]
   return list.map((row, i) => (i === index ? { ...row, ...patch } : row));
 }
 
-const RICH_MANIFEST = jsonOf(RICH, MANIFEST_FILE);
+const RICH_MANIFEST = jsonOf(RICH_V2, MANIFEST_FILE);
 const YARD_SHEET: Json = {
   name: "Yard plan",
   content: "placements",
@@ -129,8 +73,8 @@ const TRAIN: Json = {
   reversed: false,
   offsetLdu: 0,
 };
-const RICH_SHARD = jsonOf(RICH, "shards/0_0.json");
-const RICH_NOTES = jsonOf(RICH, "notes/0_0.json");
+const RICH_SHARD = jsonOf(RICH_V2, "shards/0_0.json");
+const RICH_NOTES = jsonOf(RICH_V2, "notes/0_0.json");
 const LAYERS = rows(RICH_MANIFEST, "layers");
 const PLANS = rows(RICH_MANIFEST, "plans");
 const NOTE_SHARD_ENTRIES = rows(RICH_MANIFEST, "noteShards");
@@ -219,8 +163,8 @@ describe("world schema v2", () => {
   });
 
   it("reads a world using every document field and writes it as the current golden, byte for byte", () => {
-    const world = readOk(RICH);
-    expect(written(world)).toEqual(RICH_WRITTEN);
+    const world = readOk(RICH_V2);
+    expect(written(world)).toEqual(RICH_V3);
     expect(world.manifest.layers.map((layer) => layer.kind)).toEqual([
       "parts",
       "parts",
@@ -250,7 +194,11 @@ describe("world schema v2", () => {
     ],
     ["a schema version this app never wrote", 0, "must be 1, 2 or 3"],
   ])("refuses a world with %s before reading anything else", (_name, schemaVersion, message) => {
-    const files = withJson(RICH, MANIFEST_FILE, (json) => ({ ...json, schemaVersion, layers: [] }));
+    const files = withJson(RICH_V2, MANIFEST_FILE, (json) => ({
+      ...json,
+      schemaVersion,
+      layers: [],
+    }));
     expect(readWorldFiles(files)).toEqual({
       ok: false,
       issues: [{ path: `${MANIFEST_FILE}.schemaVersion`, message }],
@@ -688,19 +636,19 @@ describe("world schema v2", () => {
   it.each([
     [
       "a placement on a layer the manifest doesn't list",
-      withJson(RICH, "shards/0_0.json", () => placementWith({ layer: 7 })),
+      withJson(RICH_V2, "shards/0_0.json", () => placementWith({ layer: 7 })),
       "shards/0_0.json.placements.0.layer",
       "names layer 7, which the manifest doesn't list",
     ],
     [
       "a placement on a notes layer",
-      withJson(RICH, "shards/0_0.json", () => placementWith({ layer: 2 })),
+      withJson(RICH_V2, "shards/0_0.json", () => placementWith({ layer: 2 })),
       "shards/0_0.json.placements.0.layer",
       "names layer 2, a notes layer, not a parts one",
     ],
     [
       "a track piece owned by a contributor the manifest doesn't list",
-      withJson(RICH, "shards/0_0.json", (shard) => ({
+      withJson(RICH_V2, "shards/0_0.json", (shard) => ({
         ...shard,
         track: replaced(rows(shard, "track"), 0, { owner: 9 }),
       })),
@@ -709,31 +657,31 @@ describe("world schema v2", () => {
     ],
     [
       "a placement in a group the manifest doesn't list",
-      withJson(RICH, "shards/0_0.json", () => placementWith({ group: 5 })),
+      withJson(RICH_V2, "shards/0_0.json", () => placementWith({ group: 5 })),
       "shards/0_0.json.placements.0.group",
       "names group 5, which the manifest doesn't list",
     ],
     [
       "a note on a parts layer",
-      withJson(RICH, "notes/0_0.json", () => noteWith(0, { layer: 3 })),
+      withJson(RICH_V2, "notes/0_0.json", () => noteWith(0, { layer: 3 })),
       "notes/0_0.json.notes.0.layer",
       "names layer 3, a parts layer, not a notes one",
     ],
     [
       "note indices that skip one",
-      withJson(RICH, "notes/0_0.json", () => noteWith(0, { index: 4 })),
+      withJson(RICH_V2, "notes/0_0.json", () => noteWith(0, { index: 4 })),
       MANIFEST_FILE,
       "the note shards' note indices must run 0, 1, 2, … once each",
     ],
     [
       "a note shard the manifest lists but the archive lacks",
-      new Map([...RICH].filter(([name]) => name !== "notes/-1_0.json")),
+      new Map([...RICH_V2].filter(([name]) => name !== "notes/-1_0.json")),
       "notes/-1_0.json",
       "is listed in the manifest but missing",
     ],
     [
       "a note shard the manifest doesn't list",
-      new Map([...RICH, ["notes/9_9.json", RICH.get("notes/-1_0.json") ?? ""]]),
+      new Map([...RICH_V2, ["notes/9_9.json", RICH_V2.get("notes/-1_0.json") ?? ""]]),
       "notes/9_9.json",
       "is not part of a world",
     ],
@@ -743,7 +691,7 @@ describe("world schema v2", () => {
   });
 
   describe("canonical writing", () => {
-    const world = readOk(RICH);
+    const world = readOk(RICH_V2);
     const placements: PlacementRecordV2[] = world.shards.flatMap((shard) => shard.placements);
     const track: TrackRecordV2[] = worldTrack(world.shards);
     const notes: NoteRecordV2[] = worldNotes(world.notes);
@@ -764,9 +712,7 @@ describe("world schema v2", () => {
     }
 
     it("writes the same bytes whatever order the records arrive in", () => {
-      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(
-        RICH_WRITTEN,
-      );
+      expect(archive(backwards(placements), backwards(track), backwards(notes))).toEqual(RICH_V3);
     });
 
     it("writes a zone outline from its lowest corner, counter-clockwise, however it was drawn", () => {
@@ -797,7 +743,7 @@ describe("world schema v2", () => {
           ...zone,
           outline: outline.map(([x, z]) => [x ?? 0, z ?? 0]),
         };
-        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH_WRITTEN);
+        expect(archive(placements, track, [redrawn, ...notes.slice(1)])).toEqual(RICH_V3);
       }
     });
 
@@ -806,7 +752,7 @@ describe("world schema v2", () => {
       expect(decode(WorldHeader, header).ok).toBe(true);
       expect(
         canonicalJson(worldManifest(header, world.manifest.shards, world.manifest.noteShards)),
-      ).toBe(RICH.get(MANIFEST_FILE));
+      ).toBe(RICH_V2.get(MANIFEST_FILE));
     });
   });
 });
