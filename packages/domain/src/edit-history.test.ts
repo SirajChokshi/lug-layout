@@ -16,7 +16,7 @@ import {
   type GroupTagged,
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
-import { ConsistLayout, namedConsist } from "./rail/consist-layout.ts";
+import { ConsistLayout, namedConsist, type ConsistPose } from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
 
 function livePlacements(world: World): string[] {
@@ -658,6 +658,34 @@ describe("EditHistory", () => {
     ).toThrow(/not a layer id/u);
     expect(livePlacements(world)).toEqual(before);
     expect(history.undoDepth).toBe(1);
+  });
+
+  it("refuses a train pose that can't stand, keeping the train, the undo steps and the redo steps", () => {
+    const trains = new ConsistLayout();
+    const history = new EditHistory(new World(), trains);
+    const pose: ConsistPose = {
+      refId: 3,
+      colorId: 1,
+      leadReversed: false,
+      anchor: {
+        track: { kind: "laid", piece: 2, placement: POSE16_IDENTITY, yPlates: 0 },
+        route: 0,
+        reversed: false,
+        offsetLdu: 40,
+      },
+      coupled: [],
+    };
+    const consist = history.placeConsist(pose).consists[0]?.consist;
+    if (!consist) throw new Error("the train wasn't placed");
+    history.placeConsist({ ...pose, refId: 4 });
+    history.undo();
+    const betweenLdu = { ...pose, anchor: { ...pose.anchor, offsetLdu: 0.5 } };
+
+    expect(() => history.replaceConsist(consist, betweenLdu, "move")).toThrow(RangeError);
+    expect(() => history.placeConsist(betweenLdu)).toThrow(RangeError);
+    expect(trains.consists().map((handle) => handle.pose)).toEqual([pose]);
+    expect({ undo: history.undoDepth, redo: history.redoDepth }).toEqual({ undo: 1, redo: 1 });
+    expect(history.removeConsist(consist).consists[0]?.from).toEqual(pose);
   });
 
   it("refuses placements it does not hold in the world", () => {
