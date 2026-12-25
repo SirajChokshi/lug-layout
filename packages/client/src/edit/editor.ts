@@ -16621,16 +16621,36 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
+    if (this.cancelledUnfinished()) return;
     const next = this.history.nextUndo();
     const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
     if (this.historyStepBlocked(UNDO, next, empty)) return;
-    this.replay(this.history.undo(), eventTimeMs, "undo");
+    this.replay(eventTimeMs, "undo");
   }
 
   redo(eventTimeMs: number): void {
+    if (this.cancelledUnfinished()) return;
     const next = this.history.nextRedo();
     if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
-    this.replay(this.history.redo(), eventTimeMs, "redo");
+    this.replay(eventTimeMs, "redo");
+  }
+
+  private cancelledUnfinished(): boolean {
+    const { fillTool, measure, tables } = this;
+    if (measure?.drafting || tables?.dragging) {
+      measure?.cancel();
+      tables?.cancel();
+      this.showGuides();
+      return true;
+    }
+    const unfinished =
+      this.gesture !== null ||
+      this.queuedGroup !== null ||
+      this.railDragging ||
+      (fillTool?.drafting === true && !fillTool.cancelled) ||
+      (this.notes.view().noteTool?.draft ?? null) !== null;
+    if (unfinished) this.cancelGesture();
+    return unfinished;
   }
 
   private historyStepBlocked(
@@ -16652,9 +16672,10 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
-    if (!edit) return;
+  private replay(eventTimeMs: number, direction: ReplayDirection): void {
     this.cancelGesture();
+    const edit = direction === "undo" ? this.history.undo() : this.history.redo();
+    if (!edit) return;
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const { added } = this.show(edit, eventTimeMs);
     if (this.tracks.holding()) this.showHeldPiece();

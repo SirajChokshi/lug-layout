@@ -1461,6 +1461,10 @@ function selectModeBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.mode === "select" ? null : refused(REASON.notSelecting);
 }
 
+function unfinished({ gesture, fillDraft, noteTool }: EditorSnapshot): boolean {
+  return gesture !== null || fillDraft !== null || (noteTool?.draft ?? null) !== null;
+}
+
 export function commandBlocker(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -1556,6 +1560,7 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (unfinished(snapshot)) return null;
       return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));

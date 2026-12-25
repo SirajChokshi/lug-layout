@@ -27745,6 +27745,103 @@ describe("selection groups", () => {
     );
   }, 120_000);
 
+  it.each(["drag", "paste", "box"] as const)(
+    "only cancels an unfinished %s of a user's model on Ctrl+Z or redo, undoing and redoing nothing, and the next one walks the history",
+    async (kind) => {
+      const { editor, backend } = await rowBesideBaseplate();
+      const place = placer(editor, backend);
+      await place(BASEPLATE, 0, 0);
+      await place(HELD_ROW, 1280, 0);
+      selectAt(editor, backend, 1280, 0);
+      const placed = posesOf(editor);
+      dragGroup(editor, backend, [1280, 0], [1280, 1000]);
+      const moved = posesOf(editor);
+      const begin = () => {
+        selectAt(editor, backend, 1280, 1000);
+        if (kind === "paste") {
+          editor.copySelection();
+          editor.pasteClipboard();
+        } else {
+          backend.aim(kind === "box" ? 640 : 1280, 1000);
+          editor.selectDragStart(0, 0, false);
+        }
+        backend.aim(1600, 1400);
+        editor.pointerMove(0, 0);
+        editor.selectDragMove(0, 0);
+        return editor.snapshot().gesture?.kind;
+      };
+      const settle = () => {
+        const cancelled = editor.snapshot().gesture;
+        editor.selectDragEnd(0, 0, 0);
+        return { cancelled, poses: posesOf(editor), selected: selectedItems(editor) };
+      };
+
+      const held = begin();
+      editor.undo(0);
+      const undoneMidway = settle();
+      editor.undo(0);
+      const undone = posesOf(editor);
+      editor.redo(0);
+      const redone = posesOf(editor);
+      dragGroup(editor, backend, [1280, 1000], [1280, 2000]);
+      editor.undo(0);
+      begin();
+      editor.redo(0);
+      const redoneMidway = settle();
+
+      const kept = { cancelled: null, poses: moved, selected: [HELD_ROW] };
+      expect({ held, undoneMidway, undone, redone, redoneMidway }).toEqual({
+        held: kind === "drag" ? "move" : kind,
+        undoneMidway: kept,
+        undone: placed,
+        redone: moved,
+        redoneMidway: kept,
+      });
+      expect(editor.snapshot().history.redo).not.toBeNull();
+    },
+    120_000,
+  );
+
+  it("cancels a paste of a user's model on Ctrl+Z in a world with nothing to undo", async () => {
+    const { editor, backend } = await rowBesideBaseplate();
+    await placer(editor, backend)(HELD_ROW, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    editor.copySelection();
+    editor.undo(0);
+    const beforePaste = commandEnabled("undo", editor.snapshot());
+    editor.pasteClipboard();
+    const pasting = commandEnabled("undo", editor.snapshot());
+    editor.undo(0);
+
+    expect({ beforePaste, pasting, gesture: editor.snapshot().gesture }).toEqual({
+      beforePaste: false,
+      pasting: true,
+      gesture: null,
+    });
+  }, 120_000);
+
+  it("puts a dragged user's model back when it's released off the canvas, and still moves it on the canvas", async () => {
+    const { editor, backend, container } = await rowBesideBaseplate();
+    const input = container.get(INPUT_CONTROLLER);
+    await placer(editor, backend)(HELD_ROW, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    const release = (offCanvas: boolean) => {
+      backend.aim(0, 0);
+      input.pointerDown(tablePointer(0));
+      input.pointerMove(tablePointer(40));
+      backend.aim(0, 1000);
+      input.pointerMove(tablePointer(40));
+      const gesture = editor.snapshot().gesture?.kind;
+      input.pointerUp(tablePointer(40), false, offCanvas);
+      return { gesture, poses: posesOf(editor) };
+    };
+
+    expect({ off: release(true), on: release(false) }).toEqual({
+      off: { gesture: "move", poses: [`${HELD_ROW} 0,0 y0`] },
+      on: { gesture: "move", poses: [`${HELD_ROW} 0,1000 y0`] },
+    });
+  }, 120_000);
+
   it("drags a user's model through placement: it lands flush beside a 3811, is refused one stud in, shows each pose as it goes, and Esc leaves it where it was", async () => {
     const { editor, backend } = await rowBesideBaseplate();
     const place = placer(editor, backend);
@@ -46910,6 +47007,50 @@ function tablePointer(clientX: number): PointerInput {
     view: { left: 0, top: 0, right: 1, bottom: 1 },
   };
 }
+
+it("only cancels an unfinished table drag, ruler drag or fill drag on Ctrl+Z, and leaves the last edit for the next one", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const tables = () => plans.plans().flatMap((plan) => plan.footprint.tables).length;
+  const press = (from: Ground, to: Ground): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+  };
+  const undoMidway = (from: Ground, to: Ground) => {
+    press(from, to);
+    editor.undo(0);
+    editor.dragEnd(0, 0, 0);
+    return {
+      tables: tables(),
+      placements: editor.snapshot().placements,
+      rulers: editor.snapshot().labels.filter((label) => label.kind === "ruler").length,
+    };
+  };
+  editor.setTableTool(true);
+  press([1290, 1300], [2250, 2090]);
+  editor.dragEnd(0, 0, 0);
+  const table = undoMidway([3290, 1300], [4250, 2090]);
+  const tableToolKept = editor.snapshot().mode;
+  editor.setMeasuring(true);
+  const ruler = undoMidway([0, 0], [400, 0]);
+  await loadCatalogItem(catalog, BASEPLATE);
+  editor.chooseItem(BASEPLATE);
+  await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+  const fill = undoMidway([-4000, 0], [-2000, 0]);
+  editor.undo(0);
+
+  const kept = { tables: 1, placements: 0, rulers: 0 };
+  expect({ table, tableToolKept, ruler, fill, undone: tables() }).toEqual({
+    table: kept,
+    tableToolKept: "table",
+    ruler: kept,
+    fill: kept,
+    undone: 0,
+  });
+}, 240_000);
 
 it("takes a table press through the input controller: over a drawn table's edge it publishes a resize cursor, inside it a move cursor, none once the tool is put down, and a drag from the edge resizes the table", async () => {
   const { editor, backend, container } = await startImportingEditor();
