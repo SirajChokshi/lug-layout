@@ -198,7 +198,7 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 
 | Module | Crate and target | File in `@brr/engine-wasm` | Runs in |
 |---|---|---|---|
-| Compiler | `brick-compile-wasm`, `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import |
+| Compiler | `brick-compile-wasm`, `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import, or earlier once a starter is pointed at or library parts are listed |
 | Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `brick-layout.wasm` | the main thread, loaded at editor start (later the layout worker) |
 | Sim | `brick-sim-wasm`, `wasm32-unknown-unknown` | `brick-sim.wasm` | the sim worker, from when Play loads |
 
@@ -215,6 +215,7 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 - **The client compiles each module once and posts it.** `IEngineModules` turns each source into a `WebAssembly.Module` once per page. It downloads a `{ url }` source through `ENGINE_MODULE_FETCH`, which retries and watches for stalls as the import worker's reads do (*Stalled reads* below), and forgets a module that fails, so the next request tries again.
   - `ImportWorkerPool` posts the compiler (`useCompiler`, with the module and a key) to the primary import worker before the first request that compiles, and to each bake helper before it serves bakes.
   - The key is the source's URL, which Vite content-hashes, or the SHA-256 of its bytes. The worker's plan-glyph cache keys on it.
+  - Pointing at a starter on the welcome card, reaching it with Tab or picking it asks for the compiler then (`IStarterWorlds.prepare`), so its download runs beside the starter's own files. Showing the card downloads no compiler, so a builder who starts with an empty table doesn't pay for it.
   - A `null` compiler source refuses imports with "Can't import models: this build of the app has no model compiler."
   - Nothing in the app reads a compiler from a bundle manifest: `ImportContext` has no compiler path, and worker requests carry no compiler URL.
 - **Vite.** Each file is emitted as a content-hashed asset (`assets/<stem>-<hash>.wasm`). `vite.config.ts` never inlines a `.wasm`, so even a small module stays its own cached file. It also fails the build, and `vite dev`'s transform, when a named module isn't built, instead of Vite's default of warning and leaving the URL unresolved. In `vite dev` a module's URL is its file path, not content-addressed, so a plan glyph cached before a compiler change can come back there.
