@@ -3124,7 +3124,7 @@ describe("table setup sheets", () => {
     });
   });
 
-  it("writes a table's label along the table's far end when a line of track runs under its usual end, and leaves it where it was when track runs under both ends or only the far one, at 1:10", () => {
+  it("writes a table's label clear of laid track: along the table's far end when a line runs under its usual end, between the lines when one runs under each end, and where it was when only the far end has track or no row of the table is clear, at 1:10", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
@@ -3136,6 +3136,12 @@ describe("table setup sheets", () => {
       }));
     const near = line(1, surface.maxZ - 160);
     const far = line(10, surface.minZ);
+    const yard = Array.from({ length: 10 }, (_, row) =>
+      line(1, Math.min(surface.minZ + row * 160, surface.maxZ - 160)).map((piece) => ({
+        ...piece,
+        number: 1,
+      })),
+    ).flat();
     const drawings = container.get(PLAN_DRAWING);
     const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
     const labelAt1to10 = (placements: ReadonlyArray<SheetPlacement>) => {
@@ -3168,24 +3174,27 @@ describe("table setup sheets", () => {
     const bare = labelAt1to10([]);
     const underUsualEnd = labelAt1to10(near);
     const underBothEnds = labelAt1to10([...near, ...far]);
+    const underEveryRow = labelAt1to10(yard);
 
     expect({
       bare: { texts: bare.texts, overTrack: bare.overTrack },
-      underUsualEnd: {
-        texts: underUsualEnd.texts,
-        overTrack: underUsualEnd.overTrack,
-        nearerTheFarEnd: Number(underUsualEnd.top) < Number(bare.top),
-      },
-      underBothEnds: {
-        texts: underBothEnds.texts,
-        bottom: underBothEnds.bottom,
-        overTrack: underBothEnds.overTrack,
+      underUsualEnd: { texts: underUsualEnd.texts, overTrack: underUsualEnd.overTrack },
+      underBothEnds: { texts: underBothEnds.texts, overTrack: underBothEnds.overTrack },
+      farEndThenBetweenThenUsual:
+        Number(underUsualEnd.top) < Number(underBothEnds.top) &&
+        Number(underBothEnds.top) < Number(bare.top),
+      underEveryRow: {
+        texts: underEveryRow.texts,
+        bottom: underEveryRow.bottom,
+        overTrack: underEveryRow.overTrack,
       },
       underFarEnd: labelAt1to10(far),
     }).toEqual({
       bare: { texts: ["Front · 80 cm high · 154 × 75 studs on the lattice"], overTrack: false },
-      underUsualEnd: { texts: bare.texts, overTrack: false, nearerTheFarEnd: true },
-      underBothEnds: { texts: bare.texts, bottom: bare.bottom, overTrack: true },
+      underUsualEnd: { texts: bare.texts, overTrack: false },
+      underBothEnds: { texts: bare.texts, overTrack: false },
+      farEndThenBetweenThenUsual: true,
+      underEveryRow: { texts: bare.texts, bottom: bare.bottom, overTrack: true },
       underFarEnd: bare,
     });
   });

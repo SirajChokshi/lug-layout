@@ -1460,6 +1460,7 @@ export class PlanDrawing implements IPlanDrawing {
     const size = `${cmText(lduFromMm(table.heightMm))} cm high · ${latticeStudsText(studs)}`;
     const details = `${name} · ${size}`;
     const walls = `from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`;
+    const laid = track.filter((piece) => boxesOverlap(piece, box));
     return [
       ...[
         ...(broughtBy === undefined ? [] : broughtTableLines(name, broughtBy, size, walls)),
@@ -1468,8 +1469,12 @@ export class PlanDrawing implements IPlanDrawing {
         [name],
       ].flatMap((lines) => {
         const ends = this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST);
-        const clear = ends.filter((end) => this.offEvery(end, track));
-        return [...clear, ...ends.filter((end) => !clear.includes(end))];
+        const clear = ends.filter((end) => this.offEvery(end, laid));
+        if (clear.length === ends.length) return ends;
+        const between = this.rowSpots(frame, box, lines, inset).filter((row) =>
+          this.offEvery(row, laid),
+        );
+        return [...clear, ...between, ...ends.filter((end) => !clear.includes(end))];
       }),
       ...this.outsideSpots(frame, box, name),
     ];
@@ -1482,18 +1487,47 @@ export class PlanDrawing implements IPlanDrawing {
     inset: number,
     ends: ReadonlyArray<BlockEnd>,
   ): LabelSpot[] {
+    const block = this.insideBlock(frame, box, lines, inset);
+    return ends.map((end) => block.at(end === "top" ? block.top : block.bottom));
+  }
+
+  private rowSpots(
+    frame: DrawingFrame,
+    box: Box,
+    lines: ReadonlyArray<string>,
+    inset: number,
+  ): LabelSpot[] {
+    const block = this.insideBlock(frame, box, lines, inset);
+    const rows = Math.max(0, Math.ceil((block.bottom - block.top) / block.pitch) - 1);
+    return Array.from({ length: rows }, (_, row) =>
+      block.at(block.bottom - (row + 1) * block.pitch),
+    );
+  }
+
+  private insideBlock(
+    frame: DrawingFrame,
+    box: Box,
+    lines: ReadonlyArray<string>,
+    inset: number,
+  ): {
+    readonly top: number;
+    readonly bottom: number;
+    readonly pitch: number;
+    readonly at: (first: number) => LabelSpot;
+  } {
     const style = frame.type.style(SMALL_MM, { halo: true });
     const along = TextFrame.alongLongSide(box);
     const { above, below } = this.bounds.textExtent(style);
     const pitch = above + below;
-    const block = (lines.length - 1) * pitch;
-    return ends.map((end) => {
-      const first = end === "top" ? inset + above : along.depth - inset - below - block;
-      return {
+    return {
+      top: inset + above,
+      bottom: along.depth - inset - below - (lines.length - 1) * pitch,
+      pitch,
+      at: (first) => ({
         inside: box,
         items: lines.map((line, i) => along.text(inset, first + i * pitch, line, style)),
-      };
-    });
+      }),
+    };
   }
 
   private outsideSpots(frame: DrawingFrame, box: Box, name: string): LabelSpot[] {
