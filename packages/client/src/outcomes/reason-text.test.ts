@@ -278,16 +278,19 @@ function leftOffTables(names: ReadonlyArray<string>): Reason {
   };
 }
 
-it("counts copies of one item once by name when many placements no longer stand on a table, and the placements it leaves unnamed", () => {
+it("says how many models no longer stand on a table before it names them, each name once with its count, and counts the models it leaves unnamed", () => {
   const plates = Array.from({ length: 16 }, () => "Baseplate 32 x 32, Green");
 
   expect(reasonText(leftOffTables(plates))).toBe(
-    "Baseplate 32 x 32, Green ×16 no longer stand on a table",
+    "16 models no longer stand on a table: Baseplate 32 x 32, Green ×16",
+  );
+  expect(reasonText(leftOffTables(["my-shed.ldr"]))).toBe(
+    "my-shed.ldr no longer stands on a table",
   );
   expect(
     reasonText(leftOffTables([...plates, "my-shed.ldr", "my-crane.ldr", "my-crane.ldr", "a", "a"])),
   ).toBe(
-    "Baseplate 32 x 32, Green ×16, my-shed.ldr, my-crane.ldr ×2 and 2 more no longer stand on a table",
+    "21 models no longer stand on a table: Baseplate 32 x 32, Green ×16, my-shed.ldr, my-crane.ldr ×2 and 2 more",
   );
 });
 

@@ -219,7 +219,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
-    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+    subjects.length === 1
+      ? `${namesOf(subjects)} no longer stands on a table`
+      : `${counted(subjects.length, "model", "models")} no longer stand on a table: ${namesOf(subjects)}`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
