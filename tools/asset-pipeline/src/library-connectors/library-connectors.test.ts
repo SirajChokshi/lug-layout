@@ -543,7 +543,7 @@ it("the library-connectors prune keeps the index the bundle the replaced app pin
   };
   await nameIndex(manifests.replaced, replacedPin.index);
   await nameIndex(manifests.current, thirdPin.index);
-  const bundle = partBundlePointer();
+  const bundle = partBundlePointer(async () => []);
   await store.put(
     bundle.key,
     bundle.encode({ current: manifests.current, previous: manifests.replaced }),
