@@ -429,13 +429,14 @@ export type {
   ShowcaseSnapshot,
 } from "./showcase/showcase.ts";
 export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
-export type {
-  ITrainPlay,
-  PlayMissing,
-  PlaySnapshot,
-  PlayStatus,
-  PlaySwitchView,
-  PlayTrainView,
+export {
+  trainName,
+  type ITrainPlay,
+  type PlayMissing,
+  type PlaySnapshot,
+  type PlayStatus,
+  type PlaySwitchView,
+  type PlayTrainView,
 } from "./play/train-play.ts";
 export type {
   IStarterWorlds,

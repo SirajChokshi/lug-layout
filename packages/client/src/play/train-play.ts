@@ -48,27 +48,23 @@ export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | 
 export type PlayMissing = "track" | "train";
 
 export interface SwitchLock {
-  readonly holder: number;
-  readonly hold: number;
-  readonly reversed: boolean;
   readonly why: string;
   readonly unlock: string;
   readonly notice: string;
 }
 
-function holderReversed(data: Float64Array, layout: SimFrameLayout, held: number): boolean {
-  return held !== NOT_HELD && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+export function trainName(train: Pick<PlayTrainView, "index" | "label" | "named">): string {
+  return train.named ? train.label : `${train.index + 1} · ${train.label}`;
 }
 
 function switchLock(
   label: string,
-  train: number,
-  holder: string | null,
+  holder: string,
   hold: number,
   reversed: boolean,
+  derailed: boolean,
   layout: SimFrameLayout,
-): SwitchLock | null {
-  if (holder === null) return null;
+): SwitchLock {
   const onward = reversed ? "Back" : "Forward";
   const away = reversed ? "Forward" : "Back";
   let where = `${holder} is on it`;
@@ -80,10 +76,8 @@ function switchLock(
     where = `${holder} has only just left it`;
     unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
   }
+  if (derailed) unlock = `Rerail ${holder}, then drive it clear of this switch to unlock it`;
   return {
-    holder: train,
-    hold,
-    reversed,
     why: `Locked: ${where}`,
     unlock,
     notice: `${label} is locked: ${where}. ${unlock}.`,
@@ -602,27 +596,25 @@ export class TrainPlay implements ITrainPlay {
     index: number,
     label: string,
   ): SwitchLock | null {
-    const held = data[layout.switchHeldStart + index] ?? NOT_HELD;
+    const holder = heldTrain(data[layout.switchHeldStart + index]);
+    const train = holder === null ? undefined : this.running[holder];
+    if (holder === null || !train) return null;
     return switchLock(
       label,
-      held,
-      this.heldByLabel(held),
+      trainName({
+        index: holder,
+        label: trainLabel(train.members),
+        named: trainNamed(train.members),
+      }),
       data[layout.switchHoldStart + index] ?? 0,
-      holderReversed(data, layout, held),
+      (data[layout.trainFacingStart + holder] ?? 1) < 0,
+      (data[layout.trainDerailSpeedStart + holder] ?? 0) > 0,
       layout,
     );
   }
 
   private lockChanged(view: PlaySwitchView, data: Float64Array, layout: SimFrameLayout): boolean {
-    const held = data[layout.switchHeldStart + view.index] ?? NOT_HELD;
-    const lock = view.lock;
-    if (this.heldByLabel(held) === null) return lock !== null;
-    return (
-      lock === null ||
-      lock.holder !== held ||
-      lock.hold !== (data[layout.switchHoldStart + view.index] ?? 0) ||
-      lock.reversed !== holderReversed(data, layout, held)
-    );
+    return this.lockOf(data, layout, view.index, view.label)?.notice !== view.lock?.notice;
   }
 
   private heldByLabel(held: number | undefined): string | null {
@@ -782,19 +774,23 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.rails;
     if (this.state.status !== "running" || !rails) return false;
     this.backend.rayThrough(ndcX, ndcY, this.ray);
-    if (this.clickSwitch()) return true;
-    const train = this.trainUnderRay(rails.railTopY);
-    if (train < 0) return false;
-    this.chooseDriven(train);
+    const hit = this.trainUnderRay(rails.railTopY);
+    const site = this.switchUnderRay(rails, hit.distance);
+    if (site !== NO_SWITCH) {
+      this.throwSwitch(site);
+      return true;
+    }
+    if (hit.train < 0) return false;
+    this.chooseDriven(hit.train);
     return true;
   }
 
-  private trainUnderRay(railTopY: number): number {
+  private trainUnderRay(railTopY: number): { readonly train: number; readonly distance: number } {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
-    if (!frame || !layout) return -1;
     let best = -1;
     let nearest = Number.POSITIVE_INFINITY;
+    if (!frame || !layout) return { train: best, distance: nearest };
     for (let t = 0; t < this.running.length; t++) {
       const train = this.running[t];
       if (!train) continue;
@@ -812,19 +808,19 @@ export class TrainPlay implements ITrainPlay {
         }
       }
     }
-    return best;
+    return { train: best, distance: nearest };
   }
 
-  private clickSwitch(): boolean {
-    const rails = this.rails;
+  private switchUnderRay(rails: RailTrack, trainDistance: number): number {
     const directionY = this.ray[4] ?? 0;
-    if (!rails || directionY >= 0) return false;
-    let best = -1;
+    if (directionY >= 0) return NO_SWITCH;
+    let best = NO_SWITCH;
     let bestDistance = SWITCH_PICK_RADIUS_LDU;
     for (let s = 0; s < rails.sites.length; s++) {
       const site = rails.sites[s];
       if (!site) continue;
       const t = (site.y - (this.ray[1] ?? 0)) / directionY;
+      if (t > trainDistance) continue;
       const distance = Math.hypot(
         (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t - site.x,
         (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t - site.z,
@@ -834,9 +830,7 @@ export class TrainPlay implements ITrainPlay {
         best = s;
       }
     }
-    if (best < 0) return false;
-    this.throwSwitch(best);
-    return true;
+    return best;
   }
 
   private readonly step = (): void => {

@@ -13,6 +13,7 @@ const MY_WAGONS = fileURLToPath(
   new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
 );
 const WAGONS = "my-container-and-tank-wagons.ldr";
+const WAGONS_TRAIN = `1 · ${WAGONS}`;
 const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
@@ -86,15 +87,15 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await expect(lever).toHaveAttribute("data-locked", "true");
   await lever.locator(".switch-lever-base").click();
   await expect(callout).toHaveText([
-    `Locked: ${WAGONS} is on it`,
-    `Drive ${WAGONS} off this switch to unlock it`,
+    `Locked: ${WAGONS_TRAIN} is on it`,
+    `Drive ${WAGONS_TRAIN} off this switch to unlock it`,
   ]);
   await expect(driving.locator(".play-error")).toHaveText(
-    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
+    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS_TRAIN} is on it. Drive ${WAGONS_TRAIN} off this switch to unlock it.`,
   );
   await expect(driving.locator(".play-switch")).toHaveAttribute(
     "title",
-    `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
+    `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS_TRAIN} is on it. Drive ${WAGONS_TRAIN} off this switch to unlock it.`,
   );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
@@ -107,7 +108,7 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
 
   const throttle = driving.locator('input[type="range"]');
   const creep = Number(await throttle.getAttribute("step"));
-  const aheadTitle = `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`;
+  const aheadTitle = `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS_TRAIN} is about to reach it. Use Back to move ${WAGONS_TRAIN} away and unlock it.`;
   const refusal = () =>
     page.evaluate(() => ({
       callout: Array.from(
@@ -119,10 +120,10 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
     }));
   const refusedAhead = {
     callout: [
-      `Locked: ${WAGONS} is about to reach it`,
-      `Use Back to move ${WAGONS} away and unlock it`,
+      `Locked: ${WAGONS_TRAIN} is about to reach it`,
+      `Use Back to move ${WAGONS_TRAIN} away and unlock it`,
     ],
-    error: `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
+    error: `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS_TRAIN} is about to reach it. Use Back to move ${WAGONS_TRAIN} away and unlock it.`,
     title: aheadTitle,
   };
   const sameRefusal = (seen: Awaited<ReturnType<typeof refusal>>) =>

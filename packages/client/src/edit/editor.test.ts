@@ -2904,8 +2904,9 @@ const AWAY_FROM_THE_RAILS_LDU = 400;
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
 const LEAVING_DIRECTION = 1;
+const BODY_MIDDLE_LDU = 80;
 
-it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, and the lever stays marked refused until that train has left it", async () => {
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, the lever stays marked refused until that train has left it, and a click takes whichever of a train and a switch is nearer the eye", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -2949,43 +2950,69 @@ it("names the train that holds another at a switch: the held train's readout and
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
   const { notice, switches } = play.snapshot();
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  const wagonsName = `${onTheSwitch + 1} · my-container-and-tank-wagons.ldr`;
   play.drive(0);
+  const waiting = play.snapshot().trains[approaching];
+  const points = held.switches[0];
+  if (!waiting || !points) throw new Error("the approaching train or the switch isn't running");
+  const sightLine = [
+    points.x - waiting.xLdu,
+    points.y - BODY_MIDDLE_LDU,
+    points.z - waiting.zLdu,
+  ] as const;
+  const clickAlong = (along: ReadonlyArray<number>) => {
+    vi.spyOn(backend, "rayThrough").mockImplementationOnce((_ndcX, _ndcY, out) => out.set(along));
+    return [play.click(0, 0), play.snapshot().driven, play.snapshot().notice];
+  };
   play.chooseDriven(onTheSwitch);
+  const clickedInFront = clickAlong([
+    waiting.xLdu - sightLine[0],
+    BODY_MIDDLE_LDU - sightLine[1],
+    waiting.zLdu - sightLine[2],
+    ...sightLine,
+  ]);
+  const clickedOnTheSwitch = clickAlong([points.x, RAY_HEIGHT_LDU, points.z / 2, 0, -1, 0]);
   play.drive(LEAVING_DIRECTION * TRAIN_SPEED_LDU_PER_S);
   let justLeft: SwitchLock | null = null;
   for (let tick = 0; tick < HOLD_TICKS && justLeft === null; tick++) {
     sim.advance(1);
     play.chooseDriven(onTheSwitch);
     const lock = play.snapshot().switches[0]?.lock ?? null;
-    if (lock?.hold === sim.frameLayout().switchHoldBehind) justLeft = lock;
+    if (lock?.why.endsWith("has only just left it")) justLeft = lock;
   }
   sim.advance(HOLD_TICKS);
   play.chooseDriven(onTheSwitch);
   const left = play.snapshot().switches[0];
+  backend.aim(points.x, points.z);
+  const clickedClear = play.click(0, 0);
+  await vi.waitFor(() => {
+    sim.advance(1);
+    play.chooseDriven(onTheSwitch);
+    expect(play.snapshot().switches[0]?.leg).not.toBe(left?.leg);
+  });
   play.stop();
 
   expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
   expect([switches[0], left].map((view) => [view?.lock, view?.refused])).toEqual([
     [
       {
-        holder: onTheSwitch + 1,
-        hold: sim.frameLayout().switchHoldOn,
-        reversed: false,
-        why: "Locked: my-container-and-tank-wagons.ldr is on it",
-        unlock: "Drive my-container-and-tank-wagons.ldr off this switch to unlock it",
-        notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr is on it. Drive my-container-and-tank-wagons.ldr off this switch to unlock it.`,
+        why: `Locked: ${wagonsName} is on it`,
+        unlock: `Drive ${wagonsName} off this switch to unlock it`,
+        notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} is on it. Drive ${wagonsName} off this switch to unlock it.`,
       },
       true,
     ],
     [null, false],
   ]);
+  expect({ clickedInFront, clickedOnTheSwitch, clickedClear }).toEqual({
+    clickedInFront: [true, approaching, null],
+    clickedOnTheSwitch: [true, onTheSwitch, null],
+    clickedClear: true,
+  });
   expect(justLeft).toEqual({
-    holder: onTheSwitch + 1,
-    hold: sim.frameLayout().switchHoldBehind,
-    reversed: false,
-    why: "Locked: my-container-and-tank-wagons.ldr has only just left it",
-    unlock: "Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it",
-    notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr has only just left it. Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it.`,
+    why: `Locked: ${wagonsName} has only just left it`,
+    unlock: `Use Forward to move ${wagonsName} a little further and unlock it`,
+    notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} has only just left it. Use Forward to move ${wagonsName} a little further and unlock it.`,
   });
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
@@ -2997,11 +3024,59 @@ it("names the train that holds another at a switch: the held train's readout and
       [LOCOMOTIVE_NAME, 0, "my-container-and-tank-wagons.ldr"],
       ["my-container-and-tank-wagons.ldr", 0, null],
     ]),
-    notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr is on it. Drive my-container-and-tank-wagons.ldr off this switch to unlock it.`,
+    notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} is on it. Drive ${wagonsName} off this switch to unlock it.`,
   });
 }, 240_000);
 
 const TO_THE_END_TICKS = 60 * 30;
+const TO_THE_SPUR_TICKS = 60 * 90;
+
+it("tells a builder to rerail a train that ran off a switch's open branch before driving it clear, and drops that advice once it is rerailed", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  drawOval(editor, backend);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(SWITCH_IN_OVAL_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the switch wasn't dropped into the oval");
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const curve = curveFarthestFrom(editor, [{ x: lever.xLdu, z: lever.zLdu }]);
+  await placer(editor, backend)(LOCOMOTIVE, curve.x, curve.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const lock = () => {
+    play.chooseDriven(0);
+    const { switches, trains } = play.snapshot();
+    return [(trains[0]?.derailSpeedLduPerS ?? 0) > 0, switches[0]?.lock?.unlock ?? null];
+  };
+
+  await play.start();
+  play.setDerailAtOpenEnds(true);
+  play.throwSwitch(0);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_SPUR_TICKS);
+  const ranOff = lock();
+  play.rerail();
+  sim.advance(1);
+  const rerailed = lock();
+  play.stop();
+
+  expect({ ranOff, rerailed }).toEqual({
+    ranOff: [
+      true,
+      `Rerail 1 · ${LOCOMOTIVE_NAME}, then drive it clear of this switch to unlock it`,
+    ],
+    rerailed: [false, `Drive 1 · ${LOCOMOTIVE_NAME} off this switch to unlock it`],
+  });
+}, 120_000);
 
 it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
   const sim = new InThreadSim();
