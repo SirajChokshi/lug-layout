@@ -8,15 +8,24 @@ const MODEL = {
   url: "https://models.test/a-set.mpd",
   bytes: 4,
   sha256: "0".repeat(64),
+  variant: null,
 } as unknown as OmrModelView;
 const SET = { number: "1-1", name: "A set", models: [MODEL] } as unknown as OmrSetView;
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("lets another set be picked after a download breaks off partway, saying it can be tried again", async () => {
+it("lets another set be picked after a download breaks off partway, saying it can be tried again, and marks the set's loading pick failed", async () => {
+  const picks: Array<readonly [string, string | number]> = [];
   const placer = new OmrSetPlacer({
     snapshot: () => ({ catalog: [] }),
     keyboardPickNow: () => false,
+    loadingPick: (name: string) => {
+      picks.push(["loading", name]);
+      return 7;
+    },
+    failLoadingPick: (pick: number) => {
+      picks.push(["failed", pick]);
+    },
   } as unknown as ConstructorParameters<typeof OmrSetPlacer>[0]);
   vi.stubGlobal(
     "fetch",
@@ -40,4 +49,8 @@ it("lets another set be picked after a download breaks off partway, saying it ca
       transient: true,
     },
   });
+  expect(picks).toEqual([
+    ["loading", "1-1 A set"],
+    ["failed", 7],
+  ]);
 });

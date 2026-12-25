@@ -340,6 +340,7 @@ import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
 import type { IModelTables } from "../layout/model-tables.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
+import { assemblyTitle } from "../catalog/set-assemblies.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -481,6 +482,7 @@ import {
   ghostVerdict,
   sameVerdict,
   selectionJoins,
+  type PickCue,
   type SelectionJoinsView,
 } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
@@ -1337,6 +1339,7 @@ export interface EditorSnapshot
   readonly farTier: FarTierStatus;
   readonly farTierError: string | null;
   readonly pendingItem: string | null;
+  readonly pickCue: PickCue | null;
   readonly meshes: MeshProgress;
   readonly credits: EditorCredits | null;
   readonly roads: RoadJoinView;
@@ -1556,7 +1559,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   setViewDistance(distanceLdu: number): void;
-  importModelFile(file: ModelFileInput, fromKeyboard?: boolean): Promise<boolean>;
+  importModelFile(file: ModelFileInput, fromKeyboard?: boolean, pick?: number): Promise<boolean>;
   importModelFiles(
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard?: boolean,
@@ -1564,6 +1567,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
+  loadingPick(name: string): number;
+  failLoadingPick(pick: number): void;
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
@@ -2883,6 +2888,8 @@ const FOLDER_DROPPED =
 interface ImportBatch {
   cancelled: boolean;
   readonly fromKeyboard: boolean;
+  pick: number | null;
+  uncancelled: boolean;
 }
 
 interface PendingCheck {
@@ -2898,6 +2905,12 @@ interface StartedImport {
 
 interface UnreadFile {
   readonly unread: string;
+}
+
+const MODEL_FILE_EXTENSION = /\.(?:io|ldr|mpd)$/iu;
+
+function pickName(file: string): string {
+  return file.replace(MODEL_FILE_EXTENSION, "").replaceAll("_", " ");
 }
 
 async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
@@ -4126,6 +4139,7 @@ export class Editor implements IEditor, IEditedWorld {
     farTier: "loading",
     farTierError: null,
     pendingItem: null,
+    pickCue: null,
     meshes: {
       detailedPartMeshes: NO_MESHES,
       farPartMeshes: NO_MESHES,
@@ -7216,28 +7230,64 @@ export class Editor implements IEditor, IEditedWorld {
   async importModelFile(
     file: ModelFileInput,
     fromKeyboard = this.keyboardPickNow(),
+    pick?: number,
   ): Promise<boolean> {
-    const imported = await this.importModelFiles(
-      [{ name: file.name, read: () => Promise.resolve(file.bytes) }],
-      fromKeyboard,
-    );
+    const files = [{ name: file.name, read: () => Promise.resolve(file.bytes) }];
+    const imported = await this.startImport(files, pick ?? null, fromKeyboard);
     if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
-  async importModelFiles(
+  importModelFiles(
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard = this.keyboardPickNow(),
   ): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, fromKeyboard };
+    return this.startImport(files, null, fromKeyboard);
+  }
+
+  private startImport(
+    files: ReadonlyArray<ChosenFile>,
+    begun: number | null,
+    fromKeyboard: boolean,
+  ): Promise<ImportedFiles> {
+    const batch: ImportBatch = { cancelled: false, fromKeyboard, pick: null, uncancelled: false };
     this.importBatches.add(batch);
+    const model = files.findLast((file) => chosenFileKind(file.name) === "model");
+    batch.pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
+    return this.importBatch(files, batch);
+  }
+
+  private async importBatch(
+    files: ReadonlyArray<ChosenFile>,
+    batch: ImportBatch,
+  ): Promise<ImportedFiles> {
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
     try {
-      return await turn;
+      const imported = await turn;
+      if (batch.pick !== null) {
+        this.endPick(batch.pick, imported.offered === 0 && !batch.cancelled && batch.uncancelled);
+      }
+      return imported;
+    } catch (error) {
+      if (batch.pick !== null) this.endPick(batch.pick, true);
+      throw error;
     } finally {
       this.importBatches.delete(batch);
     }
+  }
+
+  private ownsPick(batch: ImportBatch): boolean {
+    return batch.pick === null || this.pickSerial === batch.pick;
+  }
+
+  private chooseForBatch(batch: ImportBatch, item: string | null): void {
+    const cue = this.state.pickCue;
+    if (item === null) this.chooseItem(null);
+    else this.chooseItemFrom(item, batch.fromKeyboard);
+    if (batch.pick === null) return;
+    batch.pick = this.pickSerial;
+    if (item === null && cue !== null) this.update({ pickCue: cue });
   }
 
   private async startBatch(
@@ -7246,12 +7296,12 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(
-        batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch.fromKeyboard),
-      );
+      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly && this.ownsPick(batch)) {
+      this.chooseForBatch(batch, null);
+    }
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
@@ -7305,8 +7355,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
     if (file.folder === true) {
+      batch.uncancelled = true;
       const result = {
         kind: "refused",
         file: file.name,
@@ -7319,10 +7370,12 @@ export class Editor implements IEditor, IEditedWorld {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      batch.uncancelled = true;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const bytes = await readChosen(file);
     if (!(bytes instanceof Uint8Array)) {
+      batch.uncancelled = true;
       const result = {
         kind: "refused",
         file: file.name,
@@ -7334,6 +7387,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {
+      if (added.retry !== "cancelled") batch.uncancelled = true;
       const skips = added.skips ?? NO_SKIPS;
       const result: ImportedFileResult =
         added.retry === "cancelled"
@@ -7349,7 +7403,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
+    if (chosen !== null) this.chooseForBatch(batch, chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -7378,16 +7432,85 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
-    const fromKeyboard = this.keyboardPickNow();
-    const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly)
-      this.chooseItemFrom(added.item, fromKeyboard);
-    return added;
+  private pickSerial = 0;
+  private beginPick(name: string): number {
+    if (!this.state.readOnly && !this.clickQueued()) this.chooseItem(null);
+    const serial = ++this.pickSerial;
+    if (!this.state.readOnly) this.update({ pickCue: { name, failed: false } });
+    return serial;
   }
 
-  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+  private endPick(serial: number, failed: boolean): void {
+    const cue = this.state.pickCue;
+    if (serial !== this.pickSerial || cue === null) return;
+    this.update({ pickCue: failed ? { name: cue.name, failed: true } : null });
+  }
+
+  private dismissFailedPick(): void {
+    if (this.state.pickCue?.failed === true) this.forgetPick();
+  }
+
+  private forgetPick(): void {
+    this.pickSerial++;
+    if (this.state.pickCue !== null) this.update({ pickCue: null });
+  }
+
+  private async duringPick<T>(
+    serial: number,
+    load: () => Promise<T>,
+    failed: (result: T) => boolean,
+  ): Promise<T> {
+    let result: T;
+    try {
+      result = await load();
+    } catch (error) {
+      this.endPick(serial, true);
+      throw error;
+    }
+    this.endPick(serial, failed(result));
+    return result;
+  }
+
+  loadingPick(name: string): number {
+    return this.beginPick(name);
+  }
+
+  failLoadingPick(pick: number): void {
+    this.endPick(pick, true);
+  }
+
+  pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
+    const libraryPick = this.beginPick(pickName(file.name));
+    return this.duringPick(
+      libraryPick,
+      async () => {
+        const added = await this.session.addModelFile(file, "quiet");
+        if (added.kind === "added" && !this.state.readOnly) {
+          this.chooseItemFrom(added.item, fromKeyboard);
+        }
+        return added;
+      },
+      (added) => added.kind === "refused" && added.retry !== "cancelled",
+    );
+  }
+
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.keyboardPickNow();
+    const pick = this.beginPick(assemblyTitle(submodel).replaceAll("_", " "));
+    return this.duringPick(
+      pick,
+      () => this.setPiece(set, submodel, pick, fromKeyboard),
+      (outcome) => outcome.kind === "refused",
+    );
+  }
+
+  private async setPiece(
+    set: string,
+    submodel: string,
+    pick: number,
+    fromKeyboard: boolean,
+  ): Promise<ModelFileOutcome> {
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -7552,6 +7675,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.holdLayout(layout, members, frame, omitted));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -8207,6 +8331,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragStart(ndcX: number, ndcY: number): boolean {
+    this.dismissFailedPick();
     if (
       this.keptAim &&
       this.aimStillKept() &&
@@ -8637,6 +8762,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseItem(id: string | null): void {
+    this.forgetPick();
     if (id === null && this.queuedClick !== null) {
       this.queueClick(null);
       this.settleQueuedClick();
@@ -8818,6 +8944,9 @@ export class Editor implements IEditor, IEditedWorld {
             activeItem: null,
             pendingItem: null,
             catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
+            ...(this.state.pickCue === null
+              ? { pickCue: { name: this.labelOf(id), failed: true } }
+              : {}),
           });
           this.settleQueuedClick();
         },
@@ -12275,6 +12404,7 @@ export class Editor implements IEditor, IEditedWorld {
     pick: () => SelectionMember | null,
     eventTimeMs: number,
   ): void {
+    this.dismissFailedPick();
     const mode = this.state.mode;
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
@@ -12591,6 +12721,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptAim = false;
     }
     if (this.state.mode !== "select" || this.gesture) return;
+    this.dismissFailedPick();
     const picked = this.pickAt(ndcX, ndcY);
     if (!picked) return;
     const refusal = this.selectionRefusal(picked);
@@ -12634,6 +12765,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.selectPlacements(keys));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     const members = this.placementMembers(keys);
     this.select(members);
@@ -14424,6 +14556,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setMeasuring(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.update({ mode: "measure", activeItem: null, heldVehicleIssue: null });
@@ -14443,6 +14576,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setTableTool(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.tables?.planChanged();
@@ -14526,6 +14660,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setNoteTool(tool));
       return;
     }
+    this.forgetPick();
     if (current === null) {
       this.holdItem(null);
       this.select([]);
@@ -15472,6 +15607,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setPlayView(on: boolean): void {
     if (on === this.playView) return;
+    this.forgetPick();
     this.playView = on;
     this.showMarkers();
   }
@@ -16881,6 +17017,7 @@ export class Editor implements IEditor, IEditedWorld {
   pasteClipboard(): void {
     const copied = this.copied;
     if (!copied) return;
+    this.forgetPick();
     if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.holdCopied(copied, null));
       return;
@@ -17123,6 +17260,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
+    this.forgetPick();
     this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
     if (
@@ -20432,6 +20570,7 @@ export class Editor implements IEditor, IEditedWorld {
     leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.forgetPick();
     this.markVersionStale();
     await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
@@ -21090,7 +21229,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   placeKit(id: string): Promise<boolean> {
-    return this.session.placeKit(id);
+    const kit = this.session.view().kits.find((entry) => entry.id === id);
+    const pick = this.beginPick(kit?.name ?? id);
+    return this.duringPick(
+      pick,
+      () => this.session.placeKit(id),
+      (placed) => !placed,
+    );
   }
 
   addKitFile(bytes: Uint8Array): Promise<boolean> {
