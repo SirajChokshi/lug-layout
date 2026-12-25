@@ -1,3 +1,4 @@
+import { consistMembers, type ConsistPose } from "@brr/domain";
 import type { BundleModelEntry } from "@brr/schema/bundle";
 import { builderName } from "../outcomes/builder-name.ts";
 
@@ -28,4 +29,8 @@ export function consistLabel(vehicleLabels: ReadonlyArray<string>): string {
   const [lead, ...behind] = vehicleLabels;
   const name = withoutYear(lead ?? "");
   return behind.length === 0 ? name : `${name} + ${behind.length}`;
+}
+
+export function trainLabel(pose: ConsistPose, vehicleLabel: (refId: number) => string): string {
+  return pose.name ?? consistLabel(consistMembers(pose).map(({ refId }) => vehicleLabel(refId)));
 }
