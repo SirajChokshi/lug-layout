@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 
 use brick_connect::SnapShape;
+
+use crate::stud_rest::{StudSurface, StudWorld};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::axis::Axis;
@@ -412,12 +414,29 @@ pub struct ConnectionSolver {
     mates: MateClasses,
     withdrawn: Vec<Placed>,
     owed: bool,
+    held_back: bool,
     revision: u32,
     scratch: Scratch,
     candidates: Candidates,
     facts: FxHashMap<PartKey, Vec<ConnectorFact>>,
     stud_tops: FxHashMap<PartKey, StudTops>,
+    surfaces: FxHashMap<PartKey, StudSurface>,
+    held_back_owners: FxHashSet<i32>,
     placed: FxHashMap<i32, (PartKey, LatticePose)>,
+    boxes: crate::edit_checks::ConnectorBoxes,
+}
+
+impl StudWorld for ConnectionSolver {
+    fn owners_over(&self, low: [i32; 2], high: [i32; 2], out: &mut Vec<i32>) {
+        self.boxes.over(low, high, out);
+    }
+
+    fn surface_of(&self, owner: i32) -> Option<(&StudSurface, LatticePose)> {
+        if self.held_back_owners.contains(&owner) {
+            return None;
+        }
+        self.stud_surface(owner)
+    }
 }
 
 impl ConnectionSolver {
@@ -435,17 +454,48 @@ impl ConnectionSolver {
             mates: MateClasses::default(),
             withdrawn: Vec::new(),
             owed: false,
+            held_back: false,
             revision: 0,
             scratch: Scratch::default(),
             candidates: Candidates::default(),
             facts: FxHashMap::default(),
             stud_tops: FxHashMap::default(),
+            surfaces: FxHashMap::default(),
+            held_back_owners: FxHashSet::default(),
             placed: FxHashMap::default(),
+            boxes: crate::edit_checks::ConnectorBoxes::default(),
         }
+    }
+
+    pub fn placed_at(&self, owner: i32) -> Option<Placed> {
+        let &(part, pose) = self.placed.get(&owner)?;
+        Some(Placed { owner, part, pose })
+    }
+
+    pub fn reaching(&self, owner: i32, out: &mut crate::edit_checks::Owners) {
+        self.boxes.reaching(owner, i64::from(self.reach()), out);
+    }
+
+    pub fn without<T>(
+        &mut self,
+        placed: Placed,
+        during: impl FnOnce(&mut Self) -> Result<T, SolverError>,
+    ) -> Result<T, SolverError> {
+        self.withdraw(&[placed])?;
+        self.held_back = true;
+        let answer = during(self);
+        self.held_back = false;
+        self.withdrawn_until_next_edit();
+        answer
     }
 
     pub fn facts(&self, part: PartKey) -> Option<&[ConnectorFact]> {
         self.facts.get(&part).map(Vec::as_slice)
+    }
+
+    pub fn stud_surface(&self, owner: i32) -> Option<(&StudSurface, LatticePose)> {
+        let &(part, pose) = self.placed.get(&owner)?;
+        Some((self.surfaces.get(&part)?, pose))
     }
 
     pub fn placed_stud_tops(&self, owner: i32) -> Option<(&StudTops, LatticePose)> {
@@ -538,14 +588,19 @@ impl ConnectionSolver {
             }
         }
         self.facts.insert(part, facts_of(connectors));
+        self.boxes.load(part, connectors);
         self.stud_tops
             .insert(part, StudTops::of(connectors, instance_start));
+        self.surfaces
+            .insert(part, StudSurface::of(connectors, shapes));
         Ok(())
     }
 
     pub fn unload(&mut self, part: PartKey) {
         self.facts.remove(&part);
+        self.boxes.unload(part);
         self.stud_tops.remove(&part);
+        self.surfaces.remove(&part);
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => studs.unload(part),
@@ -570,6 +625,7 @@ impl ConnectionSolver {
             family.place(placed, true)?;
         }
         self.placed.insert(placed.owner, (placed.part, placed.pose));
+        self.boxes.insert(placed);
         Ok(())
     }
 
@@ -580,6 +636,8 @@ impl ConnectionSolver {
                 self.owed = !self.withdrawn.is_empty();
                 self.changed();
                 self.placed.remove(&placed.owner);
+                self.boxes.remove(placed.owner);
+                self.held_back_owners.remove(&placed.owner);
                 return Ok(Removal::Forgotten);
             }
         }
@@ -589,11 +647,14 @@ impl ConnectionSolver {
             family.place(placed, false)?;
         }
         self.placed.remove(&placed.owner);
+        self.boxes.remove(placed.owner);
         Ok(Removal::Removed)
     }
 
     pub fn clear(&mut self) {
         self.placed.clear();
+        self.boxes.clear();
+        self.held_back_owners.clear();
         self.withdrawn.clear();
         self.owed = false;
         self.revision = self.revision.wrapping_add(1);
@@ -620,6 +681,7 @@ impl ConnectionSolver {
             for family in &mut self.families {
                 family.place(placed, false)?;
             }
+            self.held_back_owners.insert(placed.owner);
         }
         self.withdrawn.extend_from_slice(placements);
         Ok(Withdrawing::Afresh)
@@ -630,12 +692,13 @@ impl ConnectionSolver {
     }
 
     pub fn restore(&mut self) -> Result<(), SolverError> {
-        if !self.owed {
+        if !self.owed || self.held_back {
             return Ok(());
         }
         self.owed = false;
         self.revision = self.revision.wrapping_add(1);
         let mut withdrawn = std::mem::take(&mut self.withdrawn);
+        self.held_back_owners.clear();
         let restored = withdrawn.iter().try_for_each(|&placed| {
             self.families
                 .iter_mut()
@@ -716,6 +779,45 @@ impl ConnectionSolver {
                 Family::Sparse(sparse) => {
                     sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
                     each(f as u32, MateRun::Sparse(&scratch.rows), mates);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn mating(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        mut each: impl FnMut(i32, bool),
+    ) -> Result<(), SolverError> {
+        self.restore()?;
+        let Self {
+            families,
+            scratch,
+            facts,
+            ..
+        } = self;
+        let facts = facts.get(&part).map_or(&[][..], Vec::as_slice);
+        let holding = |connector: u32| {
+            facts
+                .get(connector as usize)
+                .is_some_and(|fact| fact.facing != Facing::Toward(Axis::PosY))
+        };
+        for family in families.iter_mut() {
+            match family {
+                Family::Studs(studs) => {
+                    scratch.studs.clear();
+                    studs.mates(part, pose, &mut scratch.studs, &mut scratch.probes)?;
+                    for mate in &scratch.studs {
+                        each(mate.partner.0 as i32, holding(mate.connector));
+                    }
+                }
+                Family::Sparse(sparse) => {
+                    sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
+                    for row in &scratch.rows {
+                        each(row.partner_owner, holding(row.connector));
+                    }
                 }
             }
         }

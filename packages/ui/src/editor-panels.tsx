@@ -625,7 +625,7 @@ function ReplaceWith({
   return (
     <form
       className="selection-actions selection-replace"
-      aria-label="Replace with another model"
+      aria-label="Replace with another"
       onSubmit={onReplace}
     >
       <select
@@ -814,7 +814,7 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
@@ -964,7 +964,7 @@ export function SelectionPanel({
           )}
         </div>
       )}
-      {single && primary.kind === "model" && (
+      {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {placed && (

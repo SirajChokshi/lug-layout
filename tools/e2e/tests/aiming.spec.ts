@@ -47,6 +47,7 @@ test("a ground aim after drawing track twelve plates up maps the ground afresh, 
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM_OUT);
   await editor.choose(TRACK);
   for (let plate = 0; plate < DRAWN_PLATES_UP; plate++) await editor.press("PageUp");
