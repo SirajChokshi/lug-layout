@@ -11,6 +11,7 @@ import {
   type LevelCrossing,
   type NetworkMember,
   type PlanDelta,
+  type PlanRegionContext,
   type PlateHeights,
   type PlacedOutline,
   type RoadPlacement,
@@ -89,6 +90,8 @@ import {
   TrackDrawing,
   writePieceSolidMatrix,
   type KitPart,
+  type PlanPieceSource,
+  type TrackRoom,
   type ModelMeets,
   type LowClearance,
   type LaidTrackPose,
@@ -206,6 +209,10 @@ export interface TrackOwners {
   readonly carriers: ReadonlySet<number>;
 }
 
+interface CarriedPlanPieces extends PlanPieceSource {
+  pieces: ReadonlyArray<FramedTrackPiece>;
+}
+
 export interface ITrackWorld extends PlanTrackSource {
   start(bundle: TrackBundle, placed: PlacedModels): void;
   setRoads(roads: ReadonlyArray<RoadPlacement>): void;
@@ -248,6 +255,11 @@ export interface ITrackWorld extends PlanTrackSource {
   ): void;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null;
+  carriedRoom(
+    placeable: Placeable,
+    at: PlanPose,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom | null;
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
@@ -342,6 +354,17 @@ export class TrackWorld implements ITrackWorld {
   private placed: PlacedModels = NO_PLACED_MODELS;
   private roads: ReadonlyArray<RoadPlacement> = [];
   private track: TrackDrawing | null = null;
+  private readonly carriedPlan: CarriedPlanPieces = {
+    pieces: [],
+    catalogIndex(index: number) {
+      return this.pieces[index]?.catalogIndex ?? 0;
+    },
+    pose(index: number) {
+      const piece = this.pieces[index];
+      if (!piece) throw new Error(`no carried track piece ${index}`);
+      return piece.placement;
+    },
+  };
   private pendingRestored: TrackDrawing | null = null;
   private readonly modelTracks = new WeakMap<Placeable, ModelTrackEnds>();
   private derived: ReadonlyArray<TrackPiece> = [];
@@ -855,6 +878,24 @@ export class TrackWorld implements ITrackWorld {
       outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
       runs,
     };
+  }
+
+  carriedRoom(
+    placeable: Placeable,
+    at: PlanPose,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom | null {
+    const drawing = this.track;
+    const carried = this.modelTrack(placeable);
+    if (!drawing || !carried || carried.pieces.length === 0 || carried.runs.length > 0) return null;
+    const frame = latticeFrame(at.x, at.z, at.rot);
+    if (!frame) return null;
+    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const source = this.carriedPlan;
+    source.pieces = heldPieces(carried, frame, 0).filter(
+      (piece) => piece.catalogIndex < catalogSize,
+    );
+    return drawing.carriedRoom(source.pieces.length, source, regions);
   }
 
   carriedModels(): ReadonlyArray<PlacedModel> {
