@@ -15,6 +15,7 @@ pub mod measured_curve;
 pub mod measured_piece;
 pub mod moves;
 pub mod pier_course;
+pub mod posed_forms;
 pub mod rail_profile;
 pub mod rail_scan;
 pub mod record;

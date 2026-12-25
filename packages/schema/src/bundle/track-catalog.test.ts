@@ -30,8 +30,31 @@ const straight53401 = {
   partFrame: { xLdu: 160, zLdu: 0, headingHalfSteps: 0 },
 };
 
-function catalogWith(piece: unknown): unknown {
-  return { n: ZETA16_ORDER, pieces: [piece] };
+function catalogWith(...pieces: ReadonlyArray<unknown>): unknown {
+  return { n: ZETA16_ORDER, pieces };
+}
+
+function myPoints(position: string, form: unknown): unknown {
+  const [points] = straight53401.connectors;
+  const [through] = straight53401.routes;
+  return {
+    ...straight53401,
+    id: `ldraw:my-points-${position}`,
+    part: `ldraw:my-points-${position}`,
+    title: `My points ${position}`,
+    kind: "switch",
+    connectors: [
+      ...straight53401.connectors,
+      { ...points, coefficients: ["0", "0", "0", "40", "-40", "0", "0", "-16"], heading: 15 },
+    ],
+    routes: [through, { ...through, to: 2 }],
+    form,
+  };
+}
+
+function issuesOf(catalog: unknown): ReadonlyArray<string> {
+  const decoded = decode(TrackCatalog, catalog);
+  return decoded.ok ? [] : decoded.issues.map((issue) => `${issue.path}: ${issue.message}`);
 }
 
 describe("TrackCatalog", () => {
@@ -62,6 +85,48 @@ describe("TrackCatalog", () => {
         },
       ],
     });
+  });
+
+  it("reads the two positions of a builder's own points, each naming the other and its set route", () => {
+    const closed = myPoints("closed", { others: ["ldraw:my-points-thrown"], setRoute: 0 });
+    const thrown = myPoints("thrown", { others: ["ldraw:my-points-closed"], setRoute: 1 });
+    const decoded = decode(TrackCatalog, catalogWith(straight53401, closed, thrown));
+    if (!decoded.ok) throw new Error(JSON.stringify(decoded.issues));
+
+    expect(decoded.value.pieces.map((piece) => piece.form)).toEqual([
+      undefined,
+      { others: ["ldraw:my-points-thrown"], setRoute: 0 },
+      { others: ["ldraw:my-points-closed"], setRoute: 1 },
+    ]);
+  });
+
+  it("refuses a position that sets a route its piece doesn't have, one whose other position isn't in the catalog or doesn't name it back, and two that set the same route", () => {
+    const closed = myPoints("closed", { others: ["ldraw:my-points-thrown"], setRoute: 0 });
+    const paired =
+      "every position's other positions must be pieces of the catalog that name it back and set another route";
+
+    expect(
+      issuesOf(
+        catalogWith(
+          straight53401,
+          closed,
+          myPoints("thrown", { others: ["ldraw:my-points-closed"], setRoute: 2 }),
+        ),
+      ),
+    ).toEqual(["$.pieces.2: a position must set one of its piece's routes"]);
+    expect(issuesOf(catalogWith(straight53401, closed))).toEqual([`$: ${paired}`]);
+    expect(issuesOf(catalogWith(straight53401, closed, myPoints("thrown", undefined)))).toEqual([
+      `$: ${paired}`,
+    ]);
+    expect(
+      issuesOf(
+        catalogWith(
+          straight53401,
+          closed,
+          myPoints("thrown", { others: ["ldraw:my-points-closed"], setRoute: 0 }),
+        ),
+      ),
+    ).toEqual([`$: ${paired}`]);
   });
 
   it("refuses a coefficient that is not an integer", () => {

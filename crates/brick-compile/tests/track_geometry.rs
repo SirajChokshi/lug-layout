@@ -647,6 +647,13 @@ fn a_user_made_straight_whose_header_has_only_a_name_line_is_titled_by_that_name
     );
 }
 
+fn my_straight_with_a_lever_at(z: &str) -> Vec<String> {
+    vec![
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat".to_string(),
+        format!("1 16 0 8 {z} 1 0 0 0 1 0 0 0 1 my-brick.dat"),
+    ]
+}
+
 #[test]
 fn a_user_made_straight_whose_ends_interlock_with_the_catalogs_takes_its_system() {
     let rows = imported_rows(&import_fixtures(), &["my-straight"]);
@@ -871,6 +878,129 @@ fn drawn_track() -> MemoryLibrary {
             .extend(self::library(&[(name, drawn(&piece))]).files);
     }
     library
+}
+
+const TONGUE_STEPS: std::ops::Range<usize> = 25..33;
+const TONGUE_SWING: f64 = PI / 60.0;
+
+fn placed(file: &str, [x, z]: [f64; 2], turn: f64) -> String {
+    let (sine, cosine) = (sin(turn), cos(turn));
+    format!(
+        "1 16 {x:.9} 0 {z:.9} {cosine:.9} 0 {sine:.9} 0 1 0 {:.9} 0 {cosine:.9} {file}.dat",
+        -sine
+    )
+}
+
+fn my_points() -> MemoryLibrary {
+    let mut library = drawn_track();
+    let points = (-320.0, 0.0, 0.0);
+    let through = vec![points, (320.0, 0.0, 0.0)];
+    let mut branch = turning(points, 800.0, PI / 8.0);
+    let (x, z) = beside(
+        *branch.last().expect("the drawn arc has points"),
+        320.0,
+        0.0,
+    );
+    branch.push((x, z, PI / 8.0));
+    let ends = [&through, &branch].map(|route| away(*route.last().expect("a route has points")));
+    let through_lines = 2 * (through.len() - 1);
+    let on_tongue = |line: usize| {
+        line >= through_lines
+            && line.is_multiple_of(2)
+            && TONGUE_STEPS.contains(&((line - through_lines) / 2))
+    };
+    let (tongue, body): (Vec<_>, Vec<_>) = drawn(&DrawnPiece {
+        ends: [points].into_iter().chain(ends).collect(),
+        routes: vec![through, branch],
+    })
+    .into_iter()
+    .enumerate()
+    .partition(|(line, _)| on_tongue(*line));
+    let only_lines = |numbered: Vec<(usize, String)>| numbered.into_iter().map(|(_, line)| line);
+    let (pivot, _, _) = points;
+    let swung = [pivot * (1.0 - cos(TONGUE_SWING)), pivot * sin(TONGUE_SWING)];
+    let position = |tongue_at: [f64; 2], swing: f64| {
+        vec![
+            placed("my-points-body", [0.0, 0.0], 0.0),
+            placed("my-tongue", tongue_at, swing),
+        ]
+    };
+    library.files.extend(
+        self::library(&[
+            ("my-points-body", only_lines(body).collect()),
+            ("my-tongue", only_lines(tongue).collect()),
+            ("my-points-closed", position(swung, TONGUE_SWING)),
+            ("my-points-thrown", position([0.0, 0.0], 0.0)),
+            ("my-lever-near", my_straight_with_a_lever_at("120")),
+            ("my-lever-far", my_straight_with_a_lever_at("140")),
+        ])
+        .files,
+    );
+    library
+}
+
+#[test]
+fn a_file_reposes_another_only_when_both_place_the_same_files_in_one_order_and_one_in_another_pose()
+{
+    let mut library = my_points();
+    let mut lever_first = my_straight_with_a_lever_at("140");
+    lever_first.reverse();
+    library
+        .files
+        .extend(self::library(&[("my-lever-first", lever_first)]).files);
+    let mut trees = TreeLibrary::new(&library);
+    let mut tree = |part: &str| trees.placement_tree(part, true).expect("a fixture part");
+    let [near, far, first, closed, thrown] = [
+        "my-lever-near",
+        "my-lever-far",
+        "my-lever-first",
+        "my-points-closed",
+        "my-points-thrown",
+    ]
+    .map(&mut tree);
+    assert!(near.reposes(&far) && far.reposes(&near));
+    assert!(closed.reposes(&thrown) && thrown.reposes(&closed));
+    assert!(!near.reposes(&near));
+    assert!(!near.reposes(&first) && !first.reposes(&far));
+    assert!(!near.reposes(&closed) && !thrown.reposes(&far));
+}
+
+#[test]
+fn positions_of_a_users_own_points_set_the_route_their_tongue_lies_along_and_a_lever_clear_of_the_heads_sets_none(
+) {
+    let catalog = track_geometry(
+        &json!({
+            "op": "catalog",
+            "parts": ["rail-straight", "my-lever-near", "my-lever-far", "my-points-closed", "my-points-thrown"],
+        }),
+        &my_points(),
+        &no_vendor_sources,
+    )
+    .expect("the catalog builds");
+    let pieces = catalog["pieces"].as_array().expect("five pieces");
+    let routes: Vec<(u64, u64)> = pieces[3]["routes"]
+        .as_array()
+        .expect("the points' routes")
+        .iter()
+        .map(|route| {
+            (
+                route["from"].as_u64().unwrap_or(9),
+                route["to"].as_u64().unwrap_or(9),
+            )
+        })
+        .collect();
+    assert_eq!(routes, [(0, 1), (0, 2)]);
+    let forms: Vec<&Value> = pieces.iter().map(|piece| &piece["form"]).collect();
+    assert_eq!(
+        forms,
+        [
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &json!({ "others": ["my-points-thrown"], "setRoute": 0 }),
+            &json!({ "others": ["my-points-closed"], "setRoute": 1 }),
+        ]
+    );
 }
 
 fn shape_of(row: &Value) -> (Value, usize, Vec<(u64, u64)>) {

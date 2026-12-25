@@ -3,12 +3,9 @@ import { conjugateZeta16, pose16, pose16Equals, type Pose16 } from "@brr/math";
 
 export type Lever = "straight" | "branching";
 
-const FORMED_VARIANT = /-f\d+$/u;
 const LIBRARY_PREFIX = /^[a-z]+:/u;
-const LEVER_TITLE: ReadonlyArray<readonly [RegExp, Lever]> = [
-  [/\s+Straight$/u, "straight"],
-  [/\s+Branching$/u, "branching"],
-];
+const NAME_PART = "-";
+const TITLE_WORD = " ";
 
 export interface PieceElement {
   readonly element: string;
@@ -21,16 +18,11 @@ interface Entry {
   readonly element: string;
   readonly lever: Lever | null;
   readonly title: string;
+  readonly positions: ReadonlyArray<number>;
 }
 
 function mirrorPose(pose: Pose16): Pose16 {
   return pose16(conjugateZeta16(pose.position), -pose.heading);
-}
-
-function sameEnds(a: ReadonlyArray<Pose16>, b: ReadonlyArray<Pose16>): boolean {
-  return (
-    a.length === b.length && a.every((end, i) => b[i] !== undefined && pose16Equals(end, b[i]))
-  );
 }
 
 function mirrors(a: TrackPiece, b: TrackPiece): boolean {
@@ -41,21 +33,33 @@ function mirrors(a: TrackPiece, b: TrackPiece): boolean {
   });
 }
 
-function leverOf(title: string): { readonly lever: Lever; readonly title: string } | null {
-  for (const [pattern, lever] of LEVER_TITLE) {
-    if (pattern.test(title)) return { lever, title: title.replace(pattern, "") };
-  }
-  return null;
+function setRouteEnds(piece: TrackPiece): ReadonlyArray<Pose16> {
+  const route = piece.routes[piece.form?.setRoute ?? -1];
+  if (!route) return [];
+  return [route.from, route.to].flatMap((end) => piece.connectors[end]?.pose ?? []);
 }
 
-function entryOf(piece: TrackPiece, index: number, formed: boolean): Entry {
-  const element = piece.part.replace(FORMED_VARIANT, "");
-  if (!formed) return { index, piece, element, lever: null, title: piece.title };
-  const lever = leverOf(piece.title);
-  if (!lever) {
-    throw new Error(`${piece.id}: a formed switch variant whose title names no lever position`);
-  }
-  return { index, piece, element, lever: lever.lever, title: lever.title };
+function setsTheMirroredRoute(a: TrackPiece, b: TrackPiece): boolean {
+  const [from, to] = setRouteEnds(a).map(mirrorPose);
+  const [otherFrom, otherTo] = setRouteEnds(b);
+  if (!from || !to || !otherFrom || !otherTo) return a.form === undefined && b.form === undefined;
+  return (
+    (pose16Equals(from, otherFrom) && pose16Equals(to, otherTo)) ||
+    (pose16Equals(from, otherTo) && pose16Equals(to, otherFrom))
+  );
+}
+
+function sharedStart(texts: ReadonlyArray<string>, separator: string): string {
+  const words = texts.map((text) => text.split(separator));
+  const [first = []] = words;
+  let count = 0;
+  while (count < first.length && words.every((other) => other[count] === first[count])) count++;
+  return first.slice(0, count).join(separator);
+}
+
+function leverOf(piece: TrackPiece): Lever {
+  const set = piece.routes[piece.form?.setRoute ?? -1];
+  return set?.segments.every((segment) => segment.kind === "straight") ? "straight" : "branching";
 }
 
 const NO_MIRROR = -1;
@@ -65,19 +69,33 @@ export class TrackPieceSet {
   private readonly mirrors: Int32Array;
 
   constructor(pieces: ReadonlyArray<readonly [number, TrackPiece]>) {
-    const variants = new Map<string, number>();
-    for (const [, piece] of pieces) {
-      const element = piece.part.replace(FORMED_VARIANT, "");
-      variants.set(element, (variants.get(element) ?? 0) + 1);
-    }
+    const byId = new Map(pieces.map(([index, piece]) => [piece.id, { index, piece }]));
     for (const [index, piece] of pieces) {
-      const element = piece.part.replace(FORMED_VARIANT, "");
-      this.entries.set(index, entryOf(piece, index, (variants.get(element) ?? 0) > 1));
-    }
-    for (const entry of this.entries.values()) {
-      if (entry.lever === null) continue;
-      const other = this.thrown(entry.index);
-      if (other === null) throw new Error(`${entry.piece.id}: no other lever position for it`);
+      const group = [piece.id, ...(piece.form?.others ?? [])]
+        .flatMap((id) => byId.get(id) ?? [])
+        .toSorted(
+          (a, b) =>
+            (a.piece.form?.setRoute ?? 0) - (b.piece.form?.setRoute ?? 0) || a.index - b.index,
+        );
+      const formed = group.length > 1;
+      const named = (texts: ReadonlyArray<string>, own: string, separator: string): string =>
+        (formed ? sharedStart(texts, separator) : "") || own;
+      this.entries.set(index, {
+        index,
+        piece,
+        element: named(
+          group.map((position) => position.piece.part),
+          piece.part,
+          NAME_PART,
+        ),
+        lever: formed ? leverOf(piece) : null,
+        title: named(
+          group.map((position) => position.piece.title),
+          piece.title,
+          TITLE_WORD,
+        ),
+        positions: formed ? group.map((position) => position.index) : [],
+      });
     }
     let last = -1;
     for (const index of this.entries.keys()) last = Math.max(last, index);
@@ -95,7 +113,7 @@ export class TrackPieceSet {
 
   palette(): ReadonlyArray<number> {
     return [...this.entries.values()]
-      .filter((entry) => entry.lever === null || entry.lever === "straight")
+      .filter((entry) => entry.positions.length === 0 || entry.positions[0] === entry.index)
       .map((entry) => entry.index);
   }
 
@@ -117,23 +135,8 @@ export class TrackPieceSet {
   }
 
   thrown(index: number): number | null {
-    const entry = this.entry(index);
-    if (entry.lever === null) return null;
-    const ends = entry.piece.connectors.map((c) => c.pose);
-    for (const other of this.entries.values()) {
-      if (other.element !== entry.element || other.lever === null || other.lever === entry.lever) {
-        continue;
-      }
-      if (
-        sameEnds(
-          ends,
-          other.piece.connectors.map((c) => c.pose),
-        )
-      ) {
-        return other.index;
-      }
-    }
-    return null;
+    const { positions } = this.entry(index);
+    return positions[(positions.indexOf(index) + 1) % positions.length] ?? null;
   }
 
   mirrored(index: number): number | null {
@@ -146,8 +149,10 @@ export class TrackPieceSet {
     const entry = this.entry(index);
     if (entry.piece.kind !== "switch") return null;
     for (const other of this.entries.values()) {
-      if (other.element === entry.element || other.lever !== entry.lever) continue;
-      if (mirrors(entry.piece, other.piece)) return other.index;
+      if (other === entry || entry.positions.includes(other.index)) continue;
+      if (mirrors(entry.piece, other.piece) && setsTheMirroredRoute(entry.piece, other.piece)) {
+        return other.index;
+      }
     }
     return null;
   }
