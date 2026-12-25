@@ -10,25 +10,20 @@ import { expect, it } from "vitest";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
-import { Seeded } from "../layout/track-network-scene.test-support.ts";
-import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { HolePins } from "./hole-pins.ts";
 import {
+  BASEPLATE_LDU,
+  SPACING_Z_LDU,
+  centreOf,
+  displayBase,
   importUsersBricks,
+  placeAt,
+  siteOf,
   startAimedEditor,
-  type AimedBackend,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
-const COLUMNS = 3;
-const BASEPLATE_LDU = 640;
-const BASEPLATES_ACROSS = 4;
-const BASEPLATES_DEEP = 2;
-const SPACING_X_LDU = 2800;
-const SPACING_Z_LDU = 1400;
-const BASE_CENTRE_X_LDU = 960;
-const BASE_CENTRE_Z_LDU = 320;
 const STUD_LDU = 20;
 const BRICK_LDU = 24;
 const MODULE_SITE = { x: 0, z: 2 * SPACING_Z_LDU + BASEPLATE_LDU };
@@ -55,16 +50,12 @@ const MY_MODULE_BRICKS: ReadonlyArray<Brick> = [
   { part: "3700.dat", across: 2, deep: 1 },
 ];
 
-function displayBase(k: number): ReadonlyArray<string> {
-  const lines: string[] = [];
-  for (let i = 0; i < BASEPLATES_ACROSS; i++) {
-    for (let j = 0; j < BASEPLATES_DEEP; j++) {
-      lines.push(
-        `1 ${k + 1} ${i * BASEPLATE_LDU} 0 ${j * BASEPLATE_LDU} 1 0 0 0 1 0 0 0 1 3811.dat`,
-      );
-    }
-  }
-  return lines;
+function seeded(seed: number): (below: number) => number {
+  let state = seed >>> 0;
+  return (below) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state % below;
+  };
 }
 
 function cell(layer: number, x: number, z: number): number {
@@ -72,18 +63,18 @@ function cell(layer: number, x: number, z: number): number {
 }
 
 function myModule(): ReadonlyArray<string> {
-  const random = new Seeded(MODULE_SEED);
+  const random = seeded(MODULE_SEED);
   const lines = ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"];
   const filled = new Set<number>();
   for (let attempt = 0; attempt < MODULE_ATTEMPTS; attempt++) {
-    const brick = MY_MODULE_BRICKS[random.below(MY_MODULE_BRICKS.length)];
+    const brick = MY_MODULE_BRICKS[random(MY_MODULE_BRICKS.length)];
     if (!brick) continue;
-    const turned = random.below(2) === 1;
+    const turned = random(2) === 1;
     const across = turned ? brick.deep : brick.across;
     const deep = turned ? brick.across : brick.deep;
-    const layer = random.below(MODULE_LAYERS);
-    const fromX = random.below(MODULE_STUDS - across + 1);
-    const fromZ = random.below(MODULE_STUDS - deep + 1);
+    const layer = random(MODULE_LAYERS);
+    const fromX = random(MODULE_STUDS - across + 1);
+    const fromZ = random(MODULE_STUDS - deep + 1);
     let fits = true;
     let carried = layer === 0;
     for (let x = fromX; x < fromX + across; x++) {
@@ -98,32 +89,13 @@ function myModule(): ReadonlyArray<string> {
     }
     const centreX = (fromX + across / 2) * STUD_LDU - (MODULE_STUDS * STUD_LDU) / 2;
     const centreZ = (fromZ + deep / 2) * STUD_LDU - (MODULE_STUDS * STUD_LDU) / 2;
-    const colour = MODULE_COLOURS[random.below(MODULE_COLOURS.length)] ?? 4;
+    const colour = MODULE_COLOURS[random(MODULE_COLOURS.length)] ?? 4;
     const matrix = turned ? "0 0 1 0 1 0 -1 0 0" : "1 0 0 0 1 0 0 0 1";
     lines.push(
       `1 ${colour} ${centreX} ${-(layer + 1) * BRICK_LDU} ${centreZ} ${matrix} ${brick.part}`,
     );
   }
   return lines;
-}
-
-function siteOf(k: number): { readonly x: number; readonly z: number } {
-  return {
-    x: ((k % COLUMNS) - 1) * SPACING_X_LDU,
-    z: (Math.floor(k / COLUMNS) - 1) * SPACING_Z_LDU,
-  };
-}
-
-function centreOf(k: number): { readonly x: number; readonly z: number } {
-  const site = siteOf(k);
-  return { x: site.x + BASE_CENTRE_X_LDU, z: site.z + BASE_CENTRE_Z_LDU };
-}
-
-async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
-  await chosen(editor, item);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
 }
 
 function selectEverything(editor: Editor): void {
