@@ -21,6 +21,7 @@ mod solver;
 mod sparse;
 mod state;
 mod support;
+mod tile_align;
 mod tiling;
 #[cfg(feature = "track")]
 mod track;
