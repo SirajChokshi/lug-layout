@@ -88,3 +88,16 @@ it("keeps the view under a pointer held still off the middle of an empty world's
   expect(underPointer).not.toEqual({ x: 0, z: 0 });
   expect(camera.target()).toEqual(underPointer);
 });
+
+it("draws at the screen's new pixel density after a browser zoom or a move to another monitor", () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { canvas } = openMinimap();
+  const before = [canvas.width, canvas.height];
+  vi.stubGlobal("devicePixelRatio", 2);
+  drawFrame();
+
+  expect({ before, after: [canvas.width, canvas.height] }).toEqual({
+    before: [MAP_WIDTH_PX, MAP_HEIGHT_PX],
+    after: [2 * MAP_WIDTH_PX, 2 * MAP_HEIGHT_PX],
+  });
+});
