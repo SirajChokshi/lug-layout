@@ -15,6 +15,7 @@ interface LaneSetup {
   readonly early?: boolean;
   readonly shards?: number | ((change: Change) => number);
   readonly rust?: boolean;
+  readonly kani?: boolean;
   readonly terraform?: boolean;
   readonly bake?: boolean;
   readonly vulkan?: boolean;
@@ -43,6 +44,7 @@ const LANES = {
   "rust-compiler": { early: true, rust: true },
   "rust-crates": { early: true, rust: true },
   "wire-corpus": { early: true, rust: true },
+  prove: { early: true, rust: true, kani: true },
   pipeline: {},
 } satisfies Readonly<Record<string, LaneSetup>>;
 
@@ -54,6 +56,7 @@ export interface LaneJob {
   readonly lane: Lane;
   readonly shard: string;
   readonly rust: boolean;
+  readonly kani: boolean;
   readonly terraform: boolean;
   readonly bake: boolean;
   readonly vulkan: boolean;
@@ -86,6 +89,8 @@ const WEBGPU_SPECS = [
   "transparent-order-webgpu.spec.ts",
   "webgpu-plan-ghosts.spec.ts",
 ];
+const PROVEN =
+  /^(?:crates\/brick-(?:math|connect|layout)\/.*|Cargo\.(?:lock|toml)|rust-toolchain\.toml|tools\/prove\.sh)$/;
 const SMOKE_SPECS = [
   "engine-modules.spec.ts",
   "hotbar.spec.ts",
@@ -126,6 +131,7 @@ const DEPLOY_SPECS = [
 const verify = ({ scope }: Change): boolean => scope.verify;
 const code = ({ scope }: Change): boolean => scope.code;
 const rust = ({ scope }: Change): boolean => scope.rust;
+const proven = ({ files }: Change): boolean => files.some((file) => PROVEN.test(file));
 const pipeline = ({ scope }: Change): boolean => scope.pipeline;
 const any = ({ scope }: Change): boolean => scope.pipeline || scope.rust || scope.code;
 const browser = ({ files, scope }: Change): boolean =>
@@ -250,6 +256,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: rust,
     readBy: "verifyRust",
   },
+  { id: "prove", lane: "prove", command: "pnpm prove", when: proven },
   {
     id: "verify-ldraw",
     lane: "pipeline",
@@ -360,6 +367,7 @@ export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
       shard: shards === 1 ? "" : `${at + 1}/${shards}`,
       early: setup.early ?? false,
       rust: setup.rust ?? false,
+      kani: setup.kani ?? false,
       terraform: setup.terraform ?? false,
       bake: setup.bake ?? false,
       vulkan: setup.vulkan ?? false,

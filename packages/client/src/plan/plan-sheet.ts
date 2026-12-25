@@ -15,7 +15,7 @@ export interface SheetPlacement {
   readonly top: number;
   readonly colours: ReadonlyArray<SheetColourPatch>;
   readonly issue: PlacementIssue | null;
-  readonly straddles?: boolean;
+  readonly acrossTables?: ReadonlyArray<string>;
 }
 
 interface SheetObstacle {
@@ -47,6 +47,7 @@ export interface SheetVerdict {
   readonly buildable: boolean;
   readonly issues: IssueTally;
   readonly unmeasured: number;
+  readonly waitingChecks: number;
   readonly notChecked: ReadonlyArray<string>;
   readonly unchecked: string | null;
   readonly problems: ReadonlyArray<SheetProblem>;
@@ -108,6 +109,7 @@ export interface PlanSheet {
   readonly originX: number;
   readonly originZ: number;
   readonly room: LduRect;
+  readonly rooms: ReadonlyArray<LduRect>;
   readonly tables: ReadonlyArray<TableTop>;
   readonly obstacles: ReadonlyArray<SheetObstacle>;
   readonly aisles: ReadonlyArray<SheetAisle>;

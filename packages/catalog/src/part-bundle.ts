@@ -242,6 +242,7 @@ export interface ImportContext {
   readonly bundleVersion: string;
   readonly source: BundleSource;
   readonly connectorIndexes: ConnectorIndexPaths;
+  readonly connectorPacks: ConnectorIndexPaths | null;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly studPrimitiveNames: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
