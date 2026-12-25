@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 1;
+export const SIM_ENGINE_PROTOCOL = 2;
 
 export type SimEngineModule = object;
 
@@ -55,6 +55,7 @@ const VIEW_PIVOTS = 9;
 const VIEW_POSES = 10;
 const VIEW_BOGIES_OFF = 11;
 const VIEW_SEPARATION = 12;
+const VIEW_VEHICLE_EDGES = 13;
 
 export const ENGINE_PATH_SHORT = -2;
 export const HELD_INTS = 3;
@@ -114,6 +115,7 @@ export class SimEngine {
   private poses = new Float64Array(0);
   private bogiesOff = new Float64Array(0);
   private separation = new Float64Array(0);
+  private vehicleEdges = new Int32Array(0);
 
   constructor(
     track: SimTrack,
@@ -306,6 +308,10 @@ export class SimEngine {
     for (let k = 0; k < length; k++) out[start + k] = this.bogiesOff[k] ?? 0;
   }
 
+  copyVehicleEdges(out: Float64Array, start: number, length: number): void {
+    for (let k = 0; k < length; k++) out[start + k] = this.vehicleEdges[k] ?? 0;
+  }
+
   private stageTrack(track: SimTrack): void {
     const edges = track.edgeCount;
     const successors = track.successors.length;
@@ -357,7 +363,7 @@ export class SimEngine {
     this.floatBase = this.wasm.brr_sim_floats(this.floatLength);
     this.addresses.length = 0;
     if (this.railOpened) {
-      for (let which = VIEW_SWITCHES; which <= VIEW_SEPARATION; which++) {
+      for (let which = VIEW_SWITCHES; which <= VIEW_VEHICLE_EDGES; which++) {
         this.addresses.push(this.wasm.brr_sim_view(which));
       }
     }
@@ -392,5 +398,6 @@ export class SimEngine {
     this.poses = new Float64Array(b, a[VIEW_POSES], v * POSE_FLOATS);
     this.bogiesOff = new Float64Array(b, a[VIEW_BOGIES_OFF], v);
     this.separation = new Float64Array(b, a[VIEW_SEPARATION], SEPARATION_FLOATS);
+    this.vehicleEdges = new Int32Array(b, a[VIEW_VEHICLE_EDGES], v);
   }
 }

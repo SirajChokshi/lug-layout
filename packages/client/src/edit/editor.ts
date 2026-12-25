@@ -705,6 +705,7 @@ import {
   type VehicleFootprint,
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
+import { carriedTrains, type CarryingModel } from "../trains/carried-trains.ts";
 import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
@@ -1298,6 +1299,7 @@ export interface EditorDump {
   readonly trackEnds: ReturnType<TrackDrawing["openEnds"]>;
   readonly frameShifts: ReadonlyArray<readonly [number, number, number]>;
   readonly covers: ReadonlyArray<PlaceableCoverView>;
+  readonly away: { readonly parts: number; readonly studs: number };
   readonly bakes: ReadonlyArray<ModelBakeView>;
   readonly placements: PlacementDump;
   readonly groups: ReadonlyArray<GroupRecordV2>;
@@ -4706,9 +4708,17 @@ export class Editor implements IEditor, IEditedWorld {
     frames.subscribe(() => this.update(this.frames.view()));
     ground.subscribe(() => this.update(this.ground.view()));
     this.query = new PlacementQuery(search, this.placementHost());
+    railYard.watchGear(() => {
+      if (this.carriedKey === null) return;
+      this.carriedKey = null;
+      this.refreshTrains();
+    });
     railYard.watchModels({
       models: () => this.placed.models(),
       carriedParts: (placeable) => this.trackWorld.carriedParts(placeable),
+      hideRiding: (riding) => {
+        this.placed.sendAway(riding);
+      },
     });
     frames.setFrameWork(this.frameWork);
     catalog.subscribe(() => {
@@ -5154,6 +5164,7 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     this.kernelRoads.useKernel(kernel, this.placed.models());
+    this.refreshTrains();
     return true;
   }
 
@@ -6115,6 +6126,9 @@ export class Editor implements IEditor, IEditedWorld {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
     const carried = this.trackWorld.carriedParts(placeable);
+    const riding = this.clearanceModel
+      ? this.railYard.ridingInstances().get(this.clearanceModel)
+      : undefined;
     if (carried.size === 0) {
       this.obstacleBoxes = posed.boxes;
       return posed.count;
@@ -6126,7 +6140,7 @@ export class Editor implements IEditor, IEditedWorld {
     const from = posed.boxes;
     let at = 0;
     for (let i = 0; i < posed.count; i++) {
-      if (carried.has(i)) continue;
+      if (carried.has(i) || riding?.has(i)) continue;
       const box = i * SOLID_BOX_FLOATS;
       for (let k = 0; k < SOLID_BOX_FLOATS; k++) out[at + k] = from[box + k] ?? 0;
       at += SOLID_BOX_FLOATS;
@@ -12917,7 +12931,65 @@ export class Editor implements IEditor, IEditedWorld {
     return issues;
   }
 
+  private carriedKey: string | null = null;
+  private offRails: ReadonlyArray<Placeable> = [];
+  private unidentifiedRails: ReadonlyArray<Placeable> = [];
+  private switchConflicts: ReadonlyArray<Placeable> = [];
+  private readonly untabled = new Set<string>();
+  private railsRevision = 0;
+
+  private carryModelTrains(): void {
+    const rails = this.railYard.rails();
+    const kernel = this.layoutKernel.kernel;
+    const carrying: CarryingModel[] = [];
+    if (rails && kernel) {
+      for (const placed of this.placed.models()) {
+        if (this.trackWorld.carriedParts(placed.placeable).size === 0) continue;
+        const model = this.catalog.playModel(placed.placeable);
+        const tables = this.connectorTables.loaded(placed.placeable);
+        if (model && !tables && !this.untabled.has(placed.placeable.id)) {
+          void this.connectorTables.load(placed.placeable).then(
+            () => this.refreshTrains(),
+            () => {
+              this.untabled.add(placed.placeable.id);
+              this.refreshTrains();
+            },
+          );
+        }
+        if (model && (tables || this.untabled.has(placed.placeable.id))) {
+          carrying.push({
+            placed,
+            model,
+            gear: this.railYard.gearFor(model),
+            tables: tables?.tables ?? [],
+            parts: this.catalog.parts(),
+          });
+        }
+      }
+    }
+    const key = `${this.placed.version}|${rails && kernel ? this.railsRevision : -1}|${carrying.length}`;
+    if (key === this.carriedKey) return;
+    this.carriedKey = key;
+    if (!rails || !kernel) {
+      this.offRails = [];
+      this.unidentifiedRails = [];
+      this.railYard.carry([], null);
+      return;
+    }
+    const carried = carriedTrains(kernel, this.shapes, rails, carrying);
+    this.offRails = [...new Set(carried.offRails.map((owner) => owner.placed.placeable))];
+    this.unidentifiedRails = [
+      ...new Set(carried.unidentified.map((owner) => owner.placed.placeable)),
+    ];
+    this.notRunningAt = -1;
+    this.railYard.carry(carried.trains, rails);
+    this.switchConflicts = [
+      ...new Set(this.railYard.conflictedSwitches().map((placed) => placed.placeable)),
+    ];
+  }
+
   private refreshTrains(): void {
+    this.carryModelTrains();
     this.partsRevision++;
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
@@ -12946,7 +13018,17 @@ export class Editor implements IEditor, IEditedWorld {
     this.notRunningAt = this.placed.version;
     const byItem = new Map<string, NotRunningModelView>();
     for (const { placeable } of this.placed.models()) {
-      const reason = this.catalog.vehicleIssue(placeable);
+      const reason =
+        this.catalog.vehicleIssue(placeable) ??
+        (this.offRails.includes(placeable)
+          ? "its train stands on the rails of this model without its wheels resting exactly on them"
+          : this.unidentifiedRails.includes(placeable)
+            ? "its train stands on track whose rail head matches no known rail profile"
+            : this.switchConflicts.includes(placeable)
+              ? "its train stands across a switch that another train needs set the other way"
+              : this.untabled.has(placeable.id)
+                ? "the connectors of this model could not be read, so its trains cannot couple"
+                : null);
       if (reason === null) continue;
       const known = byItem.get(placeable.id);
       byItem.set(placeable.id, {
@@ -18292,6 +18374,7 @@ export class Editor implements IEditor, IEditedWorld {
   private railsChanged(): void {
     const rails = this.trackWorld.playRails();
     this.railYard.setTrack(rails.track, rails.carriers);
+    this.railsRevision++;
     this.refreshTrains();
   }
 
@@ -18870,6 +18953,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.clearRulers();
     this.placed.clear();
     this.railYard.clear();
+    this.carriedKey = null;
     this.consistRefs.clear();
     this.trackWorld.adoptRestored();
     this.trackWorld.drawing()?.setTallestTrain(this.tallestTrains.current());
@@ -19082,6 +19166,7 @@ export class Editor implements IEditor, IEditedWorld {
       laidTrack: this.trackWorld.records(),
       trackEnds: this.trackWorld.openEnds(),
       frameShifts: this.loadedPlaceables().map(fileShift),
+      away: this.placed.awayCounts(),
       covers: this.loadedPlaceables().map((p) => ({
         id: p.id,
         studsDrawnPerPlacement: p.studs.count,
