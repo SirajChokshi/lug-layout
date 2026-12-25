@@ -10,7 +10,6 @@ import {
   type PlanIssue,
   type PlanRuleId,
 } from "@brr/domain";
-import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
@@ -47,7 +46,6 @@ import {
 } from "../tokens.ts";
 import type {
   PlanSheet,
-  SheetEvent,
   SheetPartsList,
   SheetNote,
   SheetPlacement,
@@ -116,21 +114,6 @@ function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineR
       [minX, maxZ],
     ],
   ];
-}
-
-function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
-  if (event === null) return null;
-  const { title, author, club, venue, startDate, endDate, comment } = event;
-  return {
-    title: title ?? null,
-    author: author ?? null,
-    club: club ?? null,
-    event: event.event ?? null,
-    venue: venue ?? null,
-    startDate: startDate ?? null,
-    endDate: endDate ?? null,
-    comment: comment ?? null,
-  };
 }
 
 function escapedForPattern(text: string): string {
@@ -394,7 +377,7 @@ export class PlanSheetService implements IPlanSheetService {
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
     return {
       name: region.name,
-      event: sheetEvent(this.events.event()),
+      event: this.events.event(),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
       room: view.room,

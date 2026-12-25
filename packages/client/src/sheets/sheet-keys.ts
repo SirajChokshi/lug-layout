@@ -4,7 +4,7 @@ import { cmText, studsText } from "../edit/size-labels.ts";
 import { issueNote, mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
-import { drawableRings } from "./plan-drawing.ts";
+import { isFiniteRect, drawableRings } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
 import { longestNamePiece, wrappedName } from "./sheet-names.ts";
 import { plural, text, type Block } from "./sheet-blocks.ts";
@@ -148,12 +148,8 @@ interface EntryGroup {
   readonly entries: ReadonlyArray<PlacedEntry>;
 }
 
-function finiteRect(rect: LduRect): boolean {
-  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
-}
-
 function measured(box: LduRect | null, from: LduRect | null): string {
-  if (box === null || from === null || !finiteRect(from)) return NOT_DRAWN;
+  if (box === null || from === null || !isFiniteRect(from)) return NOT_DRAWN;
   const left = box.minX - from.minX;
   const back = box.minZ - from.minZ;
   return `${studsText(left)}, ${studsText(back)} studs · ${cmText(left)}, ${cmText(back)} cm`;
@@ -168,7 +164,7 @@ function entryGroups(
   for (const entry of entries) {
     const box = placementsBox(entry.placements);
     const table = box === null ? null : homeTable(box, sheet.tables);
-    const from = table === null ? (finiteRect(sheet.room) ? sheet.room : null) : table.surface;
+    const from = table === null ? (isFiniteRect(sheet.room) ? sheet.room : null) : table.surface;
     const placed: PlacedEntry = { entry, line: entryLine(entry), where: measured(box, from) };
     const listed = byTable.get(table);
     if (listed) listed.push(placed);
@@ -181,7 +177,7 @@ function entryGroups(
   }
   const off = byTable.get(null);
   if (off) {
-    const fromWalls = positions && finiteRect(sheet.room);
+    const fromWalls = positions && isFiniteRect(sheet.room);
     const title = sheet.tables.length === 0 ? null : fromWalls ? OFF_TABLES_FROM_WALLS : OFF_TABLES;
     groups.push({ title, entries: off });
   }

@@ -1,4 +1,4 @@
-import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/domain";
+import { isMarker, rectContains, type LduRect, type OutlineRing, type TableTop } from "@brr/domain";
 import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { studGridSteps } from "./drawing-scale.ts";
 import { inject, injectable } from "inversify";
@@ -195,15 +195,11 @@ function swatchPaint(color: string): Paint {
   return { ...notePaint(color, true), fillOpacity: 1 };
 }
 
-function outlineMiddle(
-  outline: ReadonlyArray<readonly [number, number]>,
-): readonly [number, number] {
-  const xs = outline.map(([x]) => x);
-  const zs = outline.map(([, z]) => z);
-  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
+export function rectMiddle(rect: LduRect): readonly [number, number] {
+  return [(rect.minX + rect.maxX) / 2, (rect.minZ + rect.maxZ) / 2];
 }
 
-function isFiniteRect(rect: LduRect): boolean {
+export function isFiniteRect(rect: LduRect): boolean {
   return (
     Number.isFinite(rect.minX) &&
     Number.isFinite(rect.minZ) &&
@@ -232,19 +228,18 @@ export function drawableRings(rings: ReadonlyArray<OutlineRing>): boolean {
   return rings.length > 0 && isFiniteRect(ringsBounds(rings));
 }
 
-function unionOf(rects: ReadonlyArray<LduRect>): LduRect {
-  let minX = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  for (const rect of rects) {
-    if (!isFiniteRect(rect)) continue;
-    minX = Math.min(minX, rect.minX);
-    minZ = Math.min(minZ, rect.minZ);
-    maxX = Math.max(maxX, rect.maxX);
-    maxZ = Math.max(maxZ, rect.maxZ);
-  }
-  return isFiniteRect({ minX, minZ, maxX, maxZ }) ? { minX, minZ, maxX, maxZ } : EMPTY_RECT;
+export function unionRect(rects: ReadonlyArray<LduRect>): LduRect | null {
+  const [first, ...rest] = rects.filter(isFiniteRect);
+  if (first === undefined) return null;
+  return rest.reduce(
+    (all, rect) => ({
+      minX: Math.min(all.minX, rect.minX),
+      minZ: Math.min(all.minZ, rect.minZ),
+      maxX: Math.max(all.maxX, rect.maxX),
+      maxZ: Math.max(all.maxZ, rect.maxZ),
+    }),
+    first,
+  );
 }
 
 const EMPTY_RECT: LduRect = { minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
@@ -282,28 +277,21 @@ function mergedCells(cells: ReadonlyArray<LduRect>): LduRect[] {
 }
 
 function sheetBounds(sheet: PlanSheet): LduRect {
-  return unionOf([
-    sheet.room,
-    ...sheet.tables.map((table) => table.surface),
-    ...sheet.obstacles.map((obstacle) => obstacle.rect),
-    ...sheet.aisles.map((aisle) => aisle.rect),
-    ...sheet.roadway,
-    ...sheet.ramps.map(ringsBounds),
-    ...sheet.placements.map((placement) => ringsBounds(placement.rings)),
-  ]);
+  return (
+    unionRect([
+      sheet.room,
+      ...sheet.tables.map((table) => table.surface),
+      ...sheet.obstacles.map((obstacle) => obstacle.rect),
+      ...sheet.aisles.map((aisle) => aisle.rect),
+      ...sheet.roadway,
+      ...sheet.ramps.map(ringsBounds),
+      ...sheet.placements.map((placement) => ringsBounds(placement.rings)),
+    ]) ?? EMPTY_RECT
+  );
 }
 
 function bandFor(layers: ReadonlySet<SheetLayerId>): number {
   return layers.has("dimensions") ? DIMENSION_BAND_MM : PLAIN_BAND_MM;
-}
-
-function rectInside(outer: LduRect, inner: LduRect): boolean {
-  return (
-    inner.minX >= outer.minX &&
-    inner.minZ >= outer.minZ &&
-    inner.maxX <= outer.maxX &&
-    inner.maxZ <= outer.maxZ
-  );
 }
 
 function pointInBox([x, y]: Point, box: Box): boolean {
@@ -340,7 +328,7 @@ function noteText(note: SheetNote, frame: DrawingFrame): TextItem | null {
   switch (note.kind) {
     case "zone": {
       if (note.textElsewhere) return null;
-      const [x, z] = outlineMiddle(note.outline);
+      const [x, z] = rectMiddle(ringsBounds([note.outline]));
       return {
         kind: "text",
         role: "note zone-name",
@@ -477,7 +465,7 @@ class DrawingFrame {
   }
 
   shows(rect: LduRect): boolean {
-    return isFiniteRect(rect) && (this.crop === null || rectInside(this.crop, rect));
+    return isFiniteRect(rect) && (this.crop === null || rectContains(this.crop, rect));
   }
 
   get localClip(): Box | null {
@@ -680,15 +668,6 @@ const MARKER_DIRECTIONS = MARKER_SIDES.map((side) => {
   return { side, ux: side[0] / length, uy: side[1] / length };
 });
 
-function boxHolds(outer: Box, inner: Box): boolean {
-  return (
-    inner.x >= outer.x &&
-    inner.y >= outer.y &&
-    inner.x + inner.width <= outer.x + outer.width &&
-    inner.y + inner.height <= outer.y + outer.height
-  );
-}
-
 function edgeAlong(start: number, size: number, direction: number): number {
   if (direction === 0) return start + size / 2;
   return direction > 0 ? start + size : start;
@@ -827,23 +806,20 @@ export class PlanDrawing implements IPlanDrawing {
     const placed = sheet.placements.filter((placement) => drawableRings(placement.rings));
     const aisles = sheet.aisles.some((aisle) => isFiniteRect(aisle.rect));
     const obstacles = sheet.obstacles.some((obstacle) => isFiniteRect(obstacle.rect));
+    const tables = sheet.tables.some((table) => isFiniteRect(table.surface));
     const present: Readonly<Record<SheetLayerId, boolean>> = {
       room: isFiniteRect(sheet.room),
       aisles,
-      tables: sheet.tables.some((table) => isFiniteRect(table.surface)),
+      tables,
       obstacles,
       roadway: sheet.roadway.some(isFiniteRect),
       models: placed.some((placement) => placement.segment === "model"),
       track: placed.some((placement) => placement.segment === "track"),
       ramps: sheet.ramps.some(drawableRings),
-      dimensions:
-        isFiniteRect(sheet.room) ||
-        sheet.tables.some((table) => isFiniteRect(table.surface)) ||
-        obstacles ||
-        aisles,
+      dimensions: isFiniteRect(sheet.room) || tables || obstacles || aisles,
       notes: sheet.notes.length > 0,
       numbers: placed.length > 0,
-      "table-numbers": sheet.tables.some((table) => isFiniteRect(table.surface)),
+      "table-numbers": tables,
     };
     return SHEET_LAYER_IDS.filter((id) => present[id]);
   }
@@ -947,7 +923,7 @@ export class PlanDrawing implements IPlanDrawing {
       case "models":
         return this.modelItems(sheet, frame);
       case "track":
-        return this.placementItems(sheet, frame, "track");
+        return this.trackItems(sheet, frame);
       case "ramps":
         return sheet.ramps
           .filter(drawableRings)
@@ -983,13 +959,9 @@ export class PlanDrawing implements IPlanDrawing {
       ]);
   }
 
-  private placementItems(
-    sheet: PlanSheet,
-    frame: DrawingFrame,
-    segment: SheetPlacement["segment"],
-  ): DrawItem[] {
+  private trackItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
     return sheet.placements
-      .filter((placement) => placement.segment === segment && drawableRings(placement.rings))
+      .filter((placement) => placement.segment === "track" && drawableRings(placement.rings))
       .map((placement) =>
         path(
           placementRole(placement),
@@ -1012,14 +984,7 @@ export class PlanDrawing implements IPlanDrawing {
     const row = LEGEND_ROW_EM * size;
     const titleRows = note.title === undefined ? 0 : 1;
     const body = textStyle(size);
-    const items: DrawItem[] = [
-      rectItem("note legend", PAINTS.number, {
-        x: left,
-        y: top,
-        width: legendWidthEm(note) * size,
-        height: legendHeightEm(note) * size,
-      }),
-    ];
+    const items: DrawItem[] = [rectItem("note legend", PAINTS.number, card)];
     const line = (x: number, middle: number, text: string, bold: boolean): TextItem => ({
       kind: "text",
       role: "note legend",
@@ -1457,9 +1422,7 @@ export class PlanDrawing implements IPlanDrawing {
     return sheet.tables
       .filter((table) => frame.shows(table.surface))
       .flatMap((table) =>
-        placer
-          .place(this.tableSpots(sheet, table, frame.box(table.surface), frame))
-          .flatMap((item) => this.bounds.boxOf(item) ?? []),
+        this.boxesOf(placer.place(this.tableSpots(sheet, table, frame.box(table.surface), frame))),
       );
   }
 
@@ -1522,7 +1485,7 @@ export class PlanDrawing implements IPlanDrawing {
   private markerFits(frame: DrawingFrame, { placement, box, centre }: NumberedPlacement): boolean {
     const [circle] = this.markerAt(frame, placement, centre);
     const marker = circle === undefined ? null : this.bounds.boxOf(circle);
-    return marker !== null && boxHolds(box, marker);
+    return marker !== null && contains(box, marker);
   }
 
   private *markerSpots(

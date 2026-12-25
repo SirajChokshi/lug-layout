@@ -113,9 +113,9 @@ function calendarDay(iso: string): CalendarDay {
   return { year: groups["year"] ?? "", month, day: String(Number(groups["day"])) };
 }
 
-function datesText(startDate: string, endDate: string | null): string {
+function datesText(startDate: string, endDate: string | undefined): string {
   const start = calendarDay(startDate);
-  const end = endDate === null || endDate === startDate ? null : calendarDay(endDate);
+  const end = endDate === undefined || endDate === startDate ? null : calendarDay(endDate);
   if (end === null) return `${start.day} ${start.month} ${start.year}`;
   if (start.year !== end.year) {
     return `${start.day} ${start.month} ${start.year} – ${end.day} ${end.month} ${end.year}`;
@@ -126,22 +126,22 @@ function datesText(startDate: string, endDate: string | null): string {
   return `${start.day}–${end.day} ${end.month} ${end.year}`;
 }
 
-function present(parts: ReadonlyArray<string | null>): string | null {
-  const shown = parts.filter((part): part is string => part !== null && part.trim() !== "");
+function present(parts: ReadonlyArray<string | null | undefined>): string | null {
+  const shown = parts.filter((part): part is string => (part ?? "").trim() !== "");
   return shown.length === 0 ? null : shown.join(" · ");
 }
 
 export function eventText({ event }: PlanSheet): string | null {
   if (event === null) return null;
-  const dates = event.startDate === null ? null : datesText(event.startDate, event.endDate);
+  const dates = event.startDate === undefined ? null : datesText(event.startDate, event.endDate);
   return present([event.title, dates]);
 }
 
 export function eventLines({ event }: PlanSheet): ReadonlyArray<TitleLine> {
   if (event === null) return [];
   const where = present([event.club, event.event, event.venue]);
-  const author = event.author === null || event.author.trim() === "" ? null : event.author;
-  const comment = event.comment === null || event.comment.trim() === "" ? null : event.comment;
+  const author = present([event.author]);
+  const comment = present([event.comment]);
   return [
     ...(where === null ? [] : [{ text: where, bold: false, small: true }]),
     ...(author === null ? [] : [{ text: `Plan by ${author}`, bold: false, small: true }]),

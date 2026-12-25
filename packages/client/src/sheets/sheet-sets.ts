@@ -76,9 +76,9 @@ export interface ISheetSets {
   restore(planId: string, records: ReadonlyArray<SheetSetRecordV2>): void;
 }
 
-const KNOWN_LAYERS: ReadonlySet<string> = new Set(SHEET_LAYER_IDS);
+const KNOWN_LAYERS: ReadonlySet<unknown> = new Set(SHEET_LAYER_IDS);
 
-function isSheetLayer(id: string): id is SheetLayerId {
+function isSheetLayer(id: unknown): id is SheetLayerId {
   return KNOWN_LAYERS.has(id);
 }
 
@@ -212,7 +212,6 @@ const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "au
 const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
 const FORMATS: ReadonlySet<unknown> = new Set(["svg", "pdf", "png"]);
 const LAYOUT_KINDS: ReadonlySet<unknown> = new Set(["whole", "fit", "tiled", "image"]);
-const LAYER_IDS: ReadonlySet<unknown> = new Set(SHEET_LAYER_IDS);
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -236,10 +235,6 @@ function isFormat(value: unknown): value is SheetFormat {
 
 function isLayoutKind(value: unknown): value is SheetLayout["kind"] {
   return LAYOUT_KINDS.has(value);
-}
-
-function isLayer(value: unknown): value is SheetLayerId {
-  return LAYER_IDS.has(value);
 }
 
 function storedChoices(value: unknown): SheetLayoutChoices | null {
@@ -273,7 +268,7 @@ function storedLayers(
   version: unknown,
 ): ReadonlyArray<SheetLayerId> {
   if (version === STORED_BEFORE_NOTES && isMainPlanListBeforeNotes(layers)) return MAIN_PLAN_LAYERS;
-  return canonicalLayers(layers.filter(isLayer));
+  return canonicalLayers(layers.filter(isSheetLayer));
 }
 
 const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
@@ -448,11 +443,7 @@ export class SheetSets implements ISheetSets {
     }
     if (renames.opened) {
       this.shownThroughReload = false;
-      this.store = null;
-      this.unread = null;
-      this.renamedWhileUnread = [];
-      this.restoredWhileUnread = new Map();
-      this.refused = null;
+      this.showWorld(null);
       this.byPlan.clear();
       this.customised.clear();
       this.ofDroppedPlan = new WeakMap();
@@ -502,11 +493,7 @@ export class SheetSets implements ISheetSets {
 
   private keepShownThroughReload(): void {
     this.shownThroughReload = true;
-    this.store = null;
-    this.unread = null;
-    this.renamedWhileUnread = [];
-    this.restoredWhileUnread = new Map();
-    this.refused = null;
+    this.showWorld(null);
   }
 
   showWorld(store: SheetSetStore | null): void {
