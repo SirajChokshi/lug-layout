@@ -60,7 +60,6 @@ const GROUP_FRAME = GROUP_HELD - 1;
 const GROUP_MEMBERS_TOP = GROUP_FRAME - 1;
 const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
-const CORNERS = 8;
 const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -285,6 +284,15 @@ function widenAround(
   }
   region.min[1] = Math.min(region.min[1], box.min[1] + dy - margin);
   region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
+}
+
+function widenBy(region: WidenedRegion, sideways: number, upright: number): void {
+  region.min[0] -= sideways;
+  region.max[0] += sideways;
+  region.min[1] -= upright;
+  region.max[1] += upright;
+  region.min[2] -= sideways;
+  region.max[2] += sideways;
 }
 
 function meets(region: KernelRegion, other: KernelRegion): boolean {
@@ -545,19 +553,13 @@ export class HolePins implements IHolePins {
     const grouped = this.groupFor(model) && this.stage(kernel);
     const near = this.near;
     clearRegion(near);
-    const reach = window.cells * STUD_LDU;
-    const across = { x: 0, z: 0, yPlates: 0, rot: 0 };
+    const across = { x: window.x, z: window.z, yPlates: window.yPlates, rot: 0 };
     for (let turn = 0; turn < window.turns; turn++) {
-      const rot = (window.rot + turn) % TURNS;
-      for (let corner = 0; corner < CORNERS; corner++) {
-        across.x = window.x + (corner & 1 ? reach : -reach);
-        across.z = window.z + (corner & 2 ? reach : -reach);
-        across.yPlates = window.yPlates + (corner & 4 ? window.plates : -window.plates);
-        across.rot = rot;
-        widenAround(near, box, across.x, across.z, across.yPlates, rot);
-        if (grouped) this.widenForGroup(near, across);
-      }
+      across.rot = (window.rot + turn) % TURNS;
+      widenAround(near, box, across.x, across.z, across.yPlates, across.rot);
+      if (grouped) this.widenForGroup(near, across);
     }
+    widenBy(near, window.cells * STUD_LDU * SIXTEENTHS_PER_LDU, window.plates * PLATE_SIXTEENTHS);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
