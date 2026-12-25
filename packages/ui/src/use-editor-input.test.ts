@@ -321,6 +321,25 @@ describe("editor keys and focused controls", () => {
     });
   });
 
+  it("closes an open menu on Escape when none of its items can be picked", async () => {
+    const user = userEvent.setup();
+    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
+      ),
+    );
+    await user.click(byRole("button", "Edit"));
+    const opened = screen.queryByRole("menu") !== null;
+    await user.keyboard("{Escape}");
+    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
+      opened: true,
+      open: false,
+    });
+  });
+
   it("hands the keys back to the layout when Enter or Escape leaves a field, but never out of a dialog", async () => {
     const user = userEvent.setup();
     render(createElement(Layout, null, CONTROLS));
