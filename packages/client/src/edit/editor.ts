@@ -1,7 +1,6 @@
 import {
   decodePlanGlyph,
   type BundleColor,
-  type BundleIndex,
   type BundleLod,
   type TrackPiece,
 } from "@brr/schema/bundle";
@@ -4836,7 +4835,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.backend.setShadows(shadows);
       this.update({ shadows });
       this.frames.forceTier(options.tier);
-      const index = await this.reachIndex(firstIndexLoad);
+      const index = await this.reachLibrary((attempt) =>
+        attempt === 0 ? firstIndexLoad : this.loader.loadIndex(EDITOR_LOD),
+      );
       if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -4844,7 +4845,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
-      const catalog = await this.catalog.start(index);
+      const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
+      const catalog = await this.catalog.start(index, startFiles);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
       this.plans.setTableTopY(-index.tablePlane.depthBelowTopLdu);
@@ -4888,15 +4890,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.startRetry.now();
   }
 
-  private async reachIndex(firstLoad: Promise<BundleIndex>): Promise<BundleIndex> {
+  private async reachLibrary<T>(read: (attempt: number) => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const stopWatching = watchSilence(this.link, () => {
         if (this.state.status === "loading") this.update({ startNotice: "waiting" });
       });
       try {
-        const index = await (attempt === 0 ? firstLoad : this.loader.loadIndex(EDITOR_LOD));
+        const files = await read(attempt);
         this.update({ status: "loading", error: null, startNotice: null });
-        return index;
+        return files;
       } catch (error) {
         if (!(error instanceof PartBundleUnreachable)) throw error;
         this.update({ status: "error", error: String(error), startNotice: "unreachable" });
@@ -6557,6 +6559,10 @@ export class Editor implements IEditor, IEditedWorld {
   prepareModelFile(file: ModelFileInput): void {
     if (this.state.readOnly) return;
     void this.session.prepareModelFile(file);
+  }
+
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void {
+    this.catalog.prefetchImports(files);
   }
 
   prepareImportedModel(file: ImportedFile): void {

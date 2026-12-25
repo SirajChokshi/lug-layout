@@ -15,6 +15,7 @@ import type {
   LibraryBakeSource,
   PlacementListener,
   PostedCompiler,
+  PrefetchRecordsRequest,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
   StudioSource,
@@ -69,6 +70,7 @@ export interface IImportWorkerPool {
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
+  prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
 
@@ -84,6 +86,7 @@ interface Primary {
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | PrefetchRecordsRequest
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress
   >;
@@ -381,6 +384,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   warmCompiler(): void {
     this.withCompiler().catch(() => undefined);
+  }
+
+  async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {
+    const { primary } = await this.withCompiler();
+    primary.endpoint.post({ ...request, kind: "prefetchRecords" }, []);
   }
 
   private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
