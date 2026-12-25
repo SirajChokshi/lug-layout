@@ -198,7 +198,7 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 
 | Module | Crate and target | File in `@brr/engine-wasm` | Runs in |
 |---|---|---|---|
-| Compiler | `brick-compile-wasm`, `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import |
+| Compiler | `brick-compile-wasm`, `wasm32-unknown-unknown` | `brick-compile.wasm` | the import worker and its bake helpers, from the first import, or earlier once a starter is pointed at or library parts are listed |
 | Layout | `brick-layout-wasm`, `wasm32-unknown-unknown` | `brick-layout.wasm` | the main thread, loaded at editor start (later the layout worker) |
 | Sim | `brick-sim-wasm`, `wasm32-unknown-unknown` | `brick-sim.wasm` | the sim worker, from when Play loads |
 
@@ -215,6 +215,7 @@ Every Rust module the browser runs deploys with the app, never with the part bun
 - **The client compiles each module once and posts it.** `IEngineModules` turns each source into a `WebAssembly.Module` once per page. It downloads a `{ url }` source through `ENGINE_MODULE_FETCH`, which retries and watches for stalls as the import worker's reads do (*Stalled reads* below), and forgets a module that fails, so the next request tries again.
   - `ImportWorkerPool` posts the compiler (`useCompiler`, with the module and a key) to the primary import worker before the first request that compiles, and to each bake helper before it serves bakes.
   - The key is the source's URL, which Vite content-hashes, or the SHA-256 of its bytes. The worker's plan-glyph cache keys on it.
+  - Pointing at a starter on the welcome card, reaching it with Tab or picking it asks for the compiler then (`IStarterWorlds.prepare`), so its download runs beside the starter's own files. Showing the card downloads no compiler, so a builder who starts with an empty table doesn't pay for it.
   - A `null` compiler source refuses imports with "Can't import models: this build of the app has no model compiler."
   - Nothing in the app reads a compiler from a bundle manifest: `ImportContext` has no compiler path, and worker requests carry no compiler URL.
 - **Vite.** Each file is emitted as a content-hashed asset (`assets/<stem>-<hash>.wasm`). `vite.config.ts` never inlines a `.wasm`, so even a small module stays its own cached file. It also fails the build, and `vite dev`'s transform, when a named module isn't built, instead of Vite's default of warning and leaving the URL unresolved. In `vite dev` a module's URL is its file path, not content-addressed, so a plan glyph cached before a compiler change can come back there.
@@ -575,6 +576,16 @@ A world's model files import one after another, and each import reads library-ba
 Every import also reads the stud primitives' own LDraw files, about 50 small ones, whatever the part. The same prefetch reads those, and the two library indexes, beside the models. `warmCompiler`, which runs when someone uses the part search or the library rows, asks for them with no model queued, so picking the first library part doesn't wait for them. `LdrawMirror` keeps each file it reads in the on-device asset cache under the library's commit, so a later visit reads them without the network and a new pin never reads an old file. It never keeps a failure.
 
 The worker also keeps the railway wheelsets it compiles to find a user's own track (`CompiledWheelsets`), so only its first import that needs them compiles them.
+
+## Reads an import starts together
+
+An import asks for what it already knows it needs at once, instead of one kind of file after another. As soon as the model is read it asks for the connector records of its official parts, and as soon as the library-bake buckets name them, for their `.bin` records, beside the GLB downloads it then waits for. Parts with no record, and the inline comparisons, compile while those GLBs download. Later steps join the requests in progress (`VerifiedFiles`), so nothing is read twice and results don't change. Once the records are in, the worker names the model's bundle parts to the main thread (`bundleParts`), which starts loading their bundle GLBs while the bake runs. It waits until then so those downloads don't compete with the records the bake is waiting for.
+
+**Paths the library can't hold.** Vehicle detection asks the bake for parts by their resolved path, and the resolver tries each under `p/8/`, `parts/` and `p/` first, so the placement bake used to stop once, ask for paths such as `parts/parts/<part>.dat`, and run again. Before the placement bake, the import marks those prefixed forms of the files it holds absent when the library's listing (*The library's file listing*) doesn't have them, which takes no request. Without a listing the bake asks as before, and the import fetches and repeats.
+
+## Picking a set under "More sets"
+
+While the palette lists sets in an editable world, it warms the importer as it does for the library's part rows (`warmCompiler`), so a pick made from a search that shows only sets doesn't wait for the compiler, the stud primitives or the two library indexes. Nothing of the set itself is read before the click.
 
 ## Mesh packs
 

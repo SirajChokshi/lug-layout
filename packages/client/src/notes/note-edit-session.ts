@@ -124,7 +124,6 @@ export interface INoteEditSession {
   finish(): void;
   deleteSelected(): void;
   turnSelected(direction: 1 | -1): void;
-  select(id: string | null): void;
   updateSelected(body: NoteBody): void;
   setLayer(id: number): void;
   setStyle(patch: Partial<NoteStyle>): void;
@@ -255,11 +254,6 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     const { index: _index, ...text } = entry.note;
     this.refusal = null;
     this.update(entry.id, { ...text, rot: (text.rot + direction + QUARTER_TURNS) % QUARTER_TURNS });
-    this.publish();
-  }
-
-  select(id: string | null): void {
-    this.choose(id);
     this.publish();
   }
 

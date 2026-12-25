@@ -11,7 +11,7 @@ import {
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
-import { rankedRows, type CatalogRow } from "./catalog-results.ts";
+import { rankedRows, type CatalogRow, type RankedItem as PaletteRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
@@ -35,13 +35,7 @@ import {
 } from "./palette-index.ts";
 import { paletteResults } from "./palette-results.ts";
 
-export interface PaletteRow {
-  readonly entry: PaletteEntry;
-  readonly items: ReadonlyArray<CatalogItemView>;
-  readonly chosen: CatalogItemView | undefined;
-  readonly preview: CatalogItemView | undefined;
-  readonly trackBrush: string | null;
-}
+export type { RankedItem as PaletteRow } from "./catalog-results.ts";
 
 export interface PaletteTrackCategories {
   readonly brushes: ReadonlyArray<TrackBrushChoice>;
