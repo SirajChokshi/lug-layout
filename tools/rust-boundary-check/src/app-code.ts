@@ -81,7 +81,7 @@ const IDENTIFIER = /[A-Za-z0-9_]+/gu;
 const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
 const TRACK_IDIOM = /\b(?:keeps?|keeping|kept|lose|loses|losing|lost)\s+track\b|\btrack\s+of\b/giu;
 const ATTRIBUTE_OPEN = /#!?\s*\[/gu;
-const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*\(\s*/gu;
+const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*[([{]\s*/gu;
 
 const LDRAW_ID = /\bldraw:[A-Za-z0-9][^\s"',;)\]}]*/gu;
 const DAT_NAME = /[A-Za-z0-9_#\-./\\]*[A-Za-z0-9_#-]\.dat\b/giu;
