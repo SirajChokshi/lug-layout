@@ -13,7 +13,7 @@
       "dependsOn": ["^build"]
     },
     "@brr/asset-pipeline#build": {
-      "dependsOn": ["^build"],
+      "dependsOn": [],
       "inputs": [
         "src/**",
         "!src/**/*.test.ts",
