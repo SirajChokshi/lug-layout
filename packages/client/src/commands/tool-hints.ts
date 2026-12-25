@@ -652,6 +652,8 @@ function extendTitle(choice: TrackChoiceView): string {
       return `Next piece: ${choice.piece.label}`;
     case "join":
       return `Next: join, ${pieces(choice.straights + choice.curves)}`;
+    case "descent":
+      return `Next: down to the table, ${pieces(choice.straights + choice.curves)}`;
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
@@ -1238,7 +1240,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         const lays = drag.closure === "exact" || drag.closure === null;
         return {
           ...(lays ? withPreview(dragged, track) : dragged),
-          hints: [key("cancel", "cancel stroke")],
+          hints:
+            drag.fromOpenEnd && track.height.drawingPlates > 0
+              ? [key("down-to-table", "down to the table"), key("cancel", "cancel stroke")]
+              : [key("cancel", "cancel stroke")],
         };
       }
       const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;

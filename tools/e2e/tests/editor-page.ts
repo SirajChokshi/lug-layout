@@ -149,6 +149,7 @@ export interface PlanFootprint {
 
 export interface TrackEnd {
   readonly xLdu: number;
+  readonly yPlates: number;
   readonly zLdu: number;
   readonly heading: number;
 }

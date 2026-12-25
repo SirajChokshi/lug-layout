@@ -1478,6 +1478,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setTrackRampPlates(plates: number): void;
   setTrackBuildPiers(on: boolean): void;
   selectTrackChoice(index: number): void;
+  downToTable(eventTimeMs: number): void;
   dropTrackEnd(): boolean;
   previewTrackLoop(key: string | null): void;
   closeTrackLoop(key: string | null, eventTimeMs: number): void;
@@ -8193,6 +8194,22 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const view = this.tracks.cycleChoice(step);
     if (view) this.update(view);
+  }
+
+  downToTable(eventTimeMs: number): void {
+    if (this.state.mode !== "track" || this.state.readOnly) return;
+    if (this.tracks.dragging()) {
+      this.raiseTrack(-this.tracks.drawingPlates());
+      return;
+    }
+    if (!this.state.track?.extend) this.tracks.armNear(this.hitX, this.hitZ);
+    const descent = this.tracks.selectDescent();
+    if (descent) {
+      this.update(descent);
+      this.layExtension(this.tracks.extend(null), eventTimeMs, this.state.activeItem);
+      return;
+    }
+    this.raiseTrack(-this.tracks.drawingPlates());
   }
 
   selectTrackChoice(index: number): void {
