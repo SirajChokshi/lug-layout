@@ -178,6 +178,8 @@ const HATCH_SPACING_MM = 4;
 const NAME_LINES = 3;
 const NAME_SIZES_MM: ReadonlyArray<number> = [SMALL_MM, FINE_MM];
 const NAME_INSET_MM = 1;
+const TABLE_LABEL_SCAN_STEPS = 32;
+const TABLE_LABEL_SPOTS = 3;
 
 type BlockEnd = "top" | "bottom";
 type EdgeSide = "before" | "after";
@@ -1470,11 +1472,9 @@ export class PlanDrawing implements IPlanDrawing {
       ].flatMap((lines) => {
         const ends = this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST);
         const clear = ends.filter((end) => this.offEvery(end, laid));
-        if (clear.length === ends.length) return ends;
-        const between = this.rowSpots(frame, box, lines, inset).filter((row) =>
-          this.offEvery(row, laid),
-        );
-        return [...clear, ...between, ...ends.filter((end) => !clear.includes(end))];
+        if (clear[0] === ends[0]) return ends;
+        const moved = this.clearSpots(frame, box, lines, inset, laid);
+        return [...clear, ...moved, ...ends.filter((end) => !clear.includes(end))];
       }),
       ...this.outsideSpots(frame, box, name),
     ];
@@ -1491,17 +1491,39 @@ export class PlanDrawing implements IPlanDrawing {
     return ends.map((end) => block.at(end === "top" ? block.top : block.bottom));
   }
 
-  private rowSpots(
+  private clearSpots(
     frame: DrawingFrame,
     box: Box,
     lines: ReadonlyArray<string>,
     inset: number,
+    laid: ReadonlyArray<Box>,
   ): LabelSpot[] {
     const block = this.insideBlock(frame, box, lines, inset);
-    const rows = Math.max(0, Math.ceil((block.bottom - block.top) / block.pitch) - 1);
-    return Array.from({ length: rows }, (_, row) =>
-      block.at(block.bottom - (row + 1) * block.pitch),
-    );
+    const usual = this.boxesOf(block.at(block.bottom).items);
+    const [fromX, fromY] = block.along.point(0, 0);
+    const stride = (span: number): number => Math.max(block.pitch, span / TABLE_LABEL_SCAN_STEPS);
+    const up = stride(block.bottom - block.top);
+    const across = stride(block.along.length);
+    const found: { readonly rise: number; readonly shift: number }[] = [];
+    for (let rise = 0; block.bottom - rise >= block.top; rise += up) {
+      for (let shift = 0; shift < block.along.length; shift += across) {
+        const [x, y] = block.along.point(shift, -rise);
+        const drawn = usual.map((line) => ({
+          ...line,
+          x: line.x + x - fromX,
+          y: line.y + y - fromY,
+        }));
+        if (!drawn.every((line) => contains(box, line))) break;
+        if (drawn.every((line) => !laid.some((piece) => boxesOverlap(line, piece)))) {
+          found.push({ rise, shift });
+          break;
+        }
+      }
+    }
+    return found
+      .toSorted((a, b) => Math.hypot(a.rise, a.shift) - Math.hypot(b.rise, b.shift))
+      .slice(0, TABLE_LABEL_SPOTS)
+      .map(({ rise, shift }) => block.at(block.bottom - rise, shift));
   }
 
   private insideBlock(
@@ -1513,7 +1535,8 @@ export class PlanDrawing implements IPlanDrawing {
     readonly top: number;
     readonly bottom: number;
     readonly pitch: number;
-    readonly at: (first: number) => LabelSpot;
+    readonly along: TextFrame;
+    readonly at: (first: number, shift?: number) => LabelSpot;
   } {
     const style = frame.type.style(SMALL_MM, { halo: true });
     const along = TextFrame.alongLongSide(box);
@@ -1523,9 +1546,10 @@ export class PlanDrawing implements IPlanDrawing {
       top: inset + above,
       bottom: along.depth - inset - below - (lines.length - 1) * pitch,
       pitch,
-      at: (first) => ({
+      along,
+      at: (first, shift = 0) => ({
         inside: box,
-        items: lines.map((line, i) => along.text(inset, first + i * pitch, line, style)),
+        items: lines.map((line, i) => along.text(inset + shift, first + i * pitch, line, style)),
       }),
     };
   }

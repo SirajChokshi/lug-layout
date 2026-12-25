@@ -3124,7 +3124,7 @@ describe("table setup sheets", () => {
     });
   });
 
-  it("writes a table's label clear of laid track: along the table's far end when a line runs under its usual end, between the lines when one runs under each end, and where it was when only the far end has track or no row of the table is clear, at 1:10", () => {
+  it("writes a table's label clear of laid track: along the table's far end when a line runs under its usual end, between the lines when one runs under each end, past the end curve inside a loop, and where it was when only the far end has track or nowhere on the table is clear, at 1:10", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
@@ -3136,6 +3136,11 @@ describe("table setup sheets", () => {
       }));
     const near = line(1, surface.maxZ - 160);
     const far = line(10, surface.minZ);
+    const endCurve: SheetPlacement = {
+      ...MY_STRAIGHT,
+      number: 19,
+      rings: rectangle(surface.minX, surface.minZ, 480, surface.maxZ - surface.minZ),
+    };
     const yard = Array.from({ length: 10 }, (_, row) =>
       line(1, Math.min(surface.minZ + row * 160, surface.maxZ - 160)).map((piece) => ({
         ...piece,
@@ -3168,13 +3173,21 @@ describe("table setup sheets", () => {
         texts: label.map(({ text }) => text),
         top: Math.min(...label.map(({ box }) => box.y)).toFixed(3),
         bottom: Math.max(...label.map(({ box }) => box.y + box.height)).toFixed(3),
+        left: Math.min(...label.map(({ box }) => box.x)),
         overTrack: label.some(({ box }) => track.some((piece) => boxesOverlap(box, piece.box))),
       };
     };
     const bare = labelAt1to10([]);
     const underUsualEnd = labelAt1to10(near);
     const underBothEnds = labelAt1to10([...near, ...far]);
+    const insideALoop = labelAt1to10([...near, ...far, endCurve]);
     const underEveryRow = labelAt1to10(yard);
+    const placed = ({ texts, top, bottom, overTrack }: typeof bare) => ({
+      texts,
+      top,
+      bottom,
+      overTrack,
+    });
 
     expect({
       bare: { texts: bare.texts, overTrack: bare.overTrack },
@@ -3183,19 +3196,31 @@ describe("table setup sheets", () => {
       farEndThenBetweenThenUsual:
         Number(underUsualEnd.top) < Number(underBothEnds.top) &&
         Number(underBothEnds.top) < Number(bare.top),
+      insideALoop: {
+        texts: insideALoop.texts,
+        overTrack: insideALoop.overTrack,
+        onTheRowBetweenTheLines: insideALoop.top === underBothEnds.top,
+        pastTheEndCurve: insideALoop.left > underBothEnds.left,
+      },
       underEveryRow: {
         texts: underEveryRow.texts,
         bottom: underEveryRow.bottom,
         overTrack: underEveryRow.overTrack,
       },
-      underFarEnd: labelAt1to10(far),
+      underFarEnd: placed(labelAt1to10(far)),
     }).toEqual({
       bare: { texts: ["Front · 80 cm high · 154 × 75 studs on the lattice"], overTrack: false },
       underUsualEnd: { texts: bare.texts, overTrack: false },
       underBothEnds: { texts: bare.texts, overTrack: false },
       farEndThenBetweenThenUsual: true,
+      insideALoop: {
+        texts: bare.texts,
+        overTrack: false,
+        onTheRowBetweenTheLines: true,
+        pastTheEndCurve: true,
+      },
       underEveryRow: { texts: bare.texts, bottom: bare.bottom, overTrack: true },
-      underFarEnd: bare,
+      underFarEnd: placed(bare),
     });
   });
 
