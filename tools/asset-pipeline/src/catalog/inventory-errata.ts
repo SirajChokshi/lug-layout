@@ -113,6 +113,7 @@ type ColourBasis = "beyond-file" | "file-lacks" | "file-lacks-with-enough";
 const LETTER_REVISION = /^(\d+)[a-z]$/u;
 const ASSEMBLY_VARIANT = /^(.+)c\d+$/u;
 const MOVED_OR_ALIAS = /^(?:~Moved to |=)/u;
+const IDS_OF_ITS_REPLACEMENT = "obsolete:";
 
 interface ColourTarget {
   readonly rebrickable: number;
@@ -207,6 +208,7 @@ function ldrawIdsByRebrickable(
     if (entry.rebrickable === null || !id.startsWith(LDRAW_NAMESPACE)) continue;
     const title = ldrawParts.get(id.slice(LDRAW_NAMESPACE.length))?.title ?? "";
     if (title === "" || MOVED_OR_ALIAS.test(title)) continue;
+    if (entry.via.rebrickable?.startsWith(IDS_OF_ITS_REPLACEMENT)) continue;
     ids.set(entry.rebrickable, [...(ids.get(entry.rebrickable) ?? []), id]);
   }
   byParts.set(ldrawParts, ids);

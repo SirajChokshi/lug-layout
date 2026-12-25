@@ -1,81 +1,26 @@
-import {
-  NO_SWITCH,
-  backwardEdge,
-  buildSimTrack,
-  forwardEdge,
-  type SimRoute,
-  type SimTrack,
-} from "@brr/domain";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { installSimEngine } from "../src/sim-engine.ts";
+import { forwardEdge } from "@brr/domain";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { createSimSession } from "../src/create-sim-session.ts";
-import { SIM_TICK_HZ, type Simulation, type TrainSpec } from "../src/simulation.ts";
-import { VEHICLE_POSE_FLOATS } from "@brr/domain";
-import { TrainClearance, type SimObstacles } from "../src/train-clearance.ts";
+import { SIM_TICK_HZ, type Simulation } from "../src/simulation.ts";
+import { type SimObstacles } from "../src/train-clearance.ts";
+import { boxTriangles } from "../src/box-triangles.test-support.ts";
+import { RADIUS_LDU, RING_PIECES, SWEEP, TRAIN, ring } from "./ring.ts";
 
-const RING_PIECES = 64;
-const RADIUS_LDU = 4000;
-const SWEEP = (2 * Math.PI) / RING_PIECES;
+installSimEngine(new WebAssembly.Module(await engineModuleBytes("sim")));
+
 const WALL_BRICKS_PER_PIECE = 3;
 const WALL_SIDE_LDU = 140;
 const TICKS = 60 * SIM_TICK_HZ;
 const WARMUP_TICKS = 10 * SIM_TICK_HZ;
 const HELD_TICKS = 60 * SIM_TICK_HZ;
-const CHECKS = 100_000;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const BRICK_LO = [-60, 0, -20];
 const BRICK_HI = [60, 24, 20];
 const BODY_LO = [-690, 0, -80];
 const BODY_HI = [0, 240, 80];
-const TRAIN: TrainSpec = {
-  vehicles: [{ lengthLdu: 690, frontBogieLdu: 175, rearBogieLdu: 515 }],
-  maxSpeedLduPerS: 400,
-  accelerationLduPerS2: 150,
-  brakingLduPerS2: 300,
-};
-
-function ring(): SimTrack {
-  const routes: SimRoute[] = [];
-  for (let i = 0; i < RING_PIECES; i++) {
-    const a = i * SWEEP;
-    const b = a + SWEEP;
-    routes.push({
-      from: { x: RADIUS_LDU * Math.sin(a), z: -RADIUS_LDU * Math.cos(a), heading: a },
-      to: { x: RADIUS_LDU * Math.sin(b), z: -RADIUS_LDU * Math.cos(b), heading: b },
-      segments: [{ kind: "arc", radiusLdu: RADIUS_LDU, sweepRadians: SWEEP }],
-    });
-  }
-  const successors: number[][] = [];
-  for (let r = 0; r < RING_PIECES; r++) {
-    successors.push(
-      [forwardEdge((r + 1) % RING_PIECES)],
-      [backwardEdge((r + RING_PIECES - 1) % RING_PIECES)],
-    );
-  }
-  return buildSimTrack({
-    routes,
-    successors,
-    switchOfEdge: successors.map(() => NO_SWITCH),
-    switchCount: 0,
-  }).track;
-}
-
-function boxTriangles(lo: ReadonlyArray<number>, hi: ReadonlyArray<number>): number[] {
-  const corner = (i: number): number[] => [
-    i & 1 ? (hi[0] ?? 0) : (lo[0] ?? 0),
-    i & 2 ? (hi[1] ?? 0) : (lo[1] ?? 0),
-    i & 4 ? (hi[2] ?? 0) : (lo[2] ?? 0),
-  ];
-  return [
-    [0, 1, 5, 4],
-    [2, 6, 7, 3],
-    [0, 4, 6, 2],
-    [1, 3, 7, 5],
-    [0, 2, 3, 1],
-    [4, 5, 7, 6],
-  ].flatMap(([a = 0, b = 0, c = 0, d = 0]) => [a, b, c, a, c, d].flatMap(corner));
-}
-
 function walls(blockAt: number | null): SimObstacles {
   const brick = boxTriangles(BRICK_LO, BRICK_HI);
   const body = boxTriangles(BODY_LO, BODY_HI);
@@ -169,28 +114,6 @@ async function measured(sim: Simulation, ticks: number, held: boolean): Promise<
   return { ms, gcs: collections - gcBefore, heapGrowthBytes: heapAfter - heapBefore };
 }
 
-async function measuredChecks(): Promise<Measured> {
-  const sim = simulation(null);
-  for (let i = 0; i < WARMUP_TICKS; i++) sim.step();
-  const poses = new Float64Array(VEHICLE_POSE_FLOATS);
-  sim.writePoses(null, 0, poses, 0);
-  const clearance = new TrainClearance(walls(null));
-  let met = 0;
-  for (let i = 0; i < WARMUP_TICKS; i++) met += clearance.firstOwnerMet(poses, 0, 1);
-  collectGarbage?.();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcBefore = collections;
-  const heapBefore = process.memoryUsage().heapUsed;
-  const start = performance.now();
-  for (let i = 0; i < CHECKS; i++) met += clearance.firstOwnerMet(poses, 0, 1);
-  const ms = performance.now() - start;
-  const heapAfter = process.memoryUsage().heapUsed;
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  if (met !== -(CHECKS + WARMUP_TICKS)) throw new Error("the train met a wall it stands clear of");
-  return { ms, gcs: collections - gcBefore, heapGrowthBytes: heapAfter - heapBefore };
-}
-
-const checks = await measuredChecks();
 const bare = await measured(simulation(null), TICKS, false);
 const lined = await measured(simulation(walls(null)), TICKS, false);
 const held = await measured(simulation(walls(SWEEP / 2)), HELD_TICKS, true);
@@ -209,7 +132,6 @@ process.stdout.write(
     row("ring, no obstacles", bare, TICKS),
     row("ring lined with walls, the train clear of them", lined, TICKS),
     row("held against a block across the track, retrying each tick", held, HELD_TICKS),
-    row("the clearance check alone, at a pose beside the walls", checks, CHECKS),
     "",
   ].join("\n"),
 );

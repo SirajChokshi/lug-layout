@@ -82,7 +82,7 @@ function boxesOf(parts: ReadonlyArray<PartShapeAsset>, instances: ReadonlyArray<
   return boxes;
 }
 
-function read(
+function surfaceOf(
   parts: ReadonlyArray<PartShapeAsset>,
   instances: ReadonlyArray<Instance>,
   grid: SurfaceGrid,
@@ -99,23 +99,20 @@ function read(
     boxesOf(parts, instances),
     grid,
     parts,
-  ).road;
+  );
+}
+
+function read(
+  parts: ReadonlyArray<PartShapeAsset>,
+  instances: ReadonlyArray<Instance>,
+  grid: SurfaceGrid,
+) {
+  return surfaceOf(parts, instances, grid).road;
 }
 
 function skippedOf(parts: ReadonlyArray<PartShapeAsset>, instances: ReadonlyArray<Instance>) {
-  const matrices = new Float64Array(instances.length * 12);
-  instances.forEach(({ transform }, i) => matrices.set(transform, i * 12));
-  return roadSurfaceOf(
-    testRoads,
-    {
-      count: instances.length,
-      partIndex: Uint16Array.from(instances.map(({ part: index }) => index)),
-      matrices,
-    },
-    boxesOf(parts, instances),
-    { cellX0: -1, cellZ0: -1, width: 2, depth: 2 },
-    parts,
-  ).skippedRoadParts;
+  return surfaceOf(parts, instances, { cellX0: -1, cellZ0: -1, width: 2, depth: 2 })
+    .skippedRoadParts;
 }
 
 function onePart(shape: PartShapeAsset) {

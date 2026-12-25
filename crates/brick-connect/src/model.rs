@@ -210,3 +210,6 @@ pub fn direction_code(axis: Vec3) -> Option<u8> {
         }
     })
 }
+
+#[cfg(kani)]
+mod proofs;
