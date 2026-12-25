@@ -276,6 +276,7 @@ import {
   type GroupRecordV2,
   type ImportedFile,
   type KitLibrary,
+  type LayerRecordV2,
   type LeftOutPieceV2,
   type PlacementRecordV2,
   type TrackRecordV2,
@@ -669,6 +670,7 @@ import {
   type SelectionLabelPatch,
   type SelectionLabels,
   type SelectionMember,
+  type SelectionLayer,
   type SelectionTally,
   type SelectionView,
   type SelectionViews,
@@ -858,6 +860,7 @@ export type {
   SelectionItemView,
   SelectionLabelPatch,
   SelectionLabels,
+  SelectionLayer,
   SelectionTally,
   SelectionView,
   TrackSelectionView,
@@ -1549,6 +1552,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelGesture(): void;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
+  moveSelectionToLayer(layer: number, eventTimeMs: number): void;
+  removeLayer(layer: number): ReadonlyArray<Issue>;
   turnSelectedModelTo(rot: number, eventTimeMs: number): void;
   copySelection(): void;
   dismissSelectionNotes(): void;
@@ -2333,7 +2338,10 @@ const GROUP_EDITS: ReadonlySet<EditKind> = new Set<EditKind>([
   "move",
   "remove",
   "label",
+  "move-to-layer",
 ]);
+
+const MOVE_TO_LAYER: OutcomeAction = { name: "Move to layer", done: "Moved to another layer" };
 const ITEM_USES: ReadonlySet<EditKind> = new Set<EditKind>(["place", "fill", "lay-track"]);
 
 interface BoxDrag {
@@ -3536,6 +3544,19 @@ function railSeatOf(aim: RailAim): RailSeat | null {
 
 type ReplayDirection = "undo" | "redo";
 
+function keptSelection(
+  members: ReadonlyArray<SelectionMember>,
+  { added, removed }: ViewUpdate,
+): SelectionMember[] {
+  const replaced = new Map(removed.map((model, index) => [model, added[index]]));
+  return members.flatMap((member): SelectionMember[] => {
+    if (member.kind !== "model" && member.kind !== "child") return [member];
+    if (!replaced.has(member.model)) return member.model.handle.live ? [member] : [];
+    const model = replaced.get(member.model);
+    return model ? [{ ...member, model }] : [];
+  });
+}
+
 function reselected(
   added: ReadonlyArray<PlacedModel>,
   edit: AppliedEdit,
@@ -3810,6 +3831,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "event details";
     case "label":
       return edit.trainRename ? "rename train" : "name and owner";
+    case "move-to-layer":
+      return `move ${counted(edit.members, "item", "items")} to another layer`;
     case "open-plan":
       return `open plan (${counted(edit.placements, "placement", "placements")}, ${counted(edit.pieces, "track piece", "track pieces")})`;
     case "layer":
@@ -3841,6 +3864,8 @@ function layerEditLabel(action: LayerAction, name: string): string {
       return `unlock layer "${name}"`;
     case "opacity":
       return `layer "${name}" opacity`;
+    case "remove":
+      return `remove layer "${name}"`;
     default: {
       const unhandled: never = action;
       throw new Error(`unhandled layer action ${String(unhandled)}`);
@@ -4356,6 +4381,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouping: (members) => this.grouping.summary(members),
     modelSize: (model) => this.catalog.placeableSize(model.placeable),
     labels: (members, grouping) => this.selectionLabels(members, grouping),
+    layer: (members) => this.selectionLayer(members),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private pointerPressed = false;
@@ -5227,6 +5253,7 @@ export class Editor implements IEditor, IEditedWorld {
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
+    layers.contentsRefusal((layer) => this.layerContentsText(layer));
     layers.subscribe(() => this.layerTableChanged());
     layers.subscribe(() => this.forgetMatedGroup());
     notes.subscribe(() => this.noteToolChanged());
@@ -17088,6 +17115,169 @@ export class Editor implements IEditor, IEditedWorld {
     this.moveSelectionBy(dx, dz, eventTimeMs);
   }
 
+  moveSelectionToLayer(layer: number, eventTimeMs: number): void {
+    if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
+    if (this.refusedForChild("move")) return;
+    const target = this.layers.table().layer(layer);
+    if (!target) {
+      this.refuseLayerMove(`Layer ${layer} isn't in this world.`);
+      return;
+    }
+    const members = this.grouping.withGroups(this.selection.members);
+    const refusal = this.moveToLayerRefusal(target, members);
+    if (refusal !== null) {
+      this.refuseLayerMove(refusal);
+      return;
+    }
+    const track = this.trackWorld.drawing();
+    const placements = members.flatMap((member) =>
+      member.kind === "model" ? [member.model.placement] : [],
+    );
+    const pieces = track
+      ? members
+          .flatMap((member) => (member.kind === "track" ? [member.placement] : []))
+          .toSorted((a, b) => a - b)
+          .map((placement) => track.laidPiece(placement))
+      : [];
+    const edit = this.history.moveToLayer(
+      [...placements, ...this.seatedPinsJoining(placements)],
+      pieces,
+      layer,
+    );
+    if (!edit) {
+      reportUnchanged(
+        this.outcomes,
+        MOVE_TO_LAYER,
+        explained(`They're already on "${target.name}".`),
+      );
+      return;
+    }
+    const pivot = this.selection.rememberedPivot;
+    const update = this.show(edit, eventTimeMs, this.sampleOf(edit), this.state.activeItem, {
+      changes: [],
+      reasons: target.visible
+        ? []
+        : [explained(`"${target.name}" is hidden, so its parts can't be picked until it's shown`)],
+    });
+    this.select(keptSelection(members, update), pivot);
+  }
+
+  private isBridge(model: PlacedModel): boolean {
+    const { count, partIndex } = model.placeable.partTransforms;
+    if (count !== 1) return false;
+    const technic = this.catalog.parts()[partIndex[0] ?? -1]?.technic;
+    return technic?.shaft != null && technic.holes.length === 0;
+  }
+
+  private seatedPinsJoining(moved: ReadonlyArray<PlacementRef>): ReadonlyArray<PlacementRef> {
+    const movedSet = new Set(moved);
+    const table = this.layers.table();
+    const partners = new Set<number>();
+    return this.placed.models().flatMap((pin) => {
+      if (movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
+        return [];
+      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return [];
+      const id = this.searchIds.get(pin.id);
+      if (id === undefined) return [];
+      partners.clear();
+      this.search.matedPartners(id, partners);
+      for (const partner of partners) {
+        const mate = this.searchModels.get(partner);
+        if (mate && movedSet.has(mate.placement)) return [pin.placement];
+      }
+      return [];
+    });
+  }
+
+  private moveToLayerRefusal(
+    target: LayerRecordV2,
+    members: ReadonlyArray<SelectionMember>,
+  ): string | null {
+    if (target.kind !== "parts")
+      return `"${target.name}" isn't a parts layer, and parts go on a parts layer.`;
+    if (target.locked) return `Layer "${target.name}" is locked, so nothing can be moved onto it.`;
+    if (!members.some((member) => member.kind === "model" || member.kind === "track")) {
+      return members.some((member) => member.kind === "train" || member.kind === "vehicle")
+        ? "Trains run on the track and move to another layer with it."
+        : "Select models or track pieces to move to a layer.";
+    }
+    const groups = new Set(
+      members.flatMap((member) => {
+        const group = this.grouping.outermostOf(member);
+        return group === null ? [] : [group];
+      }),
+    );
+    const unloadedMate = [...this.unresolved, ...this.unresolvedTrack].some((record) => {
+      const group = record.group ?? null;
+      return (
+        group !== null &&
+        (record.layer ?? BASE_LAYER_ID) !== target.id &&
+        groups.has(this.groupTable.outermost(group) ?? group)
+      );
+    });
+    if (unloadedMate)
+      return "Part of this group didn't load, so the group can't move to another layer until all of it does.";
+    const blocked = members.find((member) => !this.selectable(member));
+    const blockedLayer = blocked ? this.memberLayer(blocked) : null;
+    if (blockedLayer !== null) {
+      const name = this.layers.table().layer(blockedLayer)?.name ?? String(blockedLayer);
+      return `Part of this group is on locked or hidden layer "${name}". Show and unlock it first.`;
+    }
+    return null;
+  }
+
+  private refuseLayerMove(refusal: string): void {
+    this.update({ selectionRefusal: refusal });
+    reportRefused(this.outcomes, MOVE_TO_LAYER, explained(refusal));
+  }
+
+  removeLayer(layer: number): ReadonlyArray<Issue> {
+    const name = this.layers.table().layer(layer)?.name ?? `layer ${layer}`;
+    if (this.state.readOnly)
+      return [{ path: `"${name}"`, message: "can't change while this world can't be edited here" }];
+    if (this.gesture) return [{ path: `"${name}"`, message: "can't be removed during a drag" }];
+    return this.layers.remove(layer);
+  }
+
+  private layerContentsText(layer: number): string | null {
+    let models = 0;
+    for (const chunk of this.world.chunks()) {
+      for (let slot = 0; slot < chunk.count; slot++) {
+        if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) !== 0 && chunk.layer[slot] === layer) models++;
+      }
+    }
+    for (const record of this.unresolved) if ((record.layer ?? BASE_LAYER_ID) === layer) models++;
+    let pieces = 0;
+    for (const record of this.trackRecords())
+      if ((record.layer ?? BASE_LAYER_ID) === layer) pieces++;
+    let notes = 0;
+    for (const note of this.annotations.records()) if (note.layer === layer) notes++;
+    const plans = this.layers.table().layer(layer)?.kind === "plan" ? this.plans.plans().length : 0;
+    const held = [
+      models > 0 ? counted(models, "model", "models") : null,
+      pieces > 0 ? counted(pieces, "track piece", "track pieces") : null,
+      notes > 0 ? counted(notes, "note", "notes") : null,
+      plans > 0 ? counted(plans, "table plan", "table plans") : null,
+    ].filter((part) => part !== null);
+    if (held.length === 0) return null;
+    const clearFirst =
+      notes + plans > 0 ? "remove them first" : "move them to another layer or delete them first";
+    const last = held.pop();
+    return `holds ${held.length === 0 ? last : `${held.join(", ")} and ${last}`}; ${clearFirst}`;
+  }
+
+  private selectionLayer(members: ReadonlyArray<SelectionMember>): SelectionLayer | null {
+    let shared: number | null = null;
+    for (const member of members) {
+      if (member.kind !== "model" && member.kind !== "track") continue;
+      const layer = this.memberLayer(member);
+      if (layer === null) continue;
+      if (shared === null) shared = layer;
+      else if (shared !== layer) return { kind: "mixed" };
+    }
+    return shared === null ? null : { kind: "one", layer: shared };
+  }
+
   copySelection(): void {
     if (this.refusedForChild("copy")) return;
     if (!this.selection.movable) return;
@@ -19907,8 +20097,9 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.document ?? null,
     );
     const view = this.show(applied, eventTimeMs);
+    const pinsFrom = lifts.length + moves.length;
     const seatedPins = new Set(
-      applied.changes.slice(applied.changes.length - pins.length).map((seated) => seated.placement),
+      applied.changes.slice(pinsFrom, pinsFrom + pins.length).map((seated) => seated.placement),
     );
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
@@ -20048,9 +20239,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (!edit) return;
     this.cancelGesture();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
-    const { added } = this.show(edit, eventTimeMs);
+    const before = this.selection.members;
+    const update = this.show(edit, eventTimeMs);
+    const { added } = update;
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
+    if (edit.kind === "move-to-layer" && before.length > 0) {
+      this.select(keptSelection(before, update), pivot);
+      return;
+    }
     const restored = restoredMembers(
       reselected(
         added.filter((model) => !this.groupPins.has(model.placement)),

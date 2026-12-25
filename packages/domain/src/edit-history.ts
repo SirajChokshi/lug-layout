@@ -45,7 +45,8 @@ export type EditKind =
   | "event"
   | "layer"
   | "group"
-  | "label";
+  | "label"
+  | "move-to-layer";
 export type HistoryStep = "do" | "undo" | "redo";
 
 export interface TrackPieceAt {
@@ -113,6 +114,7 @@ export type EditSummary =
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
   | { readonly kind: "open-plan"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "layer"; readonly action: LayerAction; readonly name: string }
+  | { readonly kind: "move-to-layer"; readonly members: number }
   | {
       readonly kind: "group";
       readonly action: GroupAction;
@@ -328,9 +330,11 @@ function summary(edit: Edit): EditSummary {
     case "layer": {
       const change = edit.layers;
       if (!change) throw new Error("a layer edit carries no layer change");
-      const name = change.after.layer(change.layer)?.name ?? "";
-      return { kind: edit.kind, action: change.action, name };
+      const layer = change.after.layer(change.layer) ?? change.before.layer(change.layer);
+      return { kind: edit.kind, action: change.action, name: layer?.name ?? "" };
     }
+    case "move-to-layer":
+      return { kind: edit.kind, members: edit.changes.length + edit.track.lay.length };
     case "group": {
       const change = edit.groups;
       if (!change) throw new Error("a group edit carries no group change");
@@ -516,6 +520,23 @@ export class EditHistory {
 
   remove(placement: PlacementRef): AppliedEdit {
     return this.commit("remove", [{ placement, to: null }]);
+  }
+
+  moveToLayer(
+    placements: ReadonlyArray<PlacementRef>,
+    pieces: ReadonlyArray<TrackPieceAt>,
+    layer: number,
+  ): AppliedEdit | null {
+    const requests = placements.flatMap((placement): PlacementRequest[] => {
+      const pose = poseOf(this.liveHandle(placement));
+      return pose.layer === layer ? [] : [{ placement, to: { ...pose, layer } }];
+    });
+    const lift = pieces.filter((piece) => piece.layer !== layer);
+    if (requests.length + lift.length === 0) return null;
+    return this.commit("move-to-layer", requests, {
+      lift,
+      lay: lift.map((piece) => ({ ...piece, layer })),
+    });
   }
 
   relabel(

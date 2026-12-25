@@ -1,4 +1,10 @@
-import { EDITOR, LAYER_SERVICE, mainThreadModules, type ILayerService } from "@brr/client";
+import {
+  EDITOR,
+  LAYER_SERVICE,
+  mainThreadModules,
+  type IEditor,
+  type ILayerService,
+} from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -19,8 +25,9 @@ function services() {
   return { editor: container.get(EDITOR), layers: container.get(LAYER_SERVICE) };
 }
 
-function panel(layers: ILayerService, { readOnly = false, opening = false } = {}) {
+function panel(editor: IEditor, layers: ILayerService, { readOnly = false, opening = false } = {}) {
   return createElement(LayersPanel, {
+    editor,
     layers,
     readOnly,
     opening,
@@ -67,6 +74,13 @@ function named(name: string, how: "Enter" | "Escape"): HTMLInputElement {
   return field;
 }
 
+function offeredForRemoval(): ReadonlyArray<string> | null {
+  const select = screen.queryByLabelText("Layer to remove");
+  return select instanceof HTMLSelectElement
+    ? Array.from(select.options, (option) => option.text)
+    : null;
+}
+
 function partsLabel(): HTMLElement {
   return screen.getByRole("button", { name: /^Add new parts to/u });
 }
@@ -81,7 +95,7 @@ function addLayer(kind: string, name: string | null): void {
 it("lists layers top first, and adds, hides, locks, renames, reorders and picks where new parts go, each edit one undo step", () => {
   const { editor, layers } = services();
   const depth = editor.snapshot().history.undoDepth;
-  const { container: root } = render(panel(layers));
+  const { container: root } = render(panel(editor, layers));
   const glance = () => root.querySelector(".inspector-section-glance")?.textContent;
   const opened = shownRows(root);
 
@@ -137,8 +151,8 @@ it.each([
     note: "This world is still opening, so its layers can't change until every placed model is in.",
   },
 ])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
-  const { layers } = services();
-  const { container: root } = render(panel(layers, { readOnly: true, opening }));
+  const { editor, layers } = services();
+  const { container: root } = render(panel(editor, layers, { readOnly: true, opening }));
 
   expect({
     enabled: Array.from(root.querySelectorAll("input, select, button")).filter(
@@ -154,7 +168,7 @@ it.each([
 
 it("keeps a layer's name when Escape cancels a rename and leaves the field, and renames it when Enter or leaving the field commits, each commit one undo step", () => {
   const { editor, layers } = services();
-  const { container: root } = render(panel(layers));
+  const { container: root } = render(panel(editor, layers));
   const depth = editor.snapshot().history.undoDepth;
   const state = (field: HTMLInputElement) => ({
     rows: shownRows(root),
@@ -196,13 +210,15 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
 
 it("ends a rename in progress, keeping the name, when the world turns read-only, and doesn't reopen it when the world can change again", () => {
   const { editor, layers } = services();
-  const { container: root, rerender } = render(panel(layers, { readOnly: false, opening: true }));
+  const { container: root, rerender } = render(
+    panel(editor, layers, { readOnly: false, opening: true }),
+  );
   const depth = editor.snapshot().history.undoDepth;
   fireEvent.keyDown(partsLabel(), { key: "F2" });
   fireEvent.change(focusedField(), { target: { value: "Track bed" } });
-  rerender(panel(layers, { readOnly: true, opening: true }));
+  rerender(panel(editor, layers, { readOnly: true, opening: true }));
   const readOnly = { field: root.querySelector("input") !== null, rows: shownRows(root) };
-  rerender(panel(layers, { readOnly: false, opening: true }));
+  rerender(panel(editor, layers, { readOnly: false, opening: true }));
 
   expect({
     readOnly,
@@ -212,5 +228,73 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
     readOnly: { field: false, rows: ["Parts (Parts) shown open adds"] },
     editable: false,
     steps: 0,
+  });
+});
+
+it("offers no layer to remove until one can go, keeps the base layer and the last notes layer, refuses a locked layer with its reason, and removes an empty one in one undo step", () => {
+  const { editor, layers } = services();
+  const { container: root } = render(panel(editor, layers));
+  const none = offeredForRemoval();
+  addLayer("Notes", "Notes");
+  addLayer("Notes", "Labels");
+  addLayer("Parts", "Scenery");
+  const choices = offeredForRemoval();
+  click("Lock Scenery");
+  click("Remove layer");
+  const locked = root.querySelector(".layers-issue")?.textContent;
+  click("Lock Scenery");
+  const beforeRemoval = editor.snapshot().history.undoDepth;
+  click("Remove layer");
+  const removed = {
+    rows: shownRows(root),
+    steps: editor.snapshot().history.undoDepth - beforeRemoval,
+    issue: root.querySelector(".layers-issue")?.textContent ?? null,
+  };
+  act(() => editor.undo(0));
+  const undone = shownRows(root);
+  const removeChoice = screen.getByLabelText("Layer to remove");
+  if (!(removeChoice instanceof HTMLSelectElement)) throw new Error("no layer to remove");
+  const scenery = layers.table().layers.find((layer) => layer.name === "Scenery")?.id ?? -1;
+  fireEvent.change(removeChoice, { target: { value: String(scenery) } });
+  act(() => {
+    editor.removeLayer(scenery);
+  });
+  let reusedId = false;
+  act(() => {
+    const reused = layers.create("Spare", "notes");
+    reusedId = reused.ok && reused.value === scenery;
+  });
+  click("Remove layer");
+  const afterReuse = layers.table().layers.map((layer) => layer.name);
+
+  expect({
+    none,
+    choices,
+    locked,
+    removed,
+    undone,
+    reusedId,
+    afterReuse,
+  }).toEqual({
+    reusedId: true,
+    afterReuse: ["Parts", "Notes", "Spare"],
+    none: null,
+    choices: ["Scenery", "Labels", "Notes"],
+    locked: '"Scenery": is locked; unlock it before removing it',
+    removed: {
+      rows: [
+        "Labels (Notes) shown open",
+        "Notes (Notes) shown open",
+        "Parts (Parts) shown open adds",
+      ],
+      steps: 1,
+      issue: null,
+    },
+    undone: [
+      "Scenery (Parts) shown open",
+      "Labels (Notes) shown open",
+      "Notes (Notes) shown open",
+      "Parts (Parts) shown open adds",
+    ],
   });
 });
