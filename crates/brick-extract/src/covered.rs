@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::mem;
 
 use brick_math::identify::identifies;
@@ -23,13 +23,9 @@ const PRIMITIVE_TIER: u8 = 2;
 
 pub(super) fn drop_covered_inferences(extraction: &mut Extraction) {
     let covers = verified_covers(extraction);
-    let mut renumbered: HashMap<usize, usize> = HashMap::new();
     let mut kept: Vec<Connector> = Vec::new();
     let mut withheld: Vec<WithheldFace> = Vec::new();
-    for (index, connector) in mem::take(&mut extraction.connectors)
-        .into_iter()
-        .enumerate()
-    {
+    for connector in mem::take(&mut extraction.connectors) {
         let coverage = covered_inference(&covers, &connector);
         if coverage.whole() {
             extraction
@@ -37,7 +33,6 @@ pub(super) fn drop_covered_inferences(extraction: &mut Extraction) {
                 .extend(coverage.covered.into_iter().map(|(_, issue)| issue));
             continue;
         }
-        renumbered.insert(index, kept.len());
         for (face, issue) in coverage.covered {
             withheld.push(WithheldFace {
                 connector: kept.len(),
@@ -47,16 +42,7 @@ pub(super) fn drop_covered_inferences(extraction: &mut Extraction) {
         }
         kept.push(connector);
     }
-    let earlier = mem::take(&mut extraction.withheld);
-    extraction.withheld = earlier
-        .into_iter()
-        .filter_map(|face| {
-            renumbered
-                .get(&face.connector)
-                .map(|&connector| WithheldFace { connector, ..face })
-        })
-        .chain(withheld)
-        .collect();
+    extraction.withheld = withheld;
     extraction.connectors = kept;
 }
 
