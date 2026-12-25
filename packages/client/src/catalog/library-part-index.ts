@@ -118,12 +118,6 @@ function lookup(term: QueryTerm): WordLookup {
   }
 }
 
-function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
-  return term.kind === "word" && own > 0 && filed >= TAG.exact
-    ? own + NAMED_AND_FILED
-    : Math.max(own, filed);
-}
-
 function byUses(a: LibraryPartView, b: LibraryPartView): number {
   return (
     Number(a.unplaceable === true) - Number(b.unplaceable === true) ||
@@ -152,6 +146,7 @@ class LibraryPartRows {
   readonly parts: LibraryPartView[] = [];
   readonly titleText: string[] = [];
   readonly tagText: string[] = [];
+  readonly shelfText: string[] = [];
   readonly titlePhrase: string[] = [];
   readonly tagPhrase: string[] = [];
   readonly numberText: string[] = [];
@@ -215,15 +210,16 @@ class LibraryPartRows {
     const printedWords = searchWords(printed);
     const ownKeywords = keywords[i] ?? [];
     const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
+    const shelved = [searchWords(part.category), searchWords(part.group ?? "")];
     const tags = [
-      searchWords(part.category),
-      searchWords(part.group ?? ""),
+      ...shelved,
       ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
       printedWords,
     ];
     this.parts.push(part);
     this.titleText.push(spaced(withSpellingsAndStems(withSwappedSizes(ownTitle))));
     this.tagText.push(spaced(withSpellingsAndStems(withSwappedSizes(tags.flat()))));
+    this.shelfText.push(spaced(withSpellingsAndStems(shelved.flat())));
     this.titlePhrase.push(spaced(ownTitle));
     this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
     this.numberText.push(
@@ -242,6 +238,7 @@ export class LibraryPartIndex {
   private readonly parts: ReadonlyArray<LibraryPartView>;
   private readonly titleText: ReadonlyArray<string>;
   private readonly tagText: ReadonlyArray<string>;
+  private readonly shelfText: ReadonlyArray<string>;
   private readonly titlePhrase: ReadonlyArray<string>;
   private readonly tagPhrase: ReadonlyArray<string>;
   private readonly numberText: ReadonlyArray<string>;
@@ -269,6 +266,7 @@ export class LibraryPartIndex {
     this.parts = rows.parts;
     this.titleText = rows.titleText;
     this.tagText = rows.tagText;
+    this.shelfText = rows.shelfText;
     this.titlePhrase = rows.titlePhrase;
     this.tagPhrase = rows.tagPhrase;
     this.numberText = rows.numberText;
@@ -365,6 +363,12 @@ export class LibraryPartIndex {
     return { ranked, offered };
   }
 
+  private totalScore(index: number, { own, filed }: OwnAndFiledScore, term: QueryTerm): number {
+    if (term.kind !== "word" || own === 0) return Math.max(own, filed);
+    const shelved = textScore(this.shelfText[index] ?? "", term.word, TAG) >= TAG.exact;
+    return shelved ? own + NAMED_AND_FILED : Math.max(own, filed);
+  }
+
   private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
     switch (term.kind) {
       case "word":
@@ -426,7 +430,7 @@ export class LibraryPartIndex {
     let colors = part.colors;
     for (const [at, term] of terms.entries()) {
       const scores = this.termScore(index, term);
-      const own = totalScore(scores, term);
+      const own = this.totalScore(index, scores, term);
       const { start, whole } = namedColors[at] ?? NO_COLORS_NAMED;
       const named = start.size === 0 ? [] : colors.filter((color) => start.has(color.code));
       const namedWhole = named.some((color) => whole.has(color.code));
