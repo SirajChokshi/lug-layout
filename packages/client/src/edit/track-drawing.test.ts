@@ -56,6 +56,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -134,6 +135,9 @@ import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -346,6 +350,7 @@ function handDrawnOval(layout: TrackDrawing, at: StudPoint): ReadonlyArray<Drawn
 
 beforeAll(async () => {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   const bundle = await trackBundle();
@@ -1842,14 +1847,6 @@ const RANDOM_STROKES = 40;
 const STROKE_SEED = 20261120;
 const QUARTER_TURN_DEGREES = 90;
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
 function curveRadiusStuds(layout: TrackDrawing): number {
   const chord = zeta16ToStuds(layout.kit.left.delta);
   return Math.hypot(chord.x, chord.z) / (2 * Math.sin(Math.PI / FULL_TURN_CURVES));
@@ -2266,7 +2263,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
+async function rampUpToLevel() {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2284,6 +2281,11 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
+  return { layout, onBaseplate, brick, ramp, level, highEnd, levelEnds };
+}
+
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
+  const { layout, onBaseplate, brick, ramp, level, highEnd, levelEnds } = await rampUpToLevel();
   const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
     const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
     const pending =
@@ -2321,6 +2323,30 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
     unmeasured: [],
   });
   expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
+});
+
+it("keeps the verdict on a ramp open after a lift while the studs under the level piece it joins are still loading, unless the ramp's own end has studs", async () => {
+  const { layout, onBaseplate, brick, ramp, highEnd, levelEnds } = await rampUpToLevel();
+  const rampAfterLift = (
+    staying: ReadonlyArray<GroundItem>,
+    underLevel: ReadonlyArray<GroundItem>,
+    levelSeatsPending: boolean,
+  ) => {
+    const ground = placeGround([onBaseplate, ...staying]);
+    layout.setBands(
+      bandsOver(placeGround([onBaseplate, ...underLevel]), layout, () => levelSeatsPending),
+    );
+    return layout.supportAfter([ramp], (range) => ({
+      obstacles: trackObstacles(ground, range, NO_TRACK_PARTS),
+      pending: false,
+    }));
+  };
+  const levelFloor = brickFloor(brick, levelEnds);
+
+  expect(rampAfterLift([], [], true)).toEqual({ kind: "pending" });
+  expect(rampAfterLift([], [], false)).toEqual({ kind: "lost", piece: ramp });
+  expect(rampAfterLift([], levelFloor, false)).toEqual({ kind: "kept" });
+  expect(rampAfterLift(brickFloor(brick, [highEnd]), [], true)).toEqual({ kind: "kept" });
 });
 
 const REACH_SEED = 581;
@@ -4155,4 +4181,73 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   });
   expect(callsAfterFrame).toBe(callsAtCancel);
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
+});
+
+const PLASTIC_CURVE = "ldraw:53400";
+const SWAP_OFF_GRID = pose16(zeta16([3n, 1n, 0n, -2n, 5n, 0n, 1n, 0n]), 3);
+const SWAP_RAISED_PLATES = 2;
+const NO_HOLD = () => null;
+
+function swapEndKeys(layout: TrackDrawing): ReadonlyArray<string> {
+  return layout
+    .openEnds()
+    .map((end) => `${end.xLdu},${end.zLdu},${end.yPlates},${end.heading}`)
+    .toSorted();
+}
+
+it.each([
+  { from: NINE_VOLT_STRAIGHT, to: PLASTIC_STRAIGHT, rise: 0 },
+  { from: PLASTIC_STRAIGHT, to: NINE_VOLT_STRAIGHT, rise: 1 },
+  { from: NINE_VOLT_CURVE, to: PLASTIC_CURVE, rise: -1 },
+  { from: RIGHT_SWITCH, to: "ldraw:75541-f2", rise: 0 },
+])(
+  "swaps a laid $from rising $rise plates off the stud grid for $to, leaving every end where it was",
+  async ({ from, to, rise }) => {
+    const bundle = await trackAndRoadBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const laid = placeableIndex(layout, from);
+    layout.applyTrack({
+      lift: [],
+      lay: [
+        {
+          index: 0,
+          piece: laid,
+          pose: SWAP_OFF_GRID,
+          yPlates: SWAP_RAISED_PLATES,
+          rise,
+          layer: 0,
+          group: null,
+          color: null,
+        },
+      ],
+    });
+    const ends = swapEndKeys(layout);
+    const [swap] = layout.swaps(laid, placeableIndex(layout, to), NO_HOLD);
+    if (swap?.kind === "swap") layout.applyTrack({ lift: [swap.before], lay: [swap.after] });
+
+    expect({
+      kind: swap?.kind,
+      piece: layout.laidPieceView(0).piece,
+      ends: swapEndKeys(layout),
+    }).toEqual({ kind: "swap", piece: to, ends });
+  },
+);
+
+it("never swaps a piece into an overlap, judging the swapped pieces against each other and against the pieces that stay", async () => {
+  const bundle = await trackAndRoadBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
+  layPiece(layout, straight, studPose(0, 0, 0));
+  layPiece(layout, straight, studPose(8, -8, QUARTER_TURN_STEPS));
+  layPiece(layout, straight, studPose(64, 0, 0));
+  const before = [0, 1, 2].map((p) => layout.laidPiece(p));
+
+  const swaps = layout.swaps(straight, placeableIndex(layout, PLASTIC_STRAIGHT), NO_HOLD);
+
+  expect(swaps.map((swap) => (swap.kind === "kept" ? swap.block.code : swap.kind))).toEqual([
+    TRACK_REASON.crossesPiece,
+    TRACK_REASON.crossesPiece,
+    "swap",
+  ]);
+  expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
 });
