@@ -411,6 +411,7 @@ const HEADING_SIN = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.sin(heading * HEADING_RADIANS),
 );
 const GROUND_PLATES = 0;
+const STROKE_FRAME: KernelModelAt = { x: 0, z: 0, plates: 0, rot: 0 };
 const SAME_SPOT = 0;
 const OFF_QUARTER = 1;
 const AHEAD = 2;
@@ -1005,6 +1006,7 @@ interface DragRun extends PreviewRun {
   readonly refusal: DragRefusal | null;
   readonly blocked: TrackBlock | null;
   readonly replaces: Replacements;
+  readonly strokeMiss: ReadonlyArray<Reason>;
 }
 
 export interface TrackPreviewSupport {
@@ -1989,6 +1991,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private laidStart: Pose16 | null = null;
   private laidMoves: ReadonlyArray<TrackMove> | null = null;
   private lastLaid: LaidRunEnd | null = null;
+  private reachableFrom: DragRun | null = null;
+  private reachableShown: PreviewRun | null = null;
   private previewLaidComputed = false;
   private previewLaidSource: object | null = null;
   private lastPreviewLaid: LaidPreview | null = null;
@@ -4965,6 +4969,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private derivedDragViewOf(view: TrackDragView, run: DragRun): TrackDragView {
     if (run.refusal) return derivedDragView(view, { closure: run.refusal, blocked: run.blocked });
+    if (run.strokeMiss.length > 0) return derivedDragView(view, { fitMiss: run.strokeMiss });
     const moves = run.moves;
     let straights = 0;
     for (let i = 0; i < moves.length; i++) {
@@ -5133,6 +5138,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       refused: route.blockedMove,
       replaces,
       fitGhost: route.fitGhost ? { fit: route.fitGhost, yPlates: startPlates } : null,
+      strokeMiss: this.strokeMiss(route, start, startPlates),
     };
     if (planned.kind === "too-steep") {
       return { ...whole, refusal: "too-steep", blocked: null, lifts: NO_LIFTS };
@@ -5150,6 +5156,51 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return joining
       ? { ...cut, refusal: "blocked", blocked: raised.block, lifts: NO_LIFTS }
       : { ...cut, refusal: null, blocked: raised.block, lifts: liftsOf(kept) };
+  }
+
+  private strokeMiss(route: DragRoute, start: Pose16, startPlates: number): ReadonlyArray<Reason> {
+    const { goal } = route;
+    if (route.closure !== "impossible" || goal === null || route.withheld !== null) {
+      return NO_FIT_MISS;
+    }
+    const { end } = layMoves(start, route.reachable);
+    const { heights } = this.runPlan(startPlates, route.reachable, null);
+    const owner = route.goalEnd === null ? -1 : (this.endOwners[route.goalEnd] ?? -1);
+    const goalPlates = route.goalEnd === null ? startPlates : this.endHeight(route.goalEnd);
+    const subjects = [trackPieceSubject(owner, this.blockerPiece(owner)?.label ?? null)];
+    const reasons: Reason[] = [];
+    const say = (code: TrackReasonCode, count?: number): void => {
+      reasons.push(count === undefined ? { code, subjects } : { code, subjects, count });
+    };
+    const miss = this.missScratch;
+    if (this.kernel().trackEndFit(STROKE_FRAME, end, heights.endPlates, goal, goalPlates, miss)) {
+      if (miss.turn !== 0) say(TRACK_REASON.strokeTurned, Math.abs(miss.turn));
+      if (miss.quarter !== 0) say(TRACK_REASON.strokeQuarter, Math.abs(miss.quarter));
+      if (miss.rise > 0) say(TRACK_REASON.strokeHigher, miss.rise);
+      if (miss.rise < 0) say(TRACK_REASON.strokeLower, -miss.rise);
+      if (miss.skewed) say(TRACK_REASON.strokeApart);
+      if (miss.along > 0) say(TRACK_REASON.strokeAhead, miss.along);
+      if (miss.along < 0) say(TRACK_REASON.strokeBehind, -miss.along);
+      if (miss.aside > 0) say(TRACK_REASON.strokeRight, miss.aside);
+      if (miss.aside < 0) say(TRACK_REASON.strokeLeft, -miss.aside);
+      say(route.reachable.length > 0 ? TRACK_REASON.strokeReach : TRACK_REASON.strokeStart);
+      if (owner >= this.layout.count) {
+        if (!miss.fitted) {
+          say(TRACK_REASON.moduleUnreachable);
+        } else {
+          if (miss.quarter !== 0) say(TRACK_REASON.moduleTurned, Math.abs(miss.quarter));
+          if (miss.rise > 0) say(TRACK_REASON.moduleLower, miss.rise);
+          if (miss.rise < 0) say(TRACK_REASON.moduleHigher, -miss.rise);
+          if (miss.along > 0) say(TRACK_REASON.moduleBehind, miss.along);
+          if (miss.along < 0) say(TRACK_REASON.moduleAhead, -miss.along);
+          if (miss.aside > 0) say(TRACK_REASON.moduleLeft, miss.aside);
+          if (miss.aside < 0) say(TRACK_REASON.moduleRight, -miss.aside);
+        }
+      }
+    } else {
+      say(route.reachable.length > 0 ? TRACK_REASON.strokeReach : TRACK_REASON.strokeStart);
+    }
+    return reasons;
   }
 
   private laidRun(start: Pose16, moves: ReadonlyArray<TrackMove>): LaidRun {
@@ -5262,8 +5313,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return { run, moves, laid: this.laidRun(run.start, moves) };
   }
 
+  private reachablePreview(run: DragRun): PreviewRun {
+    const { route } = run;
+    if (route.reachable.length === 0 || run.refusal !== null) return run;
+    if (this.reachableFrom === run && this.reachableShown) return this.reachableShown;
+    const { heights } = this.runPlan(this.dragPlates, route.reachable, null);
+    const shown: PreviewRun = {
+      start: run.start,
+      moves: route.reachable,
+      refused: null,
+      heights,
+      lifts: NO_LIFTS,
+    };
+    this.reachableFrom = run;
+    this.reachableShown = shown;
+    return shown;
+  }
+
   private previewRun(): PreviewRun | null {
-    if (this.drag) return this.dragRun();
+    if (this.drag) {
+      const run = this.dragRun();
+      return run ? this.reachablePreview(run) : null;
+    }
     const loop = this.closer.previewed();
     if (loop) {
       const { heights } = this.loopHeights(loop);
@@ -5447,7 +5518,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         refusal: closure,
         blocked: route.blocked,
         noFit: route.noFit,
-        fitMiss: route.fitMiss,
+        fitMiss: run && run.strokeMiss.length > 0 ? run.strokeMiss : route.fitMiss,
       };
     }
     const blocked = run?.blocked ?? route.blocked;
