@@ -4320,6 +4320,7 @@ export class Editor implements IEditor, IEditedWorld {
   });
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
+  private unansweredTip: string | null = null;
   private readonly tipAt = new Float64Array(3);
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
@@ -7954,7 +7955,10 @@ export class Editor implements IEditor, IEditedWorld {
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
     const wanted = this.wantedTip(family?.model ?? model);
-    if (wanted === (family?.orientation ?? UPRIGHT)) return false;
+    if (wanted === (family?.orientation ?? UPRIGHT)) {
+      this.retryUnansweredTip();
+      return false;
+    }
     const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
     if (item === null) return false;
     this.holdItem(item);
@@ -7983,6 +7987,12 @@ export class Editor implements IEditor, IEditedWorld {
     return aimed;
   }
 
+  private retryUnansweredTip(): void {
+    if (this.unansweredTip === null) return;
+    this.tipItems.delete(this.unansweredTip);
+    this.unansweredTip = null;
+  }
+
   private tipItem(source: string, model: ModelConnectors, orientation: number): string | null {
     const key = `${source} ${orientation}`;
     const known = this.tipItems.get(key);
@@ -7990,7 +8000,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.tipItems.set(key, null);
     this.session.addTippedVariant(source, orientation).then(
       (outcome) => {
-        if (outcome.kind !== "added") return;
+        if (outcome.kind !== "added") {
+          if (outcome.retry === undefined) return;
+          this.retryUnansweredTip();
+          this.unansweredTip = key;
+          return;
+        }
         this.tipItems.set(key, outcome.item);
         this.tippedFrom.set(outcome.item, { source, model, orientation });
         if (this.hovering && this.frameVariants.sourceOf(this.active?.id ?? "") === source) {

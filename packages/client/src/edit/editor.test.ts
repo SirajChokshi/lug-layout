@@ -28,6 +28,7 @@ import {
   type ConnectorLoad,
   type PartConnectors,
 } from "@brr/catalog";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-failures";
 import type {
   BundleIndex,
   BundleLod,
@@ -18797,6 +18798,71 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
     letGo: null,
   });
 }, 180_000);
+
+const MY_BRICK_ON_ITS_SIDE = "1 4 0 0 0 1 0 0 0 0 1 0 -1 0 3700.dat\n";
+
+class OfflineImporter extends InThreadModelImporter {
+  offline = false;
+  readonly refused: Array<string> = [];
+
+  override importText(
+    ...file: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    if (!this.offline) return super.importText(...file);
+    this.refused.push(file[0]);
+    return Promise.reject(new PartLibraryUnanswered("2780"));
+  }
+}
+
+it("stands a builder's own pin up in the hole of their own brick lying on its side when the pin comes back to the hole once the network is back, having asked once while it stayed over the hole offline", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new OfflineImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof OfflineImporter)) throw new Error("the offline importer isn't bound");
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(editor, "my-brick.ldr", encoder.encode(MY_BRICK_ON_ITS_SIDE));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await placer(editor, backend)(brick, 0, 0);
+  await chosen(editor, pin);
+  const pointAt = (x: number) => {
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+  };
+  const standing = () => {
+    const box =
+      catalog.placeables()[catalog.itemRefId(editor.snapshot().activeItem ?? "") ?? -1]?.box;
+    if (!box) throw new Error("nothing is held");
+    return box.max[1] - box.min[1] > box.max[0] - box.min[0];
+  };
+  const tipsRefused = () =>
+    importer.refused.filter((name) => name === "my-pin (tipped).ldr").length;
+
+  importer.offline = true;
+  pointAt(0);
+  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain("my-pin (tipped).ldr"));
+  for (const x of [4, 0, 4]) {
+    pointAt(x);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const offline = { standing: standing(), tipsRefused: tipsRefused() };
+  importer.offline = false;
+  pointAt(OUT_OF_ASSIST_REACH_LDU);
+  pointAt(0);
+
+  await vi.waitFor(() => expect(standing()).toBe(true), { timeout: 20_000 });
+  expect(offline).toEqual({ standing: false, tipsRefused: 1 });
+  expect(editor.snapshot().fileError).toBeNull();
+}, 120_000);
 
 it.each([
   { name: "my-suitcase.ldr", line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n" },
