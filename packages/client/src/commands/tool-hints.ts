@@ -620,7 +620,7 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${studCount(inLine.studs)} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = studCount(Math.round(unjoined.studs));
+  const studs = counted(Math.round(unjoined.studs), "stud", "studs");
   return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
