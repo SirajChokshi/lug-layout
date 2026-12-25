@@ -11112,14 +11112,7 @@ async function startTrainEditor(
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        );
+      importsInThread(bound);
       if (sim) bound.rebind(SIM_CLIENT).toConstantValue(sim);
     },
   );
@@ -11460,29 +11453,27 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
 const LONG_STRAIGHT_HALF_LDU = 2400;
 const SECOND_STRAIGHT_Z = 800;
 
+async function placeTurned(editor: IEditor, backend: AimedBackend, item: string, x: number) {
+  await chosen(editor, item);
+  editor.rotate(0, 1);
+  backend.aim(x, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+}
+
 async function coupledTrainEditor(sim: InThreadSim | null = null) {
   const started = await startTrainEditor([LOCOMOTIVE], null, sim);
   const { editor, backend, wagons } = started;
-  editor.chooseItem(TRACK_ITEM_ID);
+  const draw = trackDrawer(editor, backend);
   for (const z of [0, SECOND_STRAIGHT_Z]) {
-    const along = Array.from({ length: DRAG_STEPS + 1 }, (_, step) => {
-      const x = -LONG_STRAIGHT_HALF_LDU + (2 * LONG_STRAIGHT_HALF_LDU * step) / DRAG_STEPS;
-      return [x, z] as const;
-    });
-    strokeTrack(editor, backend, along);
+    draw([-LONG_STRAIGHT_HALF_LDU, z], [LONG_STRAIGHT_HALF_LDU, z]);
   }
   await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
-  const hold = async (item: string, x: number, turned: boolean) => {
-    await chosen(editor, item);
-    if (turned) editor.rotate(0, 1);
-    backend.aim(x, 0);
-    editor.pointerMove(0, 0);
-    editor.click(0, 0, 0);
-  };
-  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
-  await hold(caboose, -500, false);
-  await hold(wagons, -550, true);
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(caboose, -500, 0);
+  await placeTurned(editor, backend, wagons, -550);
   editor.chooseItem(null);
   return { ...started, caboose };
 }
@@ -11506,7 +11497,7 @@ function pickVehicle(
 }
 
 it("picks a vehicle of a train with a builder's own models in it, turns it round, moves it toward the rear and takes out the rear vehicle, turns the whole train round, and undoes each", async () => {
-  const { editor, backend, caboose } = await coupledTrainEditor();
+  const { editor, backend } = await coupledTrainEditor();
   const coupled = trainLabels(editor);
 
   const picked = pickVehicle(editor, backend, () => 1);
@@ -11527,7 +11518,7 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
   editor.rotate(0);
   const wholeTurned = {
     labels: trainLabels(editor),
-    onRails: trainsOf(editor),
+    onRails: editor.snapshot().trains.map((train) => train.onRails),
     undo: editor.snapshot().history.undoLabel,
   };
 
@@ -11548,10 +11539,9 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
   expect(undone).toEqual(coupled);
   expect(wholeTurned).toEqual({
     labels: [`${MY_WAGONS_LABEL} + 2`],
-    onRails: [[editor.snapshot().trains[0]?.item ?? "", true]],
+    onRails: [true],
     undo: "rotate",
   });
-  expect(caboose).not.toBe("");
 }, 240_000);
 
 it("keeps a builder's name for a train of their own models in the selection, the clearance check and after turning it round, and gives the generated label back on undo", async () => {
@@ -11686,63 +11676,7 @@ it("lists the parts of a builder's own caboose picked on its own with a second c
   });
 }, 240_000);
 
-class SavedElsewhere implements IWorldSaves {
-  private readonly listeners = new Map<string, Set<() => void>>();
-
-  announce(): void {}
-
-  listen(id: string, saved: () => void): () => void {
-    const listening = this.listeners.get(id) ?? new Set<() => void>();
-    listening.add(saved);
-    this.listeners.set(id, listening);
-    return () => listening.delete(saved);
-  }
-
-  save(id: string): void {
-    for (const saved of this.listeners.get(id) ?? []) saved();
-  }
-}
-
-it("keeps a vehicle of a builder's own train picked in a read-only tab selected when the tab holding the world saves it, a user's wagons coupled behind a user's caboose", async () => {
-  const locks = new HeldElsewhereLocks();
-  const saves = new SavedElsewhere();
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
-    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
-    bound.rebind(WORLD_SAVES).toConstantValue(saves);
-  });
-  editor.chooseItem(TRACK_ITEM_ID);
-  strokeTrack(
-    editor,
-    backend,
-    Array.from({ length: DRAG_STEPS + 1 }, (_, step) => {
-      const x = -LONG_STRAIGHT_HALF_LDU + (2 * LONG_STRAIGHT_HALF_LDU * step) / DRAG_STEPS;
-      return [x, 0] as const;
-    }),
-  );
-  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
-  const caboose = editor.snapshot().modelImport?.item ?? "";
-  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await myWagons());
-  for (const [item, x, turned] of [
-    [caboose, 0, false],
-    [wagons, -500, true],
-  ] as const) {
-    await chosen(editor, item);
-    if (turned) editor.rotate(0, 1);
-    backend.aim(x, 0);
-    editor.pointerMove(0, 0);
-    editor.click(0, 0, 0);
-  }
-  editor.chooseItem(null);
-  const coupled = trainLabels(editor);
+async function reopenHeldElsewhere(editor: IEditor, locks: HeldElsewhereLocks): Promise<string> {
   await vi.waitFor(() =>
     expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
   );
@@ -11751,9 +11685,12 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   expect(await editor.newWorld("Second")).toBe(true);
   locks.held.add(world);
   expect(await editor.openWorld(world)).toBe(true);
-  const picked = pickVehicle(editor, backend, (count) => count);
+  return world;
+}
+
+async function savedElsewhere(editor: IEditor, saves: IWorldSaves, world: string): Promise<void> {
   const opened = editor.snapshot().world?.openMs;
-  saves.save(world);
+  saves.announce(world);
   await vi.waitFor(
     () => {
       const { world: reopened, fileError } = editor.snapshot();
@@ -11761,6 +11698,28 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
     },
     { timeout: 60_000 },
   );
+}
+
+it("keeps a vehicle of a builder's own train picked in a read-only tab selected when the tab holding the world saves it, a user's wagons coupled behind a user's caboose", async () => {
+  const locks = new HeldElsewhereLocks();
+  const saves = new SharedWorldSaves();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importsInThread(bound);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+  });
+  trackDrawer(editor, backend)([-LONG_STRAIGHT_HALF_LDU, 0], [LONG_STRAIGHT_HALF_LDU, 0]);
+  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await myWagons());
+  await placer(editor, backend)(caboose, 0, 0);
+  await placeTurned(editor, backend, wagons, -500);
+  editor.chooseItem(null);
+  const coupled = trainLabels(editor);
+  const world = await reopenHeldElsewhere(editor, locks);
+  const picked = pickVehicle(editor, backend, (count) => count);
+  await savedElsewhere(editor, saves, world);
   const after = editor.snapshot();
 
   expect(coupled).toEqual(["my-blue-caboose.mpd + 1"]);
@@ -11773,32 +11732,17 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
 
 it("keeps Measure and the ruler tool open in a read-only tab when the tab holding the world saves it", async () => {
   const locks = new HeldElsewhereLocks();
-  const saves = new SavedElsewhere();
+  const saves = new SharedWorldSaves();
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
     bound.rebind(WORLD_LOCKS).toConstantValue(locks);
     bound.rebind(WORLD_SAVES).toConstantValue(saves);
   });
   const drag = container.get(PALETTE_DRAG);
-  await vi.waitFor(() =>
-    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
-  );
-  const world = editor.snapshot().world?.id;
-  if (!world) throw new Error("no current world");
-  expect(await editor.newWorld("Second")).toBe(true);
-  locks.held.add(world);
-  expect(await editor.openWorld(world)).toBe(true);
+  const world = await reopenHeldElsewhere(editor, locks);
   const reloadedWith = async (open: () => void) => {
     open();
-    const opened = editor.snapshot().world?.openMs;
-    saves.save(world);
-    await vi.waitFor(
-      () => {
-        const { world: reopened, fileError } = editor.snapshot();
-        expect(reopened?.openMs !== opened || fileError !== null).toBe(true);
-      },
-      { timeout: 60_000 },
-    );
+    await savedElsewhere(editor, saves, world);
     const { mode, readOnly, fileError } = editor.snapshot();
     return { mode, readOnly, fileError };
   };
@@ -11831,15 +11775,9 @@ it("refuses to turn a vehicle round so it would have no coupler facing its neigh
   const coach = editor.snapshot().modelImport?.item ?? "";
   await importUserFile(editor, "my-log-train.ldr", await readFile(MY_LOG_TRAIN));
   const logTrain = editor.snapshot().modelImport?.item ?? "";
-  for (const [item, x] of [
-    [coach, 0],
-    [logTrain, -700],
-  ] as const) {
-    await chosen(editor, item);
-    backend.aim(x, SECOND_STRAIGHT_Z);
-    editor.pointerMove(0, 0);
-    editor.click(0, 0, 0);
-  }
+  const place = placer(editor, backend);
+  await place(coach, 0, SECOND_STRAIGHT_Z);
+  await place(logTrain, -700, SECOND_STRAIGHT_Z);
   editor.chooseItem(null);
   selectAt(editor, backend, 0, SECOND_STRAIGHT_Z);
   editor.click(0, 0, 0);
@@ -11946,16 +11884,7 @@ const ONE_LDU_INTO = 1;
 const MY_RUN_WEST_END_X = -640;
 
 async function startOnMyNineVoltRun() {
-  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
-  });
+  const started = await startConnectingEditor();
   const { editor, backend } = started;
   const run = await importUserFile(
     editor,
