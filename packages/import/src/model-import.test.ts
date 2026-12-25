@@ -20,7 +20,7 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   AXIS_NEG_Y,
@@ -45,6 +45,7 @@ import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-co
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
+import type { ILibraryListing } from "./library-listing.ts";
 import {
   ModelImportEngine,
   type IBakeHelper,
@@ -469,11 +470,13 @@ async function importOutsideTheBundle(
   text: string,
   records: IPartRecords | null,
   onPlaced?: PlacementListener,
+  compiler?: BrickCompiler,
+  listing: ILibraryListing | null = null,
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const engine = new ModelImportEngine(
-    await bundleCompiler(),
-    new LdrawMirror(manifest.source, pinnedMirror),
+    compiler ?? (await bundleCompiler()),
+    new LdrawMirror(manifest.source, pinnedMirror, undefined, listing),
     bundleConnectors(manifest),
     records,
     () => 0,
@@ -578,6 +581,67 @@ it.each([
       compiled.report.compileRounds + compiled.report.bakeRounds,
     );
     expect(comparable(recorded)).toEqual(comparable(compiled));
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+class PlacementWatchingCompiler extends BrickCompiler {
+  readonly placements: string[] = [];
+
+  override bake(...[request, library, records]: Parameters<BrickCompiler["bake"]>) {
+    const outcome = super.bake(request, library, records);
+    if (request.shard?.visibilityOnly === false) this.placements.push(outcome.status);
+    return outcome;
+  }
+}
+
+async function pinnedListing(): Promise<ILibraryListing> {
+  const manifest = await bundleManifest();
+  const entries = await readdir(pinnedLibrary, { recursive: true, withFileTypes: true });
+  const root = pinnedLibrary.pathname;
+  const files = new Set(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => `${entry.parentPath}/${entry.name}`.slice(root.length).replaceAll("//", "/")),
+  );
+  return { read: async () => ({ source: manifest.source, files }) };
+}
+
+it(
+  "a train on a library that lists its files runs the placement bake once, where an unlisted library has it ask for more files first, and imports the same",
+  async () => {
+    const file = "10013-1.mpd";
+    const text = await readFile(new URL(file, omrRoot), "utf8");
+    const manifest = await bundleManifest();
+    const records = async () =>
+      new CompiledRecords(
+        await bundleCompiler(),
+        await bundleVocabulary(manifest),
+        manifest.compiler.cavityProbe,
+      );
+    const unlistedCompiler = new PlacementWatchingCompiler(await compilerModule());
+    const listedCompiler = new PlacementWatchingCompiler(await compilerModule());
+
+    const unlisted = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      unlistedCompiler,
+    );
+    const listed = await importOutsideTheBundle(
+      file,
+      text,
+      await records(),
+      undefined,
+      listedCompiler,
+      await pinnedListing(),
+    );
+
+    expect(unlistedCompiler.placements).toEqual(["need", "baked"]);
+    expect(listedCompiler.placements).toEqual(["baked"]);
+    expect(listed.bake?.vehicles.length).toBeGreaterThan(0);
+    expect(comparable(listed)).toEqual(comparable(unlisted));
   },
   BAKE_TIMEOUT_MS,
 );
