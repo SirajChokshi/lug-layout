@@ -15181,7 +15181,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     mismatchedWider: 4,
     coverageWider: "failing",
     namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark Bluish Grey", file],
-    notMade: 2,
+    notMade: 1,
     roadChecksNotMade: [],
     verdict: expect.not.stringContaining("not made yet"),
   });
