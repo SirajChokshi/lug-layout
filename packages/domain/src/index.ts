@@ -338,7 +338,11 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
-export type { ElementsDescriber, RealElementsDescription } from "./plan/real-element-issues.ts";
+export {
+  realElementPairs,
+  type ElementsDescriber,
+  type RealElementsDescription,
+} from "./plan/real-element-issues.ts";
 export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
@@ -388,6 +392,7 @@ export {
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
@@ -536,6 +541,12 @@ export {
   type SetMatchInputs,
 } from "./bom/set-match.ts";
 export { RealSetInputs } from "./bom/real-set-inputs.ts";
+export {
+  sheetCopies,
+  withSheetCopies,
+  type RepeatedModel,
+  type SheetCopies,
+} from "./bom/sheet-copies.ts";
 export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
 export {
   realElementsOf,

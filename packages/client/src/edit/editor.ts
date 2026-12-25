@@ -123,6 +123,7 @@ import {
   type ConnectorTable,
   type ModelConnectors,
   type RealElementsDescription,
+  type RepeatedModel,
   ASSEMBLY_ROOT,
   type ModelAssembly,
   NO_NODE,
@@ -271,6 +272,7 @@ import {
   type IBomSource,
   type PartNames,
 } from "../bom/bom-service.ts";
+import { importGapItems } from "../bom/import-gaps.ts";
 import { tablesBroughtBy } from "../bom/brought-tables.ts";
 import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
@@ -11854,6 +11856,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private planEdited(change: PlanChange): void {
+    if (this.state.readOnly) {
+      this.plans.restore(change.before);
+      return;
+    }
     this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
   }
 
@@ -12956,7 +12962,19 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.elementCounts.known(placeable);
     if (known) return known;
     const result = this.realElements.checked(placeable);
-    return result && this.elementCounts.remember(placeable, result, this.realElements.standIns());
+    return (
+      result &&
+      this.elementCounts.remember(
+        placeable,
+        result,
+        this.realElements.standIns(),
+        this.officialSetOf(placeable.id),
+      )
+    );
+  }
+
+  private officialSetOf(ref: string): string | null {
+    return this.catalog.realSetOf(ref)?.set ?? null;
   }
 
   private describeElements(ref: string): RealElementsDescription | null {
@@ -12967,6 +12985,7 @@ export class Editor implements IEditor, IEditedWorld {
       result,
       (code) => this.realElements.colorName(code),
       this.realElements.standIns(),
+      this.officialSetOf(ref),
     );
   }
 
@@ -13206,6 +13225,10 @@ export class Editor implements IEditor, IEditedWorld {
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
+      trackNameOf: (piece) => {
+        const laid = trackOf();
+        return laid.pieceSet.element(laid.laidPiece(piece).piece).title;
+      },
       trackRuns: (pieces) =>
         track ? trackRuns(track.trackGraph, pieces) : Int32Array.from(pieces, (_, i) => i),
       crossingRamps: ramps.map((outline) => outline.lduRings()),
@@ -13231,6 +13254,19 @@ export class Editor implements IEditor, IEditedWorld {
       if (!placeable) throw new Error(`${holder} unknown placeable ${refId}`);
       this.addPlaceableParts(target, placeable, count);
     }
+  }
+
+  private repeatedModels(
+    placeables: ReadonlyArray<Placeable | null | undefined>,
+    counts: ReadonlyMap<number, number>,
+  ): ReadonlyArray<RepeatedModel> {
+    const known = this.catalog.parts();
+    return [...counts].flatMap(([refId, copies]) => {
+      const parts = placeables[refId]?.parts;
+      if (copies === 1 || parts === undefined || parts.count === 1) return [];
+      const indices = new Set(parts.partIndex.slice(0, parts.count));
+      return [{ copies, parts: [...indices].flatMap((index) => known[index]?.id ?? []) }];
+    });
   }
 
   bomRevision(kind: BomScope["kind"]): string {
@@ -13293,10 +13329,18 @@ export class Editor implements IEditor, IEditedWorld {
       vehicles,
       tables,
       counter,
+      repeated: this.repeatedModels(placeables, summedCounts(placedCounts, stockCounts)),
       uncounted: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
         if (!placeable) return [];
-        return notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count);
+        return [
+          ...notDrawnItems(placeable.id, this.catalog.notDrawn(placeable), count),
+          ...importGapItems(
+            this.catalog.shortName(placeable),
+            this.catalog.importGaps(placeable),
+            count,
+          ),
+        ];
       }),
       lsynth: [...summedCounts(placedCounts, stockCounts)].flatMap(([refId, count]) => {
         const placeable = placeables[refId];
