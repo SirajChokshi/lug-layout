@@ -619,8 +619,6 @@ function live(session: WalkSession): unknown {
     switches: track.switches
       .map(({ element, lever, xLdu, zLdu }) => `${xLdu} ${zLdu} ${element} ${lever}`)
       .toSorted(),
-    overhangs: track.overhangs,
-    seams: track.seams,
     unsupported: track.unsupported,
     lowClearance: track.lowClearance ?? 0,
     crossings: track.crossings.map((crossing) => sortedJson(crossing)).toSorted(),

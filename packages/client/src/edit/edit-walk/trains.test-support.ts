@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { ZETA16_ORDER } from "@brr/math";
 import type { Container } from "inversify";
-import { vi } from "vitest";
 import { declareOutsideParts } from "../../import/in-thread-importer.test-support.ts";
 import type { ITrainPlay } from "../../play/train-play.ts";
 import { InThreadSim } from "../../sim/in-thread-sim.test-support.ts";
@@ -144,25 +143,16 @@ function dragged(session: WalkSession, from: Ground, to: Ground): void {
 
 async function played(session: WalkSession, ticks: number, speed: number): Promise<void> {
   const { play, sim } = playRoom(session);
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => {
-    frames.push(frame);
-    return 1;
-  });
-  try {
-    await play.start();
-    if (play.snapshot().status === "running") {
-      for (let train = 0; train < play.snapshot().trains.length; train++) {
-        play.chooseDriven(train);
-        play.drive(train % 2 === 0 ? speed : -speed);
-      }
-      sim.advance(ticks);
-      for (const frame of frames.splice(0)) frame(performance.now());
+  await play.start();
+  if (play.snapshot().status === "running") {
+    for (let train = 0; train < play.snapshot().trains.length; train++) {
+      play.chooseDriven(train);
+      play.drive(train % 2 === 0 ? speed : -speed);
     }
-    play.stop();
-  } finally {
-    vi.stubGlobal("requestAnimationFrame", () => 1);
+    sim.advance(ticks);
+    await session.frame();
   }
+  play.stop();
 }
 
 async function apply(session: WalkSession, step: TrainStep): Promise<void> {

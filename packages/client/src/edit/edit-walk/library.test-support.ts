@@ -3,6 +3,7 @@ import { chosen } from "../editor-choice.test-support.ts";
 import {
   STUD,
   below,
+  broughtIn,
   importedItem,
   modelFile,
   pick,
@@ -26,7 +27,7 @@ type LibraryStep =
     }
   | { readonly op: "update"; readonly file: string; readonly version: number }
   | { readonly op: "decline"; readonly file: string; readonly version: number }
-  | { readonly op: "own"; readonly model: number; readonly at: Ground; readonly turns: number }
+  | { readonly op: "owned-parts"; readonly model: number; readonly at: Ground; readonly turns: number }
   | { readonly op: "swap"; readonly from: number; readonly to: number }
   | { readonly op: "take-out"; readonly copy: number; readonly piece: number }
   | {
@@ -46,7 +47,7 @@ const NATURES: Readonly<Record<LibraryStep["op"], StepNature>> = {
   import: { opensWorld: null, changesLibrary: true },
   update: { opensWorld: null, changesLibrary: true },
   decline: { opensWorld: null, changesLibrary: true },
-  own: { opensWorld: null, changesLibrary: false },
+  "owned-parts": { opensWorld: null, changesLibrary: false },
   swap: { opensWorld: null, changesLibrary: false },
   "take-out": { opensWorld: null, changesLibrary: false },
   kit: { opensWorld: null, changesLibrary: false },
@@ -207,10 +208,15 @@ async function exportedWorld(session: WalkSession) {
   return exported;
 }
 
+const REFUSED = new WeakSet<WalkSession>();
+
 async function leftForCopy(session: WalkSession, bytes: Uint8Array, fileName: string) {
   const { editor } = session;
   const first = editor.snapshot().world?.id ?? null;
-  if (!(await editor.importWorld(bytes, fileName))) return;
+  if (!(await editor.importWorld(bytes, fileName))) {
+    REFUSED.add(session);
+    return;
+  }
   await settled(editor);
   const copy = editor.snapshot().world?.id ?? null;
   if (first !== null && copy !== first) await editor.deleteWorld(first);
@@ -242,6 +248,7 @@ function withStray(files: ReadonlyMap<string, Uint8Array>, placement: number) {
 
 async function apply(session: WalkSession, step: LibraryStep): Promise<void> {
   const { editor } = session;
+  REFUSED.delete(session);
   switch (step.op) {
     case "import": {
       const item = await imported(session, step.file, step.version);
@@ -259,7 +266,7 @@ async function apply(session: WalkSession, step: LibraryStep): Promise<void> {
       await imported(session, step.file, step.version);
       editor.dismissModuleUpdate();
       return;
-    case "own": {
+    case "owned-parts": {
       const item = ownModels(session)[step.model];
       if (item !== undefined) await placed(session, item, step.at, step.turns);
       return;
@@ -320,7 +327,10 @@ async function apply(session: WalkSession, step: LibraryStep): Promise<void> {
     }
     case "new-world": {
       const first = editor.snapshot().world?.id ?? null;
-      if (first === null || !(await editor.newWorld(step.name))) return;
+      if (first === null || !(await editor.newWorld(step.name))) {
+        REFUSED.add(session);
+        return;
+      }
       await settled(editor);
       const second = editor.snapshot().world?.id ?? null;
       await editor.openWorld(first);
@@ -337,12 +347,16 @@ async function apply(session: WalkSession, step: LibraryStep): Promise<void> {
       const exported = await exportedWorld(session);
       const files = await readZip(exported.bytes);
       const strayed = files.ok ? withStray(files.value, step.placement) : null;
-      if (strayed !== null) await leftForCopy(session, strayed, exported.fileName);
+      if (strayed === null) REFUSED.add(session);
+      else await leftForCopy(session, strayed, exported.fileName);
       return;
     }
     case "remove-unloaded": {
       const record = unloadedRecords(session)[step.record];
-      if (record === undefined || !historyIsEmpty(session)) return;
+      if (record === undefined || !historyIsEmpty(session)) {
+        REFUSED.add(session);
+        return;
+      }
       editor.removeUnloaded(record.id);
       await settled(editor);
       return;
@@ -374,7 +388,7 @@ function next(session: WalkSession, random: () => number): LibraryStep | null {
   if (roll < 0.37) return { op: "decline", file, version };
   const models = ownModels(session);
   if (roll < 0.45 && models.length > 0) {
-    return { op: "own", model: below(random, models.length), at, turns: below(random, 4) };
+    return { op: "owned-parts", model: below(random, models.length), at, turns: below(random, 4) };
   }
   if (roll < 0.53 && some !== null && models.length > 1) {
     const from = Math.max(0, models.indexOf(some.item));
@@ -430,15 +444,16 @@ export const LIBRARY_WALK: WalkFamily = {
   },
   outsideHistory(session) {
     const snapshot = session.editor.snapshot();
+    const brought = broughtIn(session);
     return {
       world: snapshot.world?.name ?? null,
       ownModels: snapshot.catalog
-        .flatMap((item) => (item.id.startsWith(OWN_PREFIX) ? [`${item.id} ${item.label}`] : []))
+        .flatMap((item) => (brought.has(item.id) ? [`${item.id} ${item.label}`] : []))
         .toSorted(),
       kits: snapshot.kits.map((kit) => kit.name).toSorted(),
     };
   },
-  nature(step) {
-    return isLibraryStep(step) ? NATURES[step.op] : null;
+  nature(step, session) {
+    return isLibraryStep(step) && !REFUSED.has(session) ? NATURES[step.op] : null;
   },
 };

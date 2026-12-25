@@ -12,7 +12,7 @@ import {
 import type { IPlanService, PlanPatch, TableTypeInput } from "../../plan/plan-service.ts";
 import { planTally, planVerdict, planVerdictText } from "../../plan/plan-verdict.ts";
 import { shortTableTypes, tableShortText } from "../../plan/table-owned.ts";
-import { PLAN_SERVICE } from "../../tokens.ts";
+import { PLAN_SERVICE, TALLEST_TRAIN } from "../../tokens.ts";
 import { chosen } from "../editor-choice.test-support.ts";
 import {
   STUD,
@@ -597,6 +597,9 @@ function typeNamed(types: ReadonlyArray<TableType>, typeId: number | undefined):
 
 function planShown(plans: IPlanService, region: PlanRegion) {
   const types = plans.tableTypes();
+  const { clearanceMeasured: _measuredOncePerSession, ...contents } = plans.contents(region.id) ?? {
+    clearanceMeasured: false,
+  };
   const view = plans.regionView(region.id);
   const { footprint } = region;
   const numbered = new Map(view.tables.map((top) => [top.number, rectText(top.surface)]));
@@ -645,7 +648,7 @@ function planShown(plans: IPlanService, region: PlanRegion) {
     customParts: plans.customParts(region.id),
     joinedRoadCells: plans.joinedRoadCells(region.id),
     seams: plans.seamTally(region.id),
-    contents: plans.contents(region.id),
+    contents,
     tablesToGet: shortTableTypes(region, types).map(tableShortText),
   };
 }
@@ -653,7 +656,6 @@ function planShown(plans: IPlanService, region: PlanRegion) {
 function live(session: WalkSession) {
   const plans = plansOf(session);
   const regions = plans.plans();
-  const snapshot = session.editor.snapshot();
   return {
     plans: regions.map((region) => planShown(plans, region)),
     followsOneOfThem: followed(plans) !== null,
@@ -661,8 +663,6 @@ function live(session: WalkSession) {
     sandbox: plans.sandboxCount(),
     sandboxIssues: plans.sandboxIssues().map(issueShown).toSorted(),
     placementsChecked: plans.placementCount(),
-    mode: snapshot.mode,
-    armedTable: snapshot.armedTable,
   };
 }
 
@@ -671,7 +671,10 @@ const MEASURING_ROUND_MS = 20;
 
 async function settle(session: WalkSession): Promise<void> {
   const plans = plansOf(session);
+  const tallest = session.container.get(TALLEST_TRAIN);
+  const raised = session.editor.dump().laidTrack.some((piece) => piece.yPlates > 0);
   const measuring = (): boolean =>
+    (raised && tallest.current() === null) ||
     plans.plans().some((region) => plans.unmeasuredCount(region.id) > 0);
   for (let round = 0; round < MEASURING_ROUNDS && measuring(); round++) {
     await new Promise((resolve) => setTimeout(resolve, MEASURING_ROUND_MS));

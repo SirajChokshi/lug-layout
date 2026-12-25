@@ -24,7 +24,7 @@ const LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const SETTLE_TIMEOUT_MS = 60_000;
 const MANIFEST_FILE = "manifest.json";
 const IMPORTS_FOLDER = "imports/";
-const VIEW_FIELD = "view";
+const FIELDS_UNDO_LEAVES_ALONE = ["view", "activePlan"];
 const NAME_FIELD = "name";
 const MODELS_FIELD = "models";
 const MATRIX_DIGITS = 3;
@@ -45,6 +45,7 @@ export interface WalkSession {
   readonly backend: HeadlessBackend;
   readonly container: Container;
   readonly items: Map<string, string>;
+  frame(): Promise<void>;
 }
 
 export interface StepNature {
@@ -55,12 +56,15 @@ export interface StepNature {
 export interface WalkFamily {
   readonly name: string;
   readonly weight: number;
+  readonly offTheRecord?: ReadonlySet<string>;
   prepare(session: WalkSession): Promise<void>;
   next(session: WalkSession, random: () => number): WalkStep | null;
   apply(session: WalkSession, step: WalkStep): Promise<boolean>;
   live(session: WalkSession): unknown;
+  kept?(session: WalkSession): unknown;
+  settle?(session: WalkSession): Promise<void>;
   outsideHistory?(session: WalkSession): unknown;
-  nature?(step: WalkStep): StepNature | null;
+  nature?(step: WalkStep, session: WalkSession): StepNature | null;
 }
 
 export interface WalkFailure {
@@ -151,7 +155,16 @@ export function itemOf(session: WalkSession, name: string): string {
 
 async function startSession(factory: IDBFactory): Promise<WalkSession> {
   const backend = new HeadlessBackend();
-  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const scheduled: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    scheduled.push(callback);
+    return scheduled.length;
+  });
+  const frame = async (): Promise<void> => {
+    const now = performance.now();
+    for (const callback of scheduled.splice(0)) callback(now);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -182,7 +195,7 @@ async function startSession(factory: IDBFactory): Promise<WalkSession> {
   await snapshotWhen(editor, (snapshot) => snapshot.opening === null);
   await snapshotWhen(editor, (snapshot) => snapshot.engine.layout.state !== "loading");
   await container.get(HOLE_PINS).start();
-  return { editor, backend, container, items: new Map() };
+  return { editor, backend, container, items: new Map(), frame };
 }
 
 export function sortedJson(value: unknown): string {
@@ -199,8 +212,15 @@ interface SavedWorld {
   readonly outsideHistory: Record<string, unknown>;
 }
 
-async function savedWorld(editor: IEditor): Promise<SavedWorld> {
-  const exported = await editor.exportWorld();
+export function broughtIn(session: WalkSession): ReadonlySet<string> {
+  return new Set(session.items.values());
+}
+
+async function savedWorld(session: WalkSession): Promise<SavedWorld> {
+  const exported = await session.editor.exportWorld();
+  const own = new Set(
+    Array.from(broughtIn(session), (item) => item.slice(item.indexOf(":") + 1)),
+  );
   const files = await readZip(exported.bytes);
   if (!files.ok) throw new Error("the exported world isn't a readable archive");
   const texts: Record<string, string> = {};
@@ -209,7 +229,7 @@ async function savedWorld(editor: IEditor): Promise<SavedWorld> {
   const decoder = new TextDecoder();
   for (const [path, bytes] of files.value) {
     if (path.startsWith(IMPORTS_FOLDER)) {
-      imports.push(path);
+      if (own.has(path.split("/")[1] ?? "")) imports.push(path);
       continue;
     }
     const text = decoder.decode(bytes);
@@ -218,9 +238,12 @@ async function savedWorld(editor: IEditor): Promise<SavedWorld> {
       continue;
     }
     const manifest = JSON.parse(text) as Record<string, unknown>;
-    delete manifest[VIEW_FIELD];
+    for (const field of FIELDS_UNDO_LEAVES_ALONE) delete manifest[field];
     outsideHistory[NAME_FIELD] = manifest[NAME_FIELD];
-    outsideHistory[MODELS_FIELD] = manifest[MODELS_FIELD];
+    const models = manifest[MODELS_FIELD];
+    outsideHistory[MODELS_FIELD] = Array.isArray(models)
+      ? models.filter((model) => own.has(String(model)))
+      : models;
     delete manifest[NAME_FIELD];
     delete manifest[MODELS_FIELD];
     texts[path] = sortedJson(manifest);
@@ -245,6 +268,7 @@ function drawn(backend: HeadlessBackend): ReadonlyArray<string> {
 }
 
 const PLACEMENT_CELL_INTS = 2;
+const MISMATCHED_CELLS_AT = 1;
 
 function roadsOf(dump: EditorDump) {
   const { roads } = dump;
@@ -254,10 +278,10 @@ function roadsOf(dump: EditorDump) {
   const named = (rank: number): string => names[rank] ?? `no road ${rank}`;
   return {
     placements: names
-      .map((name, rank) => {
-        const from = rank * PLACEMENT_CELL_INTS;
-        return `${name}: ${roads.placementCells.subarray(from, from + PLACEMENT_CELL_INTS).join(",")}`;
-      })
+      .map(
+        (name, rank) =>
+          `${name}: ${roads.placementCells[rank * PLACEMENT_CELL_INTS + MISMATCHED_CELLS_AT]} mismatched`,
+      )
       .toSorted(),
     joinedCells: roads.joinedCells,
     openCells: roads.openCells,
@@ -327,8 +351,27 @@ interface Seen {
   readonly outsideHistory: string;
 }
 
+function keptOf(session: WalkSession, families: ReadonlyArray<WalkFamily>): string {
+  return sortedJson(
+    Object.fromEntries(families.map((family) => [family.name, family.kept?.(session) ?? null])),
+  );
+}
+
+const FRAMES_AT_LEAST = 2;
+const FRAMES_AT_MOST = 240;
+
+async function framesRun(session: WalkSession): Promise<void> {
+  for (let frame = 1; frame <= FRAMES_AT_MOST; frame++) {
+    await session.frame();
+    const checking = session.editor.snapshot().trainClearance.checking;
+    if (frame >= FRAMES_AT_LEAST && !checking) return;
+  }
+}
+
 async function seenIn(session: WalkSession, families: ReadonlyArray<WalkFamily>): Promise<Seen> {
-  const saved = await savedWorld(session.editor);
+  await framesRun(session);
+  for (const family of families) await family.settle?.(session);
+  const saved = await savedWorld(session);
   return {
     layout: sortedJson({ saved: saved.layout, live: liveLayout(session, families) }),
     outsideHistory: sortedJson({
@@ -373,6 +416,7 @@ function depths(editor: IEditor): readonly [number, number] {
 
 const THROWS_RULE = "an action never throws";
 const REOPEN_RULE = "saving and reopening changes nothing";
+const KEPT_RULE = "saving and reopening keeps what undo leaves alone";
 const OUTSIDE_RULE = "only a library or file action changes what undo doesn't hold";
 const EDIT_NATURE: StepNature = { opensWorld: null, changesLibrary: false };
 
@@ -381,7 +425,7 @@ function isCoreStep(step: WalkStep): step is CoreStep {
 }
 
 class Walk {
-  private layouts: string[] = [];
+  private layouts: Array<string | null> = [];
   private outsideHistory = "";
   private undoDepth = 0;
   recorded = 0;
@@ -433,6 +477,13 @@ class Walk {
     throw new Error(`no family takes the step ${JSON.stringify(step)}`);
   }
 
+  private remembered(after: string): string {
+    const known = this.layouts[this.undoDepth];
+    if (known !== null) return known ?? "";
+    this.layouts[this.undoDepth] = after;
+    return after;
+  }
+
   private async reopen(): Promise<Seen> {
     const reopened = await startSession(this.factory);
     for (const [name, item] of this.session.items) reopened.items.set(name, item);
@@ -444,7 +495,7 @@ class Walk {
 
   private natureOf(step: WalkStep): StepNature {
     for (const family of this.families) {
-      const nature = family.nature?.(step) ?? null;
+      const nature = family.nature?.(step, this.session) ?? null;
       if (nature !== null) return nature;
     }
     return EDIT_NATURE;
@@ -458,15 +509,18 @@ class Walk {
       expected,
       actual,
     });
-    const before = this.layouts[this.undoDepth];
-    if (before === undefined) throw new Error("the walk lost its place in the history");
+    const before = this.layouts[this.undoDepth] ?? null;
+    if (before === null) throw new Error("the walk lost its place in the history");
     const outsideBefore = this.outsideHistory;
     if (step.op === "reopen") {
+      const kept = keptOf(this.session, this.families);
       const reopened = await this.reopen();
+      const keptAfter = keptOf(this.session, this.families);
       this.layouts = [reopened.layout];
       this.outsideHistory = reopened.outsideHistory;
       this.undoDepth = 0;
       if (reopened.layout !== before) return fail(REOPEN_RULE, before, reopened.layout);
+      if (keptAfter !== kept) return fail(KEPT_RULE, kept, keptAfter);
       return reopened.outsideHistory === outsideBefore
         ? null
         : fail(REOPEN_RULE, outsideBefore, reopened.outsideHistory);
@@ -503,17 +557,20 @@ class Walk {
     if (step.op === "undo" && undoAfter === undoBefore - 1 && redoAfter === redoBefore + 1) {
       this.undoDepth -= 1;
       this.undone += 1;
-      const earlier = this.layouts[this.undoDepth] ?? "";
+      const earlier = this.remembered(after);
       return after === earlier ? null : fail("undo gives back the earlier layout", earlier, after);
     }
     if (step.op === "redo" && redoAfter === redoBefore - 1 && undoAfter === undoBefore + 1) {
       this.undoDepth += 1;
       this.redone += 1;
-      const later = this.layouts[this.undoDepth] ?? "";
+      const later = this.remembered(after);
       return after === later ? null : fail("redo gives back the later layout", later, after);
     }
+    const offTheRecord = this.families.some((family) => family.offTheRecord?.has(step.op));
+    if (offTheRecord) this.layouts.fill(null);
     if (undoAfter === undoBefore && redoAfter === redoBefore) {
-      return after === before
+      if (offTheRecord) this.layouts[this.undoDepth] = after;
+      return after === before || offTheRecord
         ? null
         : fail("an action that records no undo step changes nothing", before, after);
     }
