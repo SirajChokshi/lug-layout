@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 62;
+export const LAYOUT_PROTOCOL = 63;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -4321,9 +4321,21 @@ export class LayoutKernel {
     return status;
   }
 
+  private trackOutView: Int32Array | null = null;
+  private trackOutAt = -1;
+
   trackOut(): Int32Array {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
-    return this.memoryInts().subarray(at);
+    const ints = this.memoryInts();
+    if (
+      this.trackOutView === null ||
+      this.trackOutView.buffer !== ints.buffer ||
+      this.trackOutAt !== at
+    ) {
+      this.trackOutAt = at;
+      this.trackOutView = ints.subarray(at);
+    }
+    return this.trackOutView;
   }
 
   closureRun(): number[] {
