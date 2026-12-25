@@ -533,6 +533,7 @@ Failing a badge never blocks placement. Users fix their bricks in their own CAD 
 - **Assembly compositions** (coordinator decision, Dec 2, pending owner review). `tools/asset-pipeline/assembly-compositions.json` holds the composition of each assembly line in the inventories L2 reads, the palette's sets and every set with a pinned OMR model, from pinned sources only. Every entry records its source and stays `unverified`, and `assembly-compositions --check` fails when the pinned inputs give another file.
   - *An LDraw shortcut:* the Shortcut file the crosswalk maps the assembly to, with its components' colours from its sub-file lines. A component in colour 16 takes the line's colour. That covers a torso with its arms and hands (76382pNN), and any other assembly with a shortcut.
   - *The Rebrickable name*, for hips and legs: a name that fits "Hips and {Rebrickable colour} Legs" exactly gives the part named "Hips" in the line's colour, and the parts named "Leg, Right" and "Leg, Left" in the named colour, each unique in the assembly's Rebrickable category.
+  - *The Rebrickable name*, for a plain torso with its arms and hands: a name that fits "Torso, {Rebrickable colour} Arms, {Rebrickable colour} Hands [Plain]" exactly, or "{Rebrickable colour} Arms and Hands" when they share one, gives the part named "Torso [Plain]" in the line's colour, "Arm, Right" and "Arm, Left" in the arm colour and two of "Minifig Hand" in the hand colour, each name unique in the assembly's Rebrickable category. A printed torso stays whole unless a shortcut gives its parts, because no pinned source names its printed piece.
   - *Reported, never guessed:* a shortcut with a component that has no Rebrickable part or colour, a name that starts "Hips and " but doesn't fit the grammar, and a colour name that isn't one Rebrickable colour. These assembly lines stay whole.
 - **The result.**
   - *exact*: nothing missing and nothing left over;
@@ -540,7 +541,7 @@ Failing a badge never blocks placement. Users fix their bricks in their own CAD 
   - failing: the model needs pieces the set doesn't list.
 
   Each entry carries the missing pieces and the set's surplus pieces. Each surplus line is flagged when LDraw has no part for it, so a gap like a sign LDraw lacks can be named without a special case. Lines L1 can't map are counted apart.
-- **It's a badge, not a plan rule.** L2 is the "Real set" badge, shown per model with its missing and surplus lines; it never decides whether a layout is buildable. With assembly lines counted as their parts, 7936-1 is buildable from its set and the other 17 palette OMR models fail it, by 2 to 527 missing pieces. The files are community rebuilds that:
+- **It's a badge, not a plan rule.** L2 is the "Real set" badge, shown per model with its missing and surplus lines; it never decides whether a layout is buildable. With assembly lines counted as their parts, 7936-1 is buildable from its set and the other 17 palette OMR models fail it, by 3 to 527 missing pieces. The files are community rebuilds that:
   - substitute equivalent parts;
   - use the nearest LDraw part where the real one has none;
   - leave parts out;
