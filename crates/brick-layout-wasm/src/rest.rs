@@ -1,6 +1,7 @@
 use brick_layout::{Block, FlatTop, PartKey, PlacementId, Rest, RestError, RestFaces};
 
-use crate::lattice::{At, BAD_POSE, BAD_STAGING};
+use crate::lattice::{BAD_POSE, BAD_STAGING};
+use crate::solver::Aim;
 use crate::state::{slot, State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_RESTS: i32 = -70;
@@ -119,13 +120,13 @@ impl State {
         }
     }
 
-    pub fn rest_insert(&mut self, handle: u32, placement: u32, at: Option<At>) -> i32 {
-        let Some(at) = at else {
+    pub fn rest_insert(&mut self, handle: u32, placement: u32, at: Aim) -> i32 {
+        let Some(pose) = at.pose else {
             return BAD_POSE;
         };
         match self.rests.index_mut(handle) {
             None => UNKNOWN_RESTS,
-            Some(index) => match index.insert(PlacementId(placement), at.part(), at.pose()) {
+            Some(index) => match index.insert(PlacementId(placement), at.part, pose) {
                 Ok(()) => 0,
                 Err(error) => code(error),
             },
@@ -152,14 +153,14 @@ impl State {
         }
     }
 
-    pub fn rest_query(&mut self, handle: u32, at: Option<At>, moving: i32) -> i32 {
-        let Some(at) = at else {
+    pub fn rest_query(&mut self, handle: u32, at: Aim, moving: i32) -> i32 {
+        let Some(pose) = at.pose else {
             return BAD_POSE;
         };
         let mut owners = std::mem::take(&mut self.rests.owners);
         let answer = match self.rests.index_mut(handle) {
             None => UNKNOWN_RESTS,
-            Some(index) => match index.rests(at.part(), at.pose(), except(moving), &mut owners) {
+            Some(index) => match index.rests(at.part, pose, except(moving), &mut owners) {
                 Ok(rest) => {
                     self.out.clear();
                     self.out.push(verdict(rest));
@@ -176,20 +177,20 @@ impl State {
     pub fn rest_levels(
         &mut self,
         handle: u32,
-        window: Option<At>,
+        window: Aim,
         cells: i32,
         plates: i32,
         moving: i32,
     ) -> i32 {
-        let Some(window) = window else {
+        let Some(pose) = window.pose else {
             return BAD_POSE;
         };
         let mut levels = std::mem::take(&mut self.rests.levels);
         let answer = match self.rests.index_mut(handle) {
             None => UNKNOWN_RESTS,
             Some(index) => match index.levels(
-                window.part(),
-                window.pose(),
+                window.part,
+                pose,
                 cells,
                 plates,
                 except(moving),

@@ -1,6 +1,5 @@
 use brick_layout::stud_lattice::StudLatticeError;
 use brick_layout::stud_plane::PlaneError;
-use brick_layout::{LatticePose, PartKey, QuarterTurn};
 
 use crate::state::POSE_OUT_OF_REACH;
 
@@ -18,30 +17,6 @@ pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
 pub const PLACED_ELSEWHERE: i32 = -34;
 pub const CLASS_OUT_OF_RANGE: i32 = -35;
-
-#[derive(Clone, Copy)]
-pub struct At {
-    part: PartKey,
-    pose: LatticePose,
-}
-
-impl At {
-    pub fn of(part: PartKey, x: i32, z: i32, y_plates: i32, turn: u32) -> Option<At> {
-        let turn = QuarterTurn::from_index(u8::try_from(turn).ok()?)?;
-        Some(At {
-            part,
-            pose: LatticePose::new(x, z, y_plates, turn),
-        })
-    }
-
-    pub fn part(self) -> PartKey {
-        self.part
-    }
-
-    pub fn pose(self) -> LatticePose {
-        self.pose
-    }
-}
 
 pub(crate) fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     let (code, a, b) = match error {

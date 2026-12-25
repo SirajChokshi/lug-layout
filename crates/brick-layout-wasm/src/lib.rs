@@ -25,7 +25,6 @@ use std::cell::RefCell;
 
 use brick_layout::LayoutPlugins;
 use brick_layout::Region;
-use lattice::At;
 use state::{lattice_pose, part_key, Aim, State};
 
 pub use state::{
@@ -522,7 +521,7 @@ pub extern "C" fn brr_layout_rest_insert(
     y_plates: i32,
     turn: u32,
 ) -> i32 {
-    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    let at = solver::Aim::of(part_low, part_high, x, z, y_plates, turn);
     STATE.with_borrow_mut(|state| state.rest_insert(handle, placement, at))
 }
 
@@ -550,7 +549,7 @@ pub extern "C" fn brr_layout_rest_query(
     turn: u32,
     moving: i32,
 ) -> i32 {
-    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    let at = solver::Aim::of(part_low, part_high, x, z, y_plates, turn);
     STATE.with_borrow_mut(|state| state.rest_query(handle, at, moving))
 }
 
@@ -568,7 +567,7 @@ pub extern "C" fn brr_layout_rest_levels(
     plates: i32,
     moving: i32,
 ) -> i32 {
-    let window = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    let window = solver::Aim::of(part_low, part_high, x, z, y_plates, turn);
     STATE.with_borrow_mut(|state| state.rest_levels(handle, window, cells, plates, moving))
 }
 
