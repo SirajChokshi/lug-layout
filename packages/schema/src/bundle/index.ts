@@ -2256,6 +2256,63 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+const FrameOffset = v.pipe(Vec3, v.readonly());
+const OriginFrame = v.strictObject({
+  offset: v.pipe(
+    FrameOffset,
+    v.description(
+      "the x, y and z offset in LDU of the one line a model framed by its origin places, as the compiler read it; zero when the framed file places more than one line",
+    ),
+  ),
+  wrapper: v.exactOptional(v.literal(true)),
+});
+const OffGrid = v.pipe(v.tuple([Finite, Finite]), v.readonly());
+
+const LayoutFrame = v.strictObject({
+  parts: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  shift: FrameOffset,
+});
+
+export const LayoutFramePiece = v.strictObject({
+  name: v.string(),
+  text: v.string(),
+  plain: v.nullable(LayoutFrame),
+  plainOffLattice: v.boolean(),
+  framed: v.nullable(v.strictObject({ frame: LayoutFrame, offset: FrameOffset })),
+});
+export type LayoutFramePiece = v.InferOutput<typeof LayoutFramePiece>;
+
+const LayoutFramePose = v.pipe(
+  v.tuple([
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+  ]),
+  v.readonly(),
+);
+export const LayoutFrameMember = v.variant("kind", [
+  v.strictObject({ kind: v.literal("plain"), pose: LayoutFramePose, offGrid: OffGrid }),
+  v.strictObject({
+    kind: v.literal("frame"),
+    offset: FrameOffset,
+    text: v.string(),
+    pose: v.nullable(LayoutFramePose),
+    offGrid: OffGrid,
+  }),
+  v.strictObject({ kind: v.literal("out") }),
+]);
+export type LayoutFrameMember = v.InferOutput<typeof LayoutFrameMember>;
+
+export const CompilerLayoutFrames = v.strictObject({
+  status: v.literal("framed"),
+  layout: v.strictObject({
+    anchor: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    members: v.pipe(v.array(LayoutFrameMember), v.readonly()),
+    originFrames: v.pipe(v.array(v.nullable(OriginFrame)), v.readonly()),
+  }),
+});
+export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2266,7 +2323,13 @@ export const CompilerRequest = v.variant("op", [
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("writeLayout") }),
+  v.strictObject({ op: v.literal("liftLayoutFrames") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
+  v.strictObject({
+    op: v.literal("layoutFrames"),
+    pieces: v.pipe(v.array(LayoutFramePiece), v.readonly()),
+  }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,
@@ -2500,6 +2563,7 @@ export const CompilerBaked = v.strictObject({
   recordedParts: Count,
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
+  originFrame: v.exactOptional(OriginFrame),
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
@@ -2637,6 +2701,12 @@ export const ImportedTrackPart = v.pipe(
 export type ImportedTrackPart = v.InferOutput<typeof ImportedTrackPart>;
 
 export const ImportedTrackParts = v.array(ImportedTrackPart);
+
+export const CompilerLayoutWritten = v.strictObject({
+  status: v.literal("written"),
+  text: v.string(),
+});
+export type CompilerLayoutWritten = v.InferOutput<typeof CompilerLayoutWritten>;
 
 export const CompilerWheelsetRides = v.strictObject({
   status: v.literal("rides"),

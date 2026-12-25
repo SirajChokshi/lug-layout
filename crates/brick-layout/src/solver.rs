@@ -545,7 +545,11 @@ impl ConnectionSolver {
                 Family::Studs(studs) => {
                     let mut posed = StudConnectors::with_capacity(connectors.len());
                     for connector in connectors {
+                        let ball = shapes
+                            .get(usize::from(connector.shape))
+                            .is_some_and(brick_connect::SnapShape::ball);
                         let axis = match connector.axis {
+                            _ if ball => None,
                             FREE_AXIS => None,
                             code => Some(
                                 Axis::from_code(code)

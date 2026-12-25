@@ -212,6 +212,25 @@ impl SectionVocabulary {
         found.next().is_none().then_some(first)
     }
 
+    pub fn sphere_size(&self, gender: Gender, measured: f64) -> Option<f64> {
+        self.size(gender, SectionShape::Round, measured)
+    }
+
+    pub fn sphere_sizes(&self, gender: Gender) -> Vec<f64> {
+        let mate = match gender {
+            Gender::Male => Gender::Female,
+            Gender::Female => Gender::Male,
+        };
+        let mut sizes: Vec<f64> = self
+            .sizes
+            .iter()
+            .filter(|(g, s, _)| *g == mate && *s == SectionShape::Round)
+            .map(|(_, _, v)| *v)
+            .collect();
+        sizes.dedup();
+        sizes
+    }
+
     fn size(&self, gender: Gender, shape: SectionShape, measured: f64) -> Option<f64> {
         let mate = match gender {
             Gender::Male => Gender::Female,
@@ -645,6 +664,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 (Openness::NotOpen, _) | (_, Openness::NotOpen) => Openness::NotOpen,
                 (Openness::Open, Openness::Open) => Openness::Open,
             })
+    }
+
+    pub fn promote_grouped_balls(&self, path: &str, connectors: &mut [Connector]) {
+        super::grouped_balls::promote(self.library, path, connectors);
     }
 
     pub fn openness(&mut self, path: &str, candidate: &Connector) -> Openness {
