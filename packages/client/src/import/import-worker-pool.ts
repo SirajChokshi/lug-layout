@@ -3,10 +3,12 @@ import type {
   BlueBrickLayoutRequest,
   BlueBrickPartPlacements,
   BlueBrickPartsRequest,
+  BundlePartsListener,
   FlushBakesRequest,
   ImportResult,
   ImportProgressListener,
   ImportWorkerPlaced,
+  ImportWorkerBundleParts,
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
@@ -51,22 +53,20 @@ function failureFrom({ message, libraryFailure, reason }: FailedReply): Error {
   }
 }
 
-type PrimaryReply = ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress;
-
-function replyOf<Kind extends PrimaryReply["kind"]>(
-  reply: PrimaryReply,
+function replyOf<Kind extends ImportWorkerMessage["kind"]>(
+  reply: ImportWorkerMessage,
   kind: Kind,
   asked: string,
-): Extract<PrimaryReply, { readonly kind: Kind }> {
+): Extract<ImportWorkerMessage, { readonly kind: Kind }> {
   if (isReply(reply, kind)) return reply;
   if (reply.kind === "failed") throw failureFrom(reply);
   throw new Error(`the import worker answered ${asked} with ${reply.kind}`);
 }
 
-function isReply<Kind extends PrimaryReply["kind"]>(
-  reply: PrimaryReply,
+function isReply<Kind extends ImportWorkerMessage["kind"]>(
+  reply: ImportWorkerMessage,
   kind: Kind,
-): reply is Extract<PrimaryReply, { readonly kind: Kind }> {
+): reply is Extract<ImportWorkerMessage, { readonly kind: Kind }> {
   return reply.kind === kind;
 }
 
@@ -78,6 +78,7 @@ export interface IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   rollingDiagnostics(
     libraryBake: LibraryBakeSource,
@@ -93,6 +94,12 @@ export interface IImportWorkerPool {
   cancelImports(): void;
 }
 
+type ImportWorkerMessage =
+  | ImportWorkerResponse
+  | ImportWorkerPlaced
+  | ImportWorkerProgress
+  | ImportWorkerBundleParts;
+
 interface Primary {
   readonly worker: Worker;
   readonly endpoint: RpcEndpoint<
@@ -101,7 +108,7 @@ interface Primary {
     | FlushBakesRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff,
-    PrimaryReply
+    ImportWorkerMessage
   >;
   readonly lost: Promise<never>;
   lose(reason: Error): void;
@@ -121,6 +128,7 @@ interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
   readonly onProgress: ImportProgressListener | undefined;
+  readonly onBundleParts: BundlePartsListener | undefined;
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
@@ -150,12 +158,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     this.waiting++;
     const generation = this.generation;
     const result = this.queue.then(() =>
       generation === this.generation
-        ? this.runAlone(request, transfer, { onPlaced, onProgress })
+        ? this.runAlone(request, transfer, { onPlaced, onProgress, onBundleParts })
         : Promise.reject(new ImportCancelled()),
     );
     const settled = (): void => this.importSettled();
@@ -187,7 +196,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary: Primary,
     request: PrimaryRequest,
     transfer: Transferable[],
-  ): Promise<PrimaryReply> {
+  ): Promise<ImportWorkerMessage> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
@@ -302,13 +311,16 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return { module, key };
   }
 
-  private notified(message: PrimaryReply): void {
+  private notified(message: ImportWorkerMessage): void {
     const listening = this.listening;
     if (message.kind === "placed" && listening?.ticket === message.ticket) {
       listening.onPlaced?.(message.placed);
     }
     if (message.kind === "progress" && listening?.ticket === message.ticket) {
       listening.onProgress?.(message.resolved, message.total);
+    }
+    if (message.kind === "bundleParts" && listening?.ticket === message.ticket) {
+      listening.onBundleParts?.(message.partIds);
     }
   }
 

@@ -8,14 +8,7 @@ import { OutlineEdges, TrackOutline } from "./track-outline.ts";
 
 const SIDE_LDU = 10;
 const SIDE = SIDE_LDU * OUTLINE_UNITS_PER_LDU;
-const SQUARE = new OutlineEdges([
-  [
-    [0, 0],
-    [SIDE, 0],
-    [SIDE, SIDE],
-    [0, SIDE],
-  ],
-]);
+const SQUARE = new OutlineEdges([squareRing(0, 0)]);
 const ORIGIN = zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const EIGHTH_TURN = 2;
 const NO_ENDS: ReadonlyArray<Pose16> = [];
@@ -104,20 +97,7 @@ describe("the same square turned an eighth of a turn, a diamond on its corner", 
 });
 
 describe("an outline of two separate rings", () => {
-  const apart = new OutlineEdges([
-    [
-      [0, 0],
-      [SIDE, 0],
-      [SIDE, SIDE],
-      [0, SIDE],
-    ],
-    [
-      [3 * SIDE, 0],
-      [4 * SIDE, 0],
-      [4 * SIDE, SIDE],
-      [3 * SIDE, SIDE],
-    ],
-  ]);
+  const apart = new OutlineEdges([squareRing(0, 0), squareRing(3 * SIDE, 0)]);
   const two = new TrackOutline(apart, pose16(ORIGIN, 0), NO_ENDS);
 
   it("meets a rectangle over either ring and not one in the gap between them", () => {
