@@ -1,10 +1,13 @@
 import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
+import type { LayoutFileInput } from "./layout-file.ts";
 import {
   type AuthoredIdentification,
   type RecordedIdentification,
   type CompilerCompile,
+  type CompilerLayoutFrames,
+  type LayoutFramePiece,
   type BakeShard,
   COMPILER_PROTOCOL,
   CompilerError,
@@ -19,6 +22,7 @@ import {
   type CompilerColor,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
+  type CompilerFlexibleDonors,
   type CompilerGlyphInputs,
   type CompilerLibraryDelta,
   type CompilerRecordDelta,
@@ -57,6 +61,8 @@ export interface InlinePart {
 export interface ModelLsynth {
   readonly labels: ReadonlyArray<string>;
   readonly colors: ReadonlyArray<number>;
+  readonly unverified: ReadonlyArray<boolean>;
+  readonly provenance: ReadonlyArray<ReadonlyArray<string>>;
   readonly instanceElement: Int32Array;
 }
 
@@ -65,6 +71,7 @@ export interface ModelRead {
   readonly parts: ReadonlyArray<string>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly damagedLines: ReadonlyArray<number>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly instancePart: Uint32Array;
   readonly instanceColor: Uint32Array;
@@ -75,6 +82,7 @@ export interface ModelRead {
   readonly submodelNames: ReadonlyArray<string>;
   readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
+  readonly shape: string | null;
 }
 
 export interface ModelBakeOptions {
@@ -163,12 +171,15 @@ export type BakeRequest = VisibilityBakeRequest | PlacementBakeRequest;
 
 export type BakePhases = CompilerBakePhases;
 
+export type OriginFrame = NonNullable<CompilerBaked["originFrame"]>;
+
 export interface BakedModel {
   readonly status: "baked";
   readonly recordedParts: number;
   readonly resumedParts: number;
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
+  readonly originFrame?: OriginFrame | null;
   readonly latticeIssue: string | null;
   readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
@@ -303,6 +314,7 @@ export function bakeIdentity(
   request: BakeRequest,
   library: LibraryFiles,
   records: RecordFiles | null,
+  flexibleDonors: CompilerFlexibleDonors | null = null,
 ): Uint8Array {
   const payload = new RequestPayload();
   const segments: Record<string, Range> = {};
@@ -312,6 +324,7 @@ export function bakeIdentity(
   return payload.frame({
     request: bakeHeader(request),
     segments,
+    ...(flexibleDonors === null ? {} : { flexibleDonors }),
     library: { key: library.key, files: [], absent: [] },
     ...(records === null
       ? {}
@@ -388,6 +401,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             framed: lattice.framed === true,
             seatOffset: lattice.seatOffset ?? UNMOVED,
           },
+    originFrame: header.originFrame ?? null,
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
@@ -449,6 +463,15 @@ export class BrickCompiler {
   private recordKey = "";
   private recordGeneration = 0;
   private readonly sentRecords = new Set<string>();
+  private flexibleDonors: CompilerFlexibleDonors | null = null;
+
+  useFlexibleDonors(donors: CompilerFlexibleDonors | null): void {
+    this.flexibleDonors = donors;
+  }
+
+  donorTable(): CompilerFlexibleDonors | null {
+    return this.flexibleDonors;
+  }
 
   constructor(module: WebAssembly.Module) {
     this.reactor = new CompilerReactor(module);
@@ -479,10 +502,12 @@ export class BrickCompiler {
     for (const [name, bytes] of Object.entries(segments)) ranges[name] = payload.add(bytes);
     const delta = library === null ? null : this.libraryDelta(library, payload);
     const shelved = records === null ? null : this.recordDelta(records, payload);
+    if (records !== null) this.sentRecords.clear();
     const reply = this.reactor.call(
       payload.frame({
         request,
         segments: ranges,
+        ...(this.flexibleDonors === null ? {} : { flexibleDonors: this.flexibleDonors }),
         ...(delta === null ? {} : { library: delta.header }),
         ...(shelved === null ? {} : { records: shelved.header }),
       }),
@@ -490,10 +515,7 @@ export class BrickCompiler {
     const response = answered(reply);
     for (const path of delta?.files ?? []) this.sentFiles.add(path);
     for (const path of delta?.absent ?? []) this.sentAbsent.add(path);
-    if (records !== null) {
-      this.sentRecords.clear();
-      for (const reference of records.files.keys()) this.sentRecords.add(reference);
-    }
+    for (const reference of records?.files.keys() ?? []) this.sentRecords.add(reference);
     return { reply, response };
   }
 
@@ -554,6 +576,7 @@ export class BrickCompiler {
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
+      damagedLines: read.damagedLines,
       fileColors: read.fileColors,
       instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
       instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),
@@ -565,10 +588,33 @@ export class BrickCompiler {
       lsynth: {
         labels: read.lsynth.map((group) => group.label),
         colors: read.lsynth.map((group) => group.color),
+        unverified: read.lsynth.map((group) => group.unverified ?? false),
+        provenance: read.lsynth.map((group) => group.provenance ?? []),
         instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
       },
       authoredIdentification: read.authoredIdentification ?? null,
+      shape: read.shape,
     };
+  }
+
+  writeLayout(layout: LayoutFileInput): string {
+    const { header } = this.call(
+      { op: "writeLayout" },
+      { [SEGMENT.source]: utf8.encode(JSON.stringify(layout)) },
+    );
+    return decodedOrThrow(decode(CompilerReplies.writeLayout, header), "brick-compile writeLayout")
+      .text;
+  }
+
+  liftLayoutFrames(text: string): string {
+    const { header } = this.call(
+      { op: "liftLayoutFrames" },
+      { [SEGMENT.source]: utf8.encode(text) },
+    );
+    return decodedOrThrow(
+      decode(CompilerReplies.liftLayoutFrames, header),
+      "brick-compile liftLayoutFrames",
+    ).text;
   }
 
   readStudio(io: Uint8Array): StudioRead {
@@ -587,8 +633,12 @@ export class BrickCompiler {
     ).wheelsets;
   }
 
-  trackGeometry(query: TrackGeometryQuery, library: LibraryFiles): CompilerTrackGeometry {
-    const { header } = this.call({ op: "trackGeometry", query }, {}, library);
+  trackGeometry(
+    query: TrackGeometryQuery,
+    library: LibraryFiles,
+    records: RecordFiles | null = null,
+  ): CompilerTrackGeometry {
+    const { header } = this.call({ op: "trackGeometry", query }, {}, library, records);
     return decodedOrThrow(
       decode(CompilerReplies.trackGeometry, header),
       "brick-compile trackGeometry",
@@ -609,6 +659,14 @@ export class BrickCompiler {
       decode(CompilerReplies.relayBlueBrick, header),
       "brick-compile relayBlueBrick",
     );
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): CompilerLayoutFrames["layout"] {
+    const { header } = this.call({ op: "layoutFrames", pieces: [...pieces] }, {});
+    return decodedOrThrow(
+      decode(CompilerReplies.layoutFrames, header),
+      "brick-compile layoutFrames",
+    ).layout;
   }
 
   compile(request: CompileRequest, library: LibraryFiles): CompileOutput {

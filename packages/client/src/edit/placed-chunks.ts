@@ -47,7 +47,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { CellWindowIndex } from "./cell-window-index.ts";
-import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
+import { BOX_FLOATS, writeLocalBox, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
@@ -102,6 +102,7 @@ export interface PlacedModel {
 export interface CarriedTrackParts {
   readonly instances: ReadonlySet<number>;
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs?: CarriedTrack["runs"];
 }
 
 export type PlanPose = Pick<PlacementHandle, "x" | "z" | "yPlates" | "rot">;
@@ -123,21 +124,6 @@ const HALF_STUD_LDU = STUD_LDU / 2;
 export const NO_PART_HIT = -1;
 const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
-
-function slab(
-  origin: number,
-  direction: number,
-  lo: number,
-  hi: number,
-  range: Float64Array,
-): boolean {
-  if (direction === 0) return origin >= lo && origin <= hi;
-  const t1 = (lo - origin) / direction;
-  const t2 = (hi - origin) / direction;
-  range[0] = Math.max(range[0] ?? 0, Math.min(t1, t2));
-  range[1] = Math.min(range[1] ?? 0, Math.max(t1, t2));
-  return (range[0] ?? 0) <= (range[1] ?? 0);
-}
 
 const rayRange = new Float64Array(2);
 const firstBoxHit = new Float64Array(2);
@@ -206,16 +192,16 @@ export function rayBoxDistance(
   maxY: number,
   maxZ: number,
 ): number {
-  rayRange[0] = 0;
-  rayRange[1] = Number.POSITIVE_INFINITY;
-  const hit =
-    slab(ray[0] ?? 0, ray[3] ?? 0, minX, maxX, rayRange) &&
-    slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
-    slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
-  return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
+  rayBounds[0] = minX;
+  rayBounds[1] = minY;
+  rayBounds[2] = minZ;
+  rayBounds[3] = maxX;
+  rayBounds[4] = maxY;
+  rayBounds[5] = maxZ;
+  return rayEntersBounds(ray, rayBounds, rayRange) ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
 }
 
-function insideRingsAt(rings: ReadonlyArray<Float64Array>, x: number, z: number): boolean {
+export function insideRingsAt(rings: ReadonlyArray<Float64Array>, x: number, z: number): boolean {
   let inside = false;
   for (let r = 0; r < rings.length; r++) {
     const ring = rings[r];
@@ -520,12 +506,7 @@ class LatticePose {
 
   boxOf(box: LocalBox, yLdu: number): WorldBox {
     const local = localBoxScratch;
-    local[0] = box.min[0];
-    local[1] = box.min[1];
-    local[2] = box.min[2];
-    local[3] = box.max[0];
-    local[4] = box.max[1];
-    local[5] = box.max[2];
+    writeLocalBox(box, local);
     const out = posedBoxScratch;
     this.worldBox(local, 0, yLdu, out, 0);
     const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = out;
@@ -631,7 +612,7 @@ export function planFootprint(
     at.yPlates * PLATE_LDU,
     carried.instances,
   );
-  return { shape, carried: { outlines: carried.outlines, bodyBox } };
+  return { shape, carried: { outlines: carried.outlines, bodyBox, runs: carried.runs ?? null } };
 }
 
 export function posedBoxInto(
@@ -643,12 +624,7 @@ export function posedBoxInto(
   out: Float64Array,
 ): void {
   const local = localBoxScratch;
-  local[0] = box.min[0];
-  local[1] = box.min[1];
-  local[2] = box.min[2];
-  local[3] = box.max[0];
-  local[4] = box.max[1];
-  local[5] = box.max[2];
+  writeLocalBox(box, local);
   posingScratch.at(x, z, rot).worldBox(local, 0, yLdu, out, 0);
 }
 
@@ -783,6 +759,8 @@ class PlacedEntry implements PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
   meetings = NO_MEETINGS;
+  awayParts: Uint8Array | null = null;
+  awayStuds: Uint8Array | null = null;
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
@@ -833,16 +811,7 @@ class PlacedEntry implements PlacedModel {
   }
 
   worldPartBoxes(): Float64Array {
-    const boxes = new Float64Array(this.placeable.partBoxes.length);
-    this.writeWorldPartBoxes(boxes);
-    return boxes;
-  }
-
-  private writeWorldPartBoxes(out: Float64Array): void {
-    const local = this.placeable.partBoxes;
-    for (let b = 0; b < local.length; b += BOX_FLOATS) {
-      this.pose.worldBox(local, b, this.yLdu, out, b);
-    }
+    return posedPartBoxes(this.placeable.partBoxes, this.x, this.z, this.yLdu, this.rot);
   }
 
   private markCells(chunkOrigins: Map<number, readonly [number, number]>): void {
@@ -1292,6 +1261,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
+      if (this.awayParts?.[i] === 1) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1314,7 +1284,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.isStudCulled(i, footprints, columns)) continue;
+      if (this.awayStuds?.[i] === 1 || this.isStudCulled(i, footprints, columns)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1556,11 +1526,50 @@ export class PlacedChunks {
   }
 
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.farModelOf(entry.placeable);
+    const farModel = entry.awayParts ? null : this.farModelOf(entry.placeable);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
     );
+  }
+
+  sendAway(away: ReadonlyMap<PlacedModel, ReadonlySet<number>>): RebuildReport {
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      const instances = away.get(entry);
+      if (!instances && !entry.awayParts) continue;
+      if (instances) {
+        const parts = new Uint8Array(entry.placeable.parts.count);
+        for (const instance of instances) if (instance < parts.length) parts[instance] = 1;
+        entry.awayParts = parts;
+        const owners = entry.placeable.studs.part;
+        const studs = new Uint8Array(entry.placeable.studs.count);
+        if (!owners) {
+          entry.awayStuds = studs;
+          if (entry.drawn) this.showFarModel(entry);
+          entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+          continue;
+        }
+        for (let s = 0; s < studs.length; s++) studs[s] = parts[owners[s] ?? parts.length] ?? 0;
+        entry.awayStuds = studs;
+      } else {
+        entry.awayParts = null;
+        entry.awayStuds = null;
+      }
+      if (entry.drawn) this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  awayCounts(): { parts: number; studs: number } {
+    let parts = 0;
+    let studs = 0;
+    for (const entry of this.entries) {
+      parts += entry.awayParts?.reduce((sum, away) => sum + away, 0) ?? 0;
+      studs += entry.awayStuds?.reduce((sum, away) => sum + away, 0) ?? 0;
+    }
+    return { parts, studs };
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -1663,6 +1672,11 @@ export class PlacedChunks {
 
   private reindex(): void {
     this.topsListener?.cleared();
+    this.clearIndexes();
+    for (const entry of this.entries) this.index(entry);
+  }
+
+  private clearIndexes(): void {
     this.live.clear();
     this.byChunk.clear();
     this.byFootprintChunk.clear();
@@ -1670,7 +1684,6 @@ export class PlacedChunks {
     this.byColumnChunk.clear();
     this.columnsByChunk.clear();
     this.byBoxChunk.clear();
-    for (const entry of this.entries) this.index(entry);
   }
 
   touching(box: WorldBox, out: PlacedModel[]): void {
@@ -1791,18 +1804,12 @@ export class PlacedChunks {
     for (const key of new Set([...this.byChunk.keys(), ...this.chunkStuds.keys()])) {
       this.backend.deleteChunk(key);
     }
-    this.byChunk.clear();
-    this.byFootprintChunk.clear();
-    this.byAntiStudChunk.clear();
-    this.byColumnChunk.clear();
-    this.columnsByChunk.clear();
-    this.byBoxChunk.clear();
+    this.clearIndexes();
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
     this.copies.clear();
     this.changes++;
-    this.live.clear();
   }
 
   private insert(
@@ -1959,7 +1966,7 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const voxel = this.farModelOf(entry.placeable) === null || entry.awayParts ? 0 : 1;
       const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
@@ -1995,9 +2002,9 @@ export class PlacedChunks {
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;
     chunk.originX = chunkX * CHUNK_LDU;
     chunk.originZ = chunkZ * CHUNK_LDU;
-    chunk.count = partCount;
+    chunk.count = partSlot;
     studs.count = studSlot;
-    if (partCount === 0 && studSlot === 0) {
+    if (partSlot === 0 && studSlot === 0) {
       this.backend.deleteChunk(key);
       this.chunkStuds.delete(key);
       return chunk;

@@ -20,6 +20,10 @@ export class ShapeTable {
     return id;
   }
 
+  get empty(): boolean {
+    return this.shapes.length === 0;
+  }
+
   at(id: number): PlanShape | null {
     return id === NO_PLAN_SHAPE ? null : (this.shapes[id] ?? null);
   }
