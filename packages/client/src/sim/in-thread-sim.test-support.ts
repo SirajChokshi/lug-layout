@@ -36,12 +36,6 @@ export class InThreadSim implements ISimClient {
     return this.session().layout;
   }
 
-  async nextFrame(): Promise<SimFrameMessage> {
-    const frame = this.frame;
-    if (!frame) throw new Error("no scenario is loaded");
-    return frame;
-  }
-
   advance(ticks: number): void {
     const simulation = this.session().simulation;
     for (let tick = 0; tick < ticks; tick++) simulation.step();

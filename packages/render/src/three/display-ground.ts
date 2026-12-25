@@ -44,6 +44,8 @@ import {
   vec4,
 } from "three/tsl";
 import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
+import { UNIT_SQUARE_EDGES } from "./box-strokes.ts";
+import { linearColor } from "./plan-decks.ts";
 import {
   GUIDE_GRID_STUDS,
   type GroundRect,
@@ -103,10 +105,6 @@ const LUMINANCE_R = 0.2126;
 const LUMINANCE_G = 0.7152;
 const LUMINANCE_B = 0.0722;
 const UNDERLAY_MAX_TEXELS = 4096;
-const UNIT_SQUARE_EDGES = [
-  -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 0, 0.5,
-  -0.5, 0, -0.5,
-];
 
 interface GridLevel {
   readonly stepLdu: number;
@@ -130,11 +128,6 @@ const CHALK_LINES: ReadonlyArray<GridLevel> = [
   { stepLdu: CHUNK_STEP_LDU, color: 0xe6ebf2, opacity: 0.22, halfWidthPx: 0.8 },
 ];
 
-function linearRgb(srgb: number): Node<"vec3"> {
-  const color = new Color(srgb);
-  return vec3(color.r, color.g, color.b);
-}
-
 function linesFor(baseSrgb: number): ReadonlyArray<GridLevel> {
   const color = new Color(baseSrgb);
   const luminance = LUMINANCE_R * color.r + LUMINANCE_G * color.g + LUMINANCE_B * color.b;
@@ -151,13 +144,17 @@ function lineCoverage(level: GridLevel, pxPerLdu: Node<"vec2">): Node<"float"> {
   return max(visible.x, visible.y);
 }
 
-function gridded(baseSrgb: number, shown: Node<"float">, base = linearRgb(baseSrgb)): Node<"vec3"> {
+function gridded(
+  baseSrgb: number,
+  shown: Node<"float">,
+  base = linearColor(baseSrgb),
+): Node<"vec3"> {
   const lduPerPx = max(fwidth(positionWorld.xz), vec2(LEAST_LDU_PER_PX, LEAST_LDU_PER_PX));
   const pxPerLdu = float(1).div(lduPerPx);
   let color = base;
   for (const level of linesFor(baseSrgb)) {
     const alpha = lineCoverage(level, pxPerLdu).mul(level.opacity).mul(shown);
-    color = mix(color, linearRgb(level.color), alpha);
+    color = mix(color, linearColor(level.color), alpha);
   }
   return color;
 }
@@ -355,8 +352,8 @@ function unitSquareOutline(): BufferGeometry {
 
 export class DisplayGround {
   readonly backdrop: Node<"vec3"> = mix(
-    linearRgb(HORIZON_COLOR),
-    linearRgb(ZENITH_COLOR),
+    linearColor(HORIZON_COLOR),
+    linearColor(ZENITH_COLOR),
     smoothstep(0, BACKDROP_BLEND_END, positionWorldDirection.y),
   );
   private readonly floor: Mesh;
@@ -411,17 +408,21 @@ export class DisplayGround {
   }
 
   underlaid(baseSrgb: number, gridShown: Node<"float"> = float(0)): Node<"vec3"> {
-    return gridded(baseSrgb, gridShown, this.underlay.over(linearRgb(baseSrgb)));
+    return gridded(baseSrgb, gridShown, this.underlay.over(linearColor(baseSrgb)));
   }
 
   underlaidTop(baseSrgb: number): Node<"vec3"> {
-    return mix(linearRgb(baseSrgb), this.underlaid(baseSrgb), step(UPWARD_NORMAL_Y, normalWorld.y));
+    return mix(
+      linearColor(baseSrgb),
+      this.underlaid(baseSrgb),
+      step(UPWARD_NORMAL_Y, normalWorld.y),
+    );
   }
 
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
     return mix(
       color,
-      linearRgb(HORIZON_COLOR),
+      linearColor(HORIZON_COLOR),
       smoothstep(this.fogRange.x, this.fogRange.y, distance),
     );
   }
@@ -444,7 +445,7 @@ export class DisplayGround {
       .add(1 - SKIRT_PLEAT_DEPTH);
     const belowTop = this.topY.sub(positionWorld.y);
     const inLip = float(1).sub(step(TABLE_TOP_THICKNESS_LDU, belowTop));
-    const cloth = mix(linearRgb(SKIRT_COLOR).mul(pleat), linearRgb(TABLE_EDGE_COLOR), inLip);
+    const cloth = mix(linearColor(SKIRT_COLOR).mul(pleat), linearColor(TABLE_EDGE_COLOR), inLip);
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
@@ -460,7 +461,7 @@ export class DisplayGround {
     );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
-    return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
+    return mix(mix(side, top, upward), vec4(linearColor(TABLE_UNDERSIDE_COLOR), 1), downward);
   }
 
   beyondStage(): Node<"float"> {
@@ -477,7 +478,7 @@ export class DisplayGround {
   }
 
   planTableShadow(): Node<"vec3"> {
-    return mix(linearRgb(TABLE_TOP_COLOR), linearRgb(PLAN_GROUND_SRGB), this.planView).mul(
+    return mix(linearColor(TABLE_TOP_COLOR), linearColor(PLAN_GROUND_SRGB), this.planView).mul(
       PLAN_TABLE_SHADOW_SHARE,
     );
   }

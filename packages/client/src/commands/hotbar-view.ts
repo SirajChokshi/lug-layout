@@ -90,7 +90,7 @@ export function hotbarView(
     0,
     ...items.map((item) => (item?.sketch || item?.pictured ? 0 : longestSide(item))),
   );
-  const pinsLeft = canPin(hotbar);
+  const pinsLeft = canPin(kept);
   return hotbar.slots.map(({ item: id, pick, pinned }, slot) => {
     const item = items[slot];
     return {
