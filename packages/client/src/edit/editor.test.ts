@@ -33793,16 +33793,9 @@ const CABOOSE_FIRST_X = -700;
 const NINE_VOLT_CURVES_STROKE_RADIANS = Math.PI / 2;
 
 async function startCouplingEditor() {
-  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ).declaringOutsideParts([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]),
-      );
-  });
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    importsInThread(bound, [{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]),
+  );
   const { editor, backend } = started;
   const run = await importUserFile(
     editor,
@@ -36277,17 +36270,7 @@ const NOT_HELD =
   "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
 
 async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-    },
-  );
+  const { editor, backend, container } = await startServedEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
   const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
   const siding = await importUserFile(editor, MY_SIDING, MY_SIDING_FILE);
@@ -36378,17 +36361,7 @@ const PLAIN_JOINING_THE_WEST_END = { x: -640, z: 0, yPlates: 0 };
 const SIDINGS_PARKED_Z = 640;
 
 async function joinedSidingsHeldAndReopened() {
-  const { editor, backend, frame, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-    },
-  );
+  const { editor, backend, frame, container } = await startServedEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
   const gantrySiding = await importUserFile(editor, MY_GANTRY_SIDING, MY_GANTRY_SIDING_FILE);
   const plain = await importUserFile(editor, MY_PLAIN_SIDING, MY_PLAIN_SIDING_FILE);
