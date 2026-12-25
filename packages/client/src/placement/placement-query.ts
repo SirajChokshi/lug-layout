@@ -87,7 +87,7 @@ export interface TrackJoinCount {
 export interface PlacementHost<Group> {
   mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
-  refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  refusalHit(overlap: OverlapHit, held: Placeable): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
@@ -573,7 +573,7 @@ export class PlacementQuery<Group> {
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
     const fits = lifting || offer?.clear === true;
-    const hit = choice.accepted || fits ? null : this.host.refusalHit(choice.overlap);
+    const hit = choice.accepted || fits ? null : this.host.refusalHit(choice.overlap, placeable);
     const shownPose = offer && fits ? offer.pose : chosen;
     const offered = {
       x: shownPose.x,
