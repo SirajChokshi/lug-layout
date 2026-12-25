@@ -218,6 +218,10 @@ function unlistedVersionsText(name: string, error: unknown): string {
   return `The saved versions of ${name} can't be read here (${errorText(error)}). The layout itself opened and is saved as usual.`;
 }
 
+function unlistedKitsText(error: unknown): string {
+  return `Your kits can't be read here (${errorText(error)}). Worlds open and save as usual.`;
+}
+
 function noticeWithSheetSetFailure(notice: string, reason: string): string {
   return `${notice} Saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
 }
@@ -2037,6 +2041,7 @@ export class WorldSession implements IWorldSession {
       if (!cleared && missing.length === 0) {
         this.watchStoredCopy();
         this.copyFound(current);
+        if (watched) await this.relistOtherWorlds(id).catch(() => undefined);
         return null;
       }
       failureText = cleared ? unrestoredWorldText : unstoredModelsText;
@@ -2050,6 +2055,7 @@ export class WorldSession implements IWorldSession {
         if (file) await this.storeModelFiles([file]);
       }
       unstoredModels = [];
+      if (watched || !check.listed) await this.repository.relistStored().catch(() => undefined);
       const summary = check.manifest
         ? await this.repository.relist(id)
         : await this.storeWholeWorld(current, id);
@@ -2087,6 +2093,12 @@ export class WorldSession implements IWorldSession {
       this.watchStoredCopy();
       return null;
     }
+  }
+
+  private async relistOtherWorlds(id: string): Promise<void> {
+    await this.repository.relistStored();
+    await this.repository.relist(id);
+    await this.refreshWorlds();
   }
 
   private copyFound(current: OpenWorld): void {
@@ -2260,9 +2272,18 @@ export class WorldSession implements IWorldSession {
     if (this.state.storageError !== null) return;
     const id = this.current?.id ?? null;
     const worlds = await this.repository.list();
-    const kits = await this.repository.kits();
+    const kits = await this.readableKits();
     this.savedVersions = id === null ? [] : await this.readableVersions(id);
     this.update({ worlds, kits });
+  }
+
+  private async readableKits(): Promise<ReadonlyArray<KitIndexEntry>> {
+    try {
+      return await this.repository.kits();
+    } catch (error) {
+      this.warnWhileOpen(unlistedKitsText(error));
+      return this.state.kits;
+    }
   }
 
   private async readableVersions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
@@ -2280,7 +2301,7 @@ export class WorldSession implements IWorldSession {
     try {
       worlds = await this.repository.list();
       if (worlds.length === 0) {
-        await this.repository.relistStored();
+        await this.repository.relistStored().catch(() => undefined);
         worlds = await this.repository.list();
       }
     } catch (error) {

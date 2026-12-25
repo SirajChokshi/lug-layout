@@ -624,11 +624,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async relistStored(): Promise<void> {
     if (typeof this.factory.databases !== "function") return;
-    const deleted = await this.tombstonedIds();
+    const deleted = await this.tombstonedIds().catch(() => new Set<string>());
+    const listed = new Set((await this.list()).map(({ id }) => id));
     for (const { name } of await this.factory.databases()) {
       if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
       const id = name.slice(WORLD_DATABASE_PREFIX.length);
-      if (!deleted.has(id)) await this.relist(id);
+      if (!deleted.has(id) && !listed.has(id)) await this.relist(id).catch(() => null);
     }
   }
 

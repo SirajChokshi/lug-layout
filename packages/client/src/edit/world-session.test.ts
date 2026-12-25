@@ -5741,6 +5741,14 @@ const DOWNLOADS: ReadonlyArray<
   ],
 ];
 
+async function threeWorlds(storage?: IndexedDbTab["storage"]) {
+  const origin = new IDBFactory();
+  const tab = await sessionOnIndexedDb({ origin, ...(storage ? { storage } : {}) });
+  await tab.session.newWorld("Second");
+  await tab.session.newWorld("Third");
+  return { ...tab, origin, id: tab.session.view().world?.id ?? "" };
+}
+
 describe("saving", () => {
   it("leaves a world that opens again after every save when a layer and what's on it are undone while a save is still storing a model file", async () => {
     const { session, edited, repository, id, undoScenery } = await sceneryYard();
@@ -6003,5 +6011,81 @@ describe("saving", () => {
       stored: stored.ok && stored.value.manifest.placements,
       finished: await finished,
     }).toEqual({ meanwhile: "saved", stored: 2, finished: true });
+  });
+
+  it("puts every stored world back on the list when the browser loses only the list, and opens the one that was open next time", async () => {
+    const { session, origin } = await threeWorlds(watchingNothing);
+
+    await deletedDatabase(origin, WORLD_INDEX_DATABASE);
+    await session.keepStoredWorld();
+    const listed = worldNames(session).toSorted();
+    const next = await sessionOnIndexedDb({ origin });
+
+    expect({ listed, nextOpens: next.session.view().world?.name }).toEqual({
+      listed: ["Second", "Third", "World 1"],
+      nextOpens: "Third",
+    });
+  });
+
+  it("puts the other stored worlds back on the list when a save has already listed the open one again", async () => {
+    const { session, repository, origin, id } = await threeWorlds();
+    const checkStored = repository.checkStored.bind(repository);
+    const checked = vi.spyOn(repository, "checkStored").mockImplementationOnce(async (...args) => {
+      await repository.relist(id);
+      return checkStored(...args);
+    });
+
+    await deletedDatabase(origin, WORLD_INDEX_DATABASE);
+    await vi.waitFor(() => expect(checked).toHaveBeenCalled());
+    await session.saveWorld();
+    const next = await sessionOnIndexedDb({ origin });
+
+    expect({
+      listed: worldNames(next.session).toSorted(),
+      nextOpens: next.session.view().world?.name,
+    }).toEqual({ listed: ["Second", "Third", "World 1"], nextOpens: "Third" });
+  });
+
+  it("starts with a world it can store when the search for unlisted worlds fails", async () => {
+    const { session, edited } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        Object.assign(stored, {
+          relistStored: () => Promise.reject(new Error("the databases can't be listed")),
+        }),
+    });
+
+    session.placementsEdited(edited.place(0));
+    const saved = await session.saveWorld();
+
+    expect({ storageError: session.view().storageError, saved }).toEqual({
+      storageError: null,
+      saved: true,
+    });
+  });
+
+  it("starts, and stores a cleared world again, when the kits can't be read, and says so once", async () => {
+    const origin = new IDBFactory();
+    const { session, edited, repository } = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) =>
+        Object.assign(watchingNothing(stored), {
+          kits: () => Promise.reject(new Error("the kits' database is damaged")),
+        }),
+    });
+    const id = session.view().world?.id ?? "";
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().world?.placements).toBe(1));
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    await session.keepStoredWorld();
+
+    expect(session.view()).toMatchObject({
+      world: { save: "saved", placements: 1 },
+      unsavedEdits: false,
+      storageWarnings: [
+        "Your kits can't be read here (the kits' database is damaged). Worlds open and save as usual.",
+      ],
+    });
+    expect((await repository.read(id)).ok).toBe(true);
   });
 });
