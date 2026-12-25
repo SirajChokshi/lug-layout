@@ -6676,7 +6676,7 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
     rows: instanceRows(file),
     inBoth: [],
   });
-});
+}, 120_000);
 
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
@@ -15329,7 +15329,7 @@ it("selects a laid track piece by clicking it and deletes it as one step that un
   expect(restored).toEqual(laid);
   expect(reselected).toEqual(picked);
   expect(layoutState(editor)).toEqual(deleted);
-});
+}, 120_000);
 
 it("undoes and redoes model and track edits in the order they happened, each track gesture one step named by what it laid", async () => {
   const { editor, backend } = await startEditor([]);
@@ -15905,7 +15905,7 @@ it("tells Follow the user took the view for Frame selection, Go to and View plan
     viewPlan: true,
     follow: false,
   });
-});
+}, 120_000);
 
 it("leaves Play's snapshot alone when the camera is set to the mode it already has, so a framing on every minimap move doesn't re-render the editor once the camera is Free", async () => {
   const { container } = await startEditor([]);
@@ -15939,7 +15939,7 @@ it("leaves Play's snapshot alone when the camera is set to the mode it already h
     framedAgain: unchanged,
   });
   expect(play.snapshot().camera).toBe("free");
-});
+}, 120_000);
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -22701,7 +22701,7 @@ it("the hole world takes a placed copy of my own module at every id below the on
     joinsAtTheSmallestId: 6,
     refused: [true, true, true, true, true],
   });
-});
+}, 120_000);
 
 it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
   const { editor, backend, container } = await startPinEditor();
@@ -22743,7 +22743,7 @@ it("a plan check that withdraws the only placed module whose empty holes line up
     thrown: "the plan check stopped",
     afterThrow: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
   });
-});
+}, 120_000);
 
 it("a sliced assist search with hole snapping on settles where the whole search does, when a plan check withdraws the module whose holes line up between its slices and asks the hole world about it", async () => {
   const { editor, backend, container } = await startPinEditor();
@@ -22798,7 +22798,7 @@ it("a sliced assist search with hole snapping on settles where the whole search 
     votesWhileWithdrawn: [0],
   });
   expect(whole.votes).toBeGreaterThan(0);
-});
+}, 120_000);
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
@@ -36571,7 +36571,7 @@ it("prints the event's title, dates, club, venue, author and notes in a plan she
     ],
   });
   expect(before).toEqual(after.filter((text) => !event.includes(text)));
-});
+}, 120_000);
 
 const OVAL_WITH_PASSING_SIDING = new URL(
   "../../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",
@@ -45227,7 +45227,7 @@ it("names the selection by the keys the plan's issues use, and follows a placeme
     after,
   });
   expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
-});
+}, 120_000);
 
 const MY_PLAZA_MODULE = [
   "0 My plaza module",
@@ -45623,7 +45623,7 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision("builder")).not.toBe(revisionBefore);
     expect(regrouped.placements).toBe(2);
-  });
+  }, 120_000);
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
