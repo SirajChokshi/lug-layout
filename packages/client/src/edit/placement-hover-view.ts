@@ -486,6 +486,35 @@ export function mateCounts(
   return hoverCounts(tallies, report, held, seats);
 }
 
+const SLANTED_JOINT_FLOATS = 7;
+
+export function withSlantedMates(
+  counts: ReadonlyArray<HoverMateCount>,
+  slanted: ArrayLike<number>,
+  length: number,
+  shapes: SnapShapes,
+  studShapes: Pick<ReadonlySet<number>, "has">,
+  placedView: PlacedView,
+): ReadonlyArray<HoverMateCount> {
+  if (length === 0) return counts;
+  const added: HoverMateCount[] = [];
+  for (let at = 0; at + SLANTED_JOINT_FLOATS <= length; at += SLANTED_JOINT_FLOATS) {
+    const partner = placedView(slanted[at + 1] ?? -1);
+    const joint = at / SLANTED_JOINT_FLOATS;
+    added.push({
+      kind: connectorKind(shapes, slanted[at + 3] ?? 0, slanted[at + 4] ?? 0, studShapes),
+      partnerKinds: [connectorKind(shapes, slanted[at + 5] ?? 0, slanted[at + 6] ?? 0, studShapes)],
+      connectors: 1,
+      seatable: 1,
+      joints: 1,
+      jointIds: new Set([-(joint + 1)]),
+      partners: partner === null ? [] : [partner],
+      inferred: 0,
+    });
+  }
+  return [...counts, ...added];
+}
+
 function hasShapedRow(report: MateReport): boolean {
   for (let k = 0; k < report.count; k++) {
     if ((report.shape[k] ?? NO_SHAPE) !== NO_SHAPE) return true;
