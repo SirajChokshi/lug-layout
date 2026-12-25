@@ -1,5 +1,6 @@
 import { batchesOf } from "./batch-lanes.ts";
 import type { BatchCompiler } from "./compile-threads.ts";
+import type { PrimitiveFrames } from "./primitive-frames.ts";
 import type { Vec3 } from "../assembly.ts";
 
 export interface PrimitiveFrame {
@@ -129,36 +130,27 @@ export class PartReader {
   private readonly cache = new Map<string, PartReading | null>();
   private readonly framed = new Map<string, ReadonlyArray<PrimitiveFrame> | null>();
   private readonly compiler: BatchCompiler;
-  private readonly frameVocabulary: ReadonlyArray<string>;
+  private readonly primitives: PrimitiveFrames;
   private readonly studVocabulary: ReadonlyArray<string>;
 
   constructor(
     compiler: BatchCompiler,
-    frameVocabulary: ReadonlyArray<string>,
+    primitives: PrimitiveFrames,
     studVocabulary: ReadonlyArray<string>,
   ) {
     this.compiler = compiler;
-    this.frameVocabulary = frameVocabulary;
+    this.primitives = primitives;
     this.studVocabulary = studVocabulary;
   }
 
   async frames(
     references: ReadonlyArray<string>,
   ): Promise<ReadonlyMap<string, ReadonlyArray<PrimitiveFrame>>> {
-    const missing = [...new Set(references)].filter((reference) => !this.framed.has(reference));
-    const framedBatches = await this.compiler.each(
-      batchesOf(missing, BATCH),
-      this.frameVocabulary,
-      (batch, compiled) =>
-        batch.map((reference) => {
-          const glb = compiled.get(reference);
-          return [reference, glb ? readGlb(glb).json.extras.studs.map(frameOf) : null] as const;
-        }),
-    );
-    for (const [reference, frames] of framedBatches.flat()) this.framed.set(reference, frames);
     const out = new Map<string, ReadonlyArray<PrimitiveFrame>>();
     for (const reference of references) {
-      const frames = this.framed.get(reference);
+      const known = this.framed.get(reference);
+      const frames = known === undefined ? await this.primitives.of(reference) : known;
+      this.framed.set(reference, frames);
       if (frames) out.set(reference, frames);
     }
     return out;

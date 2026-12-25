@@ -316,8 +316,8 @@ export async function trainPools(
     (topLevel.get(reference) ?? []).some(
       (line) =>
         PRIMITIVE_FAMILIES.round.test(line.reference) &&
-        line.localY[0] === 0 &&
-        line.localY[2] === 0,
+        line.placement[1] === 0 &&
+        line.placement[9] === 0,
     );
   const blockCandidates = where(
     (closure, part) =>

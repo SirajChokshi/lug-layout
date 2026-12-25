@@ -4,6 +4,7 @@ import { PRIMITIVE_FAMILIES } from "./part-geometry.ts";
 import { PartReader } from "./part-readings.ts";
 import { PinnedLibrary } from "./pinned-library.ts";
 import type { RailHeadBands } from "./placement.ts";
+import { PrimitiveFrames } from "./primitive-frames.ts";
 import { trainPools } from "./train-pools.ts";
 import { type GeneratedTrain, generateTrains } from "./trains.ts";
 import { bundlePartId } from "@brr/import";
@@ -148,7 +149,11 @@ export async function runTrains(
   const pools = await trainPools(
     bundle,
     library,
-    new PartReader(threads, vocabulary, bundle.job.studPrimitives),
+    new PartReader(
+      threads,
+      new PrimitiveFrames(library, new Set(vocabulary)),
+      bundle.job.studPrimitives,
+    ),
     rails,
   ).finally(() => threads.close());
   const pooled = performance.now();

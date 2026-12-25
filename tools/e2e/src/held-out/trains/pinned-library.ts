@@ -14,6 +14,7 @@ const PART_DIRECTORY = "parts";
 const PRIMITIVE_DIRECTORIES = ["p", "p/48"] as const;
 const LDRAW_EXTENSION = ".dat";
 const FIELDS = /\s+/u;
+const POSITION_FIELD = 2;
 const REFERENCE_FIELD = 14;
 const ORGANISATION = /^0 !LDRAW_ORG (\S+)/mu;
 const OFFICIAL_PART_TYPES = new Set(["Part", "Shortcut"]);
@@ -74,9 +75,11 @@ async function fileSha256(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+export type Placement = ReadonlyArray<number>;
+
 export interface SubfileLine {
   readonly reference: string;
-  readonly localY: readonly [number, number, number];
+  readonly placement: Placement;
 }
 
 export function subfileLines(text: string): ReadonlyArray<SubfileLine> {
@@ -84,10 +87,11 @@ export function subfileLines(text: string): ReadonlyArray<SubfileLine> {
   for (const line of text.split("\n")) {
     const fields = line.trim().split(FIELDS);
     if (fields[0] !== "1" || fields.length <= REFERENCE_FIELD) continue;
-    const numbers = fields.slice(1, REFERENCE_FIELD).map(Number);
+    const [x = 0, y = 0, z = 0, a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0] =
+      fields.slice(POSITION_FIELD, REFERENCE_FIELD).map(Number);
     out.push({
       reference: fields.slice(REFERENCE_FIELD).join(" ").replaceAll("\\", "/").toLowerCase(),
-      localY: [numbers[5] ?? 0, numbers[8] ?? 0, numbers[11] ?? 0],
+      placement: [a, b, c, x, d, e, f, y, g, h, i, z],
     });
   }
   return out;
@@ -172,7 +176,7 @@ export class PinnedLibrary {
     return names.toSorted();
   }
 
-  private async resolve(reference: string): Promise<string | null> {
+  async resolve(reference: string): Promise<string | null> {
     for (const prefix of SEARCH_PREFIXES) {
       if ((await this.text(prefix + reference)) !== null) return prefix + reference;
     }
