@@ -212,12 +212,19 @@ function connectorTiers(connectors: ConnectorCounts | null): string | undefined 
   ).join(", ");
 }
 
+function instancesOfParts(instances: number, parts: number): string {
+  return `${integer.format(instances)} ${instances === 1 ? "instance" : "instances"} of ${integer.format(parts)} ${parts === 1 ? "part" : "parts"}`;
+}
+
 function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
   return (
     <>
       <h3 className="custom-heading">
-        Custom parts: {integer.format(parts.reduce((sum, part) => sum + part.instances, 0))}{" "}
-        instances of {parts.length} parts
+        Custom parts:{" "}
+        {instancesOfParts(
+          parts.reduce((sum, part) => sum + part.instances, 0),
+          parts.length,
+        )}
       </h3>
       <ul className="custom-parts">
         {parts.map((part) => (
@@ -498,6 +505,20 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {report.flexiblePaths.length > 0 && (
+          <div data-kind="flexiblePaths">
+            <dt>Flexible paths</dt>
+            <dd>
+              {report.flexiblePaths.map((path, index) => (
+                <div key={`${path.label}-${index}`}>
+                  {path.label || "Flexible path"}
+                  {path.unverified ? ": rebuilt from unverified donor shapes" : ""}
+                  {path.provenance.length > 0 ? ` (${path.provenance.join("; ")})` : ""}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
@@ -550,7 +571,7 @@ export function ImportReportDetails({
       {(notDrawn.length > 0 || report.unknownColors.length > 0 || hasLooseGeometry) && (
         <>
           <h3>
-            Not drawn: {integer.format(notDrawnInstances)} instances of {notDrawn.length} parts
+            Not drawn: {instancesOfParts(notDrawnInstances, notDrawn.length)}
             {report.unknownColors.length > 0 ? ", plus unknown colours" : ""}
             {hasLooseGeometry ? ", plus loose geometry" : ""}
           </h3>

@@ -51,6 +51,7 @@ export interface IStarterWorlds {
   subscribe(listener: () => void): () => void;
   show(): void;
   dismiss(): void;
+  prepare(): void;
   open(id: string): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
@@ -92,7 +93,8 @@ export class StarterWorlds implements IStarterWorlds {
   private download: Promise<unknown> | null = null;
 
   constructor(
-    @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
+    @inject(EDITOR)
+    private readonly editor: Pick<IEditor, "snapshot" | "subscribe" | "warmModelImports">,
     @inject(WORLD_SESSION)
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
@@ -113,9 +115,8 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   show(): void {
-    this.publish(NO_REFUSAL);
     this.offer = "asked";
-    this.publish({});
+    this.startAfresh();
   }
 
   dismiss(): void {
@@ -124,9 +125,14 @@ export class StarterWorlds implements IStarterWorlds {
     this.publish(NO_REFUSAL);
   }
 
+  prepare(): void {
+    this.editor.warmModelImports();
+  }
+
   async open(id: string): Promise<boolean> {
     if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
+    this.prepare();
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
@@ -163,6 +169,10 @@ export class StarterWorlds implements IStarterWorlds {
     return this.open(blocked.starter);
   }
 
+  private startAfresh(): void {
+    this.publish(this.state.shelf === "failed" ? { ...NO_REFUSAL, shelf: "unread" } : NO_REFUSAL);
+  }
+
   private async stillWanted(download: Promise<unknown>): Promise<boolean> {
     this.download = download;
     await Promise.allSettled([download]);
@@ -183,14 +193,15 @@ export class StarterWorlds implements IStarterWorlds {
     if (this.ready && world !== null) {
       const empty =
         placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
+      const opening = this.state.opening !== null;
+      const importing = opening && this.download === null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;
         this.worldId = world.id;
-        this.offer = empty && !readOnly ? "emptyWorld" : "none";
+        if (!importing) this.offer = empty && !readOnly ? "emptyWorld" : "none";
         this.abandonDownload();
-        this.publish(NO_REFUSAL);
-        if (this.state.shelf === "failed") this.publish({ shelf: "unread" });
-      } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {
+        this.startAfresh();
+      } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
     }
