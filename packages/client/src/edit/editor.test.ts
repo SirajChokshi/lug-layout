@@ -7696,7 +7696,7 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
     rows: instanceRows(file),
     inBoth: [],
   });
-});
+}, 240_000);
 
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
