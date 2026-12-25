@@ -6,6 +6,8 @@ import {
   type AuthoredIdentification,
   type RecordedIdentification,
   type CompilerCompile,
+  type CompilerLayoutFrames,
+  type LayoutFramePiece,
   type BakeShard,
   COMPILER_PROTOCOL,
   CompilerError,
@@ -165,12 +167,15 @@ export type BakeRequest = VisibilityBakeRequest | PlacementBakeRequest;
 
 export type BakePhases = CompilerBakePhases;
 
+export type OriginFrame = NonNullable<CompilerBaked["originFrame"]>;
+
 export interface BakedModel {
   readonly status: "baked";
   readonly recordedParts: number;
   readonly resumedParts: number;
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
+  readonly originFrame?: OriginFrame | null;
   readonly latticeIssue: string | null;
   readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
@@ -390,6 +395,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             framed: lattice.framed === true,
             seatOffset: lattice.seatOffset ?? UNMOVED,
           },
+    originFrame: header.originFrame ?? null,
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
@@ -630,6 +636,14 @@ export class BrickCompiler {
       decode(CompilerReplies.relayBlueBrick, header),
       "brick-compile relayBlueBrick",
     );
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): CompilerLayoutFrames["layout"] {
+    const { header } = this.call({ op: "layoutFrames", pieces: [...pieces] }, {});
+    return decodedOrThrow(
+      decode(CompilerReplies.layoutFrames, header),
+      "brick-compile layoutFrames",
+    ).layout;
   }
 
   compile(request: CompileRequest, library: LibraryFiles): CompileOutput {
