@@ -6,12 +6,12 @@ import {
   scoredQuality,
   searchWords,
   spaced,
+  textScore,
   weaker,
   withStems,
   type MatchQuality,
   type MatchScores,
 } from "./search-text.ts";
-import { namedAndFiledScores, WordIndex } from "./word-index.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -78,11 +78,6 @@ interface Ranked {
   readonly models: ReadonlyArray<OmrModelView>;
 }
 
-interface ScoredTerm {
-  readonly term: QueryTerm;
-  readonly scores: Uint16Array;
-}
-
 interface Scored {
   readonly score: number;
   readonly quality: MatchQuality;
@@ -138,11 +133,11 @@ export function omrModelLabel({ set, model }: PinnedOmrModel): string {
 
 export class OmrSetIndex {
   private readonly sets: ReadonlyArray<OmrSetView>;
-  private readonly numberIndex = new WordIndex();
-  private readonly nameWordIndex = new WordIndex();
-  private readonly tagWordIndex = new WordIndex();
+  private readonly numberText: string[] = [];
   private readonly nameText: string[] = [];
   private readonly tagText: string[] = [];
+  private readonly nameStems: string[] = [];
+  private readonly tagStems: string[] = [];
   private readonly themeChoices = new Map<string, ReadonlyArray<OmrThemeChoice>>();
   private readonly nameWords: Uint16Array;
   readonly modelled: number;
@@ -159,12 +154,12 @@ export class OmrSetIndex {
   }
 
   get searchable(): boolean {
-    return this.nameText.length === this.sets.length;
+    return this.numberText.length === this.sets.length;
   }
 
   indexForSearch(count: number): void {
-    const end = Math.min(this.sets.length, this.nameText.length + count);
-    for (let i = this.nameText.length; i < end; i++) {
+    const end = Math.min(this.sets.length, this.numberText.length + count);
+    for (let i = this.numberText.length; i < end; i++) {
       const set = this.sets[i];
       if (set === undefined) break;
       const ownName = searchWords(set.name);
@@ -173,11 +168,11 @@ export class OmrSetIndex {
         ...set.theme.flatMap(searchWords),
         ...set.models.flatMap((model) => searchWords(model.variant ?? "")),
       ];
-      this.numberIndex.add(i, searchWords(set.number));
+      this.numberText.push(spaced(searchWords(set.number)));
       this.nameText.push(spaced(ownName));
       this.tagText.push(spaced(tags));
-      this.nameWordIndex.add(i, withStems(ownName));
-      this.tagWordIndex.add(i, withStems(tags));
+      this.nameStems.push(spaced(withStems(ownName)));
+      this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
     }
   }
@@ -245,16 +240,15 @@ export class OmrSetIndex {
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     this.indexForSearch(this.sets.length);
-    const terms = query.terms.map((term) => ({ term, scores: this.termScores(term) }));
     const ranked: Ranked[] = [];
     let withoutModel = 0;
     for (let i = 0; i < this.sets.length; i++) {
-      const scored = this.score(i, terms);
-      if (scored === null) continue;
       const set = this.sets[i];
       if (set === undefined || !inTheme(set, filter.theme)) continue;
       const models = this.offered(set.models, inCatalog);
       if (models === null) continue;
+      const scored = this.score(i, query.terms);
+      if (scored === null) continue;
       if (models.length === 0 && filter.modelledOnly) {
         withoutModel++;
         continue;
@@ -278,25 +272,25 @@ export class OmrSetIndex {
     };
   }
 
-  private termScores(term: QueryTerm): Uint16Array {
-    const own = new Uint16Array(this.sets.length);
+  private termScore(index: number, term: QueryTerm): number {
+    const numbers = this.numberText[index] ?? "";
+    const name = this.nameText[index] ?? "";
+    const tags = this.tagText[index] ?? "";
     switch (term.kind) {
       case "word": {
-        const tags = new Uint16Array(this.sets.length);
-        this.numberIndex.raiseScores(term.word, NUMBER, own);
-        this.nameWordIndex.raiseScores(term.word, NAME_WORD, own);
-        this.tagWordIndex.raiseScores(term.word, TAG, tags);
-        return namedAndFiledScores(own, tags, TAG.exact, NAMED_AND_FILED);
+        const own = Math.max(
+          textScore(numbers, term.word, NUMBER),
+          textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
+        );
+        const tag = textScore(this.tagStems[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
       }
       case "number":
-        this.numberIndex.raiseScores(term.number, NUMBER, own);
-        return own;
+        return textScore(numbers, term.number, NUMBER);
       case "phrase":
-        return own.map((_, index) =>
-          Math.max(
-            phraseScore(this.nameText[index] ?? "", term.words, NAME_WORD),
-            phraseScore(this.tagText[index] ?? "", term.words, TAG),
-          ),
+        return Math.max(
+          phraseScore(name, term.words, NAME_WORD),
+          phraseScore(tags, term.words, TAG),
         );
       default: {
         const unhandled: never = term;
@@ -305,11 +299,11 @@ export class OmrSetIndex {
     }
   }
 
-  private score(index: number, terms: ReadonlyArray<ScoredTerm>): Scored | null {
+  private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
     let quality: MatchQuality = "exact";
-    for (const { term, scores } of terms) {
-      const own = scores[index] ?? 0;
+    for (const term of terms) {
+      const own = this.termScore(index, term);
       if (term.negated ? own > 0 : own === 0) return null;
       if (term.negated) continue;
       score += own;
