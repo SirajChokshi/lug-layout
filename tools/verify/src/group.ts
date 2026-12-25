@@ -3,12 +3,13 @@ import { names, type Landing } from "./batch.ts";
 import { commitOf, filesChanged, git, succeeds, treeOf } from "./git.ts";
 import {
   failedJobs,
+  groupRuns,
   labelAgain,
   latestCheck,
   newestRun,
-  passedRunsOn,
   stop,
   type RunEvent,
+  type WorkflowRun,
 } from "./github.ts";
 
 export interface GroupRun {
@@ -22,7 +23,8 @@ export interface Flake {
   readonly url: string;
 }
 
-const GROUP_BRANCH = "land-group/queue";
+const GROUP_PREFIX = "land-group/";
+const GROUP_BRANCH = `${GROUP_PREFIX}queue`;
 const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
 const OWN_CHECK_POLL_MS = 30_000;
@@ -62,14 +64,20 @@ async function finished(
   }
 }
 
-function passedBefore(base: string, tree: string): string | undefined {
+function known(commit: string): boolean {
+  const here = (): boolean => succeeds("git", ["cat-file", "-e", `${commit}^{commit}`]);
+  return here() || (succeeds("git", ["fetch", "--quiet", "origin", commit]) && here());
+}
+
+function testsOfTheSameFiles(base: string, tree: string): ReadonlyArray<WorkflowRun> {
   const needed = filesChanged(base, tree);
-  return passedRunsOn(GROUP_BRANCH).find(({ head_sha: tested }) => {
-    if (!succeeds("git", ["cat-file", "-e", `${tested}^{commit}`])) return false;
-    if (treeOf(tested) !== tree) return false;
-    const covered = new Set(filesChanged(`${tested}^1`, tree));
-    return needed.every((file) => covered.has(file));
-  })?.html_url;
+  return groupRuns(GROUP_PREFIX)
+    .filter(({ head_sha: tested }) => {
+      if (!known(tested) || treeOf(tested) !== tree) return false;
+      const covered = new Set(filesChanged(`${tested}^1`, tree));
+      return needed.every((file) => covered.has(file));
+    })
+    .toSorted((a, b) => a.id - b.id);
 }
 
 export function groupTester(
@@ -87,14 +95,24 @@ export function groupTester(
     git("push", "--quiet", "--force", "origin", `${pushed}:refs/heads/${GROUP_BRANCH}`);
     return finished(pushed, "push", 0);
   };
+  const firstTest = (landings: ReadonlyArray<Landing>, same: ReadonlyArray<WorkflowRun>) => {
+    const going = same.find(({ status }) => status !== "completed");
+    if (going === undefined) {
+      said(`testing ${names(landings)} together on GitHub`);
+      return testedOnce(landings, 1);
+    }
+    said(`${names(landings)} together are already being tested: ${going.html_url}`);
+    pushed = going.head_sha;
+    return finished(going.head_sha, "push", 0);
+  };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
-    const before = passedBefore(base, landings.at(-1)?.tree ?? "");
+    const same = testsOfTheSameFiles(base, landings.at(-1)?.tree ?? "");
+    const before = same.find(({ conclusion }) => conclusion === "success");
     if (before !== undefined) {
-      said(`${names(landings)} together are files that already passed: ${before}`);
+      said(`${names(landings)} together are files that already passed: ${before.html_url}`);
       return true;
     }
-    said(`testing ${names(landings)} together on GitHub`);
-    const first = await testedOnce(landings, 1);
+    const first = await firstTest(landings, same);
     if (first.passed) return true;
     said(`${first.failed.join(", ")} failed (${first.url}); running the same files again`);
     const second = await testedOnce(landings, 2);

@@ -113,11 +113,11 @@ export function newestRun(commit: string, event: RunEvent): WorkflowRun | undefi
   return runs.toSorted((a, b) => b.id - a.id)[0];
 }
 
-export function passedRunsOn(branch: string): ReadonlyArray<WorkflowRun> {
+export function groupRuns(prefix: string): ReadonlyArray<WorkflowRun> {
   const { workflow_runs: runs } = read<{ readonly workflow_runs: ReadonlyArray<WorkflowRun> }>(
-    `actions/workflows/${WORKFLOW}/runs?event=push&status=success&branch=${encodeURIComponent(branch)}&per_page=50`,
+    `actions/workflows/${WORKFLOW}/runs?event=push&per_page=50`,
   );
-  return runs.filter((run) => run.head_branch === branch && run.conclusion === "success");
+  return runs.filter((run) => run.head_branch?.startsWith(prefix) === true);
 }
 
 export function failedJobs(run: number): ReadonlyArray<string> {
