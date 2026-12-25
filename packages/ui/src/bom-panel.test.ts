@@ -6,6 +6,7 @@ import {
   OWNED_PARTS,
   PLAN_SERVICE,
   type BillOfMaterials,
+  type OwnVsBuyReport,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -149,4 +150,58 @@ it("counts the world while nothing is selected, and the selection again once som
 
   panel.show(partsList(), "Curve");
   expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" });
+});
+
+function toBuyReport(buy: number): OwnVsBuyReport {
+  return {
+    lines: [
+      {
+        part: "ldraw:3001",
+        ldrawColor: 4,
+        quantity: buy,
+        expandedFrom: null,
+        own: 0,
+        buy,
+        rebrickable: null,
+        inOtherMoulds: [],
+      },
+    ],
+    own: 0,
+    buy,
+    inFiles: { rebrickable: buy, bricklink: buy },
+    leftOut: {
+      rebrickable: { noId: 0, thirdParty: 0 },
+      bricklink: { noId: 0, thirdParty: 0 },
+    },
+    folded: { rebrickable: NO_FOLD, bricklink: NO_FOLD },
+    plainParts: buy,
+    unmatched: 0,
+    custom: 0,
+    unknown: [],
+    shortfall: {},
+  } as unknown as OwnVsBuyReport;
+}
+
+it("keeps the own vs buy list open, filtered and sorted as chosen while an edit is counted", async () => {
+  const panel = panelIn(clientContainer());
+  const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
+  const view = { loaded: true, owned, problem: null };
+  vi.spyOn(panel.ownedParts, "load").mockResolvedValue();
+  vi.spyOn(panel.ownedParts, "view").mockReturnValue(view);
+  const compared = vi.spyOn(panel.service, "ownVsBuy").mockResolvedValue(toBuyReport(1));
+  panel.show(partsList());
+  const summary = await screen.findByText(/^Per line/u);
+  fireEvent.click(summary);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Only parts to buy" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "part" } });
+
+  compared.mockResolvedValue(toBuyReport(2));
+  panel.show(partsList());
+  await screen.findByText(/buy 2/u);
+
+  expect(screen.getByText(/^Per line/u).closest("details")?.open).toBe(true);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "Only parts to buy" }).checked,
+  ).toBe(true);
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Sort" }).value).toBe("part");
 });
