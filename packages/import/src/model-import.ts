@@ -231,6 +231,7 @@ export interface ImportReport {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly damagedLines: ReadonlyArray<number>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
@@ -346,12 +347,12 @@ function loadedConnectors(loads: ReadonlyArray<ConnectorLoad>): Array<PartConnec
 const NOTHING_INFERRED: ReadonlyArray<string> = [];
 const RESOLVER_DIRECTORIES: ReadonlyArray<string> = ["p/8/", "parts/", "p/"];
 const NOTHING_PROBED: Probe = { found: new Map(), absent: [] };
-const RECORDED_LOD: CompileLod = "standard";
+export const RECORDED_LOD: CompileLod = "standard";
 const PRIMARY_SLICES = 1;
 const HELPER_SLICES = 2;
 const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
-const FETCH_CONCURRENCY = 16;
+export const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
 const MATRIX_TRANSLATION_X = 3;
 const MATRIX_TRANSLATION_Z = 11;
@@ -743,14 +744,31 @@ function inferredLoad(
   return { kind: "loaded", connectors: table };
 }
 
-function libraryKey(source: MirrorSource): string {
+export function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 
-export class ModelImportEngine {
-  private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
-    null;
+export class CompiledWheelsets {
+  private kept: {
+    readonly key: string;
+    readonly wheelsets: Promise<ReadonlyArray<PoolWheelset>>;
+  } | null = null;
 
+  once(
+    key: string,
+    compile: () => Promise<ReadonlyArray<PoolWheelset>>,
+  ): Promise<ReadonlyArray<PoolWheelset>> {
+    if (this.kept?.key === key) return this.kept.wheelsets;
+    const kept = { key, wheelsets: compile() };
+    this.kept = kept;
+    kept.wheelsets.catch(() => {
+      if (this.kept === kept) this.kept = null;
+    });
+    return kept.wheelsets;
+  }
+}
+
+export class ModelImportEngine {
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -761,6 +779,7 @@ export class ModelImportEngine {
     private readonly shadowLibrary: IShadowLibrary | null,
     private readonly glyphs: PlanGlyphCache | null = null,
     private readonly bakes: BakeCache | null = null,
+    private readonly wheelsets = new CompiledWheelsets(),
   ) {}
 
   async importText(
@@ -968,8 +987,21 @@ export class ModelImportEngine {
     inputs: ImportTrackInputs,
     spent: TimeSpent,
   ): Promise<ReadonlyArray<PoolWheelset>> {
-    const key = JSON.stringify(inputs.railwayWheelsets);
-    if (this.pool?.key === key) return this.pool.wheelsets;
+    const key = JSON.stringify([
+      libraryKey(job.source),
+      job.studPrimitives,
+      job.unofficialAllowlist,
+      inputs.railwayWheelsets,
+    ]);
+    return this.wheelsets.once(key, () => this.compileWheelsets(job, library, inputs, spent));
+  }
+
+  private async compileWheelsets(
+    job: ImportJob,
+    library: ImportLibrary,
+    inputs: ImportTrackInputs,
+    spent: TimeSpent,
+  ): Promise<ReadonlyArray<PoolWheelset>> {
     const references = [
       ...new Set(inputs.railwayWheelsets.map(({ reference }) => `${reference}${PART_EXTENSION}`)),
     ];
@@ -991,12 +1023,10 @@ export class ModelImportEngine {
           [withoutExtension(reference), rollingSurfaces(closure.parts.get(reference))] as const,
       ),
     );
-    const wheelsets = inputs.railwayWheelsets.flatMap(({ reference, wheelset }) => {
+    return inputs.railwayWheelsets.flatMap(({ reference, wheelset }) => {
       const found = surfaces.get(reference);
       return found ? [{ surfaces: found, wheelset }] : [];
     });
-    this.pool = { key, wheelsets };
-    return wheelsets;
   }
 
   private async fetchNeeded(
@@ -1850,6 +1880,7 @@ function assemble(
         parts,
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
+        damagedLines: read.damagedLines,
         fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
