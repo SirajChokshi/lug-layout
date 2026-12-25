@@ -17937,18 +17937,7 @@ it.each(["0.004", "0.04"])(
 );
 
 it("keeps a user's rest tie, between a brick and one turned on the table 0.004 LDU lower, in the Import report when the model's stud check fails", async () => {
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new FailingStudCheckImporter(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
-      );
-  });
+  const { editor } = await startFailingCheckEditor();
   await importUserFile(
     editor,
     "my-tied-bricks.ldr",
