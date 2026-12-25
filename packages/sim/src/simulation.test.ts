@@ -61,11 +61,15 @@ function ring(count: number): { successors: number[][]; switchOfEdge: number[] }
   return { successors, switchOfEdge: successors.map(() => NO_SWITCH) };
 }
 
-function circle(): SimScenario {
-  const routes = chain(
+function circleRoutes(): SimRoute[] {
+  return chain(
     { x: 0, z: -RADIUS, heading: 0 },
     Array.from({ length: ARC_STEPS }, () => ARC),
   );
+}
+
+function circle(): SimScenario {
+  const routes = circleRoutes();
   const { track } = buildSimTrack({ routes, ...ring(ARC_STEPS), switchCount: 0 });
   return {
     track,
@@ -130,6 +134,45 @@ describe("Simulation on a closed circle of arcs", () => {
     const chord = Math.hypot((poses[0] ?? 0) - (poses[2] ?? 0), (poses[1] ?? 0) - (poses[3] ?? 0));
     const arc = 515 - 175;
     expect(chord).toBeCloseTo(2 * RADIUS * Math.sin(arc / (2 * RADIUS)), 9);
+  });
+});
+
+const ARC_EDGE_MARGIN = 0.1;
+
+function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function shareAlong(route: SimRoute, x: number, z: number): number {
+  const from = Math.atan2(route.from.z, route.from.x);
+  const span = wrapAngle(Math.atan2(route.to.z, route.to.x) - from);
+  return wrapAngle(Math.atan2(z, x) - from) / span;
+}
+
+describe("Each vehicle's edge in the frame", () => {
+  it("is the arc under the vehicle's body in every frame while the train laps the circle", () => {
+    const routes = circleRoutes();
+    const session = createSimSession(circle());
+    session.apply({ kind: "throttle", train: 0, speedLduPerS: 600 });
+    const { vehicleEdgeStart, poseStart, vehicles } = session.layout;
+    let checked = 0;
+    for (let tick = 0; tick < 10 * SIM_TICK_HZ; tick++) {
+      session.simulation.step();
+      const frame = frameOf(session);
+      for (let v = 0; v < vehicles; v++) {
+        const pivots = poseStart + v * POSE_FLOATS_PER_VEHICLE;
+        const x = ((frame[pivots] ?? 0) + (frame[pivots + 2] ?? 0)) / 2;
+        const z = ((frame[pivots + 1] ?? 0) + (frame[pivots + 3] ?? 0)) / 2;
+        const under = routes.findIndex((route) => {
+          const share = shareAlong(route, x, z);
+          return share > ARC_EDGE_MARGIN && share < 1 - ARC_EDGE_MARGIN;
+        });
+        if (under < 0) continue;
+        expect(frame[vehicleEdgeStart + v]).toBe(forwardEdge(under));
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(vehicles * SIM_TICK_HZ);
   });
 });
 

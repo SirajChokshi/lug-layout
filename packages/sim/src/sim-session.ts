@@ -72,6 +72,7 @@ export interface SimFrameLayout {
   readonly switchHoldOn: number;
   readonly switchHoldAhead: number;
   readonly switchHoldBehind: number;
+  readonly vehicleEdgeStart: number;
   readonly floats: number;
 }
 
@@ -91,6 +92,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const switchHeldStart = trainHeldStart + trains;
   const trainEndAheadStart = switchHeldStart + switches;
   const switchHoldStart = trainEndAheadStart + trains;
+  const vehicleEdgeStart = switchHoldStart + switches;
   return {
     vehicles,
     trains,
@@ -114,7 +116,8 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     switchHoldOn: SWITCH_ON,
     switchHoldAhead: SWITCH_AHEAD,
     switchHoldBehind: SWITCH_BEHIND,
-    floats: switchHoldStart + switches,
+    vehicleEdgeStart,
+    floats: vehicleEdgeStart + vehicles,
   };
 }
 
@@ -137,6 +140,7 @@ export class SimSession {
     const sim = this.simulation;
     const layout = this.layout;
     sim.writePoses(out, layout.poseStart, out, layout.vehiclePoseStart);
+    sim.writeVehicleEdges(out, layout.vehicleEdgeStart);
     for (let t = 0; t < layout.trains; t++) {
       out[layout.trainEdgeStart + t] = sim.trainEdge[t] ?? 0;
       out[layout.trainOffsetStart + t] = sim.trainOffset[t] ?? 0;

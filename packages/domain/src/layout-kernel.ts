@@ -1,4 +1,4 @@
-import { SIXTEENTHS_PER_LDU, isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, isRot90, type ExactRationalText, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { installTrackDrag } from "./kernel-track-drag.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 44;
+export const LAYOUT_PROTOCOL = 45;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -260,6 +260,16 @@ const PART_LOADED = -111;
 export const STAGED_SHAPE_WORDS = 4;
 export const STAGED_SECTION_FLOATS = 2;
 export const STAGED_FACE_WORDS = 7;
+const RIDING_HEADER_WORDS = 7;
+const WHEEL_PROFILE_FLOATS = 4;
+const MODEL_FRAME_FLOATS = 6;
+const RIDING_VEHICLE_FLOATS = 9;
+const INSTANCE_FLOATS = 12;
+const IDENTITY_INSTANCE = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
+
+function facesOf(coupler: KernelCoupler | null): number {
+  return coupler ? stagedFaceCount(coupler.faces) : 0;
+}
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
 const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
@@ -667,6 +677,7 @@ export interface LayoutExports {
   readonly brr_layout_out_floats: Call;
   readonly brr_layout_guideway_new: Call;
   readonly brr_layout_guideway_refused: Call;
+  readonly brr_layout_guideway_riding: Call;
   readonly brr_layout_guideway_drop: Call;
   readonly brr_layout_envelope_new: Call;
   readonly brr_layout_envelope_size: Call;
@@ -835,6 +846,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_out_floats",
   "brr_layout_guideway_new",
   "brr_layout_guideway_refused",
+  "brr_layout_guideway_riding",
   "brr_layout_guideway_drop",
   "brr_layout_envelope_new",
   "brr_layout_envelope_size",
@@ -1027,6 +1039,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_out_floats: take("brr_layout_out_floats"),
     brr_layout_guideway_new: take("brr_layout_guideway_new"),
     brr_layout_guideway_refused: take("brr_layout_guideway_refused"),
+    brr_layout_guideway_riding: take("brr_layout_guideway_riding"),
     brr_layout_guideway_drop: take("brr_layout_guideway_drop"),
     brr_layout_envelope_new: take("brr_layout_envelope_new"),
     brr_layout_envelope_size: take("brr_layout_envelope_size"),
@@ -1482,6 +1495,99 @@ export interface KernelGuideway {
   readonly routes: ReadonlyArray<KernelRoute>;
   readonly successorStart: ArrayLike<number>;
   readonly successors: ArrayLike<number>;
+}
+
+type KernelShift = readonly [number, number, number];
+
+export interface KernelModelFrame {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+  readonly shift: KernelShift;
+}
+
+export interface KernelCoupler {
+  readonly instance: ArrayLike<number>;
+  readonly faces: FaceColumns;
+}
+
+export interface KernelAuthoredVehicle {
+  readonly model: number;
+  readonly origin: readonly [number, number];
+  readonly yaw: number;
+  readonly axles: ReadonlyArray<ArrayLike<number>>;
+  readonly front: ArrayLike<number>;
+  readonly rear: ArrayLike<number>;
+  readonly frontCoupler: KernelCoupler | null;
+  readonly rearCoupler: KernelCoupler | null;
+  readonly contacts: ReadonlyArray<{
+    readonly rail: number;
+    readonly top: number;
+    readonly spread: number;
+  }>;
+  readonly frontJoint: readonly [number, number, number] | null;
+  readonly rearJoint: readonly [number, number, number] | null;
+  readonly wheels: ReadonlyArray<KernelWheel | null>;
+}
+
+export type KernelExact = number | ExactRationalText;
+export type KernelRadius = KernelExact | { readonly root: KernelExact };
+
+export interface KernelRollingRow {
+  readonly axis: number;
+  readonly at: readonly [number, number];
+  readonly from: KernelExact;
+  readonly to: KernelExact;
+  readonly radii: readonly [KernelRadius, KernelRadius];
+}
+
+export interface KernelWheel {
+  readonly instance: ArrayLike<number>;
+  readonly rows: ReadonlyArray<KernelRollingRow>;
+  readonly profiles: ArrayLike<number>;
+}
+
+const ROOT_MARK = "r:";
+
+function exactText(value: KernelExact): string {
+  return typeof value === "number" ? String(value) : `${value.numerator}/${value.denominator}`;
+}
+
+function radiusText(value: KernelRadius): string {
+  return typeof value === "object" && "root" in value
+    ? `${ROOT_MARK}${exactText(value.root)}`
+    : exactText(value);
+}
+
+function rowText(row: KernelRollingRow): string {
+  return [
+    row.axis,
+    row.at[0],
+    row.at[1],
+    exactText(row.from),
+    exactText(row.to),
+    radiusText(row.radii[0]),
+    radiusText(row.radii[1]),
+  ].join(" ");
+}
+
+export interface KernelRiding {
+  readonly trains: ReadonlyArray<KernelRidingTrain>;
+  readonly offRails: ReadonlyArray<number>;
+  readonly unidentified: ReadonlyArray<number>;
+}
+
+export interface KernelRidingLink {
+  readonly vehicle: number;
+  readonly reversed: boolean;
+}
+
+export interface KernelRidingTrain {
+  readonly edge: number;
+  readonly offsetLdu: number;
+  readonly links: ReadonlyArray<KernelRidingLink>;
+  readonly legs: ReadonlyArray<readonly [number, number]>;
 }
 
 export type KernelGuide =
@@ -2963,6 +3069,170 @@ export class LayoutKernel {
       ),
     );
     return { handle, refused };
+  }
+
+  guidewayRiding(
+    guideway: number,
+    rails: Uint32Array,
+    identified: Uint32Array,
+    edges: Float64Array,
+    chosen: Uint32Array,
+    models: ReadonlyArray<KernelModelFrame>,
+    vehicles: ReadonlyArray<KernelAuthoredVehicle>,
+    shapes: KernelShapes,
+    bands: ReadonlyArray<readonly [string, string] | null>,
+  ): KernelRiding {
+    this.mirror(shapes);
+    const wheelWords = vehicles.reduce(
+      (sum, vehicle) => sum + 1 + vehicle.wheels.reduce((own, wheel) => own + (wheel ? 3 : 1), 0),
+      1 + bands.length,
+    );
+    const wheelFloats = vehicles.reduce(
+      (sum, vehicle) =>
+        sum +
+        vehicle.wheels.reduce(
+          (own, wheel) => own + (wheel ? INSTANCE_FLOATS + wheel.profiles.length : 0),
+          0,
+        ),
+      0,
+    );
+    const wordCount =
+      wheelWords +
+      rails.length +
+      chosen.length +
+      identified.length +
+      1 +
+      models.length +
+      vehicles.reduce(
+        (sum, vehicle) =>
+          sum +
+          RIDING_HEADER_WORDS +
+          vehicle.contacts.length +
+          (facesOf(vehicle.frontCoupler) + facesOf(vehicle.rearCoupler)) * STAGED_FACE_WORDS,
+        0,
+      );
+    const floatCount =
+      wheelFloats +
+      edges.length +
+      models.length * MODEL_FRAME_FLOATS +
+      vehicles.reduce(
+        (sum, vehicle) =>
+          sum +
+          RIDING_VEHICLE_FLOATS +
+          3 * vehicle.axles.length +
+          2 * vehicle.contacts.length +
+          6 +
+          2 * INSTANCE_FLOATS,
+        0,
+      );
+    const words = new Uint32Array(wordCount);
+    words.set(rails, 0);
+    words.set(chosen, rails.length);
+    words.set(identified, rails.length + chosen.length);
+    const floats = new Float64Array(floatCount);
+    let w = rails.length + chosen.length + identified.length;
+    let f = 0;
+    floats.set(edges, 0);
+    f += edges.length;
+    words[w++] = models.length;
+    for (const model of models) {
+      words[w++] = model.rot;
+      floats[f++] = model.x;
+      floats[f++] = model.z;
+      floats[f++] = model.yPlates;
+      floats.set(model.shift, f);
+      f += 3;
+    }
+    for (const vehicle of vehicles) {
+      const frontFaces = facesOf(vehicle.frontCoupler);
+      const rearFaces = facesOf(vehicle.rearCoupler);
+      words[w++] = vehicle.model;
+      words[w++] = vehicle.axles.length;
+      words[w++] = vehicle.contacts.length;
+      words[w++] = frontFaces;
+      words[w++] = rearFaces;
+      words[w++] = vehicle.frontJoint ? 1 : 0;
+      words[w++] = vehicle.rearJoint ? 1 : 0;
+      for (const contact of vehicle.contacts) words[w++] = contact.rail;
+      floats[f++] = vehicle.origin[0];
+      floats[f++] = vehicle.origin[1];
+      floats[f++] = vehicle.yaw;
+      for (let k = 0; k < 3; k++) floats[f++] = vehicle.front[k] ?? 0;
+      for (let k = 0; k < 3; k++) floats[f++] = vehicle.rear[k] ?? 0;
+      for (const axle of vehicle.axles) {
+        for (let k = 0; k < 3; k++) floats[f++] = axle[k] ?? 0;
+      }
+      for (const contact of vehicle.contacts) floats[f++] = contact.top;
+      for (const contact of vehicle.contacts) floats[f++] = contact.spread;
+      for (const joint of [vehicle.frontJoint, vehicle.rearJoint]) {
+        for (let k = 0; k < 3; k++) floats[f++] = joint?.[k] ?? 0;
+      }
+      for (const coupler of [vehicle.frontCoupler, vehicle.rearCoupler]) {
+        if (coupler) {
+          stageFaces(coupler.faces, words, w);
+          w += stagedFaceCount(coupler.faces) * STAGED_FACE_WORDS;
+          for (let k = 0; k < INSTANCE_FLOATS; k++) floats[f++] = coupler.instance[k] ?? 0;
+        } else {
+          floats.set(IDENTITY_INSTANCE, f);
+          f += INSTANCE_FLOATS;
+        }
+      }
+    }
+    const exact: string[] = [];
+    words[w++] = bands.length;
+    for (const band of bands) {
+      words[w++] = band === null ? 0 : 1;
+      if (band) exact.push(band[0], band[1]);
+    }
+    for (const vehicle of vehicles) {
+      words[w++] = vehicle.wheels.length;
+      for (const wheel of vehicle.wheels) {
+        if (!wheel) {
+          words[w++] = 0;
+          continue;
+        }
+        words[w++] = 1;
+        words[w++] = wheel.rows.length;
+        words[w++] = wheel.profiles.length / WHEEL_PROFILE_FLOATS;
+        for (const values of [wheel.instance, wheel.profiles]) {
+          for (let k = 0; k < values.length; k++) floats[f++] = values[k] ?? 0;
+        }
+        for (const row of wheel.rows) exact.push(rowText(row));
+      }
+    }
+    this.stageWords(words);
+    this.floatsView(floatCount).set(floats);
+    const count = this.exports.brr_layout_guideway_riding(
+      guideway,
+      vehicles.length,
+      this.stageText(exact.join(" ")),
+    );
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const outFloats = (this.exports.brr_layout_out_floats() >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const readWords = this.memoryWords().slice(out);
+    const readFloats = this.memoryFloats().slice(outFloats, outFloats + count);
+    const trains: KernelRidingTrain[] = [];
+    let at = 0;
+    for (let t = 0; t < count; t++) {
+      const edge = readWords[at++] ?? 0;
+      const linkCount = readWords[at++] ?? 0;
+      const legCount = readWords[at++] ?? 0;
+      const links: KernelRidingLink[] = [];
+      for (let k = 0; k < linkCount; k++) {
+        links.push({ vehicle: readWords[at++] ?? 0, reversed: (readWords[at++] ?? 0) === 1 });
+      }
+      const legs: [number, number][] = [];
+      for (let k = 0; k < legCount; k++) {
+        legs.push([readWords[at++] ?? 0, readWords[at++] ?? 0]);
+      }
+      trains.push({ edge, offsetLdu: readFloats[t] ?? 0, links, legs });
+    }
+    const offCount = readWords[at++] ?? 0;
+    const offRails = Array.from({ length: offCount }, () => readWords[at++] ?? 0);
+    const unidentifiedCount = readWords[at++] ?? 0;
+    const unidentified = Array.from({ length: unidentifiedCount }, () => readWords[at++] ?? 0);
+    return { trains, offRails, unidentified };
   }
 
   guidewayDrop(handle: number): void {

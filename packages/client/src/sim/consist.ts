@@ -290,6 +290,23 @@ function railTopFor(vehicle: PartVehicle, railPart: string): number {
   return contact.railTopY;
 }
 
+export function memberVehicles(
+  model: Omit<PartModel, "studCover">,
+  name: string,
+  reversed: boolean,
+  railPart: string,
+  gear: ReadonlyArray<PartVehicle>,
+  only: ReadonlyArray<number> | undefined,
+): ConsistVehicle[] {
+  if (!only) return consistVehicles(model, name, reversed, railPart, gear);
+  const kept = only.filter((index) => gear[index] !== undefined);
+  const subset = kept.flatMap((index) => gear[index] ?? []);
+  return consistVehicles(model, name, reversed, railPart, subset).map((vehicle) => ({
+    ...vehicle,
+    vehicle: kept[vehicle.vehicle] ?? vehicle.vehicle,
+  }));
+}
+
 export function consistVehicles(
   model: Omit<PartModel, "studCover">,
   name: string,

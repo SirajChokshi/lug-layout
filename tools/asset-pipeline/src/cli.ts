@@ -1272,9 +1272,36 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
     gatePath,
   );
+  const measuredTops = new Map(
+    (Array.isArray(catalog["checks"]) ? (catalog["checks"] as unknown[]) : []).flatMap(
+      (check): [string, string][] => {
+        if (typeof check !== "object" || check === null) return [];
+        const { id, railTopY } = check as Record<string, unknown>;
+        return typeof id === "string" && typeof railTopY === "string" ? [[id, railTopY]] : [];
+      },
+    ),
+  );
+  const heights = new Map(
+    manifestParts.map((part): [string, { undersideLdu: number; riseLdu: number }] => [
+      part.id,
+      { undersideLdu: -part.bounds.min[1], riseLdu: part.bounds.max[1] - part.bounds.min[1] },
+    ]),
+  );
   const bundledCatalog = {
     n: catalog["n"],
-    pieces: catalog["pieces"],
+    pieces: (catalog["pieces"] as Record<string, unknown>[]).map((piece) => {
+      const railTopY = measuredTops.get(String(piece["id"]));
+      const height = heights.get(String(piece["part"]));
+      const connectors = Array.isArray(piece["connectors"])
+        ? (piece["connectors"] as Record<string, unknown>[])
+        : [];
+      const identified =
+        connectors.length > 0 && connectors.every((connector) => connector["railPart"] !== null);
+      if (height === undefined) return piece;
+      return identified && railTopY !== undefined
+        ? { ...piece, railTopY, ...height }
+        : { ...piece, ...height };
+    }),
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
