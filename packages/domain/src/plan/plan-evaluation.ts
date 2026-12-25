@@ -1,8 +1,8 @@
+import { outlineLiesOn } from "../kernel-track-plan.ts";
 import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
-import { tableEdgesOf } from "./plan-table-edges.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
@@ -511,13 +511,18 @@ function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   return true;
 }
 
-function trackLiesOn(outline: TrackOutline, surface: LduRect): boolean {
-  const table = Float64Array.of(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
-  if (!outline.meetsOpenRect(table, 0)) return false;
-  return !tableEdgesOf(surface).some(({ axis, line, from, to, outward }) => {
-    const facing = outline.endFacingOff(Float64Array.of(axis, line, from, to), 0);
-    return facing !== 0 && facing !== outward;
-  });
+const liesOnTable = new Float64Array(RECT_FLOATS);
+
+function trackLiesOn(
+  engine: PlanRegionContext["coverage"],
+  outline: TrackOutline,
+  surface: LduRect,
+): boolean {
+  liesOnTable[0] = surface.minX;
+  liesOnTable[1] = surface.minZ;
+  liesOnTable[2] = surface.maxX;
+  liesOnTable[3] = surface.maxZ;
+  return outlineLiesOn(engine, outline, liesOnTable);
 }
 
 export class PlanEvaluation {
@@ -607,7 +612,7 @@ export class PlanEvaluation {
       .tables.filter(
         ({ surface }) =>
           footing.some((rect) => rectsOverlap(rect, surface)) ||
-          tracks.some((track) => trackLiesOn(track, surface)),
+          tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
       )
       .map((table) => table.id);
   }
