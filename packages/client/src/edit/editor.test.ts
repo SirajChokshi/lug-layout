@@ -26401,6 +26401,46 @@ it("leaves a user's platform on the sleeper studs of a straight that stays acros
   });
 }, 120_000);
 
+it("says to move the train or the beam standing over the seam first when a table can't be dragged because of it, never to select it, which the table tool doesn't read", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const hut = await importUserFile(editor, "my-hut.ldr", MY_HUT);
+  const beam = await importUserFile(editor, "my-beam.ldr", MY_BEAM);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  trackDrawer(editor, backend)([0, 640], [2560, 640]);
+  await place(wagons, 1280, 640);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const drag = tableDragger(editor, backend, plans, planId);
+  drag(-640, 1000);
+  const train = saidLast(outcomes);
+  await place(hut, 1240, 160);
+  await place(beam, 1280, 160);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  drag(-640, 1000);
+
+  const headline = "Move the table and what stands on it";
+  const orAlone = 'untick "Dragging a table moves what stands on it" to move the table alone';
+  expect(plans.regionView(planId).tables[0]?.surface.minX).toBe(0);
+  expect([train, saidLast(outcomes)]).toEqual([
+    {
+      status: "refused",
+      headline,
+      detail: `my-container-and-tank-wagons.ldr stands on this track piece, so moving it would leave the train off the rails. Move my-container-and-tank-wagons.ldr along the rails first; ${orAlone}`,
+    },
+    {
+      status: "refused",
+      headline,
+      detail: `my-hut.ldr: my-beam.ldr rests on it, so moving it would leave my-beam.ldr floating. Move or delete my-beam.ldr first; ${orAlone}`,
+    },
+  ]);
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

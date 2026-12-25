@@ -3142,10 +3142,10 @@ function remedy(action: BlockAction, other: string): string {
     case "delete":
       return `Delete ${other} first, or select it too.`;
     case "take-out":
+    case "carry":
       return `Move or delete ${other} first.`;
     case "turn":
     case "move":
-    case "carry":
     case "replace":
       return `Select ${other} too to take it along.`;
     default: {
@@ -12504,7 +12504,8 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = placement?.refusal ?? null;
     if (!edit || !placement || refusal) {
       const unplaced = locked ?? STANDING_UNKNOWN;
-      const why = refusal?.cause ?? explained(refusal ? refusal.reason || DOESNT_FIT : unplaced);
+      const refused = refusal && (refusal.reason.replace(/\.$/u, "") || DOESNT_FIT);
+      const why = refusal?.cause ?? explained(refused ?? unplaced);
       this.outcomes.report(
         MOVE_TABLE_AND_LAYOUT,
         settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
@@ -16839,7 +16840,10 @@ export class Editor implements IEditor, IEditedWorld {
         const reason = `${label} stands on track that isn't selected, so ${verb} it with the selection would leave it off the rails. Select the track it stands on too, or move the train along the rails.`;
         return { trains: riding, block: this.trainRefusal(handle, seat, reason) };
       }
-      const takeAlong = `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
+      const takeAlong =
+        action === "carry"
+          ? `Move ${label} along the rails first.`
+          : `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
       const carrierIndex =
         firstMoving === null ? null : this.carrierMember(models, laid, firstMoving);
       const carrier = carrierIndex === null ? undefined : models[carrierIndex];
@@ -17558,8 +17562,9 @@ export class Editor implements IEditor, IEditedWorld {
       (strandedModel ? laidCarrierAmong(strandedModel, laid) : null) ?? (only ? null : laid[0]);
     if (piece) return this.laidPieceRefusal(piece.index, rests(this.pieceView(piece.index).label));
     if (!only) return null;
+    const models = action === "carry" ? "the models on the table" : "the selected models";
     const reason = second
-      ? `${left} connects only through the selected models, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
+      ? `${left} connects only through ${models}, so ${verb} them would leave ${left} unconnected. ${remedy(action, left)}`
       : `${subjectOf(only, staged)}: ${left} connects only through it, so ${ACTING_ON_IT[action]} would leave ${left} unconnected. ${remedy(action, left)}`;
     const marker = firstByPlacement(chosen) ?? only;
     return refusedAt(marker.placeable.id, marker.handle, reason);
