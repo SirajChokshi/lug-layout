@@ -131,3 +131,44 @@ test("fills a dragged area and the plan's table with a user's own model, at its 
   expect(await editor.toolHint()).toContain(`Filled ${total - dragged.length} ×`);
   expect(total).toBeGreaterThan(dragged.length);
 });
+
+function customBaseplate(): string {
+  return [
+    "0 Custom baseplate built for the area fill test",
+    "0 Name: fill-baseplate.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "",
+  ].join("\n");
+}
+
+test("fills a table shorter than two of a user's own baseplates edge to edge with smaller plates of its colour", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = testInfo.outputPath("fill-baseplate.ldr");
+  await writeFile(file, customBaseplate());
+  const own = await editor.importModel(file);
+  expect(own.status, own.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(600);
+  await editor.chooseMode("plan");
+  await editor.drawTable({ x: -640, z: -480 }, { x: 640, z: 480 });
+  await editor.escape();
+  const [table] = (await editor.plans())[0]?.footprint.tables ?? [];
+  expect(table?.rect).toMatchObject({ width: 512, depth: 384 });
+  await editor.choose(own.item);
+  await page.locator('[data-action="fill-tables"]').click();
+  await expect.poll(async () => (await editor.poses()).length).toBe(4);
+  await frames(page);
+  await screenshot(page, testInfo, "table-leftovers-filled");
+  const poses = await editor.poses();
+
+  expect(await editor.toolHint()).toMatch(/Filled 2 × .+ and 2 smaller plates/u);
+  expect(heldPoses(poses, own.item)).toHaveLength(2);
+  expect(heldPoses(poses, "ldraw:3857@2").map((pose) => pose.yPlates)).toEqual([0, 0]);
+  await editor.undo();
+  await expect.poll(async () => (await editor.poses()).length).toBe(0);
+});

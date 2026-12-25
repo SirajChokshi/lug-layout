@@ -13,6 +13,7 @@ const SIGNAL_CABIN = {
   inlineParts: [],
   looseGeometry: [],
   damagedLines: [],
+  flexiblePaths: [],
   fileColors: [],
   unknownColors: [],
   directColors: [],
@@ -63,4 +64,27 @@ it("titles a file whose header has only a Name line by that name, never by an em
   );
 
   expect(container.querySelector(".module-title")?.textContent).toBe("my-named-part.dat");
+});
+
+function undrawnHeading(instances: ReadonlyArray<number>): string | null | undefined {
+  const parts = instances.map((count, at) => ({
+    kind: "failed",
+    reference: `my-part-${at}.dat`,
+    instances: count,
+    message: "It has no shape.",
+  }));
+  const report = { ...SIGNAL_CABIN, parts } as unknown as ImportReport;
+  const { container } = render(
+    createElement(ImportReportDetails, { report, studio: null, refused: false }),
+  );
+  const text = container.querySelector("h3")?.textContent;
+  cleanup();
+  return text;
+}
+
+it("counts one undrawn piece in the singular and several in the plural", () => {
+  expect([undrawnHeading([1]), undrawnHeading([2, 3])]).toEqual([
+    "Not drawn: 1 instance of 1 part",
+    "Not drawn: 5 instances of 2 parts",
+  ]);
 });
