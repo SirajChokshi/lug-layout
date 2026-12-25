@@ -26,11 +26,47 @@ pub struct Network {
     pub(crate) index: TrackNetwork,
     pub(crate) held: Option<HeldTrack>,
     held_ends: Vec<HeldEnd>,
+    owned: std::collections::HashMap<u32, HeldTrack>,
+    generation: u32,
     poses: Vec<LatticePose>,
     mates: Vec<Mate>,
     ends: Vec<EndRef>,
     piece_ends: Vec<EndPose>,
     among: TrackNetwork,
+}
+
+impl Network {
+    pub(crate) fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    pub(crate) fn own_ends(&mut self, owner: u32, words: &[u32]) -> Option<()> {
+        held_ends_into(words, &mut self.held_ends)?;
+        self.owned.insert(owner, HeldTrack::new(&self.held_ends));
+        Some(())
+    }
+}
+
+pub(crate) const fn held_end_words() -> usize {
+    TAGGED_END_WORDS
+}
+
+impl brick_layout::edit_checks::Joints for Network {
+    fn has_ends(&self, owner: i32) -> bool {
+        self.owned
+            .get(&(owner as u32))
+            .is_some_and(|held| !held.is_empty())
+    }
+
+    fn partners(&mut self, owner: i32, pose: LatticePose, out: &mut Vec<i32>) {
+        out.clear();
+        let Some(held) = self.owned.get(&(owner as u32)) else {
+            return;
+        };
+        self.index
+            .mates(held, pose, Some(owner as u32), &mut self.mates);
+        out.extend(self.mates.iter().map(|mate| mate.owner as i32));
+    }
 }
 
 impl Default for Network {
@@ -39,6 +75,8 @@ impl Default for Network {
             index: TrackNetwork::new(),
             held: None,
             held_ends: Vec::new(),
+            owned: std::collections::HashMap::new(),
+            generation: 0,
             poses: Vec::new(),
             mates: Vec::new(),
             ends: Vec::new(),
@@ -111,6 +149,14 @@ fn ends_into<T>(
     Some(())
 }
 
+fn held_ends_into(words: &[u32], ends: &mut Vec<HeldEnd>) -> Option<()> {
+    ends_into(words, ends, |pose, y_plates, instance| HeldEnd {
+        pose,
+        y_plates,
+        instance,
+    })
+}
+
 fn network_refusal(error: NetworkError) -> i32 {
     match error {
         NetworkError::MemberTwice(_) => MEMBER_TWICE,
@@ -131,6 +177,8 @@ impl State {
     pub fn network_clear(&mut self) {
         self.network.index.clear();
         self.network.held = None;
+        self.network.owned.clear();
+        self.network.generation = self.network.generation.wrapping_add(1);
     }
 
     pub fn network_insert(&mut self, insert: Insert) -> i32 {
@@ -172,17 +220,7 @@ impl State {
         let network = &mut self.network;
         let staged = self.words.get(..words);
         if staged
-            .and_then(|staged| {
-                ends_into(
-                    staged,
-                    &mut network.held_ends,
-                    |pose, y_plates, instance| HeldEnd {
-                        pose,
-                        y_plates,
-                        instance,
-                    },
-                )
-            })
+            .and_then(|staged| held_ends_into(staged, &mut network.held_ends))
             .is_none()
         {
             return BAD_NETWORK_STAGING;
