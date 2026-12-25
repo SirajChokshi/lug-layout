@@ -31199,6 +31199,9 @@ it("constructs no typed array once warm while a user's file is held joined to la
     }
   };
   await sweep();
+  const clock = slowClock();
+  await sweep();
+  clock.mockRestore();
   await backgroundLoadsSettled(editor);
   await frame();
   joined = 0;
