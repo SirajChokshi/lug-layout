@@ -19767,6 +19767,26 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
+function seamTables(plans: IPlanService, rows: ReadonlyArray<number>): string {
+  const planId = plans.createPlan({
+    name: "Rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of rows.entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  return planId;
+}
+
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -19777,22 +19797,7 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   );
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
   const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
-  const planId = plans.createPlan({
-    name: "Two rows of two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [row, z] of [0, 512].entries()) {
-    for (const [column, x] of [0, 256].entries()) {
-      plans.addTable(planId, {
-        name: `Row ${row + 1} table ${column + 1}`,
-        rect: { x, z, width: 256 + column * 16, depth: 256 },
-        heightMm: 750,
-      });
-    }
-  }
+  const planId = seamTables(plans, [0, 512]);
   const place = placer(editor, backend);
   const [butted, pinnedRow] = SEAM_ROW_Z;
   const settled = async () => {
@@ -19869,22 +19874,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
   );
   const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
-  const planId = plans.createPlan({
-    name: "Two rows of two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [row, z] of [0, 512].entries()) {
-    for (const [column, x] of [0, 256].entries()) {
-      plans.addTable(planId, {
-        name: `Row ${row + 1} table ${column + 1}`,
-        rect: { x, z, width: 256 + column * 16, depth: 256 },
-        heightMm: 750,
-      });
-    }
-  }
+  const planId = seamTables(plans, [0, 512]);
   const place = placer(editor, backend);
   const [pinlessRow, tiledRow] = SEAM_ROW_Z;
   const lay = async (plates: number, from: number, to: number, z: number) => {
@@ -19994,20 +19984,7 @@ it("joins a user's track-container module to a user's module beside it at a tabl
     MY_TRACK_CONTAINER_MODULE,
   );
   const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   const settled = async () => {
@@ -20062,20 +20039,7 @@ it("seats a user's platform one plate up on the sleeper studs of a user's track-
     "my-platform.ldr",
     new TextEncoder().encode(MY_PLATFORM),
   );
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   const settled = async () => {
@@ -20213,20 +20177,7 @@ it("joins a user's own modules at a table seam through a 9V straight laid across
     "my-pinless-module.ldr",
     MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
   );
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   drawnAt(editor, 0);
