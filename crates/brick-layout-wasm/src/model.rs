@@ -597,7 +597,12 @@ mod tests {
     #[test]
     fn refuses_a_mating_section_code_past_the_vocabulary() {
         let mut state = state();
-        let past = u32::from(brick_connect::constants::section::SPHERE) + 1;
+        let past = brick_connect::constants::section::ALL
+            .iter()
+            .copied()
+            .map(u32::from)
+            .max()
+            .map_or(0, |last| last + 1);
         state.words = vec![1, 0, 1, 0, past, 0];
         state.floats = vec![6.0, 4.0];
         assert_eq!(state.model(OP_MATE_SHAPES, 1, 1, 0), BAD_STAGING);
