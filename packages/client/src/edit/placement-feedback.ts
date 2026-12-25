@@ -338,11 +338,13 @@ function verb(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-function modelNames(models: ReadonlyArray<PlacedModelView>): string | null {
+function modelNames(models: ReadonlyArray<PlacedModelView>, byName = false): string | null {
   const seen = new Set<string>();
   const labels: string[] = [];
   for (const model of models) {
-    const key = `${model.item}@${model.pose.x},${model.pose.yPlates},${model.pose.z}`;
+    const key = byName
+      ? model.label || model.item
+      : `${model.item}@${model.pose.x},${model.pose.yPlates},${model.pose.z}`;
     if (seen.has(key)) continue;
     seen.add(key);
     labels.push(model.label || model.item);
@@ -376,12 +378,12 @@ function heldNoun(kind: ConnectorKindView, partner: ConnectorNoun | null): Conne
   return kind.gender === "female" && partner === STUD ? STUD_HOLDER : connectorNoun(kind);
 }
 
-function mateWording(mate: HoverMateCount): MateWording {
+function mateWording(mate: HoverMateCount, byName: boolean): MateWording {
   const partner = sharedNoun(mate.partnerKinds);
   return {
     held: heldNoun(mate.kind, partner),
     partner,
-    models: modelNames(mate.partners),
+    models: modelNames(mate.partners, byName),
     female: mate.kind.gender === "female",
   };
 }
@@ -573,13 +575,13 @@ function heldByText(group: ReadonlyArray<HoverMateCount>, wording: MateWording):
   return engaged < seatable ? `held by ${engaged} of ${seatable} ${pegs.many}` : null;
 }
 
-function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
+function mateLines(mates: ReadonlyArray<HoverMateCount>, byName = false): PlacementLine[] {
   const alike = new Map<
     string,
     { readonly wording: MateWording; readonly mates: HoverMateCount[] }
   >();
   for (const mate of mates) {
-    const wording = mateWording(mate);
+    const wording = mateWording(mate, byName);
     const key = wordingKey(wording);
     const group = alike.get(key);
     if (group) group.mates.push(mate);
@@ -863,6 +865,43 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));
   return { tone, mode: shownMode(view), lines: [...onTime, ...lines.filter(showsLate)] };
+}
+
+export interface SelectionJoinsView {
+  readonly joined: boolean;
+  readonly lines: ReadonlyArray<string>;
+}
+
+export interface SelectedTrack {
+  readonly ends: number;
+  readonly joins: number;
+  readonly partners: ReadonlyArray<string>;
+}
+
+const NOT_JOINED = "Not joined to anything";
+
+function namesText(names: ReadonlyArray<string>): string | null {
+  const [first, second] = names;
+  if (first === undefined) return null;
+  if (second === undefined) return first;
+  return names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
+}
+
+export function selectionJoins(
+  mates: ReadonlyArray<HoverMateCount>,
+  track: SelectedTrack,
+): SelectionJoinsView {
+  const met = joined(mates);
+  const mateTexts = mateLines(met, true);
+  const lead = mateTexts.length > 1 ? [jointsText(distinctJoints(met))] : [];
+  const names = namesText(track.partners);
+  const trackTexts =
+    track.ends === 0
+      ? []
+      : [`${trackJoinsText(track.joins, track.ends)}${names === null ? "" : ` · ${names}`}`];
+  const meets = [...lead, ...mateTexts.map(lineText), ...trackTexts];
+  const isJoined = met.length > 0 || track.joins > 0;
+  return { joined: isJoined, lines: isJoined ? meets : [NOT_JOINED, ...meets] };
 }
 
 export function showsLate(placementLine: PlacementLine): boolean {

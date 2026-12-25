@@ -62,7 +62,9 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
-function addedText({ file, numbered }: ModelImportView): string {
+function addedText({ file, numbered, recognisedAs }: ModelImportView): string {
+  if (recognisedAs !== undefined && recognisedAs !== file)
+    return `${file} added as ${recognisedAs}`;
   return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
 }
 

@@ -7235,6 +7235,7 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
 
 const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
 const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
+const LEVEL_CROSSING_SET = "7936-1 Level Crossing (2010)";
 const MY_GANTRY_YARD = "my-gantry-yard.mpd";
 const MY_FIGURE = "my-figure.ldr";
 
@@ -7356,7 +7357,7 @@ describe("a piece that something else depends on stays in its set", () => {
 
     const tookOut = await editor.takeOutSelected(0);
 
-    const reason = `Worker (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`;
+    const reason = `Worker (${LEVEL_CROSSING_SET}): ${train} stands on ${LEVEL_CROSSING_SET}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`;
     expect({
       tookOut,
       refusal: editor.snapshot().selectionRefusal,
@@ -7377,7 +7378,7 @@ describe("a piece that something else depends on stays in its set", () => {
 
     const refusal = await pieceDeleteRefusal(editor);
 
-    const reason = `Track (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
+    const reason = `Track (${LEVEL_CROSSING_SET}): ${train} stands on ${LEVEL_CROSSING_SET}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
     expect({ refusal, said: saidLast(container.get(OUTCOMES)), world: worldOf(editor) }).toEqual({
       refusal: `Can't delete. ${reason}`,
       said: { status: "refused", headline: "Delete", detail: reason },
@@ -13848,6 +13849,25 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
 }, 120_000);
 
+function paletteShape(sets: OmrSetsFile, sha256: string): string | null {
+  return sets.palette.shape[sets.palette.sha256.indexOf(sha256)] ?? null;
+}
+
+function withoutPalette(palette: OmrSetsFile["palette"], sha256: string): OmrSetsFile["palette"] {
+  const keep = <T>(column: ReadonlyArray<T>): T[] =>
+    column.filter((_, at) => palette.sha256[at] !== sha256);
+  return {
+    file: keep(palette.file),
+    variant: keep(palette.variant),
+    set: keep(palette.set),
+    sha256: keep(palette.sha256),
+    shape: keep(palette.shape),
+    name: keep(palette.name),
+    year: keep(palette.year),
+    theme: keep(palette.theme),
+  };
+}
+
 class MoreSetsLoader extends ModelSubsetLoader {
   constructor(
     private readonly palette: IPartBundleLoader,
@@ -13879,7 +13899,9 @@ class MoreSetsLoader extends ModelSubsetLoader {
         sha256: [...sets.models.sha256, entry.sha256],
         bytes: [...sets.models.bytes, this.fileBytes],
         set: [...sets.models.set, set],
+        shape: [...sets.models.shape, paletteShape(sets, entry.sha256)],
       },
+      palette: withoutPalette(sets.palette, entry.sha256),
     };
   }
 }
@@ -13949,12 +13971,12 @@ it("gives an official set's file the Real set match the bundle gives its model w
   }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
 }, 240_000);
 
-function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
+function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string, at: string) {
   return issues
     .filter(
       (issue) =>
         (issue.rule === "realElements" || issue.rule === "realElementsUnverifiable") &&
-        issue.message.startsWith(`${label} at stud `),
+        issue.message.startsWith(`${label} at stud ${at} `),
     )
     .map((issue) => [
       issue.rule,
@@ -13964,7 +13986,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different, which is still recognised as that set: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and both files get the set's Real set check", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -14012,8 +14034,8 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
 
   expect({
     differingBytes: [...copy].filter((char, i) => char !== official[i]).length,
-    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)"),
-    own: ruleFiveIssuesOf(issues, "my-train-station.mpd"),
+    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 100"),
+    own: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 300"),
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
@@ -14035,7 +14057,8 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
       ],
       ...inEitherFile,
     ],
-    realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
+    realSets:
+      "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1; 2150-1 Train Station (1996) at stud 200, 300: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
@@ -14075,7 +14098,7 @@ it("says so when an official set's import can't read the real-set inputs, naming
     notices: [
       [
         "warn",
-        "official-7936.mpd added: its Real set check can't read set 7936-1's inventory (real-set inputs: network down), so it shows no Real set match; the next official set you import tries again",
+        "official-7936.mpd added as 7936-1 Level Crossing (2010): its Real set check can't read set 7936-1's inventory (real-set inputs: network down), so it shows no Real set match; the next official set you import tries again",
       ],
     ],
   });
@@ -17709,6 +17732,7 @@ function refusedBake(fileName: string): ImportResult {
     fileColors: [],
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
+    shape: null,
     submodels: {
       count: 0,
       parent: new Int32Array(),
@@ -22231,6 +22255,7 @@ class BakedRecordImporter implements IModelImporter {
       fileColors: [],
       matrices: model.matrices,
       partTransforms: model.partTransforms,
+      shape: null,
       submodels: model.submodels,
       compiled: [],
       connectors: [],
@@ -23824,6 +23849,195 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
       );
   });
 }
+
+it("says what a selected model is joined to, from the mates the ghost reads and the track network: Market Street alone, pinned to the Corner Garage and with its First floor part selected, my own MILS straight alone, flush with a copy through the pins the editor set in, between two copies, joined to one again once a neighbour is undone, and still joined when grouped with laid track, its neighbour naming that group", async () => {
+  const { editor, backend } = await startEditor(
+    ["10190-1", "10264-1"],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const selected = (x: number, z: number) => {
+    selectAt(editor, backend, x, z);
+    return editor.snapshot().selectionJoins;
+  };
+  const placeNow = placer(editor, backend);
+  const place = async (item: string, x: number, z: number) => {
+    await placeNow(item, x, z);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  };
+  await place("omr:10190-1", 320, 320);
+  const marketAlone = selected(320, 320);
+  await place("omr:10264-1", 960, 320);
+  const marketPinned = selected(320, 320);
+  const market = editor.snapshot().selection?.primary;
+  const floor =
+    market?.kind === "model"
+      ? market.assembly?.children.find((child) => child.label === "First floor")?.node
+      : undefined;
+  if (floor === undefined) throw new Error("Market Street lists no First floor part");
+  editor.selectInAssembly(floor);
+  const marketPart = {
+    kind: editor.snapshot().selection?.primary.kind,
+    joins: editor.snapshot().selectionJoins,
+  };
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  await place(straight, 320, 1600);
+  const straightAlone = selected(320, 1600);
+  await place(straight, 960, 1600);
+  const copy = selected(960, 1600);
+  await place(straight, 1600, 1600);
+  const between = selected(960, 1600);
+  editor.undo(0);
+  const undone = editor.snapshot().selectionJoins;
+  await place(straight, 320, 2880);
+  await place(straight, 1040, 2880);
+  const short = selected(1040, 2880);
+  await place(straight, 320, 4160);
+  await place(straight, 960, 4160);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [160, 4800], [480, 4800]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  selected(320, 4160);
+  toggleAt(editor, backend, [320, 4800]);
+  editor.groupSelection(0);
+  editor.labelSelection({ name: "North yard", owner: null }, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [480, 4800], [800, 4800]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  const groupedWithLaid = selected(320, 4160);
+  const groupedKinds = editor.snapshot().selection?.members.map((member) => member.kind) ?? [];
+  const neighbourOfYard = selected(960, 4160);
+
+  const besideStraight = [
+    "Mates at 6 joints",
+    `4 pin holes on ${MY_MILS_STRAIGHT} line up flush, 4 pins go in`,
+    `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+    `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+  ];
+  expect({
+    marketAlone,
+    marketPinned,
+    marketPart,
+    straightAlone,
+    copy,
+    between,
+    undone,
+    short,
+    groupedWithLaid,
+    groupedKinds,
+    neighbourOfYard,
+  }).toEqual({
+    marketAlone: { joined: false, lines: ["Not joined to anything"] },
+    marketPinned: {
+      joined: true,
+      lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+    },
+    marketPart: {
+      kind: "child",
+      joins: {
+        joined: true,
+        lines: ["2 pin holes on 10264-1 Corner Garage (2019) line up flush, 2 pins go in"],
+      },
+    },
+    straightAlone: {
+      joined: false,
+      lines: ["Not joined to anything", "track joins at 0 of 2 ends"],
+    },
+    copy: { joined: true, lines: besideStraight },
+    between: {
+      joined: true,
+      lines: [
+        "Mates at 12 joints",
+        `6 pin holes on ${MY_MILS_STRAIGHT} line up flush, 6 pins go in`,
+        `6 pin holes line up flush with ${MY_MILS_STRAIGHT}, 6 pins go in`,
+        `track joins at 2 of 2 ends · ${MY_MILS_STRAIGHT}`,
+      ],
+    },
+    undone: { joined: true, lines: besideStraight },
+    short: { joined: false, lines: ["Not joined to anything", "track joins at 0 of 2 ends"] },
+    groupedWithLaid: {
+      joined: true,
+      lines: [
+        "Mates at 6 joints",
+        `4 pin holes line up flush with ${MY_MILS_STRAIGHT}, 4 pins go in`,
+        `2 pin holes on ${MY_MILS_STRAIGHT} line up flush, 2 pins go in`,
+        `track joins at 2 of 4 ends · ${MY_MILS_STRAIGHT} and laid track`,
+      ],
+    },
+    groupedKinds: ["track", "model"],
+    neighbourOfYard: {
+      joined: true,
+      lines: [
+        "Mates at 6 joints",
+        "4 pin holes on North yard line up flush, 4 pins go in",
+        "2 pin holes line up flush with North yard, 2 pins go in",
+        "track joins at 1 of 2 ends · North yard",
+      ],
+    },
+  });
+}, 180_000);
+
+it("keeps reading a selected model's joins through edits that replace its placement: my own MILS straight beside its twin is moved, grouped with laid track, deleted and brought back by undo", async () => {
+  const { editor, backend } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const placeNow = placer(editor, backend);
+  for (const x of [320, 960]) {
+    await placeNow(straight, x, 320);
+    await queueSettled(editor);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [160, 960], [480, 960]);
+  editor.chooseItem(null);
+  await queueSettled(editor);
+  selectAt(editor, backend, 960, 320);
+  const joins = () => editor.snapshot().selectionJoins;
+  const before = joins();
+  editor.moveSelectionBy(0, 0, 0);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const moved = joins();
+  editor.undo(0);
+  const movedBack = joins();
+  toggleAt(editor, backend, [320, 960]);
+  editor.groupSelection(0);
+  const grouped = joins();
+  editor.deleteSelection(0);
+  const deleted = joins();
+  editor.undo(0);
+  editor.undo(0);
+  selectAt(editor, backend, 960, 320);
+  const restored = joins();
+
+  const besideTwin = {
+    joined: true,
+    lines: [
+      "Mates at 6 joints",
+      `4 pin holes on ${MY_MILS_STRAIGHT} line up flush, 4 pins go in`,
+      `2 pin holes line up flush with ${MY_MILS_STRAIGHT}, 2 pins go in`,
+      `track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`,
+    ],
+  };
+  expect({ before, moved, movedBack, grouped, deleted, restored }).toEqual({
+    before: besideTwin,
+    moved: { joined: false, lines: ["Not joined to anything", "track joins at 0 of 2 ends"] },
+    movedBack: besideTwin,
+    grouped: {
+      joined: true,
+      lines: [...besideTwin.lines.slice(0, 3), `track joins at 1 of 4 ends · ${MY_MILS_STRAIGHT}`],
+    },
+    deleted: null,
+    restored: besideTwin,
+  });
+}, 180_000);
 const DECK_TOP_PLATES = 4;
 const CORNER_AT = -1600;
 const DECK_AT = 1600;
@@ -32628,6 +32842,70 @@ it("tells a builder holding a train over a world with no track to lay track firs
     clicked: "not on the rails · lay track first",
   });
 }, 120_000);
+
+const fillTablesOnce = async (ownPlate: boolean, held: boolean) => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -160, minZ: 0, maxX: 1140, maxZ: 660 });
+  plans.drawTable({ minX: 1140, minZ: -300, maxX: 1800, maxZ: 1000 });
+  let plate = "ldraw:3811@2";
+  if (ownPlate) {
+    plate = await importUserFile(
+      editor,
+      "my-tan-baseplate.ldr",
+      usersBricks("my-tan-baseplate.ldr", ["1 19 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(plate, 160, 320);
+    editor.chooseItem(null);
+  }
+  const before = editor.snapshot().placements;
+  const depth = editor.snapshot().history.undoDepth;
+  const named = held ? null : (editor.tableFillPlate()?.item ?? null);
+  if (held) await chosen(editor, plate);
+  editor.fillTables(0);
+  for (let i = 0; i < 400 && editor.snapshot().placements === before; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  if (held) editor.chooseItem(null);
+  await vi.waitFor(
+    () =>
+      expect(plans.plans().map((plan) => plans.unmeasuredCount(plan.id))).toEqual(
+        plans.plans().map(() => 0),
+      ),
+    { timeout: 60_000 },
+  );
+  const filled = {
+    poses: posesOf(editor).toSorted(),
+    steps: editor.snapshot().history.undoDepth - depth,
+    held: editor.snapshot().activeItem,
+    inside: plans.insideCount(planId),
+    issues: plans.issues(planId).map((issue) => issue.rule),
+    verdict: planVerdict(plans, planId),
+  };
+  editor.undo(0);
+  return { plate, named, filled, undone: editor.snapshot().placements - before };
+};
+
+it("fills a builder's own table outline with nothing held exactly as holding the plate Fill tables names, as one undo step with the same Checks, the builder's own plate on the table included", async () => {
+  for (const ownPlate of [false, true]) {
+    const held = await fillTablesOnce(ownPlate, true);
+    const unheld = await fillTablesOnce(ownPlate, false);
+    expect({ named: unheld.named, filled: unheld.filled, undone: unheld.undone }).toEqual({
+      named: held.plate,
+      filled: held.filled,
+      undone: 0,
+    });
+    expect({
+      steps: held.filled.steps,
+      held: held.filled.held,
+      poses: held.filled.poses.length > 0,
+    }).toEqual({
+      steps: 1,
+      held: null,
+      poses: true,
+    });
+  }
+}, 600_000);
 
 it("refuses a fill tile where a held train would stand on the rails and refuses the rest as off the rails", async () => {
   const { editor, backend, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);

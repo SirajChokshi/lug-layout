@@ -14,5 +14,6 @@ pub mod malformed;
 pub mod model;
 pub mod pieces;
 pub mod round;
+pub mod shape;
 
 pub use library::{Library, Lod};

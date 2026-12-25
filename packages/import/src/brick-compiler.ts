@@ -82,6 +82,7 @@ export interface ModelRead {
   readonly submodelNames: ReadonlyArray<string>;
   readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
+  readonly shape: string | null;
 }
 
 export interface ModelBakeOptions {
@@ -592,6 +593,7 @@ export class BrickCompiler {
         instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
       },
       authoredIdentification: read.authoredIdentification ?? null,
+      shape: read.shape,
     };
   }
 
@@ -631,8 +633,12 @@ export class BrickCompiler {
     ).wheelsets;
   }
 
-  trackGeometry(query: TrackGeometryQuery, library: LibraryFiles): CompilerTrackGeometry {
-    const { header } = this.call({ op: "trackGeometry", query }, {}, library);
+  trackGeometry(
+    query: TrackGeometryQuery,
+    library: LibraryFiles,
+    records: RecordFiles | null = null,
+  ): CompilerTrackGeometry {
+    const { header } = this.call({ op: "trackGeometry", query }, {}, library, records);
     return decodedOrThrow(
       decode(CompilerReplies.trackGeometry, header),
       "brick-compile trackGeometry",
