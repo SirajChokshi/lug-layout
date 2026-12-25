@@ -187,80 +187,27 @@ interface CursorMove {
   readonly studs: number;
 }
 
-const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
-  {
-    id: "cursor-left",
-    title: "Cursor left",
-    key: "ArrowLeft",
-    shift: false,
-    rightPx: -1,
-    downPx: 0,
-    studs: 1,
-  },
-  {
-    id: "cursor-right",
-    title: "Cursor right",
-    key: "ArrowRight",
-    shift: false,
-    rightPx: 1,
-    downPx: 0,
-    studs: 1,
-  },
-  {
-    id: "cursor-forward",
-    title: "Cursor up",
-    key: "ArrowUp",
-    shift: false,
-    rightPx: 0,
-    downPx: -1,
-    studs: 1,
-  },
-  {
-    id: "cursor-back",
-    title: "Cursor down",
-    key: "ArrowDown",
-    shift: false,
-    rightPx: 0,
-    downPx: 1,
-    studs: 1,
-  },
-  {
-    id: "cursor-left-far",
-    title: `Cursor ${FAR_STUDS} studs left`,
-    key: "ArrowLeft",
-    shift: true,
-    rightPx: -1,
-    downPx: 0,
-    studs: FAR_STUDS,
-  },
-  {
-    id: "cursor-right-far",
-    title: `Cursor ${FAR_STUDS} studs right`,
-    key: "ArrowRight",
-    shift: true,
-    rightPx: 1,
-    downPx: 0,
-    studs: FAR_STUDS,
-  },
-  {
-    id: "cursor-forward-far",
-    title: `Cursor ${FAR_STUDS} studs up`,
-    key: "ArrowUp",
-    shift: true,
-    rightPx: 0,
-    downPx: -1,
-    studs: FAR_STUDS,
-  },
-  {
-    id: "cursor-back-far",
-    title: `Cursor ${FAR_STUDS} studs down`,
-    key: "ArrowDown",
-    shift: true,
-    rightPx: 0,
-    downPx: 1,
-    studs: FAR_STUDS,
-  },
-];
+const CURSOR_DIRECTIONS = [
+  ["left", "left", "ArrowLeft", -1, 0],
+  ["right", "right", "ArrowRight", 1, 0],
+  ["forward", "up", "ArrowUp", 0, -1],
+  ["back", "down", "ArrowDown", 0, 1],
+] as const;
+
+const CURSOR_MOVES: ReadonlyArray<CursorMove> = [1, FAR_STUDS].flatMap((studs) =>
+  CURSOR_DIRECTIONS.map(([name, word, key, rightPx, downPx]): CursorMove => {
+    const far = studs !== 1;
+    return {
+      id: far ? `cursor-${name}-far` : `cursor-${name}`,
+      title: far ? `Cursor ${studs} studs ${word}` : `Cursor ${word}`,
+      key,
+      shift: far,
+      rightPx,
+      downPx,
+      studs,
+    };
+  }),
+);
 
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
@@ -1253,10 +1200,6 @@ function playCommandBlocker(
       throw new Error(`unhandled play command ${String(unhandled)}`);
     }
   }
-}
-
-export function playCommandEnabled(id: PlayCommandId, play: PlaySnapshot | undefined): boolean {
-  return playCommandBlocker(id, play) === null;
 }
 
 function armsAnEnd(snapshot: EditorSnapshot): boolean {

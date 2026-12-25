@@ -9,7 +9,6 @@ import {
   commandEnabled,
   commandForKey,
   commandsForKey,
-  playCommandEnabled,
   runsDuringPlay,
   type CommandId,
   type PlayCommandId,
@@ -193,7 +192,8 @@ describe("play commands", () => {
     ],
     ["derailed", play({ derailSpeedLduPerS: 400 }), ["play", "rerail"]],
   ])("enables only the ones that would act while %s", (_, snapshot, enabled) => {
-    expect(PLAY_COMMANDS.filter((id) => playCommandEnabled(id, snapshot))).toEqual(enabled);
+    const ready = readyEditor();
+    expect(PLAY_COMMANDS.filter((id) => commandEnabled(id, ready, snapshot))).toEqual(enabled);
   });
 
   it("leaves only camera, play, showcase, shell and tool commands live while a train runs", () => {
