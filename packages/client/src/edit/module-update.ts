@@ -35,7 +35,7 @@ const GENERIC_TITLES: ReadonlySet<string> = new Set([
   "model",
   "ldraw model",
   "untitled model",
-  "untitled.ldr",
+  "untitled ldr",
   "main model",
   "exported from leo cad",
   "exported from leocad",
