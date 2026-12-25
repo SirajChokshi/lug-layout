@@ -382,6 +382,7 @@ import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
   blueprintId,
+  replacedKindsOf,
   trackToolId,
 } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
@@ -35656,7 +35657,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   editor.renameTrain(0, "Santa Fe", 0);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
-  expect(hud.detail).toBe("replaces 2 pieces · 1 end open");
+  expect(hud.detail).toBe("replaces 2 straights · 1 end open");
   expect(dropped).toEqual({
     pieces: laid.length - 1,
     ends: ends.length + 1,
@@ -37385,8 +37386,8 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
 
   expect(keys).toEqual({ longer: true, extend: false });
   expect({ shorter, longer, onEnd, onGround }).toEqual({
-    shorter: "replaces 8 pieces",
-    longer: "replaces 9 pieces",
+    shorter: "replaces 8 straights",
+    longer: "replaces 9 straights",
     onEnd: "attaches exactly",
     onGround: null,
   });
@@ -37576,7 +37577,7 @@ it("turns a passing siding or a switch held over a user's own track end for end 
   if (!held || !otherHand) throw new Error("the held switch laid nothing");
 
   expect(new Set([sidingAsHeld, sidingTurned, sidingMirrored].map((laid) => laid.detail))).toEqual(
-    new Set(["replaces 8 pieces"]),
+    new Set(["replaces 8 straights"]),
   );
   expect(sidingAsHeld.side).not.toBe(0);
   expect({
@@ -37652,7 +37653,7 @@ it("drops a yard ladder into a run laid off a user's own track file as one undo 
   const [spacing = 0] = held.across;
 
   expect(held.title).toMatch(/^Holding Yard ladder · 3 sidings · \d+ studs long$/u);
-  expect(held.detail).toBe("replaces 2 pieces · 3 ends open");
+  expect(held.detail).toBe("replaces 2 straights · 3 ends open");
   expect(held.undo).toMatch(/^lay \d+ pieces in place of 2$/u);
   expect(Math.abs(spacing) % STUD).toBe(0);
   expect(spacing).not.toBe(0);
@@ -37742,7 +37743,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
 
   expect({ title, detail }).toEqual({
     title: "Holding Crossover, tracks 32 studs apart · 96 studs long",
-    detail: "replaces 4 pieces",
+    detail: "replaces 4 straights",
   });
   expect(crossed).toEqual({
     laid: runs.laid,
@@ -37750,6 +37751,64 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
     undo: "lay 4 pieces in place of 4",
   });
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
+it("cuts a passing siding into a closed loop that runs through a user's own track file with two switches, names and outlines the straights it replaces, keeps the user's file whole and closes the loop again as one undo step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-platform-run.ldr",
+    userRoadFile("my-platform-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const modelPlaced = editor.dump().placements.refId.length;
+  const east = editor.dump().trackEnds.find((end) => end.heading === 0);
+  if (!east) throw new Error("the user's platform run has no open end facing east");
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(east.xLdu, east.zLdu);
+  editor.pointerMove(0, 0);
+  const turns: ReadonlyArray<ExtensionTurn> = [
+    ...Array<ExtensionTurn>(BLUEPRINT_RUN_STRAIGHTS).fill("straight"),
+    ...Array<ExtensionTurn>(HALF_TURN_CURVES).fill("left"),
+    ...Array<ExtensionTurn>(BLUEPRINT_RUN_STRAIGHTS + 2).fill("straight"),
+    ...Array<ExtensionTurn>(HALF_TURN_CURVES / 2).fill("left"),
+  ];
+  for (const turn of turns) editor.extendTrack(turn, 0);
+  editor.extendTrack(null, 0);
+  const loop = laidState(editor);
+  const before = editor.dump().laidTrack;
+  const farSide = before.filter((piece) => piece.ref === TRACK_SYSTEM && piece.heading === 8);
+  const farZ = farSide.map((piece) => Number(piece.position[4]) * STUD_LDU);
+  const farX = farSide
+    .map((piece) => Number(piece.position[0]) * STUD_LDU)
+    .toSorted((a, b) => a - b);
+  const onFar: PlanPoint = [farX[Math.floor(farX.length / 2)] ?? 0, farZ[0] ?? 0];
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const overModel = heldDetail(editor, backend, [east.xLdu - ONE_STRAIGHT_LDU / 2, east.zLdu]);
+  const modelOutline = backend.ghostReplacedOutline.length;
+  const detail = heldDetail(editor, backend, onFar);
+  const heldView = editor.snapshot().track?.held;
+  const replaced = heldView ? replacedKindsOf(heldView) : undefined;
+  const outlined = backend.ghostReplacedOutline;
+  editor.click(0, 0, 0);
+  const cut = laidState(editor);
+  const switches = editor
+    .dump()
+    .laidTrack.filter((piece) => /^ldraw:7554[12]-/u.test(piece.ref)).length;
+  const modelAfter = editor.dump().placements.refId.length;
+  editor.undo(0);
+
+  expect(loop.ends).toBe(0);
+  expect(overModel ?? "").not.toContain("replaces");
+  expect(modelOutline).toBe(0);
+  expect(detail).toBe("replaces 8 straights");
+  expect(replaced).toEqual([{ kind: "straight", count: 8 }]);
+  expect(outlined.length).toBeGreaterThan(0);
+  expect(outlined.length % 4).toBe(0);
+  expect(switches).toBe(2);
+  expect(cut).toEqual({ laid: loop.laid + 2, ends: 0, undo: "lay 10 pieces in place of 8" });
+  expect(modelAfter).toBe(modelPlaced);
+  expect(editor.dump().laidTrack).toEqual(before);
 }, 120_000);
 
 const LINES_APART_LDU = 640;
@@ -37809,7 +37868,7 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
   const outOfStepCrossover = heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.between);
 
   expect({ crossover, undo }).toEqual({
-    crossover: "replaces 4 pieces",
+    crossover: "replaces 4 straights",
     undo: "lay 4 pieces in place of 4",
   });
   expect(outOfStepCrossover).toMatch(
@@ -37839,9 +37898,9 @@ it("refuses a crossover held on a run drawn off a user's own double-track file w
       "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
     opened: 0,
   });
-  expect(meeting).toBe("replaces 2 pieces · 1 end open");
+  expect(meeting).toBe("replaces 2 straights · 1 end open");
   expect({ offset, laid: laidState(short.editor) }).toEqual({
-    offset: "replaces 4 pieces",
+    offset: "replaces 4 straights",
     laid: { laid: shortBefore.laid, ends: shortBefore.ends, undo: "lay 4 pieces in place of 4" },
   });
 }, 120_000);
@@ -38021,8 +38080,8 @@ it("warns while track is drawn on from a user's own track file, or a switch is h
     acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
   });
   expect({ clearOfSeam, onSeam }).toEqual({
-    clearOfSeam: "replaces 2 pieces · 1 end open",
-    onSeam: "replaces 2 pieces · 1 end open; 1 piece would cross a seam",
+    clearOfSeam: "replaces 2 straights · 1 end open",
+    onSeam: "replaces 2 straights · 1 end open; 1 piece would cross a seam",
   });
   expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
 }, 120_000);
@@ -38430,7 +38489,7 @@ function straightSides(editor: IEditor): ReadonlyArray<readonly [number, PlanPoi
     .map(([z, xs]) => [z, [(xs.reduce((sum, x) => sum + x, 0) / xs.length) * STUD, z * STUD]]);
 }
 
-it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding is too long for the inner loop until ',' shortens it; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
+it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding shortens itself to fit the inner loop; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
   const { editor, backend, container, catalog } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
@@ -38483,7 +38542,7 @@ it("lays the default double oval on a user's own table of baseplates as one undo
   const onTheCrossover = heldDetail(editor, backend, innerNear);
   editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
   const sidingOnInner = heldDetail(editor, backend, innerFar);
-  const refusedGhost = ghostCodes();
+  const fittedGhost = ghostCodes();
   for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
     runEditorAction(editor, camera, "previous-track-choice", 0);
   }
@@ -38512,7 +38571,7 @@ it("lays the default double oval on a user's own table of baseplates as one undo
     sides: 4,
   });
   expect({ crossing, crossingGhost, onTheCrossover }).toEqual({
-    crossing: "replaces 4 pieces",
+    crossing: "replaces 4 straights",
     crossingGhost: { fitting: 4, lifted: 4 },
     onTheCrossover: "move off it to lay another",
   });
@@ -38522,12 +38581,11 @@ it("lays the default double oval on a user's own table of baseplates as one undo
     lastCommit: "joined",
     undoLabel: "lay 4 pieces in place of 4",
   });
-  expect({ sidingOnInner, refusedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
-    sidingOnInner:
-      "too long for this straight: it's 96 studs and this passing siding spans 128; press , for a shorter one",
-    refusedGhost: { fitting: 0, lifted: 0 },
-    shortSidingOnInner: "replaces 6 pieces",
-    sidingOnOuter: "replaces 8 pieces",
+  expect({ sidingOnInner, fittedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
+    sidingOnInner: "replaces 6 straights",
+    fittedGhost: { fitting: 6, lifted: 6 },
+    shortSidingOnInner: "replaces 6 straights",
+    sidingOnOuter: "replaces 8 straights",
   });
   expect(sided).toMatchObject({
     openEnds: 0,
@@ -38781,8 +38839,8 @@ it("offers a siding held over an oval near the edge of a user's own baseplates i
   holdShortSiding();
   const onGround = heldDetail(editor, backend, [groundTop[0], groundTop[1] - OUTER_HALF_LDU]);
 
-  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 pieces", sidingOnYard: true });
-  expect(turned.detail).toMatch(/^replaces 6 pieces; \d+ /u);
+  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 straights", sidingOnYard: true });
+  expect(turned.detail).toMatch(/^replaces 6 straights; \d+ /u);
   expect(turned.detail).toMatch(HANGS_OFF);
   expect(turned.hints[0]?.text).toBe("lay it");
   expect({ turnedOnYard, turnedUndo }).toEqual({
@@ -38794,7 +38852,7 @@ it("offers a siding held over an oval near the edge of a user's own baseplates i
       "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
     crossoverLaid: ovalLaid,
   });
-  expect(onGround).toBe("replaces 6 pieces");
+  expect(onGround).toBe("replaces 6 straights");
 }, 120_000);
 
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
@@ -38828,7 +38886,7 @@ it("says how far out of step the other run of a user's own staggered double-trac
   const outOfStep = `; the other track is ${Math.abs(farStart - nearStart) / STUD_LDU} studs out of step, so it can't join both`;
 
   expect(details.filter((detail) => !detail?.endsWith(outOfStep))).toEqual([]);
-  expect(details.some((detail) => detail?.startsWith("replaces 4 pieces"))).toBe(false);
+  expect(details.some((detail) => detail?.startsWith("replaces 4 straights"))).toBe(false);
 }, 120_000);
 
 const PASSING_LOOP_SCENE = new URL(

@@ -4,7 +4,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { NO_END, TrackGraph } from "./track-graph.ts";
-import { pieceArrangement } from "./track-arrangement.ts";
+import { pieceArrangement, type TrackArrangement } from "./track-arrangement.ts";
 import { straightThrough, trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { trackMove } from "./track-pose.ts";
@@ -62,6 +62,16 @@ function inserted(layout: TrackLayout, piece: number, insertion: TrackInsertion)
   return TrackGraph.of(after, kernel);
 }
 
+function insertionsOf(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  through: number,
+  arrangement: TrackArrangement,
+): ReadonlyArray<TrackInsertion> {
+  return trackInsertions(kernel, graph, layout, liftable, through, [arrangement])[0] ?? [];
+}
+
 function joinsOfLast(graph: TrackGraph): number {
   const last = graph.placementCount - 1;
   let joins = 0;
@@ -76,7 +86,7 @@ it("drops a 9V switch into a run of straights, either way along it, in place of 
   const before = TrackGraph.of(straights, kernel);
 
   for (let through = 0; through < RUN; through++) {
-    const found = trackInsertions(before, straights, straights.count, through, single(SWITCH));
+    const found = insertionsOf(before, straights, straights.count, through, single(SWITCH));
     const headings = new Set(found.map((insertion) => insertion.placement.heading));
 
     expect(headings.size).toBe(2);
@@ -97,7 +107,7 @@ it("drops a crossing in place of one straight, joining both neighbours, and offe
   const before = TrackGraph.of(straights, kernel);
   const middle = (RUN - 1) / 2;
 
-  const crossings = trackInsertions(before, straights, straights.count, middle, single(CROSSING));
+  const crossings = insertionsOf(before, straights, straights.count, middle, single(CROSSING));
 
   expect(crossings.length).toBeGreaterThan(0);
   for (const insertion of crossings) {
@@ -107,7 +117,7 @@ it("drops a crossing in place of one straight, joining both neighbours, and offe
     expect(joinsOfLast(after)).toBe(2);
     expect(after.joinCount).toBe(before.joinCount);
   }
-  expect(trackInsertions(before, straights, straights.count, middle, single(STRAIGHT))).toEqual([]);
+  expect(insertionsOf(before, straights, straights.count, middle, single(STRAIGHT))).toEqual([]);
 });
 
 it("lifts nothing across a circle of curves, a model's own track, or a ramp in the run", () => {
@@ -131,12 +141,12 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   ramped.attach(STRAIGHT, ENTRY, { placement: ramp, connector: EXIT });
 
   expect(
-    trackInsertions(TrackGraph.of(circle, kernel), circle, circle.count, 0, single(SWITCH)),
+    insertionsOf(TrackGraph.of(circle, kernel), circle, circle.count, 0, single(SWITCH)),
   ).toEqual([]);
-  expect(trackInsertions(graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH))).toEqual(
+  expect(insertionsOf(graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH))).toEqual(
     [],
   );
-  for (const insertion of trackInsertions(
+  for (const insertion of insertionsOf(
     graph,
     straights,
     LAID_BEFORE_THE_MODEL,
@@ -145,7 +155,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   )) {
     expect([...insertion.replaces].every((p) => p < LAID_BEFORE_THE_MODEL)).toBe(true);
   }
-  for (const insertion of trackInsertions(
+  for (const insertion of insertionsOf(
     TrackGraph.of(ramped, kernel),
     ramped,
     ramped.count,
@@ -178,7 +188,7 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
   laidOn(loop, last, CURVE, HALF_TURN_CURVES);
   const loopGraph = TrackGraph.of(loop, kernel);
   const measured = Array.from({ length: loop.count }, (_, p) => {
-    const straight = straightThrough(loopGraph, loop, loop.count, p);
+    const straight = straightThrough(kernel, loopGraph, loop, loop.count, p);
     return straight?.kind === "level" ? straight.studs : straight;
   });
   const branched = new TrackLayout(specs);
@@ -195,9 +205,9 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
     2 * LOOP_SIDE_STRAIGHTS,
   );
   expect(measured.filter((studs) => studs === null)).toHaveLength(2 * HALF_TURN_CURVES);
-  expect(straightThrough(branchedGraph, branched, branched.count, first)).toEqual({
+  expect(straightThrough(kernel, branchedGraph, branched, branched.count, first)).toEqual({
     kind: "level",
     studs: BEFORE_THE_SWITCH * STRAIGHT_STUDS,
   });
-  expect(straightThrough(branchedGraph, branched, branched.count, points)).toBeNull();
+  expect(straightThrough(kernel, branchedGraph, branched, branched.count, points)).toBeNull();
 });
