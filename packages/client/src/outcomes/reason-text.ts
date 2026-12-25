@@ -291,6 +291,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
       : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
   [REASON.studioLineNotRead]: ({ subjects }) =>
     `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
+  [REASON.damagedLine]: ({ subjects }) =>
+    `${namesOf(subjects)} of the file ${subjects.length === 1 ? "is a damaged part or shape line" : "are damaged part or shape lines"}, so ${subjects.length === 1 ? "what it draws isn't" : "what they draw isn't"} in the model`,
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
@@ -383,6 +385,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
   [WORLD_FILE_REASON.empty]: "the file is empty",

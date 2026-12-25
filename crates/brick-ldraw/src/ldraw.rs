@@ -1,4 +1,5 @@
 use crate::colors::{parse_colour_definition, Colour};
+use crate::malformed::non_finite;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Decimal;
 
@@ -172,7 +173,7 @@ pub struct LdrawFile {
     pub lines: Vec<Line>,
     pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
-    pub unparsed: usize,
+    pub unparsed: Vec<usize>,
     pub foreign: usize,
     pub synth: Vec<SynthMark>,
     pub lsynth: LsynthMeta,
@@ -180,6 +181,16 @@ pub struct LdrawFile {
 
 pub fn normalize_reference(reference: &str) -> String {
     reference.trim().replace('\\', "/").to_lowercase()
+}
+
+const PARTS_DIRECTORY: &str = "parts/";
+
+pub fn normalize_file_name(name: &str) -> String {
+    let name = normalize_reference(name);
+    match name.strip_prefix(PARTS_DIRECTORY) {
+        Some(in_parts) if !in_parts.is_empty() => in_parts.to_string(),
+        _ => name,
+    }
 }
 
 pub(crate) fn parse_color(token: &str) -> Option<u32> {
@@ -375,15 +386,26 @@ fn synth_words(rest: &[&str]) -> Option<Vec<String>> {
         .then(|| words.iter().map(|word| word.to_string()).collect())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Part,
+    ExactPart,
+    Model,
+}
+
 pub fn parse(source: &str) -> LdrawFile {
-    parse_lines(source, false)
+    parse_lines(source, Reading::Part)
 }
 
 pub fn parse_exact(source: &str) -> LdrawFile {
-    parse_lines(source, true)
+    parse_lines(source, Reading::ExactPart)
 }
 
-fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
+pub fn parse_model(source: &str) -> LdrawFile {
+    parse_lines(source, Reading::Model)
+}
+
+fn parse_lines(source: &str, reading: Reading) -> LdrawFile {
     let mut header = Header {
         title: title_of(source),
         ..Header::default()
@@ -391,7 +413,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut lines = Vec::new();
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
-    let mut unparsed = 0;
+    let mut unparsed = Vec::new();
     let mut foreign = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
@@ -411,6 +433,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         }
         let parsed = match *kind {
             "0" => parse_meta(rest, &mut header),
+            "1" if reading == Reading::Model => parse_placed(rest),
             "1" => parse_subfile(rest),
             "2" => parse_numbers::<6>(rest.get(1..).unwrap_or_default()).map(|n| Line::Edge {
                 points: points::<2>(&n),
@@ -431,13 +454,13 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         };
         match parsed {
             Some(line) => {
-                if keeps_exact {
+                if reading == Reading::ExactPart {
                     exact.push(exact_line(kind, rest));
                 }
                 lines.push(line);
                 source_lines.push(index);
             }
-            None if GEOMETRY_KINDS.contains(kind) => unparsed += 1,
+            None if GEOMETRY_KINDS.contains(kind) => unparsed.push(index),
             None if !LINE_KINDS.contains(kind) => foreign += 1,
             None => {}
         }
@@ -466,7 +489,7 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     for raw in source.lines() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         match tokens.split_first() {
-            Some((&"1", rest)) if parse_subfile(rest).is_some() => subfiles += 1,
+            Some((&"1", rest)) if parse_placed(rest).is_some() => subfiles += 1,
             Some((&"0", _)) => {
                 if let Some(colour) = parse_colour_definition(raw) {
                     definitions.push(ColourDefinition {
@@ -479,6 +502,11 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
         }
     }
     definitions
+}
+
+fn parse_placed(rest: &[&str]) -> Option<Line> {
+    parse_subfile(rest)
+        .filter(|line| matches!(line, Line::Subfile { matrix, .. } if !non_finite(&matrix.m)))
 }
 
 fn parse_subfile(rest: &[&str]) -> Option<Line> {
@@ -494,7 +522,7 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
         color,
         matrix: Affine::from_ldraw([numbers[0], numbers[1], numbers[2]], rotation),
         printed_translation: [rest[1], rest[2], rest[3]].map(PrintedDecimal::parse),
-        reference: normalize_reference(&reference),
+        reference: normalize_file_name(&reference),
     })
 }
 

@@ -1,14 +1,20 @@
-import { lduFromMm } from "@brr/math";
+import { lduFromMm, pose16, zeta16 } from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
+import { PlanDelta, WRITE_ADD } from "./plan-delta.ts";
+import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { PlacementFacts } from "./plan-facts.ts";
 import type { LduRect, PlanFootprint, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
+import { MODEL_SEGMENT, TRACK_SEGMENT } from "./plan-rows.ts";
 import {
+  BOX_STRIDE,
   checkPlan,
   type PlanIssue,
   type PlanPlacement,
   type TrainClearanceGap,
 } from "./plan-rules.ts";
 import type { RealElementsDescription } from "./real-element-issues.ts";
+import { OutlineEdges, TrackOutline } from "./track-outline.ts";
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -362,6 +368,84 @@ describe("reach from crew aisles", () => {
     expect(rulesOf(checkPlan(crew, [placed(0, 1500, 880), placed(1, 1500, 900)]).issues)).toEqual([
       ["reach", [1]],
     ]);
+  });
+});
+
+const DIAMOND_SIDE = 400 * OUTLINE_UNITS_PER_LDU;
+const DIAMOND = new OutlineEdges([
+  [
+    [0, 0],
+    [DIAMOND_SIDE, 0],
+    [DIAMOND_SIDE, DIAMOND_SIDE],
+    [0, DIAMOND_SIDE],
+  ],
+]);
+const EIGHTH_TURN = 2;
+
+function diamondTrack(studX: bigint, studZ: bigint): PlanPlacement {
+  const origin = zeta16([studX, 0n, 0n, 0n, studZ, 0n, 0n, 0n]);
+  const outline = new TrackOutline(DIAMOND, pose16(origin, EIGHTH_TURN), []);
+  const { minX, minZ, maxX, maxZ } = outline;
+  return {
+    key: { chunkKey: 1, slot: 0 },
+    ref: "track",
+    label: "track",
+    box: { minX, minZ, maxX, maxZ },
+    outline,
+  };
+}
+
+function countedAlone(plan: PlanRegion, placement: PlanPlacement): number {
+  const { box, anchor, outline = null, shape = null } = placement;
+  const delta = new PlanDelta();
+  delta.reset();
+  const segment = outline === null ? MODEL_SEGMENT : TRACK_SEGMENT;
+  const entry = delta.write(WRITE_ADD, segment, 0, 0, placement.ref, 0, placement.label);
+  delta.outline[entry] = outline;
+  delta.shape[entry] = shape;
+  delta.labelA[entry] = anchor?.x ?? 0;
+  delta.labelB[entry] = anchor?.z ?? 0;
+  delta.box.set([box.minX, 0, box.minZ, box.maxX, 0, box.maxZ], entry * BOX_STRIDE);
+  const evaluation = new PlanEvaluation();
+  evaluation.addRegion(plan);
+  evaluation.apply(delta);
+  return evaluation.issueCount(0);
+}
+
+function pillarAt(x: number, z: number): PlanObstacle {
+  return { id: "pillar", name: "Pillar", rect: { x, z, width: 16, depth: 16 }, kind: "pillar" };
+}
+
+function verdict(plan: PlanRegion, placement: PlanPlacement) {
+  const issues = checkPlan(plan, [placement]).issues;
+  return {
+    listed: issues.filter((issue) => issue.placements.length > 0).map((issue) => issue.rule),
+    counted: countedAlone(plan, placement) - checkPlan(plan, []).issues.length,
+  };
+}
+
+describe("pillars and reach judged by what a placement covers, not by its bounding box", () => {
+  const top = [table("A", 500, 500, 2000, 2000)];
+  const inTheCorner = region(top, { maxReachMm: 2000 }, { obstacles: [pillarAt(1224, 1224)] });
+  const ell = [0, 0, 640, 320, 0, 320, 320, 640];
+  const ellModel = placed(0, 1000, 1000, { footing: ell, occupancy: ell });
+
+  it("passes track beside a pillar in the corner of its box, and flags track that covers it", () => {
+    expect(verdict(inTheCorner, diamondTrack(141n, 127n))).toEqual({ listed: [], counted: 0 });
+    expect(verdict(inTheCorner, diamondTrack(148n, 134n))).toEqual({ listed: ["fit"], counted: 1 });
+  });
+
+  it("passes an L-shaped model round a pillar in its notch, and flags one that stands over it", () => {
+    const inTheNotch = region(top, { maxReachMm: 2000 }, { obstacles: [pillarAt(1200, 1200)] });
+    const underIt = region(top, { maxReachMm: 2000 }, { obstacles: [pillarAt(1200, 1100)] });
+    expect(verdict(inTheNotch, ellModel)).toEqual({ listed: [], counted: 0 });
+    expect(verdict(underIt, ellModel)).toEqual({ listed: ["fit"], counted: 1 });
+  });
+
+  it("passes track whose box alone reaches past the reach, and flags track that does", () => {
+    const plan = region(top);
+    expect(verdict(plan, diamondTrack(141n, 127n))).toEqual({ listed: [], counted: 0 });
+    expect(verdict(plan, diamondTrack(151n, 137n))).toEqual({ listed: ["reach"], counted: 1 });
   });
 });
 

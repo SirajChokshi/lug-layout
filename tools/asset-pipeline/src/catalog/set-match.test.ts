@@ -9,6 +9,7 @@ import { SetInventories } from "./set-inventory.ts";
 const RED = 4;
 const WHITE = 15;
 const BLACK = 0;
+const ANY_COLOR = 9999;
 
 const crosswalk: Crosswalk = {
   parts: new Map([
@@ -18,12 +19,15 @@ const crosswalk: Crosswalk = {
     ["ldraw:3626c", { rebrickable: "3626c", bricklink: null }],
     ["ldraw:4092", { rebrickable: "4092", bricklink: null }],
     ["ldraw:3815", { rebrickable: null, bricklink: null }],
+    ["ldraw:sticker-a", { rebrickable: "sheet", bricklink: "sheet", stickerSheet: true }],
+    ["ldraw:sticker-b", { rebrickable: "sheet", bricklink: "sheet", stickerSheet: true }],
   ]),
   colors: new Map([
     [RED, { rebrickable: RED, bricklink: null }],
     [WHITE, { rebrickable: WHITE, bricklink: null }],
     [BLACK, { rebrickable: BLACK, bricklink: null }],
   ]),
+  stickerSheetColor: { rebrickable: ANY_COLOR, bricklink: 0 },
 };
 
 const families = new Map([["3001pr0011", "3001"]]);
@@ -50,6 +54,7 @@ const inventories = new SetInventories({
     { id: "2", version: "1", set_num: "fig-000001" },
     { id: "3", version: "1", set_num: "9002-1" },
     { id: "4", version: "1", set_num: "9003-1" },
+    { id: "5", version: "1", set_num: "9004-1" },
   ],
   inventoryParts: [
     row("1", "3001", RED, 2),
@@ -58,6 +63,7 @@ const inventories = new SetInventories({
     row("2", "3626c", WHITE, 1),
     row("3", "4025", BLACK, 2),
     row("4", "3001", WHITE, 1),
+    row("5", "sheet", ANY_COLOR, 1),
   ],
   inventoryMinifigs: [{ inventory_id: "1", fig_num: "fig-000001", quantity: "2" }],
   inventorySets: [{ inventory_id: "4", set_num: "9001-1", quantity: "1" }],
@@ -131,6 +137,12 @@ describe("badge L2, matching a model to its set's Rebrickable inventory", () => 
       unmapped: [{ part: "ldraw:3815", ldrawColor: RED, quantity: 1, reason: "part" }],
     });
     expect(decode(RealSetMatch, result).ok).toBe(true);
+  });
+
+  it("counts a sticker sheet once at the sheet's own colour, however many of its stickers the model places", () => {
+    expect(
+      match("9004-1", [line("ldraw:sticker-a", WHITE, 1), line("ldraw:sticker-b", RED, 2)]),
+    ).toMatchObject({ verdict: "exact", missing: [], surplus: [] });
   });
 
   it("says when the set has no Rebrickable inventory", () => {
