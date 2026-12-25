@@ -7617,89 +7617,14 @@ function withStaleIdentification(loader: IPartBundleLoader, set: string): IPartB
   });
 }
 
-describe("a piece taken out of a palette set carries the set's recorded errata and identification", () => {
-  it.each(["2150-1", "10264-1"])(
-    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
-    async (set) => {
-      declarePinnedSetParts(set);
-      const pinned = servingPinnedOmrFiles();
-      try {
-        const repository = new MemoryRepository();
-        const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
-        const item = `omr:${set}`;
-        await loadCatalogItem(catalog, item);
-        await settledPlacer(editor, backend)(item, 0, 0);
-        editor.chooseItem(null);
-        const [placed] = placedRefs(editor);
-        if (!placed) throw new Error(`${set} wasn't placed`);
-        const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
-        const onSet = [0, 100, -100, 200, -200]
-          .flatMap((dx) =>
-            [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
-          )
-          .find((point) => {
-            editor.chooseItem(null);
-            clickGround(editor, backend, point.x, point.z);
-            return editor.snapshot().selection !== null;
-          });
-        if (!onSet) throw new Error(`no point selects ${set}`);
-        if (editor.snapshot().selection?.primary.kind !== "model") {
-          clickGround(editor, backend, onSet.x, onSet.z);
-        }
-        const whole = editor.snapshot().selection?.primary;
-        const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-        editor.selectInAssembly(first ?? -1);
-
-        const tookOut = await editor.takeOutSelected(0);
-
-        const after = placedRefs(editor);
-        const rows = await placedRows(catalog, after);
-        await vi.waitFor(() =>
-          expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
-        );
-        const reopened = await startSeatingEditor(repository, [set]);
-        await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
-          timeout: 240_000,
-        });
-        await loadCatalogItem(reopened.catalog, item);
-        const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
-        const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
-        expect({
-          tookOut,
-          refusal: editor.snapshot().selectionRefusal,
-          refs: after.map(({ ref }) => ref),
-          poses: after.map(poseOfPlacement),
-          rows,
-          reopened: {
-            placed: placedRefs(reopened.editor).toSorted(byRef),
-            rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
-          },
-        }).toEqual({
-          tookOut: true,
-          refusal: null,
-          refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
-          poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-          rows: instanceRows(bundleCopy),
-          reopened: {
-            placed: after.toSorted(byRef),
-            rows: instanceRows(reopenedCopy),
-          },
-        });
-      } finally {
-        pinned.mockRestore();
-      }
-    },
-    480_000,
-  );
-});
-
-describe("a palette set whose recorded identification counts fewer instances than its file or no longer fits it", () => {
-  it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
-    const set = "10218-1";
+it.each(["2150-1", "10264-1"])(
+  "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
+  async (set) => {
     declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
-      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+      const repository = new MemoryRepository();
+      const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
       const item = `omr:${set}`;
       await loadCatalogItem(catalog, item);
       await settledPlacer(editor, backend)(item, 0, 0);
@@ -7707,9 +7632,18 @@ describe("a palette set whose recorded identification counts fewer instances tha
       const [placed] = placedRefs(editor);
       if (!placed) throw new Error(`${set} wasn't placed`);
       const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
-      clickGround(editor, backend, placed.x, placed.z);
+      const onSet = [0, 100, -100, 200, -200]
+        .flatMap((dx) =>
+          [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+        )
+        .find((point) => {
+          editor.chooseItem(null);
+          clickGround(editor, backend, point.x, point.z);
+          return editor.snapshot().selection !== null;
+        });
+      if (!onSet) throw new Error(`no point selects ${set}`);
       if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
+        clickGround(editor, backend, onSet.x, onSet.z);
       }
       const whole = editor.snapshot().selection?.primary;
       const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
@@ -7718,86 +7652,146 @@ describe("a palette set whose recorded identification counts fewer instances tha
       const tookOut = await editor.takeOutSelected(0);
 
       const after = placedRefs(editor);
-      const [pieceRows = [], restRows = []] = await Promise.all(
-        after.map(async ({ ref }) =>
-          instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1)),
-        ),
+      const rows = await placedRows(catalog, after);
+      await vi.waitFor(() =>
+        expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
       );
+      const reopened = await startSeatingEditor(repository, [set]);
+      await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+        timeout: 240_000,
+      });
+      await loadCatalogItem(reopened.catalog, item);
+      const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
       const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
       expect({
         tookOut,
         refusal: editor.snapshot().selectionRefusal,
         refs: after.map(({ ref }) => ref),
         poses: after.map(poseOfPlacement),
-        pieceHoldsSome: pieceRows.length > 0,
-        inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
-        missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+        rows,
+        reopened: {
+          placed: placedRefs(reopened.editor).toSorted(byRef),
+          rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
+        },
       }).toEqual({
         tookOut: true,
         refusal: null,
         refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
         poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-        pieceHoldsSome: true,
-        inBoth: [],
-        missing: [],
-      });
-    } finally {
-      pinned.mockRestore();
-    }
-  }, 480_000);
-
-  it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
-    const set = "10264-1";
-    declarePinnedSetParts(set);
-    const pinned = servingPinnedOmrFiles();
-    try {
-      const { editor, backend, catalog } = await startEditor(
-        [set],
-        new BundleDirectoryFetcher(),
-        [],
-        (bound) => {
-          const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
-          bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-          const records = {
-            read: (partId: string) => loader.readPartConnectors("standard", partId),
-          };
-          bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-          bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+        rows: instanceRows(bundleCopy),
+        reopened: {
+          placed: after.toSorted(byRef),
+          rows: instanceRows(reopenedCopy),
         },
-      );
-      const item = `omr:${set}`;
-      await loadCatalogItem(catalog, item);
-      await settledPlacer(editor, backend)(item, 0, 0);
-      editor.chooseItem(null);
-      const before = placedRefs(editor);
-      const [placed] = before;
-      if (!placed) throw new Error(`${set} wasn't placed`);
-      clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
-      const whole = editor.snapshot().selection?.primary;
-      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-      editor.selectInAssembly(first ?? -1);
-
-      const tookOut = await editor.takeOutSelected(0);
-
-      expect({
-        tookOut,
-        refusal: editor.snapshot().selectionRefusal,
-        placed: placedRefs(editor),
-      }).toEqual({
-        tookOut: false,
-        refusal: expect.stringMatching(
-          /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
-        ),
-        placed: before,
       });
     } finally {
       pinned.mockRestore();
     }
-  }, 480_000);
-});
+  },
+  480_000,
+);
+
+it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
+  const set = "10218-1";
+  declarePinnedSetParts(set);
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const [placed] = placedRefs(editor);
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+    clickGround(editor, backend, placed.x, placed.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, placed.x, placed.z);
+    }
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    const after = placedRefs(editor);
+    const [pieceRows = [], restRows = []] = await Promise.all(
+      after.map(async ({ ref }) => instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1))),
+    );
+    const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      refs: after.map(({ ref }) => ref),
+      poses: after.map(poseOfPlacement),
+      pieceHoldsSome: pieceRows.length > 0,
+      inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+      missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+    }).toEqual({
+      tookOut: true,
+      refusal: null,
+      refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+      poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+      pieceHoldsSome: true,
+      inBoth: [],
+      missing: [],
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 480_000);
+
+it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
+  const set = "10264-1";
+  declarePinnedSetParts(set);
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const { editor, backend, catalog } = await startEditor(
+      [set],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
+        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+        const records = {
+          read: (partId: string) => loader.readPartConnectors("standard", partId),
+        };
+        bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+        bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      },
+    );
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const before = placedRefs(editor);
+    const [placed] = before;
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    clickGround(editor, backend, placed.x, placed.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, placed.x, placed.z);
+    }
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      placed: placedRefs(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: expect.stringMatching(
+        /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+      ),
+      placed: before,
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 480_000);
 
 const MY_BRICK_PLATFORM = "my-brick-platform.mpd";
 
