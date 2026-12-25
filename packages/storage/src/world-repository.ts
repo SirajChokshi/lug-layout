@@ -25,6 +25,7 @@ import {
   shardEntry,
   shardName,
   shardReferenceIssues,
+  withoutLostGroups,
   shardToV3,
   worldArchiveFiles,
   worldManifest,
@@ -89,6 +90,7 @@ export interface StoredWorld {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+  readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 
 export interface LibraryImport extends ImportedFile {
@@ -716,10 +718,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       const shard = storedText(texts.shards, shardName(entry.superChunk), path, decodeWorldShard);
       if (shard.ok) {
         shards.push(shard.value);
-        issues.push(...shardReferenceIssues(index, shard.value, path));
       } else {
         issues.push(...shard.issues);
       }
+    }
+    const mended = withoutLostGroups(index, shards);
+    for (const shard of mended.shards) {
+      const path = `shard ${shardName(shard.superChunk)}`;
+      issues.push(...shardReferenceIssues(index, shard, path));
     }
     const notes: NoteShardV2[] = [];
     for (const entry of manifest.value.noteShards) {
@@ -733,7 +739,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       }
     }
     if (issues.length > 0) return { ok: false, issues };
-    return { ok: true, value: { id, manifest: manifest.value, shards, notes } };
+    return { ok: true, value: { id, manifest: manifest.value, ...mended, notes } };
   }
 
   async remove(id: string): Promise<void> {

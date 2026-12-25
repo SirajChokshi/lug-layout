@@ -94,6 +94,7 @@ import {
   type PlacementHandle,
   type PlacementLabels,
   type PlacementRef,
+  type PlacementTarget,
   type PlacementKey,
   type PlacementContents,
   type PlacementPose,
@@ -3457,6 +3458,17 @@ function unloadedLabels(unloaded: ReadonlyArray<UnloadedView>): LabelView[] {
 
 function studText(ldu: number): number {
   return ldu / STUD_LDU;
+}
+
+type StoredRecords = Pick<StoredContents, "shards" | "consists">;
+type StoredItem = Pick<PlacementRecordV2, "ref" | "color">;
+type ResolveItem = (ref: string, color: number) => PlacementTarget | null;
+
+function storedItems({ shards, consists }: StoredRecords): ReadonlyArray<StoredItem> {
+  return [
+    ...shards.flatMap((shard) => shard.placements),
+    ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
+  ];
 }
 
 interface RestoredConsists {
@@ -7009,23 +7021,40 @@ export class Editor implements IEditor, IEditedWorld {
     this.catalog.requestMeshes(new Set(placeable.parts.partIndex));
   }
 
-  private async ensureStoredPlaceables({
-    shards,
-    consists,
-  }: Pick<StoredContents, "shards" | "consists">): Promise<void> {
-    const refIds = new Set<number>();
-    const placed = [
-      ...shards.flatMap((shard) => shard.placements),
-      ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
-    ];
+  private async ensureStoredPlaceables(stored: StoredRecords): Promise<void> {
+    const placed = storedItems(stored);
     await this.catalog.ensurePieces(placed);
+    const refIds = this.storedRefIds(placed);
+    const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
+    await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
+  }
+
+  private async loadStoredPlaceables(stored: StoredRecords): Promise<void> {
+    const placed = storedItems(stored);
+    await this.catalog.ensurePieces(placed).catch(() => undefined);
+    const refIds = this.storedRefIds(placed);
+    const loads = await Promise.allSettled([...refIds].map((refId) => this.catalog.load(refId)));
+    await Promise.allSettled(
+      loads.flatMap((load) =>
+        load.status === "fulfilled" ? [this.connectorTables.load(load.value)] : [],
+      ),
+    );
+  }
+
+  private storedRefIds(placed: ReadonlyArray<StoredItem>): ReadonlySet<number> {
+    const refIds = new Set<number>();
     for (const { ref, color } of placed) {
       const target = this.catalog.resolveRef(ref, color);
       if (target) refIds.add(target.refId);
       if (this.catalog.itemView(ref)?.listing?.kind === "assembly") this.listPiece(ref);
     }
-    const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
-    await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
+    return refIds;
+  }
+
+  private readyTarget(ref: string, color: number): PlacementTarget | null {
+    const target = this.catalog.resolveRef(ref, color);
+    const placeable = target && this.catalog.placeables()[target.refId];
+    return placeable && this.connectorTables.loaded(placeable) ? target : null;
   }
 
   cycleTier(): void {
@@ -17228,7 +17257,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private pieceRef(record: ConsistPieceV1): TrackPieceRef | null {
+  private pieceRef(record: ConsistPieceV1, resolve: ResolveItem): TrackPieceRef | null {
     switch (record.on) {
       case "track":
         return laidPieceRef(this.trackWorld.pieceCatalog(), {
@@ -17236,7 +17265,7 @@ export class Editor implements IEditor, IEditedWorld {
           ref: this.trackWorld.drawing()?.movedPieceId(record.ref) ?? record.ref,
         });
       case "model": {
-        const target = this.catalog.resolveRef(record.ref, record.color);
+        const target = resolve(record.ref, record.color);
         if (!target) return null;
         const { x, z, yPlates, rot, piece } = record;
         const carrier = { refId: target.refId, colorId: target.colorId, x, z, yPlates, rot };
@@ -17465,7 +17494,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   validate(stored: StoredContents): ReadonlyArray<Issue> {
-    const restored = this.restore(stored, "checked");
+    const restored = this.restore(stored, "checked", (ref, color) =>
+      this.catalog.resolveRef(ref, color),
+    );
     return restored.ok ? [] : restored.issues;
   }
 
@@ -17574,9 +17605,9 @@ export class Editor implements IEditor, IEditedWorld {
     leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
-    await this.ensureStoredPlaceables(stored);
+    await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
-    const restored = this.restore(stored, "kept");
+    const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
@@ -17588,9 +17619,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
-      notes: this.annotations.settled(stored.notes, this.world),
+      notes: this.annotations.settled(stored.notes, this.world, this.unresolved),
       document: stored.document,
       world: this.world,
+      unloaded: this.unresolved,
     });
     if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
@@ -17637,16 +17669,18 @@ export class Editor implements IEditor, IEditedWorld {
   private restore(
     { shards, consists, notes, document }: StoredContents,
     misfits: "checked" | "kept",
+    resolve: ResolveItem,
   ): Decoded<RestoredWorld> {
     const world = new World();
-    const resolve = (ref: string, color: number) => this.catalog.resolveRef(ref, color);
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, resolve);
     const handles = addShards(world, resolvable, resolve);
     if (!handles.ok) return handles;
+    const unloaded = unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) }));
     const noteIssues = this.annotations.check({
-      notes: misfits === "kept" ? this.annotations.settled(notes, world) : notes,
+      notes: misfits === "kept" ? this.annotations.settled(notes, world, unloaded) : notes,
       document,
       world,
+      unloaded,
     });
     if (noteIssues.length > 0) return { ok: false, issues: noteIssues };
     const records = worldTrack(shards);
@@ -17665,7 +17699,7 @@ export class Editor implements IEditor, IEditedWorld {
       .map((record) => ({ ...record, ref: this.currentPieceRef(record.ref) }));
     const trackIssues = this.trackWorld.restore(laidOrder(records.filter(lays)));
     if (trackIssues.length > 0) return { ok: false, issues: trackIssues };
-    const trains = this.restoredConsists(consists, misfits);
+    const trains = this.restoredConsists(consists, misfits, resolve);
     if (!trains.ok) return trains;
     return {
       ok: true,
@@ -17673,7 +17707,7 @@ export class Editor implements IEditor, IEditedWorld {
         world,
         handles: handles.value,
         consists: trains.value.poses,
-        unresolved: unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) })),
+        unresolved: unloaded,
         unresolvedTrack,
         unresolvedConsists: trains.value.unresolved,
       },
@@ -17683,6 +17717,7 @@ export class Editor implements IEditor, IEditedWorld {
   private restoredConsists(
     consists: ReadonlyArray<ConsistRecordV1>,
     misfits: "checked" | "kept",
+    resolve: ResolveItem,
   ): Decoded<RestoredConsists> {
     const refused: Issue[] = [];
     const poses: ConsistPose[] = [];
@@ -17690,8 +17725,8 @@ export class Editor implements IEditor, IEditedWorld {
     consists.forEach((record, index) => {
       const path = `consist ${index}`;
       const vehicles = [record, ...(record.coupled ?? [])];
-      const known = vehicles.every(({ ref, color }) => this.catalog.resolveRef(ref, color));
-      const piece = this.pieceRef(record.track);
+      const known = vehicles.every(({ ref, color }) => resolve(ref, color));
+      const piece = this.pieceRef(record.track, resolve);
       if (!known || !piece) {
         unresolvedConsists.push(this.currentConsist(record));
         return;
@@ -17729,30 +17764,25 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { poses, unresolved: unresolvedConsists } };
   }
 
-  async addArrived(
-    worldName: string,
-    notes: Pick<StoredContents, "notes" | "document"> | null,
-  ): Promise<ReadonlyArray<Issue>> {
-    const resolve = (ref: string, color: number) => this.catalog.resolveRef(ref, color);
-    const resolves = ({ ref, color }: { readonly ref: string; readonly color: number }) =>
-      resolve(ref, color) !== null;
-    await this.catalog.ensurePieces([
-      ...this.unresolved,
-      ...this.unresolvedConsists.flatMap((record) => [record, ...(record.coupled ?? [])]),
-    ]);
+  async addArrived(worldName: string): Promise<ReadonlyArray<Issue>> {
+    const resolve: ResolveItem = (ref, color) => this.readyTarget(ref, color);
+    const resolves = ({ ref, color }: StoredItem) => resolve(ref, color) !== null;
+    await this.loadStoredPlaceables({
+      shards: worldShards(this.unresolved, []),
+      consists: this.unresolvedConsists,
+    });
     const placements = this.unresolved.filter(resolves);
     const consists = this.unresolvedConsists.filter((record) =>
       [record, ...(record.coupled ?? [])].every(resolves),
     );
-    if (placements.length === 0 && consists.length === 0 && notes === null) {
+    if (placements.length === 0 && consists.length === 0) {
       this.update(this.unloadedState());
       return [];
     }
-    const arrived = { shards: worldShards(placements, []), consists };
-    await this.ensureStoredPlaceables(arrived);
-    const trains = this.restoredConsists(consists, "kept");
+    const shards = worldShards(placements, []);
+    const trains = this.restoredConsists(consists, "kept", resolve);
     if (!trains.ok) return trains.issues;
-    const handles = addShards(this.world, arrived.shards, resolve);
+    const handles = addShards(this.world, shards, resolve);
     if (!handles.ok) return handles.issues;
     const fresh = new Set<PlacementHandle>(handles.value);
     const report = this.placed.addAll(
@@ -17771,6 +17801,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placed = new Set(placements);
     const trainsIn = new Set(consists);
     this.unresolved = this.unresolved.filter((record) => !placed.has(record));
+    this.annotations.unloadedArrived(this.unresolved);
     this.unresolvedConsists = [
       ...this.unresolvedConsists.filter((record) => !trainsIn.has(record)),
       ...trains.value.unresolved,
@@ -17793,15 +17824,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(delta);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
-    const noteIssues =
-      notes === null
-        ? []
-        : this.annotations.load({
-            notes: this.annotations.settled(notes.notes, this.world),
-            document: notes.document,
-            world: this.world,
-          });
-    if (noteIssues.length > 0) return noteIssues;
     this.update({
       placements: this.world.size,
       studs: this.placed.studTotals(),
@@ -17922,12 +17944,15 @@ export class Editor implements IEditor, IEditedWorld {
       unloaded: this.unloadedViews(),
     });
     this.plans.setUnloaded(this.unloadedPoints());
+    if (removedPlacement && this.annotations.unloadedRemoved(removedPlacement, this.unresolved)) {
+      this.session.notesEdited();
+    }
     this.session.unloadedRemoved(removedPlacement ? [removedPlacement] : [], removedTrackRecords);
   }
 
   private unloadedTrain(record: ConsistRecordV1): string {
     const vehicle = [record, ...(record.coupled ?? [])].find(
-      ({ ref, color }) => !this.catalog.resolveRef(ref, color),
+      ({ ref, color }) => !this.readyTarget(ref, color),
     );
     return vehicle
       ? this.unloadedWhat(vehicle)
