@@ -256,6 +256,18 @@ describe("library part search", () => {
     expect(ids("tree 6.667")).toEqual(["3471"]);
   });
 
+  it("finds a hyphenated word of a title typed as one word, as it is spelt, or as two words", () => {
+    const clip: Part = {
+      id: "2555",
+      title: "Tile  1 x  1 with Clip-On Base",
+      category: "Tile",
+      colors: [15],
+    };
+    expect(matches("clipon", [clip])).toEqual([["2555", "named", [15]]]);
+    expect(matches("clip-on", [clip])).toEqual([["2555", "named", [15]]]);
+    expect(matches("clip on", [clip])).toEqual([["2555", "named", [15]]]);
+  });
+
   it("matches part numbers, Rebrickable and BrickLink numbers and keywords, exactly or as a prefix", () => {
     expect(ids("3001")).toEqual(["3001", "3001p11"]);
     expect(ids("6141")).toEqual(["4073"]);

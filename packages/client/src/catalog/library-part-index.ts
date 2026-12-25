@@ -2,6 +2,7 @@ import type { LibraryPartList } from "@brr/catalog";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
+  joinedWords,
   normalizedSearchText,
   ownOrFiledQuality,
   phraseScore,
@@ -213,7 +214,9 @@ class LibraryPartRows {
       printedWords,
     ];
     this.parts.push(part);
-    this.titleText.push(spaced(withSpellingsAndStems(withSizeForms(ownTitle))));
+    this.titleText.push(
+      spaced(withSpellingsAndStems(withSizeForms([...ownTitle, ...joinedWords(moulded)]))),
+    );
     this.tagText.push(spaced(withSpellingsAndStems(withSizeForms(tags.flat()))));
     this.shelfText.push(spaced(withSpellingsAndStems(shelved.flat())));
     this.titlePhrase.push(spaced(ownTitle));

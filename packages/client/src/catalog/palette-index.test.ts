@@ -405,3 +405,12 @@ it("finds a part by the size with a height in its title, whole, turned or by the
   ]);
   expect(found("#1x2x5")).toEqual([]);
 });
+
+it("finds a hyphenated word of a title typed as one word, as it is spelt, or as two words", () => {
+  const pieces = new PaletteIndex([trackPiece("6072", "Train Cross-Over")]);
+  const found = (query: string) =>
+    pieces.search(LibraryQuery.parse(query), "all").map((hit) => hit.quality);
+  expect(found("crossover")).toEqual(["named"]);
+  expect(found("cross-over")).toEqual(["named"]);
+  expect(found("cross over")).toEqual(["named"]);
+});

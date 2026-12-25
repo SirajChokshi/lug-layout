@@ -229,6 +229,12 @@ describe("OmrSetIndex", () => {
     expect(found(windows, "window 1x6").sets).toEqual([["453-1", "named"]]);
   });
 
+  it("finds a hyphenated name typed as one word, as it is spelt, or as two words", () => {
+    expect(found(index, "intercity").sets).toEqual([["7740-1", "named"]]);
+    expect(found(index, "inter-city").sets).toEqual([["7740-1", "named"]]);
+    expect(found(index, "inter city").sets).toEqual([["7740-1", "named"]]);
+  });
+
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);

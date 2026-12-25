@@ -5,6 +5,7 @@ import { sizeText } from "../edit/size-labels.ts";
 import {
   asNamed,
   continuesNumber,
+  joinedWords,
   normalizedSearchText,
   qualityRank,
   scoredQuality,
@@ -414,9 +415,10 @@ export class PaletteIndex {
         ...(extra.get(entry.key) ?? []),
       ].map(searchWords);
       const spelt = named.map(withSpellings);
-      const title = withSpellingsAndStems(withSizeForms(searchWords(entry.title)));
+      const joined = joinedWords(entry.title);
+      const title = withSpellingsAndStems(withSizeForms([...searchWords(entry.title), ...joined]));
       const ownWords = [
-        ...withStems(withSizeForms(spelt.flat())),
+        ...withStems(withSizeForms([...spelt.flat(), ...joined])),
         ...(first ? sizeWords(first) : []),
       ];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
