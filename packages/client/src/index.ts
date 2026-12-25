@@ -133,6 +133,7 @@ export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.t
 export { replaceChoices } from "./edit/replace-choices.ts";
 export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
+  newVersionName,
   newWorldName,
   type ExportedWorld,
   type ModelFileInput,
