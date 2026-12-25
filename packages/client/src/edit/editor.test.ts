@@ -21759,14 +21759,20 @@ it("sizes official trains, which rest on nothing, by what they reach, and modula
   expect({ unloaded, loaded }).toEqual({ unloaded: read, loaded: read });
 }, 240_000);
 
+function importUsersBricks(
+  editor: IEditor,
+  name: string,
+  bricks: ReadonlyArray<string>,
+): Promise<string> {
+  return importUserFile(editor, name, usersBricks(name, bricks));
+}
+
 it("sizes my MILS straight by the stud field it stands on and what its pins reach, my brick by its studs and my own wagons, which rest on nothing, by what they reach, the same in the library, the held ghost and the selection", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
-  const brick = await importUserFile(
-    editor,
-    "my-brick.ldr",
-    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
+  const brick = await importUsersBricks(editor, "my-brick.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  ]);
   const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
   const listed = (item: string) => {
     const view = editor.snapshot().catalog.find((entry) => entry.id === item);
@@ -21812,17 +21818,15 @@ function startPinEditor(
   });
 }
 
+function importPinHoleModule(editor: IEditor): Promise<string> {
+  return importUserFile(editor, PIN_HOLE_MODULE, new TextEncoder().encode(PIN_HOLE_MODULE_TEXT));
+}
+
 async function groupBesideHoleModule(editor: IEditor, backend: HeadlessBackend) {
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
-  const grip = await importUserFile(
-    editor,
-    "my-grip-brick.ldr",
-    usersBricks("my-grip-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
+  const module = await importPinHoleModule(editor);
+  const grip = await importUsersBricks(editor, "my-grip-brick.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  ]);
   const place = placer(editor, backend);
   await place(module, 0, 0);
   await place(module, 2000, 0);
@@ -21902,10 +21906,15 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
 
 const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 
-async function topRankedPins(container: Container, item: string, pose: LatticePose) {
+async function heldModel(container: Container, item: string) {
   const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), item);
   const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
   const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  return { placeable, loaded, model };
+}
+
+async function topRankedPins(container: Container, item: string, pose: LatticePose) {
+  const { model } = await heldModel(container, item);
   const tops = container
     .get(HOLE_PINS)
     .pairs(model, pose)
@@ -21950,9 +21959,7 @@ function searchVerdict(choice: ReturnType<typeof placementChoice>) {
 
 async function heldSearchInputs(container: Container, item: string) {
   const catalog = container.get(PLACEABLE_CATALOG);
-  const placeable = await loadCatalogItem(catalog, item);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
-  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const { placeable, loaded, model } = await heldModel(container, item);
   const parts = catalog.parts();
   const boxes = partBoxes(placeable.partBoxes);
   return {
@@ -21978,11 +21985,7 @@ const HELD_QUERY_ID = 2 ** 30 - 1;
 
 it("the hole world takes a placed copy of my own module at every id below the one its held queries use, so a held module beside it still joins it, and refuses that id and any id that isn't a whole number below it rather than let a held module skip the copy as its own old self", async () => {
   const { editor, container } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   const holes = container.get(HOLE_PINS);
   await holes.start();
   const { model } = await heldSearchInputs(container, module);
@@ -22017,11 +22020,7 @@ it("the hole world takes a placed copy of my own module at every id below the on
 
 it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
   const { editor, backend, container } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   await placer(editor, backend)(module, 0, 0);
   const search = container.get(PLACEMENT_SEARCH);
   await container.get(HOLE_PINS).start();
@@ -22114,11 +22113,7 @@ it("a sliced assist search with hole snapping on settles where the whole search 
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   const place = placer(editor, backend);
   await place(module, 0, 0);
   await chosen(editor, module);
@@ -22187,23 +22182,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
 
 it("a group of my own models dragged by one without holes, beside a placed module whose empty Technic holes line up with another of them, offers the pins that fit those holes, and dropping the group adds them in the same undo step", async () => {
   const { editor, backend, frame } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
-  const gripFile = "my-grip-brick.ldr";
-  const grip = await importUserFile(
-    editor,
-    gripFile,
-    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
-  const place = placer(editor, backend);
-  await place(module, 0, 0);
-  await place(module, 2000, 0);
-  await place(grip, 2000, 600);
-  selectAt(editor, backend, 2000, 0);
-  toggleAt(editor, backend, [2000, 600]);
+  const { module, grip } = await groupBesideHoleModule(editor, backend);
   const selected = selectedItems(editor);
   const depth = editor.snapshot().history.undoDepth;
   backend.aim(2000, 600);
@@ -22437,7 +22416,6 @@ async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
     new TextEncoder().encode(
       layout
         .replace("0 FILE my-layout.ldr", "0 FILE my-module-and-grip.ldr")
-        .replace("1 4 0 -24 0", "1 4 0 0 0")
         .replaceAll("3701.dat", "3702.dat"),
     ),
   );
@@ -22600,11 +22578,7 @@ it("a held group whose member's connector reads throw in both the import and the
 
 it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   await placer(editor, backend)(module, 0, 0);
   await chosen(editor, module);
   backend.aim(660, 0);
@@ -22612,9 +22586,7 @@ it("offers the part listed in the most pinned inventories when several join a us
   const hint = await pinHint(editor, frame);
   const pose = (await settledHover(editor, frame))?.placement?.pose;
   if (!pose) throw new Error("the held module has no pose");
-  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), module);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
-  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const { model } = await heldModel(container, module);
   const pairs = container.get(HOLE_PINS).pairs(model, pose);
   const lines = await pinnedInventoryLines(container);
   const byLinesThenId = (run: ReadonlyArray<string>) =>
@@ -22764,24 +22736,29 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
-it("places a baseplate at once while the pin parts are still being measured, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
-  const first = await startPinEditor();
-  const module = await importUserFile(
-    first.editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
-  await placer(first.editor, first.backend)(module, 0, 0);
-  const { bytes } = await first.editor.exportWorld();
+async function startWithHeldPinPool() {
   const pinPool = Promise.withResolvers<void>();
   const engine = await layoutEngine();
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    holdPinPool(bound, engine, pinPool.promise);
+    importsInThread(bound);
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(engine);
+    const library = bound.get(LIBRARY_PART_CATALOG);
+    bound.rebind(LIBRARY_PART_CATALOG).toConstantValue({
+      load: async () => {
+        await pinPool.promise;
+        return library.load();
+      },
+    });
   });
+  return { editor, backend, pinPool };
+}
+
+it("places a baseplate at once while the pin parts are still being measured, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
+  const first = await startPinEditor();
+  const module = await importPinHoleModule(first.editor);
+  await placer(first.editor, first.backend)(module, 0, 0);
+  const { bytes } = await first.editor.exportWorld();
+  const { editor, backend, pinPool } = await startWithHeldPinPool();
   const opened = await editor.importWorld(bytes);
   const clickedWhileLoading = async (item: string, x: number, z: number) => {
     await chosen(editor, item);
@@ -22813,32 +22790,9 @@ it("places a baseplate at once while the pin parts are still being measured, whi
   });
 }, 120_000);
 
-function holdPinPool(bound: Container, engine: EngineModuleSources, measured: Promise<void>): void {
-  bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(engine);
-  const library = bound.get(LIBRARY_PART_CATALOG);
-  bound.rebind(LIBRARY_PART_CATALOG).toConstantValue({
-    load: async () => {
-      await measured;
-      return library.load();
-    },
-  });
-}
-
 async function holdingMyModuleWhileTheHoleWorldLoads() {
-  const pinPool = Promise.withResolvers<void>();
-  const engine = await layoutEngine();
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    holdPinPool(bound, engine, pinPool.promise);
-  });
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const { editor, backend, pinPool } = await startWithHeldPinPool();
+  const module = await importPinHoleModule(editor);
   await chosen(editor, module);
   const clickAt = (x: number, z: number) => {
     backend.aim(x, z);
@@ -23084,11 +23038,7 @@ it("my own track module turned so its empty Technic holes face a placed copy's e
 
 it("constructs no typed array once warm while my own module with empty Technic holes, held with the pins plugin live, counts the hole world's fresh cells pointer move by pointer move", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   await settledPlacer(editor, backend)(module, 0, 0);
   await container.get(HOLE_PINS).start();
   await chosen(editor, module);
@@ -23152,11 +23102,7 @@ it("a click queued while the parts for my own module's lined-up empty holes are 
       bound.rebind(WORLD_SESSION).toConstantValue(pinImportsThrowAfter(session, released.promise));
     },
   );
-  const module = await importUserFile(
-    editor,
-    PIN_HOLE_MODULE,
-    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-  );
+  const module = await importPinHoleModule(editor);
   const place = placer(editor, backend);
   await place(module, 0, 0);
   await container.get(HOLE_PINS).start();
@@ -23447,17 +23393,9 @@ it.each([
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies near the cursor, laying plates in the rest of them where they fit",
   async ({ hold, facing, meets, beyondReach: reached, track }) => {
-    const { editor, backend, catalog, frame } = await startEditor(
-      [GREEN_GROCER.slice("omr:".length)],
-      new BundleDirectoryFetcher(),
-      [],
-      (bound) => {
-        const loader = bound.get(PART_BUNDLE_LOADER);
-        bound
-          .rebind(MODEL_IMPORTER)
-          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-      },
-    );
+    const { editor, backend, catalog, frame } = await startConnectingEditor([
+      GREEN_GROCER.slice("omr:".length),
+    ]);
     const held = await hold(editor, catalog);
     const place = placer(editor, backend);
     for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
@@ -23779,11 +23717,9 @@ async function aimedHover(
 
 it("stacks a user's held plate on the copy its aim is refused against: aimed just past the placed copy's front edge, at the table, it would overlap that copy, so assist takes the real mate nearest in space, one plate up over the aim, not a table mate a stud away", async () => {
   const { editor, backend, frame } = await startMilsEditor();
-  const plate = await importUserFile(
-    editor,
-    MY_PLATE,
-    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
-  );
+  const plate = await importUsersBricks(editor, MY_PLATE, [
+    "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
+  ]);
   const place = placer(editor, backend);
   await place(BASEPLATE, 0, 0);
   await place(plate, MY_PLATE_AT, 0);
@@ -23825,19 +23761,13 @@ const JUMPER = "15573.dat";
 it("stacks a user's held plate or jumper two plates up on a user's two-high stack of the same part its aim is refused against, where the held part overlaps only the stack's bottom part, whose studs the top part covers: the stack's own top studs set the level", async () => {
   const stackOnto = async (heldFile: string, heldPart: string, stackFile: string) => {
     const { editor, backend, frame } = await startMilsEditor();
-    const stack = await importUserFile(
-      editor,
-      stackFile,
-      usersBricks(stackFile, [
-        `1 15 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
-        `1 4 0 -16 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
-      ]),
-    );
-    const held = await importUserFile(
-      editor,
-      heldFile,
-      usersBricks(heldFile, [`1 14 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`]),
-    );
+    const stack = await importUsersBricks(editor, stackFile, [
+      `1 15 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+      `1 4 0 -16 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+    ]);
+    const held = await importUsersBricks(editor, heldFile, [
+      `1 14 0 -8 0 1 0 0 0 1 0 0 0 1 ${heldPart}`,
+    ]);
     const place = placer(editor, backend);
     await place(BASEPLATE, 0, 0);
     await place(stack, MY_PLATE_AT, 0);
@@ -23872,12 +23802,10 @@ const MY_BRICK = "my-brick.ldr";
 it("takes the table mate a stud behind a user's brick-on-a-plate stack its aim is refused against, whichever of the stack's parts comes first in its file, rather than stacking 4 plates up on it", async () => {
   const snapAgainst = async (parts: ReadonlyArray<string>) => {
     const { editor, backend, frame } = await startMilsEditor();
-    const stack = await importUserFile(editor, MY_STACK, usersBricks(MY_STACK, parts));
-    const brick = await importUserFile(
-      editor,
-      MY_BRICK,
-      usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
-    );
+    const stack = await importUsersBricks(editor, MY_STACK, parts);
+    const brick = await importUsersBricks(editor, MY_BRICK, [
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]);
     const place = placer(editor, backend);
     await place(BASEPLATE, 0, 0);
     await place(stack, MY_PLATE_AT, 0);
@@ -23903,72 +23831,50 @@ it("takes the table mate a stud behind a user's brick-on-a-plate stack its aim i
 
 const MY_STEP = "my-brick-and-plate-step.ldr";
 const MY_STEPS_PLATE_AT = MY_PLATE_AT + STUD_LDU;
-
-it("stacks a user's held plate one plate up on the plate end of a user's brick-and-plate step its aim is refused against: the stud tops of the step's second part, not its first, set the level, and the stack is nearer than a table mate", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const step = await importUserFile(
-    editor,
-    MY_STEP,
-    usersBricks(MY_STEP, [
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
-      "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
-    ]),
-  );
-  const plate = await importUserFile(
-    editor,
-    MY_PLATE,
-    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
-  );
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(step, MY_PLATE_AT, 0);
-  await chosen(editor, plate);
-
-  expect(
-    await aimedHover(
-      editor,
-      backend,
-      frame,
-      "assist",
-      MY_STEPS_PLATE_AT,
-      JUST_PAST_THE_FRONT_EDGE_LDU,
-    ),
-  ).toEqual({
-    pose: { x: MY_STEPS_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
-    accepted: true,
-    joints: 2,
-    hits: false,
-  });
-}, 240_000);
-
 const MY_PLACED_BRICK = "my-placed-brick.ldr";
 
-it("takes the table mate a stud behind a user's single brick its aim is refused against rather than stacking 3 plates up on it", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const placedBrick = await importUserFile(
-    editor,
-    MY_PLACED_BRICK,
-    usersBricks(MY_PLACED_BRICK, ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
-  );
-  const held = await importUserFile(
-    editor,
-    MY_BRICK,
-    usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
-  );
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(placedBrick, MY_PLATE_AT, 0);
-  await chosen(editor, held);
+it.each([
+  [
+    "stacks a user's held plate one plate up on the plate end of a user's brick-and-plate step its aim is refused against: the stud tops of the step's second part, not its first, set the level, and the stack is nearer than a table mate",
+    {
+      placed: {
+        file: MY_STEP,
+        bricks: [
+          "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
+          "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
+        ],
+      },
+      held: { file: MY_PLATE, bricks: ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"] },
+      aimX: MY_STEPS_PLATE_AT,
+      pose: { x: MY_STEPS_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
+    },
+  ],
+  [
+    "takes the table mate a stud behind a user's single brick its aim is refused against rather than stacking 3 plates up on it",
+    {
+      placed: { file: MY_PLACED_BRICK, bricks: ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"] },
+      held: { file: MY_BRICK, bricks: ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"] },
+      aimX: MY_PLATE_AT,
+      pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
+    },
+  ],
+] as const)(
+  "%s",
+  async (_title, { placed, held, aimX, pose }) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const standing = await importUsersBricks(editor, placed.file, placed.bricks);
+    const inHand = await importUsersBricks(editor, held.file, held.bricks);
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(standing, MY_PLATE_AT, 0);
+    await chosen(editor, inHand);
 
-  expect(
-    await aimedHover(editor, backend, frame, "assist", MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU),
-  ).toEqual({
-    pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
-    accepted: true,
-    joints: 2,
-    hits: false,
-  });
-}, 240_000);
+    expect(
+      await aimedHover(editor, backend, frame, "assist", aimX, JUST_PAST_THE_FRONT_EDGE_LDU),
+    ).toEqual({ pose, accepted: true, joints: 2, hits: false });
+  },
+  240_000,
+);
 
 const MY_LEDGE = "my-tile-and-plate-ledge.ldr";
 const MY_LEDGE_AT = 80;
@@ -23976,19 +23882,13 @@ const MY_ONE_BY_ONE = "my-one-by-one-plate.ldr";
 
 it("ranks an aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and rests loose on the tile's flat top, takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
   const { editor, backend, frame } = await startMilsEditor();
-  const ledge = await importUserFile(
-    editor,
-    MY_LEDGE,
-    usersBricks(MY_LEDGE, [
-      "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
-      "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat",
-    ]),
-  );
-  const held = await importUserFile(
-    editor,
-    MY_ONE_BY_ONE,
-    usersBricks(MY_ONE_BY_ONE, ["1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
-  );
+  const ledge = await importUsersBricks(editor, MY_LEDGE, [
+    "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+    "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat",
+  ]);
+  const held = await importUsersBricks(editor, MY_ONE_BY_ONE, [
+    "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+  ]);
   const place = placer(editor, backend);
   await place(BASEPLATE, 0, 0);
   await place(ledge, MY_LEDGE_AT, 0);
@@ -24023,21 +23923,15 @@ const MY_SHELF = "my-shelf-plate.ldr";
 
 it("takes the table mate a stud beside the aim when a user's held 1 x 1 plate is aimed at the table against a user's 1 x 1 x 5 brick, rather than the top of a user's 1 x 1 plate 2 studs away", async () => {
   const { editor, backend, frame } = await startMilsEditor();
-  const tall = await importUserFile(
-    editor,
-    MY_TALL_BRICK,
-    usersBricks(MY_TALL_BRICK, ["1 15 0 -120 0 1 0 0 0 1 0 0 0 1 2453b.dat"]),
-  );
-  const shelf = await importUserFile(
-    editor,
-    MY_SHELF,
-    usersBricks(MY_SHELF, ["1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
-  );
-  const held = await importUserFile(
-    editor,
-    MY_ONE_BY_ONE,
-    usersBricks(MY_ONE_BY_ONE, ["1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"]),
-  );
+  const tall = await importUsersBricks(editor, MY_TALL_BRICK, [
+    "1 15 0 -120 0 1 0 0 0 1 0 0 0 1 2453b.dat",
+  ]);
+  const shelf = await importUsersBricks(editor, MY_SHELF, [
+    "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+  ]);
+  const held = await importUsersBricks(editor, MY_ONE_BY_ONE, [
+    "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat",
+  ]);
   const place = placer(editor, backend);
   await place(BASEPLATE, 0, 0);
   await place(tall, MY_TALL_BRICK_AT, 0);
@@ -24078,22 +23972,14 @@ const MY_POST_AT = 80;
 
 it("takes the table mate a stud beside the aim when a user's held 1 x 1 brick with a 1 x 2 plate overhanging its front is aimed so only the overhang runs into a user's post a brick and a plate high, rather than lifting the whole model onto the post", async () => {
   const { editor, backend, frame } = await startMilsEditor();
-  const post = await importUserFile(
-    editor,
-    MY_POST,
-    usersBricks(MY_POST, [
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
-      "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 3024.dat",
-    ]),
-  );
-  const awning = await importUserFile(
-    editor,
-    MY_AWNING,
-    usersBricks(MY_AWNING, [
-      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
-      "1 14 0 -32 10 0 0 1 0 1 0 -1 0 0 3023.dat",
-    ]),
-  );
+  const post = await importUsersBricks(editor, MY_POST, [
+    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 3024.dat",
+  ]);
+  const awning = await importUsersBricks(editor, MY_AWNING, [
+    "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    "1 14 0 -32 10 0 0 1 0 1 0 -1 0 0 3023.dat",
+  ]);
   const place = placer(editor, backend);
   await place(BASEPLATE, 0, 0);
   await place(post, MY_POST_AT, 0);
