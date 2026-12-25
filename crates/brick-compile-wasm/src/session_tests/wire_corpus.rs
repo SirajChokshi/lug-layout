@@ -666,6 +666,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(read.status(), "read", "{}", read.header);
     corpus.record("read-model", &compiler, &read);
+    flexible_paths(corpus, inputs);
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
@@ -681,6 +682,72 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
         "read-model-damaged",
         "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
     );
+}
+
+const FLEXIBLE_MODEL: &str = "0 FILE corpus-yard.ldr
+0 Corpus yard with LDCad paths
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 corpus-hose.ldr
+1 0 0 0 80 1 0 0 0 1 0 0 0 1 corpus-cable.ldr
+0 FILE corpus-hose.ldr
+0 Corpus hose
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRigid3mmHoseSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 FILE corpus-cable.ldr
+0 Corpus cable drawn by its builder
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcTechFlexSysCableSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD GENERATED [generator=LDCad 1.6c]
+4 16 0 -2 -2 0 -2 2 120 -2 2 120 -2 -2
+";
+
+fn flexible_paths(corpus: &mut Corpus, inputs: &Inputs) {
+    let donors = json_file("crates/brick-compile-cli/flexible-donors.json");
+    let hose = FLEXIBLE_MODEL
+        .split_once("0 FILE corpus-hose.ldr\n")
+        .and_then(|(_, rest)| rest.split_once("0 FILE corpus-cable.ldr\n"))
+        .map(|(hose, _)| hose)
+        .expect("the corpus hose section");
+    let mut compiler = inputs
+        .compiler()
+        .with_file("parts/corpus-hose.ldr", hose)
+        .with_flexible_donors(donors);
+    let read = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let lsynth = read.header["lsynth"]
+        .as_array()
+        .expect("the read model lists its lsynth elements");
+    assert_eq!(lsynth.len(), 2, "{}", read.header);
+    assert_eq!(lsynth[0]["unverified"], true, "{}", read.header);
+    corpus.record("read-model-flexible-donors", &compiler, &read);
+    let compiled = compiler.served(
+        &json!({
+            "op": "compile",
+            "lod": "standard",
+            "studPrimitives": stud_primitives(),
+            "unofficialAllowlist": ["parts/corpus-hose.ldr"],
+            "connectors": inputs.connectors(&[]),
+            "parts": ["corpus-hose.ldr"],
+            "inlineChecks": [],
+            "records": true,
+        }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
+    assert_eq!(
+        compiled.header["parts"][0]["status"], "compiled",
+        "{}",
+        compiled.header
+    );
+    corpus.record("compile-flexible-donors", &compiler, &compiled);
 }
 
 fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
