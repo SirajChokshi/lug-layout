@@ -18859,8 +18859,7 @@ async function checkingImport(
   const importer = new GatedModelImporter();
   const started = await startEditor(models, fetcher, [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-    importer.passOthersTo(gated, new InThreadModelImporter(loader, records));
+    importer.passOthersTo(gated, new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
   });
   const { container, editor } = started;
