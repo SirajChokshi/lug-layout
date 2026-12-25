@@ -24,6 +24,8 @@ const kernel = new LayoutKernel(
   ),
 );
 
+const simEngine = new WebAssembly.Module(await engineModuleBytes("sim"));
+
 const STRAIGHT_STUDS = 16n;
 const PIECES = 6;
 const TICK_MS = 1000 / 60;
@@ -125,7 +127,7 @@ function settle(): Promise<void> {
 
 it("streams fixed ticks over the port", async () => {
   const { client, clock, frames } = connect();
-  const loaded = await client.request({ kind: "load", load: straightLine() });
+  const loaded = await client.request({ kind: "load", load: straightLine(), engine: simEngine });
   expect(loaded.kind).toBe("loaded");
   const throttled = await client.request({
     kind: "command",

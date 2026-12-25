@@ -7,6 +7,7 @@ import {
   closeDrawers,
   showDrawer,
   startEmpty,
+  serveLdrawLibrary,
 } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -127,6 +128,7 @@ async function openEditor(page: Page, starter: string | null = null): Promise<vo
     await startEmpty(page);
     return;
   }
+  await serveLdrawLibrary(page.context());
   await page.locator(`.welcome [data-starter="${starter}"]`).click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
 }
@@ -828,6 +830,7 @@ for (const pointer of POINTERS) {
         page,
       }) => {
         const editor = await EditorPage.open(page);
+        await editor.serveLdrawLibrary();
         for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
         await page.keyboard.press("p");
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");

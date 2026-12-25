@@ -24,4 +24,4 @@ description: Add an Inversify-wired application service (interface, typed symbol
    - Test engine behavior directly.
    - Test service wiring by loading the real modules, overriding boundary tokens with fakes, and resolving by token.
    - If there's a proxy, add one round-trip test over an in-process `MessageChannel`. Don't repeat the engine's assertions at the proxy layer.
-8. `pnpm check` is green.
+8. `pnpm verify` passes.

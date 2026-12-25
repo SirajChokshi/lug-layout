@@ -13,7 +13,7 @@ const LOADED = 3;
 const FAILED = 4;
 const ABSENT = 5;
 const PROVIDED = 6;
-const HELD_STALL_MS = 2000;
+const HELD_STALL_MS = 250;
 const NO_INDICES = new Uint32Array(0);
 
 type HoldStep = 1 | -1;
