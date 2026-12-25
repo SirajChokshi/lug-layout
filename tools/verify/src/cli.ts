@@ -1,14 +1,23 @@
 import { readFileSync } from "node:fs";
 import { argv, env, exit, stderr, stdout } from "node:process";
 import { creditProblems } from "./attribution.ts";
-import { changeBetween, commitsBetween, git, isAncestor, succeeds, treeOf } from "./git.ts";
+import {
+  changeBetween,
+  commitsBetween,
+  git,
+  inputHashes,
+  isAncestor,
+  succeeds,
+  treeOf,
+} from "./git.ts";
 import {
   latestCheck,
+  merge,
   newestFinishedMainCheck,
   openPullRequestOf,
   pullRequest,
   setBody,
-  squash,
+  type MergeMethod,
   type PullRequest,
 } from "./github.ts";
 import { problems, readReport, withReport, type Report } from "./report.ts";
@@ -57,11 +66,12 @@ async function run(post: boolean): Promise<void> {
   const change = changeBetween(base, head);
   const steps = stepsFor(change);
   const tree = treeOf(head);
-  const results = await runSteps(steps, `${tree}-${base}`);
+  const inputsOf = inputHashes(head);
+  const results = await runSteps(steps, head, inputsOf);
   refuseDirty("after the run");
   refuseUnless(git("rev-parse", "HEAD") === head, "HEAD moved during the run");
-  const report: Report = { version: 1, head, tree, base, steps: results };
-  const found = problems(report, { head, tree, base, steps });
+  const report: Report = { version: 2, head, tree, base, steps: results };
+  const found = problems(report, { head, tree, base, steps, inputsOf });
   refuseUnless(found.length === 0, found.join("\n"));
   stdout.write(`${head} passed ${results.length} steps\n`);
   if (!post || pull === undefined) return;
@@ -87,7 +97,13 @@ function check(eventFile: string): void {
   const base = git("merge-base", `origin/${pull.base.ref}`, head);
   refuseClaudeCredit(base, head);
   const change = changeBetween(base, head);
-  const expected = { head, base, tree: treeOf(head), steps: stepsFor(change) };
+  const expected = {
+    head,
+    base,
+    tree: treeOf(head),
+    steps: stepsFor(change),
+    inputsOf: inputHashes(head),
+  };
   const found = problems(report, expected);
   refuseUnless(found.length === 0, `${found.join("\n")}\nRun \`pnpm verify\` again.`);
   stdout.write(`${head} passed all ${expected.steps.length} steps its change needs\n`);
@@ -119,7 +135,7 @@ function tryWithMain(mainTip: string): void {
   }
 }
 
-function land(number: number, fixesMain: boolean): void {
+function land(number: number, fixesMain: boolean, method: MergeMethod): void {
   const pull = pullRequest(number);
   refuseUnless(pull.state === "open" && !pull.draft, `#${number} isn't open and ready`);
   refuseUnless(pull.base.ref === MAIN, `#${number} targets ${pull.base.ref}, not ${MAIN}`);
@@ -138,7 +154,7 @@ function land(number: number, fixesMain: boolean): void {
     .toReversed()
     .map((commit) => commit.message)
     .join("\n\n");
-  squash(number, pull.head.sha, pull.title, message);
+  merge(number, pull.head.sha, method, pull.title, message);
   stdout.write(`landed #${number}\n`);
 }
 
@@ -147,8 +163,13 @@ async function main(): Promise<void> {
   if (command === "run") return run(!args.includes("--no-post"));
   if (command === "check") return check(env["GITHUB_EVENT_PATH"] ?? "");
   const number = Number(args.find((arg) => /^\d+$/.test(arg)));
-  if (command === "land" && number > 0) return land(number, args.includes("--fixes-main"));
-  throw new Error("usage: cli.ts run [--no-post] | check | land <pull request> [--fixes-main]");
+  if (command === "land" && number > 0) {
+    const method = args.includes("--keep-commits") ? "merge" : "squash";
+    return land(number, args.includes("--fixes-main"), method);
+  }
+  throw new Error(
+    "usage: cli.ts run [--no-post] | check | land <pull request> [--fixes-main] [--keep-commits]",
+  );
 }
 
 try {

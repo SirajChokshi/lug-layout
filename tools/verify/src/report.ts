@@ -5,10 +5,12 @@ export interface StepResult {
   readonly command: string;
   readonly exitCode: number;
   readonly seconds: number;
+  readonly inputs: string;
+  readonly ranOn: string;
 }
 
 export interface Report {
-  readonly version: 1;
+  readonly version: 2;
   readonly head: string;
   readonly tree: string;
   readonly base: string;
@@ -20,6 +22,7 @@ export interface Expected {
   readonly tree: string;
   readonly base: string;
   readonly steps: ReadonlyArray<Step>;
+  readonly inputsOf: (step: Step) => string;
 }
 
 const START = "<!-- verify-report:start -->";
@@ -36,14 +39,16 @@ function isStepResult(value: unknown): value is StepResult {
     typeof value["id"] === "string" &&
     typeof value["command"] === "string" &&
     Number.isInteger(value["exitCode"]) &&
-    typeof value["seconds"] === "number"
+    typeof value["seconds"] === "number" &&
+    typeof value["inputs"] === "string" &&
+    typeof value["ranOn"] === "string"
   );
 }
 
 function isReport(value: unknown): value is Report {
   return (
     isRecord(value) &&
-    value["version"] === 1 &&
+    value["version"] === 2 &&
     typeof value["head"] === "string" &&
     typeof value["tree"] === "string" &&
     typeof value["base"] === "string" &&
@@ -66,9 +71,11 @@ export function withReport(
   report: Report,
   leftToMain: ReadonlyArray<string>,
 ): string {
-  const seconds = report.steps.reduce((sum, step) => sum + step.seconds, 0);
+  const ranHere = report.steps.filter(({ ranOn }) => ranOn === report.head);
+  const seconds = ranHere.reduce((sum, step) => sum + step.seconds, 0);
   const rows = report.steps.map(
-    ({ id, command, seconds: took }) => `| ${id} | \`${command}\` | ${Math.round(took)} s |`,
+    ({ id, command, seconds: took, ranOn }) =>
+      `| ${id} | \`${command}\` | ${Math.round(took)} s | ${ranOn === report.head ? "" : `reused from ${ranOn.slice(0, 12)}, same inputs`} |`,
   );
   const later =
     leftToMain.length === 0
@@ -80,13 +87,13 @@ export function withReport(
     START,
     `### Verified on the author's machine`,
     "",
-    `Commit \`${report.head.slice(0, 12)}\` on base \`${report.base.slice(0, 12)}\`: ${report.steps.length} steps passed in ${Math.round(seconds / 60)} min of step time.`,
+    `Commit \`${report.head.slice(0, 12)}\` on base \`${report.base.slice(0, 12)}\`: ${report.steps.length} steps passed, ${ranHere.length} run on this commit in ${Math.round(seconds / 60)} min of step time and ${report.steps.length - ranHere.length} reused from an earlier commit with the same inputs.`,
     "",
     ...later,
     "<details><summary>Steps</summary>",
     "",
-    "| Step | Command | Time |",
-    "| --- | --- | --- |",
+    "| Step | Command | Time | |",
+    "| --- | --- | --- | --- |",
     ...rows,
     "",
     "</details>",
@@ -125,11 +132,14 @@ export function problems(report: Report, expected: Expected): ReadonlyArray<stri
     if (step.exitCode !== 0) found.push(`${step.id} exited with ${step.exitCode}`);
   }
   const wanted = new Set(expected.steps.map(({ id }) => id));
-  for (const { id, command } of expected.steps) {
+  for (const step of expected.steps) {
+    const { id, command } = step;
     const result = results.get(id);
     if (result === undefined) found.push(`${id} was not run`);
     else if (result.command !== command) {
       found.push(`${id} ran \`${result.command}\`, not \`${command}\``);
+    } else if (result.inputs !== expected.inputsOf(step)) {
+      found.push(`${id} ran on other inputs than this commit's`);
     }
   }
   for (const id of results.keys()) {

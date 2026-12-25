@@ -54,10 +54,18 @@ export function setBody(number: number, body: string): void {
   send("PATCH", `pulls/${number}`, { body });
 }
 
-export function squash(number: number, sha: string, title: string, message: string): void {
+export type MergeMethod = "squash" | "merge";
+
+export function merge(
+  number: number,
+  sha: string,
+  method: MergeMethod,
+  title: string,
+  message: string,
+): void {
   send("PUT", `pulls/${number}/merge`, {
     sha,
-    merge_method: "squash",
+    merge_method: method,
     commit_title: `${title} (#${number})`,
     commit_message: message,
   });
