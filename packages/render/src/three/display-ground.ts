@@ -500,9 +500,12 @@ export class DisplayGround {
     this.gridShown.value = settings.grid ? 1 : 0;
   }
 
-  showExtent(holding: boolean): void {
+  showExtent(holding: boolean): boolean {
     this.holding = holding;
-    this.extent.visible = this.table.visible && holding;
+    const shown = this.table.visible && holding;
+    if (shown === this.extent.visible) return false;
+    this.extent.visible = shown;
+    return true;
   }
 
   limitUnderlay(gpuMaxTexels: number): void {
