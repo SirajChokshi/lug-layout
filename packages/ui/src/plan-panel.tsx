@@ -1641,7 +1641,7 @@ function NotMadeChecks({
   );
 }
 
-function verdictClass(verdict: PlanVerdict): string {
+export function verdictClass(verdict: PlanVerdict): string {
   switch (verdict.kind) {
     case "buildable":
       return "plan-ok";

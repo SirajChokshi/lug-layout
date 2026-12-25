@@ -10,32 +10,13 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, type RefObject } from "react";
-import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, verdictClass, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-function verdictClass(verdict: PlanVerdict): string {
-  switch (verdict.kind) {
-    case "buildable":
-      return "plan-ok";
-    case "waiting":
-      return verdict.tally.errors + verdict.tally.warnings === 0
-        ? "plan-unchecked"
-        : "plan-warnings";
-    case "toFix":
-      return verdict.tally.errors > 0 ? "plan-errors" : "plan-warnings";
-    case "unchecked":
-      return "plan-errors";
-    default: {
-      const unhandled: never = verdict;
-      throw new Error(`unhandled verdict ${String(unhandled)}`);
-    }
-  }
 }
 
 function shortVerdict(verdict: PlanVerdict): string {
