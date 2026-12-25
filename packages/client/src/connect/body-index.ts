@@ -68,28 +68,6 @@ export class LazyHeld implements HeldCells {
   }
 }
 
-export class PartlyPosedHeld implements HeldCells {
-  local: CellVolumes;
-  private readonly at = { x: 0, z: 0, yPlates: 0, rot: 0 };
-
-  constructor(readonly posed: PosedCells) {
-    this.local = posed;
-  }
-
-  get pose(): LatticePose {
-    return this.at;
-  }
-
-  as(local: CellVolumes, pose: LatticePose): this {
-    this.local = local;
-    this.at.x = pose.x;
-    this.at.z = pose.z;
-    this.at.yPlates = pose.yPlates;
-    this.at.rot = pose.rot;
-    return this;
-  }
-}
-
 export class BodyIndex implements IBodyIndex {
   private installed: KernelBodyIndex | null = null;
 
