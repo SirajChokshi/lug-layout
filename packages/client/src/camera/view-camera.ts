@@ -666,6 +666,12 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
+  fitAllAtOnce(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
+    this.fitAll(boxes);
+    this.land();
+  }
+
   frameBoxes(boxes: Float64Array): void {
     if (boxes.length < BOX_FLOATS) return;
     if (!this.tweening) this.to.copy(this.pose);
@@ -814,9 +820,13 @@ export class ViewCamera {
     pose.yaw = from.yaw + (to.yaw - from.yaw) * k;
     pose.pitch = from.pitch + (to.pitch - from.pitch) * k;
     if (t < 1) return;
+    this.land();
+  }
+
+  private land(): void {
     this.tweening = false;
-    pose.copy(to);
-    if (!Number.isNaN(this.landingYaw)) pose.yaw = this.landingYaw;
+    this.pose.copy(this.to);
+    if (!Number.isNaN(this.landingYaw)) this.pose.yaw = this.landingYaw;
     this.landingYaw = Number.NaN;
     if (this.mode === "plan") this.orthographic = true;
   }
