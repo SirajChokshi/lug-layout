@@ -808,6 +808,11 @@ function skippedModelsText(name: string, refusals: ReadonlyArray<string>): strin
   return `"${name}" opened without some of its models: ${refusals.join("; ")}. They stay in the world, and what they place is listed as not loaded in the World section.`;
 }
 
+function lostModelsText(name: string, count: number): string {
+  const [models, them] = count === 1 ? ["1 model", "it"] : [`${count} models`, "them"];
+  return `"${name}" keeps ${models} it doesn't place, whose file this browser no longer has, so Your models opened without ${them}. Import the file again to bring ${them} back.`;
+}
+
 function unshownUnderlayText(name: string, error: unknown): string {
   return `"${name}" opened without its floor plan: ${errorText(error)}. Add the image again to show it.`;
 }
@@ -2582,8 +2587,8 @@ export class WorldSession implements IWorldSession {
     this.openingModels = opened;
     this.update({ opening: opened.view() });
     this.modelsIn = this.inFileQueue(() =>
-      this.finishOpening(opened, manifest, importing, !inTime, () =>
-        this.ensureImports(
+      this.finishOpening(opened, manifest, importing, !inTime, async () => {
+        const numbered = await this.ensureImports(
           {
             shards: [],
             consists: [],
@@ -2592,8 +2597,13 @@ export class WorldSession implements IWorldSession {
           fileOf,
           kept,
           settle,
-        ),
-      ).catch((error: unknown) => {
+        );
+        const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
+        if (lost > 0 && this.openingModels === opened) {
+          this.warnWhileOpen(lostModelsText(manifest.name, lost));
+        }
+        return numbered;
+      }).catch((error: unknown) => {
         if (this.openingModels === opened) {
           this.openUnfinished(unfinishedOpenText(manifest.name, error));
         }

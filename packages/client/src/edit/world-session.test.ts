@@ -5019,6 +5019,31 @@ describe("worlds and models left unreachable", () => {
     expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
   });
 
+  it.each([
+    { stored: false, warnings: [expect.stringContaining("whose file this browser no longer has")] },
+    { stored: true, warnings: [] },
+  ])(
+    "says so when a world opens without a model it keeps but doesn't place, only when the model's file is gone (stored: $stored)",
+    async ({ stored, warnings }) => {
+      const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+      const shed = await customModel("my-shed.ldr", 4);
+      if (stored) await repository.putImportedFiles([{ ...shed, number: 1 }]);
+      const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+      const { id } = await repository.create(
+        { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+        [],
+        [],
+      );
+
+      const opened = await session.openWorld(id);
+
+      expect({ opened, warnings: session.view().storageWarnings }).toEqual({
+        opened: true,
+        warnings,
+      });
+    },
+  );
+
   it("imports a world with a model this app can't place any more, and keeps the model's file", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
