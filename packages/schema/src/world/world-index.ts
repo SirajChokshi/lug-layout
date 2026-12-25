@@ -1,17 +1,14 @@
 import * as v from "valibot";
 import { Count, FiniteNumber, WorldName, strictMessage } from "./fields.ts";
 
-export const WorldIndexEntry = v.strictObject(
-  {
-    id: v.pipe(v.string(), v.minLength(1, "is empty")),
-    name: v.string(),
-    placements: Count,
-    track: Count,
-    shards: Count,
-    savedAt: FiniteNumber,
-  },
-  strictMessage,
-);
+export const WorldIndexEntry = v.object({
+  id: v.pipe(v.string(), v.minLength(1, "is empty")),
+  name: v.string(),
+  placements: Count,
+  track: Count,
+  shards: Count,
+  savedAt: FiniteNumber,
+});
 export type WorldIndexEntry = v.InferOutput<typeof WorldIndexEntry>;
 
 export const WorldVersionEntry = v.strictObject(

@@ -65,6 +65,7 @@ export interface ModelRead {
   readonly parts: ReadonlyArray<string>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly damagedLines: ReadonlyArray<number>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly instancePart: Uint32Array;
   readonly instanceColor: Uint32Array;
@@ -479,6 +480,7 @@ export class BrickCompiler {
     for (const [name, bytes] of Object.entries(segments)) ranges[name] = payload.add(bytes);
     const delta = library === null ? null : this.libraryDelta(library, payload);
     const shelved = records === null ? null : this.recordDelta(records, payload);
+    if (records !== null) this.sentRecords.clear();
     const reply = this.reactor.call(
       payload.frame({
         request,
@@ -490,10 +492,7 @@ export class BrickCompiler {
     const response = answered(reply);
     for (const path of delta?.files ?? []) this.sentFiles.add(path);
     for (const path of delta?.absent ?? []) this.sentAbsent.add(path);
-    if (records !== null) {
-      this.sentRecords.clear();
-      for (const reference of records.files.keys()) this.sentRecords.add(reference);
-    }
+    for (const reference of records?.files.keys() ?? []) this.sentRecords.add(reference);
     return { reply, response };
   }
 
@@ -554,6 +553,7 @@ export class BrickCompiler {
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
+      damagedLines: read.damagedLines,
       fileColors: read.fileColors,
       instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
       instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),
