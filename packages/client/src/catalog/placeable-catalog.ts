@@ -121,6 +121,7 @@ import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.t
 import type { RoadSurfaces } from "../layout/kernel-roads.ts";
 import { LAYOUT_KERNEL_INSTALLER, MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
+import { importGaps, type ImportGap } from "../bom/import-gaps.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
@@ -341,6 +342,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
+  importGaps(placeable: Placeable): ReadonlyArray<ImportGap>;
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
@@ -766,6 +768,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
+  private readonly importGapsById = new Map<string, ReadonlyArray<ImportGap>>();
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
@@ -1503,6 +1506,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
+    this.importGapsById.set(added.placeable.id, importGaps(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
     return {
       ...reports,
@@ -1740,6 +1744,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       instanceReference: result.instanceReference,
     };
     this.importPartsById.set(pending.id, importPartCredits(result.report));
+    this.importGapsById.set(pending.id, importGaps(result.report));
     this.lsynthById.set(pending.id, result.lsynth);
     const { bake } = result;
     if (!bake) {
@@ -1861,6 +1866,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
     return this.lsynthById.get(placeable.id) ?? [];
+  }
+
+  importGaps(placeable: Placeable): ReadonlyArray<ImportGap> {
+    return this.importGapsById.get(placeable.id) ?? [];
   }
 
   shortName(placeable: Placeable): string {
@@ -2046,6 +2055,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.bakes.set(placeable.id, remapped);
     this.importedTracks.set(placeable, result.track);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
+    if (kept === NO_NODE) this.importGapsById.set(placeable.id, importGaps(result.report));
+    this.lsynthById.set(placeable.id, result.lsynth);
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
     const pieceSlot = placeableSlot(

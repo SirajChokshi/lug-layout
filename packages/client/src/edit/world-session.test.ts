@@ -61,9 +61,11 @@ import {
   type IAssetCache,
   type IWorldRepository,
   type IWorldSaves,
+  type ImportName,
   type LibraryImport,
   type PersistentStorage,
   type StoredImport,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -528,16 +530,24 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.imports.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.imports.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.imports.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 
   async shardFiles(): Promise<never[]> {
@@ -3652,6 +3662,7 @@ describe("plan files", () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
     const files = await Promise.all([
       customModel("my-station.mpd", 20_000),
       customModel("my-module.ldr", 9_000),
@@ -3693,6 +3704,47 @@ describe("plan files", () => {
       ],
       storedAsCarried: files.map((file) => file.bytes),
       storedBufferBytes: files.map((file) => file.bytes.byteLength),
+    });
+  });
+
+  it("keeps the name and number this device gave a model file when an opened plan carries that file again, under the same name or another, and numbers a file it hasn't seen after them, all over one connection", async () => {
+    const indexedDb = new CountingIndexedDb();
+    const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
+    const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+    const [station, yard, depot, unseen] = await Promise.all([
+      customModel("my-module.ldr", 3),
+      customModel("my-module.ldr", 4),
+      customModel("my-depot.ldr", 5),
+      customModel("my-module.ldr", 6),
+    ]);
+    await repository.putImportedFiles([
+      { ...station, number: 1 },
+      { ...yard, number: 2 },
+      { ...depot, number: 1 },
+    ]);
+    const carried = [yard, { ...depot, name: "adas-depot.ldr" }, unseen];
+
+    const importOpensBefore = indexedDb.opens(IMPORT_DATABASE);
+    const opened = await session.openPlan({
+      name: "my-plan.brrplan.zip",
+      bytes: repository.packPlanArchive(planCarrying(carried)),
+    });
+    const importOpensToLookUp = edited.importOpensWhenPlaced - importOpensBefore;
+    const stored = await Promise.all(
+      [station, yard, depot, unseen].map((file) => repository.importedFile(file.sha256)),
+    );
+
+    expect({
+      opened,
+      fileError: session.view().fileError,
+      importOpensToLookUp,
+      numbered: stored.map((file) => `${file?.name} ${file?.number}`),
+    }).toEqual({
+      opened: true,
+      fileError: null,
+      importOpensToLookUp: 1,
+      numbered: ["my-module.ldr 1", "my-module.ldr 2", "my-depot.ldr 1", "my-module.ldr 3"],
     });
   });
 
@@ -4667,11 +4719,56 @@ describe("kits", () => {
     await Promise.all([importing, saving]);
     await vi.waitFor(async () =>
       expect(
-        (await repository.importNumbers([MY_SIGNAL_HUT.name])).get(MY_SIGNAL_HUT.name),
+        (await repository.importNames([{ sha256: "", name: MY_SIGNAL_HUT.name }])).taken.get(
+          MY_SIGNAL_HUT.name,
+        ),
       ).toHaveLength(1),
     );
 
     expect(session.view().fileNote).toBe(LEFT_BEHIND);
+  });
+
+  it("places a member's world added as a club kit when that world also keeps a model it never placed: the placed model's file is stored with no warning, and the unplaced one stays out of the library", async () => {
+    const edited = new PlanOpeningWorld(() => 0);
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const [station, wall] = await Promise.all([
+      customModel("my-station.ldr", 3),
+      customModel("my-wall.ldr", 4),
+    ]);
+    const shards = worldShards(
+      [{ ref: importRef(station.sha256), color: 0, x: 0, z: 0, yPlates: 0, rot: 0 }],
+      [],
+    );
+    const membersWorld = repository.packArchive({
+      manifest: worldManifest(
+        { ...SHOW, name: "Ada's world", models: [station.sha256, wall.sha256].toSorted() },
+        shards.map(shardEntry),
+      ),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [station, wall],
+    });
+
+    const added = await session.addKitFile(membersWorld);
+    const [kit] = session.view().kits;
+    const placed = kit ? await session.placeKit(kit.id) : false;
+
+    expect({
+      added,
+      placed,
+      error: session.view().fileError,
+      held: edited.heldKits.map(({ name }) => name),
+      stationStored: (await repository.importedFile(station.sha256))?.name,
+      wallStored: (await repository.importedFile(wall.sha256))?.name,
+    }).toEqual({
+      added: true,
+      placed: true,
+      error: null,
+      held: ["Ada's world"],
+      stationStored: "my-station.ldr",
+      wallStored: undefined,
+    });
   });
 
   it("refuses to place a kit whose stored copy was damaged, saying the file is damaged and to copy it again, and holds nothing", async () => {
@@ -5082,5 +5179,65 @@ describe("worlds and models left unreachable", () => {
 
     expect(await importing).toMatchObject({ kind: "added" });
     expect(whileImporting).toBe(1);
+  });
+
+  it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    const landing = Promise.withResolvers<void>();
+    const readArchive = repository.readArchive.bind(repository);
+    vi.spyOn(repository, "readArchive").mockImplementation(async (input) => {
+      await landing.promise;
+      return readArchive(input);
+    });
+    const storedPlacements = async () => {
+      const stored = await repository.read(id);
+      return stored.ok ? stored.value.manifest.placements : null;
+    };
+    const importing = session.importWorld(bytes);
+    await vi.waitFor(() => expect(repository.readArchive).toHaveBeenCalled());
+
+    session.placementsEdited(edited.place(1));
+    const whileReading = await vi
+      .waitFor(async () => expect(await storedPlacements()).toBe(2))
+      .then(storedPlacements, storedPlacements);
+    landing.resolve();
+
+    expect(await importing).toBe(true);
+    expect(session.view().world?.id).not.toBe(id);
+    expect({ whileReading, after: await storedPlacements() }).toEqual({
+      whileReading: 2,
+      after: 2,
+    });
+  });
+
+  it("says it's saving, not saved, while an edit waits behind another file action", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const landing = Promise.withResolvers<void>();
+    const list = repository.list.bind(repository);
+    vi.spyOn(repository, "list").mockImplementation(async () => {
+      await landing.promise;
+      return list();
+    });
+    const { bytes } = await shedArchive(repository);
+    const importing = session.importWorld(bytes);
+    await vi.waitFor(() => expect(repository.list).toHaveBeenCalled());
+
+    session.placementsEdited(edited.place(0));
+    const said = await vi
+      .waitFor(() => expect(session.view().world?.save).toBe("saving"))
+      .then(
+        () => session.view().world?.save,
+        () => session.view().world?.save,
+      );
+    landing.resolve();
+    await importing;
+
+    expect(said).toBe("saving");
   });
 });
