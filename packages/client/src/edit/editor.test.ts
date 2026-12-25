@@ -371,7 +371,6 @@ import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile, SheetLayout } from "../sheets/sheet-document.ts";
 import { planCoverage } from "../plan/plan-coverage.ts";
 import {
-  UNCHECKED_PLAN_RULES,
   blockingIssueCount,
   blocksBuilding,
   buildableAsPlanned,
@@ -14686,7 +14685,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
     notMade: 2,
     roadChecksNotMade: [],
-    verdict: expect.stringContaining("2 checks not made yet"),
+    verdict: expect.not.stringContaining("not made yet"),
   });
 
   const H = Math.SQRT1_2;
@@ -14736,7 +14735,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
   const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
   expect({
     ...mirrored,
-    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
+    verdict: mirrored.verdict.endsWith("1 check not made yet"),
   }).toEqual({
     joinedMatching: false,
     coverageMatching: "notChecked",
@@ -26000,7 +25999,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     overTheEdge: {
       tone: "caution",
       detail: "Magnetic · 0°",
-      chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
+      chip: ["would overhang the tables by 8 mm"],
     },
   });
   expect(placed).toEqual([null, null, null]);
@@ -26016,7 +26015,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
 }, 120_000);
 
 const MY_SIGNAL_BOX = "my-signal-box.ldr";
-const OVERHANG_LINE = "would overhang the tables by 8 mm and cross the plan's edge";
+const OVERHANG_LINE = "would overhang the tables by 8 mm";
 
 it("reads my own model held, moved or pasted over a table's back edge as a placement that lands with a warning, the same tone for the ghost, the chip and the hint, and the same model refused where a copy stands as refused", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
@@ -26111,7 +26110,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   expect({ tone, detail }).toEqual({
     tone: "caution",
     detail:
-      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm and cross the plan's edge",
+      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm",
   });
 }, 120_000);
 
@@ -32531,9 +32530,9 @@ it("says in one line while a user's own track file is pasted onto laid track's o
   }).toEqual({
     ghost: { x: joinedAt, z: 0, rot: 0 },
     tone: "caution",
-    detail: "Joins 1 track end · would overhang the tables by 16 mm and cross the plan's edge",
+    detail: "Joins 1 track end · would overhang the tables by 16 mm",
     trackJoins: 1,
-    plan: [{ kind: "overhang", mm: 16 }, { kind: "planEdge" }],
+    plan: [{ kind: "overhang", mm: 16 }],
   });
 }, 120_000);
 
@@ -36659,7 +36658,7 @@ it("lists a library table placed more often than the club owns it as a warning a
       .split(" · ")
       .filter((line) => line.startsWith("Warning: Tables owned")),
     panel,
-    verdict: texts.find((text) => text.endsWith("checks not made yet")),
+    verdict: texts.filter((text) => text.startsWith(issueTallyText(panel))),
     schedule: schedule.filter((text) => text.startsWith("Tables owned")),
   }).toEqual({
     placedTypes: [
@@ -36668,7 +36667,7 @@ it("lists a library table placed more often than the club owns it as a warning a
     ],
     tablesOwned: ["Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
     panel: { errors: 2, warnings: 4 },
-    verdict: `${issueTallyText(panel)} · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    verdict: [`${issueTallyText(panel)} · 1 check not made yet`],
     schedule: ["Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
   });
 }, 120_000);
@@ -36716,7 +36715,7 @@ it("prints the event's title, dates, club, venue, author and notes in a plan she
       "Plan 1",
       ...event,
       "Room 64 × 64 studs · 51.2 × 51.2 cm · 1 table · drawn at 1:1, print at 100% (actual size)",
-      `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      "Buildable as planned",
       "Parts list: 0 parts in 0 part and colour lines, from 0 placements",
     ],
   });
@@ -36855,9 +36854,7 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
     ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
   ]);
   expect(errors).toBe(2);
-  expect(texts).toContain(
-    `2 errors, ${warnings} warnings · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-  );
+  expect(texts).toContain(`2 errors, ${warnings} warnings`);
 }, 120_000);
 
 it("names the placements in a sheet's plan issues by their numbers on the sheet, never by world positions or indexes the sheet doesn't show, for a user's own yard with dead-end sidings and a run drawn with open ends", async () => {
@@ -38415,7 +38412,9 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(
     [
-      "Track inside a model, off the track grid (not checked for 2 models)",
+      "Track inside a model, off the track grid (nothing in this plan to check)",
+      "Real crossing parts where track crosses road (not checked for 3 track placements)",
+      "Spacing between parallel tracks (not checked for 3 track pieces)",
       "Aisle width (not checked for 2 tables)",
     ].filter((line) => !notChecked.includes(`· ${line}`)),
   ).toEqual([]);
@@ -38426,9 +38425,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       "32 studs · 25.6 cm",
       "room 96 studs · 76.8 cm",
       "Parts list: 15 parts in 5 part and colour lines, from 5 placements",
-      expect.stringMatching(
-        new RegExp(`^\\d+ errors? · ${UNCHECKED_PLAN_RULES.length} checks not made yet$`, "u"),
-      ),
+      expect.stringMatching(/^\d+ errors? · 1 check not made yet$/u),
     ]),
   );
   expect(key.slice(0, 11)).toEqual([
@@ -42520,6 +42517,31 @@ async function offLatticeRunFile(loader: IPartBundleLoader): Promise<Uint8Array>
   );
   return userRoadFile("my-off-lattice-run.ldr", [BASEPLATE_UNDER_THE_RUN, ...lines]);
 }
+
+it("counts a user's model with track off the grid as unchecked in a plan, and one with track on the grid as checked", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const loader = container.get(PART_BUNDLE_LOADER);
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  const offGrid = await importUserFile(
+    editor,
+    "my-off-lattice-run.ldr",
+    await offLatticeRunFile(loader),
+  );
+  const onGrid = await importUserFile(
+    editor,
+    "my-straight.ldr",
+    userRoadFile("my-straight.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+  );
+  const { planId } = plans.drawTable({ minX: -1600, minZ: -1600, maxX: 1600, maxZ: 1600 });
+
+  await place(onGrid, 0, 800);
+  const checked = plans.contents(planId);
+  await place(offGrid, 0, -480);
+
+  expect([checked?.trackCarriers, checked?.offGridTrackModels]).toEqual([1, 0]);
+  expect(plans.contents(planId)?.offGridTrackModels).toBe(1);
+}, 120_000);
 
 const SWITCH_9V = "ldraw:75541-f2";
 const CURVE_9V = "ldraw:74747";
