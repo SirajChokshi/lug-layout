@@ -151,6 +151,7 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
+  NETWORK_SEAT_WORDS,
   NO_REFILL,
   RefillTiles,
 } from "@brr/domain";
@@ -419,6 +420,7 @@ import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left
 import { ComponentSupport } from "./component-support.ts";
 import { ReusedBoxes } from "./reused-boxes.ts";
 import { effectivePlacementMode } from "./placement-mode.ts";
+import { SEAT_POSE_X, SEAT_POSE_Z, SEAT_X, SEAT_Z } from "./model-track-frame.ts";
 import {
   hitReason,
   liftStrandsReason,
@@ -1545,6 +1547,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
+const PART_ITEM_REF = /^(?<part>ldraw:[^@]+)@(?<color>\d+)$/u;
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -4708,6 +4711,11 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
+      const pending = this.trackSeatPending.get(held);
+      if (pending !== undefined) {
+        this.trackSeatPending.delete(held);
+        this.trackSeatVariants.set(variant, pending);
+      }
       this.resumeModuleUpdate();
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -4723,6 +4731,10 @@ export class Editor implements IEditor, IEditedWorld {
       else this.rehover();
     },
   });
+  private readonly trackSeatVariants = new Map<string, Placeable>();
+  private readonly trackSeatPending = new Map<string, Placeable>();
+  private readonly trackSeat = new Int32Array(NETWORK_SEAT_WORDS);
+  private readonly trackSeatOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
   private unansweredTip: string | null = null;
@@ -8798,12 +8810,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
+    const trackSeated = this.trackSeatVariants.has(placeable.id);
+    if (this.followTrackSeat(placeable, mode)) return;
     const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
-    const refusal = framed
-      ? this.followFrame(placeable, connected.model, mode === "assist")
-      : seatsByConnector
-        ? this.followConnectorSeat(placeable, connected.model)
-        : null;
+    const refusal = trackSeated
+      ? null
+      : framed
+        ? this.followFrame(placeable, connected.model, mode === "assist")
+        : seatsByConnector
+          ? this.followConnectorSeat(placeable, connected.model)
+          : null;
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
@@ -8910,6 +8926,53 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return false;
+  }
+
+  private followTrackSeat(placeable: Placeable, mode: PlacementMode): boolean {
+    const held = this.trackSeatVariants.get(placeable.id);
+    const source = held ?? placeable;
+    const seat = this.trackSeat;
+    const pick = this.pick;
+    const found =
+      mode === "assist" &&
+      this.trackWorld.trackSeat(
+        source,
+        pick.x,
+        pick.z,
+        pick.yPlates,
+        pick.rot,
+        Math.max(1, pick.cells),
+        seat,
+      );
+    if (!found) {
+      if (held === undefined) return false;
+      this.holdFrameVariant(held.id);
+      return true;
+    }
+    pick.x = seat[SEAT_POSE_X] ?? 0;
+    pick.z = seat[SEAT_POSE_Z] ?? 0;
+    if (held !== undefined) return false;
+    this.trackSeatOffset[0] = seat[SEAT_X] ?? 0;
+    this.trackSeatOffset[1] = 0;
+    this.trackSeatOffset[2] = seat[SEAT_Z] ?? 0;
+    const lookup = this.frameVariants.variantFor(placeable.id, this.trackSeatOffset);
+    switch (lookup.kind) {
+      case "variant":
+        if (this.catalog.itemRefId(lookup.item) === null) return false;
+        this.trackSeatVariants.set(lookup.item, placeable);
+        this.holdFrameVariant(lookup.item);
+        return true;
+      case "building":
+        this.trackSeatPending.set(placeable.id, placeable);
+        this.frameCopyBuilding = true;
+        return false;
+      case "refused":
+        return false;
+      default: {
+        const unhandled: never = lookup;
+        throw new Error(`unhandled frame variant lookup ${String(unhandled)}`);
+      }
+    }
   }
 
   private followFrame(
@@ -12577,9 +12640,33 @@ export class Editor implements IEditor, IEditedWorld {
     return (refId === null ? undefined : this.catalog.placeables()[refId]?.label) ?? id;
   }
 
+  private async variantSourceOf(source: string): Promise<string> {
+    const placeable = this.active?.id === source ? this.active : null;
+    const model = placeable ? this.catalog.modelSource(placeable) : null;
+    if (model === null) {
+      const part = PART_ITEM_REF.exec(source)?.groups;
+      if (!part?.["part"] || !part["color"]) return source;
+      const file = part["part"].replace(/^ldraw:/u, "");
+      const text = `0 ${source}\n1 ${part["color"]} 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 ${file}.dat\n`;
+      const added = await this.session.addModelFile(
+        { name: `${file}.ldr`, bytes: new TextEncoder().encode(text) },
+        "quiet",
+      );
+      return added.kind === "refused" ? source : added.item;
+    }
+    const ref = importRef(model.sha256);
+    if (this.catalog.itemRefId(ref) !== null) return ref;
+    const bytes = await pinnedSourceBytes(model);
+    if (typeof bytes === "string") return source;
+    const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
+    return added.kind === "refused" ? source : added.item;
+  }
+
   private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
     const piece = pieceOfRef(source);
-    if (piece === null) return this.session.addFrameVariant(source, offset, null);
+    if (piece === null) {
+      return this.session.addFrameVariant(await this.variantSourceOf(source), offset, null);
+    }
     const label = this.labelOf(source);
     if (piece.seat !== "own") {
       return { kind: "refused", reason: `${label} sits in its set's frame` };
