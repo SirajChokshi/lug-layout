@@ -7,7 +7,7 @@ A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run
 | Pull request | `pr.yml` | the `lint` lane, and no commit crediting Claude |
 | Landing group | `pr.yml`, on a push to `land-group/…` | every step the group's changed files need, in `tools/verify/src/steps.ts`, on the group stacked on `main` |
 | Your machine | `pnpm verify` | a PR's landing steps one after another, when you want them before pushing |
-| `main`, nightly | `ci.yml` | the full suite |
+| `main`, nightly | `ci.yml` | the full suite, unless a landing group's run already passed on exactly the same files |
 
 ## How a run works
 
@@ -45,3 +45,12 @@ Nothing merges on a PR's own check alone. `pnpm land` always runs the group firs
 It squashes each PR. For a PR that combines separate changes, `--keep-commits` lands a merge commit instead, so each commit can be reverted alone; `--keep-commits=12,15` does that for those PRs only, which is also how to land a PR that others outside the group are built on.
 
 `ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.
+
+## When `main`'s run skips its tests
+
+A group's last merge leaves `main` holding byte for byte the files the group's run tested. So a push run of `ci.yml` on `main` first asks `node tools/verify/src/cli.ts tested` (`tools/verify/src/tested.ts`), and tests nothing in two cases:
+
+- **Already tested.** One run of `pr.yml` passed on the same git tree as the commit: a `push` to a `land-group/…` branch, finished `success`, on its first attempt, so nothing in it failed and was run again. `check` is then green, and the run's summary links that run and names the tree. This also needs the planner to leave nothing to `main` for any change (`leftToMain` in `steps.ts` empty when every scope is set); while a group's run leaves any test to `main`, `main` runs everything.
+- **Superseded.** The commit isn't `main`'s tip any more, because the lander merged the next PR of the group, and the tip has a run of its own that will give a verdict. This run then gives none: its `check` is skipped, neither green nor red, and `pnpm land` reads `main`'s health from the tip's run. Before it tests a commit that is still the tip, the run reads the tip five times over 20 seconds, so the lander has time to merge the next PR.
+
+Anything else tests everything: a tree no group's run passed on, a run that passed only on a second attempt, a lookup that fails or times out (the step has three minutes and may fail without failing the job), a tip that can't be read, or a tip with no run. The nightly run and a run started by hand never ask.

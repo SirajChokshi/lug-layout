@@ -19,12 +19,23 @@ import {
   isAncestor,
   mergedTree,
   REPO_ROOT,
+  treeOf,
 } from "./git.ts";
-import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
+import {
+  mainRunsOf,
+  merge,
+  newestFinishedMainCheck,
+  newestPushRuns,
+  openPullRequestOf,
+  pullRequest,
+  tipOf,
+} from "./github.ts";
 import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
 import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
+import type { Scope } from "./scope.ts";
 import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
+import { mainRunDecision, outputsOf, summaryOf, type MainRun } from "./tested.ts";
 
 interface JobResult {
   readonly result: string;
@@ -139,6 +150,39 @@ function check(needsJson: string): void {
   }
   const later = leftToMain(change.scope);
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
+}
+
+const EVERY_KIND_OF_CHANGE: Scope = {
+  verify: true,
+  code: true,
+  rust: true,
+  pipeline: true,
+  e2e: true,
+  libraryConnectors: true,
+  libraryBake: true,
+};
+
+async function tested(outputFile: string, summaryFile: string): Promise<void> {
+  const thisRun: MainRun = {
+    event: env["GITHUB_EVENT_NAME"] ?? "",
+    ref: env["GITHUB_REF"] ?? "",
+    commit: env["GITHUB_SHA"] ?? "",
+  };
+  const decision = await mainRunDecision(thisRun, {
+    treeOf: (commit) => {
+      refuseUnless(git("rev-parse", "HEAD") === commit, `the checkout isn't at ${commit}`);
+      return treeOf(commit);
+    },
+    leftToMain: () => leftToMain(EVERY_KIND_OF_CHANGE),
+    pushRunsOfGroups: newestPushRuns,
+    tip: () => tipOf(MAIN),
+    mainRunsOf,
+    pause: (milliseconds) => wait(milliseconds),
+  });
+  const summary = summaryOf(thisRun, decision);
+  stdout.write(summary);
+  appendFileSync(summaryFile, summary);
+  appendFileSync(outputFile, outputsOf(decision));
 }
 
 interface Asked extends Candidate {
@@ -284,13 +328,16 @@ async function main(): Promise<void> {
   if (command === "plan") return planLanes(env["GITHUB_OUTPUT"] ?? "/dev/null");
   if (command === "lane") return runLane(args[0]);
   if (command === "check") return check(env["NEEDS"] ?? "{}");
+  if (command === "tested") {
+    return tested(env["GITHUB_OUTPUT"] ?? "/dev/null", env["GITHUB_STEP_SUMMARY"] ?? "/dev/null");
+  }
   const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
   if (command === "land" && numbers.length > 0) {
     const testOnly = args.includes("--test-only");
     return land([...new Set(numbers)], args.includes("--fixes-main"), keepsCommits(args), testOnly);
   }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
+    "usage: cli.ts run | plan | lane <lane> | check | tested | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
   );
 }
 

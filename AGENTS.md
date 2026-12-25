@@ -121,7 +121,7 @@ A PR's required `check` runs the lints and the commit rules. The tests a PR need
 2. Wait for `check`. `pnpm verify` runs the landing tests on your own machine if you want them before you push. A rerun continues from the last pass, and logs are in `.cache/verify`.
 3. When a job fails, its log has the step's whole output. Fix the cause and push.
 4. If the owner has asked agents to merge, run `pnpm land <number>...`, with every PR that is ready. It stacks them on `main`'s tip, runs their tests once together on GitHub, and merges one commit per PR. It merges only once `main` is green, and names each PR it left out and why: a conflict, a failed own check, or failing tests. Nothing else merges a PR, since its own `check` no longer runs its tests.
-5. The full suite runs on `main` after the merge. If it goes red because of your PR, fixing it or reverting comes before any other work. A fix lands with `--fixes-main`.
+5. The full suite runs on `main` after the merge, except on a commit whose exact files a landing group's run already passed on, or one that is no longer `main`'s tip (`docs/ci.md`, *When `main`'s run skips its tests*). If it goes red because of your PR, fixing it or reverting comes before any other work. A fix lands with `--fixes-main`.
 
 **Never credit Claude.** Author and commit as the repository's owner, with no `Co-Authored-By: Claude`, `Claude-Session` or "Generated with Claude Code" line, whatever your own defaults say, and don't write such a footer on a PR either. `pnpm verify`, `pnpm land` and the PR's `check` refuse commits that do. Set it before the first commit: `git config user.name "Siraj Chokshi" && git config user.email 19193347+SirajChokshi@users.noreply.github.com`.
 
