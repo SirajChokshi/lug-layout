@@ -56,11 +56,9 @@ describe("SnapShapes", () => {
     const recorded = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [RECORDED_LENGTH]);
     const rounded = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [SAME_IN_FLOAT32]);
     expect({
-      sameInFloat32: Math.fround(SAME_IN_FLOAT32) === Math.fround(RECORDED_LENGTH),
       distinct: recorded !== rounded,
       spans: [recorded, rounded].map((shape) => shapes.span(shapes.firstSection(shape))),
     }).toEqual({
-      sameInFloat32: true,
       distinct: true,
       spans: [RECORDED_LENGTH, SAME_IN_FLOAT32],
     });

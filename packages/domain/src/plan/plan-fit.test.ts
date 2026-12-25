@@ -15,6 +15,7 @@ import {
   type PlanIssue,
 } from "./plan-rules.ts";
 import { MODEL_SEGMENT, PlanRows } from "./plan-rows.ts";
+import { seeded } from "../random.test-support.ts";
 
 const CLASS_FLOOR = 500;
 const WITNESS_FAMILY = 50;
@@ -31,14 +32,6 @@ interface FitCase {
   readonly reach: number;
   readonly box: Rect;
   readonly expect: Expectation;
-}
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
 }
 
 function rect([minX, minZ, maxX, maxZ]: Rect): LduRect {
@@ -445,7 +438,7 @@ describe("uncoveredPieces against the bigint path", () => {
     "decides every generated class exactly as exactCoveredWithin, or reports UNDECIDED",
     () => {
       const scratch = new CoverageScratch();
-      const classes = Object.entries(generators(lcg(20261119)));
+      const classes = Object.entries(generators(seeded(20261119)));
       const problems = classes.flatMap(([name, make]) =>
         make().flatMap((fit) => problemsWith(name, fit, scratch)),
       );
@@ -531,7 +524,7 @@ describe("placementIssueCount", () => {
   it(
     "counts exactly the issues placementIssues emits, for random regions and boxes",
     () => {
-      const next = lcg(77);
+      const next = seeded(77);
       const scratch = new CoverageScratch();
       let flagged = 0;
       for (let r = 0; r < 300; r++) {
