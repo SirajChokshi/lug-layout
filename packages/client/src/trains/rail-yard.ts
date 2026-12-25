@@ -1277,10 +1277,10 @@ export class RailYard implements IRailYard {
     );
     const lengthLdu = this.lengths[0] ?? prepared.straightLdu;
     if (shortOfItsLength && (run.sampledLdu > reach || !(lengthLdu <= reach))) {
-      return this.longerThanTheLoop(label);
+      return this.pastTheTrackEnd(label);
     }
     if (network.reachBehind(head.edge, head.offsetLdu, lengthLdu) < lengthLdu) {
-      return this.tooLong(label, lengthLdu);
+      return this.pastTheTrackEnd(label);
     }
     if (!run.standAt(head.edge, head.offsetLdu, lengthLdu)) return this.longerThanTheLoop(label);
     const pieces = new Set<number>();
@@ -1355,6 +1355,10 @@ export class RailYard implements IRailYard {
 
   private longerThanTheLoop(label: string): string {
     return `${label} is longer than this loop of track.`;
+  }
+
+  private pastTheTrackEnd(label: string): string {
+    return `${label} would run past the end of the track.`;
   }
 
   private tooLong(label: string, lengthLdu: number): string {

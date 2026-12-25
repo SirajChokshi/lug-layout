@@ -102,17 +102,6 @@ function addRange(ranges: number[], from: number, to: number): void {
   ranges.push(from, to);
 }
 
-function pointsOf(ranges: Int32Array): Int32Array {
-  let count = 0;
-  for (let i = 0; i < ranges.length; i += 2) count += (ranges[i + 1] ?? 0) - (ranges[i] ?? 0) + 1;
-  const points = new Int32Array(count);
-  let n = 0;
-  for (let i = 0; i < ranges.length; i += 2) {
-    for (let d = ranges[i] ?? 0; d <= (ranges[i + 1] ?? 0); d++) points[n++] = d;
-  }
-  return points;
-}
-
 export interface MateFreedom {
   readonly spins: boolean;
   readonly axis: number;
@@ -121,7 +110,6 @@ export interface MateFreedom {
 
 export class SnapMating {
   private readonly rangeMemo = new Map<number, Int32Array>();
-  private readonly offsetMemo = new Map<number, Int32Array>();
 
   constructor(readonly shapes: SnapShapes) {}
 
@@ -133,16 +121,6 @@ export class SnapMating {
       this.rangeMemo.set(key, ranges);
     }
     return ranges;
-  }
-
-  offsets(maleShape: number, femaleShape: number): Int32Array {
-    const key = maleShape * PAIR_KEY_SPAN + femaleShape;
-    let offsets = this.offsetMemo.get(key);
-    if (!offsets) {
-      offsets = pointsOf(this.ranges(maleShape, femaleShape));
-      this.offsetMemo.set(key, offsets);
-    }
-    return offsets;
   }
 
   engages(maleShape: number, femaleShape: number, offsetSixteenths: number): boolean {
