@@ -8,7 +8,7 @@ use lug_engine::rolling::gear::GEOMETRY_FIELDS;
 use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 const PATH_SHORT: i32 = -2;
@@ -379,6 +379,18 @@ pub extern "C" fn brr_sim_top_speed(train: usize) {
 #[no_mangle]
 pub extern "C" fn brr_sim_cancel_turn(train: usize) {
     with(|h| h.railway().cancel_turn(train));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_throttle_share(train: usize, share: f64) {
+    with(|h| h.railway().set_throttle_share(train, share));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_unblock(train: usize) {
+    with(|h| h.railway().unblock(train));
 }
 
 #[allow(unsafe_code)]

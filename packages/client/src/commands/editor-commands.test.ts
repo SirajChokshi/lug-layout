@@ -159,6 +159,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     derailAtOpenEnds: false,
     camera: "follow",
     tick: 0,
+    routable: false,
     ...patch,
   };
 }
