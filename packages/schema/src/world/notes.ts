@@ -5,7 +5,6 @@ import {
   Ldu,
   NOTE_SHARD_FORMAT,
   QuarterTurn,
-  SafeInteger,
   SuperChunk,
   ascendingSuperChunks,
   byIndex,
@@ -14,6 +13,7 @@ import {
   shardName,
   strictMessage,
   superChunkOf,
+  wholeBetween,
 } from "./fields.ts";
 import { ContributorId, Label, LayerId, LongText, Rgb, quoted } from "./document.ts";
 import { PlacementRecordV1 } from "./v1.ts";
@@ -74,14 +74,7 @@ export const TextNoteV2 = v.strictObject(
     x: LatticeLdu,
     z: LatticeLdu,
     rot: QuarterTurn,
-    heightStuds: v.config(
-      v.pipe(
-        SafeInteger,
-        v.minValue(1, `must be 1-${TEXT_HEIGHT_STUDS_MAX} studs`),
-        v.maxValue(TEXT_HEIGHT_STUDS_MAX, `must be 1-${TEXT_HEIGHT_STUDS_MAX} studs`),
-      ),
-      { abortPipeEarly: true },
-    ),
+    heightStuds: wholeBetween(1, TEXT_HEIGHT_STUDS_MAX, `must be 1-${TEXT_HEIGHT_STUDS_MAX} studs`),
     color: Rgb,
   },
   strictMessage,

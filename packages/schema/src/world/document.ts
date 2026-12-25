@@ -5,8 +5,11 @@ import {
   Ldu,
   SafeInteger,
   Sha256,
+  compareScalars,
   nonBlankText,
   strictMessage,
+  strictlyAscending,
+  wholeBetween,
 } from "./fields.ts";
 import {
   PlanFootprintV1,
@@ -36,10 +39,7 @@ export type AisleSide = (typeof AISLE_SIDES)[number];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 function idUpTo(max: number, what: string) {
-  const message = `must be ${what} id 0-${max}`;
-  return v.config(v.pipe(SafeInteger, v.minValue(0, message), v.maxValue(max, message)), {
-    abortPipeEarly: true,
-  });
+  return wholeBetween(0, max, `must be ${what} id 0-${max}`);
 }
 
 export const LayerId = idUpTo(LAYER_ID_MAX, "a layer");
@@ -47,13 +47,10 @@ export const ContributorId = idUpTo(CONTRIBUTOR_ID_MAX, "a contributor");
 export const GroupId = idUpTo(GROUP_ID_MAX, "a group");
 export const TableTypeId = idUpTo(TABLE_TYPE_ID_MAX, "a table type");
 
-const TableNumber = v.config(
-  v.pipe(
-    SafeInteger,
-    v.minValue(1, `must be a table number 1-${TABLE_NUMBER_MAX}`),
-    v.maxValue(TABLE_NUMBER_MAX, `must be a table number 1-${TABLE_NUMBER_MAX}`),
-  ),
-  { abortPipeEarly: true },
+const TableNumber = wholeBetween(
+  1,
+  TABLE_NUMBER_MAX,
+  `must be a table number 1-${TABLE_NUMBER_MAX}`,
 );
 
 const WholeMm = v.config(
@@ -69,13 +66,10 @@ export const Rgb = v.pipe(
   v.regex(/^#[0-9a-f]{6}$/u, "must be a colour #rrggbb in lowercase hex"),
 );
 
-const OpacityPercent = v.config(
-  v.pipe(
-    SafeInteger,
-    v.minValue(0, `must be a percentage 0-${OPACITY_PERCENT_MAX}`),
-    v.maxValue(OPACITY_PERCENT_MAX, `must be a percentage 0-${OPACITY_PERCENT_MAX}`),
-  ),
-  { abortPipeEarly: true },
+const OpacityPercent = wholeBetween(
+  0,
+  OPACITY_PERCENT_MAX,
+  `must be a percentage 0-${OPACITY_PERCENT_MAX}`,
 );
 
 function isCalendarDate(text: string): boolean {
@@ -101,12 +95,7 @@ function uniqueIds(rows: ReadonlyArray<Identified>): boolean {
 }
 
 function ascendingIds(rows: ReadonlyArray<Identified>): boolean {
-  for (let i = 1; i < rows.length; i++) {
-    const previous = rows[i - 1];
-    const current = rows[i];
-    if (previous && current && previous.id >= current.id) return false;
-  }
-  return true;
+  return strictlyAscending(rows, (a, b) => compareScalars(a.id, b.id));
 }
 
 export const LayerRecordV2 = v.strictObject(
@@ -384,17 +373,6 @@ function comparePairs(a: TablePairV2, b: TablePairV2): number {
 
 export function compareEndPoints(a: TrackEndPointV2, b: TrackEndPointV2): number {
   return a.x - b.x || a.z - b.z;
-}
-
-function strictlyAscending<T>(rows: ReadonlyArray<T>, compare: (a: T, b: T) => number): boolean {
-  for (let i = 1; i < rows.length; i++) {
-    const previous = rows[i - 1];
-    const current = rows[i];
-    if (previous !== undefined && current !== undefined && compare(previous, current) >= 0) {
-      return false;
-    }
-  }
-  return true;
 }
 
 const IsolatedLoop = v.strictObject(

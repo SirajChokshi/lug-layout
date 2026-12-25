@@ -1,6 +1,13 @@
 import * as v from "valibot";
 import { Label, quoted } from "./document.ts";
-import { Count, SafeInteger, strictMessage } from "./fields.ts";
+import {
+  Count,
+  SafeInteger,
+  compareScalars,
+  strictMessage,
+  strictlyAscending,
+  wholeBetween,
+} from "./fields.ts";
 
 export const SHEET_CONTENTS = ["placements", "tables"] as const;
 export const SHEET_FORMATS = ["svg", "pdf", "png"] as const;
@@ -10,10 +17,7 @@ export const SHEET_PIXELS_PER_STUD_MAX = 32;
 export const SHEET_DENOMINATOR_MAX = 100;
 
 function wholeUpTo(max: number, what: string) {
-  const message = `must be ${what} 1-${max}`;
-  return v.config(v.pipe(SafeInteger, v.minValue(1, message), v.maxValue(max, message)), {
-    abortPipeEarly: true,
-  });
+  return wholeBetween(1, max, `must be ${what} 1-${max}`);
 }
 
 const Paper = v.picklist(SHEET_PAPERS, `must be ${quoted(SHEET_PAPERS)}`);
@@ -101,17 +105,13 @@ export const SheetSetListV2 = v.pipe(
 export const PlanSheetsV2 = v.strictObject({ plan: Count, sets: SheetSetListV2 }, strictMessage);
 export type PlanSheetsV2 = v.InferOutput<typeof PlanSheetsV2>;
 
-function eachPlanOnce(entries: ReadonlyArray<PlanSheetsV2>): boolean {
-  for (let i = 1; i < entries.length; i++) {
-    if ((entries[i - 1]?.plan ?? 0) >= (entries[i]?.plan ?? 0)) return false;
-  }
-  return true;
-}
-
 export const PlanSheetsListV2 = v.exactOptional(
   v.pipe(
     v.array(PlanSheetsV2),
     v.minLength(1, "is empty: leave it out instead"),
-    v.check((entries) => eachPlanOnce(entries), "must list each plan once, in ascending order"),
+    v.check(
+      (entries) => strictlyAscending(entries, (a, b) => compareScalars(a.plan, b.plan)),
+      "must list each plan once, in ascending order",
+    ),
   ),
 );

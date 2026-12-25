@@ -25,11 +25,13 @@ import {
   WORLD_FORMAT,
   WorldName,
   byIndex,
+  compareScalars,
   compareSuperChunks,
   groupBySuperChunk,
   placementsInside,
   schemaVersionField,
   strictMessage,
+  strictlyAscending,
   trackInside,
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
@@ -139,21 +141,12 @@ export const ConsistListV2 = v.exactOptional(
 
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
-function ascendingStrings(values: ReadonlyArray<string>): boolean {
-  for (let i = 1; i < values.length; i++) {
-    const previous = values[i - 1];
-    const current = values[i];
-    if (previous === undefined || current === undefined || previous >= current) return false;
-  }
-  return true;
-}
-
 export const KeptModelListV2 = v.exactOptional(
   v.pipe(
     v.array(v.pipe(v.string(), v.regex(SHA256_HEX, "must be a SHA-256 in lowercase hex"))),
     v.minLength(1, "is empty: leave it out instead"),
     v.check(
-      (models) => ascendingStrings(models),
+      (models) => strictlyAscending(models, compareScalars),
       "must list each SHA-256 once, in ascending order",
     ),
   ),

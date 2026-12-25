@@ -29,6 +29,7 @@ import {
   schemaVersionField,
   strictMessage,
   superChunkOf,
+  wholeBetween,
 } from "./fields.ts";
 import {
   CarriedPieceV1,
@@ -72,14 +73,7 @@ function floorOfPosition(position: ReadonlyArray<string>): {
   return { x: floorLdu(floor.x), z: floorLdu(floor.z) };
 }
 
-const PoseHeading = v.config(
-  v.pipe(
-    SafeInteger,
-    v.minValue(0, HEADING_MESSAGE),
-    v.maxValue(ZETA16_ORDER - 1, HEADING_MESSAGE),
-  ),
-  { abortPipeEarly: true },
-);
+const PoseHeading = wholeBetween(0, ZETA16_ORDER - 1, HEADING_MESSAGE);
 
 const PosePosition = v.config(
   v.pipe(

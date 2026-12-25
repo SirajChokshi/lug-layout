@@ -22,6 +22,7 @@ import {
   schemaVersionField,
   strictMessage,
   trackInside,
+  wholeBetween,
 } from "./fields.ts";
 
 const TRACK_RISE_MIN = -(2 ** 7);
@@ -73,14 +74,7 @@ export const TrackRecordV1 = v.strictObject(
   {
     index: Count,
     ref: CatalogRef,
-    heading: v.config(
-      v.pipe(
-        SafeInteger,
-        v.minValue(0, "must be a heading 0-15"),
-        v.maxValue(ZETA16_ORDER - 1, "must be a heading 0-15"),
-      ),
-      { abortPipeEarly: true },
-    ),
+    heading: wholeBetween(0, ZETA16_ORDER - 1, "must be a heading 0-15"),
     position: TrackPosition,
     yPlates: YPlates,
     rise: v.exactOptional(

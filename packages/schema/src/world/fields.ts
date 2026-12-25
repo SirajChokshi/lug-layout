@@ -33,6 +33,12 @@ const CATALOG_REF = /^[a-z][a-z0-9]*:[A-Za-z0-9._-]+$/;
 
 export const SafeInteger = v.pipe(v.number(), v.safeInteger("must be an integer"));
 export const Count = v.pipe(SafeInteger, v.minValue(0, "must not be negative"));
+
+export function wholeBetween(min: number, max: number, message: string) {
+  return v.config(v.pipe(SafeInteger, v.minValue(min, message), v.maxValue(max, message)), {
+    abortPipeEarly: true,
+  });
+}
 export const Sha256 = v.pipe(
   v.string(),
   v.regex(/^[0-9a-f]{64}$/u, "must be a SHA-256 in lowercase hex"),
@@ -213,17 +219,28 @@ export function noteShardPath(superChunk: Readonly<SuperChunk>): string {
   return `${NOTE_SHARD_DIRECTORY}${shardName(superChunk)}.json`;
 }
 
-export function ascendingSuperChunks(
-  entries: ReadonlyArray<{ readonly superChunk: Readonly<SuperChunk> }>,
+export function compareScalars<T extends number | string>(a: T, b: T): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function strictlyAscending<T>(
+  rows: ReadonlyArray<T>,
+  compare: (a: T, b: T) => number,
 ): boolean {
-  for (let i = 1; i < entries.length; i++) {
-    const previous = entries[i - 1];
-    const current = entries[i];
-    if (previous && current && compareSuperChunks(previous.superChunk, current.superChunk) >= 0) {
+  for (let i = 1; i < rows.length; i++) {
+    const previous = rows[i - 1];
+    const current = rows[i];
+    if (previous !== undefined && current !== undefined && compare(previous, current) >= 0) {
       return false;
     }
   }
   return true;
+}
+
+export function ascendingSuperChunks(
+  entries: ReadonlyArray<{ readonly superChunk: Readonly<SuperChunk> }>,
+): boolean {
+  return strictlyAscending(entries, (a, b) => compareSuperChunks(a.superChunk, b.superChunk));
 }
 
 export interface PlacedAt {
