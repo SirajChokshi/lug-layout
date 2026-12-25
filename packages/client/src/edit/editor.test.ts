@@ -9012,6 +9012,30 @@ describe("replacing a module after the first attempt", () => {
     expect(afterNewWorld).toBeNull();
   }, 240_000);
 
+  it("says a rebuild under another file name is built like the placed module when both files keep the default title untitled.ldr, not that they share a title", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const notices = container.get(NOTICES);
+    const untitled = (name: string, parts: ReadonlyArray<string>) =>
+      importUserFile(
+        editor,
+        name,
+        new TextEncoder().encode(
+          ["0 untitled.ldr", `0 Name: ${name}`, `0 !LICENSE ${CC_BY_4}`, ...parts, ""].join("\n"),
+        ),
+      );
+    const placed = await untitled("harbour-wall.ldr", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]);
+    await placer(editor, backend)(placed, 0, 0);
+    editor.chooseItem(null);
+    await untitled("quay.ldr", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH, PLATE_NORTH]);
+
+    expect(
+      notices
+        .notices()
+        .filter((notice) => notice.action?.name === "update-placed-copies")
+        .map((notice) => notice.text),
+    ).toEqual(["quay.ldr is built like harbour-wall.ldr on the layout."]);
+  }, 120_000);
+
   it("shows no update notice in a read-only world another tab holds", async () => {
     const locks = new HeldElsewhereLocks();
     const { editor, backend, container } = await startEditor(
