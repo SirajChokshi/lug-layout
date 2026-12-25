@@ -5,6 +5,7 @@ import {
   PINNED_SLOTS,
   toolHints,
   type EditorSnapshot,
+  type IEditorCamera,
   type HotbarSlotView,
   type IEditor,
   type IHotbar,
@@ -24,11 +25,13 @@ import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
 import { useKeptHotbar } from "./use-hotbar.ts";
+import { useCameraSnapshot } from "./view-controls.tsx";
 
 interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
+  readonly camera: IEditorCamera;
   readonly onTryAgain: () => void;
 }
 
@@ -270,8 +273,9 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
   );
 }
 
-export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
-  const view = toolHints(snapshot, play, shellMode);
+export function ToolStatus({ snapshot, play, shellMode, camera, onTryAgain }: ToolStatusProps) {
+  const { mode: viewMode } = useCameraSnapshot(camera);
+  const view = toolHints(snapshot, play, shellMode, viewMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
