@@ -65,6 +65,7 @@ export interface ModelRead {
   readonly parts: ReadonlyArray<string>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly damagedLines: ReadonlyArray<number>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly instancePart: Uint32Array;
   readonly instanceColor: Uint32Array;
@@ -549,6 +550,7 @@ export class BrickCompiler {
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
+      damagedLines: read.damagedLines,
       fileColors: read.fileColors,
       instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
       instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),

@@ -1,3 +1,5 @@
+import v1Manifest from "../../../test-fixtures/world-schema/v1/manifest.json" with { type: "json" };
+import richManifest from "../../../test-fixtures/world-schema/v2/manifest.json" with { type: "json" };
 import { isPlacementPose } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
@@ -8,6 +10,7 @@ import {
   TrackRecordV3,
   WorldManifestV3,
   WorldShardV3,
+  canonicalJson,
   consistFromV3,
   consistToV3,
   type ConsistRecordV1,
@@ -35,6 +38,18 @@ describe("world schema v3", () => {
     expect(shards.map(([, text]) => decode(WorldShardV3, JSON.parse(text)).ok)).toEqual(
       shards.map(() => true),
     );
+  });
+
+  it("keeps the builder a train belongs to when a v2 world is written as v3 and read back", () => {
+    const [first] = v1Manifest.consists;
+    const [owner] = richManifest.contributors;
+    if (!first || !owner) throw new Error("the fixtures hold no train or no builder");
+    const consists = [{ ...first, owner: owner.id }];
+    const owned = new Map(RICH_V2).set(MANIFEST_FILE, canonicalJson({ ...richManifest, consists }));
+
+    const reopened = readOk(written(readOk(owned)));
+
+    expect(reopened.manifest.consists).toEqual(consists);
   });
 
   it("stores a model at exactly the poses the placer admits", () => {

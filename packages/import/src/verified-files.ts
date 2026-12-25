@@ -4,6 +4,7 @@ import type { FetchFunction } from "./ldraw-mirror.ts";
 const TRAILING_SLASHES = /\/+$/u;
 const HEX_RADIX = 16;
 const HEX_PAIR = 2;
+const RECENT_BUDGET_BYTES = 32 * 1024 * 1024;
 
 export interface IByteCache {
   get(key: string): Promise<Uint8Array | undefined>;
@@ -35,6 +36,8 @@ export class VerifiedFiles {
   private fetched = 0;
   private cached = 0;
   private bytesRead = 0;
+  private readonly recent = new Map<string, Promise<Uint8Array>>();
+  private recentBytes = 0;
 
   constructor(
     baseUrl: string,
@@ -45,6 +48,32 @@ export class VerifiedFiles {
   }
 
   async addressed(file: string): Promise<Uint8Array> {
+    const known = this.recent.get(file);
+    if (known !== undefined) {
+      const bytes = await known;
+      this.cached++;
+      return bytes.slice();
+    }
+    const reading = this.readAddressed(file);
+    this.recent.set(file, reading);
+    try {
+      const bytes = await reading;
+      this.keepRecent(bytes.length);
+      return bytes.slice();
+    } catch (error) {
+      this.recent.delete(file);
+      throw error;
+    }
+  }
+
+  private keepRecent(added: number): void {
+    this.recentBytes += added;
+    if (this.recentBytes <= RECENT_BUDGET_BYTES) return;
+    this.recent.clear();
+    this.recentBytes = 0;
+  }
+
+  private async readAddressed(file: string): Promise<Uint8Array> {
     const digest = contentDigestOf(file);
     if (digest === null) throw new Error(`${file} is not content-addressed`);
     const bytes = await this.verified(file, (sha256) => sha256.startsWith(digest));

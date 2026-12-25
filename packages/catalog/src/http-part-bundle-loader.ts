@@ -3,6 +3,7 @@ import { retryAfterMs } from "./asset-retry.ts";
 import { BundlePartUnloaded } from "./part-library-failures.ts";
 import {
   ConnectorRecords,
+  packedConnectorJson,
   type ConnectorIndexPaths,
   type ConnectorLoad,
   type PackageAttribution,
@@ -11,8 +12,6 @@ import {
 } from "./connector-records.ts";
 import {
   BundleIndex,
-  ConnectorPackage,
-  ConnectorPackFile,
   CreditTableFile,
   CrosswalkFile,
   decodeCatalogPack,
@@ -28,8 +27,8 @@ import {
   type BundleCredit,
   type BundleLod,
   type BundleManifest,
+  type CatalogPackFiles,
   type CatalogPart,
-  type ConnectorPacks,
   type HashedFileRef,
   type LibraryFilesRef,
   type ManifestPart,
@@ -46,6 +45,7 @@ import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
   parseGlb,
+  parseMeshGlb,
   readInheritColorMesh,
   readPartMesh,
   readUint32Array,
@@ -73,6 +73,7 @@ import type {
   StudPrimitiveAsset,
 } from "./part-bundle.ts";
 import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
+import { MeshPacks } from "./mesh-packs.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
 import { markedBody, silenceBounded } from "./link-progress/silence-watch.ts";
 import {
@@ -156,6 +157,18 @@ function connectorIndexPaths(
   };
 }
 
+function connectorPackPaths(
+  lod: BundleLod,
+  { connectorPacks }: Pick<BundleIndex, "connectorPacks">,
+): ConnectorIndexPaths | null {
+  return connectorPacks === undefined
+    ? null
+    : {
+        connectivity: `${lod}/${connectorPacks.connectivity.file}`,
+        connectors: `${lod}/${connectorPacks.connectors.file}`,
+      };
+}
+
 const utf8 = new TextDecoder();
 
 async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -225,11 +238,28 @@ function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): Libra
   return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
 }
 
+async function reaching<T>(path: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
+      cause: error,
+    });
+  }
+}
+
+async function unpackedFiles(packed: ArrayBuffer, path: string): Promise<CatalogPackFiles> {
+  return decodedOrThrow(decodeCatalogPack(await gunzipped(packed, path)), path);
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
   private readonly manifests = new Map<BundleLod, Promise<BundleManifest>>();
   private readonly meshes = new Map<string, Promise<PartMesh>>();
+  private readonly meshPacks = new Map<BundleLod, MeshPacks>();
+  private readonly unpackingPriorities = new Map<string, FetchPriority>();
   private readonly partAssets = new Map<string, Promise<PartAsset>>();
   private readonly studPrimitiveAssets = new Map<
     BundleLod,
@@ -249,7 +279,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   >();
   private readonly connectorRecords = new Map<BundleLod, Promise<ConnectorRecords>>();
   private readonly partConnectorReads = new Map<string, Promise<ConnectorLoad>>();
-  private readonly connectorPackFiles = new Map<BundleLod, Promise<ReadonlyMap<string, unknown>>>();
   private readonly sectionVocabularies = new Map<
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
@@ -270,14 +299,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   private async manifestIndex(lod: BundleLod): Promise<v.InferOutput<typeof BundleIndex>> {
     const path = `${lod}/${this.manifestFile}`;
-    try {
-      return await this.json(BundleIndex, path);
-    } catch (error) {
-      const cause = error instanceof Error ? error.message : String(error);
-      throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
-        cause: error,
-      });
-    }
+    return reaching(path, () => this.json(BundleIndex, path));
+  }
+
+  private startBytes(path: string): Promise<ArrayBuffer> {
+    return reaching(path, () => this.bytes(path, "structural"));
   }
 
   private bytes(path: string, lane: FetchLane): Promise<ArrayBuffer> {
@@ -307,7 +333,22 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   loadIndex(lod: BundleLod): Promise<BundleIndex> {
-    return this.cached(this.indices, lod, () => this.manifestIndex(lod));
+    return this.cached(this.indices, lod, async () => {
+      const index = await this.manifestIndex(lod);
+      this.meshPacks.set(lod, this.meshPacksOf(lod, index));
+      return index;
+    });
+  }
+
+  private meshPacksOf(lod: BundleLod, { meshPacks }: BundleIndex): MeshPacks {
+    return new MeshPacks(meshPacks ?? [], {
+      fetch: (file, priority) => this.packedFiles(`${lod}/${file}`, priority),
+      setPriority: (file, priority) => this.pool.setPriority(`${lod}/${file}`, priority),
+    });
+  }
+
+  private async packedFiles(path: string, lane: FetchLane): Promise<CatalogPackFiles> {
+    return unpackedFiles(await this.bytes(path, lane), path);
   }
 
   async loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
@@ -319,6 +360,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     parts: ReadonlyArray<CatalogPart>,
   ): Promise<ReadonlyArray<PartShapeRecord>> {
     const index = await this.loadIndex(lod);
+    this.meshPacks.get(lod)?.openAtStart();
     const read = await this.catalogFiles(lod, index.catalogPack);
     const names = studPrimitiveNamesOf(index);
     return Promise.all(
@@ -343,11 +385,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     pack: BundleIndex["catalogPack"],
   ): Promise<(file: string) => Promise<Uint8Array<ArrayBuffer>>> {
     if (pack === undefined) {
-      return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
+      return async (file) => new Uint8Array(await this.startBytes(`${lod}/${file}`));
     }
     const path = `${lod}/${pack.file}`;
-    const unpacked = await gunzipped(await this.bytes(path, "structural"), path);
-    const files = decodedOrThrow(decodeCatalogPack(unpacked), path);
+    const files = await unpackedFiles(await this.startBytes(path), path);
     return async (file) => {
       const packed = files.get(file);
       if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
@@ -382,13 +423,22 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
     const path = `${lod}/${file}`;
-    return this.cached(this.meshes, path, async () =>
-      readPartMesh(parseGlb(await this.bytes(path, priority), file), file),
-    );
+    return this.cached(this.meshes, path, async () => {
+      const packs = this.meshPacks.get(lod);
+      this.unpackingPriorities.set(path, priority);
+      const packed = packs === undefined ? null : await packs.mesh(file, priority);
+      const latestPriority = this.unpackingPriorities.get(path) ?? priority;
+      this.unpackingPriorities.delete(path);
+      if (packed !== null) return readPartMesh(parseMeshGlb(packed.buffer, file), file);
+      return readPartMesh(parseGlb(await this.bytes(path, latestPriority), file), file);
+    });
   }
 
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void {
-    this.pool.setPriority(`${lod}/${file}`, priority);
+    const path = `${lod}/${file}`;
+    if (this.unpackingPriorities.has(path)) this.unpackingPriorities.set(path, priority);
+    this.pool.setPriority(path, priority);
+    this.meshPacks.get(lod)?.setPriority(file, priority);
   }
 
   async loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
@@ -400,6 +450,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   async loadPartFiles(lod: BundleLod): Promise<ReadonlyMap<string, string>> {
     const index = await this.loadIndex(lod);
+    this.meshPacks.get(lod)?.openAtStart();
     const { parts } = await this.json(PartTableFile, `${lod}/${index.partTable.file}`);
     return new Map(parts.map((part) => [part.id, part.file]));
   }
@@ -424,10 +475,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.cached(this.studPrimitiveAssets, lod, () =>
       Promise.all(
         manifest.studPrimitives.map(async (primitive): Promise<StudPrimitiveAsset> => {
-          const glb = parseGlb(
-            await this.bytes(`${lod}/${primitive.file}`, "structural"),
-            primitive.file,
-          );
+          const glb = parseGlb(await this.startBytes(`${lod}/${primitive.file}`), primitive.file);
           return { mesh: readInheritColorMesh(glb, primitive.name) };
         }),
       ),
@@ -482,6 +530,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
       connectorIndexes: connectorIndexPaths(lod, manifest),
+      connectorPacks: connectorPackPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
       primitives: manifest.compiler.primitives ?? null,
@@ -504,37 +553,16 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.cached(this.connectorRecords, lod, async () => {
       const index = await this.loadIndex(lod);
       return new ConnectorRecords(
-        this.connectorJson(lod, index.connectorPacks),
+        this.connectorJson(connectorPackPaths(lod, index)),
         connectorIndexPaths(lod, index),
         index.compiler?.sectionVocabulary.sha256 ?? null,
       );
     });
   }
 
-  private connectorJson(lod: BundleLod, packs: ConnectorPacks | undefined): ReadJson {
-    if (packs === undefined) return async (path) => JSON.parse(await this.text(path));
-    return async (path) => {
-      const file = (await this.packedConnectorFiles(lod, packs)).get(path);
-      if (file === undefined) throw new Error(`neither connector pack holds ${path}`);
-      return file;
-    };
-  }
-
-  private packedConnectorFiles(
-    lod: BundleLod,
-    packs: ConnectorPacks,
-  ): Promise<ReadonlyMap<string, unknown>> {
-    return this.cached(this.connectorPackFiles, lod, async () => {
-      const loaded = await Promise.all(
-        ConnectorPackage.options.map(async (pkg) => {
-          const path = `${lod}/${packs[pkg].file}`;
-          const pack = await this.json(ConnectorPackFile, path);
-          if (pack.package !== pkg) throw new Error(`${path} packs ${pack.package}, not ${pkg}`);
-          return Object.entries(pack.files);
-        }),
-      );
-      return new Map(loaded.flat().map(([file, json]) => [`${lod}/${file}`, json]));
-    });
+  private connectorJson(packs: ConnectorIndexPaths | null): ReadJson {
+    const read: ReadJson = async (path) => JSON.parse(await this.text(path));
+    return packs === null ? read : packedConnectorJson(read, packs);
   }
 
   async prefetchPartConnectors(lod: BundleLod): Promise<void> {

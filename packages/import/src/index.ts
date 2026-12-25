@@ -52,6 +52,7 @@ export {
 } from "./bluebrick-layout.ts";
 export {
   bundlePartId,
+  CompiledWheelsets,
   ModelImportEngine,
   type IBakeHelper,
   type CompiledSource,
@@ -72,6 +73,7 @@ export {
 } from "./model-import.ts";
 export { LibraryBakeStore, type IPartRecords } from "./library-bake-store.ts";
 export { BundleThenLibraryConnectors, LibraryConnectorStore } from "./library-connector-store.ts";
+export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
 export { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 export type { ImportedTrack } from "./import-track.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
@@ -82,6 +84,7 @@ export {
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerProgress,
+  type ImportSources,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type BlueBrickLayoutRequest,
@@ -89,6 +92,7 @@ export {
   type LayoutPartsRequest,
   type StudioSourceRequest,
   type PostedCompiler,
+  type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
   type LibraryBakeSource,

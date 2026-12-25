@@ -10,6 +10,8 @@ const RESERVED_PATH_PREFIX = new RegExp(
 );
 const SUBFILE_LINE = "1";
 const SUBFILE_REFERENCE_TOKEN = 14;
+const PARTS_DIRECTORY = /^parts\/(?=.)/u;
+const END_OF_FILE = /^\s*0\s+NOFILE(?:\s|$)/iu;
 const utf8 = new TextEncoder();
 
 export interface CustomSource {
@@ -42,7 +44,8 @@ interface Reserved {
 }
 
 export function normalizeReference(reference: string): string {
-  return reference.trim().replaceAll("\\", "/").toLowerCase();
+  const name = reference.trim().replaceAll("\\", "/").toLowerCase();
+  return name.replace(PARTS_DIRECTORY, "");
 }
 
 function fileMetaName(line: string): string | null {
@@ -54,27 +57,23 @@ function fileMetaName(line: string): string | null {
 
 export function sectionList(text: string): ReadonlyArray<MpdSection> {
   const sections: Array<{ readonly name: string | null; readonly lines: string[] }> = [];
+  let ended = false;
   for (const line of text.split(/\r?\n/u)) {
     const name = fileMetaName(line);
     if (name !== null || sections.length === 0) sections.push({ name, lines: [] });
-    sections.at(-1)?.lines.push(line);
+    ended &&= name === null;
+    sections.at(-1)?.lines.push(ended ? "" : line);
+    ended ||= END_OF_FILE.test(line);
   }
   return sections;
 }
 
 export function mpdSections(text: string): ReadonlyMap<string, string> {
-  const sections = new Map<string, string>();
-  for (const { name, lines } of sectionList(text)) {
-    if (name !== null)
-      sections.set(
-        name,
-        lines
-          .slice(1)
-          .map((line) => `${line}\n`)
-          .join(""),
-      );
-  }
-  return sections;
+  return new Map(
+    sectionList(text).flatMap(({ name, lines }) =>
+      name === null ? [] : [[name, [...lines.slice(1), ""].join("\n")] as const],
+    ),
+  );
 }
 
 function lineTokens(line: string): ReadonlyArray<string> {

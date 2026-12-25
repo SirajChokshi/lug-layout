@@ -11,6 +11,7 @@ import {
   type ImportProgressListener,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
   type ThumbnailRequest,
@@ -73,6 +74,7 @@ export class ImportWorkerHost {
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
 
@@ -185,6 +187,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "prefetchRecords":
+          this.service.prefetchRecords(message).catch(() => undefined);
           return;
         case "flushBakes":
           void this.bakeWrites.flush();
