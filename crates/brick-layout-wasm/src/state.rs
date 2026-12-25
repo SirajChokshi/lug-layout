@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 41;
+pub const PROTOCOL: u32 = 42;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -366,7 +366,10 @@ impl State {
             group_units,
         };
         match self.shapes.extend(&staged) {
-            Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
+            Ok(()) => {
+                crate::faces::twin_profiles(&self.shapes.all()[held..], &mut self.out);
+                i32::try_from(self.shapes.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
@@ -1374,8 +1377,8 @@ pub(crate) mod tests {
         let refused = |code: StagingError| (FACES_REFUSED, code.code(), 0);
         for (what, edit, expected) in [
             (
-                "caps past root and far",
-                Edit::Word(second_shape, 4),
+                "caps past the known bits",
+                Edit::Word(second_shape, 16),
                 refused(StagingError::Caps { shape: 1 }),
             ),
             (
@@ -1385,7 +1388,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 7),
+                Edit::Word(second_code, 8),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (
@@ -1452,9 +1455,9 @@ pub(crate) mod tests {
                 StagingError::Gender { face: 1 },
             ),
             (
-                "an axis past negative z",
+                "an axis past the directionless axes",
                 second + 3,
-                6,
+                8,
                 StagingError::Axis { face: 1 },
             ),
             (
