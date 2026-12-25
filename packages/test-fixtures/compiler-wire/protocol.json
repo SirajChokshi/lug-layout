@@ -792,6 +792,7 @@
     "readModel read reply.blobs.submodelParent: array",
     "readModel read reply.blobs.submodelParent[]: number",
     "readModel read reply.blobs: object",
+    "readModel read reply.damagedLines: array",
     "readModel read reply.fileColors: array",
     "readModel read reply.fileColors[].alpha: number",
     "readModel read reply.fileColors[].code: number",
@@ -1240,5 +1241,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 19
+  "protocol": 21
 }

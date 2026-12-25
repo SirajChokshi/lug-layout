@@ -89,6 +89,7 @@ export {
 } from "./bluebrick-layout.ts";
 export {
   bundlePartId,
+  CompiledWheelsets,
   ModelImportEngine,
   type IBakeHelper,
   type ColorIssue,
@@ -122,6 +123,7 @@ export {
   LibraryConnectorStore,
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
+export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
 export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
 export {
   NO_IMPORTED_TRACK,
@@ -139,6 +141,7 @@ export {
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerProgress,
+  type ImportSources,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type BlueBrickLayoutRequest,
@@ -147,6 +150,7 @@ export {
   type AssemblePartFilesRequest,
   type StudioSourceRequest,
   type PostedCompiler,
+  type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
   type LdrawTextInput,

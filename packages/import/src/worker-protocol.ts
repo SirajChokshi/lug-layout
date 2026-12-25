@@ -13,6 +13,7 @@ import type {
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
+import type { PrefetchJob } from "./record-prefetch.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
 
@@ -45,18 +46,28 @@ export interface ShadowLibrarySource {
   readonly pin: ShadowLibraryIndexRef;
 }
 
-export interface ImportWorkerRequest {
-  readonly kind: "import";
-  readonly ticket: number;
+export interface ImportSources {
   readonly bundleBaseUrl: string;
   readonly connectorIndexes: ConnectorIndexPaths;
+  readonly connectorPacks?: ConnectorIndexPaths;
   readonly connectorVocabulary: string;
   readonly ldrawLibraryUrl?: string;
   readonly libraryBake?: LibraryBakeSource;
   readonly libraryConnectors?: LibraryConnectorsSource;
   readonly shadowLibrary?: ShadowLibrarySource;
   readonly libraryFiles?: LibraryFilesSource;
+}
+
+export interface ImportWorkerRequest extends ImportSources {
+  readonly kind: "import";
+  readonly ticket: number;
   readonly input: ImportInput;
+}
+
+export interface PrefetchRecordsRequest extends ImportSources {
+  readonly kind: "prefetchRecords";
+  readonly job: PrefetchJob;
+  readonly texts: ReadonlyArray<string>;
 }
 
 export interface RollingDiagnosticsRequest {
