@@ -178,6 +178,21 @@ export function selectionFilterText(filter: SelectionFilter): string | null {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+export function checksHeldWarning(snapshot: EditorSnapshot): string | null {
+  const held = snapshot.gesture;
+  const { hover } = snapshot;
+  if (held?.kind === "move" || held?.kind === "paste") {
+    if (held.refusal !== null || held.plan.length === 0) return null;
+    const moved = held.kind === "move" ? "Moved" : "Pasted";
+    const track = held.models === 0 && held.trains === 0 ? "laid track" : tallyText(held);
+    return `${moved} ${track} ${heldPlanText(held.plan)}`;
+  }
+  if (held !== null || hover === null || hover.refusal !== null || hover.plan.length === 0) {
+    return null;
+  }
+  return `Held here, it ${heldPlanText(hover.plan)}`;
+}
+
 function planText(plan: ReadonlyArray<HeldPlanHint>): string {
   return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
 }
@@ -752,7 +767,7 @@ function heldFitText(held: TrackPieceView): string | null {
   return held.snapped ? "attaches exactly" : null;
 }
 
-function heldPieceView(track: TrackView): HintView | null {
+function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
   const held = track.held;
   if (!held) return null;
   const blocked = held.onLaid ? null : held.blocked;
@@ -775,7 +790,20 @@ function heldPieceView(track: TrackView): HintView | null {
   return {
     ...shown,
     hints: [
-      gesture("Click", held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it"),
+      ...(byKeyboard
+        ? [
+            key(
+              "cursor-commit",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it here",
+            ),
+            key("cursor-forward", "move"),
+          ]
+        : [
+            gesture(
+              "Click",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it",
+            ),
+          ]),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
       key("flip-switch", "mirror"),
       key("rotate", "turn"),
@@ -811,16 +839,33 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   const why = fill.reason === null ? "" : `: ${fill.reason}`;
   const skipped = fill.refused > 0 ? `${fill.refused} skipped${why}` : null;
   const there = fill.alreadyThere > 0 ? `${fill.alreadyThere} already there` : null;
+  const leftBare =
+    fill.leftovers && fill.leftovers.bareStuds > 0
+      ? `${fill.leftovers.bareStuds} studs left bare`
+      : null;
+  if (fill.placed === 0 && leftBare !== null) {
+    return { tone: "warn", title: "Nothing filled", detail: skipped ?? leftBare };
+  }
   if (fill.placed === 0) {
     if (skipped === null && there !== null) {
       return { tone: "place", title: "Nothing to fill", detail: "all there" };
     }
     return { tone: "warn", title: "Nothing filled", detail: skipped ?? fill.reason };
   }
+  const left = fill.leftovers;
+  const bare = left && left.bareStuds > 0 ? `${left.bareStuds} studs left bare` : null;
+  const notes = [skipped ?? there, bare].filter((note) => note !== null).join(", ") || null;
+  if (left && left.other > 0) {
+    return {
+      tone: skipped === null && bare === null ? "place" : "warn",
+      title: `Filled ${left.held} × ${name} and ${left.other} smaller ${left.other === 1 ? "plate" : "plates"}`,
+      detail: notes,
+    };
+  }
   return {
-    tone: skipped === null ? "place" : "warn",
+    tone: skipped === null && bare === null ? "place" : "warn",
     title: `Filled ${fill.placed} × ${name}`,
-    detail: skipped ?? there,
+    detail: notes,
   };
 }
 
@@ -1196,7 +1241,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           hints: [key("cancel", "cancel stroke")],
         };
       }
-      const holding = track ? heldPieceView(track) : null;
+      const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track, track.smart);

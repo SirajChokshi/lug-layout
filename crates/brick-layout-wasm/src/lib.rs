@@ -1,5 +1,8 @@
 mod changes;
 mod check;
+mod cover;
+#[cfg(feature = "track")]
+mod drag;
 mod edits;
 #[cfg(feature = "rolling")]
 mod envelope;
@@ -18,6 +21,7 @@ mod solver;
 mod sparse;
 mod state;
 mod support;
+mod tiling;
 #[cfg(feature = "track")]
 mod track;
 mod volumes;

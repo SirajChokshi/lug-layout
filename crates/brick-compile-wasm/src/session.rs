@@ -13,6 +13,7 @@ use brick_compile::file_reasons::{model_reason, seating_reason};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::keep_authored_joints;
+use brick_compile::layout_frames::layout_frames;
 use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
@@ -28,6 +29,7 @@ use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::shape::{model_shape, source_shape};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
@@ -47,14 +49,17 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
+use brick_ldraw::export::write_layout;
+
 use crate::frame::{respond, split, Body, Request};
+use crate::layout_file::layout_file;
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
-    colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
-    RecordedIdentificationInput, VehicleInputs,
+    colour_table, FlexibleDonorsInput, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range,
+    RationalInput, RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
 use crate::wire;
@@ -154,7 +159,15 @@ impl Session {
 
     fn dispatch(&mut self, input: &[u8], body: &mut Body) -> Result<Reply, String> {
         let request = split(input)?;
+        let flexible_donors = request
+            .envelope
+            .flexible_donors
+            .as_ref()
+            .map(FlexibleDonorsInput::table);
         self.extend_library(&request)?;
+        if let Some(donors) = flexible_donors.as_ref() {
+            self.library.rebuild_paths(donors);
+        }
         self.shelve_records(&request)?;
         match &request.envelope.request {
             Operation::ReadModel {
@@ -178,6 +191,7 @@ impl Session {
                             omr_authoring_identification: *omr_authoring_identification,
                             authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                             recorded: recorded.as_ref(),
+                            flexible_donors: flexible_donors.as_ref(),
                             ..BakeOptions::default()
                         }),
                     body,
@@ -190,6 +204,15 @@ impl Session {
             }),
             #[cfg(not(feature = "studio"))]
             Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
+            Operation::WriteLayout {} => {
+                let layout = layout_file(&request.text(wire::segment::SOURCE)?)?;
+                write_layout(&layout, &self.library.loaded_paths())
+                    .map(|text| Reply::LayoutWritten { text })
+            }
+            Operation::LiftLayoutFrames {} => {
+                brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
+                    .map(|text| Reply::LayoutWritten { text })
+            }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
@@ -205,6 +228,9 @@ impl Session {
                     Err(error) => Reply::from(error),
                 })
             }
+            Operation::LayoutFrames { pieces } => Ok(Reply::LayoutFramed {
+                layout: layout_frames(pieces),
+            }),
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),
@@ -215,6 +241,24 @@ impl Session {
                     Err(message) => Reply::error(message),
                 },
             ),
+            Operation::TrackGeometry { query } if crate::facts::handles(query) => {
+                let baked = if self.records_offered {
+                    &self.records
+                } else {
+                    &NO_RECORDS
+                };
+                let kept = self
+                    .kept
+                    .as_ref()
+                    .filter(|kept| kept.library == self.library.key())
+                    .map(|kept| &kept.parts);
+                let result = crate::facts::measure(query, &self.library, baked, kept);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::TrackGeometry { query } => {
                 reach_track_geometry(query, &self.library);
                 let paths = self.library.take_requested();
@@ -304,7 +348,10 @@ impl Session {
                 let drawn = drawn_instances(
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
-                    BakeOptions::default(),
+                    BakeOptions {
+                        flexible_donors: flexible_donors.as_ref(),
+                        ..BakeOptions::default()
+                    },
                 )?
                 .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
@@ -356,6 +403,7 @@ impl Session {
                     omr_authoring_identification: *omr_authoring_identification,
                     authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                     recorded: recorded.as_ref(),
+                    flexible_donors: flexible_donors.as_ref(),
                     ..BakeOptions::default()
                 };
                 let given = kept_authored
@@ -376,6 +424,7 @@ impl Session {
                 let Drawn {
                     instances: drawn,
                     framed_by_origin,
+                    origin_frame,
                     file_colours,
                 } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
@@ -415,6 +464,13 @@ impl Session {
                     kept,
                     body,
                 );
+                if let Reply::Baked {
+                    origin_frame: reported,
+                    ..
+                } = &mut reply
+                {
+                    *reported = origin_frame;
+                }
                 if *omr_authoring_identification {
                     if let Reply::Baked {
                         kept_authored: reported,
@@ -510,6 +566,11 @@ fn wire_index(index: i64) -> Result<i32, String> {
 }
 
 fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
+    let pose_parts = options.authored_pose_parts.clone();
+    let rebake = !options.omr_authoring_identification
+        || !options.kept_authored.is_empty()
+        || !options.carried.is_empty()
+        || options.recorded.is_some();
     let model = match bake_model_with(source, options) {
         Ok(model) => model,
         Err(error) => {
@@ -518,6 +579,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 reason: model_reason(&error),
             })
         }
+    };
+    let shape = if rebake {
+        source_shape(source, &pose_parts)
+    } else {
+        model_shape(&model)
     };
     let mut part_ids: Vec<String> = Vec::new();
     let mut part_index: HashMap<&str, u32> = HashMap::new();
@@ -579,14 +645,17 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             .map(FileColor::from)
             .collect(),
         instances: count,
+        shape,
         lsynth: model
             .lsynth
             .labels
             .iter()
-            .zip(&model.lsynth.colors)
-            .map(|(label, &color)| LsynthGroup {
+            .enumerate()
+            .map(|(at, label)| LsynthGroup {
                 label: label.clone(),
-                color,
+                color: model.lsynth.colors[at],
+                unverified: model.lsynth.unverified[at],
+                provenance: model.lsynth.provenance[at].clone(),
             })
             .collect(),
         authored_identification: model
@@ -796,6 +865,7 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
 struct Drawn {
     instances: Vec<ModelInstance>,
     framed_by_origin: bool,
+    origin_frame: Option<brick_compile::layout_frames::OriginFrame>,
     file_colours: Vec<FileColour>,
 }
 
@@ -810,6 +880,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
+        origin_frame: brick_compile::layout_frames::origin_frame_record(source, &model),
         file_colours: model.file_colours,
         instances: model
             .instances
@@ -1035,6 +1106,7 @@ fn bake_drawn(
             recorded_parts: baker.recorded_parts(),
             resumed_parts,
             lattice: None,
+            origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
             seat_refusals: Vec::new(),
@@ -1122,6 +1194,7 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,
