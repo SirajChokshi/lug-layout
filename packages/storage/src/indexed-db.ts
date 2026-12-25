@@ -95,6 +95,24 @@ export async function openExistingDatabase(
   }
 }
 
+export async function openStoredDatabase(
+  factory: IDBFactory,
+  name: string,
+): Promise<IDBDatabase | null> {
+  const request = factory.open(name);
+  let missing = false;
+  request.addEventListener("upgradeneeded", () => {
+    missing = true;
+    request.transaction?.abort();
+  });
+  try {
+    return await settledOpen(request, name);
+  } catch (error) {
+    if (missing) return null;
+    throw error;
+  }
+}
+
 export function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
