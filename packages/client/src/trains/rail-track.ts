@@ -72,6 +72,36 @@ function outerRailEdges(play: PlayTrack): ReadonlyMap<string, number> {
   return new Map(play.railHeads.map(({ railPart, outer }) => [railPart, Number(outer)]));
 }
 
+function lineDirections(track: SimTrack): Uint8Array {
+  const routes = track.edgeCount / 2;
+  const against = new Uint8Array(routes);
+  const met = new Uint8Array(routes);
+  const line = new Int32Array(routes);
+  let end = 0;
+  const follow = (from: number, turn: number): void => {
+    const last = track.successorStart[from + 1] ?? 0;
+    for (let i = track.successorStart[from] ?? 0; i < last; i++) {
+      const edge = (track.successors[i] ?? 0) ^ turn;
+      if (met[edge >> 1] === 1) continue;
+      met[edge >> 1] = 1;
+      against[edge >> 1] = edge & 1;
+      line[end++] = edge;
+    }
+  };
+  for (let root = 0; root < routes; root++) {
+    if (met[root] === 1) continue;
+    met[root] = 1;
+    end = 0;
+    line[end++] = root * 2;
+    for (let i = 0; i < end; i++) {
+      const edge = line[i] ?? 0;
+      follow(edge, 0);
+      follow(edge ^ 1, 1);
+    }
+  }
+  return against;
+}
+
 export class RailTrack {
   readonly graph: TrackGraph;
   readonly network: RailNetwork;
@@ -83,6 +113,7 @@ export class RailTrack {
   private readonly legRailReach: Float64Array;
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly simTrack: SimTrack;
+  private readonly againstLine: Uint8Array;
   private legs: SwitchLegs | null = null;
 
   constructor(
@@ -140,12 +171,17 @@ export class RailTrack {
       routeLifts(graph, layout),
     );
     this.simTrack = track;
+    this.againstLine = lineDirections(track);
     this.network = new RailNetwork(track, this.switchStates);
   }
 
   pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
     out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
     trackPoint(this.simTrack, edge, out, 0);
+  }
+
+  onward(edge: number): number {
+    return (edge & ~1) | (this.againstLine[edge >> 1] ?? 0);
   }
 
   legCount(switchIndex: number): number {
