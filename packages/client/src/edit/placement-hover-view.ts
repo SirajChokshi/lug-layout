@@ -631,8 +631,8 @@ function placeOf({ x, yPlates, z }: LatticePose): Place {
   };
 }
 
-export function liftStrandsReason(stranded: Subject): Reason {
-  return reasonFor(REASON.replaceStrands, [stranded]);
+export function liftStrandsReason(stranded: Subject, plate?: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, plate ? [stranded, plate] : [stranded]);
 }
 
 function connectorsOfKind(
