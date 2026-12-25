@@ -550,7 +550,7 @@ export function coverageContext(
   };
 }
 
-const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
+const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [], slackLdu: 0 };
 const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
 
 function sameEdges(a: Float64Array, b: Float64Array): boolean {
@@ -597,7 +597,7 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
     footprintIssues: footprintIssues(region),
     coverage,
     seams: coverage.surfacesFinite
-      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)))
+      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)), coverage.reachLdu)
       : NO_SEAMS,
     reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
@@ -801,6 +801,7 @@ function crossesSeam(
   seam: number,
   rects: Float64Array,
   count: number,
+  slackLdu = 0,
 ): boolean {
   const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
   const line = seams[seam + EDGE_LINE] ?? Number.NaN;
@@ -816,8 +817,8 @@ function crossesSeam(
     const acrossMax = (alongX ? rects[at + 3] : rects[at + 2]) ?? Number.NaN;
     if (!(alongMin < alongMax && acrossMin < acrossMax)) continue;
     if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-    if (acrossMin < line) below = true;
-    if (acrossMax > line) above = true;
+    if (acrossMin < line - slackLdu) below = true;
+    if (acrossMax > line + slackLdu) above = true;
   }
   return below && above;
 }
@@ -1031,9 +1032,8 @@ function anyOutlineCrossesAnySeam(
 }
 
 function crossesAnySeam(seams: TableSeams, rects: Float64Array, count: number): boolean {
-  const edges = seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (crossesSeam(edges, seam, rects, count)) return true;
+  for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
+    if (crossesSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
   }
   return false;
 }
@@ -1815,7 +1815,7 @@ function footingSeamIssue(
     "seam",
     key,
     label,
-    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count),
+    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
     (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }
