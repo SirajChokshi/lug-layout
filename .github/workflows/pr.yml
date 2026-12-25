@@ -78,6 +78,8 @@ jobs:
           terraform_wrapper: false
       - if: ${{ matrix.rust }}
         uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.release }}
+        uses: ./.github/actions/rust-release
       - if: ${{ matrix.kani }}
         uses: ./.github/actions/kani
       - uses: ./.github/actions/test-lane
@@ -106,6 +108,8 @@ jobs:
           fetch-depth: 2
       - if: ${{ matrix.rust }}
         uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.release }}
+        uses: ./.github/actions/rust-release
       - if: ${{ matrix.vulkan }}
         uses: ./.github/actions/lavapipe
       - if: ${{ matrix.bake }}

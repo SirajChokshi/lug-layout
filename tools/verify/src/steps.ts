@@ -16,6 +16,7 @@ interface LaneSetup {
   readonly early?: boolean;
   readonly shards?: number | ((change: Change) => number);
   readonly rust?: boolean;
+  readonly release?: boolean;
   readonly kani?: boolean;
   readonly terraform?: boolean;
   readonly bake?: boolean;
@@ -51,21 +52,27 @@ const LANES = {
   "rust-crates": { early: true, rust: true },
   "wire-corpus": { early: true, rust: true },
   prove: { early: true, rust: true, kani: true },
-  pipeline: {},
-  "all-packages": { rust: true },
+  pipeline: { rust: true, release: true },
+  "all-packages": { rust: true, release: true },
   "all-client": { shards: 12 },
   "all-browser": { shards: 24, bake: true, vulkan: true },
   "bake-drive": { bake: true, vulkan: true },
-  parity: { rust: true, bake: true },
+  parity: { rust: true, release: true, bake: true },
   models: {},
   "held-out-builds": { bake: true, heldOut: true },
   "held-out-trains": { bake: true, heldOut: true },
-  "connector-records": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
-  "connector-end-faces": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
-  "connector-seats": { early: true, rust: true, catalog: CONNECTOR_CATALOG, records: true },
-  "library-bake": { early: true, rust: true, catalog: BAKE_CATALOG },
+  "connector-records": { early: true, rust: true, release: true, catalog: CONNECTOR_CATALOG },
+  "connector-end-faces": { early: true, rust: true, release: true, catalog: CONNECTOR_CATALOG },
+  "connector-seats": {
+    early: true,
+    rust: true,
+    release: true,
+    catalog: CONNECTOR_CATALOG,
+    records: true,
+  },
+  "library-bake": { early: true, rust: true, release: true, catalog: BAKE_CATALOG },
   "compile-parity": { shards: 6, bake: true, catalog: BAKE_CATALOG },
-  "track-parity": { shards: 6, rust: true, bake: true, catalog: BAKE_CATALOG },
+  "track-parity": { shards: 6, rust: true, release: true, bake: true, catalog: BAKE_CATALOG },
 } satisfies Readonly<Record<string, LaneSetup>>;
 
 export type Lane = keyof typeof LANES;
@@ -76,6 +83,7 @@ export interface LaneJob {
   readonly lane: Lane;
   readonly shard: string;
   readonly rust: boolean;
+  readonly release: boolean;
   readonly kani: boolean;
   readonly terraform: boolean;
   readonly bake: boolean;
@@ -651,6 +659,7 @@ export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
       shard: shards === 1 ? "" : `${at + 1}/${shards}`,
       early: setup.early ?? false,
       rust: setup.rust ?? false,
+      release: setup.release ?? false,
       kani: setup.kani ?? false,
       terraform: setup.terraform ?? false,
       bake: setup.bake ?? false,

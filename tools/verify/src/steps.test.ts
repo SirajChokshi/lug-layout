@@ -41,6 +41,10 @@ const MAIN_JOBS = [
 const WORKFLOW = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
 const TEST_LANE = readFileSync(join(REPO_ROOT, ".github/actions/test-lane/action.yml"), "utf8");
 const LANE_INPUTS = readFileSync(join(REPO_ROOT, ".github/actions/lane-inputs/action.yml"), "utf8");
+const RUST_RELEASE = readFileSync(
+  join(REPO_ROOT, ".github/actions/rust-release/action.yml"),
+  "utf8",
+);
 const CACHE_BOOKKEEPING = /^(?:echo "key=|cat \.cache\/wasm-parity-pass\/)/;
 
 function group(scope: Scope, files: ReadonlyArray<string> = []): Change {
@@ -269,17 +273,33 @@ describe("the steps a change needs", () => {
     for (const lane of ["compile-parity", "track-parity"]) {
       expect(setup(lane)).toMatchObject({ bake: true, catalog: "library-bake-inputs" });
     }
-    expect(setup("track-parity")).toMatchObject({ rust: true });
-    expect(setup("parity")).toMatchObject({ rust: true, bake: true });
-    expect(setup("library-bake")).toMatchObject({ rust: true, catalog: "library-bake-inputs" });
+    expect(setup("track-parity")).toMatchObject({ rust: true, release: true });
+    expect(setup("parity")).toMatchObject({ rust: true, release: true, bake: true });
+    expect(setup("pipeline")).toMatchObject({ rust: true, release: true });
+    expect(setup("library-bake")).toMatchObject({
+      rust: true,
+      release: true,
+      catalog: "library-bake-inputs",
+    });
     expect(setup("connector-seats")).toMatchObject({
       rust: true,
+      release: true,
       records: true,
       catalog: "library-connector-inputs",
     });
     expect(setup("lint")).toMatchObject({ early: true, terraform: true });
     expect(WORKFLOW).toContain("key: library-bake-inputs-${{ hashFiles(");
     expect(WORKFLOW).toContain("key: library-connector-inputs-${{ hashFiles(");
+  });
+
+  it("restore the Rust release build under the key the inputs job looks up, and date back only the files in it", () => {
+    const key = /key: (rust-release-\$\{\{ hashFiles\((?<files>[^)]*)\) \}\})/u;
+    const [, restored, files = ""] = key.exec(RUST_RELEASE) ?? [];
+    expect(key.exec(LANE_INPUTS)?.[1]).toBe(restored);
+    const hashed = [...files.matchAll(/'([^']*)'/gu)].map(([, file = ""]) =>
+      file.replace("/**", ""),
+    );
+    expect(RUST_RELEASE).toContain(`git ls-files -z -- ${hashed.join(" ")} | xargs -0 touch`);
   });
 
   it("keep a pull request's plan, which is the same change planned narrowly", () => {

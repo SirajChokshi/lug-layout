@@ -1,0 +1,26 @@
+name: Rust release build
+description: Restores the release build of brick-compile-cli's programs that the Actions cache holds for exactly these Rust sources, so a job that runs one of them compiles nothing. Cargo takes a build as current only when no source is newer than it, and a checkout writes every file anew, so on a hit the files in the key get an old date. A file outside the key keeps its own date and is compiled again. With build set, a missing entry is built and saved, by main and by a landing group's inputs job; without it, the job compiles what it runs.
+inputs:
+  build:
+    description: Whether to build and save the programs when the cache doesn't hold them, for a job that has the Rust toolchain.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: target/release
+        key: rust-release-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+    - if: ${{ steps.cache.outputs.cache-hit == 'true' }}
+      shell: bash
+      run: git ls-files -z -- crates Cargo.toml Cargo.lock rust-toolchain.toml | xargs -0 touch -d 2001-01-01
+    - if: ${{ inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: cargo build --release --quiet -p brick-compile-cli --bins
+    - if: ${{ inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: target/release
+        key: ${{ steps.cache.outputs.cache-primary-key }}

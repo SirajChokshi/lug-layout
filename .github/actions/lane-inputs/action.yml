@@ -34,6 +34,13 @@ runs:
         key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
         lookup-only: true
     - if: ${{ inputs.look-only != 'true' }}
+      id: release
+      uses: actions/cache/restore@v4
+      with:
+        path: target/release
+        key: rust-release-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+        lookup-only: true
+    - if: ${{ inputs.look-only != 'true' }}
       uses: ./.github/actions/ldraw-inputs
       with:
         share: "true"
@@ -44,8 +51,12 @@ runs:
       uses: ./.github/actions/part-bundle
       with:
         key: ${{ steps.bundle.outputs.key }}
-    - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+    - if: ${{ inputs.look-only != 'true' && (steps.cache.outputs.cache-hit != 'true' || steps.release.outputs.cache-hit != 'true') }}
       uses: ./.github/actions/asset-pipeline-tools
+    - if: ${{ inputs.look-only != 'true' && (steps.cache.outputs.cache-hit != 'true' || steps.release.outputs.cache-hit != 'true') }}
+      uses: ./.github/actions/rust-release
+      with:
+        build: "true"
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       name: Start from the newest outputs of earlier inputs, so turbo rebuilds only what changed
       uses: actions/cache/restore@v4
