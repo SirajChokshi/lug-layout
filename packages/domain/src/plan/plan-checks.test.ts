@@ -202,6 +202,24 @@ describe("tables butted into one top", () => {
       `brick 1 stands across the seam between tables "Left arm" and "Right arm"; a seam must fall between placements. Move it 1 stud toward "Left arm" or 1 stud toward "Right arm". ${ONE_TOP_HINT}`,
     ]);
   });
+
+  it("keeps the seam between two tables that were one top only through a third, once that one is moved away", () => {
+    const apart = region([
+      ...shelf.filter((arm) => arm.number !== 2),
+      numbered(2, "Back", [1400, 0, 1000, 2000]),
+    ]);
+    const joined = {
+      ...apart,
+      footprint: {
+        ...apart.footprint,
+        joinedTables: [
+          [1, 2],
+          [2, 3],
+        ] as const,
+      },
+    };
+    expect(rulesOf(checkPlan(joined, [acrossTheLastJoint]).issues)).toEqual([["seam", [1]]]);
+  });
 });
 
 describe("overhang judged by where a model stands on studs", () => {
