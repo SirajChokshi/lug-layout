@@ -16,7 +16,7 @@ import {
 } from "./assembly-compositions.ts";
 import type { CsvRecord } from "./csv.ts";
 import type { LdrawPartFacts } from "./crosswalk.ts";
-import { RelaxedFamilies } from "./element-existence.ts";
+import { MOULD_RELATION, RelaxedFamilies } from "./element-existence.ts";
 import { ldrawPartOf } from "./inventory-errata.ts";
 import { SetInventories, type InventoryTables } from "./set-inventory.ts";
 
@@ -47,6 +47,8 @@ export interface RealSets {
   readonly inventories: SetInventories;
   readonly crosswalk: Crosswalk;
   readonly familyOf: (part: string) => string;
+  readonly mouldOf: (part: string) => string;
+  readonly mouldVariants: () => Iterable<string>;
   readonly ldrawOf: (part: string) => string | null;
   readonly categoryOf: (part: string) => number | null;
   readonly compositionOf: (part: string) => ReadonlyArray<AssemblyComponent> | undefined;
@@ -54,12 +56,15 @@ export interface RealSets {
 
 export function realSets(inputs: RealSetInputs): RealSets {
   const families = new RelaxedFamilies(inputs.relationships);
+  const moulds = new RelaxedFamilies(inputs.relationships, [MOULD_RELATION]);
   const ldrawOf = new Map<string, string | null>();
   return {
     setOf: inputs.setOf,
     inventories: new SetInventories(inputs.tables),
     crosswalk: crosswalkMaps(inputs.crosswalk, []),
     familyOf: (part) => families.root(part),
+    mouldOf: (part) => moulds.root(part),
+    mouldVariants: () => moulds.members(),
     ldrawOf: (part) => {
       if (!ldrawOf.has(part)) {
         ldrawOf.set(part, ldrawPartOf(inputs.crosswalk, inputs.ldrawParts, part));
