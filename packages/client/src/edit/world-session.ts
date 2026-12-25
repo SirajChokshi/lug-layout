@@ -140,7 +140,7 @@ import {
 } from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { andList, counted, reasonText } from "../outcomes/reason-text.ts";
+import { andList, counted as countedText, reasonText } from "../outcomes/reason-text.ts";
 import { planSubject } from "../outcomes/reason-subjects.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import type {
@@ -966,13 +966,13 @@ function planFileName(fileName: string, plan: PlanRecordV2): string {
 function planLeftBehind({ name, tables }: CarriedPlan): string {
   return tables === 0
     ? `the room of ${name}`
-    : `the room and ${counted(tables, "table", "tables")} of ${name}`;
+    : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
 }
 
 function cantLoad(items: UnloadedItems | null, one: string, many: string): ReadonlyArray<string> {
   return items === null
     ? []
-    : [`${counted(items.count, one, many)} this app can't load (${items.parts})`];
+    : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
 }
 
 function leftBehindText(
@@ -986,7 +986,7 @@ function leftBehindText(
     ...(trains.length === 0
       ? []
       : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${andList(trains)}`]),
-    ...(member.notes === 0 ? [] : [`its ${counted(member.notes, "note", "notes")}`]),
+    ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
     ...member.plans.map(planLeftBehind),
   ];
   if (left.length === 0) return null;
