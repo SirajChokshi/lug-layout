@@ -21,8 +21,12 @@ function unlessSettled(next: DeferredPanelsLoad) {
     shown.status === "loaded" || shown.status === "reload" ? shown : next;
 }
 
-export function useDeferredPanels(): readonly [DeferredPanelsLoad, () => void] {
+export function useDeferredPanels(
+  editorStarting: boolean,
+): readonly [DeferredPanelsLoad, () => void] {
   const [load, setLoad] = useState<DeferredPanelsLoad>(LOADING);
+  const [wanted, setWanted] = useState(!editorStarting);
+  if (!wanted && !editorStarting) setWanted(true);
   const start = useCallback((onFailure: DeferredPanelsLoad) => {
     import("./deferred-panels.ts").then(
       (panels) => setLoad({ status: "loaded", panels }),
@@ -33,12 +37,14 @@ export function useDeferredPanels(): readonly [DeferredPanelsLoad, () => void] {
     setLoad(unlessSettled(LOADING));
     start(RELOAD);
   }, [start]);
-  useEffect(() => start(FAILED), [start]);
   useEffect(() => {
-    if (load.status !== "loading") return;
+    if (wanted) start(FAILED);
+  }, [start, wanted]);
+  useEffect(() => {
+    if (!wanted || load.status !== "loading") return;
     const giveUp = setTimeout(() => setLoad(unlessSettled(RELOAD)), LINK_SILENCE_LIMIT_MS);
     return () => clearTimeout(giveUp);
-  }, [load.status]);
+  }, [load.status, wanted]);
   useEffect(() => {
     if (load.status !== "failed") return;
     window.addEventListener("online", retry);
