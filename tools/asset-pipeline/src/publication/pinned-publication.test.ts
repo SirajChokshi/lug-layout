@@ -8,6 +8,7 @@ import {
   missingPublicationFiles,
   publicationIndexKey,
   reusablePublication,
+  runPublicationCommand,
   uploadPublication,
   verifyServedPublication,
   writeOrCheckPin,
@@ -211,6 +212,26 @@ it("reports a pin laid out other than the rebuild writes it as differing, so a p
 
   expect(relaidOut).toBe("differs");
   expect(await writeOrCheckPin(path, schema, pin, true)).toBe("matches");
+});
+
+it.each([
+  {
+    argv: ["verify-served", "--al"],
+    refusal: "verify-served takes --all, --wait; it does not take --al",
+  },
+  {
+    argv: ["upload", "--dry-run"],
+    refusal: "upload takes no flags; it does not take --dry-run",
+  },
+])("refuses a flag a publication command does not know before any work: $argv", async (row) => {
+  const untouchable = {
+    publication: shelf,
+    storeConfigPath: "/nonexistent/store.json",
+    root: "/nonexistent",
+    readPin: () => Promise.reject(new Error("read the pin")),
+    describeVerified: () => "",
+  };
+  await expect(runPublicationCommand(untouchable, row.argv)).rejects.toThrow(row.refusal);
 });
 
 it("refuses an index tree that loops back to its pinned index, and verify-served reports it", async () => {

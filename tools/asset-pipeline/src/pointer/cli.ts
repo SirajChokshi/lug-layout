@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bundleInputKey, remoteManifestFile } from "../bundle-key.ts";
 import { httpReader } from "../library/ldraw-library.ts";
 import {
+  commandFlags,
   runPointerCommand,
   verifyServedManifest,
   type ServedScope,
@@ -18,7 +19,6 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..",
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const SERVED_WAIT_MS = 5 * 60_000;
 const SERVED_POLL_MS = 15_000;
-const VERIFY_SERVED_FLAGS = ["--all", "--wait"];
 
 const pointer = partBundlePointer();
 
@@ -26,17 +26,11 @@ function pinnedManifestFile(): string {
   return remoteManifestFile(bundleInputKey(repoRoot));
 }
 
-async function verifyServedCommand(flags: ReadonlyArray<string>): Promise<void> {
-  const unknown = flags.filter((flag) => !VERIFY_SERVED_FLAGS.includes(flag));
-  if (unknown.length > 0) {
-    throw new Error(
-      `verify-served takes ${VERIFY_SERVED_FLAGS.join(", ")}; it does not take ${unknown.join(", ")}`,
-    );
-  }
-  const scope: ServedScope = flags.includes("--all") ? "all" : "indexes";
+async function verifyServedCommand(flags: ReadonlySet<string>): Promise<void> {
+  const scope: ServedScope = flags.has("--all") ? "all" : "indexes";
   const manifestFile = pinnedManifestFile();
   const baseUrl = await bundleBaseUrl(storeConfigPath);
-  if (flags.includes("--wait")) {
+  if (flags.has("--wait")) {
     await waitUntilServed(baseUrl, BundleLod.options, manifestFile, {
       timeoutMs: SERVED_WAIT_MS,
       intervalMs: SERVED_POLL_MS,
@@ -80,7 +74,7 @@ async function verifyLiveCommand(): Promise<void> {
 const command = process.argv[2];
 switch (command) {
   case "verify-served":
-    await verifyServedCommand(process.argv.slice(3));
+    await verifyServedCommand(commandFlags(process.argv.slice(2), ["--all", "--wait"]));
     break;
   case "verify-live":
     await verifyLiveCommand();
