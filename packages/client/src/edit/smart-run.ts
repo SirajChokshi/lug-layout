@@ -885,8 +885,8 @@ export class SmartRun {
       const outward = this.headingOut(fit, fit.carries[1]);
       const error = headingError(kind, outward, tangent);
       const cost = distance + this.headingWeightLdu * error;
-      const alongRun = headingError(kind, this.headingOut(fit, fit.matched[1]), tangent);
-      return { fit, distance, cost, beside: crossing && error - alongRun > HEADING_RADIANS / 2 };
+      const arc = this.projection[PROJECTED_ARC] ?? window.fromArc;
+      return { fit, distance, cost, beside: crossing && this.goesOnBeside(fit, stroke, arc) };
     });
     if (crossing) {
       const clear = scored.filter(({ fit }) => isClear(fit));
@@ -950,6 +950,25 @@ export class SmartRun {
     if (headingError("cross", outward, tangent) > HEADING_RADIANS / 2) return null;
     stroke.pointAt(this.projection[PROJECTED_ARC] ?? window.fromArc, this.at);
     return { x: fit.centreX - (this.at[0] ?? 0), z: fit.centreZ - (this.at[1] ?? 0) };
+  }
+
+  private goesOnBeside(fit: SmartFit, stroke: StrokePath, fromArc: number): boolean {
+    const span = this.outlines.maxLengthLdu / 2;
+    const to = Math.min(stroke.length, fromArc + span);
+    stroke.pointAt(to - span, this.at);
+    const from = { x: this.at[0] ?? 0, z: this.at[1] ?? 0 };
+    stroke.pointAt(to, this.at);
+    const onto = { x: this.at[0] ?? 0, z: this.at[1] ?? 0 };
+    if (from.x === onto.x && from.z === onto.z) return false;
+    const lineFrom = poseLdu(this.connectorPose(fit, fit.matched[0]));
+    const lineTo = poseLdu(this.connectorPose(fit, fit.matched[1]));
+    const before = lateral(lineFrom, lineTo, from);
+    const after = lateral(lineFrom, lineTo, onto);
+    if (before * after > 0 && Math.abs(after) > Math.abs(before)) return true;
+    const onward = Math.atan2(onto.z - from.z, onto.x - from.x);
+    const across = headingError("cross", this.headingOut(fit, fit.carries[1]), onward);
+    const along = headingError("cross", this.headingOut(fit, fit.matched[1]), onward);
+    return across - along > HEADING_RADIANS / 2;
   }
 
   private getsAcross(fit: SmartFit, stroke: StrokePath, { fromArc, toArc }: Window): boolean {

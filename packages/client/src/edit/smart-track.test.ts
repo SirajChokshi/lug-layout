@@ -105,6 +105,9 @@ const CROSSED_STRAIGHT_STUDS = 16;
 const TOO_CLOSE_BESIDE_STUDS = [-7, -6, -5];
 const CLEAR_BESIDE_STUDS = 8;
 const FAST_EVERY_POINT = 8;
+const TWIN_LINE_GAP_STUDS = 32;
+const TURNS_SHORT_OF_THE_LINE_STUDS = [8, 12, 20];
+const TURN_THAT_FITS_STUDS = 56;
 const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
   [
     [15, 28],
@@ -1674,6 +1677,69 @@ it(
           }
         }
       }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+function twinLines(straightId: string): (layout: TrackDrawing) => Promise<unknown> {
+  return (layout) => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straightId);
+    layLine(layout, [0, -TWIN_LINE_GAP_STUDS], 0, LINE_STRAIGHTS, 0, straightId);
+    return Promise.resolve();
+  };
+}
+
+it(
+  "a stroke that comes at laid track, turns away before it and runs on beside it puts no crossing into track it never crossed: short of the first line it lays on its own side and says it's too close, and between twin lines after crossing the first it lays and lifts nothing, on generated 9V and 6-wide lines and a user's own yard, while a turn that fits is laid and a stroke across both lines crosses both",
+  async () => {
+    for (const lay of [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid]) {
+      const drawn = async (corners: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        await lay(layout);
+        const before = layout.records();
+        const { view, outcome } = stroke(layout, polyline(corners));
+        return { layout, before, view, outcome };
+      };
+      for (const short of TURNS_SHORT_OF_THE_LINE_STUDS) {
+        const { view, outcome } = await drawn([
+          [40, 60],
+          [40, short],
+          [80, short],
+        ]);
+
+        expect(view, `turning ${short} studs short`).toMatchObject({
+          replaces: 0,
+          noFit: "too-close",
+        });
+        expect(outcome.change.lift).toEqual([]);
+      }
+      const between = await drawn([
+        [40, 44],
+        [40, -TWIN_LINE_GAP_STUDS / 2],
+        [80, -TWIN_LINE_GAP_STUDS / 2],
+      ]);
+      const fits = await drawn([
+        [40, 2 * TURN_THAT_FITS_STUDS],
+        [40, TURN_THAT_FITS_STUDS],
+        [80, TURN_THAT_FITS_STUDS],
+      ]);
+      const across = await drawn([
+        [40, 44],
+        [40, -TWIN_LINE_GAP_STUDS - 28],
+      ]);
+
+      expect(between.view).toMatchObject({ pieces: 0, replaces: 0, noFit: "too-close" });
+      expect(between.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(between.layout.records()).toEqual(between.before);
+      expect(fits.view).toMatchObject({ replaces: 0, noFit: null, blocked: null });
+      expect(fits.view?.curves).toBeGreaterThan(0);
+      expect(across.view).toMatchObject({
+        curves: 0,
+        noFit: null,
+        smart: { inserted: [{ kind: "crossing", count: 2 }] },
+      });
+      expect(endsJoinedOrOpen(across.layout, allPieces(across.layout))).toEqual([]);
     }
   },
   TIMEOUT_MS,
