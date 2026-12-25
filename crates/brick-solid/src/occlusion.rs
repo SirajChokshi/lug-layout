@@ -1,5 +1,6 @@
 use std::thread;
 
+use crate::ray::Bounds;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 use brick_math::trig::{cos, sin};
@@ -61,31 +62,9 @@ fn sample_points(points: &[Vec3; 3]) -> [Vec3; 7] {
     ]
 }
 
-#[derive(Clone, Copy)]
-struct Bounds {
-    min: Vec3,
-    max: Vec3,
-}
-
 impl Bounds {
-    const EMPTY: Bounds = Bounds {
-        min: [f64::INFINITY; 3],
-        max: [f64::NEG_INFINITY; 3],
-    };
-
     fn of(points: &[Vec3; 3]) -> Self {
         points.iter().fold(Bounds::EMPTY, |b, p| b.grow(*p))
-    }
-
-    fn grow(self, p: Vec3) -> Self {
-        Bounds {
-            min: [0, 1, 2].map(|axis| self.min[axis].min(p[axis])),
-            max: [0, 1, 2].map(|axis| self.max[axis].max(p[axis])),
-        }
-    }
-
-    fn union(self, other: Bounds) -> Self {
-        self.grow(other.min).grow(other.max)
     }
 
     fn ray_misses(&self, origin: Vec3, inverse: Vec3) -> bool {

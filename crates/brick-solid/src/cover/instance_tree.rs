@@ -1,4 +1,4 @@
-use super::ray::{Bounds, Ray};
+use crate::ray::{Bounds, Ray};
 use brick_math::affine::Vec3;
 
 const LEAF_INSTANCES: usize = 2;

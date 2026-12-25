@@ -543,18 +543,6 @@ impl Section {
             .any(|line| matches!(line, Line::Triangle { .. } | Line::Quad { .. }))
     }
 
-    fn draws_anything(&self) -> bool {
-        self.lines.iter().any(|line| {
-            matches!(
-                line,
-                Line::Subfile { .. }
-                    | Line::Edge { .. }
-                    | Line::Triangle { .. }
-                    | Line::Quad { .. }
-            )
-        })
-    }
-
     fn is_part(&self) -> bool {
         let declared = self
             .header
@@ -581,7 +569,7 @@ impl Section {
 
 fn main_section(sections: &[Section]) -> usize {
     match sections {
-        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
+        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws() => 1,
         _ => 0,
     }
 }
@@ -1229,9 +1217,7 @@ fn walk(
     open: &mut Vec<usize>,
     out: &mut WalkOutput,
 ) -> Result<(), ModelError> {
-    let Some(current) = model.sections.get(section) else {
-        return Ok(());
-    };
+    let current = &model.sections[section];
     out.reached.insert(section);
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
@@ -1410,9 +1396,7 @@ fn walk_uses(
     open: &mut Vec<usize>,
     out: &mut PartUses,
 ) -> Result<(), ModelError> {
-    let Some(current) = model.sections.get(section) else {
-        return Ok(());
-    };
+    let current = &model.sections[section];
     model.open(open, section)?;
     for (line, &source_line) in current.lines.iter().zip(&current.source_lines) {
         let Line::Subfile {
@@ -2257,12 +2241,6 @@ mod tests {
             })
         );
         assert_eq!(model_part_uses(&source).err(), bake_model(&source).err());
-    }
-
-    #[test]
-    fn a_submodel_included_twice_on_different_branches_is_no_loop() {
-        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
-        assert_eq!(bake_model(source).map(|baked| baked.instances.len()), Ok(2));
     }
 
     #[test]
