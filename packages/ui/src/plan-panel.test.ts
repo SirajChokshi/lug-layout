@@ -334,17 +334,20 @@ it.each([
   },
 );
 
+function addRoom(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+}
+
 it("numbers a room added after another was removed with the lowest number no room has", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
-  const add = () => fireEvent.click(screen.getByRole("button", { name: "Add room" }));
-  add();
-  add();
+  addRoom();
+  addRoom();
   const [first] = plans.plans()[0]?.footprint.rooms ?? [];
   act(() => plans.removeVenueItem(plans.activePlanId() ?? "", "rooms", first?.id ?? ""));
-  add();
+  addRoom();
 
   expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
 });

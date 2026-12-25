@@ -1607,41 +1607,29 @@ function footingClearedByMove(
 }
 
 function footingClearances(
-  edges: Float64Array,
+  coverage: CoverageContext,
   axis: number,
   footing: Float64Array,
 ): ReadonlyArray<number> {
-  const count = footing.length / RECT_FLOATS;
-  const alongX = axis === ALONG_X;
-  const moves: number[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (edges[seam + EDGE_AXIS] !== axis || !crossesSeam(edges, seam, footing, count)) continue;
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    const from = edges[seam + EDGE_FROM] ?? Number.NaN;
-    const to = edges[seam + EDGE_TO] ?? Number.NaN;
-    let acrossMin = Number.POSITIVE_INFINITY;
-    let acrossMax = Number.NEGATIVE_INFINITY;
-    for (let r = 0; r < count; r++) {
-      const at = r * RECT_FLOATS;
-      const alongMin = (alongX ? footing[at] : footing[at + 1]) ?? Number.NaN;
-      const alongMax = (alongX ? footing[at + 2] : footing[at + 3]) ?? Number.NaN;
-      if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-      acrossMin = Math.min(acrossMin, (alongX ? footing[at + 1] : footing[at]) ?? Number.NaN);
-      acrossMax = Math.max(acrossMax, (alongX ? footing[at + 3] : footing[at + 2]) ?? Number.NaN);
+  const near = axis === ALONG_X ? 1 : 0;
+  const { surfaceEdges, reachLdu } = coverage;
+  const moves = new Set<number>();
+  for (let t = near; t < surfaceEdges.length; t += 2) {
+    const line = surfaceEdges[t] ?? Number.NaN;
+    for (const edge of [line - reachLdu, line, line + reachLdu]) {
+      for (let r = near; r < footing.length; r += RECT_FLOATS) {
+        moves.add(Math.floor((edge - (footing[r + 2] ?? Number.NaN)) / STUD_LDU) * STUD_LDU);
+        moves.add(Math.ceil((edge - (footing[r] ?? Number.NaN)) / STUD_LDU) * STUD_LDU);
+      }
     }
-    moves.push(
-      -Math.ceil((acrossMax - line) / STUD_LDU) * STUD_LDU,
-      Math.ceil((line - acrossMin) / STUD_LDU) * STUD_LDU,
-    );
   }
-  return moves;
+  return [...moves];
 }
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
-  const edges = ctx.seams.edges;
   const footing = body.footing ?? new Float64Array(0);
-  return nearestMoves(ctx, axis, body, footingClearances(edges, axis, footing), (move) =>
-    footingClearedByMove(edges, axis, footing, move),
+  return nearestMoves(ctx, axis, body, footingClearances(ctx.coverage, axis, footing), (move) =>
+    footingClearedByMove(ctx.seams.edges, axis, footing, move),
   );
 }
 
@@ -1678,7 +1666,7 @@ function noMoveText(lines: number, offTables: boolean, disconnects: boolean): st
     return "no move of the model alone keeps its connections and track on the tables";
   }
   if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps track on the tables";
+  if (offTables) return "no move that lands a joint on the seam keeps track on the tables";
   return lines > 1
     ? "no single move lands joints on every seam"
     : "no move lands a joint on the seam";
@@ -1700,15 +1688,6 @@ function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
   return `no single move puts joints on ${seams} ${apartStuds} studs apart, and its joints are every ${pitchStuds}`;
 }
 
-function modelNoMoveText({ offTables, disconnects }: NearestMoves): string {
-  if (disconnects && offTables) {
-    return "no move of the model alone keeps its connections and keeps it on the tables";
-  }
-  if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps it on the tables";
-  return "no single move clears every seam";
-}
-
 function modelMoveClause(
   ctx: PlanRegionContext,
   seam: number,
@@ -1722,7 +1701,11 @@ function modelMoveClause(
   ]
     .filter((move) => Number.isFinite(move.studs))
     .toSorted((a, b) => a.studs - b.studs);
-  if (nearest === undefined) return modelNoMoveText(moves);
+  if (nearest === undefined) {
+    return moves.disconnects
+      ? "moving it just clear of the seam breaks its connections"
+      : "no move keeps it on the tables";
+  }
   const first = `move it ${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;

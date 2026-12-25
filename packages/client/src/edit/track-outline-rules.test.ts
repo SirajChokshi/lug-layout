@@ -326,7 +326,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
       );
     expect([narrow(0), narrow(SEAM_LDU - 600)]).toEqual([
       [across("Train Track 9V Straight #2", 'Move 3 studs toward "A".')],
-      [across("Train Track 9V Straight #2", "No move keeps track on the tables.")],
+      [
+        across(
+          "Train Track 9V Straight #2",
+          "No move that lands a joint on the seam keeps track on the tables.",
+        ),
+      ],
     ]);
   });
 

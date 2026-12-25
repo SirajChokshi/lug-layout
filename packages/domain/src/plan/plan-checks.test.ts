@@ -108,6 +108,12 @@ function rulesOf(issues: ReadonlyArray<PlanIssue>): Array<[string, ReadonlyArray
   return issues.map((issue) => [issue.rule, issue.placements.map((key) => key.slot)]);
 }
 
+function seamMoves(plan: PlanRegion, placement: PlanPlacement): ReadonlyArray<string | undefined> {
+  return checkPlan(plan, [placement])
+    .issues.filter((issue) => issue.rule === "seam")
+    .map((issue) => /placements\. (.*?\.) (?:Between|If these)/u.exec(issue.message)?.[1]);
+}
+
 describe("seams between two tables pushed together", () => {
   const sideBySide = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 1000)]);
 
@@ -126,6 +132,25 @@ describe("seams between two tables pushed together", () => {
   it("judges what stands on the table, so an overhang above the seam passes", () => {
     const roof = { footing: BRICK_FOOTING, occupancy: [-80, -20, 80, 20] };
     expect(checkPlan(sideBySide, [placed(0, 976, 500, roof)]).issues).toEqual([]);
+  });
+
+  const aisleRow = region([
+    table("Yard", 0, 0, 1600, 768),
+    table("Station", 1600, 0, 768, 768),
+    table("Town", 2368, 0, 768, 768),
+  ]);
+  it("sends a model too long for the tables beside it to the table that holds it, a table further on, and says so when no table does", () => {
+    const longModule = { footing: [0, 0, 2000, 640] };
+    const longest = { footing: [0, 0, 4400, 640] };
+    expect({
+      now: seamMoves(aisleRow, placed(0, 2000, 0, longModule)),
+      moved: checkPlan(aisleRow, [placed(0, 800, 0, longModule)]).issues,
+      longest: seamMoves(aisleRow, placed(0, 1000, 0, longest)),
+    }).toEqual({
+      now: ['Move it 150 studs toward "Station".'],
+      moved: [],
+      longest: ['Between "Yard" and "Station", no move keeps it on the tables.'],
+    });
   });
 
   it("only counts the seam where the two tables share an edge", () => {
