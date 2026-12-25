@@ -51,6 +51,7 @@ import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.t
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
+  carriedTrackCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
   outlinePlanFindings,
@@ -1167,7 +1168,7 @@ export function heldPlanFacts(
   box: Float64Array,
   shape: PlanShape | null,
   bodyBox: Float64Array | null,
-  carriesTrack: boolean,
+  trackAtOrigin: ReadonlyArray<TrackOutline> | null,
   anchorX: number,
   anchorZ: number,
   scratch: CoverageScratch,
@@ -1192,11 +1193,12 @@ export function heldPlanFacts(
       return false;
     }
   } else {
-    const fitBox = carriesTrack ? bodyBox : box;
+    const fitBox = trackAtOrigin === null ? box : bodyBox;
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
-  if (footingCount > 0 && ctx.seams.edges.length > 0) {
-    if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
+  if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
+  if (trackAtOrigin !== null && !out.seam) {
+    out.seam = carriedTrackCrossesSeam(trackAtOrigin, ctx.coverage, ctx.seams, anchorX, anchorZ);
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
