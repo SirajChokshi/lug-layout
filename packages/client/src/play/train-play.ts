@@ -401,6 +401,7 @@ export class TrainPlay implements ITrainPlay {
       if (this.state.status === "running") this.poseVehicles();
     });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.editor.onWorldClosed(() => this.stop());
   }
 
   subscribe(listener: () => void): () => void {
