@@ -19,6 +19,7 @@ import {
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   RUNNING_GEAR,
   SCALE_BAR,
   BUILDER_COLOURS,
@@ -169,6 +170,7 @@ function root(): ReactNode {
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
       panels={container.get(PANEL_LAYOUT)}
+      toolTips={container.get(TOOL_TIPS)}
       hotbar={container.get(HOTBAR)}
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
