@@ -1834,7 +1834,7 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-export const REAL_SET_INPUTS_FORMAT = 1;
+export const REAL_SET_INPUTS_FORMAT = 2;
 
 function indicesBelow(values: ReadonlyArray<number>, count: number): boolean {
   return values.every((value) => value < count);
@@ -1848,6 +1848,7 @@ export const RealSetInputsFile = v.pipe(
     parts: v.strictObject({
       rebrickable: v.array(v.string()),
       family: v.array(Count),
+      mould: v.array(Count),
       category: v.array(v.nullable(Integer)),
       ldraw: v.array(v.nullable(v.string())),
     }),
@@ -1876,9 +1877,11 @@ export const RealSetInputsFile = v.pipe(
     const count = parts.rebrickable.length;
     return (
       parts.family.length === count &&
+      parts.mould.length === count &&
       parts.category.length === count &&
       parts.ldraw.length === count &&
       indicesBelow(parts.family, count) &&
+      indicesBelow(parts.mould, count) &&
       strictlyAscending(parts.rebrickable) &&
       strictlyAscending(sets.number) &&
       sets.inventory.length === sets.number.length &&
@@ -2365,6 +2368,7 @@ export const CompilerModelRead = v.strictObject({
   looseGeometry: v.array(
     v.strictObject({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
+  damagedLines: v.array(LineNumber),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
   lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),
