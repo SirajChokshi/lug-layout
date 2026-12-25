@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 51;
+export const LAYOUT_PROTOCOL = 52;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -213,6 +213,15 @@ export interface TilingInput {
 export interface TilingCover {
   bare: number;
   tiles: Int32Array;
+}
+const TILE_ALIGN_HEAD_WORDS = 9;
+const TILE_ALIGN_NEIGHBOUR_WORDS = 6;
+const TILE_ALIGN_OUT_WORDS = 3;
+
+export interface TileAlignInput {
+  readonly head: Int32Array;
+  readonly neighbours: Int32Array;
+  readonly count: number;
 }
 export const ROAD_REPORT_HEADER_WORDS = 7;
 export const ROAD_SEGMENT_WORDS = 8;
@@ -745,6 +754,7 @@ export interface LayoutExports {
   readonly brr_layout_volumes_add: Call;
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
+  readonly brr_layout_tile_align: Call;
   readonly brr_layout_volumes_withhold: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
@@ -918,6 +928,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_add",
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
+  "brr_layout_tile_align",
   "brr_layout_volumes_withhold",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
@@ -1080,6 +1091,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
+    brr_layout_tile_align: take("brr_layout_tile_align"),
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
@@ -5225,6 +5237,21 @@ export class LayoutKernel {
     into.bare = out[first] ?? 0;
     const tiles = (count - 1) / TILING_TILE_WORDS;
     into.tiles = Int32Array.from(out.subarray(first + 1, first + 1 + tiles * TILING_TILE_WORDS));
+  }
+
+  tileAlign(input: TileAlignInput, into: Int32Array): void {
+    const beside = input.count * TILE_ALIGN_NEIGHBOUR_WORDS;
+    const at = this.reserveWords(TILE_ALIGN_HEAD_WORDS + beside);
+    const words = this.wordView;
+    for (let i = 0; i < TILE_ALIGN_HEAD_WORDS; i++) words[at + i] = input.head[i] ?? 0;
+    for (let i = 0; i < beside; i++) {
+      words[at + TILE_ALIGN_HEAD_WORDS + i] = input.neighbours[i] ?? 0;
+    }
+    const status = this.exports.brr_layout_tile_align(input.count);
+    if (status < 0) throw this.failure(status);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryInts();
+    for (let i = 0; i < TILE_ALIGN_OUT_WORDS; i++) into[i] = memory[out + i] ?? 0;
   }
 
   private roads(status: number): number {
