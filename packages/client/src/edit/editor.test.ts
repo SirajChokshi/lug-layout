@@ -17856,7 +17856,7 @@ it.each([
 ] as const)(
   "rests a user's %s by the grid offset of what it stands on, though the bricks above it carry more studs at another offset",
   async (name, footing, bricks) => {
-    const { editor, backend, frame } = await startEditorImportingInThread();
+    const { editor, backend, frame } = await startConnectingEditor();
     const item = await importUserFile(
       editor,
       name,
@@ -17879,7 +17879,7 @@ it.each([
 );
 
 it("rests a user's file as the file puts it when what it stands on splits evenly between two offsets from the grid, and reports the tie", async () => {
-  const { editor } = await startEditorImportingInThread();
+  const { editor } = await startConnectingEditor();
   await importUserFile(
     editor,
     "my-tied-bricks.ldr",
@@ -17901,7 +17901,7 @@ it("rests a user's file as the file puts it when what it stands on splits evenly
 it.each(["0.004", "0.04"])(
   "still offers to replace the plate under a user's plates when one of them sits %s LDU low, as it does when all four are exact",
   async (low) => {
-    const { editor, backend, frame } = await startEditorImportingInThread();
+    const { editor, backend, frame } = await startConnectingEditor();
     await placer(editor, backend)(BASEPLATE, 320, 320);
     editor.chooseItem(null);
     const plate = await importUserFile(
@@ -17955,7 +17955,7 @@ it("keeps a user's rest tie, between a brick and one turned on the table 0.004 L
 }, 120_000);
 
 it("rests a user's bricks exactly on the offset most of them share, so bricks within the identification residual of it on either side stay on the lattice and each takes a brick on top", async () => {
-  const { editor, backend, frame } = await startEditorImportingInThread();
+  const { editor, backend, frame } = await startConnectingEditor();
   await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
   const bricks = await importUserFile(
@@ -17994,7 +17994,7 @@ it("rests a user's bricks exactly on the offset most of them share, so bricks wi
 }, 180_000);
 
 it("rests a user's file on the underside most of what it stands on shares, though one brick, turned on the table, stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
-  const { editor, backend, frame } = await startEditorImportingInThread();
+  const { editor, backend, frame } = await startConnectingEditor();
   await placer(editor, backend)(BASEPLATE, 320, 320);
   editor.chooseItem(null);
   const stepped = await importUserFile(
@@ -18043,7 +18043,7 @@ it("rests a user's file on the underside most of what it stands on shares, thoug
 }, 180_000);
 
 it("rests a user's file that seats on nothing by the grid offset most of its upright studs share, so only its turned plate is off the lattice", async () => {
-  const { editor } = await startEditorImportingInThread();
+  const { editor } = await startConnectingEditor();
   await importUserFile(
     editor,
     "my-tilted-foot.ldr",
@@ -18087,16 +18087,7 @@ async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
 }
 
 it("lists each off-lattice brick of a user's file by its own line's name for the part, though another line names the same part by an embedded copy", async () => {
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(
-          bound.get(PART_BUNDLE_LOADER),
-          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-        ),
-      );
-  });
+  const { editor } = await startConnectingEditor();
   await importUserFile(editor, MY_SHED_FILE, await shedWithEmbeddedCopy());
 
   const shown = editor.snapshot().modelImport;
@@ -18308,17 +18299,7 @@ it.each([
 ])(
   "holds $name, which no stud or anti-stud seats, by the copy whose floor is its own underside, and places it there",
   async ({ name, line }) => {
-    const { editor, backend, container } = await startEditor(
-      [],
-      new BundleDirectoryFetcher(),
-      [],
-      (bound) => {
-        const loader = bound.get(PART_BUNDLE_LOADER);
-        bound
-          .rebind(MODEL_IMPORTER)
-          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-      },
-    );
+    const { editor, backend, container } = await startConnectingEditor();
     const catalog = container.get(PLACEABLE_CATALOG);
     const undersideOf = (item: string | null) =>
       catalog.placeables()[catalog.itemRefId(item ?? "") ?? -1]?.box.min[1] ?? null;
@@ -18341,17 +18322,7 @@ it.each([
 );
 
 it("judges a held suitcase by its rest copy on the move that switches to it, so over a user's plate it rests on the plate, and keeps holding that copy when the suitcase is picked while hovering", async () => {
-  const { editor, backend, frame } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    },
-  );
+  const { editor, backend, frame } = await startConnectingEditor();
   const encoder = new TextEncoder();
   const plate = await importUserFile(
     editor,
@@ -18393,19 +18364,10 @@ it("judges a held suitcase by its rest copy on the move that switches to it, so 
   });
 }, 180_000);
 
-function startServedConnectorsEditor() {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-  });
-}
-
 const MY_SUITCASE_LINE = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n";
 
 it("commits a suitcase clicked before its rest copy is built as that rest copy, resting on the table, never as the floating original", async () => {
-  const { editor, backend, container } = await startServedConnectorsEditor();
+  const { editor, backend, container } = await startConnectingEditor();
   const catalog = container.get(PLACEABLE_CATALOG);
   const suitcase = await importUserFile(
     editor,
@@ -18430,7 +18392,7 @@ it("commits a suitcase clicked before its rest copy is built as that rest copy, 
 }, 180_000);
 
 it("keeps the turn given to a suitcase's rest copy when the suitcase is picked again", async () => {
-  const { editor, backend } = await startServedConnectorsEditor();
+  const { editor, backend } = await startConnectingEditor();
   const suitcase = await importUserFile(
     editor,
     "my-suitcase.ldr",
@@ -18464,17 +18426,7 @@ it("keeps the turn given to a suitcase's rest copy when the suitcase is picked a
 const MY_LUGGAGE_YARD = new URL("../../../import/test-data/my-luggage-yard.mpd", import.meta.url);
 
 it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height its file gives it beside the platform, never swapping in its rest copy", async () => {
-  const { editor, backend, container } = await startEditor(
-    [],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    },
-  );
+  const { editor, backend, container } = await startConnectingEditor();
   const catalog = container.get(PLACEABLE_CATALOG);
 
   const held = await editor.importLayoutFile({
@@ -18499,12 +18451,7 @@ it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height i
 }, 180_000);
 
 it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-  });
+  const { editor, backend } = await startConnectingEditor();
   const encoder = new TextEncoder();
   const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
   const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
