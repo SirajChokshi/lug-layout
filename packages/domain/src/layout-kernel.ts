@@ -1,4 +1,10 @@
-import { SIXTEENTHS_PER_LDU, isRot90, type ExactRationalText, type Pose16 } from "@brr/math";
+import {
+  SIXTEENTHS_PER_LDU,
+  isRot90,
+  type ExactRationalText,
+  type Pose16,
+  type Zeta16,
+} from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { installTrackDrag } from "./kernel-track-drag.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
@@ -13,7 +19,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 53;
+export const LAYOUT_PROTOCOL = 54;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -505,6 +511,77 @@ export interface KernelCutIn {
   readonly replaces: ReadonlyArray<number>;
 }
 
+export interface KernelBesidePiece {
+  readonly liftable: boolean;
+  readonly routes: ReadonlyArray<KernelBesideRoute>;
+  readonly ends: ReadonlyArray<KernelBesideEnd>;
+}
+
+export interface KernelBesideRoute {
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface KernelBesideEnd {
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly frame: number;
+  readonly partner: number;
+}
+
+export interface KernelBesideCandidate {
+  readonly routes: ReadonlyArray<KernelBesideRoute>;
+  readonly ends: ReadonlyArray<Pose16>;
+}
+
+export interface KernelBeside {
+  readonly start: number;
+  readonly pieces: ReadonlyArray<KernelBesidePiece>;
+  readonly candidates: ReadonlyArray<KernelBesideCandidate>;
+}
+
+export type KernelBesideRole = "turnout" | "crossing";
+
+export type KernelBesideSite =
+  | {
+      readonly kind: "standing";
+      readonly piece: number;
+      readonly role: KernelBesideRole;
+      readonly matched: readonly [number, number];
+      readonly carries: readonly [number, number];
+      readonly frame: number;
+    }
+  | { readonly kind: "liftable"; readonly piece: number }
+  | { readonly kind: "reached"; readonly piece: number }
+  | {
+      readonly kind: "attached";
+      readonly piece: number;
+      readonly candidate: number;
+      readonly role: KernelBesideRole;
+      readonly matched: readonly [number, number];
+      readonly carries: readonly [number, number];
+      readonly frame: number;
+      readonly placement: Pose16;
+    };
+
+const BESIDE_END_WORDS = NETWORK_POSE_WORDS + 3;
+const BESIDE_SITE_HEAD = 9;
+const BESIDE_SITE_WORDS = BESIDE_SITE_HEAD + NETWORK_POSE_WORDS;
+const BESIDE_STANDING = 0;
+const BESIDE_LIFTABLE = 1;
+const BESIDE_REACHED = 3;
+const BESIDE_CROSSING = 1;
+const BESIDE_NO_PARTNER = 0xffffffff;
+
+function networkPosition(words: Uint32Array, at: number): Zeta16 {
+  const c = (k: number): bigint => {
+    const low = BigInt(words[at + 2 * k] ?? 0);
+    const high = BigInt(words[at + 2 * k + 1] ?? 0);
+    return BigInt.asIntN(64, (high << NETWORK_WORD_BITS) | low);
+  };
+  return [c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7)];
+}
+
 export interface KernelLadder {
   readonly pieces: ReadonlyArray<ReadonlyArray<Pose16>>;
   readonly turnout: {
@@ -732,6 +809,7 @@ export interface LayoutExports {
   readonly brr_layout_track_straight_run: Call;
   readonly brr_layout_track_descent: Call;
   readonly brr_layout_track_cut_in: Call;
+  readonly brr_layout_track_beside: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -907,6 +985,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_straight_run",
   "brr_layout_track_descent",
   "brr_layout_track_cut_in",
+  "brr_layout_track_beside",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1106,6 +1185,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
     brr_layout_track_descent: take("brr_layout_track_descent"),
     brr_layout_track_cut_in: take("brr_layout_track_cut_in"),
+    brr_layout_track_beside: take("brr_layout_track_beside"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -2859,6 +2939,85 @@ export class LayoutKernel {
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return Array.from({ length: kept }, (_, k) => words[out + k] ?? 0);
+  }
+
+  trackBeside({ start, pieces, candidates }: KernelBeside): ReadonlyArray<KernelBesideSite> {
+    let length = 2;
+    for (const piece of pieces) {
+      length += 3 + 2 * piece.routes.length + piece.ends.length * BESIDE_END_WORDS;
+    }
+    for (const candidate of candidates) {
+      length += 2 + 2 * candidate.routes.length + candidate.ends.length * NETWORK_POSE_WORDS;
+    }
+    const words = new Uint32Array(length);
+    let at = 0;
+    const routes = (list: ReadonlyArray<KernelBesideRoute>) => {
+      words[at++] = list.length;
+      for (const route of list) {
+        words[at++] = route.from;
+        words[at++] = route.to;
+      }
+    };
+    words[at++] = pieces.length;
+    words[at++] = candidates.length;
+    for (const piece of pieces) {
+      words[at++] = piece.liftable ? 1 : 0;
+      routes(piece.routes);
+      words[at++] = piece.ends.length;
+      for (const end of piece.ends) {
+        writeNetworkPose(words, at, end.pose);
+        at += NETWORK_POSE_WORDS;
+        words[at++] = end.yPlates >>> 0;
+        words[at++] = end.frame;
+        words[at++] = end.partner < 0 ? BESIDE_NO_PARTNER : end.partner;
+      }
+    }
+    for (const candidate of candidates) {
+      routes(candidate.routes);
+      words[at++] = candidate.ends.length;
+      for (const end of candidate.ends) {
+        writeNetworkPose(words, at, end);
+        at += NETWORK_POSE_WORDS;
+      }
+    }
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_beside(start, words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    const sites: KernelBesideSite[] = [];
+    for (let k = 0; k < count; k++) {
+      const first = out + k * BESIDE_SITE_WORDS;
+      const kind = memory[first] ?? BESIDE_STANDING;
+      const piece = memory[first + 1] ?? 0;
+      if (kind === BESIDE_LIFTABLE || kind === BESIDE_REACHED) {
+        sites.push({ kind: kind === BESIDE_LIFTABLE ? "liftable" : "reached", piece });
+        continue;
+      }
+      const role: KernelBesideRole = memory[first + 3] === BESIDE_CROSSING ? "crossing" : "turnout";
+      const matched = [memory[first + 4] ?? 0, memory[first + 5] ?? 0] as const;
+      const carries = [memory[first + 6] ?? 0, memory[first + 7] ?? 0] as const;
+      const frame = memory[first + 8] ?? 0;
+      if (kind === BESIDE_STANDING) {
+        sites.push({ kind: "standing", piece, role, matched, carries, frame });
+        continue;
+      }
+      const pose = first + BESIDE_SITE_HEAD;
+      sites.push({
+        kind: "attached",
+        piece,
+        candidate: memory[first + 2] ?? 0,
+        role,
+        matched,
+        carries,
+        frame,
+        placement: {
+          position: networkPosition(memory, pose),
+          heading: memory[pose + NETWORK_POSITION_WORDS] ?? 0,
+        },
+      });
+    }
+    return sites;
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {

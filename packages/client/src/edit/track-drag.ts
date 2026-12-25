@@ -15,6 +15,7 @@ import {
   type StrokeRouter,
   type StrokeSite,
   type TrackMove,
+  type TrackFrame,
 } from "@brr/domain";
 import {
   HALF_TURN_16,
@@ -53,6 +54,7 @@ export type JoinWithheld = "unsupported" | "pending";
 
 const CROSSES_RUN: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
 const NO_NAME = (): string | null => null;
+const NO_ADOPTION = (): void => undefined;
 
 export type SmartSkip =
   | { readonly kind: "off" }
@@ -212,11 +214,16 @@ export interface DragRoute {
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
   readonly fitGhost: SmartFit | null;
+  readonly frame: TrackFrame;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
+const FRAME_ROUNDING_MARGIN_LDU = 1e-6;
+const ROUNDING_BAND_INNER_SQ = (STROKE_SPACING_LDU - FRAME_ROUNDING_MARGIN_LDU) ** 2;
+const ROUNDING_BAND_OUTER_SQ = (STROKE_SPACING_LDU + FRAME_ROUNDING_MARGIN_LDU) ** 2;
+const NO_RUN_FRAME: TrackFrame = { id: 0, xLdu: 0, zLdu: 0 };
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
 const LOOP_BACK_PIECES = 4;
 
@@ -224,6 +231,7 @@ export type SupportedPiece = (
   frame: MoveFrame,
   pose: Pose16,
   studlessTops: TrackClearance,
+  runFrame?: TrackFrame,
 ) => boolean;
 
 const CROSSES_UNNAMED_PIECE: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
@@ -241,12 +249,16 @@ export class DragField {
   private readonly solidRectOf: Int32Array;
   private readonly studlessRectOf: Int32Array;
 
+  private readonly framed = new Map<number, DragField>();
+  adopt: (field: DragField) => void = NO_ADOPTION;
+
   constructor(
-    outlines: ReadonlyArray<Float64Array | null>,
+    private readonly outlines: ReadonlyArray<Float64Array | null>,
     private readonly obstacles: TrackObstacles,
-    supported: SupportedPiece,
+    private readonly supportedPiece: SupportedPiece,
     private readonly pieceName: (placement: number) => string | null = NO_NAME,
   ) {
+    const supported = supportedPiece;
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
@@ -291,6 +303,37 @@ export class DragField {
         flatTops[at + 3] ?? 0,
       );
     }
+  }
+
+  inFrame(frame: TrackFrame): DragField {
+    const known = this.framed.get(frame.id);
+    if (known) return known;
+    const dx = -frame.xLdu;
+    const dz = -frame.zLdu;
+    const shift = (values: Float64Array): Float64Array => {
+      const out = Float64Array.from(values);
+      for (let i = 0; i < out.length; i += 2) {
+        out[i] = (out[i] ?? 0) + dx;
+        out[i + 1] = (out[i + 1] ?? 0) + dz;
+      }
+      return out;
+    };
+    const supported = this.supportedPiece;
+    const field = new DragField(
+      this.outlines.map((outline) => (outline ? shift(outline) : null)),
+      {
+        ...this.obstacles,
+        rects: shift(this.obstacles.rects),
+        outlines: this.obstacles.outlines.map(shift),
+        flatTops: shift(this.obstacles.flatTops),
+      },
+      (move, pose) => supported(move, pose, this.support.studlessTops, frame),
+      this.pieceName,
+    );
+    field.adopt = this.adopt;
+    this.adopt(field);
+    this.framed.set(frame.id, field);
+    return field;
   }
 
   pieceOwner(placement: number | undefined): number {
@@ -433,6 +476,16 @@ export class TrackDrag {
   private skipBlocker = NO_OBSTACLE;
   private skipField: DragField | null = null;
   private skipFound: SmartSkip | null = null;
+  private hits = new Float64Array(16);
+  private hitCount = 0;
+  private replaceableHitLast = false;
+  private logsEveryHit = false;
+  private anchorX: number;
+  private anchorZ: number;
+  private framedStroke: StrokePath | null = null;
+  private framedStrokeId = 0;
+  private framedStrokeX = 0;
+  private framedStrokeZ = 0;
 
   constructor(
     private readonly wholeClosure: WholeClosureOf,
@@ -450,6 +503,8 @@ export class TrackDrag {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.hitX = press.hitX;
     this.hitZ = press.hitZ;
+    this.anchorX = press.hitX;
+    this.anchorZ = press.hitZ;
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
     this.field = field;
     this.seatsPending = seatsPending;
@@ -484,7 +539,32 @@ export class TrackDrag {
   }
 
   extend(hitX: number, hitZ: number): void {
+    const points = this.stroke.points;
+    const driftX = hitX - this.anchorX;
+    const driftZ = hitZ - this.anchorZ;
+    const driftSq = driftX * driftX + driftZ * driftZ;
     this.stroke.extend(hitX, hitZ);
+    const placed = this.stroke.points !== points;
+    if (placed) {
+      this.anchorX = hitX;
+      this.anchorZ = hitZ;
+    }
+    if (driftSq > ROUNDING_BAND_INNER_SQ && driftSq < ROUNDING_BAND_OUTER_SQ) {
+      this.logsEveryHit = true;
+    }
+    const replaceable = !placed && !this.logsEveryHit;
+    if (!replaceable || !this.replaceableHitLast) this.hitCount++;
+    this.replaceableHitLast = replaceable;
+    const at = (this.hitCount - 1) * 2;
+    if (at + 1 >= this.hits.length) {
+      const grown = new Float64Array(this.hits.length * 2);
+      grown.set(this.hits);
+      this.hits = grown;
+    }
+    this.hits[at] = hitX;
+    this.hits[at + 1] = hitZ;
+    const framed = this.framedStroke;
+    if (framed) framed.extend(hitX - this.framedStrokeX, hitZ - this.framedStrokeZ);
     this.hitX = hitX;
     this.hitZ = hitZ;
     this.reroute();
@@ -545,6 +625,16 @@ export class TrackDrag {
     goal: StrokeGoal | null,
   ): SmartRoute | null {
     if (!this.smart || this.seatsPending) return null;
+    const frame = this.smart.frameAt(this.field, followed);
+    if (frame.id !== 0) {
+      return this.smart.planIn(
+        frame,
+        { pose: start, fixed: this.fromEnd !== null, owner: this.site.startOwner },
+        this.strokeIn(frame),
+        this.field,
+        followed,
+      );
+    }
     return this.smart.plan(
       { pose: start, fixed: this.fromEnd !== null, owner: this.site.startOwner },
       this.stroke,
@@ -552,6 +642,27 @@ export class TrackDrag {
       followed,
       goal,
     );
+  }
+
+  private strokeIn(frame: TrackFrame): StrokePath {
+    const known = this.framedStroke;
+    if (known && this.framedStrokeId === frame.id) return known;
+    const shifted = new StrokePath(
+      this.press.hitX - frame.xLdu,
+      this.press.hitZ - frame.zLdu,
+      STROKE_SPACING_LDU,
+    );
+    for (let i = 0; i < this.hitCount; i++) {
+      shifted.extend(
+        (this.hits[i * 2] ?? 0) - frame.xLdu,
+        (this.hits[i * 2 + 1] ?? 0) - frame.zLdu,
+      );
+    }
+    this.framedStroke = shifted;
+    this.framedStrokeId = frame.id;
+    this.framedStrokeX = frame.xLdu;
+    this.framedStrokeZ = frame.zLdu;
+    return shifted;
   }
 
   private goalAt(target: number): StrokeGoal {
@@ -741,6 +852,7 @@ export class TrackDrag {
       noFit: smart?.noFit ?? null,
       fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
       fitGhost: smart?.fitGhost ?? null,
+      frame: smart?.frame ?? NO_RUN_FRAME,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
