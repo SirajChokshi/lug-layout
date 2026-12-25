@@ -1,5 +1,5 @@
 import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
-import type { WorldIndexEntry } from "@brr/schema/world";
+import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
 import {
   useCallback,
   useEffect,
@@ -20,6 +20,8 @@ import type { ShellSnapshot } from "./use-editor.ts";
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 type WorldsFocus = "open" | "new";
+
+const savedAt = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 
 export interface FileCommands {
   readonly run: (id: FileCommandId) => void;
@@ -81,9 +83,13 @@ export function useFileCommands(
   const worldInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
+  const [versions, setVersions] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
-  const closeDialog = useCallback(() => setWorlds(null), []);
+  const closeDialog = useCallback(() => {
+    setWorlds(null);
+    setVersions(false);
+  }, []);
 
   const run = useCallback(
     (id: FileCommandId): void => {
@@ -95,6 +101,10 @@ export function useFileCommands(
         case "open-world":
           void editor.keepStoredWorld();
           setWorlds("open");
+          return;
+        case "world-versions":
+          void editor.keepStoredWorld();
+          setVersions(true);
           return;
         case "show-starters":
           starters.show();
@@ -187,10 +197,11 @@ export function useFileCommands(
       {worlds !== null && (
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
       )}
+      {versions && <VersionsDialog editor={editor} snapshot={snapshot} onClose={closeDialog} />}
     </>
   );
 
-  return { run, dialogOpen: worlds !== null, closeDialog, elements };
+  return { run, dialogOpen: worlds !== null || versions, closeDialog, elements };
 }
 
 function WorldRow({
@@ -321,6 +332,155 @@ function WorldsDialog({
           </button>
           {issue !== null && <p className="world-name-issue">The name {issue}.</p>}
         </form>
+      </section>
+    </div>
+  );
+}
+
+function VersionRow({
+  editor,
+  version,
+  comparing,
+  writable,
+  onCompare,
+}: {
+  readonly editor: IEditor;
+  readonly version: WorldVersionEntry;
+  readonly comparing: boolean;
+  readonly writable: boolean;
+  readonly onCompare: () => void;
+}) {
+  const onDelete = (): void => {
+    if (window.confirm(`Delete version "${version.name}"?`))
+      void editor.removeVersion(version.version);
+  };
+  return (
+    <li className="world-row" data-version={version.version} data-current={comparing || undefined}>
+      <span className="world-row-name">{version.name}</span>
+      <span className="world-row-meta">{savedAt.format(version.savedAt)}</span>
+      <button
+        type="button"
+        aria-pressed={comparing}
+        onClick={() =>
+          void editor.compareWithVersion(comparing ? null : version.version).then((done) => {
+            if (done && !comparing) onCompare();
+          })
+        }
+      >
+        {comparing ? "Stop comparing" : "Compare"}
+      </button>
+      <button
+        type="button"
+        disabled={!writable}
+        aria-label={`Delete version ${version.name}`}
+        onClick={onDelete}
+      >
+        Delete
+      </button>
+    </li>
+  );
+}
+
+function VersionsDialog({
+  editor,
+  snapshot,
+  onClose,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: ShellSnapshot;
+  readonly onClose: () => void;
+}) {
+  const titleId = useId();
+  const dialog = useRef<HTMLElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState("");
+  useDialogFocus(dialog, nameField);
+  const { versions, comparison } = editor;
+  const stored =
+    snapshot.status === "ready" && snapshot.world !== null && snapshot.storageError === null;
+  const writable = stored && !snapshot.readOnly;
+  const issue = editor.worldNameIssue(name);
+  const full = versions.length >= editor.versionsLimit;
+  const onSave = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (issue !== null || full) return;
+    void editor.saveVersion(name).then((saved) => {
+      if (saved) setName("");
+    });
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+  };
+  return (
+    <div
+      className="overlay"
+      onPointerDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <section
+        ref={dialog}
+        className="worlds-dialog versions-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
+        <header className="dialog-head">
+          <h2 id={titleId}>Versions</h2>
+          <button type="button" className="overlay-close" onClick={onClose}>
+            Close <kbd>Esc</kbd>
+          </button>
+        </header>
+        <form className="world-new" onSubmit={onSave}>
+          <label className="world-new-label" htmlFor={`${titleId}-name`}>
+            Save this layout as
+          </label>
+          <input
+            ref={nameField}
+            id={`${titleId}-name`}
+            type="text"
+            value={name}
+            maxLength={editor.worldNameMaxLength}
+            placeholder={`Version ${versions.length + 1}`}
+            aria-invalid={issue !== null}
+            disabled={!writable}
+            onChange={(event) => setName(event.currentTarget.value)}
+          />
+          <button
+            type="submit"
+            className="button-primary"
+            disabled={!writable || issue !== null || full}
+          >
+            Save version
+          </button>
+          {issue !== null && <p className="world-name-issue">The name {issue}.</p>}
+          {full && (
+            <p className="world-name-issue">
+              This world keeps {editor.versionsLimit} versions. Delete one to save another.
+            </p>
+          )}
+        </form>
+        {versions.length === 0 ? (
+          <p className="versions-empty">
+            Save a version to see later what was added, removed or moved.
+          </p>
+        ) : (
+          <ul className="world-list" aria-label="Saved versions">
+            {versions.toReversed().map((version) => (
+              <VersionRow
+                key={version.version}
+                editor={editor}
+                version={version}
+                comparing={comparison?.version === version.version}
+                writable={writable}
+                onCompare={onClose}
+              />
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );

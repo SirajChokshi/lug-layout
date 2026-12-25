@@ -149,6 +149,15 @@ import {
   NO_REFILL,
   RefillTiles,
 } from "@brr/domain";
+import { FootprintColumns, KernelChanges } from "@brr/domain";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
+import {
+  NO_RINGS,
+  TRACK_OUTLINE_UNITS,
+  VersionItems,
+  writeRecordFootprints,
+  writeWorldFootprints,
+} from "./version-marks.ts";
 import {
   BRICK_LDU,
   CHUNK_LDU,
@@ -225,7 +234,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, NoteRecordV2, WorldVersionEntry } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -738,6 +747,7 @@ import type {
   ReportedWorldExport,
   StoredContents,
   StoredPlan,
+  VersionComparison,
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
@@ -1240,6 +1250,7 @@ export interface EditorOptions {
 }
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
+  readonly comparison: VersionComparison | null;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
@@ -4318,6 +4329,18 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
+  private guideY = 0;
+  private compared: {
+    readonly version: number;
+    readonly name: string;
+    readonly items: VersionItems;
+    readonly columns: FootprintColumns;
+  } | null = null;
+  private readonly versionChanges = new KernelChanges();
+  private shownComparison: VersionComparison | null = null;
+  private shownVersions: ReadonlyArray<WorldVersionEntry> | null = null;
+  private versionGuidesHidden = false;
+  private versionStale = false;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
   private readonly heldSeam: HeldSeam;
@@ -4600,7 +4623,15 @@ export class Editor implements IEditor, IEditedWorld {
   private sessionChanged(): void {
     const view = this.session.view();
     const refusedBefore = this.refusedWhy();
+    const versions = this.session.versions;
+    const versionsChanged = versions !== this.shownVersions;
+    this.shownVersions = versions;
+    const before = this.state;
     this.update({ ...view, readOnly: worldReadOnly(view) });
+    if (versionsChanged && this.state === before) {
+      this.state = { ...this.state };
+      for (const listener of this.listeners) listener();
+    }
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
@@ -4884,7 +4915,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
-      this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
+      this.guideY = -index.tablePlane.depthBelowTopLdu;
+      this.measure = new MeasureTool(this.guideY);
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
@@ -7082,6 +7114,215 @@ export class Editor implements IEditor, IEditedWorld {
     const target = this.catalog.resolveRef(ref, color);
     const placeable = target && this.catalog.placeables()[target.refId];
     return placeable && this.connectorTables.loaded(placeable) ? target : null;
+  }
+
+  async compareWith(
+    compared: {
+      readonly version: number;
+      readonly name: string;
+      readonly stored: StoredContents;
+    } | null,
+  ): Promise<void> {
+    if (compared === null) {
+      if (this.compared !== null)
+        (this.layoutKernel.kernel ?? layoutEngineMissing()).releaseFootprints();
+      this.compared = null;
+      this.versionChanges.segmentCount = 0;
+      this.sendVersionGuides();
+      this.versionStale = false;
+      this.showComparison(null);
+      this.showGuides();
+      return;
+    }
+    const { stored } = compared;
+    await this.loadStoredPlaceables(stored);
+    const items = new VersionItems(
+      (ref, color) => {
+        const target = this.catalog.resolveRef(ref, color);
+        const box = target ? this.catalog.placeables()[target.refId]?.box : undefined;
+        return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
+      },
+      (ref) => this.trackWorld.drawing()?.pieceOutline(ref) ?? null,
+      (ref) => this.currentRef(ref),
+    );
+    const held = new FootprintColumns();
+    held.reset();
+    for (const shard of stored.shards)
+      writeRecordFootprints(held, items, shard.placements, shard.track);
+    const trains = this.restoredConsists(stored.consists, "kept");
+    if (trains.ok) this.writeTrainFootprints(held, items, trains.value.poses);
+    (this.layoutKernel.kernel ?? layoutEngineMissing()).holdFootprints(held);
+    this.compared = {
+      version: compared.version,
+      name: compared.name,
+      items,
+      columns: new FootprintColumns(),
+    };
+    this.versionStale = true;
+    this.showGuides();
+  }
+
+  private writeTrainFootprints(
+    columns: FootprintColumns,
+    items: VersionItems,
+    poses: ReadonlyArray<ConsistPose>,
+  ): void {
+    const refs = this.catalog.refs();
+    for (let i = 0; i < poses.length; i++) {
+      const pose = poses[i];
+      if (pose) this.writeTrainFootprint(columns, items, refs, pose, null);
+    }
+  }
+
+  private writeTrainFootprint(
+    columns: FootprintColumns,
+    items: VersionItems,
+    refs: ReadonlyArray<string>,
+    pose: ConsistPose,
+    standing: RailSeat | null,
+  ): void {
+    let item = items.knownTrain(pose);
+    if (item < 0) {
+      items.beginTrain();
+      items.vehicle(refs[pose.refId] ?? "", pose.colorId, pose.leadReversed);
+      const coupled = pose.coupled;
+      for (let c = 0; c < coupled.length; c++) {
+        const member = coupled[c];
+        if (member) items.vehicle(refs[member.refId] ?? "", member.colorId, member.reversed);
+      }
+      item = items.endTrain();
+      items.rememberTrain(pose, item);
+    }
+    const { anchor } = pose;
+    const track = anchor.track;
+    let seat = standing;
+    if (seat === null) {
+      const members = this.trainMembers(pose);
+      if (members) seat = this.railYard.seatOnRails(members, anchor);
+    }
+    let count = 0;
+    if (seat) {
+      for (let v = 0; v < seat.consist.vehicles.length; v++) {
+        if ((count + 1) * FOOTPRINT_OUTLINE_FLOATS > this.trainOutlines.length) {
+          const grown = new Float64Array(this.trainOutlines.length * 2);
+          grown.set(this.trainOutlines);
+          this.trainOutlines = grown;
+        }
+        this.railYard.planOutlineInto(
+          seat,
+          v,
+          this.trainOutlines,
+          count * FOOTPRINT_OUTLINE_FLOATS,
+        );
+        count++;
+      }
+    }
+    switch (track.kind) {
+      case "laid":
+        columns.field(
+          item,
+          track.placement.position,
+          track.placement.heading,
+          track.yPlates,
+          0,
+          1,
+          NO_RINGS,
+        );
+        if (count === 0) {
+          columns.localBox(
+            items.box(item, 0),
+            items.box(item, 1),
+            items.box(item, 2),
+            items.box(item, 3),
+          );
+        }
+        break;
+      case "carried": {
+        const { carrier } = track;
+        const lead = count > 0;
+        columns.lattice(
+          item,
+          carrier.x,
+          carrier.z,
+          carrier.yPlates,
+          carrier.rot,
+          lead ? 0 : items.box(item, 0),
+          lead ? 0 : items.box(item, 1),
+          lead ? -1 : items.box(item, 2),
+          lead ? -1 : items.box(item, 3),
+        );
+        break;
+      }
+      default: {
+        const unknown: never = track;
+        throw new Error(`unknown train anchor ${String(unknown)}`);
+      }
+    }
+    const bits = (anchor.route << 2) | (anchor.reversed ? 1 : 0) | (pose.leadReversed ? 2 : 0);
+    columns.seat(anchor.offsetLdu, bits | (track.kind === "carried" ? track.piece << 16 : 0));
+    if (count > 0) columns.placed(this.trainOutlines, FOOTPRINT_OUTLINE_FLOATS, count);
+  }
+
+  private trainOutlines = new Float64Array(FOOTPRINT_OUTLINE_FLOATS * 16);
+
+  private markVersionStale(): void {
+    if (this.compared === null || this.versionStale) return;
+    this.versionStale = true;
+    queueMicrotask(() => {
+      if (this.versionStale) this.showGuides();
+    });
+  }
+
+  private refreshVersionMarks(): void {
+    this.versionStale = false;
+    const compared = this.compared;
+    if (compared === null) return;
+    const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
+    const { items, columns } = compared;
+    columns.reset();
+    const refs = this.catalog.refs();
+    writeWorldFootprints(columns, items, this.world, refs);
+    writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
+    this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
+    const handles = this.consists.consists();
+    for (let i = 0; i < handles.length; i++) {
+      const handle = handles[i];
+      if (handle)
+        this.writeTrainFootprint(columns, items, refs, handle.pose, this.railYard.seatOf(handle));
+    }
+    const changes = this.versionChanges;
+    kernel.compareFootprints(columns, this.guideY, changes);
+    this.sendVersionGuides();
+    const shown = this.shownComparison;
+    if (
+      shown !== null &&
+      shown.version === compared.version &&
+      shown.added === changes.added &&
+      shown.removed === changes.removed &&
+      shown.moved === changes.moved
+    ) {
+      return;
+    }
+    this.showComparison({
+      version: compared.version,
+      name: compared.name,
+      added: changes.added,
+      removed: changes.removed,
+      moved: changes.moved,
+    });
+  }
+
+  private showComparison(comparison: VersionComparison | null): void {
+    if (this.shownComparison === comparison) return;
+    this.shownComparison = comparison;
+    this.state = { ...this.state };
+    for (const listener of this.listeners) listener();
+  }
+
+  private sendVersionGuides(): void {
+    const changes = this.versionChanges;
+    const shown = this.compared !== null && !this.versionGuidesHidden;
+    this.backend.setVersionGuides(changes.segments, shown ? changes.segmentCount : 0);
   }
 
   cycleTier(): void {
@@ -12121,6 +12362,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    this.markVersionStale();
     this.update({
       ...NO_SELECTION_NOTES,
       placements: this.world.size,
@@ -13016,6 +13258,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
+    if (this.versionGuidesHidden) {
+      this.versionGuidesHidden = false;
+      this.sendVersionGuides();
+    }
+    if (this.versionStale) this.refreshVersionMarks();
     const guides = [
       ...(this.measure?.guides() ?? []),
       ...(tables?.guides() ?? []),
@@ -15811,6 +16058,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showCut(cut: CutSide | null): void {
+    this.versionGuidesHidden = true;
+    this.sendVersionGuides();
     if (cut === null) {
       this.backend.setGuides([]);
       return;
@@ -17674,6 +17923,7 @@ export class Editor implements IEditor, IEditedWorld {
     leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.markVersionStale();
     await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
@@ -17893,6 +18143,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(delta);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
+    this.markVersionStale();
     this.update({
       placements: this.world.size,
       studs: this.placed.studTotals(),
@@ -18162,6 +18413,18 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.worldNameMaxLength;
   }
 
+  get versionsLimit(): number {
+    return this.session.versionsLimit;
+  }
+
+  get versions(): ReadonlyArray<WorldVersionEntry> {
+    return this.session.versions;
+  }
+
+  get comparison(): VersionComparison | null {
+    return this.shownComparison;
+  }
+
   worldNameIssue(name: string): string | null {
     return this.session.worldNameIssue(name);
   }
@@ -18232,6 +18495,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   removeKit(id: string): Promise<boolean> {
     return this.session.removeKit(id);
+  }
+
+  saveVersion(name: string): Promise<boolean> {
+    return this.session.saveVersion(name);
+  }
+
+  compareWithVersion(version: number | null): Promise<boolean> {
+    return this.session.compareWithVersion(version);
+  }
+
+  removeVersion(version: number): Promise<boolean> {
+    return this.session.removeVersion(version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {

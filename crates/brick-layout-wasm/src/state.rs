@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 32;
+pub const PROTOCOL: u32 = 33;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -54,6 +54,8 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) changes: Vec<f64>,
+    pub(crate) held_changes: Vec<brick_layout::changes::Footprint>,
     pub(crate) solvers: crate::solver::Solvers,
     pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
@@ -198,6 +200,8 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            changes: Vec::new(),
+            held_changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]

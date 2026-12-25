@@ -149,6 +149,7 @@ class StubSceneBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -338,6 +339,8 @@ class BaseplateWorld implements IEditedWorld {
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
+
+  async compareWith(): Promise<void> {}
 
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
