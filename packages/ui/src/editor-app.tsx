@@ -678,6 +678,7 @@ function EditorShell({
             editor={editor}
             camera={camera}
             trackHeights={trackHeights}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}

@@ -2,6 +2,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   PLAN_TRACK_HEIGHTS,
+  TRAIN_PLAY,
   commandSpec,
   mainThreadModules,
 } from "@brr/client";
@@ -27,6 +28,7 @@ it("names the zoom menu's item for framing the selection after the command it ru
       editor: container.get(EDITOR),
       camera: container.get(EDITOR_CAMERA),
       trackHeights: container.get(PLAN_TRACK_HEIGHTS),
+      play: container.get(TRAIN_PLAY),
       snapshot: container.get(EDITOR).snapshot(),
       compact: false,
       showcaseOn: false,
