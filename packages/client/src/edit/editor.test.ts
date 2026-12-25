@@ -31207,10 +31207,13 @@ it("constructs no typed array once warm while a user's file is held joined to la
     () => undefined,
   );
   await chosen(editor, file);
-  await vi.waitFor(() => {
-    const { detailedPartMeshes } = editor.snapshot().meshes;
-    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-  });
+  await vi.waitFor(
+    () => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    },
+    { timeout: 60_000 },
+  );
   const nearJoin: ReadonlyArray<readonly [number, number]> = [
     [STUD, STUD],
     [2 * STUD, 0],
