@@ -49503,3 +49503,83 @@ function groundUnder(view: ViewCamera, ndcX: number, ndcY: number): readonly [nu
   const t = -(ray[1] ?? 0) / (ray[4] ?? -1);
   return [(ray[0] ?? 0) + (ray[3] ?? 0) * t, (ray[2] ?? 0) + (ray[5] ?? 0) * t];
 }
+
+const PLASTIC_STRAIGHT_PIECE = `${TRACK_PIECE_PREFIX}${PLASTIC_STRAIGHT}`;
+const CURVE_PIECE = `${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`;
+const REPLACED_RUN_STRAIGHTS = 6;
+const TRAIN_AT_STRAIGHT = 4;
+
+it("replaces every laid 9V straight with a plastic straight whose ends land exactly on its ends, still joined to a user's own track model, keeps the pieces a train stands on, refuses a curve for every piece, and undoes it as one step", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [USER_TRACK],
+  );
+  const model = `omr:${USER_TRACK}`;
+  await loadCatalogItem(catalog, model);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(model, 0, 0);
+  const from = editor
+    .dump()
+    .trackEnds.find(
+      (open) =>
+        open.heading === 0 &&
+        Number.isInteger(open.xLdu / STUD) &&
+        Number.isInteger(open.zLdu / STUD),
+    );
+  if (!from) throw new Error(`${USER_TRACK} has no open end on the stud grid facing +x`);
+  const run = (straight: number) => from.xLdu + straight * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([from.xLdu, from.zLdu], [run(REPLACED_RUN_STRAIGHTS), from.zLdu]);
+  await placer(editor, backend)(LOCOMOTIVE, run(TRAIN_AT_STRAIGHT), from.zLdu);
+  const yard = container.get(RAIL_YARD);
+  const outcomes = container.get(OUTCOMES);
+  const state = () => {
+    const { laidTrack, trackEnds } = editor.dump();
+    const { track, history, selection } = editor.snapshot();
+    return {
+      refs: laidTrack.map((record) => record.ref),
+      ends: trackEnds
+        .map((end) => `${end.xLdu},${end.zLdu},${end.yPlates},${end.heading}`)
+        .toSorted(),
+      joins: track?.joins,
+      undo: history.undoLabel,
+      selected: selection?.primary.item ?? null,
+    };
+  };
+  const laid = state();
+  const standing = laid.refs.flatMap((_, index) => (yard.standingOn(index) ? [index] : []));
+  const swapped = laid.refs.length - standing.length;
+
+  selectAt(editor, backend, run(0.5), from.zLdu);
+  const offered = replaceChoices(editor.snapshot().catalog, STRAIGHT_PIECE).map(({ id }) => id);
+  editor.replaceCopiesWith(STRAIGHT_PIECE, PLASTIC_STRAIGHT_PIECE, 0);
+  const replaced = state();
+  const replacedSaid = saidLast(outcomes);
+  editor.undo(0);
+  const undone = state();
+  editor.redo(0);
+  const redone = state();
+  editor.replaceCopiesWith(PLASTIC_STRAIGHT_PIECE, CURVE_PIECE, 0);
+  const unmatched = state();
+  const unmatchedSaid = saidLast(outcomes);
+
+  expect(offered).toContain(PLASTIC_STRAIGHT_PIECE);
+  expect(new Set(laid.refs)).toEqual(new Set([NINE_VOLT_STRAIGHT]));
+  expect(standing.length).toBeGreaterThan(0);
+  expect(swapped).toBeGreaterThan(0);
+  expect(replaced).toEqual({
+    ...laid,
+    refs: laid.refs.map((ref, index) => (standing.includes(index) ? ref : PLASTIC_STRAIGHT)),
+    undo: `replace ${swapped} pieces`,
+    selected: PLASTIC_STRAIGHT_PIECE,
+  });
+  expect(replacedSaid?.status).toBe("partly-applied");
+  expect(replacedSaid?.detail).toContain(`${LOCOMOTIVE_LABEL} stands on this track`);
+  expect(undone).toEqual({ ...laid, selected: STRAIGHT_PIECE });
+  expect(redone).toEqual(replaced);
+  expect(unmatched).toEqual(replaced);
+  expect(unmatchedSaid?.status).toBe("refused");
+  expect(unmatchedSaid?.detail).toContain(
+    "has no pose whose ends land exactly on this piece's ends",
+  );
+}, 120_000);
