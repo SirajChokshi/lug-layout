@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "./git.ts";
 import { parseScope, type Scope } from "./scope.ts";
-import { e2eSpecs, leftToMain, stepsFor } from "./steps.ts";
+import { e2eSpecs, laneJobs, leftToMain, stepsFor } from "./steps.ts";
 
 const EVERYTHING: Scope = {
   verify: true,
@@ -76,6 +76,20 @@ describe("the steps a change needs", () => {
       "minimap-view.spec.ts",
       "touch-canvas.spec.ts",
     ]);
+  });
+
+  it("deal every step but the setup to a job, and more browser jobs to a change that touches more", () => {
+    const small = { base: "base", files: ["infra/main.tf"], specs: SPECS, scope: EVERYTHING };
+    const large = { ...small, files: ["packages/ui/src/plan-track-parts.tsx"] };
+    const lanes = new Set(laneJobs(small).map(({ lane }) => lane));
+    const undealt = stepsFor(small).filter(({ lane }) => lane === null || !lanes.has(lane));
+    const browsers = (change: typeof small) =>
+      laneJobs(change)
+        .filter(({ lane }) => lane === "browser")
+        .map(({ shard }) => shard);
+    expect(undealt.map(({ id }) => id)).toEqual(["restore-ldraw"]);
+    expect(browsers(small)).toEqual(["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]);
+    expect(browsers(large)).toHaveLength(10);
   });
 
   it("refuses a scope it can't read", () => {

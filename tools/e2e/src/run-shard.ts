@@ -11,10 +11,21 @@ const TEST_SECONDS: TestSeconds = JSON.parse(
   readFileSync(new URL("../test-seconds.json", import.meta.url), "utf8"),
 );
 
-function playwrightTest(args: ReadonlyArray<string>): never {
+function playwrightStatus(args: ReadonlyArray<string>): number {
   const { status, error } = spawnSync(PLAYWRIGHT, ["test", ...args], { stdio: "inherit" });
   if (error !== undefined) throw error;
-  process.exit(status ?? 1);
+  return status ?? 1;
+}
+
+function playwrightTest(args: ReadonlyArray<string>): never {
+  if (!process.env["CI"]) process.exit(playwrightStatus(args));
+  const status = playwrightStatus([...args, "--trace=off"]);
+  if (status === 0) process.exit(0);
+  process.stderr.write(
+    "Running the failed tests once more, only to record their traces; this run has failed whatever they do\n",
+  );
+  playwrightStatus([...args, "--last-failed", "--trace=on"]);
+  process.exit(status);
 }
 
 function listedTests(args: ReadonlyArray<string>): ReadonlyArray<string> {

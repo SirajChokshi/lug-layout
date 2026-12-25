@@ -1,3 +1,4 @@
+import browserSeconds from "../../e2e/test-seconds.json" with { type: "json" };
 import type { Scope } from "./scope.ts";
 
 export interface Change {
@@ -10,10 +11,22 @@ export interface Change {
 export type Check = "verifyRust" | "verifyPipeline" | "verifyCode" | "libraryBake" | "e2e";
 
 interface LaneSetup {
-  readonly shards?: number;
+  readonly shards?: number | ((change: Change) => number);
   readonly rust?: boolean;
   readonly terraform?: boolean;
   readonly bake?: boolean;
+}
+
+const BROWSER_SECONDS_A_SHARD = 80;
+const MOST_BROWSER_SHARDS = 10;
+const BROWSER_TEST_SPEC = /^[\w.-]+\.spec\.ts/;
+
+function browserShards({ files, specs }: Change): number {
+  const chosen = new Set(e2eSpecs(files, specs));
+  const seconds = Object.entries(browserSeconds)
+    .filter(([test]) => chosen.has(BROWSER_TEST_SPEC.exec(test)?.[0] ?? ""))
+    .reduce((total, [, spent]) => total + spent, 0);
+  return Math.min(MOST_BROWSER_SHARDS, Math.max(1, Math.ceil(seconds / BROWSER_SECONDS_A_SHARD)));
 }
 
 const LANES = {
@@ -21,7 +34,7 @@ const LANES = {
   packages: {},
   models: {},
   client: { shards: 8 },
-  browser: { shards: 6, bake: true },
+  browser: { shards: browserShards, bake: true },
   "rust-lints": { rust: true },
   "rust-compiler": { rust: true },
   "rust-crates": { rust: true },
@@ -338,10 +351,12 @@ export function leftToMain(scope: Scope): ReadonlyArray<string> {
   return MAIN_ONLY.filter(({ when }) => when(scope)).map(({ name }) => name);
 }
 
-export function laneJobs(steps: ReadonlyArray<Step>): ReadonlyArray<LaneJob> {
-  return [...new Set(steps.flatMap(({ lane }) => lane ?? []))].flatMap((lane) => {
+export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
+  const lanes = new Set(stepsFor(change).flatMap(({ lane }) => lane ?? []));
+  return [...lanes].flatMap((lane) => {
     const setup: LaneSetup = LANES[lane];
-    const { shards = 1 } = setup;
+    const { shards: dealt = 1 } = setup;
+    const shards = typeof dealt === "number" ? dealt : dealt(change);
     return Array.from({ length: shards }, (_, at) => ({
       name: shards === 1 ? lane : `${lane} ${at + 1}/${shards}`,
       lane,

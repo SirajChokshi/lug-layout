@@ -11,8 +11,16 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { stdout } from "node:process";
 import { REPO_ROOT } from "./git.ts";
-import type { StepResult } from "./report.ts";
 import type { Step } from "./steps.ts";
+
+export interface StepResult {
+  readonly id: string;
+  readonly command: string;
+  readonly exitCode: number;
+  readonly seconds: number;
+  readonly inputs: string;
+  readonly ranOn: string;
+}
 
 const PASSES_FILE = "passes.json";
 const TAIL_LINES = 40;

@@ -1,0 +1,38 @@
+name: Lane inputs
+description: Makes sure the Actions cache holds turbo's outputs for this commit's packages, part bundle, engine modules and connector records under one exact key, building them only when that key is missing. A pull request's plan job runs it for its test lanes, and main runs it so a pull request that leaves those inputs alone never builds them.
+outputs:
+  turbo-key:
+    description: The cache key every lane restores.
+    value: ${{ steps.key.outputs.turbo }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - id: key
+      shell: bash
+      run: echo "turbo=turbo-outputs-v1-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .turbo/cache
+        key: ${{ steps.key.outputs.turbo }}
+        lookup-only: true
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      id: bundle
+      uses: ./.github/actions/part-bundle-build
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/part-bundle
+      with:
+        key: ${{ steps.bundle.outputs.key }}
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/asset-pipeline-tools
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: .turbo/cache
+        key: ${{ steps.key.outputs.turbo }}
