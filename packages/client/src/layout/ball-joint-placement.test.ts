@@ -32,6 +32,7 @@ const HITCH_AT: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const SEATED: LatticePose = { x: 80, z: 20, yPlates: 0, rot: 0 };
 const BESIDE: LatticePose = { x: 80, z: 0, yPlates: 0, rot: 0 };
 const TABLE_Y_PLATES = 0;
+const UPRIGHT_SEAT_PLATES = 8;
 
 async function scene() {
   const container = new Container();
@@ -113,6 +114,32 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
     Array.from(trailer.model.axis).filter((axis) => axis >= 6),
   ]).toEqual([[6], [7]]);
   expect(ballsAt({ x: 60, z: -20, yPlates: 0, rot: 1 })).toEqual({ balls: 1, accepted: true });
+});
+
+it("reports axis code 7 for a user's own upright CV joint socket when a turned male seats in it", async () => {
+  declareOutsideParts("my-upright-cv-socket.mpd", ["ldraw:4192"]);
+  declareOutsideParts("my-upright-cv-male.mpd", ["ldraw:77590"]);
+  const { search, shapes, bodyOf } = await scene();
+  const socket = await bodyOf("my-upright-cv-socket.mpd");
+  const male = await bodyOf("my-upright-cv-male.mpd");
+  search.add(1, socket, HITCH_AT, "socket");
+  const report = new MateReport();
+  const ballsAt = (pose: LatticePose) => {
+    search.evaluate(male.model, pose, report);
+    let balls = 0;
+    for (let k = 0; k < report.count; k++) {
+      const shape = report.shape[k] ?? 0;
+      if (shapes.internedCode(shapes.firstSection(shape)) === COMPILER_WIRE.section.sphere) balls++;
+    }
+    const choice = placementChoice();
+    search.check(male, pose, TABLE_Y_PLATES, choice);
+    return { balls, accepted: choice.accepted };
+  };
+
+  expect(Array.from(socket.model.axis).filter((axis) => axis >= 6)).toEqual([7]);
+  expect(
+    [0, 1, 2, 3].map((rot) => ballsAt({ x: 0, z: 0, yPlates: UPRIGHT_SEAT_PLATES, rot })),
+  ).toEqual([0, 1, 2, 3].map(() => ({ balls: 1, accepted: true })));
 });
 
 it("seats a trailer tongue on a ball joint whose plate is turned off the lattice", async () => {
