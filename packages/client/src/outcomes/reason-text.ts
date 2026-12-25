@@ -310,6 +310,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",
+  [REASON.cannotSeatExactly]: ({ subjects }, context) =>
+    `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,

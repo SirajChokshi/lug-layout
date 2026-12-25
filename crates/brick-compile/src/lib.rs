@@ -26,6 +26,7 @@ pub mod track_gate;
 pub mod track_geometry;
 pub mod track_paths;
 pub mod track_piece;
+pub mod unseatable;
 pub mod vehicle;
 pub mod wheelset;
 
