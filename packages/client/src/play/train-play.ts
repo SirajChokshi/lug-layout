@@ -452,6 +452,7 @@ export class TrainPlay implements ITrainPlay {
           partTitle: (part) => this.catalog.parts()[part]?.title ?? `palette part ${part}`,
         })
       : null;
+    if (session !== this.session) return false;
     const loaded = await this.sim.load({
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
@@ -463,6 +464,7 @@ export class TrainPlay implements ITrainPlay {
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
     for (let s = 0; s < rails.switchStates.length; s++) {
+      if (session !== this.session) return false;
       if (rails.switchStates[s] === DIVERGING) {
         await this.sim.command({ kind: "switch", switchIndex: s, state: DIVERGING });
       }
