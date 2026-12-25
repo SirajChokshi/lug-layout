@@ -4917,3 +4917,155 @@ describe("an underlay image the browser can't decode", () => {
     expect(underlay.view()).toBeNull();
   });
 });
+
+class ModelYard extends BaseplateWorld {
+  readonly inUse: string[] = [];
+  outcome: ModelFileOutcome = { kind: "added", item: "import:my-model" };
+  importing: Promise<void> = Promise.resolve();
+
+  override placedImports(): ReadonlyArray<string> {
+    return this.inUse;
+  }
+
+  override validate(): ReadonlyArray<Issue> {
+    return [];
+  }
+
+  override async addImportedModel(): Promise<ModelFileOutcome> {
+    await this.importing;
+    return this.outcome;
+  }
+
+  override async load(
+    _stored: StoredContents,
+    _worldName: string,
+    leaveOpenWorld: () => Promise<void>,
+  ): Promise<ReadonlyArray<Issue>> {
+    await leaveOpenWorld();
+    return [];
+  }
+}
+
+async function shedArchive(repository: IWorldRepository, kept: ReadonlyArray<string> = []) {
+  const shed = await customModel("my-shed.ldr", 4);
+  const shards = worldShards([{ ...PLATE, ref: importRef(shed.sha256) }], []);
+  const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+  const bytes = repository.packArchive({
+    manifest: worldManifest(
+      { ...header, ...DEFAULT_WORLD_DOCUMENT, ...(kept.length > 0 ? { models: [...kept] } : {}) },
+      shards.map(shardEntry),
+    ),
+    shards,
+    notes: [],
+    credits: "credits",
+    imports: [shed],
+  });
+  return { shed, bytes };
+}
+
+describe("worlds and models left unreachable", () => {
+  it("opens a complete world whose list entry is gone from a list read earlier, rather than deleting it", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    await session.newWorld("Elsewhere");
+    await removedListEntry(origin, id);
+
+    const opened = await session.openWorld(id);
+
+    expect({ opened, world: session.view().world?.id, placements: edited.placements }).toEqual({
+      opened: true,
+      world: id,
+      placements: 1,
+    });
+    expect((await repository.list()).map((world) => world.id)).toContain(id);
+  });
+
+  it("opens the stored world, not a new one, when the world list is empty but the world is complete", async () => {
+    const origin = new IDBFactory();
+    const before = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    before.session.placementsEdited(before.edited.place(0));
+    await vi.waitFor(() => expect(before.session.view().unsavedEdits).toBe(false));
+    const id = before.session.view().world?.id ?? "";
+    await removedListEntry(origin, id);
+
+    const after = await sessionOnIndexedDb({ origin });
+
+    expect({ world: after.session.view().world?.id, placements: after.edited.placements }).toEqual({
+      world: id,
+      placements: 1,
+    });
+  });
+
+  it("stores a kit file's model with the first save that places it", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { shed, bytes } = await shedArchive(repository);
+    expect(await session.addKitFile(bytes)).toBe(true);
+    const beforePlacing = await repository.importedFile(shed.sha256);
+
+    edited.inUse.push(shed.sha256);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect(beforePlacing).toBeUndefined();
+    expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
+  });
+
+  it("imports a world with a model this app can't place any more, and keeps the model's file", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { shed, bytes } = await shedArchive(repository);
+    edited.outcome = { kind: "refused", reason: "it can't be read" };
+
+    const opened = await session.importWorld(bytes);
+
+    expect({ opened, name: session.view().world?.name }).toEqual({ opened: true, name: "Show" });
+    expect(session.view().fileError).toContain("my-shed.ldr can't be placed any more");
+    expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
+  });
+
+  it("keeps an unplaced model in the world's list when this app can't place it any more", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const kept = { ...(await customModel("my-wall.ldr", 3)), number: 1 };
+    await repository.putImportedFiles([kept]);
+    const world = await repository.create({ ...SHOW, models: [kept.sha256] }, [], []);
+    edited.outcome = { kind: "refused", reason: "it can't be read" };
+    expect(await session.openWorld(world.id)).toBe(true);
+    await vi.waitFor(() => expect(session.view().opening).toBeNull());
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    const stored = await repository.read(world.id);
+    expect(stored.ok && stored.value.manifest.models).toEqual([kept.sha256]);
+  });
+
+  it("saves edits made while a model is still importing, without waiting for it", async () => {
+    const edited = new ModelYard();
+    const landing = Promise.withResolvers<void>();
+    edited.importing = landing.promise;
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const importing = session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const id = session.view().world?.id ?? "";
+    const storedPlacements = async () => {
+      const stored = await repository.read(id);
+      return stored.ok ? stored.value.manifest.placements : null;
+    };
+
+    session.placementsEdited(edited.place(0));
+    const whileImporting = await vi
+      .waitFor(async () => expect(await storedPlacements()).toBe(1))
+      .then(storedPlacements, storedPlacements);
+    landing.resolve();
+
+    expect(await importing).toMatchObject({ kind: "added" });
+    expect(whileImporting).toBe(1);
+  });
+});
