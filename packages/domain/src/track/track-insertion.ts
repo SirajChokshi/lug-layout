@@ -1,8 +1,8 @@
 import { pose16, zeta16, type Pose16 } from "@brr/math";
 import type {
-  KernelHeldBlueprint,
   KernelLaidEnds,
   KernelStraight,
+  KernelZetaPose,
   LayoutKernel,
 } from "../layout-kernel.ts";
 import type { TrackArrangement } from "./track-arrangement.ts";
@@ -19,18 +19,16 @@ export interface TrackInsertion {
   readonly ends: InsertionEnds;
   readonly otherRuns: number;
   readonly offJointStuds: number | null;
+  readonly line: Pose16;
+  readonly bypass: -1 | 0 | 1;
 }
 
 export type StraightThrough = KernelStraight;
 
-const laidOf = new WeakMap<TrackGraph, ReadonlyArray<KernelLaidEnds>>();
-const heldOf = new WeakMap<TrackArrangement, KernelHeldBlueprint>();
+const prepared = new WeakMap<LayoutKernel, TrackGraph>();
 const straightOf = new WeakMap<TrackGraph, Map<string, StraightThrough | null>>();
-const NO_HELD: ReadonlyArray<KernelHeldBlueprint> = [];
 
 function laidEnds(graph: TrackGraph, layout: TrackLayout): ReadonlyArray<KernelLaidEnds> {
-  const known = laidOf.get(graph);
-  if (known) return known;
   const laid: KernelLaidEnds[] = [];
   for (let placement = 0; placement < graph.placementCount; placement++) {
     const start = graph.endStart[placement] ?? 0;
@@ -45,41 +43,24 @@ function laidEnds(graph: TrackGraph, layout: TrackLayout): ReadonlyArray<KernelL
       piece: layout.piece(placement),
       yPlates: layout.yPlates(placement),
       rise: layout.rise(placement),
+      pose: layout.pose(placement),
       ends,
       partners,
     });
   }
-  laidOf.set(graph, laid);
   return laid;
 }
 
-function heldBlueprint(arrangement: TrackArrangement): KernelHeldBlueprint {
-  const known = heldOf.get(arrangement);
-  if (known) return known;
-  const held = {
-    pieces: arrangement.pieces.map(({ piece }) => piece),
-    ends: arrangement.ends,
-  };
-  heldOf.set(arrangement, held);
-  return held;
+function preparedFor(kernel: LayoutKernel, graph: TrackGraph, layout: TrackLayout): LayoutKernel {
+  if (prepared.get(kernel) !== graph) {
+    kernel.trackInsertionsPrepare(laidEnds(graph, layout));
+    prepared.set(kernel, graph);
+  }
+  return kernel;
 }
 
-function survey(
-  kernel: LayoutKernel,
-  graph: TrackGraph,
-  layout: TrackLayout,
-  liftable: number,
-  through: number,
-  held: ReadonlyArray<KernelHeldBlueprint>,
-) {
-  const answer = kernel.trackCutIn(laidEnds(graph, layout), held, liftable, through);
-  let straights = straightOf.get(graph);
-  if (!straights) {
-    straights = new Map();
-    straightOf.set(graph, straights);
-  }
-  straights.set(`${liftable}:${through}`, answer.straight);
-  return answer;
+function poseOf({ position, heading }: KernelZetaPose): Pose16 {
+  return pose16(zeta16(position), heading);
 }
 
 export function straightThrough(
@@ -89,10 +70,16 @@ export function straightThrough(
   liftable: number,
   through: number,
 ): StraightThrough | null {
-  const known = straightOf.get(graph);
+  let known = straightOf.get(graph);
+  if (!known) {
+    known = new Map();
+    straightOf.set(graph, known);
+  }
   const key = `${liftable}:${through}`;
-  if (known?.has(key)) return known.get(key) ?? null;
-  return survey(kernel, graph, layout, liftable, through, NO_HELD).straight;
+  if (known.has(key)) return known.get(key) ?? null;
+  const straight = preparedFor(kernel, graph, layout).trackStraightThrough(liftable, through);
+  known.set(key, straight);
+  return straight;
 }
 
 export function trackInsertions(
@@ -103,22 +90,18 @@ export function trackInsertions(
   through: number,
   arrangements: ReadonlyArray<TrackArrangement>,
 ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
-  return survey(
-    kernel,
-    graph,
-    layout,
-    liftable,
-    through,
-    arrangements.map(heldBlueprint),
-  ).choices.map((cuts) =>
-    cuts.map((cut) => ({
-      placement: pose16(zeta16(cut.position), cut.heading),
+  const ready = preparedFor(kernel, graph, layout);
+  return arrangements.map((arrangement) =>
+    ready.trackInsertions(arrangement, liftable, through).map((cut) => ({
+      placement: poseOf(cut.placement),
       yPlates: cut.yPlates,
       replaces: new Set(cut.replaces),
       joins: cut.joins,
       ends: cut.ends,
       otherRuns: cut.otherRuns,
       offJointStuds: cut.offJointStuds,
+      line: poseOf(cut.line),
+      bypass: cut.bypass,
     })),
   );
 }
