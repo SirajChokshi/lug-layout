@@ -27,6 +27,7 @@ use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use serde_json::{json, Value};
 
+const PATCH_FOLDERS: [&str; 2] = ["parts", "p"];
 const WIDEST_BAND_END_FACES: &str = "widestOutwardRoundBandEndFaces";
 const MEASURED_SECTIONS: &str = "measuredSections";
 const UNGROUPED_TWIN: &str = "ungroupedTwin";
@@ -1881,6 +1882,17 @@ fn run() -> Result<bool, String> {
             row["upstream"] = upstream;
         }
     }
+    let unlisted: Vec<String> = patch_files(&patches_root)?
+        .into_iter()
+        .filter(|path| !texts.contains_key(path))
+        .collect();
+    if !unlisted.is_empty() {
+        return Err(format!(
+            "{} has no manifest entry for {}: add the entry or delete the file",
+            manifest_path.display(),
+            unlisted.join(", ")
+        ));
+    }
     let mut drift = Vec::new();
     if updated != manifest {
         drift.push(manifest_path.display().to_string());
@@ -1913,6 +1925,29 @@ fn run() -> Result<bool, String> {
         println!("wrote {file}");
     }
     Ok(true)
+}
+
+fn patch_files(patches_root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut files = BTreeSet::new();
+    let mut folders: Vec<PathBuf> = PATCH_FOLDERS
+        .iter()
+        .map(|folder| patches_root.join(folder))
+        .filter(|folder| folder.is_dir())
+        .collect();
+    while let Some(folder) = folders.pop() {
+        let entries = fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for entry in entries {
+            let path = entry
+                .map_err(|e| format!("{}: {e}", folder.display()))?
+                .path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Ok(inside) = path.strip_prefix(patches_root) {
+                files.insert(inside.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn main() -> ExitCode {
