@@ -19,12 +19,28 @@ import {
   isAncestor,
   mergedTree,
   REPO_ROOT,
+  treeOf,
 } from "./git.ts";
-import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
+import {
+  mainRunsOf,
+  merge,
+  newestFinishedMainCheck,
+  newestPushRuns,
+  openPullRequestOf,
+  pullRequest,
+  tipOf,
+} from "./github.ts";
 import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
-import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
-import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
+import {
+  laneJobs,
+  leftByAGroupRun,
+  leftToMain,
+  stepsFor,
+  type Change,
+  type LaneJob,
+} from "./steps.ts";
+import { GROUP_PREFIX, mainRunDecision, outputsOf, summaryOf, type MainRun } from "./tested.ts";
 
 interface JobResult {
   readonly result: string;
@@ -78,8 +94,14 @@ async function run(): Promise<void> {
   stdout.write(`${head} passed ${results.length} steps\n`);
 }
 
+function groupRun(): boolean {
+  return (
+    env["GITHUB_EVENT_NAME"] === "push" && (env["GITHUB_REF_NAME"] ?? "").startsWith(GROUP_PREFIX)
+  );
+}
+
 function mergeCommit(): Change {
-  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"));
+  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"), groupRun());
 }
 
 function inOwnCheck(job: LaneJob): boolean {
@@ -94,8 +116,7 @@ function lanesOf(change: Change): {
   if (env["GITHUB_EVENT_NAME"] === "pull_request") {
     return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
   }
-  const message = git("log", "-1", "--format=%B", "HEAD");
-  return { here: jobsToRunAgain(env["GITHUB_REF_NAME"] ?? "", message, jobs), inGroup: [] };
+  return { here: jobs, inGroup: [] };
 }
 
 function planLanes(outputFile: string): void {
@@ -137,8 +158,31 @@ function check(needsJson: string): void {
     const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
     stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
   }
-  const later = leftToMain(change.scope);
+  const later = leftToMain(change.scope, change.whole);
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
+}
+
+async function tested(outputFile: string, summaryFile: string): Promise<void> {
+  const thisRun: MainRun = {
+    event: env["GITHUB_EVENT_NAME"] ?? "",
+    ref: env["GITHUB_REF"] ?? "",
+    commit: env["GITHUB_SHA"] ?? "",
+  };
+  const decision = await mainRunDecision(thisRun, {
+    treeOf: (commit) => {
+      refuseUnless(git("rev-parse", "HEAD") === commit, `the checkout isn't at ${commit}`);
+      return treeOf(commit);
+    },
+    leftToMain: leftByAGroupRun,
+    pushRunsOfGroups: newestPushRuns,
+    tip: () => tipOf(MAIN),
+    mainRunsOf,
+    pause: (milliseconds) => wait(milliseconds),
+  });
+  const summary = summaryOf(thisRun, decision);
+  stdout.write(summary);
+  appendFileSync(summaryFile, summary);
+  appendFileSync(outputFile, outputsOf(decision));
 }
 
 interface Asked extends Candidate {
@@ -236,7 +280,7 @@ async function land(
         waiting = group.later.map(({ number }) => number);
         if (testOnly) {
           say(`passed together on ${mainTip}: ${names(group.landings)}`);
-          continue;
+          break;
         }
         const refused = await ownFailures(group.landings, ready);
         if (refused.length > 0) {
@@ -262,8 +306,9 @@ async function land(
   } finally {
     stopped.abort();
   }
-  for (const { jobs, url } of flaky) {
-    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}`);
+  for (const { jobs, tests, url } of flaky) {
+    const named = tests.length === 0 ? "" : `; failing tests: ${tests.join("; ")}`;
+    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}${named}`);
   }
   for (const { number, why } of leftOut) say(`left out #${number}: ${why}`);
   refuseUnless(leftOut.length === 0, `landed ${landed} of ${numbers.length}`);
@@ -284,13 +329,16 @@ async function main(): Promise<void> {
   if (command === "plan") return planLanes(env["GITHUB_OUTPUT"] ?? "/dev/null");
   if (command === "lane") return runLane(args[0]);
   if (command === "check") return check(env["NEEDS"] ?? "{}");
+  if (command === "tested") {
+    return tested(env["GITHUB_OUTPUT"] ?? "/dev/null", env["GITHUB_STEP_SUMMARY"] ?? "/dev/null");
+  }
   const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
   if (command === "land" && numbers.length > 0) {
     const testOnly = args.includes("--test-only");
     return land([...new Set(numbers)], args.includes("--fixes-main"), keepsCommits(args), testOnly);
   }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
+    "usage: cli.ts run | plan | lane <lane> | check | tested | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
   );
 }
 
