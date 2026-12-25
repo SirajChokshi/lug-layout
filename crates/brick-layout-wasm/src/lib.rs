@@ -1,5 +1,6 @@
 mod changes;
 mod check;
+mod cover;
 mod edits;
 #[cfg(feature = "rolling")]
 mod envelope;

@@ -10,7 +10,9 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 36;
+export const LAYOUT_PROTOCOL = 37;
+const UNDECIDED_COVER = -1;
+export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -554,6 +556,7 @@ export interface LayoutExports {
   readonly brr_layout_support_holdees: Call;
   readonly brr_layout_support_settle: Call;
   readonly brr_layout_edits: Call;
+  readonly brr_layout_cover: Call;
   readonly brr_layout_volumes_new: Call;
   readonly brr_layout_volumes_drop: Call;
   readonly brr_layout_volumes_load: Call;
@@ -717,6 +720,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_support_holdees",
   "brr_layout_support_settle",
   "brr_layout_edits",
+  "brr_layout_cover",
   "brr_layout_volumes_new",
   "brr_layout_volumes_drop",
   "brr_layout_volumes_load",
@@ -917,6 +921,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_support_holdees: take("brr_layout_support_holdees"),
     brr_layout_support_settle: take("brr_layout_support_settle"),
     brr_layout_edits: take("brr_layout_edits"),
+    brr_layout_cover: take("brr_layout_cover"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
     brr_layout_network_remove: take("brr_layout_network_remove"),
@@ -1694,6 +1699,8 @@ export class LayoutKernel {
   private readonly radiusBits = new Float64Array(1);
   private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
+  private coverBase = 0;
+  private coverByteView = new Uint8Array(0);
   private rowBuffer: ArrayBuffer | null = null;
   private rowAt = -1;
   private rowView = new Int32Array(0);
@@ -3385,6 +3392,36 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryWords();
     for (let n = 0; n < count; n++) visit(words[at + 2 * n] ?? 0, words[at + 2 * n + 1] ?? 0);
+  }
+
+  coverStage(length: number): number {
+    this.coverBase = this.stageFloats(length);
+    return this.coverBase;
+  }
+
+  coverFloats(): Float64Array {
+    return this.floatView;
+  }
+
+  coverBytes(): Uint8Array {
+    if (this.coverByteView.buffer !== this.floatView.buffer) {
+      this.coverByteView = new Uint8Array(this.floatView.buffer);
+    }
+    return this.coverByteView;
+  }
+
+  coverAt(): number {
+    return this.coverBase;
+  }
+
+  cover(op: number, set: number, count: number, by: number, regrow: boolean): number {
+    const status = this.exports.brr_layout_cover(op, set, count, by);
+    if (regrow) this.coverBase = this.stageFloats(0);
+    else if (this.floatView.buffer !== this.exports.memory.buffer)
+      this.coverBase = this.stageFloats(0);
+    else this.viewMemory();
+    if (status < UNDECIDED_COVER && status !== UNKNOWN_COVER_SET) throw this.failure(status);
+    return status;
   }
 
   networkJoins(): number {
