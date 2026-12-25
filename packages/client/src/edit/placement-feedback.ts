@@ -443,7 +443,11 @@ function trackLines({
   const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
   const rails = mixedRails === undefined ? [] : [line("rails", mixedRailText(mixedRails))];
   if (trackMiss !== undefined) {
-    return [...joins, ...rails, line("track-miss", reasonText(trackMiss))];
+    return [
+      ...joins,
+      ...rails,
+      line("track-miss", trackMiss.map((miss) => reasonText(miss)).join("; ")),
+    ];
   }
   const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
   return [...joins, ...rails, ...misses.map((row) => line("track-miss", seamMissText(row)))];
