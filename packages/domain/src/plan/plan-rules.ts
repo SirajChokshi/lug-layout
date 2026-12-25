@@ -997,7 +997,7 @@ function outlineCrossesSeam(seams: Float64Array, seam: number, outline: TrackOut
   const acrossMin = alongX ? outline.minZ : outline.minX;
   const acrossMax = alongX ? outline.maxZ : outline.maxX;
   if (!(from < to && acrossMin < line && line < acrossMax)) return false;
-  if (outline.jointOnSeam(seams, seam)) return false;
+  if (outline.endFacingOff(seams, seam) !== 0) return false;
   const near = alongX ? 1 : 0;
   const far = 1 - near;
   seamSides[far] = from;

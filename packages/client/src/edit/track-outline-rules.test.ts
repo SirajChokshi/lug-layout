@@ -191,6 +191,12 @@ describe("track across the seam between two abutting tables, from each piece's o
     ]);
   });
 
+  it("a 9V switch whose straight end sits on the seam is across it, because its diverging leg reaches onto the next table; with its single end there it isn't", () => {
+    const straightEnd = laidIn(ABUTTING, studPose(SEAM_STUDS - 32n, 50n, EAST), [RIGHT_SWITCH]);
+    const singleEnd = laidIn(ABUTTING, studPose(SEAM_STUDS, 50n, EAST), [RIGHT_SWITCH]);
+    expect([outlineRows(straightEnd).length, outlineRows(singleEnd).length]).toEqual([1, 0]);
+  });
+
   it("a 9V curve whose end sits on the seam but faces along it is across it", () => {
     const plan = laidIn(ABUTTING, studPose(SEAM_STUDS, 20n, NORTH), [CURVE]);
     expect(outlineRows(plan)).toEqual([across("Train Track 9V Curved #1", NO_END_FACES_ACROSS)]);
