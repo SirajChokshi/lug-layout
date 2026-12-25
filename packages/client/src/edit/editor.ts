@@ -220,6 +220,7 @@ import {
   type GraphicsApi,
   type ChunkInstances,
   type IPlanSceneBackend,
+  type LdrawColor,
   type LookSettings,
   type ISceneBackend,
   type WorldBox,
@@ -304,10 +305,10 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
-import { inheritedColorOf } from "../scene/file-colors.ts";
+import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
-import { ldrawColorOf, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
+import { ldrawColorOf, type ModelCredit } from "../scene/viewer-scene.ts";
 import {
   glyphColourCells,
   posedColourPatches,
@@ -1898,13 +1899,20 @@ function offRails(block: TrackBlock): Reason {
   };
 }
 
-function sheetGlyphCells(placeable: Placeable, bytes: Uint8Array): ReadonlyArray<GlyphColourCells> {
+function sheetGlyphCells(
+  placeable: Placeable & FileColored,
+  bytes: Uint8Array,
+): ReadonlyArray<GlyphColourCells> {
   const decoded = decodePlanGlyph(bytes);
   if (!decoded.ok) {
     const reasons = decoded.issues.map((issue) => issue.message).join("; ");
     throw new Error(`${placeable.label}'s plan glyph doesn't decode: ${reasons}`);
   }
-  return glyphColourCells(decoded.value, placeable.frameShift[0], placeable.frameShift[2]);
+  return glyphColourCells(
+    recoloredGlyph(decoded.value, placeable.fileColorCodes),
+    placeable.frameShift[0],
+    placeable.frameShift[2],
+  );
 }
 
 function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -15416,7 +15424,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!track) throw new Error("no track has been laid");
       return track;
     };
-    const colours = ldrawColors({ colors: [...(this.bundleColors ?? [])], parts: [] });
+    let sessionColours: ReadonlyMap<number, LdrawColor> | null = null;
     const glyphCells = new Map<string, ReadonlyArray<GlyphColourCells>>();
     const cellsOf = (placeable: Placeable): ReadonlyArray<GlyphColourCells> => {
       const known = glyphCells.get(placeable.id);
@@ -15449,6 +15457,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       coloursOf: (id) => {
         const { placeable, handle, box } = modelOf(id);
+        const colours = (sessionColours ??= this.catalog.colors().ldrawColors());
         return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
           ldrawColorOf(colours, code === INHERIT_COLOR ? inheritedColorOf(placeable) : code),
         );
