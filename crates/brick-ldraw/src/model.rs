@@ -366,6 +366,7 @@ pub struct BakedModel {
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
     pub framed_by_origin: bool,
+    pub origin_frame: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -891,7 +892,7 @@ fn bake_identified(
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
-    let baked = BakedModel {
+    let mut baked = BakedModel {
         sections: sections
             .iter()
             .enumerate()
@@ -921,8 +922,33 @@ fn bake_identified(
         authored_identification: authored,
         lsynth,
         framed_by_origin: sections.get(main).is_some_and(|main| main.frames_by_origin),
+        origin_frame: None,
     };
+    baked.origin_frame = origin_frame_of(&baked);
     Ok((baked, published_walk))
+}
+
+fn origin_frame_of(model: &BakedModel) -> Option<[f64; 3]> {
+    if !model.framed_by_origin {
+        return None;
+    }
+    let tops: Vec<&Affine> = model
+        .submodels
+        .iter()
+        .filter(|submodel| submodel.parent.is_none())
+        .map(|submodel| &submodel.matrix)
+        .chain(
+            model
+                .instances
+                .iter()
+                .filter(|instance| instance.submodel.is_none())
+                .map(|instance| &instance.matrix),
+        )
+        .collect();
+    Some(match tops.as_slice() {
+        [only] => [only.m[3], only.m[7], only.m[11]],
+        _ => [0.0; 3],
+    })
 }
 
 fn drawn_file_colours(
