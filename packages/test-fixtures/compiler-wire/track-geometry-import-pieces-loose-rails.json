@@ -1,12 +1,24 @@
 {
   "reply": {
-    "result": [{"faceEnds":0,"gate":[],"part":"brr-model-track-1","placed":[]}],
+    "result": [
+      {
+        "faceEnds": 0,
+        "gate": [],
+        "part": "brr-model-track-1",
+        "placed": [
+          {
+            "matrix": ["0","0","-1","169.9997389586","0","1","0","0","1","0","0","39.9998665029"],
+            "part": "3229bc01"
+          }
+        ]
+      }
+    ],
     "status": "geometry"
   },
   "request": {
     "library": {
-      "absent": ["3229bc01.dat","p/3229bc01.dat","parts/3229bc01.dat"],
-      "files": [],
+      "absent": ["4166a.dat","p/4166a.dat"],
+      "files": [{"bytes":[0,14226],"path":"parts/4166a.dat"}],
       "key": "compiler-wire-corpus"
     },
     "request": {
