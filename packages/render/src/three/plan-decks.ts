@@ -107,12 +107,11 @@ export function deckStrokeMaterial(
   extraHalfWidthPx: number,
   color: Node<"vec3"> | null,
   lduPerPx: Node<"float">,
-  transparent: boolean,
   opacity = 1,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
-    transparent,
+    transparent: true,
     depthWrite: opacity === 1,
     opacity,
   });

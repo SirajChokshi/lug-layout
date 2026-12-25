@@ -2,7 +2,6 @@ import { CHUNK_LDU } from "@brr/math";
 import { attribute, mix, normalize, positionGeometry, uniform, vec2, vec3 } from "three/tsl";
 import {
   BufferAttribute,
-  Color,
   DoubleSide,
   DynamicDrawUsage,
   Float32BufferAttribute,
@@ -16,6 +15,7 @@ import {
 } from "three/webgpu";
 import { CUE_REFUSED_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import type { WorldBox } from "../scene-backend.ts";
+import { linearColor } from "./plan-decks.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import {
   PLAN_BLOCKER_CORE_RENDER_ORDER,
@@ -63,11 +63,6 @@ const VERTEX_FLOATS = 3;
 const FILL_BOX = "selectionBox";
 const EDGE = "selectionEdge";
 
-function linearRgb(srgb: number): Node<"vec3"> {
-  const color = new Color(srgb);
-  return vec3(color.r, color.g, color.b);
-}
-
 function quads(name: string, values: InstancedBufferAttribute): InstancedBufferGeometry {
   const geometry = new InstancedBufferGeometry();
   geometry.setIndex(new BufferAttribute(Uint16Array.from(QUAD_INDEX), 1));
@@ -98,7 +93,7 @@ function fillMaterial(srgb: number): MeshBasicNodeMaterial {
   const corner = positionGeometry.xz;
   const box = attribute(FILL_BOX, "vec4");
   material.positionNode = vec3(mix(box.x, box.z, corner.x), 0, mix(box.y, box.w, corner.y));
-  material.colorNode = linearRgb(srgb);
+  material.colorNode = linearColor(srgb);
   return material;
 }
 
@@ -115,7 +110,7 @@ function strokeMaterial(halfWidthPx: number, srgb: number, lduPerPx: Node<"float
     across.mul(half).mul(corner.y.mul(2).sub(1)),
   );
   material.positionNode = vec3(point.x, 0, point.y);
-  material.colorNode = linearRgb(srgb);
+  material.colorNode = linearColor(srgb);
   return material;
 }
 
@@ -170,10 +165,6 @@ export class PlanSelection {
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
     this.group.add(this.fill, this.halo, this.core);
-  }
-
-  get selectedCount(): number {
-    return this.fill.visible ? this.fill.geometry.instanceCount : 0;
   }
 
   set(boxes: ReadonlyArray<WorldBox>): void {

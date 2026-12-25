@@ -12,6 +12,7 @@ import {
   FACT_ROAD_MISMATCHED,
   FACT_NEVER_PRODUCED,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_UNMAPPED_REBRICKABLE,
@@ -23,7 +24,8 @@ import {
   reachBands,
   regionContext,
   LABEL_NUMBERED,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
   mmRectFromWorld,
@@ -86,6 +88,7 @@ import {
   type PlanModelSource,
   type PlanTrackSource,
 } from "./plan-producer.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
@@ -270,6 +273,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
     this.boxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -321,6 +325,7 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
     unmappedRebrickable: facts[FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[FACT_UNMAPPED_BRICKLINK] ?? 0,
     neverProduced: facts[FACT_NEVER_PRODUCED] ?? 0,
+    setDrawnNeverProduced: facts[FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
@@ -335,7 +340,7 @@ function todaysEvaluate(
   try {
     const domain = placed.map((placement, i) => todaysToDomain(placement, extras[i]));
     return {
-      checks: plans.map((plan) => checkPlan(plan, domain, trainGap)),
+      checks: plans.map((plan) => checkPlan(plan, domain, trainGap, coverageOn)),
       sandboxPlacements: domain
         .filter((placement) => regionOf(plans, placement.box) === null)
         .map((placement) => placement.key),
@@ -382,7 +387,6 @@ interface TodaysModel {
 }
 
 class TodaysPlanService {
-  private readonly listeners = new Set<() => void>();
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
@@ -407,11 +411,6 @@ class TodaysPlanService {
   };
 
   constructor(private readonly backend: Recorder) {}
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
 
   snapshot(): PlanSnapshot {
     return this.state;
@@ -565,7 +564,7 @@ class TodaysPlanService {
     const originChunkX = chunkOf(rect.minX);
     const originChunkZ = chunkOf(rect.minZ);
     return this.createPlan({
-      name: lowestFreePlanName(this.state.plans),
+      name: lowestFreeName(PLAN_NOUN, this.state.plans),
       roomWidthMm: mmFromLdu(rect.maxX - originChunkX * CHUNK_LDU),
       roomDepthMm: mmFromLdu(rect.maxZ - originChunkZ * CHUNK_LDU),
       originChunkX,
@@ -748,14 +747,13 @@ class TodaysPlanService {
       ),
     };
     this.draw();
-    for (const listener of this.listeners) listener();
   }
 
   private draw(): void {
     const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
       const known = this.reachBandsByPlan.get(plan);
       if (known !== undefined) return known;
-      const { reach, coverage } = regionContext(plan);
+      const { reach, coverage } = regionContext(plan, coverageOn);
       const bands = reach ? reachBands(reach, coverage.surfaces) : null;
       this.reachBandsByPlan.set(plan, bands);
       return bands;
@@ -1009,11 +1007,14 @@ function fiveFields(snapshot: PlanSnapshot): unknown {
   };
 }
 
+const coverageKernel = await layoutKernelForTests();
+export const coverageOn = { kernel: coverageKernel };
+
 export class Pair {
   readonly next: () => number;
   readonly sutBackend = new RecordingBackend();
   readonly todayBackend = new RecordingBackend();
-  readonly sut = new PlanService(this.sutBackend);
+  readonly sut = new PlanService(this.sutBackend, { kernel: coverageKernel });
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
   readonly track = new TestTrack();

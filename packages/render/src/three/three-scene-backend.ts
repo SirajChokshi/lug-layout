@@ -31,7 +31,6 @@ import {
   Scene,
   SRGBColorSpace,
   Vector3,
-  WebGLCoordinateSystem,
   WebGPURenderer,
   type AnimationClip,
   type BufferGeometry,
@@ -190,12 +189,12 @@ import {
   type ShownState,
 } from "./mesh-page.ts";
 import {
-  emptyGeometryLike,
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
   hasStuddedBody,
   studdedBodyGeometry,
+  studlessBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
@@ -780,26 +779,9 @@ function disposePart(part: PartGeometries | undefined): void {
   part?.dispose();
 }
 
-function studlessBody(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): BufferGeometry {
-  const studded = studdedBodyGeometry(part, studMeshes);
-  if (!studded) throw new Error("a part with a body row has a studded body");
-  const empty = emptyGeometryLike(studded);
-  studded.dispose();
-  return empty;
-}
-
 function disposeLevel(level: LevelGeometries): void {
   for (const part of level.parts) disposePart(part);
   for (const stud of level.studs) stud.dispose();
-}
-
-function assertSameParts(detailed: GeometrySet, other: GeometrySet): void {
-  const sameParts =
-    detailed.parts.length === other.parts.length &&
-    detailed.parts.every((part, i) => part.id === other.parts[i]?.id);
-  if (!sameParts || detailed.studPrimitives.length !== other.studPrimitives.length) {
-    throw new Error("the palette's geometry sets do not list the same parts and studs");
-  }
 }
 
 function pageNeeds(page: InstancePage, tiered: boolean): ChunkNeeds {
@@ -1467,10 +1449,6 @@ function fixedGeometryBlends(level: LevelGeometries, shape: number, index: numbe
   return (level.parts[shape]?.fixed[index]?.alpha ?? OPAQUE_ALPHA) !== OPAQUE_ALPHA;
 }
 
-function rowCapacity(mesh: ColorIndexedMesh): number {
-  return mesh.instanceMatrix.count;
-}
-
 function partMeshInOneBuffer(
   geometry: BufferGeometry,
   material: Material,
@@ -1681,6 +1659,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostBox = new Float64Array(BOUNDS_FLOATS);
   private ghostPrecise = false;
   private ghostBodyShown = true;
+  private ghostStudsWait = false;
   private readonly edgeMarkers = new EdgeMarkers();
   private markers: ReadonlyArray<EdgeMarker> = [];
   private readonly trackEndArrows = new TrackEndArrows((marker, out) =>
@@ -1706,6 +1685,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly rayPoint = new Vector3();
   private readonly projected = new Vector3();
   private readonly guides = new GuideLines();
+  private readonly versionGuides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
   private readonly envelope = new EnvelopeLines();
   private detailedLevel: LevelGeometries = emptyLevel();
@@ -1908,6 +1888,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.partChanged(part);
     this.settleOwners();
     this.remaskUnownedStuds(part);
+    const ghost = this.ghostPage;
+    if (ghost && usesAnyShape(ghost.partRuns, new Set([part]))) this.rebuildGhost(ghost);
     this.changed = true;
   }
 
@@ -2340,35 +2322,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     camera.top = top + widening;
     camera.near = Math.max(1, near - SHADOW_DEPTH_MARGIN_LDU);
     camera.far = far + SHADOW_DEPTH_MARGIN_LDU;
-    const doubleZoom = 2 * camera.zoom;
-    const halfWidth = (camera.right - camera.left) / doubleZoom;
-    const halfHeight = (camera.top - camera.bottom) / doubleZoom;
-    const centreX = (camera.right + camera.left) / 2;
-    const centreY = (camera.top + camera.bottom) / 2;
-    const projectedLeft = centreX - halfWidth;
-    const projectedRight = centreX + halfWidth;
-    const projectedTop = centreY + halfHeight;
-    const projectedBottom = centreY - halfHeight;
     const depthRange = camera.far - camera.near;
-    const projection = this.shadowProjection;
-    projection.fill(0);
-    projection[0] = 2 / (projectedRight - projectedLeft);
-    projection[5] = 2 / (projectedTop - projectedBottom);
-    if (camera.reversedDepth) {
-      projection[10] = 1 / depthRange;
-      projection[14] = camera.far / depthRange;
-    } else if (camera.coordinateSystem === WebGLCoordinateSystem) {
-      projection[10] = -2 / depthRange;
-      projection[14] = -(camera.far + camera.near) / depthRange;
-    } else {
-      projection[10] = -1 / depthRange;
-      projection[14] = -camera.near / depthRange;
-    }
-    projection[12] = -(projectedRight + projectedLeft) / (projectedRight - projectedLeft);
-    projection[13] = -(projectedTop + projectedBottom) / (projectedTop - projectedBottom);
-    projection[15] = 1;
-    camera.projectionMatrix.fromArray(projection);
-    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    writeOrthographicProjection(camera, this.shadowProjection);
     const texelLdu = span / SHADOW_MAP_SIZE;
     shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
     shadow.bias = -SHADOW_BIAS_LDU / depthRange;
@@ -2484,7 +2439,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
     const hasBodyRow = hasStuddedBody(part, studMeshes);
     const body =
-      inheritBodyGeometry(part) ?? (hasBodyRow ? studlessBody(part, studMeshes) : undefined);
+      inheritBodyGeometry(part) ??
+      (hasBodyRow ? studlessBodyGeometry(part, studMeshes) : undefined);
     return new PartGeometries(
       part,
       body,
@@ -2538,16 +2494,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const geometries of this.farModelGeometries) {
       for (const fixed of geometries ?? []) fixed.geometry.dispose();
     }
-    if (palette.far) assertSameParts(palette.detailed, palette.far);
     this.ldrawColorTable = palette.ldrawColors;
     this.detailedLevel = this.level(palette.detailed);
-    this.farLevel = palette.far ? this.level(palette.far) : emptyLevel();
+    this.farLevel = emptyLevel();
     this.paletteCounts = undefined;
-    this.farModelGeometries = (palette.farModels ?? []).map((mesh) =>
-      fixedColorGeometries(mesh, this.linearColor, this.alphaOf),
-    );
+    this.farModelGeometries = [];
     this.plan.setStudPrimitives(palette.detailed.studPrimitives);
-    this.tiered = palette.far !== undefined;
+    this.tiered = false;
     this.partBounds = new Float32Array(palette.detailed.parts.length * BOUNDS_FLOATS);
     this.ghostPartSeen = new Uint8Array(palette.detailed.parts.length);
     palette.detailed.parts.forEach((part, p) => this.setPartBounds(p, part));
@@ -2837,7 +2790,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.tier = TIER_UNSET;
     if (waiting) this.releaseHolds(record);
     else {
-      this.measureStudPitch(record, false);
+      this.measureStudPitch(record);
       record.applyTier(this.tierOf(record), this.studsShownAt(record));
       this.syncNeeds(record);
     }
@@ -3136,19 +3089,28 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostNeeds = needs;
   }
 
+  private ghostWaits({ partRuns }: InstancePage): boolean {
+    for (let run = 0; run < partRuns.shape.length; run++) {
+      if (this.pending(partRuns.shape[run] ?? 0, "detailed")) return true;
+    }
+    return false;
+  }
+
   private fillGhostRows(holder: Group, page: InstancePage): void {
     const rows = this.ghostMeshRows;
     rows.fill(page, this.levelCounts().detailed, undefined, this.blendingLooks);
     this.retireGhostRows();
     const meshes = rows.meshes;
+    this.ghostStudsWait = this.ghostWaits(page);
     let ordinal = 0;
     for (let row = 0; row < rows.rows; row++) {
       const start = meshes.start[row] ?? 0;
       const count = meshes.nearCount[row] ?? 0;
-      const mesh =
-        meshes.kind[row] === MESH_KIND_STUD
-          ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
-          : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      const studs = meshes.kind[row] === MESH_KIND_STUD;
+      const mesh = studs
+        ? this.fillGhostStudRow(holder, page, meshes, row, start, count)
+        : this.fillGhostPartRow(holder, page, meshes, row, start, count);
+      if (studs && this.ghostStudsWait) mesh.visible = false;
       this.ghostRowOrder[row] = mesh;
       if (count > 0) writeEdgeId(mesh, ordinal++, GHOST_EDGE_SLOT);
     }
@@ -3568,7 +3530,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     for (let i = 0; i < this.ghostStudRows.length; i++) {
       const row = this.ghostStudRows[i];
-      if (row) row.mesh.visible = shown && row.active;
+      if (row) row.mesh.visible = shown && row.active && !this.ghostStudsWait;
     }
     if (this.ghostStreets) this.ghostStreets.visible = shown;
     this.showGhostFootprint();
@@ -3954,6 +3916,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.guides.set(segments, this.renderOriginX, this.renderOriginZ);
   }
 
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.changed = true;
+    this.versionGuides.setTyped(segments, count, this.renderOriginX, this.renderOriginZ);
+  }
+
   setNoteShapes(shapes: NoteShapes): void {
     this.changed = true;
     this.noteShapes.set(shapes);
@@ -4208,11 +4175,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     colored: boolean,
     blends: boolean,
   ): ColorIndexedMesh {
-    if (taken && rowCapacity(taken) >= count && (taken.transparentOrder !== null) === blends) {
+    if (
+      taken &&
+      taken.instanceMatrix.count >= count &&
+      (taken.transparentOrder !== null) === blends
+    ) {
       return taken;
     }
     taken?.dispose();
-    const capacity = slimCapacity(taken ? rowCapacity(taken) : 0, count);
+    const capacity = slimCapacity(taken ? taken.instanceMatrix.count : 0, count);
     const mesh = blends
       ? orderedPartMesh(geometry, material, capacity, colored)
       : partMeshInOneBuffer(geometry, material, capacity, colored);
@@ -4408,13 +4379,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < this.farModelList.length; i++) {
       const node = this.farModelList[i];
       if (!node) continue;
-      node.group.position.set(
-        node.originX - this.renderOriginX,
-        0,
-        node.originZ - this.renderOriginZ,
-      );
-      node.group.updateMatrix();
-      node.group.updateMatrixWorld(true);
+      this.placeGroup(node.group, node.originX, node.originZ);
     }
     const ghost = this.ghost;
     if (ghost) {
@@ -4438,6 +4403,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
     for (const anchored of this.blockerObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
+    this.versionGuides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
@@ -4573,7 +4539,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (!record) continue;
-      this.measureStudPitch(record, false);
+      this.measureStudPitch(record);
       const tier = this.tierOf(record);
       const studs = this.studsShownAt(record);
       if (tier === record.tier && studs === record.studsShown) continue;
@@ -4627,12 +4593,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  private measureStudPitch(record: ChunkRecord, flat: boolean): void {
-    if (flat) {
-      this.measurePlanStudPitch();
-      record.studPitchPx = this.view[VIEW_PLAN_STUD_PITCH] ?? 0;
-      return;
-    }
+  private measureStudPitch(record: ChunkRecord): void {
     const view = this.view;
     const eyeX = view[VIEW_EYE_X] ?? 0;
     const eyeY = view[VIEW_EYE_Y] ?? 0;
@@ -4728,6 +4689,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.planBlockers.group,
       this.trackEndArrows.group,
       this.guides.lines,
+      this.versionGuides.lines,
       this.noteShapes.fills,
       this.noteShapes.lines,
       this.envelope.ribbons,

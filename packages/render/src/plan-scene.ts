@@ -34,6 +34,10 @@ export interface PlanPartLines {
   readonly deckEdges: Float32Array;
 }
 
+export interface PlanOwnerTints {
+  tintOf(owner: number): number | null;
+}
+
 export interface IPlanSceneBackend {
   setSprite(id: number, sprite: PlanSprite): void;
   setPlacements(key: number, instances: PlanInstances): void;
@@ -43,4 +47,5 @@ export interface IPlanSceneBackend {
   setTrackLevels(heightsLdu: Float64Array): void;
   setLevelGlyph(partIndex: number, sprite: PlanSprite): void;
   setLevelBand(fromLdu: number, toLdu: number): void;
+  setOwnerTints(tints: PlanOwnerTints | null): void;
 }
