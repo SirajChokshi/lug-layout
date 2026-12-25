@@ -99,6 +99,28 @@ test("the library search controls a list that's on the page, while browsing and 
   expect(await controlled()).toBe(1);
 });
 
+test("both searches say what they found, and which match Enter picks", async ({ page }) => {
+  await EditorPage.open(page);
+  const spoken = page.locator("[data-search-speech]");
+  const search = page.getByRole("searchbox", { name: "Search parts and sets" });
+  await search.fill("turnout");
+  await expect(spoken).toHaveText(/^\d+ matches\. Enter picks 75541 /u);
+  await page.keyboard.press("ArrowDown");
+  await expect(spoken).toHaveText(/Enter picks 75542 /u);
+  await search.fill("qqqqqqqq");
+  await expect(spoken).toHaveText("no matches");
+  await search.fill("");
+
+  await page.keyboard.press("Control+k");
+  const find = page.getByRole("combobox", { name: "Find a part or command" });
+  await find.fill("undo");
+  await expect(find).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("listbox", { name: "Matches" })).toBeVisible();
+  await find.fill("qqqqqqqq");
+  await expect(find).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("status").filter({ hasText: "Nothing matches" })).toBeVisible();
+});
+
 test("the Zoom menu button, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
   page,
 }) => {
