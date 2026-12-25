@@ -30,7 +30,7 @@ test("Run all trains sends each train on Station Street's passing siding off on 
   await page.keyboard.press("Shift+P");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running", { timeout: READY_TIMEOUT_MS });
-  expect(await chosenRoutes(panel)).toEqual([-1, -1]);
+  await expect.poll(async () => chosenRoutes(panel)).toEqual([-1, -1]);
 
   await panel.locator('[data-action="run-all-trains"]').click();
   await expect
