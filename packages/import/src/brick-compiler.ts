@@ -22,6 +22,7 @@ import {
   type CompilerColor,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
+  type CompilerFlexibleDonors,
   type CompilerGlyphInputs,
   type CompilerLibraryDelta,
   type CompilerRecordDelta,
@@ -60,6 +61,8 @@ export interface InlinePart {
 export interface ModelLsynth {
   readonly labels: ReadonlyArray<string>;
   readonly colors: ReadonlyArray<number>;
+  readonly unverified: ReadonlyArray<boolean>;
+  readonly provenance: ReadonlyArray<ReadonlyArray<string>>;
   readonly instanceElement: Int32Array;
 }
 
@@ -310,6 +313,7 @@ export function bakeIdentity(
   request: BakeRequest,
   library: LibraryFiles,
   records: RecordFiles | null,
+  flexibleDonors: CompilerFlexibleDonors | null = null,
 ): Uint8Array {
   const payload = new RequestPayload();
   const segments: Record<string, Range> = {};
@@ -319,6 +323,7 @@ export function bakeIdentity(
   return payload.frame({
     request: bakeHeader(request),
     segments,
+    ...(flexibleDonors === null ? {} : { flexibleDonors }),
     library: { key: library.key, files: [], absent: [] },
     ...(records === null
       ? {}
@@ -457,6 +462,15 @@ export class BrickCompiler {
   private recordKey = "";
   private recordGeneration = 0;
   private readonly sentRecords = new Set<string>();
+  private flexibleDonors: CompilerFlexibleDonors | null = null;
+
+  useFlexibleDonors(donors: CompilerFlexibleDonors | null): void {
+    this.flexibleDonors = donors;
+  }
+
+  donorTable(): CompilerFlexibleDonors | null {
+    return this.flexibleDonors;
+  }
 
   constructor(module: WebAssembly.Module) {
     this.reactor = new CompilerReactor(module);
@@ -492,6 +506,7 @@ export class BrickCompiler {
       payload.frame({
         request,
         segments: ranges,
+        ...(this.flexibleDonors === null ? {} : { flexibleDonors: this.flexibleDonors }),
         ...(delta === null ? {} : { library: delta.header }),
         ...(shelved === null ? {} : { records: shelved.header }),
       }),
@@ -572,6 +587,8 @@ export class BrickCompiler {
       lsynth: {
         labels: read.lsynth.map((group) => group.label),
         colors: read.lsynth.map((group) => group.color),
+        unverified: read.lsynth.map((group) => group.unverified ?? false),
+        provenance: read.lsynth.map((group) => group.provenance ?? []),
         instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
       },
       authoredIdentification: read.authoredIdentification ?? null,
