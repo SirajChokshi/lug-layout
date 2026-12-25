@@ -52,6 +52,7 @@ import {
   defaultColor,
   useLibraryPlacement,
 } from "./library-part-results.tsx";
+import { useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
@@ -726,6 +727,43 @@ function rowOfHit(row: PaletteRow | undefined): CatalogRow | undefined {
     : { kind: "item", key: `item:${row.entry.key}`, quality: "exact", row };
 }
 
+function rowName(row: CatalogRow): string {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.title;
+    case "part":
+      return `${row.hit.part.id} ${row.hit.part.title}`;
+    case "assembly":
+      return row.assembly.title;
+    case "set":
+      return `${row.set.number} ${row.set.name}`;
+    case "unplaceable":
+      return row.model.item.label;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled catalog row ${String(unhandled)}`);
+    }
+  }
+}
+
+function SearchSpeech({
+  matches,
+  next,
+}: {
+  readonly matches: number | null;
+  readonly next: CatalogRow | undefined;
+}) {
+  const found = matches === null ? null : matchesText(matches);
+  const spoken = useSteadySpeech(
+    found !== null && next !== undefined ? `${found}. Enter picks ${rowName(next)}` : found,
+  );
+  return (
+    <p className="visually-hidden" role="status" data-search-speech>
+      {spoken}
+    </p>
+  );
+}
+
 function hitItemsText(row: PaletteRow): string {
   const colored = row.items.filter((item) => item.color !== null);
   if (colored.length === 0) return row.items[0] ? itemMeta(row.items[0]) : "";
@@ -760,8 +798,6 @@ function ResultRow({
       className="palette-result"
       data-group={entry.key}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       <Thumbnail item={row.preview} />
       <button
@@ -1199,7 +1235,7 @@ export const PalettePanel = memo(function PalettePanel({
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     switch (event.key) {
       case "ArrowDown":
-        setHighlight(Math.min(shownHighlight + 1, highlightable - 1));
+        setHighlight(Math.min(shownHighlight + 1, Math.max(highlightable - 1, 0)));
         break;
       case "ArrowUp":
         setHighlight(Math.max(shownHighlight - 1, 0));
@@ -1255,6 +1291,10 @@ export const PalettePanel = memo(function PalettePanel({
                 </button>
               )}
             </div>
+            <SearchSpeech
+              matches={searching && !stillSearching ? (counts.get(tab) ?? ranked.length) : null}
+              next={navigableRows[shownHighlight]}
+            />
             <div className="palette-tabs" role="tablist" aria-label="Categories">
               {tabs.map((option) => {
                 const count = counts.get(option);
@@ -1317,14 +1357,6 @@ export const PalettePanel = memo(function PalettePanel({
                 data-omr-status={omrSets?.status ?? "off"}
                 data-omr-total={omrSets?.total ?? 0}
               >
-                {hiddenThirdParty !== null && (
-                  <HiddenThirdParty
-                    matches={hiddenThirdParty}
-                    query={query}
-                    editor={editor}
-                    snapshot={snapshot}
-                  />
-                )}
                 {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}
@@ -1351,7 +1383,6 @@ export const PalettePanel = memo(function PalettePanel({
                 )}
                 <ul
                   className="palette-results"
-                  role="listbox"
                   aria-label="Search results"
                   data-results={ranked.length}
                 >
@@ -1370,7 +1401,6 @@ export const PalettePanel = memo(function PalettePanel({
                           </h3>
                           <ul
                             className="palette-results"
-                            role="listbox"
                             aria-label={`Matches on the ${tabName(group.tab)} tab`}
                           >
                             {group.rows.map((row, i) => catalogRow(row, group.offset + i, false))}
@@ -1416,23 +1446,26 @@ export const PalettePanel = memo(function PalettePanel({
                     No matches
                   </p>
                 )}
+                {hiddenThirdParty !== null && (
+                  <HiddenThirdParty
+                    matches={hiddenThirdParty}
+                    query={query}
+                    editor={editor}
+                    snapshot={snapshot}
+                  />
+                )}
               </section>
             ) : listing ? (
               <>
-                <ul
-                  className="palette-results"
-                  role="listbox"
-                  aria-label="Favourites"
-                  data-results={hits.length}
-                >
-                  {hits.map((row) => (
+                <ul className="palette-results" aria-label="Favourites" data-results={hits.length}>
+                  {hits.map((row, i) => (
                     <ResultRow
                       key={row.entry.key}
                       {...props}
                       row={row}
                       color={color}
                       showsCategory
-                      highlighted={false}
+                      highlighted={i === shownHighlight}
                     />
                   ))}
                 </ul>
