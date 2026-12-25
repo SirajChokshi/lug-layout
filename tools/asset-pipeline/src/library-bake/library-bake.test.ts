@@ -21,6 +21,7 @@ import {
   uploadPublication,
   verifyServedPointer,
 } from "../publication/pinned-publication.ts";
+import { glb } from "../glb.test-support.ts";
 import { contentAddressedName } from "../publish.ts";
 import { filesUnder, MemoryStore, RecordingStore } from "../r2.test-support.ts";
 import { sha256Hex } from "../r2.ts";
@@ -57,10 +58,6 @@ interface Listed {
   readonly failed?: string;
 }
 
-const GLB_MAGIC = 0x46546c67;
-const GLB_VERSION = 2;
-const CHUNK_JSON = 0x4e4f534a;
-const CHUNK_BIN = 0x004e4942;
 const ORIGIN = { min: [0, 0, 0], max: [0, 0, 0] };
 
 function glbBytes(stem: string, unread: ReadonlyArray<unknown> | undefined): Buffer {
@@ -91,19 +88,7 @@ function glbBytes(stem: string, unread: ReadonlyArray<unknown> | undefined): Buf
       ...(unread === undefined ? {} : { rolling: { stepsPerLdu: 16, surfaces: [], unread } }),
     },
   };
-  const text = JSON.stringify(document);
-  const json = Buffer.from(text.padEnd(Math.ceil(text.length / 4) * 4, " "));
-  const header = Buffer.alloc(12);
-  header.writeUInt32LE(GLB_MAGIC, 0);
-  header.writeUInt32LE(GLB_VERSION, 4);
-  header.writeUInt32LE(12 + 8 + json.length + 8, 8);
-  const jsonHeader = Buffer.alloc(8);
-  jsonHeader.writeUInt32LE(json.length, 0);
-  jsonHeader.writeUInt32LE(CHUNK_JSON, 4);
-  const binHeader = Buffer.alloc(8);
-  binHeader.writeUInt32LE(0, 0);
-  binHeader.writeUInt32LE(CHUNK_BIN, 4);
-  return Buffer.concat([header, jsonHeader, json, binHeader]);
+  return glb(document);
 }
 
 const ARC_RAW = {

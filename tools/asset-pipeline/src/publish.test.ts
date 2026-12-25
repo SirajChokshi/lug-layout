@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateSync, gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import { glb } from "./glb.test-support.ts";
 import {
   attachRollingDiagnostics,
   attachSectionVocabulary,
@@ -21,11 +22,6 @@ import {
 } from "./publish.ts";
 import { CA_LICENSE_LINES } from "./verify/license-audit.ts";
 
-const GLB_MAGIC = 0x46546c67;
-const GLB_VERSION = 2;
-const GLB_HEADER_BYTES = 12;
-const CHUNK_HEADER_BYTES = 8;
-const CHUNK_JSON = 0x4e4f534a;
 const SHA256_ZERO = "0".repeat(64);
 
 const source = { kind: "github-mirror" as const, repo: "owner/repo", commit: "abc", root: "ldraw" };
@@ -221,18 +217,6 @@ function modelFile() {
   };
 }
 
-function glb(document: unknown): Buffer {
-  const text = JSON.stringify(document);
-  const json = Buffer.from(text.padEnd(Math.ceil(text.length / 4) * 4, " "));
-  const header = Buffer.alloc(GLB_HEADER_BYTES + CHUNK_HEADER_BYTES);
-  header.writeUInt32LE(GLB_MAGIC, 0);
-  header.writeUInt32LE(GLB_VERSION, 4);
-  header.writeUInt32LE(header.length + json.length, 8);
-  header.writeUInt32LE(json.length, GLB_HEADER_BYTES);
-  header.writeUInt32LE(CHUNK_JSON, GLB_HEADER_BYTES + 4);
-  return Buffer.concat([header, json]);
-}
-
 interface CompiledBundle {
   readonly manifest: ReturnType<typeof compiledManifest>;
   readonly gltf: ReturnType<typeof studGltf>;
@@ -330,6 +314,25 @@ function withThumbnail(bytes: Buffer) {
   };
 }
 
+function partEntry(number: string, role: string, title: string) {
+  return {
+    id: `ldraw:${number}`,
+    path: `parts/${number}.dat`,
+    role,
+    file: `${number}.glb`,
+    title,
+    ldrawCategory: "Brick",
+    keywords: [],
+    author: "James Jessiman",
+    license: null,
+    bounds: origin,
+    colors: [16],
+    studs: 0,
+    triangles: 0,
+    vertices: 0,
+  };
+}
+
 const WHEEL = "ldraw:3941";
 const WHEEL_RAW = {
   from: { numerator: "-31", denominator: "2" },
@@ -340,34 +343,17 @@ const WHEEL_ROWS = [
   { reason: "unoriented", raw: WHEEL_RAW },
 ];
 
-function withRollingWheel() {
-  return (bundle: CompiledBundle) => {
-    const part = {
-      id: WHEEL,
-      path: "parts/3941.dat",
-      role: "detail",
-      file: "3941.glb",
-      title: "Brick 2 x 2 Round",
-      ldrawCategory: "Brick",
-      keywords: [],
-      author: "James Jessiman",
-      license: null,
-      bounds: origin,
-      colors: [16],
-      studs: 0,
-      triangles: 0,
-      vertices: 0,
-    };
-    const gltf = studGltf();
-    const rolling = {
-      stepsPerLdu: 16,
-      surfaces: [],
-      unread: [{ reason: "arcs", axis: 1 }, { reason: "unoriented" }],
-    };
-    bundle.parts.push(part);
-    bundle.files.set(part.file, glb({ ...gltf, extras: { ...gltf.extras, rolling } }));
-    bundle.diagnostics.parts[WHEEL] = WHEEL_ROWS;
+function withRollingWheel(bundle: CompiledBundle): void {
+  const part = partEntry("3941", "detail", "Brick 2 x 2 Round");
+  const gltf = studGltf();
+  const rolling = {
+    stepsPerLdu: 16,
+    surfaces: [],
+    unread: [{ reason: "arcs", axis: 1 }, { reason: "unoriented" }],
   };
+  bundle.parts.push(part);
+  bundle.files.set(part.file, glb({ ...gltf, extras: { ...gltf.extras, rolling } }));
+  bundle.diagnostics.parts[WHEEL] = WHEEL_ROWS;
 }
 
 const LIBRARY_PARTS = "library-parts.json";
@@ -395,20 +381,7 @@ function withModelGlyph(bytes: Buffer) {
 
 function withCatalogPart({ manifest, parts, files }: CompiledBundle): void {
   const part = {
-    id: BRICK,
-    path: "parts/3001.dat",
-    role: "ground",
-    file: "3001.glb",
-    title: "Brick 2 x 4",
-    ldrawCategory: "Brick",
-    keywords: [],
-    author: "James Jessiman",
-    license: null,
-    bounds: origin,
-    colors: [16],
-    studs: 0,
-    triangles: 0,
-    vertices: 0,
+    ...partEntry("3001", "ground", "Brick 2 x 4"),
     glyph: { file: "3001.glyph" },
   };
   parts.push(part);
@@ -584,22 +557,7 @@ describe("publishBundle", () => {
 
   it("points every record at the content-addressed GLB of its parts", async () => {
     const { directory } = await publish((bundle) => {
-      const part = {
-        id: "ldraw:3001",
-        path: "parts/3001.dat",
-        role: "detail",
-        file: "3001.glb",
-        title: "Brick 2 x 4",
-        ldrawCategory: "Brick",
-        keywords: [],
-        author: "James Jessiman",
-        license: null,
-        bounds: origin,
-        colors: [16],
-        studs: 0,
-        triangles: 0,
-        vertices: 0,
-      };
+      const part = partEntry("3001", "detail", "Brick 2 x 4");
       const shape = { id: part.id, title: part.title, role: part.role, file: part.file };
       bundle.parts.push(part);
       bundle.files.set(part.file, glb(studGltf()));
@@ -617,7 +575,7 @@ describe("publishBundle", () => {
   });
 
   it("publishes every served unread band's whole row in a content-addressed rolling diagnostics file the manifest names with its SHA-256", async () => {
-    const { directory } = await publish(withRollingWheel());
+    const { directory } = await publish(withRollingWheel);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const bytes = await readFile(join(directory, manifest.rollingDiagnostics.file));
     expect(manifest.rollingDiagnostics.file).toMatch(/^rolling-diagnostics\.[0-9a-f]{16}\.json$/u);
@@ -681,7 +639,7 @@ describe("publishBundle", () => {
   ])("refuses %s", async (_case, message, edit) => {
     await expect(
       publish((bundle) => {
-        withRollingWheel()(bundle);
+        withRollingWheel(bundle);
         edit(bundle);
       }),
     ).rejects.toThrow(message);
