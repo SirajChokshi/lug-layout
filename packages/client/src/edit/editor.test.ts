@@ -41917,6 +41917,71 @@ it("checks a model held still over the track again when redo sets a train under 
   });
 }, 180_000);
 
+function fingerOnTable(clientX: number): PointerInput {
+  return { ...tablePointer(clientX), touch: true };
+}
+
+function pressAndDrag(
+  input: IInputController,
+  backend: AimedBackend,
+  from: Ground,
+  to: Ground,
+  pointer: (clientX: number) => PointerInput,
+): void {
+  backend.aim(...from);
+  if (!pointer(0).touch) input.pointerMove(pointer(0));
+  input.pointerDown(pointer(0));
+  input.pointerMove(pointer(10));
+  backend.aim(...to);
+  input.pointerMove(pointer(40));
+  input.pointerUp(pointer(40), false);
+  input.pointerLeave();
+}
+
+it("a finger's drag along the rails with a builder's own wagons just picked up sets them where it lifts, as a mouse's drag does, and never starts an area fill", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const fills: unknown[] = [];
+  editor.subscribe(() => fills.push(editor.snapshot().fillDraft));
+  const setBy = async (pointer: (clientX: number) => PointerInput) => {
+    await chosen(editor, wagons);
+    fills.length = 0;
+    pressAndDrag(input, backend, [-500, 0], [-300, 0], pointer);
+    const set = {
+      filling: fills.some((draft) => draft !== null),
+      trains: editor.snapshot().trains.length,
+      poses: standingPoses(backend),
+    };
+    editor.undo(0);
+    return set;
+  };
+  const byMouse = await setBy(tablePointer);
+  const byFinger = await setBy(fingerOnTable);
+
+  expect(byMouse).toMatchObject({ filling: false, trains: 1 });
+  expect(byFinger).toEqual(byMouse);
+}, 120_000);
+
+it("a finger's fill with a road plate held, pressed a stud past the flush join beside a laid road plate, starts flush against that plate, as a mouse's fill does", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
+  await chosen(editor, RECESSED_ROAD_PLATE);
+  const filledBy = (pointer: (clientX: number) => PointerInput) => {
+    pressAndDrag(input, backend, [660, 320], [1500, 320], pointer);
+    const xs = placedXs(editor);
+    editor.undo(0);
+    return xs;
+  };
+  const byMouse = filledBy(tablePointer);
+  const byFinger = filledBy(fingerOnTable);
+
+  expect({ byMouse, byFinger }).toEqual({
+    byMouse: [320, 640, 960, 1280, 1600],
+    byFinger: [320, 640, 960, 1280, 1600],
+  });
+}, 120_000);
+
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;
 
