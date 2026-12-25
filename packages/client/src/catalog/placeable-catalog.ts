@@ -339,6 +339,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
+  pinnedSetOf(ref: string): string | null;
   itemIds(): ReadonlyArray<string>;
   itemView(id: string): CatalogItemView | undefined;
   refs(): ReadonlyArray<string>;
@@ -396,6 +397,7 @@ interface CatalogSlot {
   readonly model: string | null;
   readonly credit: ModelCredit | null;
   readonly realSet: RealSetMatch | null;
+  readonly pinnedSet: string | null;
 }
 
 interface ImportNaming {
@@ -741,6 +743,7 @@ function placeableSlot(
     model: null,
     credit: placeable.credit,
     realSet: null,
+    pinnedSet: null,
   };
 }
 
@@ -787,6 +790,7 @@ function lazySlot(
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
     realSet: entry.realSet ?? null,
+    pinnedSet: entry.realSet?.set ?? null,
   };
 }
 
@@ -1039,6 +1043,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   realSetOf(ref: string): RealSetMatch | null {
     return this.slots.find((slot) => slot.group === ref)?.realSet ?? null;
+  }
+
+  pinnedSetOf(ref: string): string | null {
+    return this.slots.find((slot) => slot.group === ref)?.pinnedSet ?? null;
   }
 
   itemIds(): ReadonlyArray<string> {
@@ -1629,7 +1637,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     naming: ImportNaming,
     realSets: RealSetLoad,
   ): AddedPlaceable {
-    const officialSetNumber = naming.knownSha256 === file.sha256 ? naming.set : null;
+    const { set: officialSetNumber } = naming;
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
     const before = palette.parts.length;
@@ -1687,7 +1695,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       realSets.kind === "unread" && officialSetNumber !== null
         ? { set: officialSetNumber, reason: realSets.reason }
         : null;
-    const slot = { ...plain, view, realSet };
+    const pinnedSet = naming.knownSha256 === file.sha256 ? officialSetNumber : null;
+    const slot = { ...plain, view, realSet, pinnedSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot, realSetUnread };
   }
