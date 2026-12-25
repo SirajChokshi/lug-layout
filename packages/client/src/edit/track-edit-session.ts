@@ -53,7 +53,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { NO_SIZE } from "./size-labels.ts";
+import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
@@ -71,6 +71,7 @@ import {
   RAMP_RATES,
   type HeldShortfall,
   type JoinWithheld,
+  type OuterLoopRefusal,
   type PieceSnap,
   type SnapJoint,
   type SwitchLeverView,
@@ -467,6 +468,13 @@ const BLUEPRINT_HANDED: Readonly<Record<TrackBlueprint, boolean>> = {
   "yard-ladder": true,
 };
 const NO_SECOND_LINE: TrackBlock = { code: TRACK_REASON.noSecondLine, subjects: [] };
+const OUTER_LOOP_WONT_CLOSE: TrackBlock = { code: TRACK_REASON.outerLoopWontClose, subjects: [] };
+const OUTER_LOOP_NO_SPACING: TrackBlock = { code: TRACK_REASON.outerLoopNoSpacing, subjects: [] };
+const OUTER_LOOP_UNEVEN_SIDE: TrackBlock = { code: TRACK_REASON.outerLoopUnevenSide, subjects: [] };
+const OUTER_LOOP_OFF_LATTICE: TrackBlock = {
+  code: TRACK_REASON.outerLoopOffLattice,
+  subjects: [],
+};
 export const TRACK_PIECE_GROUP = "track-pieces";
 const TRACK_PIECE_GROUP_LABEL = "Track pieces";
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
@@ -601,6 +609,8 @@ interface HeldPiece {
   readonly onLaid: boolean;
   readonly sized: boolean;
   readonly wanted: HeldSource | null;
+  readonly outerApart?: number | null;
+  readonly outerRefusal?: OuterLoopRefusal | null;
 }
 
 function spanStuds(arrangement: TrackArrangement): number {
@@ -672,11 +682,17 @@ function heldBlueprintLabel(
   track: TrackDrawing,
   { blueprint, size, hand, system }: BlueprintSource,
   arrangement: TrackArrangement,
+  outerApart: number | null,
 ): string {
   const label = BLUEPRINT_LABELS[blueprint];
   switch (blueprint) {
     case "oval":
-      return `${label} · ${straightsASide(size)} · ${extentStuds(track, arrangement)} studs`;
+      if (outerApart === null) {
+        return `${label} · ${straightsASide(size)} · ${extentStuds(track, arrangement)} studs`;
+      }
+      return `Outer ${label.toLowerCase()} · beside the laid loop, ${studsText(
+        outerApart * track.straightStudsOf(systemOfTool(system)) * STUD_LDU,
+      )} studs out · ${extentStuds(track, arrangement)} studs`;
     case "double-oval": {
       const crossover = track.blueprint("crossover", 0, hand, systemOfTool(system));
       const apart = crossover ? ` · lines ${linesApartStuds(crossover)} studs apart` : "";
@@ -818,6 +834,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
+  private blockedOuter: OuterLoopRefusal | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
   private smartOn: boolean;
@@ -1014,39 +1031,41 @@ export class TrackEditSession implements ITrackEditSession {
     latticeZ: number,
   ): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    const held = this.held;
-    if (!track || !held) return null;
+    const current = this.held;
+    if (!track || !current) return null;
     if (!hovering) {
       this.showGhost(null);
       return null;
     }
     this.aimTables(track);
-    const fitted = this.fittedToLaid(track, held, latticeX, latticeZ);
-    if (fitted !== held) this.held = fitted;
-    const snap = this.snapHeld(track, fitted, latticeX, latticeZ);
-    const blocked = this.heldBlock(track, fitted, snap);
+    const beside = this.besideLaidLoop(track, current, latticeX, latticeZ);
+    const held =
+      beside.outerApart == null ? this.fittedToLaid(track, beside, latticeX, latticeZ) : beside;
+    if (held !== current) this.held = held;
+    const snap = this.snapHeld(track, held, latticeX, latticeZ);
+    const blocked = this.heldBlock(track, held, snap);
     const prefer =
-      fitted.prefer &&
+      held.prefer &&
       snap.end !== null &&
-      track.openEndAt(fitted.prefer.placement, fitted.prefer.target) === snap.end
-        ? fitted.prefer
+      track.openEndAt(held.prefer.placement, held.prefer.target) === snap.end
+        ? held.prefer
         : null;
     if (
-      fitted !== held ||
-      snap !== fitted.snap ||
-      blocked !== fitted.blocked ||
-      prefer !== fitted.prefer
+      held !== current ||
+      snap !== held.snap ||
+      blocked !== held.blocked ||
+      prefer !== held.prefer
     ) {
       const aim = { hitX, hitZ, latticeX, latticeZ };
       const onLaid =
-        blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, fitted, snap, aim);
-      this.held = { ...fitted, prefer, snap, blocked, onLaid, aim };
+        blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, held, snap, aim);
+      this.held = { ...held, prefer, snap, blocked, onLaid, aim };
     }
     this.showGhost(
       this.held?.onLaid
         ? null
         : track.arrangementGhost(
-            fitted.arrangement,
+            held.arrangement,
             snap.placement,
             snap.yPlates,
             blocked !== null,
@@ -1056,7 +1075,7 @@ export class TrackEditSession implements ITrackEditSession {
     const joinable =
       snap.end !== null && blocked === null
         ? null
-        : this.joinableEnd(track, fitted, latticeX, latticeZ);
+        : this.joinableEnd(track, held, latticeX, latticeZ);
     this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses, this.joinablesOf(joinable));
     return this.view();
   }
@@ -2018,19 +2037,57 @@ export class TrackEditSession implements ITrackEditSession {
     this.reaim({ ...held, connector: held.connector + 1 });
   }
 
-  private reaim(held: HeldPiece): void {
+  private reaim(current: HeldPiece): void {
     const track = this.trackWorld.drawing();
-    const { aim } = held;
-    if (!track || !aim || !held.snap) {
-      this.held = held;
+    const { aim } = current;
+    if (!track || !aim || !current.snap) {
+      this.held = current;
       return;
     }
+    const held = this.besideLaidLoop(track, current, aim.latticeX, aim.latticeZ);
     const snap = this.snapHeld(track, held, aim.latticeX, aim.latticeZ);
     const blocked = this.heldBlock(track, held, snap);
     const onLaid =
       blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, held, snap, aim);
     this.held = { ...held, snap, blocked, onLaid };
   }
+
+  private besideLaidLoop(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+  ): HeldPiece {
+    const { source } = held;
+    if (source.kind !== "blueprint" || source.blueprint !== "oval") return held;
+    if (this.outerSource !== source) {
+      this.outerSource = source;
+      this.outerSystem = systemOfTool(source.system);
+    }
+    const outer = track.outerLoop(this.outerSystem, source.hand, latticeX, latticeZ);
+    if (outer !== null && outer.arrangement !== null) {
+      if (held.arrangement === outer.arrangement && held.outerApart === outer.apart) return held;
+      return {
+        ...held,
+        arrangement: outer.arrangement,
+        outerApart: outer.apart,
+        outerRefusal: null,
+      };
+    }
+    const arrangement = this.arrangementOf(track, source);
+    if (!arrangement) return held;
+    const outerRefusal = outer === null ? null : outer.refusal;
+    if (
+      arrangement === held.arrangement &&
+      (held.outerApart ?? null) === null &&
+      outerRefusal === (held.outerRefusal ?? null)
+    )
+      return held;
+    return { ...held, arrangement, outerApart: null, outerRefusal };
+  }
+
+  private outerSource: HeldSource | null = null;
+  private outerSystem = "";
 
   private snapHeld(
     track: TrackDrawing,
@@ -2039,6 +2096,9 @@ export class TrackEditSession implements ITrackEditSession {
     latticeZ: number,
   ): PieceSnap {
     this.trackWorld.ensureObstacles();
+    if (held.outerApart != null) {
+      return track.outerLoopSnap(held.arrangement, held.connector);
+    }
     return track.snapArrangement(
       held.arrangement,
       held.connector,
@@ -2157,10 +2217,10 @@ export class TrackEditSession implements ITrackEditSession {
       : blueprintId(source.blueprint, source.system);
   }
 
-  private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
+  private heldLabel(track: TrackDrawing, { source, arrangement, outerApart }: HeldPiece): string {
     return source.kind === "piece"
       ? track.pieceByIndex(source.catalogIndex).piece.title
-      : heldBlueprintLabel(track, source, arrangement);
+      : heldBlueprintLabel(track, source, arrangement, outerApart ?? null);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {
@@ -2366,13 +2426,16 @@ export class TrackEditSession implements ITrackEditSession {
   private heldBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
     this.trackWorld.ensureObstacles();
     const layers = this.layers.table();
+    const outerRefusal = held.outerRefusal ?? null;
     if (
       snap === this.blockedSnap &&
       track.bandsVersion === this.blockedBands &&
-      layers === this.blockedLayers
+      layers === this.blockedLayers &&
+      outerRefusal === this.blockedOuter
     ) {
       return held.blocked;
     }
+    this.blockedOuter = outerRefusal;
     this.blockedSnap = snap;
     this.blockedBands = track.bandsVersion;
     this.blockedLayers = layers;
@@ -2380,6 +2443,10 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
+    if (held.outerRefusal === "wont-close") return OUTER_LOOP_WONT_CLOSE;
+    if (held.outerRefusal === "no-spacing") return OUTER_LOOP_NO_SPACING;
+    if (held.outerRefusal === "uneven-side") return OUTER_LOOP_UNEVEN_SIDE;
+    if (held.outerRefusal === "off-lattice") return OUTER_LOOP_OFF_LATTICE;
     if (snap.lineUnmet) return NO_SECOND_LINE;
     const { placement, yPlates, replaces } = snap;
     const block = track.arrangementBlock(held.arrangement, placement, yPlates, replaces);
@@ -2412,7 +2479,7 @@ export class TrackEditSession implements ITrackEditSession {
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
-          : heldBlueprintLabel(track, source, held.arrangement),
+          : heldBlueprintLabel(track, source, held.arrangement, held.outerApart ?? null),
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,

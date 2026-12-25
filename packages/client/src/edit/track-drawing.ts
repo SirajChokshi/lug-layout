@@ -1225,6 +1225,38 @@ export interface SnapJoint {
   readonly atCursor: boolean;
 }
 
+export interface OuterLoopHeld {
+  readonly arrangement: TrackArrangement | null;
+  readonly apart: number;
+  readonly refusal: OuterLoopRefusal | null;
+}
+
+export type OuterLoopRefusal = "wont-close" | "no-spacing" | "uneven-side" | "off-lattice";
+
+const OUTER_LOOP_NONE = 0;
+const OUTER_LOOP_WONT_CLOSE = -182;
+const OUTER_LOOP_NO_SPACING = -183;
+const OUTER_LOOP_UNEVEN_SIDE = -184;
+const OUTER_LOOP_OFF_LATTICE = -185;
+const NO_OUTER_LOOPS: ReadonlyArray<OuterLoopHeld | null> = [];
+const OUTER_WONT_CLOSE: OuterLoopHeld = { arrangement: null, apart: 0, refusal: "wont-close" };
+const OUTER_NO_SPACING: OuterLoopHeld = { arrangement: null, apart: 0, refusal: "no-spacing" };
+const OUTER_UNEVEN_SIDE: OuterLoopHeld = { arrangement: null, apart: 0, refusal: "uneven-side" };
+const OUTER_OFF_LATTICE: OuterLoopHeld = { arrangement: null, apart: 0, refusal: "off-lattice" };
+
+function refusedOuter(code: number): OuterLoopHeld {
+  switch (code) {
+    case OUTER_LOOP_NO_SPACING:
+      return OUTER_NO_SPACING;
+    case OUTER_LOOP_UNEVEN_SIDE:
+      return OUTER_UNEVEN_SIDE;
+    case OUTER_LOOP_OFF_LATTICE:
+      return OUTER_OFF_LATTICE;
+    default:
+      return OUTER_WONT_CLOSE;
+  }
+}
+
 export interface PieceSnap {
   readonly placement: Pose16;
   readonly yPlates: number;
@@ -7088,6 +7120,132 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         throw new Error(`unhandled blueprint ${String(unhandled)}`);
       }
     }
+  }
+
+  straightStudsOf(system: string): number {
+    return Number(this.systemKits.get(system)?.kit.straightStuds ?? 0n);
+  }
+
+  private outerSnap: PieceSnap | null = null;
+  private outerSnapOf: TrackArrangement | null = null;
+  private outerSnapFree: PieceSnap | null = null;
+
+  outerLoopSnap(arrangement: TrackArrangement, connector: number): PieceSnap {
+    const free = this.snapArrangement(arrangement, connector, null, 0, 0, 0, null);
+    if (
+      this.outerSnap !== null &&
+      this.outerSnapOf === arrangement &&
+      this.outerSnapFree === free
+    ) {
+      return this.outerSnap;
+    }
+    this.outerSnapOf = arrangement;
+    this.outerSnapFree = free;
+    this.outerSnap = { ...free, placement: POSE16_IDENTITY };
+    return this.outerSnap;
+  }
+
+  private outerLoops: {
+    readonly system: string;
+    readonly hand: number;
+    readonly changes: number;
+    readonly plates: number;
+    readonly combined: TrackLayout;
+    readonly candidates: ReadonlyArray<OuterLoopHeld | null>;
+    chosen: number;
+  } | null = null;
+
+  outerLoop(
+    system: string,
+    hand: number,
+    latticeX: number,
+    latticeZ: number,
+  ): OuterLoopHeld | null {
+    let loops = this.outerLoops;
+    if (
+      loops === null ||
+      loops.changes !== this.changes ||
+      loops.plates !== this.heightPlates ||
+      loops.combined !== this.combined ||
+      loops.hand !== hand ||
+      loops.system !== system
+    ) {
+      loops = {
+        system,
+        hand,
+        changes: this.changes,
+        plates: this.heightPlates,
+        combined: this.combined,
+        candidates: this.outerLoopCandidates(system, hand),
+        chosen: OUTER_LOOP_NONE,
+      };
+      this.outerLoops = loops;
+      this.outerChosen = null;
+    }
+    if (loops.candidates.length === 0) return null;
+    const chosen = this.kernel().trackOuterLoopAt(latticeX, latticeZ);
+    if (chosen === loops.chosen) return this.outerChosen;
+    loops.chosen = chosen;
+    this.outerChosen =
+      chosen === OUTER_LOOP_NONE
+        ? null
+        : chosen < OUTER_LOOP_NONE
+          ? refusedOuter(chosen)
+          : (loops.candidates[chosen - 1] ?? null);
+    return this.outerChosen;
+  }
+
+  private outerChosen: OuterLoopHeld | null = null;
+
+  private outerLoopCandidates(system: string, hand: number): ReadonlyArray<OuterLoopHeld | null> {
+    const systemKit = this.systemKits.get(system);
+    const pair = this.turnouts(system, hand);
+    if (!systemKit || !pair) return NO_OUTER_LOOPS;
+    const { kit } = systemKit;
+    const moves = [kit.straight, kit.left, kit.right];
+    const defs = [...new Set([pair[0].piece, pair[1].piece, ...moves.map((move) => move.piece)])];
+    const laid: Array<Parameters<LayoutKernel["trackOuterLoop"]>[0]["laid"][number]> = [];
+    const layout = this.combined;
+    for (let p = 0; p < layout.count; p++) {
+      const part = this.pieceByIndex(layout.piece(p));
+      if (!systemKit.members.has(part.piece.system)) continue;
+      const frame = layout.frame(p);
+      let index = defs.indexOf(part.def);
+      if (index < 0) {
+        defs.push(part.def);
+        index = defs.length - 1;
+      }
+      laid.push({
+        piece: index,
+        placement: layout.pose(p),
+        plates: layout.yPlates(p),
+        frameX: frame.xLdu,
+        frameZ: frame.zLdu,
+      });
+    }
+    if (laid.length === 0) return NO_OUTER_LOOPS;
+    const found = this.kernel().trackOuterLoop({
+      pieces: defs.map((def) => def.connectors),
+      turnout: { ...pair[0], piece: defs.indexOf(pair[0].piece) },
+      mirror: { ...pair[1], piece: defs.indexOf(pair[1].piece) },
+      moves: moves.map(({ piece, from, to }) => ({ piece: defs.indexOf(piece), from, to })),
+      laid,
+      plates: this.heightPlates,
+    });
+    return found.map((candidate) => {
+      if (!candidate) return refusedOuter(OUTER_LOOP_WONT_CLOSE);
+      const placed = candidate.pieces.flatMap(({ piece, placement }) => {
+        const def = defs[piece];
+        return def
+          ? [{ piece: def, placement: pose16(zeta16(placement.position), placement.heading) }]
+          : [];
+      });
+      return {
+        arrangement: arranged(placed, (def) => this.placeablePiece(def.id).catalogIndex),
+        apart: candidate.apart,
+        refusal: null,
+      };
+    });
   }
 
   private yardLadder(
