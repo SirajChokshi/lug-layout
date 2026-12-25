@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
-import { commitOf, filesChanged, git, succeeds, treeOf } from "./git.ts";
+import { commitOf, filesChanged, git, mergedTree, succeeds, treeOf } from "./git.ts";
 import {
   groupRuns,
   jobsOf,
@@ -40,6 +40,7 @@ const FIRST_LABEL_MS = 90_000;
 const GROUP_LIMIT_MS = 180 * 60_000;
 const OWN_CHECK_LIMIT_MS = 120 * 60_000;
 const TEST_MERGE_POLL_MS = 1_000;
+const OUTDATED_TEST_MERGE_MS = 5_000;
 const TEST_MERGE_LIMIT_MS = 90_000;
 
 class NoRunStarted extends Error {}
@@ -216,6 +217,9 @@ export async function mergeGitHubWouldMake(
     if (mergeable === true && made !== null && known(made)) {
       const [first, second] = git("rev-list", "--parents", "-n", "1", made).split(" ").slice(1);
       if (first === tip && second === head) return treeOf(made);
+      const ours = mergedTree(tip, head);
+      const outdated = waited >= OUTDATED_TEST_MERGE_MS && first !== undefined && second === head;
+      if (outdated && ours !== null && treeOf(made) === mergedTree(first, head)) return ours;
     }
     answer = mergeable === false ? "says it can't tell" : "hasn't said";
     await wait(TEST_MERGE_POLL_MS);
