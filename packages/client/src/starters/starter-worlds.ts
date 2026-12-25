@@ -162,11 +162,14 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   private editorChanged(): void {
-    const { status, world, readOnly, placements, track } = this.editor.snapshot();
+    const { status, world, readOnly, placements, track, unloaded } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
     if (this.ready && world !== null) {
       const empty =
-        placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
+        placements === 0 &&
+        unloaded.length === 0 &&
+        (track?.pieces ?? 0) === 0 &&
+        this.plans.plans().length === 0;
       const opening = this.state.opening !== null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;

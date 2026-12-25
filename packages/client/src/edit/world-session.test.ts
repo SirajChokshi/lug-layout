@@ -5328,6 +5328,31 @@ describe("worlds and models left unreachable", () => {
     expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
   });
 
+  it.each([
+    { stored: false, warnings: [expect.stringContaining("whose file this browser no longer has")] },
+    { stored: true, warnings: [] },
+  ])(
+    "says so when a world opens without a model it keeps but doesn't place, only when the model's file is gone (stored: $stored)",
+    async ({ stored, warnings }) => {
+      const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+      const shed = await customModel("my-shed.ldr", 4);
+      if (stored) await repository.putImportedFiles([{ ...shed, number: 1 }]);
+      const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+      const { id } = await repository.create(
+        { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+        [],
+        [],
+      );
+
+      const opened = await session.openWorld(id);
+
+      expect({ opened, warnings: session.view().storageWarnings }).toEqual({
+        opened: true,
+        warnings,
+      });
+    },
+  );
+
   it("imports a world with a model this app can't place any more, and keeps the model's file", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
@@ -5438,5 +5463,24 @@ describe("worlds and models left unreachable", () => {
     await importing;
 
     expect(said).toBe("saving");
+  });
+
+  it("says it's saving from the moment an edit is made, never saved while the edit isn't stored yet", async () => {
+    const edited = new ModelYard();
+    const { session } = await sessionOnIndexedDb({ edited });
+    const before = session.view().world?.save;
+    const shown: Array<string | undefined> = [];
+    session.subscribe(() => shown.push(session.view().world?.save));
+
+    session.placementsEdited(edited.place(0));
+    const atOnce = session.view().world?.save;
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({ before, atOnce, firstShown: shown[0], last: shown.at(-1) }).toEqual({
+      before: "saved",
+      atOnce: "saving",
+      firstShown: "saving",
+      last: "saved",
+    });
   });
 });
