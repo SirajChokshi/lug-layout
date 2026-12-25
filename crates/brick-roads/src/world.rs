@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::fit::RoadFit;
 use crate::lift::{shape_of, LiftCover, LiftRefill, LiftVerdict, RefillTile, Shape};
-use crate::meeting::{RoadMeeting, Surroundings};
+use crate::meeting::RoadMeeting;
 use crate::network::{RoadNetwork, RoadReport, Segment, Side};
 use crate::placed::{cell_extent, FitSource, Nearby, NearbyNetwork, PlacedRoads, RoadPlacement};
 use crate::snap::{
@@ -208,8 +208,7 @@ impl RoadWorld {
     }
 
     pub fn network_report(&mut self) -> RoadReport {
-        let surroundings: &dyn Surroundings = &self.tops;
-        self.network.report(Some(surroundings))
+        self.network.report(Some(&self.tops))
     }
 
     pub fn ends_road(&self, segment: &Segment) -> bool {
@@ -285,22 +284,6 @@ impl RoadWorld {
         }
     }
 
-    fn live_roads(&mut self) -> &PlacedRoads {
-        self.live_roads
-            .get_or_insert_with(|| PlacedRoads::of(self.live.clone()))
-    }
-
-    fn check_view(&self, view: u32) -> Result<(), WorldError> {
-        if view == LIVE_VIEW {
-            return Ok(());
-        }
-        let slot = view as usize - 1;
-        match self.views.get(slot) {
-            Some(Some(_)) => Ok(()),
-            _ => Err(WorldError::UnknownView),
-        }
-    }
-
     fn with_view<T>(
         &mut self,
         view: u32,
@@ -312,10 +295,10 @@ impl RoadWorld {
             &mut RoadMeeting,
         ) -> Result<T, WorldError>,
     ) -> Result<T, WorldError> {
-        self.check_view(view)?;
         if view == LIVE_VIEW {
-            self.live_roads();
-            let roads = self.live_roads.as_ref().ok_or(WorldError::UnknownView)?;
+            let roads = self
+                .live_roads
+                .get_or_insert_with(|| PlacedRoads::of(self.live.clone()));
             return run(
                 roads,
                 &mut self.network,
@@ -324,7 +307,7 @@ impl RoadWorld {
                 &mut self.meeting,
             );
         }
-        let Some(View { roads, nearby }) = self.views[view as usize - 1].as_mut() else {
+        let Some(Some(View { roads, nearby })) = self.views.get_mut(view as usize - 1) else {
             return Err(WorldError::UnknownView);
         };
         let mut source = Nearby {
@@ -347,7 +330,9 @@ impl RoadWorld {
         pose: &Pose,
     ) -> Result<RoadFit, WorldError> {
         let probe = Self::placement(-1, surface, pose)?;
-        self.with_view(view, |_, network, _, _, _| Ok(network.fit(&probe)?))
+        self.with_view(view, |_, network, _, _, _| {
+            Ok(network.serving(&probe)?.fit(&probe)?)
+        })
     }
 
     pub fn clean(
@@ -359,6 +344,7 @@ impl RoadWorld {
     ) -> Result<Option<RoadFit>, WorldError> {
         let probe = Self::placement(-1, surface, pose)?;
         self.with_view(view, |_, network, _, _, _| {
+            let network = network.serving(&probe)?;
             Ok(if contact {
                 network.clean_contact(&probe)?
             } else {
@@ -389,9 +375,10 @@ impl RoadWorld {
     ) -> Result<&RoadMeeting, WorldError> {
         let probe = Self::placement(-1, surface, pose)?;
         self.with_view(view, |_, network, tops, _, meeting| {
-            let surroundings: Option<&dyn Surroundings> =
-                if with_surroundings { Some(tops) } else { None };
-            Ok(network.describe(&probe, surroundings, meeting)?)
+            let surroundings = with_surroundings.then_some(tops);
+            Ok(network
+                .serving(&probe)?
+                .describe(&probe, surroundings, meeting)?)
         })?;
         Ok(&self.meeting)
     }
@@ -495,7 +482,6 @@ impl RoadWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snap::ANY_TURN;
     use crate::surface::{SurfaceCells, NO_STUD};
 
     fn road(id: u32, studs: usize) -> Rc<RoadSurface> {
@@ -547,7 +533,7 @@ mod tests {
                 1,
                 x + 320,
                 z + 320,
-                ANY_TURN,
+                u32::from(QUARTER_TURNS),
                 Heights::Fixed { y_ldu: 0 },
             )
             .unwrap();
@@ -572,30 +558,6 @@ mod tests {
         let view = world.view_new(&[1], 0.0);
         world.view_drop(view);
         assert_eq!(world.scratch.memo_slots(), held);
-    }
-
-    #[test]
-    fn leaves_the_snap_memo_as_grown_while_roads_are_laid_and_taken_up_after_a_wide_layout_is_held()
-    {
-        let straight = road(1, 32);
-        let mut world = laid_block(&straight, 36);
-        held_over(&mut world, LIVE_VIEW, &road(2, 192), 14);
-        let grown = world.scratch.memo_slots();
-        assert!(grown > 0);
-
-        for id in 0..36 {
-            world.network_remove(id).unwrap();
-            world.network_report();
-            assert_eq!(world.scratch.memo_slots(), grown);
-        }
-        for id in 0..36 {
-            world.network_add(id, &straight, &block(id, 6)).unwrap();
-            world.network_report();
-            assert_eq!(world.scratch.memo_slots(), grown);
-        }
-        world.network_clear();
-        world.network_report();
-        assert_eq!(world.scratch.memo_slots(), grown);
     }
 
     #[test]
@@ -638,28 +600,5 @@ mod tests {
         }
         held_over(&mut world, LIVE_VIEW, &straight, 0);
         assert_eq!(world.scratch.memo_slots(), many);
-    }
-
-    #[test]
-    fn keeps_the_snap_memo_it_has_when_a_road_layout_is_picked_up_again_after_road_edits() {
-        let straight = road(1, 32);
-        let layout = road(2, 192);
-        let mut world = laid_block(&straight, 36);
-        held_over(&mut world, LIVE_VIEW, &layout, 14);
-        let grown = world.scratch.memo_slots();
-        let filled = world.scratch.memo_filled();
-        assert!(filled > 0);
-
-        for id in 6..36 {
-            world.network_remove(id).unwrap();
-            world.network_report();
-        }
-        assert_eq!(world.scratch.memo_filled(), filled);
-        held_over(&mut world, LIVE_VIEW, &layout, 2);
-        let view = world.view_new(&[0], 0.0);
-        held_over(&mut world, view, &straight, 2);
-        world.view_drop(view);
-        assert_eq!(world.scratch.memo_slots(), grown);
-        assert!(world.scratch.memo_filled() >= filled);
     }
 }

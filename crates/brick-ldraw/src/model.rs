@@ -690,7 +690,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         .zip(&bodies)
         .zip(first_lines)
         .map(|((name, body), first_line)| {
-            let file = ldraw::parse(body);
+            let file = ldraw::parse_model(body);
             Section {
                 name: name.clone(),
                 header: file.header,
@@ -1503,6 +1503,21 @@ mod tests {
                 ("3001.dat", Some("9999-1 - 3001.dat")),
             ]
         );
+    }
+
+    #[test]
+    fn a_part_placed_at_a_number_that_is_not_finite_is_a_damaged_line() {
+        for number in ["nan", "inf", "1e999"] {
+            let lost = format!("1 4 {number} 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+            assert_eq!(
+                bake_model(&lost).unwrap_err(),
+                ModelError::DamagedLines { count: 1 }
+            );
+            let kept =
+                bake_model(&format!("{lost}1 4 20 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n")).unwrap();
+            let parts: Vec<&str> = kept.instances.iter().map(|i| i.part.as_str()).collect();
+            assert_eq!(parts, ["3003.dat"]);
+        }
     }
 
     #[test]

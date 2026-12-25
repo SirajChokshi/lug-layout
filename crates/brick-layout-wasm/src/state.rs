@@ -114,6 +114,19 @@ fn signed(word: u32) -> i64 {
     i64::from(word as i32)
 }
 
+pub(crate) fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
+    match slots.iter().position(Option::is_none) {
+        Some(free) => {
+            slots[free] = Some(value);
+            free as i32
+        }
+        None => {
+            slots.push(Some(value));
+            (slots.len() - 1) as i32
+        }
+    }
+}
+
 fn connector_of(words: &[u32; CONNECTOR_WORDS]) -> Option<Connector> {
     let kind = u16::try_from(words[0]).ok()?;
     let mut position = [0; COEFFICIENTS];
@@ -1261,11 +1274,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn seals_the_lug_layout_profile_for_the_layout_module() {
-        assert!(lug_engine::layout_plugins().is_ok());
-    }
-
-    #[test]
     fn refuses_staged_shape_and_face_counts_past_what_is_staged_without_reserving_and_keeps_loading(
     ) {
         let mut state = keeping(&Kept::default());
@@ -1750,8 +1758,7 @@ pub(crate) mod tests {
         let index = state.rest_new() as u32;
         let part = part_key(5, 0);
         let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
-        state.words(plate.len());
-        state.words[..plate.len()].copy_from_slice(&plate);
+        staged(&mut state, &plate);
         assert_eq!(state.rest_load(index, part, 1, 1), 0);
         let far = 1 << 30;
         let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
@@ -1805,8 +1812,7 @@ pub(crate) mod tests {
             [u32::MAX, 0, 0, 0, 0, 0, 0, 0],
             [0, 0, 0, 0, 0, u32::MAX, 0, 0],
         ] {
-            state.words(header.len());
-            state.words[..header.len()].copy_from_slice(&header);
+            staged(&mut state, &header);
             let (status, bytes) =
                 bytes_allocated_by(|| state.volumes_body(world, 4, 3, header.len()));
             assert_eq!(
@@ -1825,8 +1831,7 @@ pub(crate) mod tests {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
         let floor_and_plate_up = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
-        state.words(floor_and_plate_up.len());
-        state.words[..floor_and_plate_up.len()].copy_from_slice(&floor_and_plate_up);
+        staged(&mut state, &floor_and_plate_up);
         let load = crate::volumes::LoadVolumes {
             key: 3,
             cells: 2,
@@ -1939,8 +1944,7 @@ pub(crate) mod tests {
     #[cfg(feature = "track")]
     fn stage_connectors(state: &mut State, connectors: &[[i32; CONNECTOR_WORDS]]) -> usize {
         let words: Vec<u32> = connectors.iter().flatten().map(|&w| w as u32).collect();
-        state.words(words.len());
-        state.words[..words.len()].copy_from_slice(&words);
+        staged(state, &words);
         connectors.len()
     }
 
@@ -2170,10 +2174,9 @@ pub(crate) mod tests {
             ("runs within the kit", vec![1, 0, 1, 1, 0], true),
         ];
         state.floats(ENDS_FLOATS);
-        for (named_by, staged, accepted) in stagings {
-            state.words(staged.len());
-            state.words[..staged.len()].copy_from_slice(&staged);
-            let status = state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()));
+        for (named_by, words, accepted) in stagings {
+            staged(&mut state, &words);
+            let status = state.closure_begin(begin_on(kit, clearance, studless_tops, words.len()));
             assert_eq!(
                 (named_by, status >= 0, status.min(0)),
                 (

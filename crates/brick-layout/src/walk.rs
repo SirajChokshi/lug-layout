@@ -2,13 +2,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bodies::BodyError;
 use crate::check::{
-    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, HeldPins, PluginMate,
-    Support, NO_PLACEMENT,
+    excepted, volume_pose, CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing,
+    HeldPins, PluginMate, Support, NO_PLACEMENT,
 };
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError};
-use crate::solver::{Candidates, ProposalProgress, SnapWindow, SolverError, StudTops, Votes};
+use crate::solver::{
+    walked_pose, Candidates, ProposalProgress, SnapWindow, SolverError, StudTops, Votes,
+};
 use crate::sparse::WalkProgress;
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS};
@@ -392,7 +394,6 @@ struct MemoKey {
 struct Flight {
     aim: Aim,
     stud_top_y_plates: i32,
-    key_count: usize,
     next_key: usize,
     resting: Ranked,
     loose: Ranked,
@@ -584,21 +585,6 @@ fn lowest_stud_above(
     lowest
 }
 
-fn volume_pose(pose: LatticePose) -> VolumePose {
-    VolumePose {
-        x: pose.x,
-        z: pose.z,
-        y_plates: pose.y_plates,
-        rot: pose.turn.index(),
-    }
-}
-
-fn excepted(moving: Option<i32>) -> Option<PlacementId> {
-    moving
-        .and_then(|moving| u32::try_from(moving).ok())
-        .map(PlacementId)
-}
-
 fn turned(turn: QuarterTurn, by: i32) -> QuarterTurn {
     QuarterTurn::ALL[(i32::from(turn.index()) + by).rem_euclid(TURNS) as usize]
 }
@@ -606,10 +592,6 @@ fn turned(turn: QuarterTurn, by: i32) -> QuarterTurn {
 fn quarter_turns_apart(turn: i32) -> i32 {
     let turns = turn.rem_euclid(TURNS);
     turns.min(TURNS - turns)
-}
-
-fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
-    LatticePose::new(x, z, y_plates, turned(QuarterTurn::R0, rot))
 }
 
 fn decode(window: &WalkWindow, key: u64) -> (LatticePose, u64) {
@@ -644,7 +626,6 @@ pub struct Walker {
     turned_region: Region,
     proposing: Region,
     progress: ProposalProgress,
-    progress_started: bool,
     proposals: Candidates,
     walked: Vec<[i32; 4]>,
     keys: Vec<u64>,
@@ -668,7 +649,6 @@ impl Default for Walker {
             turned_region: Region::NONE,
             proposing: Region::NONE,
             progress: ProposalProgress::default(),
-            progress_started: false,
             proposals: Candidates::default(),
             walked: Vec::new(),
             keys: Vec::new(),
@@ -738,7 +718,6 @@ impl Walker {
         self.flight = Some(Flight {
             aim,
             stud_top_y_plates: window.pose.y_plates + lift.unwrap_or(0),
-            key_count,
             next_key: 0,
             resting: Ranked::default(),
             loose: Ranked::default(),
@@ -960,7 +939,7 @@ impl Walker {
                     ..ProposalProgress::default().walk
                 },
             };
-            self.progress_started = false;
+            self.proposals.clear();
             flight.cover_revision = Self::placed_revision(worlds)?;
             flight.covering = true;
         }
@@ -972,7 +951,7 @@ impl Walker {
         flight.covering = false;
         flight.cover_restarts = 0;
         let last_attempt = flight.cover_attempt >= COVER_ATTEMPTS - 1;
-        if !last_attempt && !self.memo.room_for(flight.key_count + self.proposals.len()) {
+        if !last_attempt && !self.memo.room_for(self.keys.len() + self.proposals.len()) {
             return Ok(Covered::NoRoom);
         }
         if held {
@@ -997,10 +976,6 @@ impl Walker {
         part: PartKey,
         held: bool,
     ) -> Result<bool, WalkError> {
-        if !self.progress_started {
-            self.proposals.clear();
-            self.progress_started = true;
-        }
         if (self.progress.family as usize) < worlds.solver.families() {
             let proposing = self.proposing;
             let window = SnapWindow {
@@ -1043,7 +1018,7 @@ impl Walker {
     ) -> Result<bool, WalkError> {
         let window = flight.aim.window;
         let mut first = true;
-        while flight.next_key < flight.key_count {
+        while flight.next_key < self.keys.len() {
             if !first && pauses.cut() {
                 return Ok(false);
             }
@@ -1052,7 +1027,7 @@ impl Walker {
             flight.next_key += 1;
             let (pose, reach) = decode(&window, key);
             if flight.resting.found && flight.resting.rise == 0 && reach > flight.resting.reach {
-                flight.next_key = flight.key_count;
+                flight.next_key = self.keys.len();
                 return Ok(true);
             }
             let slot = self.memo.slot(pose)?;

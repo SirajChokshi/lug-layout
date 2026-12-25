@@ -5,7 +5,7 @@ use lug_engine::rolling::{
 use lug_engine::track::laid::ZETA_COEFFICIENTS;
 use lug_engine::track::{LaidTrack, Route, Segment, TrackPose};
 
-use crate::state::State;
+use crate::state::{slot, State};
 use crate::STATE;
 
 pub const ENVELOPE_CLEAR: i32 = 0;
@@ -37,19 +37,6 @@ pub struct Envelopes {
     outlines: Vec<Option<Outline>>,
     checks: Vec<Option<Check>>,
     pub(crate) out_floats: Vec<f64>,
-}
-
-fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
-    match slots.iter().position(Option::is_none) {
-        Some(free) => {
-            slots[free] = Some(value);
-            free as i32
-        }
-        None => {
-            slots.push(Some(value));
-            (slots.len() - 1) as i32
-        }
-    }
 }
 
 struct Reader<'a, T> {

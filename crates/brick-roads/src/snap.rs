@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use brick_math::trig::plane_hypot;
+
 use crate::fit::RoadFit;
 use crate::placed::{
     cell_extent, cell_extent_of, CellExtent, FitSource, PlacedRoads, RoadPlacement,
@@ -8,8 +10,6 @@ use crate::placed::{
 use crate::surface::{
     cos_of, sin_of, PoseError, RoadSurface, HALF_STUD, NO_TOP, QUARTER_TURNS, STUD,
 };
-
-pub const ANY_TURN: u32 = QUARTER_TURNS as u32;
 
 const STUD_F: f64 = STUD as f64;
 const HALF_STUD_F: f64 = HALF_STUD as f64;
@@ -169,36 +169,6 @@ impl SnapScratch {
     pub fn memo_slots(&self) -> usize {
         self.tried.slots.len()
     }
-
-    #[cfg(test)]
-    pub fn memo_filled(&self) -> usize {
-        self.tried
-            .slots
-            .iter()
-            .filter(|tried| tried.generation != 0)
-            .count()
-    }
-}
-
-pub(crate) fn plane_hypot(dx: f64, dz: f64) -> f64 {
-    let x = dx.abs();
-    let z = dz.abs();
-    if x == f64::INFINITY {
-        return x;
-    }
-    if z == f64::INFINITY {
-        return z;
-    }
-    if x.is_nan() || z.is_nan() {
-        return x + z;
-    }
-    let largest = if x > z { x } else { z };
-    if largest == 0.0 {
-        return largest;
-    }
-    let a = x / largest;
-    let b = z / largest;
-    (a * a + b * b).sqrt() * largest
 }
 
 fn quarter_turned(rot: u8, turns: i64) -> u8 {
@@ -292,6 +262,19 @@ pub(crate) struct SnapQuery<'a> {
     pub turns: u32,
 }
 
+impl SnapQuery<'_> {
+    fn probe(&self, x: i32, z: i32, y_ldu: i32, rot: u8) -> RoadPlacement {
+        RoadPlacement {
+            id: -1,
+            x,
+            z,
+            y_ldu,
+            rot,
+            surface: Rc::clone(self.surface),
+        }
+    }
+}
+
 struct Turned<'a> {
     query: &'a SnapQuery<'a>,
     turn: u32,
@@ -367,14 +350,7 @@ pub(crate) fn road_snaps_near(
         {
             continue;
         }
-        let probe = RoadPlacement {
-            id: -1,
-            x: snap.x,
-            z: snap.z,
-            y_ldu: candidate.y_ldu,
-            rot: snap.rot,
-            surface: Rc::clone(query.surface),
-        };
+        let probe = query.probe(snap.x, snap.z, candidate.y_ldu, snap.rot);
         if overlapping_road_cells(roads, &probe, u32::MAX, scratch) == 0 {
             scratch.snaps.push(snap);
         }
@@ -414,15 +390,8 @@ fn consider(
         scratch.tried.slots[at]
     } else {
         let y_ldu = heights.resting_y_ldu(at_x, at_z);
-        let probe = RoadPlacement {
-            id: -1,
-            x: at_x,
-            z: at_z,
-            y_ldu,
-            rot: *rot,
-            surface: Rc::clone(query.surface),
-        };
-        let fit = network.clean_fit(&probe)?;
+        let probe = query.probe(at_x, at_z, y_ldu, *rot);
+        let fit = network.serving(&probe)?.clean_fit(&probe)?;
         let judged = Tried {
             generation: scratch.tried.generation,
             x: at_x,
@@ -442,15 +411,8 @@ fn consider(
             (tried.judged & CONTACT_MET != 0).then_some(tried.fit)
         }
         None if contact => {
-            let probe = RoadPlacement {
-                id: -1,
-                x: at_x,
-                z: at_z,
-                y_ldu,
-                rot: *rot,
-                surface: Rc::clone(query.surface),
-            };
-            let met = network.clean_contact(&probe)?;
+            let probe = query.probe(at_x, at_z, y_ldu, *rot);
+            let met = network.serving(&probe)?.clean_contact(&probe)?;
             let slot = &mut scratch.tried.slots[at];
             slot.judged |= CONTACT_JUDGED;
             if let Some(met) = met {
@@ -793,7 +755,7 @@ mod tests {
                     direction: 1,
                     cursor_x: f64::from(x),
                     cursor_z: f64::from(z),
-                    turns: ANY_TURN,
+                    turns: u32::from(QUARTER_TURNS),
                 };
                 road_snaps_near(roads, network, &Flat, &query, scratch).unwrap();
                 all.push(scratch.snaps.clone());

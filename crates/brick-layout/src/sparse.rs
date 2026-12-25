@@ -183,6 +183,14 @@ fn phase_key(x: i32, z: i32) -> i32 {
     phase_of(x) * STUD_SIXTEENTHS + phase_of(z)
 }
 
+fn origin(pose: SparsePose) -> [i32; 3] {
+    [
+        pose.x * SIXTEENTHS_PER_LDU,
+        pose.y_plates * PLATE_SIXTEENTHS,
+        pose.z * SIXTEENTHS_PER_LDU,
+    ]
+}
+
 fn lattice_key(pose: SparsePose) -> i32 {
     phase_key(
         STUD_CENTRE - pose.x * SIXTEENTHS_PER_LDU,
@@ -784,7 +792,7 @@ impl SparseFinder {
     }
 
     fn forget(&mut self, part: PartKey) {
-        self.cache.forget(part);
+        self.cache.take(part);
         if self.turned.as_ref().is_some_and(|(key, _)| *key == part) {
             self.turned = None;
         }
@@ -792,10 +800,6 @@ impl SparseFinder {
 
     pub fn pin(&mut self, parts: &[PartKey]) {
         self.cache.pin(parts);
-    }
-
-    pub fn revision(&self) -> u32 {
-        self.revision
     }
 
     fn travel_of(&self, class: u32) -> i32 {
@@ -1169,11 +1173,7 @@ impl SparseFinder {
         let reach = self.model_travel(turned);
         let rot = usize::from(pose.rot);
         let b = turned.bounds[rot];
-        let base = [
-            pose.x * SIXTEENTHS_PER_LDU,
-            pose.y_plates * PLATE_SIXTEENTHS,
-            pose.z * SIXTEENTHS_PER_LDU,
-        ];
+        let base = origin(pose);
         let bounds = [
             base[0] + b[0],
             base[1] + b[1],
@@ -1262,11 +1262,7 @@ impl SparseFinder {
         let rot = usize::from(pose.rot);
         let reach = self.model_travel(turned);
         let b = turned.bounds[rot];
-        let base = [
-            pose.x * SIXTEENTHS_PER_LDU,
-            pose.y_plates * PLATE_SIXTEENTHS,
-            pose.z * SIXTEENTHS_PER_LDU,
-        ];
+        let base = origin(pose);
         let low = [0, 1, 2].map(|d| base[d] + b[d]);
         let high = [0, 1, 2].map(|d| base[d] + b[d + 3]);
         let mut near = std::mem::take(&mut self.nearby);
@@ -1304,7 +1300,7 @@ impl SparseFinder {
                     || here.at[Y] != at[Y]
                     || here.at[aside] < low[aside]
                     || here.at[aside] > high[aside]
-                    || !self.engages_at(
+                    || !self.classes.pair_engages(
                         class,
                         here.class,
                         (here.at[along] - at[along]) * sign(axis),
@@ -1464,7 +1460,7 @@ impl SparseFinder {
                 {
                     continue;
                 }
-                if !self.engages_at(own, here.class, d) {
+                if !self.classes.pair_engages(own, here.class, d) {
                     continue;
                 }
                 match out.as_deref_mut() {
@@ -1509,15 +1505,6 @@ impl SparseFinder {
         )
     }
 
-    fn engages_at(&self, own: u32, partner: u32, offset: i32) -> bool {
-        for p in self.classes.pairs_of(own) {
-            if self.classes.partner(p) == partner {
-                return self.classes.engages(p, offset);
-            }
-        }
-        false
-    }
-
     fn new_joint(&mut self, instance: i32, slot: &Slot, axis: u8, at: [i32; 3]) -> u32 {
         let along = dimension(axis);
         let key = [
@@ -1548,11 +1535,8 @@ impl SparseFinder {
         if low > high {
             return 0;
         }
-        let t = [
-            here.at[0] - pose.x * SIXTEENTHS_PER_LDU,
-            here.at[1] - pose.y_plates * PLATE_SIXTEENTHS,
-            here.at[2] - pose.z * SIXTEENTHS_PER_LDU,
-        ];
+        let from = origin(pose);
+        let t = [0, 1, 2].map(|d| here.at[d] - from[d]);
         let along_dimension = dimension(here.axis);
         let s = sign(here.axis);
         let across = (along_dimension + 1) % DIMENSIONS;
@@ -1582,7 +1566,10 @@ impl SparseFinder {
                 continue;
             }
             let i = m - base;
-            if !self.engages_at(here.class, turned.connector_class[i], offset) {
+            if !self
+                .classes
+                .pair_engages(here.class, turned.connector_class[i], offset)
+            {
                 continue;
             }
             let shares = turned.line_shared[i] == 1 || here.line_shared == 1;
@@ -1637,11 +1624,7 @@ impl SparseFinder {
         let reach = self.model_travel(turned);
         let span_xz = window.cells * STUD_SIXTEENTHS + reach;
         let span_y = window.plates * PLATE_SIXTEENTHS + reach;
-        let base = [
-            window.pose.x * SIXTEENTHS_PER_LDU,
-            window.pose.y_plates * PLATE_SIXTEENTHS,
-            window.pose.z * SIXTEENTHS_PER_LDU,
-        ];
+        let base = origin(window.pose);
         let mut left = budget;
         for t in progress.turn..u32::from(window.turns) {
             let rot = (usize::from(window.pose.rot) + t as usize) % QUARTER_TURNS;
@@ -1730,11 +1713,8 @@ impl SparseFinder {
         if turned.axes_of_turn[rot] & (1 << wanted) == 0 {
             return;
         }
-        let s = [
-            here.at[0] - window.pose.x * SIXTEENTHS_PER_LDU,
-            here.at[1] - window.pose.y_plates * PLATE_SIXTEENTHS,
-            here.at[2] - window.pose.z * SIXTEENTHS_PER_LDU,
-        ];
+        let from = origin(window.pose);
+        let s = [0, 1, 2].map(|d| here.at[d] - from[d]);
         if lattice_only && !turned.has_off_axis_phase(rot, wanted, s) {
             return;
         }

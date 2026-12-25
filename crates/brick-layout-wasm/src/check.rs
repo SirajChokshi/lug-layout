@@ -1,9 +1,11 @@
 use brick_layout::check::{
-    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate,
+    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins,
 };
 use brick_layout::{Layout, PlacementId, Region};
 
 use crate::state::{lattice_pose, part_key, State};
+use crate::volumes::push_hit;
+use crate::walk::mates_of;
 
 pub const UNKNOWN_CHECK_SOLVER: i32 = -150;
 pub const UNKNOWN_CHECK_BODIES: i32 = -151;
@@ -18,8 +20,8 @@ const CURSOR: u32 = 0;
 const VERDICT: u32 = 1;
 const OVERLAP: u32 = 2;
 const QUERY_WORDS: usize = 27;
-const MATE_WORDS: usize = 3;
-const HAS_PINS: u32 = 1;
+pub(crate) const MATE_WORDS: usize = 3;
+pub(crate) const HAS_PINS: u32 = 1;
 
 fn op_of(op: u32) -> Option<CheckOp> {
     Some(match op {
@@ -42,7 +44,6 @@ pub(crate) fn footing_code(footing: Footing) -> u32 {
 }
 
 fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
-    let hit = checked.hit;
     out.clear();
     out.extend([
         checked.votes,
@@ -51,20 +52,7 @@ fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
         footing_code(checked.footing),
         checked.footed_by as u32,
     ]);
-    out.extend(
-        [
-            hit.owner,
-            hit.instance,
-            hit.bottom_sixteenths,
-            hit.top_sixteenths,
-            hit.cell_x,
-            hit.cell_z,
-            hit.candidate_instance,
-            hit.candidate_bottom_sixteenths,
-            hit.candidate_top_sixteenths,
-        ]
-        .map(|value| value as u32),
-    );
+    push_hit(out, &checked.hit);
     CHECK_ANSWER_WORDS
 }
 
@@ -124,13 +112,7 @@ impl State {
             return BAD_CHECK_POSE;
         };
         plugin_mates.clear();
-        plugin_mates.extend(mates.as_chunks::<MATE_WORDS>().0.iter().map(
-            |&[held_instance, owner, instance]| PluginMate {
-                held_instance,
-                owner,
-                instance,
-            },
-        ));
+        plugin_mates.extend(mates_of(mates));
         let query = CheckQuery {
             solver_part: part_key(solver_low, solver_high),
             body: u64::from(body_high) << 32 | u64::from(body_low),

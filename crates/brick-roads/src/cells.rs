@@ -1,5 +1,7 @@
+use brick_layout::{Axis, QuarterTurn};
 use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+use brick_math::zeta16::js_round;
 
 use crate::surface::{SurfaceCells, NO_STUD, NO_TOP};
 
@@ -66,21 +68,10 @@ fn road_when_upright(part: &PartTop) -> bool {
         columns: surface.columns,
         rows: surface.rows,
     };
-    let PartBox {
-        min_x,
-        min_z,
-        max_x,
-        max_z,
-        max_y,
-    } = part.bounds;
     let alone = PartInstance {
         part: 0,
         transform: UPRIGHT,
-        min_x,
-        min_z,
-        max_x,
-        max_z,
-        max_y,
+        bounds: part.bounds,
     };
     let Some(mut builder) = Builder::new(grid, 1) else {
         return false;
@@ -95,47 +86,12 @@ fn road_when_upright(part: &PartTop) -> bool {
 pub struct PartInstance {
     pub part: usize,
     pub transform: Transform,
-    pub min_x: f64,
-    pub min_z: f64,
-    pub max_x: f64,
-    pub max_z: f64,
-    pub max_y: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Axis {
-    PosX,
-    NegX,
-    PosY,
-    NegY,
-    PosZ,
-    NegZ,
-}
-
-impl Axis {
-    fn quarter_turned_z(self) -> Option<Axis> {
-        match self {
-            Axis::PosX => Some(Axis::PosZ),
-            Axis::NegZ => Some(Axis::PosX),
-            Axis::NegX => Some(Axis::NegZ),
-            Axis::PosZ => Some(Axis::NegX),
-            Axis::PosY | Axis::NegY => None,
-        }
-    }
-}
-
-fn round_half_up(value: f64) -> f64 {
-    let floor = value.floor();
-    if value - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
+    pub bounds: PartBox,
 }
 
 fn identified_sixteenths(ldu: f64) -> Option<i32> {
     let sixteenths = ldu * SIXTEENTHS;
-    let whole = round_half_up(sixteenths);
+    let whole = js_round(sixteenths);
     ((sixteenths - whole).abs() <= IDENTIFIED).then_some(whole as i32)
 }
 
@@ -156,7 +112,7 @@ fn moved(t: &Transform, row: usize, x: f64, y: f64, z: f64) -> f64 {
 }
 
 fn identified_axis(x: f64, y: f64, z: f64) -> Option<Axis> {
-    let (ux, uy, uz) = (round_half_up(x), round_half_up(y), round_half_up(z));
+    let (ux, uy, uz) = (js_round(x), js_round(y), js_round(z));
     let unit = ux.abs() + uy.abs() + uz.abs() == 1.0;
     let close = (x - ux).abs() <= IDENTIFY_ACCEPTED_LDU
         && (y - uy).abs() <= IDENTIFY_ACCEPTED_LDU
@@ -164,14 +120,7 @@ fn identified_axis(x: f64, y: f64, z: f64) -> Option<Axis> {
     if !unit || !close {
         return None;
     }
-    Some(match (ux as i32, uy as i32, uz as i32) {
-        (1, _, _) => Axis::PosX,
-        (-1, _, _) => Axis::NegX,
-        (_, 1, _) => Axis::PosY,
-        (_, -1, _) => Axis::NegY,
-        (_, _, 1) => Axis::PosZ,
-        _ => Axis::NegZ,
-    })
+    Axis::from_unit((ux as i32, uy as i32, uz as i32))
 }
 
 fn direction(t: &Transform, x: f64, y: f64, z: f64) -> Option<Axis> {
@@ -196,7 +145,7 @@ fn upright_on_lattice(t: &Transform) -> bool {
         return false;
     }
     match (direction(t, 1.0, 0.0, 0.0), direction(t, 0.0, 0.0, 1.0)) {
-        (Some(x), Some(z)) => x.quarter_turned_z() == Some(z),
+        (Some(x), Some(z)) => x.vertical_sign() == 0 && x.turned(QuarterTurn::R270) == z,
         _ => false,
     }
 }
@@ -207,7 +156,7 @@ fn identified_point(t: &Transform, x: f64, y: f64, z: f64) -> Option<[i32; 3]> {
         moved(t, Y_COLUMN, x, y, z) * SIXTEENTHS,
         moved(t, Z_COLUMN, x, y, z) * SIXTEENTHS,
     ];
-    let whole = raw.map(round_half_up);
+    let whole = raw.map(js_round);
     let residual = raw
         .iter()
         .zip(whole.iter())
@@ -215,12 +164,6 @@ fn identified_point(t: &Transform, x: f64, y: f64, z: f64) -> Option<[i32; 3]> {
         .fold(0.0, f64::max)
         / SIXTEENTHS;
     (residual <= IDENTIFY_ACCEPTED_LDU).then(|| whole.map(|w| w as i32))
-}
-
-fn identified_height(t: &Transform, x: f64, y: f64, z: f64) -> Option<i32> {
-    let raw = moved(t, Y_COLUMN, x, y, z) * SIXTEENTHS;
-    let whole = round_half_up(raw);
-    ((raw - whole).abs() / SIXTEENTHS <= IDENTIFY_ACCEPTED_LDU).then_some(whole as i32)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -271,10 +214,10 @@ impl Builder {
     }
 
     fn cells_under(&self, instance: &PartInstance) -> impl Iterator<Item = usize> {
-        let min_x = edge_sixteenths(instance.min_x, -1.0) - self.origin_x;
-        let max_x = edge_sixteenths(instance.max_x, 1.0) - self.origin_x;
-        let min_z = edge_sixteenths(instance.min_z, -1.0) - self.origin_z;
-        let max_z = edge_sixteenths(instance.max_z, 1.0) - self.origin_z;
+        let min_x = edge_sixteenths(instance.bounds.min_x, -1.0) - self.origin_x;
+        let max_x = edge_sixteenths(instance.bounds.max_x, 1.0) - self.origin_x;
+        let min_z = edge_sixteenths(instance.bounds.min_z, -1.0) - self.origin_z;
+        let max_z = edge_sixteenths(instance.bounds.max_z, 1.0) - self.origin_z;
         let from_column = first_cell(min_x).max(0.0);
         let to_column = last_cell(max_x).min(self.columns as f64 - 1.0);
         let from_row = first_cell(min_z).max(0.0);
@@ -294,11 +237,11 @@ impl Builder {
     fn claim_by_boxes(&mut self, instances: &[PartInstance]) {
         let mut highest = vec![f64::NEG_INFINITY; self.top.len()];
         for (i, instance) in instances.iter().enumerate() {
-            self.instance_top[i] = identified_sixteenths(instance.max_y).unwrap_or(NO_TOP);
+            self.instance_top[i] = identified_sixteenths(instance.bounds.max_y).unwrap_or(NO_TOP);
             let cells: Vec<usize> = self.cells_under(instance).collect();
             for cell in cells {
                 self.covered[cell] = 1;
-                highest[cell] = highest[cell].max(instance.max_y);
+                highest[cell] = highest[cell].max(instance.bounds.max_y);
             }
         }
         for (cell, &high) in highest.iter().enumerate() {
@@ -309,7 +252,7 @@ impl Builder {
         for (i, instance) in instances.iter().enumerate() {
             let identified = self.instance_top[i];
             let reach = if identified == NO_TOP {
-                (instance.max_y * SIXTEENTHS).ceil()
+                (instance.bounds.max_y * SIXTEENTHS).ceil()
             } else {
                 f64::from(identified)
             };
@@ -428,7 +371,7 @@ impl Builder {
         let x = moved(t, X_COLUMN, sx, sy, sz);
         let y = moved(t, Y_COLUMN, sx, sy, sz);
         let z = moved(t, Z_COLUMN, sx, sy, sz);
-        let height = identified_height(t, sx, sy, sz);
+        let height = identified_sixteenths(y);
         for (cell, _, _) in self.near_cells(x * SIXTEENTHS, z * SIXTEENTHS, CELL + IDENTIFIED) {
             let top = self.top[cell];
             if top == NO_TOP {
@@ -543,6 +486,19 @@ fn transform_at(floats: &[f64], at: usize) -> Option<Transform> {
     floats.get(at..at + TRANSFORM_FLOATS)?.try_into().ok()
 }
 
+fn box_at(floats: &[f64], at: usize) -> Option<PartBox> {
+    let &[min_x, min_z, max_x, max_z, max_y] = floats.get(at..at + BOX_FLOATS)? else {
+        return None;
+    };
+    Some(PartBox {
+        min_x,
+        min_z,
+        max_x,
+        max_z,
+        max_y,
+    })
+}
+
 impl StagedParts {
     pub fn read(floats: &[f64], words: &[u32]) -> Option<StagedParts> {
         let &[min_x, min_z, columns, rows] = floats.get(..GRID_FLOATS)? else {
@@ -588,40 +544,21 @@ impl StagedParts {
                 part_studs.push(transform_at(floats, float_at)?);
                 float_at += TRANSFORM_FLOATS;
             }
-            let &[min_x, min_z, max_x, max_z, max_y] =
-                floats.get(float_at..float_at + BOX_FLOATS)?
-            else {
-                return None;
-            };
+            let bounds = box_at(floats, float_at)?;
             float_at += BOX_FLOATS;
             staged_parts.push(PartTop {
                 surface,
                 studs: part_studs,
-                bounds: PartBox {
-                    min_x,
-                    min_z,
-                    max_x,
-                    max_z,
-                    max_y,
-                },
+                bounds,
             });
         }
         let mut staged_instances = Vec::with_capacity(instances);
         for (i, &part) in indices.iter().enumerate() {
             let at = GRID_FLOATS + i * INSTANCE_FLOATS;
-            let &[min_x, min_z, max_x, max_z, max_y] =
-                floats.get(at + TRANSFORM_FLOATS..at + INSTANCE_FLOATS)?
-            else {
-                return None;
-            };
             staged_instances.push(PartInstance {
                 part: part as usize,
                 transform: transform_at(floats, at)?,
-                min_x,
-                min_z,
-                max_x,
-                max_z,
-                max_y,
+                bounds: box_at(floats, at + TRANSFORM_FLOATS)?,
             });
         }
         if float_at != floats.len() || !codes.is_empty() {
@@ -729,6 +666,20 @@ mod tests {
         )
     }
 
+    fn plate_2x2() -> Shape {
+        shape(
+            [-20.0, 0.0, -20.0],
+            [20.0, PLATE, 20.0],
+            Some(&["ff", "ff"]),
+            &[
+                [-10.0, PLATE, -10.0],
+                [10.0, PLATE, -10.0],
+                [-10.0, PLATE, 10.0],
+                [10.0, PLATE, 10.0],
+            ],
+        )
+    }
+
     fn instance(shapes: &[Shape], part: usize, t: Transform) -> PartInstance {
         let s = &shapes[part];
         let mut lo = [t[3], t[7], t[11]];
@@ -744,11 +695,13 @@ mod tests {
         PartInstance {
             part,
             transform: t,
-            min_x: lo[0],
-            min_z: lo[2],
-            max_x: hi[0],
-            max_z: hi[2],
-            max_y: hi[1],
+            bounds: PartBox {
+                min_x: lo[0],
+                min_z: lo[2],
+                max_x: hi[0],
+                max_z: hi[2],
+                max_y: hi[1],
+            },
         }
     }
 
@@ -852,18 +805,7 @@ mod tests {
 
     #[test]
     fn a_tile_on_a_plate_owns_the_cells_it_covers_at_its_own_top_at_every_turn() {
-        let plate = shape(
-            [-20.0, 0.0, -20.0],
-            [20.0, PLATE, 20.0],
-            Some(&["ff", "ff"]),
-            &[
-                [-10.0, PLATE, -10.0],
-                [10.0, PLATE, -10.0],
-                [-10.0, PLATE, 10.0],
-                [10.0, PLATE, 10.0],
-            ],
-        );
-        let shapes = [tile(&["ff"]), plate];
+        let shapes = [tile(&["ff"]), plate_2x2()];
         let g = grid(-20.0, -20.0, 2, 2);
         for quarters in [1, 3] {
             let road = read(
@@ -916,18 +858,7 @@ mod tests {
         assert!(read(&shapes, &[(0, IDENTITY)], grid(-10.0, -10.0, 1, 1)).is_some());
 
         let unread = shape([-10.0, 0.0, -10.0], [10.0, PLATE, 10.0], None, &[]);
-        let plate_2x2 = shape(
-            [-20.0, 0.0, -20.0],
-            [20.0, PLATE, 20.0],
-            Some(&["ff", "ff"]),
-            &[
-                [-10.0, PLATE, -10.0],
-                [10.0, PLATE, -10.0],
-                [-10.0, PLATE, 10.0],
-                [10.0, PLATE, 10.0],
-            ],
-        );
-        let shapes = [tile(&["f"]), unread, plate_2x2];
+        let shapes = [tile(&["f"]), unread, plate_2x2()];
         let skipped = |poses: &[(usize, Transform)]| {
             let instances: Vec<PartInstance> = poses
                 .iter()

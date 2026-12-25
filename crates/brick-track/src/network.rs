@@ -12,6 +12,7 @@ pub const WORLD_FRAME: u32 = 0;
 pub const NO_INSTANCE: u32 = u32::MAX;
 
 const NONE: u32 = u32::MAX;
+const MIN_VACANT_SLOTS_DROPPED: usize = 256;
 const HEADINGS: usize = ORDER as usize;
 const REAL_AXIS: usize = 0;
 const QUARTER_AXIS: usize = COEFFICIENTS / 2;
@@ -77,12 +78,6 @@ pub struct Window {
 pub enum NetworkError {
     MemberTwice(Member),
     UnknownMember(Member),
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NetworkProbes {
-    pub slots_scanned: u32,
-    pub joins_proposed: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -235,6 +230,7 @@ pub struct TrackNetwork {
     free: u32,
     members: FxHashMap<Member, Box<[u32]>>,
     owners: FxHashMap<u32, Vec<u32>>,
+    vacant_slots: usize,
 }
 
 impl TrackNetwork {
@@ -254,6 +250,7 @@ impl TrackNetwork {
         if self.members.contains_key(&member) {
             return Err(NetworkError::MemberTwice(member));
         }
+        self.drop_vacant_slots();
         let mut slots = Vec::with_capacity(ends.len());
         for (end, at) in ends.iter().enumerate() {
             let slot = self.slot(Key::of(at));
@@ -264,6 +261,9 @@ impl TrackNetwork {
                 next: self.slot_head[slot as usize],
             });
             self.slot_head[slot as usize] = holder;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots -= 1;
+            }
             self.slot_count[slot as usize] += 1;
             slots.push(slot);
         }
@@ -283,6 +283,9 @@ impl TrackNetwork {
         for (end, &slot) in slots.iter().enumerate() {
             self.unlink(slot, member, u32::try_from(end).unwrap_or(NONE));
             self.slot_count[slot as usize] -= 1;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots += 1;
+            }
         }
         if let Some(pieces) = self.owners.get_mut(&member.owner) {
             pieces.retain(|&piece| piece != member.piece);
@@ -302,6 +305,14 @@ impl TrackNetwork {
     }
 
     pub fn clear(&mut self) {
+        self.clear_slots();
+        self.holders.clear();
+        self.free = NONE;
+        self.members.clear();
+        self.owners.clear();
+    }
+
+    fn clear_slots(&mut self) {
         self.index.clear();
         self.slot_key.clear();
         self.slot_count.clear();
@@ -312,23 +323,41 @@ impl TrackNetwork {
             bucket.clear();
         }
         self.by_place.clear();
-        self.holders.clear();
-        self.free = NONE;
-        self.members.clear();
-        self.owners.clear();
+        self.vacant_slots = 0;
+    }
+
+    fn drop_vacant_slots(&mut self) {
+        let held = self.slot_key.len() - self.vacant_slots;
+        if self.vacant_slots <= held.max(MIN_VACANT_SLOTS_DROPPED) {
+            return;
+        }
+        let keys = std::mem::take(&mut self.slot_key);
+        let counts = std::mem::take(&mut self.slot_count);
+        let heads = std::mem::take(&mut self.slot_head);
+        self.clear_slots();
+        let mut moved = vec![NONE; keys.len()];
+        for (old, key) in keys.into_iter().enumerate() {
+            if counts[old] == 0 {
+                continue;
+            }
+            let slot = self.slot(key);
+            self.slot_count[slot as usize] = counts[old];
+            self.slot_head[slot as usize] = heads[old];
+            moved[old] = slot;
+        }
+        self.vacant_slots = 0;
+        for slot in self.members.values_mut().flat_map(|slots| slots.iter_mut()) {
+            *slot = moved[*slot as usize];
+        }
     }
 
     pub fn member_count(&self) -> usize {
         self.members.len()
     }
 
-    pub fn contains(&self, member: Member) -> bool {
-        self.members.contains_key(&member)
-    }
-
     pub fn partner(&self, member: Member, end: u32) -> Option<EndRef> {
         let slot = self.slot_of(member, end)?;
-        if !self.joined(slot, None) {
+        if !self.joined(slot) {
             return None;
         }
         let across = *self.index.get(&self.slot_key[slot as usize].facing())?;
@@ -369,7 +398,7 @@ impl TrackNetwork {
         members.sort_unstable_by_key(|(member, _)| **member);
         for (member, slots) in members {
             for (end, &slot) in slots.iter().enumerate() {
-                if self.is_open(slot, None) {
+                if !self.joined(slot) {
                     out.push(EndRef {
                         member: *member,
                         end: u32::try_from(end).unwrap_or(NONE),
@@ -384,7 +413,7 @@ impl TrackNetwork {
         (0..self.slot_key.len())
             .filter(|&slot| {
                 let slot = u32::try_from(slot).unwrap_or(NONE);
-                self.slot_key[slot as usize].heading < half && self.joined(slot, None)
+                self.slot_key[slot as usize].heading < half && self.joined(slot)
             })
             .count()
     }
@@ -395,7 +424,6 @@ impl TrackNetwork {
         window: Window,
         except: Option<u32>,
         out: &mut Vec<LatticePose>,
-        probes: &mut NetworkProbes,
     ) {
         let reach = i128::from(window.cells) * STUD + NEAR_MISS_STUDS * STUD;
         let reach_squared = reach * reach;
@@ -410,7 +438,6 @@ impl TrackNetwork {
                 }
                 let facing = heading_index(at.heading + HALF_TURN);
                 for &slot in &self.by_heading[usize::from(facing)] {
-                    probes.slots_scanned += 1;
                     if self.live_except(slot, except) == 0 {
                         continue;
                     }
@@ -430,7 +457,6 @@ impl TrackNetwork {
                     let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
                         continue;
                     };
-                    probes.joins_proposed += 1;
                     out.push(LatticePose::new(
                         x,
                         z,
@@ -442,14 +468,10 @@ impl TrackNetwork {
         }
     }
 
-    pub fn count(&self, held: &HeldTrack, pose: LatticePose, except: Option<u32>) -> u32 {
-        let mut n = 0;
-        for end in 0..held.len() {
-            if let Some(across) = self.joinable(held, end, pose, except) {
-                n += self.live_except(across, except);
-            }
-        }
-        n
+    pub fn count(&self, held: &HeldTrack, pose: LatticePose, except: Option<u32>) -> usize {
+        (0..held.len())
+            .filter(|&end| self.joinable(held, end, pose, except).is_some())
+            .count()
     }
 
     pub fn mates(
@@ -633,15 +655,11 @@ impl TrackNetwork {
         live
     }
 
-    fn joined(&self, slot: u32, except: Option<u32>) -> bool {
+    fn joined(&self, slot: u32) -> bool {
         let key = &self.slot_key[slot as usize];
-        self.live_except(slot, except) == 1
-            && self.live_at(&key.facing(), except) == 1
-            && self.point_live(key, except) == 2
-    }
-
-    fn is_open(&self, slot: u32, except: Option<u32>) -> bool {
-        !self.joined(slot, except)
+        self.live_except(slot, None) == 1
+            && self.live_at(&key.facing(), None) == 1
+            && self.point_live(key, None) == 2
     }
 
     fn each_holder(&self, slot: u32, mut visit: impl FnMut(&Holder)) {
@@ -660,6 +678,7 @@ impl TrackNetwork {
         let slot = u32::try_from(self.slot_key.len()).unwrap_or(NONE);
         self.slot_key.push(key);
         self.slot_count.push(0);
+        self.vacant_slots += 1;
         self.slot_head.push(NONE);
         let next = self.points.insert(key.point(), slot).unwrap_or(NONE);
         self.slot_next_at_point.push(next);
@@ -776,17 +795,7 @@ mod tests {
     }
 
     fn held_from(ends: &[EndPose]) -> HeldTrack {
-        HeldTrack::new(
-            &ends
-                .iter()
-                .enumerate()
-                .map(|(k, end)| HeldEnd {
-                    pose: end.pose,
-                    y_plates: end.y_plates,
-                    instance: u32::try_from(k).unwrap_or(0),
-                })
-                .collect::<Vec<_>>(),
-        )
+        HeldTrack::new(&held_ends(ends))
     }
 
     #[test]
@@ -829,6 +838,51 @@ mod tests {
                 end: 0
             })
         );
+    }
+
+    #[test]
+    fn a_piece_moved_many_times_leaves_no_trail_for_a_held_piece_to_scan() {
+        let at = |studs: i64| {
+            let mut position = ZERO;
+            position[REAL_AXIS] = studs;
+            laid(Pose16::new(position, 0), &STRAIGHT)
+        };
+        let still = Member { owner: 1, piece: 0 };
+        let moving = Member { owner: 2, piece: 0 };
+        let mut network = TrackNetwork::new();
+        network.insert(still, 0, &at(0)).unwrap();
+        for step in 1..=10_000 {
+            network.insert(moving, 0, &at(step * 100)).unwrap();
+            network.remove(moving).unwrap();
+        }
+        network.insert(moving, 0, &at(16)).unwrap();
+
+        let window = Window {
+            pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+            turns: 1,
+            cells: 100,
+        };
+        let mut proposed = Vec::new();
+        network.propose(&held_from(&at(0)), window, None, &mut proposed);
+        assert!(network.slot_key.len() < 1_000, "{}", network.slot_key.len());
+        assert_eq!(network.joins(), 1);
+        assert_eq!(
+            network.partner(still, 1),
+            Some(EndRef {
+                member: moving,
+                end: 0
+            })
+        );
+        assert_eq!(
+            network.partner(moving, 0),
+            Some(EndRef {
+                member: still,
+                end: 1
+            })
+        );
+        network.remove(still).unwrap();
+        network.remove(moving).unwrap();
+        assert_eq!(network.joins(), 0);
     }
 
     fn scanned_miss(
@@ -1040,20 +1094,8 @@ mod tests {
         };
         let mut single_proposals = Vec::new();
         let mut doubled_proposals = Vec::new();
-        network.propose(
-            &single,
-            window,
-            None,
-            &mut single_proposals,
-            &mut NetworkProbes::default(),
-        );
-        network.propose(
-            &doubled,
-            window,
-            None,
-            &mut doubled_proposals,
-            &mut NetworkProbes::default(),
-        );
+        network.propose(&single, window, None, &mut single_proposals);
+        network.propose(&doubled, window, None, &mut doubled_proposals);
 
         assert_eq!(network.count(&single, at, None), 1);
         assert_eq!(network.count(&doubled, at, None), 0);
@@ -1094,16 +1136,15 @@ mod tests {
             },
             None,
             &mut proposals,
-            &mut NetworkProbes::default(),
         );
 
         assert_eq!(network.joins(), 0);
         assert_eq!(network.partner(Member { owner: 1, piece: 0 }, 1), None);
         assert_eq!(open.len(), 6);
         assert_eq!(crowd.len(), 3);
-        assert!(proposals
-            .iter()
-            .all(|pose| network.count(&held, *pose, None) == 0 || !(pose.x == 320 && pose.z == 0)));
+        assert!(!proposals.iter().any(|pose| pose.x == 320 && pose.z == 0));
+        let onto_crowd = LatticePose::new(320, 0, 0, QuarterTurn::R0);
+        assert_eq!(network.count(&held, onto_crowd, None), 0);
     }
 
     #[test]
@@ -1254,7 +1295,6 @@ mod tests {
             .unwrap();
         let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
         let mut out = Vec::new();
-        let mut probes = NetworkProbes::default();
         network.propose(
             &held,
             Window {
@@ -1264,7 +1304,6 @@ mod tests {
             },
             None,
             &mut out,
-            &mut probes,
         );
         let mut mates = Vec::new();
         network.mates(
@@ -1315,7 +1354,6 @@ mod tests {
             },
             None,
             &mut out,
-            &mut NetworkProbes::default(),
         );
 
         assert!(out.is_empty());
@@ -1374,7 +1412,6 @@ mod tests {
             },
             None,
             &mut out,
-            &mut NetworkProbes::default(),
         );
 
         assert_eq!(
@@ -1394,7 +1431,6 @@ mod tests {
             },
             None,
             &mut far,
-            &mut NetworkProbes::default(),
         );
         assert!(far.is_empty());
     }
@@ -1492,7 +1528,6 @@ mod tests {
             },
             None,
             &mut out,
-            &mut NetworkProbes::default(),
         );
 
         assert!(out.is_empty());

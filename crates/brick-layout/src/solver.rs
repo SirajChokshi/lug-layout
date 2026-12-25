@@ -20,7 +20,6 @@ use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, STUD_LDU};
 
 pub const FREE_AXIS: u8 = u8::MAX;
-pub const NO_INSTANCE: i32 = -1;
 const SOURCE_KINDS: u8 = 4;
 const STATUS_KINDS: u8 = 2;
 const PROVENANCES: u8 = SOURCE_KINDS * STATUS_KINDS;
@@ -347,7 +346,7 @@ fn sparse_window(window: &SnapWindow) -> SparseWindow {
     }
 }
 
-fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
+pub(crate) fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
     let turn =
         QuarterTurn::from_index(rot.rem_euclid(QUARTER_TURNS) as u8).unwrap_or(QuarterTurn::R0);
     LatticePose::new(x, z, y_plates, turn)
@@ -461,10 +460,6 @@ impl ConnectionSolver {
         self.revision
     }
 
-    pub fn candidates(&self) -> &Candidates {
-        &self.candidates
-    }
-
     pub fn reach(&self) -> i32 {
         self.mates.reach()
     }
@@ -566,8 +561,13 @@ impl ConnectionSolver {
     pub fn insert(&mut self, placed: Placed) -> Result<(), SolverError> {
         self.restore()?;
         self.revision = self.revision.wrapping_add(1);
-        for family in &mut self.families {
-            family.place(placed, true)?;
+        for index in 0..self.families.len() {
+            if let Err(refused) = self.families[index].place(placed, true) {
+                for family in &mut self.families[..index] {
+                    family.place(placed, false)?;
+                }
+                return Err(refused);
+            }
         }
         self.placed.insert(placed.owner, (placed.part, placed.pose));
         Ok(())

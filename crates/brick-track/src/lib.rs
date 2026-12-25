@@ -23,8 +23,8 @@ pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
 pub use miss::{end_gap, end_miss, fit_miss, EndAt, EndGap, EndMiss, FitMiss};
 #[cfg(feature = "layout")]
 pub use network::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, PieceEnd, SeamEnd,
+    TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use studded_top::rests_on_studded_top;
 pub use wide::{Position, WidePose};

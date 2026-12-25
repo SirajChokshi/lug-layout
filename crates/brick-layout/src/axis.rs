@@ -59,6 +59,18 @@ impl Axis {
         }
     }
 
+    pub const fn dimension(self) -> usize {
+        (self.code() >> 1) as usize
+    }
+
+    pub const fn sign(self) -> i32 {
+        if self.code() & 1 == 0 {
+            1
+        } else {
+            -1
+        }
+    }
+
     pub const fn opposite(self) -> Axis {
         match self {
             Self::PosX => Self::NegX,
@@ -81,10 +93,7 @@ impl Axis {
     pub fn turned(self, turn: QuarterTurn) -> Axis {
         let (x, y, z) = self.unit();
         let (tx, tz) = turn.rotate(x, z);
-        match Self::from_unit((tx, y, tz)) {
-            Some(axis) => axis,
-            None => self,
-        }
+        Self::from_unit((tx, y, tz)).unwrap_or(self)
     }
 }
 
