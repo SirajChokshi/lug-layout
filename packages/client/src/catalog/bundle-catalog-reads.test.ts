@@ -10,6 +10,7 @@ import { mainThreadModules } from "../client.module.ts";
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const MANIFEST = /\/manifest\.json$/u;
 const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
+const MESH_PACK = /\/mesh-pack-[^/]+\.bin$/u;
 const LOD = "standard";
 
 type ServedPack = (pack: Uint8Array) => Uint8Array | null;
@@ -22,7 +23,7 @@ class BundleFiles implements IAssetFetcher {
   ) {}
 
   async bytes(path: string): Promise<ArrayBuffer> {
-    this.requested.push(path);
+    if (!MESH_PACK.test(path)) this.requested.push(path);
     const file = new Uint8Array(await readFile(new URL(path, bundleRoot)));
     const served = this.options.pack && CATALOG_PACK.test(path) ? this.options.pack(file) : file;
     if (served === null) throw new Error(`GET ${path} failed with 404`);
@@ -89,7 +90,12 @@ it("reads every catalog part's shape and plan glyph from the bundle's one catalo
 }, 60_000);
 
 it.each<readonly [string, ServedPack, (packPath: string) => string]>([
-  ["answers 404", () => null, (packPath) => `GET ${packPath} failed with 404`],
+  [
+    "answers 404",
+    () => null,
+    (packPath) =>
+      `The part bundle is unreachable: ${packPath} failed: GET ${packPath} failed with 404`,
+  ],
   [
     "isn't gzip",
     () => Uint8Array.from("not a catalog pack", (c) => c.charCodeAt(0)),

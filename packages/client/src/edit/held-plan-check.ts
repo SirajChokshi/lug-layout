@@ -12,6 +12,7 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import { onStudLattice } from "../connect/model-track-ends.ts";
+import { writeLocalBox } from "./local-box.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   localBodyBox,
@@ -305,13 +306,7 @@ export class HeldPlanCheck {
   }
 
   private takeBody(placeable: Placeable, parts: ReadonlySet<number> | null): void {
-    const { min, max } = placeable.box;
-    this.localBox[0] = min[0];
-    this.localBox[1] = min[1];
-    this.localBox[2] = min[2];
-    this.localBox[3] = max[0];
-    this.localBox[4] = max[1];
-    this.localBox[5] = max[2];
+    writeLocalBox(placeable.box, this.localBox);
     this.localBody = parts === null ? null : localBodyBox(placeable.partBoxes, parts);
     this.bodyOf = placeable;
     this.bodyParts = parts;

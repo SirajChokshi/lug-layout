@@ -29,8 +29,8 @@ impl LatticePose {
 
     pub fn place(self, local: (i32, i32, i32)) -> Option<(i32, i32, i32)> {
         let (x, y, z) = local;
-        let (tx, tz) = self.turn.rotate(x, z);
         let (ox, oy, oz) = self.origin_sixteenths()?;
+        let (tx, tz) = self.turn.checked_rotate(x, z)?;
         Some((ox.checked_add(tx)?, oy.checked_add(y)?, oz.checked_add(tz)?))
     }
 }
@@ -70,3 +70,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+pub(crate) mod proofs;

@@ -21,15 +21,18 @@ function withoutPacks(manifest: string): string {
 class BundleFiles implements IAssetFetcher {
   readonly requested: string[] = [];
   failing = false;
+  offline = false;
 
   constructor(private readonly form: Form) {}
 
   async bytes(path: string): Promise<ArrayBuffer> {
+    if (this.offline) throw new TypeError(`Failed to fetch ${path}`);
     const buffer = await readFile(new URL(path, bundleRoot));
     return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
   }
 
   async text(path: string): Promise<string> {
+    if (this.offline) throw new TypeError(`Failed to fetch ${path}`);
     if (CONNECTOR_FILE.test(path)) this.requested.push(path);
     if (this.failing && CONNECTOR_RECORD.test(path)) throw new TypeError(`Failed to fetch ${path}`);
     const text = await readFile(new URL(path, bundleRoot), "utf8");
@@ -108,3 +111,19 @@ it("reads every part the bundle lists from its two connector packs, one request 
     loads: fromFiles,
   });
 }, 60_000);
+
+it("gives an import its section vocabulary, and connector records, once the connection is back after a read that failed offline", async () => {
+  const files = new BundleFiles("packed");
+  const loader = loaderOver(files);
+  await loader.loadManifest(LOD);
+  files.offline = true;
+  await expect(loader.importContext(LOD)).rejects.toThrow("Failed to fetch");
+  files.offline = false;
+  expect((await loader.importContext(LOD)).sectionVocabulary.vocabulary).toBeDefined();
+
+  const fresh = loaderOver(files);
+  files.offline = true;
+  await expect(fresh.loadPartConnectors(LOD, BRICK)).rejects.toThrow("Failed to fetch");
+  files.offline = false;
+  expect(await fresh.loadPartConnectors(LOD, BRICK)).not.toBeNull();
+});

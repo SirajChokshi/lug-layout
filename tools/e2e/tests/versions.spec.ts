@@ -60,7 +60,7 @@ test("a named version compared in the 2D plan marks a user's own model moved, a 
   await editor.press("Delete");
   await editor.placeAt(BASEPLATE, NEW_BASEPLATE_AT);
   await editor.escape();
-  await expect(page.locator(".editor")).toHaveAttribute("data-save", "saved");
+  await editor.saved();
   await editor.reload();
   await page.locator('.view-controls [data-action="view-plan"]').click();
   await page.locator('[data-action="fit-all"]').click();
