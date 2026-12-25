@@ -3441,11 +3441,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         partName: (catalogIndex) => this.pieceByIndex(catalogIndex).piece.title,
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
+        turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
+        branchSide: (asked) => this.kernel().trackBranchSide(asked),
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,
@@ -3494,7 +3496,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private straightRouteStart(catalogIndex: number, placement: Pose16): Pose16 | null {
+    return this.straightRouteStarts(catalogIndex, placement)[0] ?? null;
+  }
+
+  private straightRouteStarts(catalogIndex: number, placement: Pose16): ReadonlyArray<Pose16> {
     const { def } = this.pieceByIndex(catalogIndex);
+    const starts: Pose16[] = [];
     for (const { from, to } of this.pieces[catalogIndex]?.routes ?? []) {
       const start = def.connectors[from];
       const end = def.connectors[to];
@@ -3502,9 +3509,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const entry = composePose16(placement, start);
       const exit = composePose16(placement, end);
       if (normalizeHeading16(exit.heading - entry.heading) !== HALF_TURN_16) continue;
-      if (zeta16Equals(sidewaysOffset(entry, exit.position), ZETA16_ZERO)) return entry;
+      if (zeta16Equals(sidewaysOffset(entry, exit.position), ZETA16_ZERO)) starts.push(entry);
     }
-    return null;
+    return starts;
   }
 
   private onLaidTrack(x: number, z: number): boolean {
@@ -3552,15 +3559,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     placement: number,
     thirdParty: boolean,
     role: SmartRole,
+    wholeRun = false,
   ): ReadonlyArray<SmartFit> {
     const line = this.straightLineOf(placement);
     if (!line) return NO_SMART_FITS;
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
-    for (const through of this.runNeighbours(placement)) {
+    let run: ReadonlyArray<number>;
+    if (wholeRun) {
+      this.freshSmartFits();
+      const { graph } = this;
+      run = this.kernel().trackStraightRun(
+        {
+          endStart: graph.endStart,
+          endPartner: graph.endPartner,
+          endPlacement: graph.endPlacement,
+          straight: Array.from({ length: graph.placementCount }, (_, at) => {
+            if (at >= this.layout.count) return [];
+            const placed = this.placedAt(at);
+            return this.straightRouteStarts(placed.part.catalogIndex, placed.placement);
+          }),
+        },
+        placement,
+      );
+    } else {
+      run = this.runNeighbours(placement);
+    }
+    for (const through of run) {
       const along = this.straightLineOf(through);
-      if (!along || !onLine(line, along)) continue;
+      if (!wholeRun && (!along || !onLine(line, along))) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
+        const matched = fit.piece.connectors[fit.matched[0]];
+        if (wholeRun && (!matched || !onLine(line, composePose16(fit.placement, matched))))
+          continue;
         const key = this.fitKey(fit);
         if (seen.has(key)) continue;
         seen.add(key);

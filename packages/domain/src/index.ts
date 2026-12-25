@@ -670,6 +670,7 @@ export {
   type KernelTrackPose,
   type KernelZetaPose,
   type KernelEndMiss,
+  type KernelBranchSide,
   type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,
