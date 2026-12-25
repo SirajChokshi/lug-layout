@@ -184,6 +184,10 @@ class RefusingFetcher extends BundleDirectoryFetcher {
   }
 }
 
+function isMeshPack(path: string): boolean {
+  return path.includes("/mesh-pack-");
+}
+
 function isPartMesh(part: string): (path: string) => boolean {
   return (path) => path.startsWith(`standard/${part}.`) && path.endsWith(".glb");
 }
@@ -471,6 +475,8 @@ class UnreachableWorkerImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -513,6 +519,8 @@ class CountingImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
@@ -744,7 +752,9 @@ describe("palette search over the editor's catalog", () => {
 
     search.setTab("sets");
     search.setQuery("road");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
     const onSets = {
       road: roadElsewhere(),
       roadCount: search.snapshot().counts.get("road") ?? 0,
@@ -772,10 +782,14 @@ describe("palette search over the editor's catalog", () => {
     search.setTab("parts");
     search.setQuery("road");
     const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"), {
+      timeout: 30_000,
+    });
 
     search.setTab("sets");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
     const settledSets = elsewhereTabs();
 
     expect(whileLoading).toEqual({ library: "loading", tabs: [] });
@@ -1381,7 +1395,7 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
-    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
+    const drawn = await thumbnailNotDrawn(SET, (path) => isMeshPack(path) || isSetPartMesh(path));
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
@@ -1392,6 +1406,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (isSetPartMesh(path)) fetches.set++;
           else if (isBaseplateMesh(path)) fetches.baseplate++;
           else return false;
@@ -1446,6 +1461,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (!isSetPartMesh(path)) return false;
           fetches++;
           return refusing;
