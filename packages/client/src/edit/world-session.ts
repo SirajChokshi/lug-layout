@@ -309,6 +309,17 @@ export interface WorldFileView {
   readonly openMs: number;
 }
 
+export interface LdrawExportOutcome {
+  readonly fileName: string;
+  readonly failure: string | null;
+}
+
+export interface LdrawExportHeader {
+  readonly worldName: string;
+  readonly disclaimer: string;
+  readonly credits: string;
+}
+
 export interface ExportedWorld {
   readonly fileName: string;
   readonly bytes: Uint8Array;
@@ -524,6 +535,7 @@ export interface IWorldFiles {
   compareWithVersion(version: number | null): Promise<boolean>;
   removeVersion(version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
+  ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
   retryWorldImport(): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
@@ -537,6 +549,7 @@ export interface IWorldFiles {
 }
 
 export interface IWorldSession extends IWorldFiles {
+  ldrawExportHeader(): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
@@ -577,6 +590,7 @@ export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
 export interface ModelFileInput {
   readonly name: string;
   readonly bytes: Uint8Array;
+  readonly standsInFor?: string;
 }
 
 export type ModelImportNotice = "announce" | "quiet" | "offer";
@@ -723,6 +737,7 @@ interface OpenedReport {
 
 const SAVE: OutcomeAction = { name: "Save", done: "Saved" };
 const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
+const EXPORT_LDRAW: OutcomeAction = { name: "Export as LDraw", done: "Exported" };
 
 function issuesError(issues: ReadonlyArray<Issue>): Error {
   const text = issueText(issues);
@@ -3262,6 +3277,29 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  ldrawExportHeader(): Promise<LdrawExportHeader> {
+    return this.inFileQueue(async () => {
+      const current = this.current;
+      if (!current) throw new Error("no world is open");
+      const edited = this.editedWorld();
+      const imported = this.importedModelCredits(edited.importedCredits());
+      const credits = this.credits.exportText(
+        creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
+      );
+      return { worldName: current.name, disclaimer: this.disclaimer, credits };
+    });
+  }
+
+  ldrawExported({ fileName, failure }: LdrawExportOutcome): void {
+    if (failure !== null) {
+      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(failure), "document");
+      return;
+    }
+    this.reportDone(EXPORT_LDRAW, `${quotedName(this.current?.name ?? "")} to ${fileName}`, [
+      { kind: "added", subject: { kind: SUBJECT.file, id: fileName } },
+    ]);
+  }
+
   private packWorld(): Promise<WorldExport> {
     return this.inFileQueue(async () => {
       await this.saveNow();
@@ -4070,7 +4108,14 @@ export class WorldSession implements IWorldSession {
       known === undefined && this.state.storageError === null
         ? await this.repository.importedFile(sha256)
         : undefined;
-    const candidate = stored ?? { sha256, name: input.name, bytes: input.bytes.slice() };
+    const standsFor =
+      input.standsInFor === undefined ? undefined : this.releaseOffer(input.standsInFor);
+    const candidate = stored ?? {
+      sha256,
+      name: input.name,
+      bytes: input.bytes.slice(),
+      ...(standsFor === undefined ? {} : { number: standsFor }),
+    };
     const file = known ?? this.numberedImport(candidate, await this.storedNumbers([candidate]));
     const chosen = known === undefined ? file : { ...known, name: input.name };
     const placed = await this.savingMeanwhile(() =>
@@ -4086,6 +4131,14 @@ export class WorldSession implements IWorldSession {
       }
     }
     return placed;
+  }
+
+  private releaseOffer(item: string): number | undefined {
+    const sha256 = item.startsWith(IMPORT_REF_PREFIX) ? item.slice(IMPORT_REF_PREFIX.length) : null;
+    if (sha256 === null || !this.unstoredOffers.delete(sha256)) return undefined;
+    const replaced = this.importedFiles.get(sha256);
+    this.importedFiles.delete(sha256);
+    return replaced?.number;
   }
 
   keepModelFile(item: string): void {
