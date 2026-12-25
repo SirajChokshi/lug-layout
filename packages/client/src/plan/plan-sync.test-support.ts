@@ -23,7 +23,8 @@ import {
   reachBands,
   regionContext,
   LABEL_NUMBERED,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
   mmRectFromWorld,
@@ -382,7 +383,6 @@ interface TodaysModel {
 }
 
 class TodaysPlanService {
-  private readonly listeners = new Set<() => void>();
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
@@ -407,11 +407,6 @@ class TodaysPlanService {
   };
 
   constructor(private readonly backend: Recorder) {}
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
 
   snapshot(): PlanSnapshot {
     return this.state;
@@ -565,7 +560,7 @@ class TodaysPlanService {
     const originChunkX = chunkOf(rect.minX);
     const originChunkZ = chunkOf(rect.minZ);
     return this.createPlan({
-      name: lowestFreePlanName(this.state.plans),
+      name: lowestFreeName(PLAN_NOUN, this.state.plans),
       roomWidthMm: mmFromLdu(rect.maxX - originChunkX * CHUNK_LDU),
       roomDepthMm: mmFromLdu(rect.maxZ - originChunkZ * CHUNK_LDU),
       originChunkX,
@@ -748,7 +743,6 @@ class TodaysPlanService {
       ),
     };
     this.draw();
-    for (const listener of this.listeners) listener();
   }
 
   private draw(): void {
