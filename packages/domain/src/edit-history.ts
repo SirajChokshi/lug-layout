@@ -448,11 +448,7 @@ export class EditHistory {
   }
 
   placeConsist(pose: ConsistPose): AppliedEdit {
-    return this.record({
-      ...EMPTY_EDIT,
-      kind: "place",
-      consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
-    });
+    return this.commitConsist("place", { consist: null, to: pose });
   }
 
   replaceConsist(
@@ -460,23 +456,15 @@ export class EditHistory {
     pose: ConsistPose,
     kind: "place" | "move" = "place",
   ): AppliedEdit {
-    const ref = this.ownConsist(consist);
-    if (!ref.handle?.live) throw new Error("consist is not on the layout");
-    return this.record({
-      ...EMPTY_EDIT,
-      kind,
-      consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
-    });
+    return this.commitConsist(kind, { consist, to: pose });
   }
 
   removeConsist(consist: ConsistRef): AppliedEdit {
-    const ref = this.ownConsist(consist);
-    if (!ref.handle?.live) throw new Error("consist is not on the layout");
-    return this.record({
-      ...EMPTY_EDIT,
-      kind: "remove",
-      consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
-    });
+    return this.commitConsist("remove", { consist, to: null });
+  }
+
+  private commitConsist(kind: EditKind, request: ConsistRequest): AppliedEdit {
+    return this.commit(kind, [], NO_TRACK_CHANGE, null, null, null, [request]);
   }
 
   layerEdit(change: LayerChange): AppliedEdit {
@@ -555,7 +543,6 @@ export class EditHistory {
     const locked = lockedLayerOf(this.locks, changes, track);
     if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
     return this.record({
-      ...EMPTY_EDIT,
       kind,
       changes,
       consists: this.consistChanges(consists),
@@ -565,6 +552,7 @@ export class EditHistory {
       event: document?.event ?? null,
       layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
+      ...(leftOut ? { leftOut } : {}),
     });
   }
 
