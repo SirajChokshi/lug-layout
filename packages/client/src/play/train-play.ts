@@ -7,7 +7,7 @@ import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
-import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
+import { memberVehicles as membersVehicles, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -33,6 +33,7 @@ import {
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import {
+  railPartAt,
   trainLabel,
   trainNamed,
   vehicleBoxes,
@@ -252,6 +253,7 @@ interface RunningTrain {
   readonly vehicleLengths: Float64Array;
   readonly halfWidths: Float64Array;
   readonly heights: Float64Array;
+  readonly carried: boolean;
   targetLduPerS: number;
   resumeLduPerS: number;
   blockedBy: number;
@@ -405,21 +407,25 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.yard.rails();
     const placed = this.yard.trains();
     if (!rails || placed.length === 0) throw new Error("the rails changed while Play started");
-    const models = new Set(placed.flatMap((train) => train.members.map(({ model }) => model)));
+    const models = new Set([
+      ...placed.flatMap((train) => train.members.map(({ model }) => model)),
+      ...this.yard.carriers(),
+    ]);
     await this.runningGear.setModels([...models].map((model) => model.gear));
     const consists = placed.map((train) => {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
       const halfWidths: number[] = [];
       const heights: number[] = [];
-      for (const { model, reversed } of train.members) {
+      for (const { model, reversed, only } of train.members) {
         const gear = this.runningGear.effectiveVehicles(model.gear);
-        const memberVehicles = consistVehicles(
+        const memberVehicles = membersVehicles(
           model.model,
           model.name,
           reversed,
-          rails.railPart,
+          only ? railPartAt(rails, train.head.edge) : rails.railPart,
           gear,
+          only,
         );
         const boxes = vehicleBoxes(model, memberVehicles);
         memberVehicles.forEach((vehicle, v) => {
@@ -444,7 +450,19 @@ export class TrainPlay implements ITrainPlay {
     const obstacleModels = this.yard.obstacleModels();
     const obstacles = obstacleModels
       ? await playObstacles({
-          consists,
+          consists: consists.map((consist) => {
+            const carried = consist.train.members.some((member) => member.inside !== undefined);
+            if (!carried) return consist;
+            return {
+              ...consist,
+              vehicles: consist.vehicles.map((vehicle, v) => {
+                const head = rails.railHeadOf(consist.train.edges[v] ?? consist.train.head.edge);
+                return Number.isNaN(head)
+                  ? vehicle
+                  : { ...vehicle, railTopY: vehicle.railTopY + rails.railTopY - head };
+              }),
+            };
+          }),
           rails,
           models: obstacleModels,
           solids: this.catalog.partSolids(),
@@ -483,6 +501,8 @@ export class TrainPlay implements ITrainPlay {
         heights: Float64Array.from(heights),
         members: train.members,
         handle: train.handle,
+        carried: train.members.some((member) => member.inside !== undefined),
+        label: trainLabel(train.members),
         bodies: new ConsistBodies(this.backend, this.vehicleIds, {
           vehicles,
           vehicleModels,
@@ -676,10 +696,10 @@ export class TrainPlay implements ITrainPlay {
     const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
     this.editorCamera.frameFollowed({
       minX: x - half,
-      minY: rails.railTopY,
+      minY: this.railHead(frame.data, layout, train, train.firstVehicle),
       minZ: z - half,
       maxX: x + half,
-      maxY: rails.railTopY,
+      maxY: this.railHead(frame.data, layout, train, train.firstVehicle),
       maxZ: z + half,
     });
   }
@@ -696,7 +716,7 @@ export class TrainPlay implements ITrainPlay {
     if (mode === "follow" || this.editorCamera.snapshot().mode === "plan") {
       this.editorCamera.keepInView(
         this.trainX(frame.data, layout, train),
-        rails.railTopY,
+        this.railHead(frame.data, layout, train, train.firstVehicle),
         this.trainZ(frame.data, layout, train),
         FOLLOW_VIEW_SHARE,
       );
@@ -735,7 +755,8 @@ export class TrainPlay implements ITrainPlay {
       f.headingZ = (noseZ - centreZ) / reach;
     }
     f.noseX = noseX;
-    f.noseY = rails.railTopY + rigidLift(data, at, BODY);
+    f.noseY =
+      this.railHead(data, layout, train, train.firstVehicle + lead) + rigidLift(data, at, BODY);
     f.noseZ = noseZ;
     f.leadLengthLdu = train.vehicleLengths[lead] ?? 0;
     f.leadHeightLdu = train.heights[lead] ?? 0;
@@ -782,7 +803,8 @@ export class TrainPlay implements ITrainPlay {
       const at = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
       this.backend.projectToNdc(
         this.trainX(frame.data, layout, train),
-        rails.railTopY + rigidLift(frame.data, at, BODY),
+        this.railHead(frame.data, layout, train, train.firstVehicle) +
+          rigidLift(frame.data, at, BODY),
         this.trainZ(frame.data, layout, train),
         out,
         t * PROJECTION_FLOATS,
@@ -1005,6 +1027,19 @@ export class TrainPlay implements ITrainPlay {
     }));
   }
 
+  private railHead(
+    data: Float64Array,
+    layout: SimFrameLayout,
+    train: RunningTrain,
+    v: number,
+  ): number {
+    const rails = this.rails;
+    if (!rails) return 0;
+    if (!train.carried) return rails.railTopY;
+    const head = rails.railHeadOf(data[layout.vehicleEdgeStart + v] ?? -1);
+    return Number.isNaN(head) ? rails.railTopY : head;
+  }
+
   private poseVehicles(): void {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
@@ -1020,7 +1055,7 @@ export class TrainPlay implements ITrainPlay {
         const v = train.firstVehicle + k;
         const at = layout.vehiclePoseStart + v * layout.vehiclePoseFloats;
         const off = data[layout.bogiesOffTrackStart + v] ?? 0;
-        const onRails = rails.railTopY - train.bodies.railTopY(k);
+        const onRails = this.railHead(data, layout, train, v) - train.bodies.railTopY(k);
         if (off === 0) {
           train.bodies.onRails(k, data, at, onRails);
           continue;

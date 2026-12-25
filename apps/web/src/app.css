@@ -1473,6 +1473,14 @@ button.world-flag {
   color: var(--status-warn);
 }
 
+.checks-held {
+  margin: 0;
+}
+
+.checks-glance.plan-warnings {
+  color: var(--status-warn);
+}
+
 .plan-unchecked {
   color: var(--status-warn);
   font-style: italic;
@@ -1759,6 +1767,27 @@ button.plan-issue:hover {
   color: var(--text-muted);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
+}
+
+.selection-joins {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-subtle);
+}
+
+.selection-joins[data-joined="true"] {
+  border-left-color: var(--status-ok);
+}
+
+.selection-joins ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
 }
 
 .selection-fields {
