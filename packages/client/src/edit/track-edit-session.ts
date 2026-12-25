@@ -13,6 +13,7 @@ import {
   type LayerTable,
   type TrackArrangement,
   type TrackChange,
+  type TrackPieceAt,
 } from "@brr/domain";
 import {
   PLATE_LDU,
@@ -59,6 +60,7 @@ import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
@@ -125,6 +127,7 @@ export interface TrackPieceView {
   readonly item: string;
   readonly label: string;
   readonly otherBrush: string | null;
+  readonly mixedRails: ReadonlyArray<RailMismatch>;
   readonly resizable: boolean;
   readonly snapped: boolean;
   readonly replaces: number;
@@ -160,6 +163,7 @@ export interface TrackView {
   readonly held: TrackPieceView | null;
   readonly drag: TrackDragView | null;
   readonly extend: TrackExtendView | null;
+  readonly extendMixedRails: ReadonlyArray<RailMismatch>;
   readonly overhangs: number;
   readonly seams: number;
   readonly loops: TrackLoopsView;
@@ -227,6 +231,18 @@ interface TrackEditSample {
   readonly z: number;
 }
 
+export interface KeptTrackPiece {
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly reason: string;
+}
+
+export interface TrackReplacement {
+  readonly change: TrackChange;
+  readonly kept: ReadonlyArray<KeptTrackPiece>;
+}
+
 export interface TrackClickRefusal {
   readonly item: string;
   readonly x: number;
@@ -249,12 +265,21 @@ type LayOrigin =
     }
   | {
       readonly kind: "extension";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly goal: Pose16 | null;
       readonly run: ExtensionRun;
       readonly end: Pose16;
     }
-  | { readonly kind: "loop"; readonly goal: Pose16 }
-  | { readonly kind: "held"; readonly joinsBefore: number };
+  | {
+      readonly kind: "loop";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
+      readonly goal: Pose16;
+    }
+  | {
+      readonly kind: "held";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
+      readonly joinsBefore: number;
+    };
 
 export interface TrackLayRequest {
   readonly change: TrackChange;
@@ -343,6 +368,7 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
+  replacePieces(from: string, to: string): TrackReplacement | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
   edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
@@ -750,6 +776,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
+  private trackExtendMixed: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private trackOverhangs = 0;
   private trackSeams = 0;
   private trackLoops: TrackLoopsView | null = null;
@@ -1396,6 +1423,7 @@ export class TrackEditSession implements ITrackEditSession {
         sample: null,
         origin: {
           kind: "extension",
+          mismatched: plan.mismatched,
           goal: plan.goal,
           run: plan.run,
           end: plan.end,
@@ -1479,7 +1507,7 @@ export class TrackEditSession implements ITrackEditSession {
     return {
       change: plan.change,
       sample: null,
-      origin: { kind: "loop", goal: plan.closure.goal },
+      origin: { kind: "loop", goal: plan.closure.goal, mismatched: plan.mismatched },
     };
   }
 
@@ -1515,7 +1543,15 @@ export class TrackEditSession implements ITrackEditSession {
     );
     return {
       kind: "lay",
-      lay: { change, sample: null, origin: { kind: "held", joinsBefore } },
+      lay: {
+        change,
+        sample: null,
+        origin: {
+          kind: "held",
+          joinsBefore,
+          mismatched: track.heldMixedRails(held.arrangement, snap),
+        },
+      },
     };
   }
 
@@ -1567,6 +1603,33 @@ export class TrackEditSession implements ITrackEditSession {
     };
   }
 
+  replacePieces(from: string, to: string): TrackReplacement | null {
+    const track = this.trackWorld.drawing();
+    if (!track || worldReadOnly(this.worldSession.view())) return null;
+    const laid = this.trackPieceIndex(track, from);
+    const fresh = this.trackPieceIndex(track, to);
+    if (laid === null || fresh === null || laid === fresh) return null;
+    this.trackWorld.ensureObstacles();
+    const label = track.pieceSet.label(fresh);
+    const lift: TrackPieceAt[] = [];
+    const lay: TrackPieceAt[] = [];
+    const kept: KeptTrackPiece[] = [];
+    for (const swap of track.swaps(laid, fresh, (p) => this.lockedOn(p) ?? this.trainBlock(p))) {
+      if (swap.kind === "swap") {
+        lift.push(swap.before);
+        lay.push(swap.after);
+        continue;
+      }
+      const { label: was, xLdu, zLdu } = track.laidPieceView(swap.before.index);
+      const reason =
+        swap.kind === "unmatched"
+          ? `${label} has no pose whose ends land exactly on this piece's ends`
+          : reasonText(swap.block);
+      kept.push({ label: was, x: xLdu, z: zLdu, reason });
+    }
+    return { change: { lift, lay }, kept };
+  }
+
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
@@ -1613,7 +1676,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
-    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
+    this.lastMismatched = origin.mismatched;
     if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
@@ -2168,6 +2231,8 @@ export class TrackEditSession implements ITrackEditSession {
           ? track.pieceByIndex(source.catalogIndex).piece.id
           : blueprintId(source.blueprint, source.system),
       otherBrush: otherBrushText(track, held.arrangement),
+      mixedRails:
+        held.snap === null ? NO_MISMATCHES : track.heldMixedRails(held.arrangement, held.snap),
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
@@ -2208,6 +2273,7 @@ export class TrackEditSession implements ITrackEditSession {
     const unsupported = this.trackWorld.unsupportedCount();
     const drag = track.dragView();
     const extend = this.held ? null : track.extension.view();
+    const extendMixedRails = extend === null ? NO_MISMATCHES : track.extensionMixedRails();
     const loops = track.loops();
     const solve = track.solveStats();
     const lowClearance = this.trackWorld.lowClearanceCount();
@@ -2232,6 +2298,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastMismatched === this.trackMismatched &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
+      extendMixedRails === this.trackExtendMixed &&
       this.shownOverhangs === this.trackOverhangs &&
       this.shownSeams === this.trackSeams &&
       loops === this.trackLoops &&
@@ -2265,6 +2332,7 @@ export class TrackEditSession implements ITrackEditSession {
       held: this.heldView(track),
       drag,
       extend,
+      extendMixedRails,
       overhangs: this.shownOverhangs,
       seams: this.shownSeams,
       loops,
@@ -2314,6 +2382,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackMismatched = this.lastMismatched;
     this.trackDrag = drag;
     this.trackExtend = extend;
+    this.trackExtendMixed = extendMixedRails;
     this.trackOverhangs = this.shownOverhangs;
     this.trackSeams = this.shownSeams;
     this.trackLoops = loops;

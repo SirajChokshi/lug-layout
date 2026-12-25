@@ -1,4 +1,5 @@
 import {
+  checksHeldWarning,
   issueTallyText,
   planVerdict,
   planVerdictText,
@@ -9,7 +10,7 @@ import {
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
@@ -58,9 +59,14 @@ function shortVerdict(verdict: PlanVerdict): string {
   }
 }
 
-function glanceText(plans: IPlanService, outside: number, placed: number): string {
+function glanceText(
+  plans: IPlanService,
+  outside: number,
+  placed: number,
+  heldWarning: string | null,
+): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
-  const parts: string[] = [];
+  const parts: string[] = heldWarning === null ? [] : ["held warning"];
   if (active) parts.push(`${active.name}: ${shortVerdict(planVerdict(plans, active.id))}`);
   if (outside > 0) {
     const where = active ? " outside plans" : "";
@@ -131,6 +137,10 @@ export function LayoutChecks({
   readonly onShowPlan: (planId: string) => void;
 }) {
   usePlanVersion(plans);
+  const heldWarning = useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => checksHeldWarning(editor.snapshot()),
+  );
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
@@ -151,8 +161,15 @@ export function LayoutChecks({
     >
       <summary>
         <h2>Checks</h2>
-        <span className="checks-glance">{glanceText(plans, outside.length, placed)}</span>
+        <span className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}>
+          {glanceText(plans, outside.length, placed, heldWarning)}
+        </span>
       </summary>
+      {heldWarning === null ? null : (
+        <p className="plan-warnings checks-held" data-checks-held={heldWarning}>
+          {heldWarning}
+        </p>
+      )}
       {regions.length === 0 ? (
         <div className="layout-checks-start">
           <button

@@ -9,6 +9,7 @@ import {
   SectionVocabularyFile,
   TablePlane,
   TrackCatalog,
+  type RailRides,
   type PlanOutline,
   type TrackStudSurface,
   type CatalogSourceUse,
@@ -811,6 +812,18 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
   return readDecoded(DerivedTablePlane, derivedPath);
 }
 
+const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
+
+async function rideLibraryRoot(lock: InputLock): Promise<string> {
+  const { extractLibrary, pinnedArchive } = await import("./library/ldraw-library.ts");
+  const archive = pinnedArchive(lock);
+  const directory = catalogSourceDirectory(catalogRoot, archive.name);
+  await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, directory);
+  const extracted = await extractLibrary(join(directory, archive.file), lock, ldrawLibraryRoot);
+  if (extracted.problems.length > 0) throw new Error(extracted.problems.join("; "));
+  return ldrawLibraryRoot;
+}
+
 async function factsCommand(check: boolean): Promise<void> {
   const lock = await readLock(lockPath);
   const palette = await readPalette(palettePath);
@@ -844,6 +857,7 @@ async function factsCommand(check: boolean): Promise<void> {
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
     ldraw: ldrawRoot,
+    rideLibrary: await rideLibraryRoot(lock),
     palette: palettePath,
     primitives: primitiveTablePath,
   });
@@ -1147,14 +1161,15 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     LibraryEndFaces,
     join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces),
   );
+  const gate = await readDecoded(TrackGateReport, join(repoRoot, BUNDLE_DATA_FILES.trackGate));
   const bundledCatalog = {
     n: catalog["n"],
     pieces: catalog["pieces"],
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
+    railRides: railRidesOf(gate),
   };
-  const gate = await readDecoded(TrackGateReport, join(repoRoot, BUNDLE_DATA_FILES.trackGate));
   const trackGate = {
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
@@ -1171,7 +1186,23 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
   );
 }
 
-const TrackGateReport = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
+const TrackGateReport = v.object({
+  pool: v.object({ railway: v.array(v.string()) }),
+  parts: v.array(
+    v.object({
+      part: v.string(),
+      ends: v.array(v.object({ libraryRiders: v.array(v.string()) })),
+    }),
+  ),
+});
+
+function railRidesOf(gate: v.InferOutput<typeof TrackGateReport>): RailRides[] {
+  return gate.parts.flatMap(({ part, ends }) =>
+    ends.some((end) => end.libraryRiders.length > 0)
+      ? [{ railPart: part, ends: ends.map((end) => end.libraryRiders.toSorted()) }]
+      : [],
+  );
+}
 const WHEELSET_MARK = "#";
 
 function railwayWheelset(entry: string): { readonly part: string; readonly wheelset: number } {
