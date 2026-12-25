@@ -11,12 +11,8 @@ mod values;
 
 pub use document::*;
 pub use format::{Format, NEWEST_FORMAT};
-pub use layers::{
-    AreaLayerReader, BrickLayerReader, GridLayerReader, LayerContext, LayerRead, LayerReader,
-    Reference, RulerLayerReader, TextLayerReader,
-};
 pub use node::{FromNode, Node};
-pub use reader::BlueBrickReader;
+pub use reader::read_bbm;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlueBrickError {
@@ -55,8 +51,4 @@ impl std::fmt::Display for BlueBrickError {
             }
         }
     }
-}
-
-pub fn read_bbm(bytes: &[u8]) -> Result<BlueBrickMap, BlueBrickError> {
-    BlueBrickReader::default().read(bytes)
 }

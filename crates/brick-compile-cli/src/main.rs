@@ -14,14 +14,15 @@ use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
 use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
-use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
+use brick_compile_cli::errata::OmrErratum;
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
-    acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
+    acknowledged_not_drawn, collect, palette_model, read_errata, third_party_parts, FsLibrary,
+    ThirdPartyInputs,
 };
 use brick_compile_cli::{
-    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+    read_json, read_section_vocabulary, stem, strings, verified_patch_paths, Flags, LazyLibrary,
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
@@ -69,45 +70,39 @@ struct Args {
     out: PathBuf,
     lod: Lod,
     cover_cache: Option<PathBuf>,
-    third_party: Option<PathBuf>,
-    third_party_root: Option<PathBuf>,
-    track_catalog: Option<PathBuf>,
+    third_party: PathBuf,
+    third_party_root: PathBuf,
+    track_catalog: PathBuf,
     part_roles: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut values: HashMap<String, String> = HashMap::new();
-    let mut raw = std::env::args().skip(1);
-    while let Some(flag) = raw.next() {
-        let value = raw.next().ok_or(format!("missing value for {flag}"))?;
-        values.insert(flag, value);
-    }
-    let take = |key: &str| values.get(key).cloned().ok_or(format!("missing {key}"));
-    let lod = match values.get("--lod").map(String::as_str) {
+    let flags = Flags::read()?;
+    let lod = match flags.optional("--lod") {
         None | Some("standard") => Lod::Standard,
         Some("low") => Lod::Low,
         Some("far") => Lod::Far,
         Some(other) => return Err(format!("unknown --lod {other}")),
     };
     Ok(Args {
-        ldraw: take("--ldraw")?.into(),
-        fixtures: take("--fixtures")?.into(),
-        omr: take("--omr")?.into(),
-        omr_errata: take("--omr-errata")?.into(),
-        geometry: take("--geometry")?.into(),
-        palette: take("--palette")?.into(),
-        primitives: take("--primitives")?.into(),
-        inferred: take("--inferred")?.into(),
-        vocabulary: take("--vocabulary")?.into(),
-        shadow: take("--shadow")?.into(),
-        patches: take("--patches")?.into(),
-        out: take("--out")?.into(),
-        cover_cache: values.get("--cover-cache").map(PathBuf::from),
+        ldraw: flags.path("--ldraw")?,
+        fixtures: flags.path("--fixtures")?,
+        omr: flags.path("--omr")?,
+        omr_errata: flags.path("--omr-errata")?,
+        geometry: flags.path("--geometry")?,
+        palette: flags.path("--palette")?,
+        primitives: flags.path("--primitives")?,
+        inferred: flags.path("--inferred")?,
+        vocabulary: flags.path("--vocabulary")?,
+        shadow: flags.path("--shadow")?,
+        patches: flags.path("--patches")?,
+        out: flags.path("--out")?,
+        cover_cache: flags.optional("--cover-cache").map(PathBuf::from),
         lod,
-        third_party: values.get("--third-party").map(PathBuf::from),
-        third_party_root: values.get("--third-party-root").map(PathBuf::from),
-        track_catalog: values.get("--track-catalog").map(PathBuf::from),
-        part_roles: take("--part-roles")?.into(),
+        third_party: flags.path("--third-party")?,
+        third_party_root: flags.path("--third-party-root")?,
+        track_catalog: flags.path("--track-catalog")?,
+        part_roles: flags.path("--part-roles")?,
     })
 }
 
@@ -580,12 +575,9 @@ fn connector_records<L: Library, S: Library>(
 }
 
 fn derived_track_parts(
-    catalog: &Option<PathBuf>,
+    catalog: &Path,
     palette_parts: &[Value],
 ) -> Result<BTreeSet<String>, String> {
-    let Some(catalog) = catalog else {
-        return Ok(BTreeSet::new());
-    };
     let prefix = format!("{LDRAW_NAMESPACE}:");
     let track: BTreeSet<String> = read_json(catalog)?["pieces"]
         .as_array()
@@ -654,44 +646,21 @@ fn run(args: &Args) -> Result<(), String> {
     let mut files = HashMap::new();
     collect(&args.ldraw, &args.ldraw, &mut files).map_err(|e| e.to_string())?;
     let third_party = third_party_parts(
-        match (
-            &args.third_party,
-            &args.third_party_root,
-            &args.track_catalog,
-        ) {
-            (Some(config), Some(root), Some(catalog)) => Some(ThirdPartyInputs {
-                config,
-                root,
-                catalog,
-            }),
-            _ => None,
+        ThirdPartyInputs {
+            config: &args.third_party,
+            root: &args.third_party_root,
+            catalog: &args.track_catalog,
         },
         &mut files,
     )?;
     let mut library = FsLibrary { files };
-    let palette: Value = serde_json::from_slice(
-        &fs::read(&args.palette).map_err(|e| format!("{}: {e}", args.palette.display()))?,
-    )
-    .map_err(|e| e.to_string())?;
-    let unofficial_allowlist: Vec<String> = palette["unofficialAllowlist"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let primitive_table: Value = serde_json::from_slice(
-        &fs::read(&args.primitives).map_err(|e| format!("{}: {e}", args.primitives.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", args.primitives.display()))?;
+    let palette = read_json(&args.palette)?;
+    let unofficial_allowlist = strings(&palette, "unofficialAllowlist")?;
+    let primitive_table = read_json(&args.primitives)?;
     let technic = TechnicPrimitives::from_table(&primitive_table)?;
     let stud_primitives = stud_primitives_from_table(&primitive_table)?;
     let section_vocabulary = read_section_vocabulary(&args.vocabulary)?;
-    let inferred: Value = serde_json::from_slice(
-        &fs::read(&args.inferred).map_err(|e| format!("{}: {e}", args.inferred.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", args.inferred.display()))?;
+    let inferred = read_json(&args.inferred)?;
     let probe_part = inferred["cavityProbe"].as_str().ok_or(format!(
         "{}: cavityProbe must be a part path",
         args.inferred.display()
@@ -703,11 +672,6 @@ fn run(args: &Args) -> Result<(), String> {
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
     };
-    let compiler = json!({
-        "unofficialAllowlist": unofficial_allowlist,
-        "primitives": primitive_table,
-        "cavityProbe": probe_part,
-    });
     let mut part_options = CompileOptions {
         lod: args.lod,
         stud_primitives: stud_primitives.clone(),
@@ -720,36 +684,28 @@ fn run(args: &Args) -> Result<(), String> {
         .source(LDCONFIG)
         .ok_or("LDConfig.ldr is missing from the LDraw library")?
         .to_string();
-    let geometry: Value = serde_json::from_slice(
-        &fs::read(&args.geometry).map_err(|e| format!("{}: {e}", args.geometry.display()))?,
-    )
-    .map_err(|e| e.to_string())?;
+    let geometry = read_json(&args.geometry)?;
+    let rail_texts = rail_head_texts(&geometry)?;
+    let compiler = json!({
+        "unofficialAllowlist": unofficial_allowlist,
+        "primitives": primitive_table,
+        "cavityProbe": probe_part,
+        "vehicles": {
+            "railHeads": rail_texts
+                .iter()
+                .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer, "tightestCurveLdu": rail.tightest_curve }))
+                .collect::<Vec<_>>(),
+        },
+    });
     let table_depth = geometry["tablePlane"]["depthBelowTopLdu"]
         .as_f64()
         .ok_or("geometry.tablePlane.depthBelowTopLdu must be a number")?;
     let mut unofficial_allowlist = unofficial_allowlist;
+    let errata = read_errata(&args.omr_errata)?;
     for entry in palette["models"].as_array().cloned().unwrap_or_default() {
-        let (Some(name), Some(file)) = (entry["name"].as_str(), entry["file"].as_str()) else {
-            continue;
-        };
-        let root = match entry["origin"].as_str() {
-            Some("omr") => &args.omr,
-            Some("generated") => &args.fixtures,
-            _ => continue,
-        };
-        let Ok(source) = fs::read(root.join(file)) else {
-            continue;
-        };
-        let pinned = PinnedModel {
-            name,
-            file,
-            sha256: entry["sha256"].as_str().unwrap_or_default(),
-        };
-        let errata = read_errata(&args.omr_errata)?;
-        let (text, _) = apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
-            .map_err(|e| format!("{name}: {e}"))?;
+        let model = palette_model(&entry, &args.omr, &args.fixtures, &errata)?;
         for (section, part) in
-            brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors())
+            brick_ldraw::model::path_sources(&model.text, brick_compile_cli::flexible_donors())
         {
             let official = official_reference(&section);
             let path = format!("parts/{}", official.replace('\\', "/"));
@@ -771,12 +727,7 @@ fn run(args: &Args) -> Result<(), String> {
 
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let patch_manifest_path = args.patches.join(PATCH_MANIFEST);
-    let patch_manifest: Value = serde_json::from_slice(
-        &fs::read(&patch_manifest_path)
-            .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?;
+    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
     let verified = verified_patch_paths(&patch_manifest);
     let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
@@ -865,65 +816,16 @@ fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    let rail_texts = rail_head_texts(&geometry)?;
     let rails = rail_heads(&rail_texts)?;
-    let mut compiler = compiler;
-    if let Some(entry) = compiler.as_object_mut() {
-        entry.insert(
-            "vehicles".into(),
-            json!({
-                "railHeads": rail_texts
-                    .iter()
-                    .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer, "tightestCurveLdu": rail.tightest_curve }))
-                    .collect::<Vec<_>>(),
-            }),
-        );
-    }
-    let ldconfig_colours = library
-        .source(LDCONFIG)
-        .map(parse_ldconfig)
-        .unwrap_or_default();
-    if ldconfig_colours.is_empty() {
+    if parse_ldconfig(&ldconfig).is_empty() {
         return Err("LDConfig.ldr is missing or has no !COLOUR lines".into());
     }
 
-    let errata = read_errata(&args.omr_errata)?;
     let mut models = Vec::new();
     for entry in palette["models"].as_array().cloned().unwrap_or_default() {
-        let name = entry["name"]
-            .as_str()
-            .ok_or("model name must be a string")?;
-        let file = entry["file"]
-            .as_str()
-            .ok_or("model file must be a string")?;
-        let (root, options) = match entry["origin"].as_str() {
-            Some("omr") => (
-                &args.omr,
-                BakeOptions {
-                    omr_authoring_identification: true,
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
-                    ..BakeOptions::default()
-                },
-            ),
-            Some("generated") => (
-                &args.fixtures,
-                BakeOptions {
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
-                    ..BakeOptions::default()
-                },
-            ),
-            other => return Err(format!("{file}: unknown model origin {other:?}")),
-        };
-        let path = root.join(file);
-        let source = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let pinned = PinnedModel {
-            name,
-            file,
-            sha256: entry["sha256"].as_str().unwrap_or_default(),
-        };
-        let (text, applied_errata) =
-            apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
-                .map_err(|e| format!("{name}: {e}"))?;
+        let model = palette_model(&entry, &args.omr, &args.fixtures, &errata)?;
+        let (name, file, options) = (model.name, model.file, model.options);
+        let (text, applied_errata) = (model.text, model.errata);
         let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
         let paths = brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors());
         let acknowledged = acknowledged_not_drawn(&entry, file)?;

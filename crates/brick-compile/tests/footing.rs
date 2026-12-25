@@ -1,14 +1,15 @@
 mod common;
+#[path = "support/geometry.rs"]
+mod geometry;
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::bake_model;
 use brick_solid::cover::{CoverShard, ModelCells, EMPTY_COLUMN};
 use common::fixture_library;
+use geometry::table_depth;
 
 const NEAR_STRAIGHT: usize = 0;
 const FAR_STRAIGHT: usize = 1;
@@ -49,17 +50,6 @@ const SIGNAL_BOX_MODULE: &str = "0 My signal box module
 1 72 0 -56 -180 1 0 0 0 1 0 0 0 1 3020.dat
 1 14 30 -64 -190 1 0 0 0 1 0 0 0 1 3024.dat
 ";
-
-fn table_depth() -> f64 {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
-    let geometry: serde_json::Value =
-        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
-            .expect("geometry facts are JSON");
-    geometry["tablePlane"]["depthBelowTopLdu"]
-        .as_f64()
-        .expect("geometry facts record the table plane depth")
-}
 
 fn baked_cells(source: &str) -> ModelCells {
     let library = fixture_library();

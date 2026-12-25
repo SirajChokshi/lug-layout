@@ -2,7 +2,7 @@ use brick_compile::record::RECORD_MAGIC;
 use serde_json::{json, Value};
 
 use super::harness::{
-    face_segments, stud_primitives, table_depth, words, Compiler, Face, Records, Reply,
+    bake_request, compile_request, face_segments, refused, words, Compiler, Face, Records, Reply,
 };
 
 const BRICK: &str = "3001.dat";
@@ -15,15 +15,7 @@ const INSTANCES: usize = 3;
 const DISTINCT_PARTS: u64 = 2;
 
 fn bake(extra: &Value) -> Value {
-    let mut request = json!({
-        "op": "bake",
-        "studPrimitives": stud_primitives(),
-        "unofficialAllowlist": [],
-        "colors": [],
-        "tableDepthLdu": table_depth(),
-        "vehicles": null,
-        "shard": null,
-    });
+    let mut request = bake_request();
     for (key, value) in extra.as_object().expect("extra fields") {
         request[key] = value.clone();
     }
@@ -67,28 +59,9 @@ fn baked(reply: &Reply) -> &Reply {
     reply
 }
 
-fn refused(reply: &Reply, expected: &str) {
-    assert_eq!(reply.status(), "error", "{expected}: {}", reply.header);
-    assert!(reply.message().contains(expected), "{}", reply.message());
-}
-
 fn compiled_records(compiler: &mut Compiler) -> Vec<Vec<u8>> {
-    let request = json!({
-        "op": "compile",
-        "lod": "standard",
-        "studPrimitives": stud_primitives(),
-        "unofficialAllowlist": [],
-        "connectors": {
-            "primitives": null,
-            "sectionVocabulary": { "sizes": [], "lengths": [] },
-            "cavityProbe": "stud.dat",
-            "infer": [],
-            "shadowPatchManifest": null,
-        },
-        "parts": [BRICK, SLOPE],
-        "inlineChecks": [],
-        "records": true,
-    });
+    let mut request = compile_request(&[BRICK, SLOPE]);
+    request["records"] = json!(true);
     let reply = compiler.served(&request, &[("source", Vec::new())], None);
     assert_eq!(reply.status(), "compiled", "{}", reply.header);
     reply.header["parts"]
@@ -137,9 +110,14 @@ fn bake_records_are_shelved_under_their_key_and_a_reference_never_sent_is_refuse
     assert_eq!(baked(&from_shelf).count("recordedParts"), DISTINCT_PARTS);
     refused(
         &after_new_key,
+        "a key without records",
         "the bake record for 3001.dat was never sent",
     );
-    refused(&after_bad_record, "bake record for 3001.dat");
+    refused(
+        &after_bad_record,
+        "a truncated record",
+        "bake record for 3001.dat",
+    );
 }
 
 fn in_another_format(record: &[u8]) -> Vec<u8> {
@@ -287,12 +265,7 @@ fn connector_face_segments_are_all_or_nothing_and_each_malformed_column_is_refus
     );
     for (case, segments, expected) in cases {
         let reply = compiler.call(&request, &model(segments), None);
-        assert_eq!(reply.status(), "error", "{case}: {}", reply.header);
-        assert!(
-            reply.message().contains(expected),
-            "{case}: {}",
-            reply.message()
-        );
+        refused(&reply, case, expected);
     }
 }
 
@@ -336,12 +309,7 @@ fn bake_inputs_that_do_not_fit_the_model_are_refused() {
     baked(&whole);
     for (case, request, segments, expected) in cases {
         let reply = compiler.call(&request, segments, None);
-        assert_eq!(reply.status(), "error", "{case}: {}", reply.header);
-        assert!(
-            reply.message().contains(expected),
-            "{case}: {}",
-            reply.message()
-        );
+        refused(&reply, case, expected);
     }
 }
 

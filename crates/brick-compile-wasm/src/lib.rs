@@ -17,8 +17,6 @@ use std::cell::RefCell;
 
 use session::Session;
 
-const PROTOCOL: u32 = wire::protocol::VERSION;
-
 thread_local! {
     static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static RESPONSE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -51,7 +49,7 @@ mod host {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn brr_protocol() -> u32 {
-    PROTOCOL
+    wire::protocol::VERSION
 }
 
 #[allow(unsafe_code)]

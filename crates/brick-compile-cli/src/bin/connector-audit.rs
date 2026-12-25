@@ -228,10 +228,6 @@ fn tube_receptor(at: &Affine, faces: &[MatingFace]) -> Option<Source> {
     faces.iter().find(|f| on_tube_axis(at, f)).map(|f| f.source)
 }
 
-fn sections_key(connector: &Connector) -> String {
-    shape_key(&connector.shape)
-}
-
 fn shape_key(shape: &Shape) -> String {
     match shape {
         Shape::Cylinder {
@@ -792,14 +788,6 @@ impl HeldTwice {
     }
 }
 
-#[derive(Default)]
-struct Tally {
-    parts: usize,
-    with_connectors: usize,
-    with_female: usize,
-    examples_without: Vec<String>,
-}
-
 fn table(rows: BTreeMap<String, usize>) -> Value {
     let mut rows: Vec<(String, usize)> = rows.into_iter().collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -902,7 +890,7 @@ fn run() -> Result<(), String> {
                         "anchor": anchor,
                         "face": face.origin,
                         "axis": face.axis,
-                        "connector": sections_key(connector),
+                        "connector": shape_key(&connector.shape),
                         "tier1": holder(Some(Source::Shadow)),
                         "anyTier": holder(None),
                     }));
@@ -992,7 +980,6 @@ fn run() -> Result<(), String> {
     let mut issue_examples: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut checks: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
     let mut misses: Vec<Value> = Vec::new();
-    let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
     let mut completed: Vec<Value> = Vec::new();
     let mut completed_count = 0usize;
     let mut cross = [0usize; 2];
@@ -1071,7 +1058,7 @@ fn run() -> Result<(), String> {
                         "part": part,
                         "title": title,
                         "tier": source_key(connector.source),
-                        "connector": sections_key(connector),
+                        "connector": shape_key(&connector.shape),
                         "at": translation(&connector.placement),
                     }));
                 }
@@ -1096,7 +1083,7 @@ fn run() -> Result<(), String> {
                 ))
                 .or_default() += n;
             if connector.source == Source::Primitive {
-                *tier2_shapes.entry(sections_key(connector)).or_default() += n;
+                *tier2_shapes.entry(shape_key(&connector.shape)).or_default() += n;
             }
         }
         for issue in &extraction.issues {
@@ -1122,18 +1109,6 @@ fn run() -> Result<(), String> {
             if examples.len() < EXAMPLES && !examples.contains(part) {
                 examples.push(part.clone());
             }
-        }
-        let tally = tallies.entry(category(&title)).or_default();
-        tally.parts += 1;
-        tally.with_connectors += usize::from(!extraction.connectors.is_empty());
-        tally.with_female += usize::from(
-            extraction
-                .connectors
-                .iter()
-                .any(|c| gender_of(c) == Some(Gender::Female)),
-        );
-        if extraction.connectors.is_empty() && tally.examples_without.len() < EXAMPLES {
-            tally.examples_without.push(part.clone());
         }
         let started_tier4 = Instant::now();
         let inference = tier4_alone.infer(&path);
@@ -1426,7 +1401,7 @@ fn run() -> Result<(), String> {
                     cross_misses.push(json!({
                         "part": part,
                         "title": title,
-                        "tier2": sections_key(candidate),
+                        "tier2": shape_key(&candidate.shape),
                         "at": translation(&candidate.placement),
                     }));
                 }
@@ -1536,13 +1511,6 @@ fn run() -> Result<(), String> {
         },
         "checks": checks.iter().map(|(k, v)| json!({ "check": k, "features": v[0], "agree": v[1] })).collect::<Vec<_>>(),
         "checkMisses": misses,
-        "byCategory": tallies.iter().map(|(k, t)| json!({
-            "category": k,
-            "parts": t.parts,
-            "withConnectors": t.with_connectors,
-            "withFemale": t.with_female,
-            "examplesWithout": t.examples_without,
-        })).collect::<Vec<_>>(),
         "issues": table(by_issue),
         "issueExamples": issue_examples,
         "timingMs": {

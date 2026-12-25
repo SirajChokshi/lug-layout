@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,15 +8,13 @@ use brick_compile::track_gate::{outward_heads, railway_rides, EndRefusal, HeadBa
 use brick_compile::vehicle::wheelset_rides;
 use brick_compile::wheelset::wheelsets;
 use brick_compile::{compile_part, CompileOptions};
-use brick_compile_cli::LazyLibrary;
+use brick_compile_cli::{library_parts, read_json, DirectoryLibrary, Flags, LazyLibrary};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::Lod;
 use brick_math::exact::ExactRational;
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";
-const PART_FOLDER: &str = "parts";
-const PART_EXTENSION: &str = "dat";
 
 struct Args {
     ldraw: PathBuf,
@@ -58,44 +55,15 @@ impl Pool {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut values: HashMap<String, String> = HashMap::new();
-    let mut tokens = std::env::args().skip(1);
-    while let Some(flag) = tokens.next() {
-        let value = tokens.next().ok_or(format!("{flag} needs a value"))?;
-        values.insert(flag, value);
-    }
-    let path = |flag: &str| {
-        values
-            .get(flag)
-            .map(PathBuf::from)
-            .ok_or(format!("track-gate needs {flag}"))
-    };
+    let flags = Flags::read()?;
     Ok(Args {
-        ldraw: path("--ldraw")?,
-        ride_library: path("--ride-library")?,
-        palette: path("--palette")?,
-        primitives: path("--primitives")?,
-        candidates: path("--candidates")?,
-        out: path("--out")?,
+        ldraw: flags.path("--ldraw")?,
+        ride_library: flags.path("--ride-library")?,
+        palette: flags.path("--palette")?,
+        primitives: flags.path("--primitives")?,
+        candidates: flags.path("--candidates")?,
+        out: flags.path("--out")?,
     })
-}
-
-fn read_json(path: &Path) -> Result<Value, String> {
-    serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn library_parts(root: &Path) -> Result<Vec<String>, String> {
-    let folder = root.join(PART_FOLDER);
-    let mut parts: Vec<String> = fs::read_dir(&folder)
-        .map_err(|e| format!("{}: {e}", folder.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == PART_EXTENSION))
-        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
-        .collect();
-    parts.sort();
-    Ok(parts)
 }
 
 fn part_id(file: &str) -> String {
@@ -177,7 +145,7 @@ fn ride(
         technic: TechnicPrimitives::from_table(&table)?,
         rolling_mode: RollingMode::ReadBy(roundness),
     };
-    let files = library_parts(root)?;
+    let files = library_parts(&DirectoryLibrary::new(root)?);
     let shards = thread::available_parallelism().map_or(1, usize::from);
     let chunk = files.len().div_ceil(shards).max(1);
     thread::scope(|scope| {

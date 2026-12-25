@@ -35,7 +35,6 @@
     "vehicle-schema:check": "cargo run --quiet -p brick-compile-cli --bin vehicle-schema -- --check packages/schema/src/bundle/vehicle.generated.ts"
   },
   "devDependencies": {
-    "@brr/oxlint-plugin": "workspace:*",
     "@swc/core": "1.16.22",
     "dependency-cruiser": "18.7.2",
     "oxfmt": "0.78.0",

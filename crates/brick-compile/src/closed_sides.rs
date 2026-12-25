@@ -29,7 +29,7 @@ struct Rectangle {
     v1: i64,
 }
 
-fn scaled(ldu: f32) -> f64 {
+pub(crate) fn scaled(ldu: f32) -> f64 {
     f64::from(ldu) * f64::from(SIXTEENTHS_PER_LDU)
 }
 
@@ -278,10 +278,6 @@ mod tests {
         wall_z(20.0, -40.0, 40.0, -24.0, 0.0)
     }
 
-    fn mesh(faces: &[Vec<Triangle>]) -> Vec<Triangle> {
-        faces.concat()
-    }
-
     #[test]
     fn finds_a_brick_s_four_walls_closed_over_its_whole_height_however_each_wall_is_cut() {
         let fanned_front = vec![
@@ -294,13 +290,13 @@ mod tests {
             [[40.0, 0.0, 20.0], [-40.0, 0.0, 20.0], [0.0, -12.0, 20.0]],
             [[-40.0, 0.0, 20.0], [-40.0, -24.0, 20.0], [0.0, -12.0, 20.0]],
         ];
-        let overlapping_back = mesh(&[back(), wall_z(-20.0, -10.0, 30.0, -20.0, -4.0)]);
+        let overlapping_back = [back(), wall_z(-20.0, -10.0, 30.0, -20.0, -4.0)].concat();
         assert!(sides_closed(
-            &mesh(&[left(), right(), back(), front()]),
+            &[left(), right(), back(), front()].concat(),
             &BRICK
         ));
         assert!(sides_closed(
-            &mesh(&[left(), right(), overlapping_back, fanned_front]),
+            &[left(), right(), overlapping_back, fanned_front].concat(),
             &BRICK
         ));
     }
@@ -309,14 +305,15 @@ mod tests {
     fn finds_the_walls_open_where_one_is_missing_short_pierced_slit_set_back_or_off_the_sixteenths()
     {
         let open = [
-            mesh(&[left(), right(), back()]),
-            mesh(&[
+            [left(), right(), back()].concat(),
+            [
                 left(),
                 right(),
                 back(),
                 wall_z(20.0, -40.0, 40.0, -16.0, 0.0),
-            ]),
-            mesh(&[
+            ]
+            .concat(),
+            [
                 left(),
                 right(),
                 back(),
@@ -324,8 +321,9 @@ mod tests {
                 wall_z(20.0, 10.0, 40.0, -24.0, 0.0),
                 wall_z(20.0, -10.0, 10.0, -24.0, -20.0),
                 wall_z(20.0, -10.0, 10.0, -4.0, 0.0),
-            ]),
-            mesh(&[
+            ]
+            .concat(),
+            [
                 left(),
                 right(),
                 back(),
@@ -338,19 +336,22 @@ mod tests {
                     ],
                 ],
                 wall_z(20.0, -10.0, 30.0, -20.0, -4.0),
-            ]),
-            mesh(&[
+            ]
+            .concat(),
+            [
                 left(),
                 right(),
                 back(),
                 wall_z(19.0, -40.0, 40.0, -24.0, 0.0),
-            ]),
-            mesh(&[
+            ]
+            .concat(),
+            [
                 left(),
                 right(),
                 back(),
                 wall_z(20.0, -40.0, 40.0, -24.0, 0.1),
-            ]),
+            ]
+            .concat(),
         ];
         for walls in open {
             assert!(!sides_closed(&walls, &BRICK));

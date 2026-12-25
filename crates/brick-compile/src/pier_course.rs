@@ -1,4 +1,4 @@
-use crate::closed_sides::{sides_closed, SixteenthBox, Triangle};
+use crate::closed_sides::{scaled, sides_closed, SixteenthBox, Triangle};
 use brick_connect::constants::axis;
 use brick_connect::{Gender, Mate, MatingFace, SnapShape};
 use brick_extract::PartRecords;
@@ -143,10 +143,6 @@ impl Grid {
     }
 }
 
-fn scaled(ldu: f32) -> f64 {
-    f64::from(ldu) * f64::from(SIXTEENTHS_PER_LDU)
-}
-
 fn bounds_are_grid(mesh: &Mesh, grid: &Grid, top: i64, bottom: i64) -> bool {
     let Some([min, max]) = mesh.bounds() else {
         return false;
@@ -179,10 +175,6 @@ fn distinct_shapes<'f>(faces: impl Iterator<Item = &'f Face>) -> Vec<SnapShape> 
         }
     }
     shapes
-}
-
-fn as_f32_sixteenths(value: f64) -> f64 {
-    f64::from(value as f32) * f64::from(SIXTEENTHS_PER_LDU)
 }
 
 fn studs_fill_top(grid: &Grid, top: i64, studs: &[StudReference]) -> bool {
@@ -254,8 +246,8 @@ fn upright_studs_at(top: i64, studs: &[StudReference]) -> impl Iterator<Item = [
     studs.iter().filter_map(move |stud| {
         let m = &stud.matrix.m;
         let upright = m[STUD_X_UP] == 0.0 && m[STUD_Z_UP] == 0.0 && m[STUD_Y_UP] > 0.0;
-        (upright && as_f32_sixteenths(m[STUD_Y]) == top as f64)
-            .then(|| [as_f32_sixteenths(m[STUD_X]), as_f32_sixteenths(m[STUD_Z])])
+        (upright && scaled(m[STUD_Y] as f32) == top as f64)
+            .then(|| [scaled(m[STUD_X] as f32), scaled(m[STUD_Z] as f32)])
     })
 }
 

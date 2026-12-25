@@ -14,9 +14,6 @@ use crate::reply::InferredRecords;
 use crate::request::ConnectorInputs;
 use crate::wire;
 
-const SHADOW_NAMESPACE: &str = wire::namespace::SHADOW;
-const SHADOW_PATCH_NAMESPACE: &str = wire::namespace::SHADOW_PATCH;
-
 struct Namespaced<'l, L: Library> {
     library: &'l L,
     namespace: &'static str,
@@ -80,11 +77,11 @@ impl<'r> ConnectorInference<'r> {
             .ok_or("inferring connectors needs the shadow patch manifest")?;
         let shadow = Namespaced {
             library,
-            namespace: SHADOW_NAMESPACE,
+            namespace: wire::namespace::SHADOW,
         };
         let patches = Namespaced {
             library,
-            namespace: SHADOW_PATCH_NAMESPACE,
+            namespace: wire::namespace::SHADOW_PATCH,
         };
         let mut extractor = ConnectorExtractor::new(
             ShadowSnaps::new(library, &shadow).patched(ShadowPatches {
