@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 64;
+export const LAYOUT_PROTOCOL = 65;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -975,6 +975,7 @@ export interface LayoutExports {
   readonly brr_layout_slanted_settle: Call;
   readonly brr_layout_volumes_item: Call;
   readonly brr_layout_volumes_add: Call;
+  readonly brr_layout_volumes_recheck: Call;
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
   readonly brr_layout_tile_align: Call;
@@ -1173,6 +1174,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_body_unload",
   "brr_layout_volumes_item",
   "brr_layout_volumes_add",
+  "brr_layout_volumes_recheck",
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
   "brr_layout_tile_align",
@@ -1358,6 +1360,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload"),
     brr_layout_volumes_item: take("brr_layout_volumes_item"),
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
+    brr_layout_volumes_recheck: take("brr_layout_volumes_recheck"),
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
     brr_layout_tile_align: take("brr_layout_tile_align"),
@@ -5652,6 +5655,12 @@ export class LayoutKernel {
         item,
       ),
     );
+  }
+
+  volumesRecheck(world: number, owner: number): Int32Array {
+    const count = this.volumes(this.exports.brr_layout_volumes_recheck(world, owner));
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    return this.memoryInts().slice(at, at + count);
   }
 
   volumesRemove(world: number, owner: number): void {
