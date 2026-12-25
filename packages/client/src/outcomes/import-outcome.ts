@@ -100,6 +100,12 @@ export function importSkips(
       count: 1,
     });
   }
+  for (const line of report.damagedLines) {
+    list.share(REASON.damagedLine, {
+      subject: { kind: SUBJECT.modelLine, id: `line ${line}`, name: `line ${line}` },
+      count: 1,
+    });
+  }
   for (const part of report.parts) {
     const why = partReason(part);
     if (why === null || part.instances === 0) continue;
