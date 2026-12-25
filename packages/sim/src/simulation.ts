@@ -339,10 +339,6 @@ export class Simulation {
     this.writePoses(out, 0, null, 0);
   }
 
-  writeCoupledVehiclePoses(out: Float64Array, start: number): void {
-    this.writePoses(null, 0, out, start);
-  }
-
   writePoses(
     pivots: Float64Array | null,
     pivotStart: number,

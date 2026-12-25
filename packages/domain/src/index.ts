@@ -169,13 +169,7 @@ export {
 export { pierCourses } from "./track/pier-courses.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
-export {
-  NO_EDGE,
-  NO_END,
-  NO_SWITCH,
-  TrackGraph,
-  type GraphMembers,
-} from "./track/track-graph.ts";
+export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph, type GraphMembers } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
@@ -220,12 +214,7 @@ export {
   MixedPowerLoops,
   NO_MIXED_POWER_LOOPS,
 } from "./track/mixed-power-loops.ts";
-export {
-  RAILS_POWERED,
-  RAILS_UNKNOWN,
-  RAILS_UNPOWERED,
-  pieceRails,
-} from "./track/track-power.ts";
+export { RAILS_POWERED, RAILS_UNKNOWN, RAILS_UNPOWERED, pieceRails } from "./track/track-power.ts";
 export { SidingEndFinder } from "./track/siding-ends.ts";
 export {
   NEAR_MISS_RADIUS_LDU,
@@ -504,8 +493,6 @@ export {
   type ResolvedLine,
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
-export {
-} from "./bom/set-match.ts";
 export { RealSetInputs } from "./bom/real-set-inputs.ts";
 export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
 export {
@@ -611,6 +598,8 @@ export {
 } from "./connect/kernel-rest-faces.ts";
 export {
   ENVELOPE_BOX_FLOATS,
+  ENVELOPE_SEGMENT_FLOATS,
+  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
@@ -652,6 +641,8 @@ export {
   stagedShapeWords,
   type FaceColumns,
   type KernelShapes,
+  type StagedShapeCounts,
+  type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
   type LayoutPluginInfo,
@@ -691,11 +682,7 @@ export {
 export { KernelTrackNetwork } from "./track/kernel-track-network.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
-export {
-  hasTechnicHole,
-  modelTechnic,
-  type TechnicSet,
-} from "./technic-fit.ts";
+export { hasTechnicHole, modelTechnic, type TechnicSet } from "./technic-fit.ts";
 export {
   NO_OVERLAP,
   NO_PART_INSTANCE,

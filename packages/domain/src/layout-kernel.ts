@@ -11,6 +11,7 @@ import {
 } from "./solid-contact.ts";
 
 export const LAYOUT_PROTOCOL = 31;
+export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
 export const CONNECTOR_WORDS = 12;
