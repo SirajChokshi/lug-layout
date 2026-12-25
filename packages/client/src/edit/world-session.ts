@@ -329,6 +329,10 @@ export interface WorldExport extends ExportedWorld {
   delivered(): void;
 }
 
+interface PackedWorld extends WorldExport {
+  readonly missing: ReadonlyArray<string>;
+}
+
 export interface ReportedWorldExport extends WorldExport {
   undelivered(error: unknown): void;
 }
@@ -1126,6 +1130,28 @@ function trainsSkipped(trains: ReadonlyArray<string>): Change[] {
       reason: 0,
     },
   ];
+}
+
+function modelFilesSkipped(missing: ReadonlyArray<string>): Change[] {
+  if (missing.length === 0) return [];
+  return [
+    {
+      kind: "skipped",
+      subject: { kind: SUBJECT.file, id: "model-files" },
+      count: missing.length,
+      reason: 0,
+    },
+  ];
+}
+
+function modelFilesMissing(missing: ReadonlyArray<string>): Reason[] {
+  if (missing.length === 0) return [];
+  const models = joinedList(missing.map((sha256) => sha256.slice(0, IMPORT_LABEL_DIGITS)));
+  const detail =
+    missing.length === 1
+      ? `this browser doesn't have the file of imported model ${models}, so the export keeps where it stands and lists it as not loaded`
+      : `this browser doesn't have the files of imported models ${models}, so the export keeps where they stand and lists them as not loaded`;
+  return [{ code: REASON.explained, subjects: [], detail }];
 }
 
 function bySha256<T extends { readonly sha256: string }>(models: ReadonlyArray<T>): T[] {
@@ -3380,15 +3406,21 @@ export class WorldSession implements IWorldSession {
 
   async exportWorld(): Promise<ReportedWorldExport> {
     try {
-      const packed = await this.packWorld();
+      const { missing, ...packed } = await this.packWorld();
       const name = this.current?.name ?? "";
       return {
         ...packed,
         delivered: () => {
           packed.delivered();
-          this.reportDone(EXPORT, `${quotedName(name)} to ${packed.fileName}`, [
-            { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
-          ]);
+          this.reportDone(
+            EXPORT,
+            `${quotedName(name)} to ${packed.fileName}`,
+            [
+              { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
+              ...modelFilesSkipped(missing),
+            ],
+            modelFilesMissing(missing),
+          );
         },
         undelivered: (error) => {
           reportRefused(
@@ -3428,7 +3460,7 @@ export class WorldSession implements IWorldSession {
     ]);
   }
 
-  private packWorld(): Promise<WorldExport> {
+  private packWorld(): Promise<PackedWorld> {
     return this.inFileQueue(async () => {
       await this.saveNow();
       void this.checkStorageKept();
@@ -3441,7 +3473,11 @@ export class WorldSession implements IWorldSession {
       );
       await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
-      const models = this.loadedImports(shards, contents.consists, manifest.models ?? []);
+      const { files: models, missing } = await this.filesToExport(
+        shards,
+        contents.consists,
+        manifest.models ?? [],
+      );
       const underlay = current.underlay?.file;
       const imports =
         underlay && !models.some((file) => file.sha256 === underlay.sha256)
@@ -3452,6 +3488,7 @@ export class WorldSession implements IWorldSession {
       return {
         fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
         bytes,
+        missing,
         delivered: () => {
           if (worldId !== null) this.modelsExported(worldId, imports);
         },
@@ -3480,13 +3517,38 @@ export class WorldSession implements IWorldSession {
     return { contents, shards, notes, manifest };
   }
 
+  private async storedFile(sha256: string): Promise<StoredImport | undefined> {
+    if (this.state.storageError !== null) return undefined;
+    return this.repository.importedFile(sha256).catch(() => undefined);
+  }
+
+  private async filesToExport(
+    shards: ReadonlyArray<WorldShardV2>,
+    consists: ReadonlyArray<ConsistRecordV1>,
+    kept: ReadonlyArray<string>,
+  ): Promise<{
+    readonly files: ReadonlyArray<ImportedFile>;
+    readonly missing: ReadonlyArray<string>;
+  }> {
+    const files: ImportedFile[] = [];
+    const missing: string[] = [];
+    for (const sha256 of referencedImports(shards, consists, kept)) {
+      const file =
+        this.importedFiles.get(sha256) ??
+        this.unlistedFiles.get(sha256) ??
+        (await this.storedFile(sha256));
+      if (file) files.push(file);
+      else missing.push(sha256);
+    }
+    return { files, missing };
+  }
+
   private loadedImports(
     shards: ReadonlyArray<WorldShardV2>,
     consists: ReadonlyArray<ConsistRecordV1>,
-    kept: ReadonlyArray<string> = [],
   ): LibraryImport[] {
-    return [...referencedImports(shards, consists, kept)].map((sha256) => {
-      const file = this.importedFiles.get(sha256) ?? this.unlistedFiles.get(sha256);
+    return [...referencedImports(shards, consists)].map((sha256) => {
+      const file = this.importedFiles.get(sha256);
       if (!file) throw new Error(`the imported file with sha256 ${sha256} isn't loaded`);
       return file;
     });
@@ -4061,18 +4123,18 @@ export class WorldSession implements IWorldSession {
     const unkept = unkeptTagIssues(shards);
     if (unkept.length > 0) throw new Error(issueText(unkept));
     const carried = this.carriedFiles(imports);
+    const carriedOrStored = async (sha256: string): Promise<StoredImport | undefined> =>
+      (await carried(sha256)) ?? (await this.storedFile(sha256));
     const underlay = await underlayOf(manifest, carried);
     const refused = new Map<string, string>();
     if (this.state.storageError !== null) this.keptModels = new Set();
     await this.savingMeanwhile(() =>
       this.ensureImports(
         stored,
-        carried,
+        carriedOrStored,
         this.state.storageError !== null ? this.keptModels : null,
         (sha256, refusal) => {
-          if (refusal === null) return;
-          if (!this.unlistedFiles.has(sha256)) throw new Error(refusal);
-          refused.set(sha256, refusal);
+          if (refusal !== null) refused.set(sha256, refusal);
         },
       ),
     );
