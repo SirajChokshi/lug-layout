@@ -102,6 +102,7 @@ export interface PlacedModel {
 export interface CarriedTrackParts {
   readonly instances: ReadonlySet<number>;
   readonly outlines: ReadonlyArray<TrackOutline>;
+  readonly runs?: CarriedTrack["runs"];
 }
 
 export type PlanPose = Pick<PlacementHandle, "x" | "z" | "yPlates" | "rot">;
@@ -611,7 +612,7 @@ export function planFootprint(
     at.yPlates * PLATE_LDU,
     carried.instances,
   );
-  return { shape, carried: { outlines: carried.outlines, bodyBox } };
+  return { shape, carried: { outlines: carried.outlines, bodyBox, runs: carried.runs ?? null } };
 }
 
 export function posedBoxInto(
@@ -758,6 +759,8 @@ class PlacedEntry implements PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
   meetings = NO_MEETINGS;
+  awayParts: Uint8Array | null = null;
+  awayStuds: Uint8Array | null = null;
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
@@ -1258,6 +1261,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
+      if (this.awayParts?.[i] === 1) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1280,7 +1284,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.isStudCulled(i, footprints, columns)) continue;
+      if (this.awayStuds?.[i] === 1 || this.isStudCulled(i, footprints, columns)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1522,11 +1526,50 @@ export class PlacedChunks {
   }
 
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.farModelOf(entry.placeable);
+    const farModel = entry.awayParts ? null : this.farModelOf(entry.placeable);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
     );
+  }
+
+  sendAway(away: ReadonlyMap<PlacedModel, ReadonlySet<number>>): RebuildReport {
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      const instances = away.get(entry);
+      if (!instances && !entry.awayParts) continue;
+      if (instances) {
+        const parts = new Uint8Array(entry.placeable.parts.count);
+        for (const instance of instances) if (instance < parts.length) parts[instance] = 1;
+        entry.awayParts = parts;
+        const owners = entry.placeable.studs.part;
+        const studs = new Uint8Array(entry.placeable.studs.count);
+        if (!owners) {
+          entry.awayStuds = studs;
+          if (entry.drawn) this.showFarModel(entry);
+          entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+          continue;
+        }
+        for (let s = 0; s < studs.length; s++) studs[s] = parts[owners[s] ?? parts.length] ?? 0;
+        entry.awayStuds = studs;
+      } else {
+        entry.awayParts = null;
+        entry.awayStuds = null;
+      }
+      if (entry.drawn) this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  awayCounts(): { parts: number; studs: number } {
+    let parts = 0;
+    let studs = 0;
+    for (const entry of this.entries) {
+      parts += entry.awayParts?.reduce((sum, away) => sum + away, 0) ?? 0;
+      studs += entry.awayStuds?.reduce((sum, away) => sum + away, 0) ?? 0;
+    }
+    return { parts, studs };
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -1923,7 +1966,7 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const voxel = this.farModelOf(entry.placeable) === null || entry.awayParts ? 0 : 1;
       const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
@@ -1959,9 +2002,9 @@ export class PlacedChunks {
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;
     chunk.originX = chunkX * CHUNK_LDU;
     chunk.originZ = chunkZ * CHUNK_LDU;
-    chunk.count = partCount;
+    chunk.count = partSlot;
     studs.count = studSlot;
-    if (partCount === 0 && studSlot === 0) {
+    if (partSlot === 0 && studSlot === 0) {
       this.backend.deleteChunk(key);
       this.chunkStuds.delete(key);
       return chunk;
