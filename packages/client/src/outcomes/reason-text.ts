@@ -236,7 +236,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.savedElsewhere]:
     "another tab saved a newer copy of this world, so this tab no longer saves it",
-  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
+  [REASON.stillOpening]:
+    "this world is still opening, so editing starts once every placed model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
