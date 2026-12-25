@@ -3224,6 +3224,65 @@ describe("table setup sheets", () => {
     });
   });
 
+  it("writes a table's width on its other long side when track of the next table runs where it's usually written, and where it was with track on both sides, at 1:10", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const line = (number: number, z: number): SheetPlacement[] =>
+      Array.from({ length: 4 }, (_, piece) => ({
+        ...MY_STRAIGHT,
+        number,
+        rings: rectangle(surface.minX + piece * 320, z, 320, 160),
+      }));
+    const behind = line(1, surface.minZ - 200);
+    const inFront = line(2, surface.maxZ + 40);
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const widthAt1to10 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      const drawn = walk(
+        drawings
+          .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = bounds.boxOf(item, transform);
+        return box ? [{ item, box, roles }] : [];
+      });
+      const track = drawn.filter(
+        ({ item, roles }) => item.kind === "path" && roles.includes("layer-track"),
+      );
+      const widths = drawn.filter(
+        ({ item, roles }) =>
+          item.kind === "text" &&
+          roles.includes("layer-dimensions") &&
+          item.text === "154.3 studs · 123.4 cm",
+      );
+      return {
+        written: widths.length,
+        top: widths.map(({ box }) => box.y.toFixed(3)),
+        overTrack: widths.some(({ box }) => track.some((piece) => boxesOverlap(box, piece.box))),
+      };
+    };
+    const bare = widthAt1to10([]);
+    const trackBehind = widthAt1to10(behind);
+
+    expect({
+      bare: { written: bare.written, overTrack: bare.overTrack },
+      trackBehind: {
+        written: trackBehind.written,
+        overTrack: trackBehind.overTrack,
+        onTheOtherSide: Number(trackBehind.top[0]) > Number(bare.top[0]),
+      },
+      trackOnBothSides: widthAt1to10([...behind, ...inFront]),
+      trackInFront: widthAt1to10(inFront),
+    }).toEqual({
+      bare: { written: 1, overTrack: false },
+      trackBehind: { written: 1, overTrack: false, onTheOtherSide: true },
+      trackOnBothSides: { ...bare, overTrack: true },
+      trackInFront: bare,
+    });
+  });
+
   it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
     const a4 = textSizes("a4");
     const a3 = textSizes("a3");

@@ -1411,13 +1411,28 @@ export class PlanDrawing implements IPlanDrawing {
       ] as const;
       for (const [edge, ldu] of edges) {
         const [full = [], short = []] = [lengthText(ldu), `${cmText(ldu)} cm`].map((label) =>
-          this.dimensionSpots(frame, edge, label, BEFORE_FIRST, window).filter(offOtherTables(at)),
+          this.offTrackFirst(
+            this.dimensionSpots(frame, edge, label, BEFORE_FIRST, window).filter(
+              offOtherTables(at),
+            ),
+            track,
+          ),
         );
         const fullFits = full.some((spot) => this.labelWithin(spot, edge.length));
         addOverYielding(fullFits ? [...full, ...short] : [...short, ...full]);
       }
     }
     return items;
+  }
+
+  private offTrackFirst(
+    spots: ReadonlyArray<LabelSpot>,
+    track: ReadonlyArray<Box>,
+  ): ReadonlyArray<LabelSpot> {
+    const clear = spots.filter((spot) =>
+      this.offEvery({ ...spot, items: spot.items.filter((item) => item.kind === "text") }, track),
+    );
+    return [...clear, ...spots.filter((spot) => !clear.includes(spot))];
   }
 
   private offEvery(spot: LabelSpot, taken: ReadonlyArray<Box>): boolean {
