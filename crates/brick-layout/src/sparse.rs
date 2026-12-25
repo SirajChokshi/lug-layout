@@ -2,6 +2,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ids::PartKey;
 use crate::model_cache::{Counted, ModelCache};
+use crate::pose::LatticePose;
+use crate::solver::SnapWindow;
 use crate::stud_lattice::MateClassTable;
 use crate::units::{CHUNK_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 
@@ -41,22 +43,6 @@ pub struct SparseConnector {
     pub status: u8,
     pub instance: i32,
     pub shape: u16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SparsePose {
-    pub x: i32,
-    pub z: i32,
-    pub y_plates: i32,
-    pub rot: u8,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SparseWindow {
-    pub pose: SparsePose,
-    pub cells: i32,
-    pub plates: i32,
-    pub turns: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +169,7 @@ fn phase_key(x: i32, z: i32) -> i32 {
     phase_of(x) * STUD_SIXTEENTHS + phase_of(z)
 }
 
-fn lattice_key(pose: SparsePose) -> i32 {
+fn lattice_key(pose: LatticePose) -> i32 {
     phase_key(
         STUD_CENTRE - pose.x * SIXTEENTHS_PER_LDU,
         STUD_CENTRE - pose.z * SIXTEENTHS_PER_LDU,
@@ -631,7 +617,7 @@ fn shared_lines_by_hash(connectors: &[SparseConnector]) -> Vec<u8> {
 
 #[derive(Clone, Copy)]
 struct Walk {
-    window: SparseWindow,
+    window: SnapWindow,
     travel: i32,
     lattice_only: bool,
 }
@@ -873,7 +859,7 @@ impl SparseFinder {
         *count = (*count).max(0) + delta;
     }
 
-    fn placed_at(turned: &Turned, rot: usize, i: usize, pose: SparsePose) -> [i32; 3] {
+    fn placed_at(turned: &Turned, rot: usize, i: usize, pose: LatticePose) -> [i32; 3] {
         let at = turned.position[rot * turned.count + i];
         [
             at[0] + pose.x * SIXTEENTHS_PER_LDU,
@@ -885,14 +871,14 @@ impl SparseFinder {
     fn placed(
         &self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         placing: &mut Vec<PlacedConnector>,
     ) -> Result<(), SparseError> {
         let loaded = self
             .parts
             .get(&part)
             .ok_or(SparseError::UnknownPart(part))?;
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let (cos, sin) = (turn_cos(rot), turn_sin(rot));
         placing.clear();
         placing.extend(
@@ -924,7 +910,7 @@ impl SparseFinder {
     pub fn insert(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         owner: i32,
     ) -> Result<(), SparseError> {
         let mut placing = std::mem::take(&mut self.placing);
@@ -985,7 +971,7 @@ impl SparseFinder {
     pub fn remove(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         owner: i32,
     ) -> Result<(), SparseError> {
         let mut placing = std::mem::take(&mut self.placing);
@@ -1161,9 +1147,9 @@ impl SparseFinder {
         self.gathered[rot] = list;
     }
 
-    fn gather_near(&mut self, turned: &Turned, pose: SparsePose, own: usize) -> Option<usize> {
+    fn gather_near(&mut self, turned: &Turned, pose: LatticePose, own: usize) -> Option<usize> {
         let reach = self.model_travel(turned);
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let b = turned.bounds[rot];
         let base = [
             pose.x * SIXTEENTHS_PER_LDU,
@@ -1204,14 +1190,14 @@ impl SparseFinder {
         Some(self.nearby.len())
     }
 
-    pub fn count(&mut self, part: PartKey, pose: SparsePose) -> Result<u32, SparseError> {
+    pub fn count(&mut self, part: PartKey, pose: LatticePose) -> Result<u32, SparseError> {
         self.mates_at(part, pose, None)
     }
 
     pub fn mates(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         out: &mut Vec<MateRow>,
     ) -> Result<u32, SparseError> {
         out.clear();
@@ -1221,7 +1207,7 @@ impl SparseFinder {
     pub fn joins_part(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         instance: u32,
         partner: PartnerFilter,
     ) -> Result<bool, SparseError> {
@@ -1234,7 +1220,7 @@ impl SparseFinder {
     pub fn seam(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         except: Option<i32>,
         out: &mut Vec<SeamPair>,
     ) -> Result<(), SparseError> {
@@ -1247,7 +1233,7 @@ impl SparseFinder {
     fn seam_with(
         &mut self,
         turned: &Turned,
-        pose: SparsePose,
+        pose: LatticePose,
         except: Option<i32>,
         out: &mut Vec<SeamPair>,
     ) {
@@ -1255,7 +1241,7 @@ impl SparseFinder {
         if turned.count == 0 {
             return;
         }
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let reach = self.model_travel(turned);
         let b = turned.bounds[rot];
         let base = [
@@ -1324,12 +1310,12 @@ impl SparseFinder {
     fn joins_part_with(
         &mut self,
         turned: &Turned,
-        pose: SparsePose,
+        pose: LatticePose,
         instance: u32,
         partner: PartnerFilter,
     ) -> bool {
         let skipped = lattice_key(pose);
-        let first = usize::from(pose.rot) * turned.count;
+        let first = usize::from(pose.turn.index()) * turned.count;
         self.joints.clear();
         let at = instance as usize;
         let from = turned.instance_start.get(at).copied().unwrap_or(0) as usize;
@@ -1349,7 +1335,7 @@ impl SparseFinder {
     fn mates_at(
         &mut self,
         part: PartKey,
-        pose: SparsePose,
+        pose: LatticePose,
         out: Option<&mut Vec<MateRow>>,
     ) -> Result<u32, SparseError> {
         let turned = self.take_turned(part)?;
@@ -1361,12 +1347,12 @@ impl SparseFinder {
     fn mates_with(
         &mut self,
         turned: &Turned,
-        pose: SparsePose,
+        pose: LatticePose,
         mut out: Option<&mut Vec<MateRow>>,
     ) -> u32 {
         self.joints.clear();
         let skipped = lattice_key(pose);
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let own = turned.count - turned.lattice_group_size(rot, skipped);
         if own == 0 {
             return 0;
@@ -1385,11 +1371,11 @@ impl SparseFinder {
     fn mates_from_model(
         &mut self,
         turned: &Turned,
-        pose: SparsePose,
+        pose: LatticePose,
         skipped: i32,
         mut out: Option<&mut Vec<MateRow>>,
     ) -> u32 {
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let mut n = 0;
         let mut from = rot * turned.count;
         for g in turned.groups_of_turn[rot] as usize..turned.groups_of_turn[rot + 1] as usize {
@@ -1409,7 +1395,7 @@ impl SparseFinder {
         &mut self,
         turned: &Turned,
         m: usize,
-        pose: SparsePose,
+        pose: LatticePose,
         mut out: Option<&mut Vec<MateRow>>,
         partner: PartnerFilter,
     ) -> u32 {
@@ -1419,7 +1405,7 @@ impl SparseFinder {
         if low > high {
             return 0;
         }
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let at = Self::placed_at(turned, rot, i, pose);
         let axis = turned.axis[m];
         let partner_axis = opposite(axis);
@@ -1531,10 +1517,10 @@ impl SparseFinder {
         &mut self,
         turned: &Turned,
         slot: usize,
-        pose: SparsePose,
+        pose: LatticePose,
         mut out: Option<&mut Vec<MateRow>>,
     ) -> u32 {
-        let rot = usize::from(pose.rot);
+        let rot = usize::from(pose.turn.index());
         let here = self.slots[slot];
         let wanted = opposite(here.axis);
         if turned.axes_of_turn[rot] & (1 << wanted) == 0 {
@@ -1601,7 +1587,7 @@ impl SparseFinder {
     pub fn propose(
         &mut self,
         part: PartKey,
-        window: SparseWindow,
+        window: SnapWindow,
         lattice_only: bool,
         progress: &mut WalkProgress,
         budget: Option<i64>,
@@ -1624,7 +1610,7 @@ impl SparseFinder {
     fn propose_with(
         &mut self,
         turned: &Turned,
-        window: SparseWindow,
+        window: SnapWindow,
         lattice_only: bool,
         progress: &mut WalkProgress,
         budget: Option<i64>,
@@ -1640,7 +1626,7 @@ impl SparseFinder {
         ];
         let mut left = budget;
         for t in progress.turn..u32::from(window.turns) {
-            let rot = (usize::from(window.pose.rot) + t as usize) % QUARTER_TURNS;
+            let rot = (usize::from(window.pose.turn.index()) + t as usize) % QUARTER_TURNS;
             let b = turned.bounds[rot];
             let span = [span_xz, span_y, span_xz];
             let mut low = [0i32; 3];
@@ -1952,6 +1938,7 @@ mod tests {
     use super::*;
     use crate::face::Gender;
     use crate::stud_lattice::round_table;
+    use crate::turn::QuarterTurn;
     use brick_connect::CAP_ROOT;
 
     const PIN: u32 = 0;
@@ -2002,13 +1989,8 @@ mod tests {
         finder
     }
 
-    fn pose(x: i32, z: i32) -> SparsePose {
-        SparsePose {
-            x,
-            z,
-            y_plates: 0,
-            rot: 0,
-        }
+    fn pose(x: i32, z: i32) -> LatticePose {
+        LatticePose::new(x, z, 0, QuarterTurn::R0)
     }
 
     #[test]
@@ -2121,7 +2103,7 @@ mod tests {
     }
 
     fn pins_on_the_lattice_near(finder: &mut SparseFinder, x: i32) -> Vec<[i32; 4]> {
-        let window = SparseWindow {
+        let window = SnapWindow {
             pose: pose(x, 0),
             cells: 2,
             plates: 1,
@@ -2187,7 +2169,7 @@ mod tests {
         for (owner, x) in [(1, 10), (2, 50), (3, -30), (4, 90)] {
             finder.insert(HOLES, pose(x, 0), owner).unwrap();
         }
-        let window = SparseWindow {
+        let window = SnapWindow {
             pose: pose(20, 0),
             cells: 3,
             plates: 1,
