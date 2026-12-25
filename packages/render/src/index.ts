@@ -75,7 +75,13 @@ export {
   VIEW_PLAN_HALF_HEIGHT,
   writePerspectiveView,
 } from "./scene-backend.ts";
-export type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "./plan-scene.ts";
+export type {
+  IPlanSceneBackend,
+  PlanInstances,
+  PlanOwnerTints,
+  PlanPartLines,
+  PlanSprite,
+} from "./plan-scene.ts";
 export {
   PLAN_POSE_FLOATS,
   PLAN_POSE_ROT,
