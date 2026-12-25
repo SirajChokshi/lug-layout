@@ -5,6 +5,7 @@ import { sizeText } from "../edit/size-labels.ts";
 import {
   asNamed,
   continuesNumber,
+  initials,
   joinedWords,
   normalizedSearchText,
   qualityRank,
@@ -443,9 +444,11 @@ export class PaletteIndex {
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
         ],
-        colorWords: entry.items.map((item) =>
-          item.color ? [...withSpellings(searchWords(item.color.name)), ...item.elements] : [],
-        ),
+        colorWords: entry.items.map((item) => {
+          if (item.color === null) return [];
+          const color = searchWords(item.color.name);
+          return [...withSpellings(color), ...initials(color), ...item.elements];
+        }),
         kindWords: searchWords(KIND_WORDS[entry.category]),
         shelf,
         titleWords: title,
