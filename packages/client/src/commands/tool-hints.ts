@@ -571,6 +571,8 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
       return { tone: "warn", title: "Nothing laid", detail: LAYOUT_CHANGED };
     case "refused-layer":
       return { tone: "warn", title: "Nothing laid", detail: "layer locked or hidden" };
+    case "refused-piers":
+      return { tone: "warn", title: "Nothing laid", detail: "piers can't be built" };
     case "laid":
     case "joined":
     case null:
@@ -604,21 +606,17 @@ function joinRefusalText(refusal: TrackRefusal, blocked: TrackBlock | null): str
   }
 }
 
-function studCount(studs: number): string {
-  return `${studs} ${studs === 1 ? "stud" : "studs"}`;
-}
-
 function inLineText({ straights, leftoverStuds, straightStuds }: InLineGap): string {
-  const straight = `a straight is ${studCount(straightStuds)}`;
+  const straight = `a straight is ${counted(straightStuds, "stud", "studs")}`;
   if (straights === 0) return `shorter than a straight: ${straight}`;
   const whole = `${straights} ${straights === 1 ? "straight" : "straights"}`;
-  return `${studCount(leftoverStuds)} more than ${whole}, and ${straight}`;
+  return `${counted(leftoverStuds, "stud", "studs")} more than ${whole}, and ${straight}`;
 }
 
 export function unjoinedText(unjoined: UnjoinedEndView): string {
   const { inLine } = unjoined;
   if (inLine && unjoined.refusal === "impossible") {
-    return `end ${studCount(inLine.studs)} ahead in line: ${inLineText(inLine)}`;
+    return `end ${counted(inLine.studs, "stud", "studs")} ahead in line: ${inLineText(inLine)}`;
   }
   const studs = Math.round(unjoined.studs);
   return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;

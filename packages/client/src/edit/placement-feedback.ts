@@ -726,10 +726,6 @@ function partnerNames(
   return names.length === 2 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
 }
 
-function studCount(count: number): string {
-  return `${count} ${count === 1 ? "stud" : "studs"}`;
-}
-
 function cellsOf(
   partners: ReadonlyArray<RoadPartnerInput>,
   count: (partner: RoadPartnerInput) => number,
@@ -757,7 +753,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road-issue",
-        `Road edge doesn't line up with ${partnerNames(catalog, mismatched)} on ${studCount(cells)}: another width or curb`,
+        `Road edge doesn't line up with ${partnerNames(catalog, mismatched)} on ${counted(cells, STUD)}: another width or curb`,
       ),
     );
   }
@@ -767,7 +763,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road-issue",
-        `Road or sidewalk dead-ends against ${partnerNames(catalog, ended)} on ${studCount(cells)}`,
+        `Road or sidewalk dead-ends against ${partnerNames(catalog, ended)} on ${counted(cells, STUD)}`,
       ),
     );
   }
@@ -777,7 +773,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road",
-        `Road or sidewalk continues into ${partnerNames(catalog, continued)} on ${studCount(cells)}`,
+        `Road or sidewalk continues into ${partnerNames(catalog, continued)} on ${counted(cells, STUD)}`,
       ),
     );
   }
@@ -793,7 +789,7 @@ function roadLines(view: PlacementView): PlacementLine[] {
     lines.push(
       line(
         "road",
-        `Flush with ${partnerNames(catalog, flush)} along ${studCount(cells)}${stepText(flush)}`,
+        `Flush with ${partnerNames(catalog, flush)} along ${counted(cells, STUD)}${stepText(flush)}`,
       ),
     );
   }
@@ -883,24 +879,12 @@ export function ghostVerdict(
     const placement = groupPlacement(group);
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
     const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
-    if (placement) {
-      const placed = placementTone({ refusal: group.refusal, placement });
-      if (placed === "pending" || placed === "waiting") {
-        return { tone: null, hit: null, blockers: shownBlockers, precise };
-      }
-      return {
-        tone: warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement)),
-        hit: null,
-        blockers: shownBlockers,
-        precise,
-      };
-    }
-    return {
-      tone: warnedTone(group.refusal === null ? "fits" : "refused", groupPlan(group).length > 0),
-      hit: null,
-      blockers: shownBlockers,
-      precise,
-    };
+    const placed = placementTone({ refusal: group.refusal, placement });
+    const tone =
+      placed === "pending" || placed === "waiting"
+        ? null
+        : warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement));
+    return { tone, hit: null, blockers: shownBlockers, precise };
   }
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
