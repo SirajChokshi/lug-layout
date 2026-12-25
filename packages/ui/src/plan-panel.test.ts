@@ -23,6 +23,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
+
 afterEach(cleanup);
 
 function field(label: string): HTMLInputElement {
@@ -291,7 +293,7 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
 });

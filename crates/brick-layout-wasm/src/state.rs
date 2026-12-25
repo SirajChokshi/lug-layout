@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 34;
+pub const PROTOCOL: u32 = 35;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -543,6 +543,27 @@ impl State {
             self.words.resize(length, 0);
         }
         self.words.as_mut_ptr() as usize
+    }
+
+    #[cfg(feature = "track")]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = lug_engine::track::run_frame::judge(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        if self.floats.get(..length).is_none() {
+            return REFUSED;
+        }
+        NO_SUCH_PLUGIN
     }
 
     pub fn floats(&mut self, length: usize) -> usize {

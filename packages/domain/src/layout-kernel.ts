@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 34;
+export const LAYOUT_PROTOCOL = 35;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -470,6 +470,7 @@ export interface LayoutExports {
   readonly brr_layout_track_rail_meetings: Call;
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_track_swap: Call;
+  readonly brr_layout_track_run_frame: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -631,6 +632,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_rail_meetings",
   "brr_layout_track_ladder",
   "brr_layout_track_swap",
+  "brr_layout_track_run_frame",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -816,6 +818,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_track_swap: take("brr_layout_track_swap"),
+    brr_layout_track_run_frame: take("brr_layout_track_run_frame"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -2063,6 +2066,19 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  runFrame(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_track_run_frame(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {
