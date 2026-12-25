@@ -1,11 +1,15 @@
 import { BundleLod } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE, BundlePointer } from "@brr/schema/bundle-pointer";
+import {
+  BUNDLE_POINTER_FILE,
+  BundlePointer,
+  FORMER_BUNDLE_POINTER_FILE,
+} from "@brr/schema/bundle-pointer";
 import { decode } from "@brr/schema/decode";
 import { expect, it } from "vitest";
 import { movePointer, pruneUnreferenced } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
 import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
-import { partBundlePointer } from "./part-bundle-pointer.ts";
+import { formerAppManifests, liveAppManifests, partBundlePointer } from "./part-bundle-pointer.ts";
 
 class MemoryStore implements PrunableStore {
   readonly objects = new Map<string, Uint8Array>();
@@ -92,7 +96,7 @@ function publish(objects: MemoryStore, version: string, parts: ReadonlyArray<str
 }
 
 it("writes a pointer every deployed app still reads, and reads the pointer they wrote before", () => {
-  const adapter = partBundlePointer();
+  const adapter = partBundlePointer(async () => []);
   const written = adapter.encode({ current: manifestFile("b"), previous: manifestFile("a") });
   const read = decode(BundlePointer, JSON.parse(new TextDecoder().decode(written)), "pointer");
   expect(read.ok && read.value.manifestFile).toBe(manifestFile("b"));
@@ -103,7 +107,7 @@ it("writes a pointer every deployed app still reads, and reads the pointer they 
 it("keeps every file the three LOD manifests reach, through nested JSON, without taking a top-surface row for a file name, and refuses a missing or altered index", async () => {
   const objects = new MemoryStore();
   const keys = publish(objects, "a", ["3001", "3002"]);
-  const adapter = partBundlePointer();
+  const adapter = partBundlePointer(async () => []);
   const read = (key: string) => objects.get(key);
   const references = await adapter.references(manifestFile("a"), read);
   expect([...references.indexes, ...references.files.map((file) => file.key)].toSorted()).toEqual(
@@ -134,7 +138,7 @@ it("prunes the bundle prefixes to the bundles the live app and the app it replac
   const second = publish(objects, "b", ["3001", "3005"]);
   const third = publish(objects, "c", ["3001", "3006"]);
   objects.objects.set("library-bake/latest.json", encoder.encode("{}"));
-  const adapter = partBundlePointer();
+  const adapter = partBundlePointer(async () => []);
   for (const version of ["a", "b", "c"]) await movePointer(adapter, objects, manifestFile(version));
 
   const outcome = await pruneUnreferenced(adapter, objects, false);
@@ -153,7 +157,7 @@ it("refuses to prune, deleting nothing, while a manifest of the bundle the repla
   const objects = new MemoryStore();
   publish(objects, "a", ["3001"]);
   publish(objects, "b", ["3002"]);
-  const adapter = partBundlePointer();
+  const adapter = partBundlePointer(async () => []);
   for (const version of ["a", "b"]) await movePointer(adapter, objects, manifestFile(version));
   objects.objects.delete(`standard/${manifestFile("a")}`);
   const before = [...objects.objects.keys()];
@@ -162,4 +166,26 @@ it("refuses to prune, deleting nothing, while a manifest of the bundle the repla
     `standard/${manifestFile("a")} is not stored`,
   );
   expect([...objects.objects.keys()]).toEqual(before);
+});
+
+it("keeps the bundles the app at the former address follows, from before the first move of this app's pointer on, and leaves that app's pointer as it is", async () => {
+  const objects = new MemoryStore();
+  const read = (key: string) => objects.get(key);
+  const former = publish(objects, "former", ["3001"]);
+  const formerPointer = encoder.encode(JSON.stringify({ manifestFile: manifestFile("former") }));
+  objects.objects.set(FORMER_BUNDLE_POINTER_FILE, formerPointer);
+  expect(await liveAppManifests(read)).toEqual([manifestFile("former")]);
+
+  const adapter = partBundlePointer(() => formerAppManifests(read));
+  const replaced = publish(objects, "a", ["3002"]);
+  const live = [...publish(objects, "b", ["3003"]), ...publish(objects, "c", ["3004"])];
+  for (const version of ["a", "b", "c"]) await movePointer(adapter, objects, manifestFile(version));
+  expect(await liveAppManifests(read)).toEqual(["c", "b", "former"].map(manifestFile));
+
+  await pruneUnreferenced(adapter, objects, false);
+
+  const kept = new Set([...former, ...live, BUNDLE_POINTER_FILE, FORMER_BUNDLE_POINTER_FILE]);
+  expect(replaced.some((key) => !kept.has(key))).toBe(true);
+  expect([...objects.objects.keys()].toSorted()).toEqual([...kept].toSorted());
+  expect(objects.objects.get(FORMER_BUNDLE_POINTER_FILE)).toEqual(formerPointer);
 });
