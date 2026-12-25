@@ -39,9 +39,9 @@ import {
   type SheetSelection,
 } from "./sheet-document.ts";
 import { DrawBounds } from "./draw-bounds.ts";
-import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
+import { FINE_MM, PAINTS, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
-import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
+import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, areaViews } from "./sheet-areas.ts";
 import { SheetType } from "./sheet-type.ts";
 
 const container = new Container();
@@ -140,7 +140,13 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     ramps: [],
     placements,
     notes: [],
-    partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
+    partsList: {
+      placements: placements.length,
+      vehicles: 0,
+      parts: placements.length,
+      lines: 1,
+      uncounted: 0,
+    },
     verdict: {
       buildable: true,
       issues: { errors: 0, warnings: 0 },
@@ -506,7 +512,34 @@ describe("tiled sheets", () => {
     expect(carrying.map((page) => page.name)).toEqual(reached.map((page) => page.name));
   });
 
-  it("shrink the plan by the chosen ISO 5455 scale and need fewer pages at 1:5", () => {
+  it("print no label over a user's note, wherever on the plan the note is", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const covered: string[] = [];
+    for (let x = 1350; x <= 1550; x += 25) {
+      for (let z = 550; z <= 800; z += 10) {
+        const note = noteLabel("Crew access only", lduFromMm(x), lduFromMm(z), 40);
+        const pages = tilePages({ ...TILED, denominator: 5 }, { ...SHEET, notes: [note] });
+        for (const page of pages) {
+          const frame = frameOf(page);
+          const texts = walk(page.items).flatMap(({ item, transform }) => {
+            if (item.kind !== "text") return [];
+            const box = bounds.boxOf(item, transform);
+            return box !== null && boxesOverlap(box, frame) ? [{ item, box }] : [];
+          });
+          const notes = texts.filter(({ item }) => item.role === "note label");
+          for (const { item, box } of texts) {
+            if (item.role !== "label" || !notes.some((other) => boxesOverlap(other.box, box))) {
+              continue;
+            }
+            covered.push(`${x}, ${z} on ${page.name}: ${item.text}`);
+          }
+        }
+      }
+    }
+    expect(covered).toEqual([]);
+  });
+
+  it("shrink the plan by the chosen scale and need fewer pages at 1:5", () => {
     const life = tilePages(TILED);
     const fifth = tilePages({ ...TILED, denominator: 5 });
     const front = fifth
@@ -514,6 +547,25 @@ describe("tiled sheets", () => {
       .filter((table) => Math.abs(table.width - 1234 / 5) < 1e-9);
     expect(front.length).toBeGreaterThan(0);
     expect(fifth.length).toBeLessThan(life.length);
+  });
+
+  it("name every page on the cover's index clear of the others, however many pages there are", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const cover = composer.compose(SHEET, TILED, WHOLE_PLAN_SELECTION).pages[0];
+    const names = walk(cover?.items ?? []).flatMap(({ item, transform }) => {
+      if (item.kind !== "text" || item.role !== "tile-cell") return [];
+      const unhaloed = { ...item, style: { ...item.style, halo: false } };
+      const box = bounds.boxOf(unhaloed, transform);
+      return box === null ? [] : [{ text: item.text, box }];
+    });
+    const touching = names.flatMap((a, i) =>
+      names
+        .slice(i + 1)
+        .filter((b) => boxesOverlap(a.box, b.box))
+        .map((b) => `${a.text} and ${b.text}`),
+    );
+
+    expect({ many: names.length > 50, touching }).toEqual({ many: true, touching: [] });
   });
 
   it("turn the paper to the orientation that needs fewer pages when left to choose", () => {
@@ -526,7 +578,37 @@ describe("tiled sheets", () => {
     );
   });
 
-  it("refuse an overlap the registration marks can't fit in, and a scale off the ISO series", () => {
+  it("print at 1:25 and 1:75, the steps a metric scale ruler carries between 1:20, 1:50 and 1:100, and say so on every page", () => {
+    const printed = [25, 75].map((denominator) => {
+      const tiles = tilePages({ ...TILED, denominator });
+      return {
+        front: tiles
+          .flatMap(tablesOn)
+          .some((table) => Math.abs(table.width - 1234 / denominator) < 1e-9),
+        footers: tiles.map((page) =>
+          textsIn(page, "footer").find((line) => line.includes("print at 100%")),
+        ),
+      };
+    });
+
+    expect(printed).toEqual([
+      { front: true, footers: ["Club show · 1:25, print at 100% (actual size)"] },
+      { front: true, footers: ["Club show · 1:75, print at 100% (actual size)"] },
+    ]);
+  });
+
+  it("draw the cover's index at the largest scale that fits it, a scale ruler's 1:75 where 1:50 is too big", () => {
+    const hall: PlanSheet = { ...sheetWith([]), room: at(0, 0, 4400, 1200), tables: [] };
+    const [cover] = composer.compose(
+      hall,
+      { ...TILED, denominator: 5 },
+      WHOLE_PLAN_SELECTION,
+    ).pages;
+
+    expect(titleLines(cover as SheetPage).join(" ")).toContain("this index is at 1:75");
+  });
+
+  it("refuse an overlap the registration marks can't fit in, and a scale that isn't one of the sheet scales", () => {
     expect(() => composer.compose(SHEET, { ...TILED, overlapMm: 2 }, WHOLE_PLAN_SELECTION)).toThrow(
       RangeError,
     );
@@ -765,7 +847,7 @@ describe("every page", () => {
 });
 
 describe("a sheet fitted to one page", () => {
-  it("draws at the largest ISO 5455 scale whose drawing fits the paper, says so, and stays inside the margins", () => {
+  it("draws at the largest sheet scale whose drawing fits the paper, says so, and stays inside the margins", () => {
     const [page] = composer.compose(
       SHEET,
       { kind: "fit", paper: "a4", orientation: "auto" },
@@ -785,6 +867,54 @@ describe("a sheet fitted to one page", () => {
       expect(x + item.box.width * transform.scale).toBeLessThanOrEqual(page.size.widthMm);
       expect(y + item.box.height * transform.scale).toBeLessThanOrEqual(page.size.heightMm);
     }
+  });
+
+  it("draws a square room 4, 6, 12, 18 and 24 m a side on A3 at 1:20, 1:25, 1:50, 1:75 and 1:100, so a 6 m room prints 240 mm wide at a scale a metric scale ruler carries rather than 120 mm wide at 1:50", () => {
+    const fitted = [4000, 6000, 12_000, 18_000, 24_000].map((side) => {
+      const hall: PlanSheet = { ...sheetWith([]), room: at(0, 0, side, side), tables: [] };
+      const [page] = composer.compose(
+        hall,
+        { kind: "fit", paper: "a3", orientation: "auto" },
+        WHOLE_PLAN_SELECTION,
+      ).pages;
+      if (!page) throw new Error("a fitted sheet has a page");
+      const widths = walk(page.items).flatMap(({ item, transform }) =>
+        item.kind === "rect" && item.role === "room" ? [item.box.width * transform.scale] : [],
+      );
+      return {
+        scale: /drawn at (1:\d+) to fit one A3 page/u.exec(titleLines(page).join(" "))?.[1],
+        roomMm: widths.map((width) => width.toFixed(6)),
+        bar: textsIn(page, "check").join(" "),
+      };
+    });
+
+    expect(fitted).toEqual([
+      {
+        scale: "1:20",
+        roomMm: ["200.000000"],
+        bar: "this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20",
+      },
+      {
+        scale: "1:25",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 200 studs · 160 cm at 1:25",
+      },
+      {
+        scale: "1:50",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 400 studs · 320 cm at 1:50",
+      },
+      {
+        scale: "1:75",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 600 studs · 480 cm at 1:75",
+      },
+      {
+        scale: "1:100",
+        roomMm: ["240.000000"],
+        bar: "this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
+      },
+    ]);
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
@@ -871,6 +1001,107 @@ describe("a sheet fitted to one page", () => {
       startsInsideAWrappedName: false,
       endsOnATableTitle: false,
     });
+  });
+
+  it("lists a run under every table its pieces stand on in a whole plan's key: one table, several together after the single tables also when a piece only overhangs the next one, or none when it only passes round them, and a single model still under the table it stands on most", () => {
+    const [front, back] = tableTops(REGION);
+    if (!front || !back) throw new Error("the region has two tables");
+    const acrossBoth = [
+      straightAt(1, front.surface.minX + 320, front.surface.minZ + 160),
+      straightAt(1, back.surface.minX + 320, back.surface.minZ + 160),
+    ];
+    const onTheFront = [
+      straightAt(2, front.surface.minX + 320, front.surface.minZ + 640),
+      straightAt(2, front.surface.minX + 640, front.surface.minZ + 640),
+    ];
+    const roundBoth = [
+      straightAt(3, front.surface.minX - 400, front.surface.minZ + 1120),
+      straightAt(3, back.surface.maxX + 80, front.surface.minZ + 1120),
+    ];
+    const gap = back.surface.minX - front.surface.maxX;
+    const overhangingTheBack: SheetPlacement[] = [
+      straightAt(4, front.surface.minX + 320, front.surface.minZ + 960),
+      {
+        ...straightAt(4, front.surface.maxX - 200, front.surface.minZ + 960),
+        rings: rectangle(front.surface.maxX - 200, front.surface.minZ + 960, 280 + gap, 160),
+        acrossTables: [front.id, back.id],
+      },
+    ];
+    const mostlyOnTheBack: SheetPlacement = {
+      ...MY_COTTAGE,
+      number: 5,
+      rings: rectangle(front.surface.maxX - 80, back.surface.minZ + 480, 680 + gap, 320),
+      acrossTables: [front.id, back.id],
+    };
+    const rows = composer
+      .compose(
+        sheetWith([
+          ...acrossBoth,
+          ...onTheFront,
+          ...roundBoth,
+          ...overhangingTheBack,
+          mostlyOnTheBack,
+        ]),
+        { kind: "fit", paper: "a3", orientation: "landscape" },
+        WHOLE_PLAN_SELECTION,
+      )
+      .pages.flatMap((page) => page.items.filter((item) => item.role === "key"))
+      .flatMap(keyRows);
+
+    expect(
+      rows
+        .slice(1)
+        .filter((row) => !row.includes("Total:"))
+        .map((row) => /^(?:\d+(?= )|Tables? .*|Not on a table.*)/u.exec(row)?.[0])
+        .filter((row) => row !== undefined),
+    ).toEqual([
+      "Table 1 · Front",
+      "2",
+      "Table 2 · Back",
+      "5",
+      "Tables 1 and 2",
+      "1",
+      "4",
+      "Not on a table",
+      "3",
+    ]);
+  });
+
+  it("keeps every line of the key inside the margins, for a plan with nothing placed yet, for one with only rail vehicles to count and for one whose table has a long name, on every paper either way up", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const longNamed = sheetWith([{ ...COTTAGE, rings: square(600, 600, 160) }]);
+    const sheets: PlanSheet[] = [
+      sheetWith([]),
+      {
+        ...sheetWith([]),
+        partsList: { placements: 0, vehicles: 12, parts: 3400, lines: 410, uncounted: 0 },
+      },
+      {
+        ...longNamed,
+        tables: longNamed.tables.map((table) => ({
+          ...table,
+          name: `${"Folding trestle from the community hall store room, ".repeat(3)}${table.name}`,
+        })),
+      },
+    ];
+    const outside = sheets.flatMap((sheet) =>
+      (["a4", "a3", "letter"] as const).flatMap((paper) =>
+        (["portrait", "landscape"] as const).flatMap((orientation) =>
+          composer
+            .compose(sheet, { kind: "fit", paper, orientation }, WHOLE_PLAN_SELECTION)
+            .pages.flatMap((page) =>
+              walk(page.items).flatMap(({ item, transform, roles }) => {
+                const box = bounds.boxOf(item, transform);
+                if (item.kind !== "text" || !roles.includes("key") || box === null) return [];
+                const right = page.size.widthMm - 10 + WITHIN_MM;
+                return box.x + box.width > right ? [`${paper} ${orientation}: ${item.text}`] : [];
+              }),
+            ),
+        ),
+      ),
+    );
+
+    expect(outside).toEqual([]);
   });
 
   it("puts a key too long for the plan's page whole on pages of its own, listing every placement once and in order", () => {
@@ -1046,6 +1277,10 @@ describe("print notes on a table's own sheet", () => {
   });
 });
 
+function middleOf(rect: LduRect): Point {
+  return [(rect.minX + rect.maxX) / 2, (rect.minZ + rect.maxZ) / 2];
+}
+
 function noteZone(name: string, rect: LduRect): PlanSheet["notes"][number] {
   return {
     kind: "zone",
@@ -1115,6 +1350,49 @@ describe("print notes on the room's sheet", () => {
     ).toEqual([true]);
   });
 
+  it("moves a label and a zone's name off the number of a placement they were written over", () => {
+    const middle: Point = [room.minX + 3600, room.minZ + 1500];
+    const sheet = sheetWith([{ ...COTTAGE, rings: square(middle[0] - 80, middle[1] - 80, 160) }]);
+    const zone: LduRect = {
+      minX: middle[0] - 900,
+      minZ: middle[1] - 600,
+      maxX: middle[0] + 900,
+      maxZ: middle[1] + 600,
+    };
+    const covered = [noteLabel("CASTLE", ...middle, 40), noteZone("CASTLE", zone)].map((note) => {
+      const { layers } = drawings.draw(
+        { ...sheet, notes: [note] },
+        20,
+        new Set(["models", "notes", "numbers"]),
+      );
+      const drawn = walk(layers.flatMap(({ items }) => items)).flatMap(({ item, transform }) => {
+        const box = printedBounds.boxOf(item, transform);
+        return box === null ? [] : [{ item, box }];
+      });
+      const written = drawn.find(({ item }) => item.kind === "text" && item.text === "CASTLE");
+      const number = drawn.find(({ item }) => item.kind === "circle");
+      if (!written || !number) throw new Error("the note and the number are drawn");
+      return boxesOverlap(written.box, number.box);
+    });
+
+    expect(covered).toEqual([false, false]);
+  });
+
+  it("writes the name of a zone reaching past the wall on the part of it inside the room", () => {
+    const zones: ReadonlyArray<readonly [string, number, number]> = [
+      ["Dock", room.maxX - 1600, room.maxX + 6000],
+      ["Yard", room.minX - 6000, room.minX + 1600],
+    ];
+    const outside = zones.filter(([name, minX, maxX]) => {
+      const zone = noteZone(name, { minX, minZ: room.minZ + 400, maxX, maxZ: room.minZ + 1600 });
+      const wall = drawings.draw(SHEET, 10, new Set(["notes"])).extent;
+      const inside = insetBox(wall, -wall.x);
+      return !boxWithin(inside, drawnBox([zone], name));
+    });
+
+    expect(outside.map(([name]) => name)).toEqual([]);
+  });
+
   it("moves a zone's name off a label written at the zone's middle, keeping the label on its stud and the name in its zone", () => {
     const [left, back] = [room.minX + 3000, room.minZ + 1000];
     const zone: LduRect = { minX: left, minZ: back, maxX: left + 2400, maxZ: back + 1200 };
@@ -1128,6 +1406,40 @@ describe("print notes on the room's sheet", () => {
       inZone: boxWithin(drawnBox(both, null), name),
       labelAt: written,
     }).toEqual({ apart: true, inZone: true, labelAt: drawnBox([label], "CASTLE") });
+  });
+
+  it("leaves a zone and a label in the notch of an L-shaped venue off the room's sheet, and keeps the ones on its floor", () => {
+    const { minX, minZ, maxX, maxZ } = room;
+    const [midX, midZ] = [(minX + maxX) / 2, (minZ + maxZ) / 2];
+    const notch: LduRect = {
+      minX: midX + 200,
+      minZ: midZ + 200,
+      maxX: maxX - 200,
+      maxZ: maxZ - 200,
+    };
+    const floor: LduRect = { ...notch, minX: minX + 200, maxX: midX - 200 };
+    const [view] = areaViews(
+      {
+        ...SHEET,
+        rooms: [
+          { minX, minZ, maxX, maxZ: midZ },
+          { minX, minZ: midZ, maxX: midX, maxZ },
+        ],
+        notes: [
+          noteZone("Outside", notch),
+          noteLabel("Car park", ...middleOf(notch), 200),
+          noteZone("Yard", floor),
+          noteLabel("Crew", ...middleOf(floor), 200),
+        ],
+      },
+      { kind: "room" },
+    );
+
+    expect(
+      view?.sheet.notes.map((note) =>
+        note.kind === "text" ? note.text : note.kind === "zone" ? note.name : note.kind,
+      ),
+    ).toEqual(["Yard", "Crew"]);
   });
 
   it("centres each label on its stud, as the canvas does, level or turned upright, at its own size or raised to the smallest readable one", () => {
@@ -1226,6 +1538,25 @@ describe("a user's own words in a PDF", () => {
 
     expect(apart?.notes).toEqual([]);
     expect(apart?.pages).toEqual(whole?.pages);
+  });
+
+  it("prints a long comment's continuation once in a document of table setup sheets, with the other sheets pointing to the first", () => {
+    const comment = Array.from({ length: 400 }, (_, i) => `w${i + 100}`).join(" ");
+    const pages = composer.compose(
+      { ...SHEET, event: { ...NOBODY, comment } },
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      { ...WHOLE_PLAN_SELECTION, area: { kind: "each-table" } },
+    ).pages;
+    const texts = pages.flatMap((page) =>
+      walk(page.items).flatMap(({ item }) => (item.kind === "text" ? [item.text] : [])),
+    );
+
+    expect(SHEET.tables.length).toBeGreaterThan(1);
+    expect({
+      endings: texts.filter((line) => line.endsWith("w499")).length,
+      here: texts.filter((line) => line === '(more under "Notes, continued")').length,
+      first: texts.filter((line) => line.endsWith("with the first sheet)")).length,
+    }).toEqual({ endings: 1, here: 1, first: SHEET.tables.length - 1 });
   });
 
   it("prints the longest comment the app takes whole, in order and inside the margins, on every paper, with the plan drawn no smaller than one step below a short comment's", () => {
@@ -1766,9 +2097,267 @@ describe("plan errors and warnings on a sheet", () => {
       legend: ["Placement with a plan error (see key)", "Placement with a plan warning (see key)"],
     });
   });
+
+  it("leave a mark out of the legend when the only placement carrying it is on a layer the sheet leaves out", () => {
+    const sheet = sheetWith([
+      { ...MY_COTTAGE, issue: { severity: "error", rules: ["off the tables"] } },
+      MY_STRAIGHT,
+    ]);
+    const marked = (layers: SheetSelection["layers"]) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "whole" },
+        { ...selection(ROOM_AREA), layers },
+      ).pages;
+      if (!page) throw new Error("a whole sheet has a page");
+      return legendLabels(page).filter((label) => label.startsWith("Placement with"));
+    };
+
+    expect({
+      track: marked(["room", "track", "numbers"]),
+      models: marked(["room", "models", "numbers"]),
+    }).toEqual({ track: [], models: ["Placement with a plan error (see key)"] });
+  });
+});
+
+describe("a sheet's legend", () => {
+  it("lists only what the sheet draws: no walls, aisle or pillar beyond the tables it's cropped to, and no placement number on a sheet with no placement", () => {
+    const sheet: PlanSheet = {
+      ...sheetWith([MY_COTTAGE]),
+      aisles: [{ name: "Front", rect: at(0, 900, 3000, 300), side: "public" }],
+      obstacles: [{ name: "Post", rect: at(2800, 1000, 100, 100), kind: "pillar" }],
+    };
+    const legend = (area: SheetSelection["area"], layers = MAIN_PLAN_LAYERS) =>
+      composer
+        .compose(
+          sheet,
+          { kind: "fit", paper: "a4", orientation: "auto" },
+          { ...selection(area), layers },
+        )
+        .pages.flatMap(legendLabels);
+    const beyondTheTables = ["Room walls", "Public aisle", "Pillar (keep clear)"];
+
+    expect({
+      room: beyondTheTables.filter((label) => legend(ROOM_AREA).includes(label)),
+      tables: beyondTheTables.filter((label) => legend(TABLES_AREA).includes(label)),
+      eachTable: beyondTheTables.filter((label) => legend(EACH_TABLE_AREA).includes(label)),
+      trackOnly: legend(ROOM_AREA, ["room", "track", "numbers"]),
+    }).toEqual({ room: beyondTheTables, tables: [], eachTable: [], trackOnly: ["Room walls"] });
+  });
+
+  it.each([14, 90])(
+    "is printed whole inside the margins and above the footer in every layout, for a plan with every kind of venue item and tables of %i heights",
+    (heights) => {
+      const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+      const room = sheetWith([MY_COTTAGE, MY_STRAIGHT]);
+      const venue: PlanSheet = {
+        ...room,
+        event: {
+          title: "Spring show",
+          author: "Sam",
+          club: "Riverside LUG",
+          event: null,
+          venue: "Riverside Hall",
+          startDate: "2027-03-14",
+          endDate: "2027-03-15",
+          comment: "Doors open 8 am\nLoad in by dock B\nBring clamps\nLast crew locks up",
+        },
+        tables: Array.from({ length: heights }, (_, i): TableTop => ({
+          id: `t${i}`,
+          name: `Table ${i + 1}`,
+          number: i + 1,
+          heightMm: 700 + 10 * i,
+          surface: at(200 * i, 200, 200, 600),
+          studs: { studsWide: 24, studsDeep: 74, rect: at(200 * i, 200, 200, 600) },
+        })),
+        aisles: [
+          { name: "Front", rect: at(0, 900, 3000, 300), side: "public" },
+          { name: "Back", rect: at(0, 0, 3000, 200), side: "crew" },
+        ],
+        obstacles: (["pillar", "door", "power"] as const).map((kind, i) => ({
+          name: kind,
+          rect: at(400 * i, 820, 60, 60),
+          kind,
+        })),
+      };
+      const short: string[] = [];
+      const rows: number[] = [];
+      for (const content of ["placements", "tables"] as const) {
+        for (const paper of ["a4", "letter"] as const) {
+          for (const layout of [
+            { kind: "fit", paper, orientation: "landscape" },
+            { ...TILED, paper, orientation: "landscape", denominator: 5 },
+          ] as const) {
+            const layers = content === "tables" ? TABLE_PLAN_LAYERS : MAIN_PLAN_LAYERS;
+            const chosen = { ...selection(ROOM_AREA), content, layers };
+            const { pages } = composer.compose(venue, layout, chosen);
+            const labels = pages.flatMap(legendLabels);
+            rows.push(new Set(labels.filter((label) => /^Table, .* cm high$/u.test(label))).size);
+            for (const page of pages) {
+              const printed = walk(page.items).flatMap(({ item, transform, roles }) => {
+                const box = bounds.boxOf(item, transform);
+                return box === null ? [] : [{ item, box, roles }];
+              });
+              const footer = Math.min(
+                ...printed.filter(({ item }) => item.role === "footer").map(({ box }) => box.y),
+              );
+              for (const { item, box, roles } of printed) {
+                if (item.kind !== "text" || !roles.includes("legend")) continue;
+                if (box.y + box.height > footer || box.x + box.width > page.size.widthMm) {
+                  short.push(`${content} ${paper} ${layout.kind} ${page.name}: ${item.text}`);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const none = Array.from({ length: 4 }, () => 0);
+      expect({ short, rows }).toEqual({ short: [], rows: [...none, ...none.map(() => heights)] });
+    },
+  );
+});
+
+const TRESTLE_ROW: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0, 0, 1829, 762],
+  [1829, 0, 1829, 762],
+  [3658, 0, 1829, 762],
+  [5487, 0, 1829, 762],
+  [1829, 762, 475, 518],
+  [2624, 762, 320, 326],
+  [5000, 3000, 150, 150],
+];
+
+function trestleHall(): PlanSheet {
+  return {
+    ...sheetWith([]),
+    room: at(0, 0, 8000, 6000),
+    tables: TRESTLE_ROW.map(([x, z, width, depth], i): TableTop => ({
+      id: `t${i + 1}`,
+      name: `Table ${i + 1}`,
+      number: i + 1,
+      heightMm: 730,
+      surface: at(x, z, width, depth),
+      studs: studsInside(REGION, { x, z, width, depth }),
+    })),
+  };
+}
+
+function trestleHallPage(): SheetPage {
+  const [page] = composer.compose(
+    trestleHall(),
+    { kind: "fit", paper: "a3", orientation: "auto" },
+    TABLE_PLAN,
+  ).pages;
+  if (!page) throw new Error("a fitted sheet has a page");
+  return page;
+}
+
+describe("a table plan of trestles butted end to end, fillers butted under one and a stool-sized table apart", () => {
+  it("draws no dimension line, dimension label or table name across a table, and states a length in centimetres alone where the full label is longer than the edge it measures", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const page = trestleHallPage();
+    const tables = tablesOn(page).map((box) => insetBox(box, PAINTS.dimension.strokeMm));
+    const drawn = walk(page.items).flatMap(({ item, transform, roles }) => {
+      if (!roles.includes("drawing")) return [];
+      if (item.role !== "dimension" && item.role !== "label") return [];
+      const box = bounds.boxOf(item, transform);
+      return box === null ? [] : [{ text: item.kind === "text" ? item.text : "a line", box }];
+    });
+    const acrossATable = drawn
+      .filter(({ box }) => tables.some((table) => boxesOverlap(box, table)))
+      .map(({ text }) => text);
+    const lengths = drawn
+      .map(({ text }) => text)
+      .filter((text) => text.endsWith(" cm") && !text.startsWith("room "));
+
+    expect({ scale: scaleOf(page), acrossATable, lengths }).toEqual({
+      scale: 50,
+      acrossATable: [],
+      lengths: ["182.9 cm", "182.9 cm", "182.9 cm", "76.2 cm", "47.5 cm", "32 cm", "15 cm"],
+    });
+  });
+
+  it("draws every table's number inside its table, smaller on a small one, and beside a table too small to hold the smallest number, on a leader from its edge, so no table is hidden under its number", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const page = trestleHallPage();
+    const tables = tablesOn(page);
+    const numbers = walk(page.items).flatMap(({ item, transform }) => {
+      if (item.role !== "table-number") return [];
+      const box = bounds.boxOf(item, transform);
+      return box === null ? [] : [{ item, box }];
+    });
+    const rings = numbers.filter(({ item }) => item.kind === "circle").map(({ box }) => box);
+    const where = rings.map((ring) => {
+      const inside = tables.findIndex((table) => boxWithin(table, ring));
+      if (inside >= 0) return `inside table ${inside + 1}`;
+      return tables.some((table) => boxesOverlap(table, ring)) ? "over a table" : "beside";
+    });
+    const leaders = numbers.filter(({ item }) => item.kind === "line").map(({ box }) => box);
+    const stool = tables.at(-1);
+    const leaderJoins = leaders.map(
+      (leader) =>
+        stool !== undefined &&
+        boxesOverlap(leader, insetBox(stool, -WITHIN_MM)) &&
+        rings.some((ring) => boxesOverlap(leader, ring)),
+    );
+    const widths = rings.map((ring) => Math.round(ring.width * 10) / 10);
+
+    expect({ where, leaderJoins, widths }).toEqual({
+      where: [
+        "inside table 1",
+        "inside table 2",
+        "inside table 3",
+        "inside table 4",
+        "inside table 5",
+        "inside table 6",
+        "beside",
+      ],
+      leaderJoins: [true],
+      widths: [14.6, 10.9, 14.6, 14.6, 8.9, 5.8, 5.2],
+    });
+  });
 });
 
 describe("table numbers", () => {
+  it("keep every number's ring off its neighbours' on a long hall's table plan at a small scale", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const hall: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 48_000, 2500),
+      tables: Array.from({ length: 24 }, (_, i): TableTop => ({
+        id: `t${i}`,
+        name: `Table ${i + 1}`,
+        number: i + 1,
+        heightMm: 730,
+        surface: at(200 + 1900 * i, 200, 1829, 762),
+        studs: { studsWide: 228, studsDeep: 95, rect: at(200 + 1900 * i, 200, 1829, 762) },
+      })),
+    };
+    const tablePlan = {
+      ...selection(ROOM_AREA),
+      content: "tables",
+      layers: TABLE_PLAN_LAYERS,
+    } as const;
+    const [page] = composer.compose(
+      hall,
+      { kind: "fit", paper: "a3", orientation: "auto" },
+      tablePlan,
+    ).pages;
+    const rings = walk(page?.items ?? []).flatMap(({ item, transform }) => {
+      const box =
+        item.kind === "circle" && item.role === "table-number"
+          ? bounds.boxOf(item, transform)
+          : null;
+      return box === null ? [] : [insetBox(box, WITHIN_MM)];
+    });
+    const touching = rings.filter((ring, i) =>
+      rings.some((other, j) => i !== j && boxesOverlap(ring, other)),
+    );
+
+    expect({ rings: rings.length, touching }).toEqual({ rings: 24, touching: [] });
+  });
+
   it("number each table on the table plan and in its schedule by the table's own number, the one its name carries, whatever its place in the list", () => {
     const sheet = { ...sheetWith([]), tables: tableTops(RENUMBERED) };
     const [page] = composer.compose(
@@ -2304,6 +2893,10 @@ const MY_STRAIGHT: SheetPlacement = {
   issue: null,
 };
 
+function straightAt(number: number, x: number, z: number): SheetPlacement {
+  return { ...MY_STRAIGHT, number, rings: rectangle(x, z, 320, 160) };
+}
+
 const MY_COTTAGE: SheetPlacement = {
   number: 3,
   name: "my-cottage.ldr",
@@ -2394,6 +2987,52 @@ describe("table setup sheets", () => {
       namedOnThePlan: true,
       tableDrawnLarger: true,
     });
+  });
+
+  it("say on a table's own sheet that its stud count is of whole studs on the lattice, so two tables of one size clamped back to back off the stud grid read the same in cm and a stud apart in what they hold", () => {
+    const backToBack: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 4000,
+        roomDepthMm: 3000,
+        tables: [
+          {
+            id: "t1",
+            name: "Table 1",
+            number: 1,
+            rect: { x: 832, z: 832, width: 1829, depth: 762 },
+            heightMm: 737,
+          },
+          {
+            id: "t2",
+            name: "Table 2",
+            number: 2,
+            rect: { x: 832, z: 1594, width: 1829, depth: 762 },
+            heightMm: 737,
+          },
+        ],
+      },
+    };
+    const sheet: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 4000, 3000),
+      tables: tableTops(backToBack),
+    };
+    const titled = sheet.tables.map((table) => {
+      const [page] = composer.compose(
+        sheet,
+        { kind: "fit", paper: "a3", orientation: "landscape" },
+        selection({ kind: "table", tableId: table.id }),
+      ).pages;
+      if (!page) throw new Error(`${table.name} has a page`);
+      return titleLines(page)[2];
+    });
+
+    expect(titled).toEqual([
+      "182.9 × 76.2 cm · 228 × 95 studs on the lattice · 73.7 cm high · from the left wall 104 studs · 83.2 cm, from the back wall 104 studs · 83.2 cm",
+      "182.9 × 76.2 cm · 228 × 94 studs on the lattice · 73.7 cm high · from the left wall 104 studs · 83.2 cm, from the back wall 199.3 studs · 159.4 cm",
+    ]);
   });
 
   it("fit the tables to the page rather than the room, so tables in a corner of a hall print at a larger scale and the far walls aren't measured", () => {
@@ -2553,6 +3192,165 @@ describe("table setup sheets", () => {
     });
   });
 
+  it("writes a table's label clear of laid track: along the table's far end when a line runs under its usual end, between the lines when one runs under each end, past the end curve inside a loop, and where it was when only the far end has track or nowhere on the table is clear, at 1:10", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const line = (first: number, z: number): SheetPlacement[] =>
+      Array.from({ length: 9 }, (_, piece) => ({
+        ...MY_STRAIGHT,
+        number: first + piece,
+        rings: rectangle(surface.minX + piece * 320, z, 320, 160),
+      }));
+    const near = line(1, surface.maxZ - 160);
+    const far = line(10, surface.minZ);
+    const endCurve: SheetPlacement = {
+      ...MY_STRAIGHT,
+      number: 19,
+      rings: rectangle(surface.minX, surface.minZ, 480, surface.maxZ - surface.minZ),
+    };
+    const yard = Array.from({ length: 10 }, (_, row) =>
+      line(1, Math.min(surface.minZ + row * 160, surface.maxZ - 160)).map((piece) => ({
+        ...piece,
+        number: 1,
+      })),
+    ).flat();
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const labelAt1to10 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      const drawn = walk(
+        drawings
+          .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = bounds.boxOf(item, transform);
+        return box ? [{ item, box, roles }] : [];
+      });
+      const track = drawn.filter(
+        ({ item, roles }) => item.kind === "path" && roles.includes("layer-track"),
+      );
+      const label = drawn.flatMap(({ item, box, roles }) =>
+        item.kind === "text" &&
+        roles.includes("layer-dimensions") &&
+        item.text.startsWith("Front · ")
+          ? [{ text: item.text, box }]
+          : [],
+      );
+      return {
+        texts: label.map(({ text }) => text),
+        top: Math.min(...label.map(({ box }) => box.y)).toFixed(3),
+        bottom: Math.max(...label.map(({ box }) => box.y + box.height)).toFixed(3),
+        left: Math.min(...label.map(({ box }) => box.x)),
+        overTrack: label.some(({ box }) => track.some((piece) => boxesOverlap(box, piece.box))),
+      };
+    };
+    const bare = labelAt1to10([]);
+    const underUsualEnd = labelAt1to10(near);
+    const underBothEnds = labelAt1to10([...near, ...far]);
+    const insideALoop = labelAt1to10([...near, ...far, endCurve]);
+    const underEveryRow = labelAt1to10(yard);
+    const placed = ({ texts, top, bottom, overTrack }: typeof bare) => ({
+      texts,
+      top,
+      bottom,
+      overTrack,
+    });
+
+    expect({
+      bare: { texts: bare.texts, overTrack: bare.overTrack },
+      underUsualEnd: { texts: underUsualEnd.texts, overTrack: underUsualEnd.overTrack },
+      underBothEnds: { texts: underBothEnds.texts, overTrack: underBothEnds.overTrack },
+      farEndThenBetweenThenUsual:
+        Number(underUsualEnd.top) < Number(underBothEnds.top) &&
+        Number(underBothEnds.top) < Number(bare.top),
+      insideALoop: {
+        texts: insideALoop.texts,
+        overTrack: insideALoop.overTrack,
+        onTheRowBetweenTheLines: insideALoop.top === underBothEnds.top,
+        pastTheEndCurve: insideALoop.left > underBothEnds.left,
+      },
+      underEveryRow: {
+        texts: underEveryRow.texts,
+        bottom: underEveryRow.bottom,
+        overTrack: underEveryRow.overTrack,
+      },
+      underFarEnd: placed(labelAt1to10(far)),
+    }).toEqual({
+      bare: { texts: ["Front · 80 cm high · 154 × 75 studs on the lattice"], overTrack: false },
+      underUsualEnd: { texts: bare.texts, overTrack: false },
+      underBothEnds: { texts: bare.texts, overTrack: false },
+      farEndThenBetweenThenUsual: true,
+      insideALoop: {
+        texts: bare.texts,
+        overTrack: false,
+        onTheRowBetweenTheLines: true,
+        pastTheEndCurve: true,
+      },
+      underEveryRow: { texts: bare.texts, bottom: bare.bottom, overTrack: true },
+      underFarEnd: placed(bare),
+    });
+  });
+
+  it("writes a table's width on its other long side when track of the next table runs where it's usually written, and where it was with track on both sides, at 1:10", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const line = (number: number, z: number): SheetPlacement[] =>
+      Array.from({ length: 4 }, (_, piece) => ({
+        ...MY_STRAIGHT,
+        number,
+        rings: rectangle(surface.minX + piece * 320, z, 320, 160),
+      }));
+    const behind = line(1, surface.minZ - 200);
+    const inFront = line(2, surface.maxZ + 40);
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const widthAt1to10 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      const drawn = walk(
+        drawings
+          .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = bounds.boxOf(item, transform);
+        return box ? [{ item, box, roles }] : [];
+      });
+      const track = drawn.filter(
+        ({ item, roles }) => item.kind === "path" && roles.includes("layer-track"),
+      );
+      const widths = drawn.filter(
+        ({ item, roles }) =>
+          item.kind === "text" &&
+          roles.includes("layer-dimensions") &&
+          item.text === "154.3 studs · 123.4 cm",
+      );
+      return {
+        written: widths.length,
+        top: widths.map(({ box }) => box.y.toFixed(3)),
+        overTrack: widths.some(({ box }) => track.some((piece) => boxesOverlap(box, piece.box))),
+      };
+    };
+    const bare = widthAt1to10([]);
+    const trackBehind = widthAt1to10(behind);
+
+    expect({
+      bare: { written: bare.written, overTrack: bare.overTrack },
+      trackBehind: {
+        written: trackBehind.written,
+        overTrack: trackBehind.overTrack,
+        onTheOtherSide: Number(trackBehind.top[0]) > Number(bare.top[0]),
+      },
+      trackOnBothSides: widthAt1to10([...behind, ...inFront]),
+      trackInFront: widthAt1to10(inFront),
+    }).toEqual({
+      bare: { written: 1, overTrack: false },
+      trackBehind: { written: 1, overTrack: false, onTheOtherSide: true },
+      trackOnBothSides: { ...bare, overTrack: true },
+      trackInFront: bare,
+    });
+  });
+
   it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
     const a4 = textSizes("a4");
     const a3 = textSizes("a3");
@@ -2675,7 +3473,7 @@ describe("stud grid on printed sheets", () => {
   });
 
   it("spaces the grid wider on smaller scales and leaves it off a sheet too small to read it", () => {
-    const steps = [2, 5, 10, 20, 50].map((denominator) => {
+    const steps = [2, 5, 10, 20, 25, 50].map((denominator) => {
       const { lines } = gridOf(denominator);
       const xs = [
         ...new Set(
@@ -2689,7 +3487,7 @@ describe("stud grid on printed sheets", () => {
       return xs.length < 2 ? 0 : ((xs[1] ?? 0) - (xs[0] ?? 0)) / STUD_LDU;
     });
 
-    expect(steps).toEqual([1, 2, 4, 8, 0]);
+    expect(steps).toEqual([1, 2, 4, 8, 0, 0]);
   });
 });
 
