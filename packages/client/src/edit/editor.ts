@@ -19160,6 +19160,7 @@ export class Editor implements IEditor, IEditedWorld {
         placeable.partTransforms,
         track?.openEnds ?? [],
         track?.modelPieces ?? [],
+        tables.table,
       );
       connected = {
         model,
