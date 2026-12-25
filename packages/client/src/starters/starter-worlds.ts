@@ -67,6 +67,8 @@ const UNREAD: WelcomeView = {
   blockedByUnsaved: null,
 };
 
+const NO_REFUSAL: Partial<WelcomeView> = { error: null, blockedByUnsaved: null };
+
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function sameView(a: WelcomeView, b: WelcomeView): boolean {
@@ -88,6 +90,7 @@ export class StarterWorlds implements IStarterWorlds {
   private ready = false;
   private seenWorld = false;
   private worldId: string | null = null;
+  private download: Promise<unknown> | null = null;
 
   constructor(
     @inject(EDITOR)
@@ -113,12 +116,13 @@ export class StarterWorlds implements IStarterWorlds {
 
   show(): void {
     this.offer = "asked";
-    this.publish(this.state.shelf === "failed" ? { shelf: "unread", error: null } : {});
+    this.startAfresh();
   }
 
   dismiss(): void {
     this.offer = "none";
-    this.publish({ error: null, blockedByUnsaved: null });
+    this.abandonDownload();
+    this.publish(NO_REFUSAL);
   }
 
   prepare(): void {
@@ -132,7 +136,9 @@ export class StarterWorlds implements IStarterWorlds {
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
-      outcome = await this.session.importWorldFiles(await this.filesOf(id));
+      const files = this.filesOf(id);
+      if (!(await this.stillWanted(files))) return false;
+      outcome = await this.session.importWorldFiles(await files);
       if (outcome !== "done") {
         error = this.editor.snapshot().fileError ?? "the starter can't be opened";
       }
@@ -152,13 +158,33 @@ export class StarterWorlds implements IStarterWorlds {
   async discardUnsavedAndOpen(): Promise<boolean> {
     const blocked = this.state.blockedByUnsaved;
     if (blocked === null || this.state.opening !== null) return false;
-    if (!(await this.session.discardUnsavedEdits())) {
+    const discarded = await this.session.discardUnsavedEdits();
+    if (this.state.blockedByUnsaved !== blocked) return false;
+    if (!discarded) {
       this.publish({
         error: this.editor.snapshot().fileError ?? "the unsaved edits can't be discarded",
       });
       return false;
     }
     return this.open(blocked.starter);
+  }
+
+  private startAfresh(): void {
+    this.publish(this.state.shelf === "failed" ? { ...NO_REFUSAL, shelf: "unread" } : NO_REFUSAL);
+  }
+
+  private async stillWanted(download: Promise<unknown>): Promise<boolean> {
+    this.download = download;
+    await Promise.allSettled([download]);
+    if (this.download !== download) return false;
+    this.download = null;
+    return true;
+  }
+
+  private abandonDownload(): void {
+    if (this.download === null) return;
+    this.download = null;
+    this.publish({ opening: null });
   }
 
   private editorChanged(): void {
@@ -168,10 +194,13 @@ export class StarterWorlds implements IStarterWorlds {
       const empty =
         placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
       const opening = this.state.opening !== null;
+      const importing = opening && this.download === null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;
         this.worldId = world.id;
-        if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
+        if (!importing) this.offer = empty && !readOnly ? "emptyWorld" : "none";
+        this.abandonDownload();
+        this.startAfresh();
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
