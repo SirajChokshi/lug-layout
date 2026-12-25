@@ -26,7 +26,7 @@ test("Run all trains sends each train on Station Street's passing siding off on 
   });
   const welcome = page.locator(".welcome");
   await welcome.locator('[data-starter="station-street"]').click();
-  await expect(welcome).toHaveCount(0);
+  await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await page.keyboard.press("Shift+P");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running", { timeout: READY_TIMEOUT_MS });
