@@ -163,6 +163,7 @@ export {
   noteShardReferenceIssues,
   shardEntry,
   shardReferenceIssues,
+  withoutLostGroups,
   worldHeader,
   worldManifest,
   worldShard,

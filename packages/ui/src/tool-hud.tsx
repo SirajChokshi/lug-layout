@@ -23,7 +23,7 @@ import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
-import { useHotbarSnapshot } from "./use-hotbar.ts";
+import { useKeptHotbar } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
@@ -179,17 +179,21 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
   );
 }
 
-function pinTitle(slot: HotbarSlotView): string {
+function pinTitle(slot: HotbarSlotView, pinnedHere: number): string {
   if (slot.pinned) return `Unpin ${slot.label}`;
   if (slot.pinnable) return `Pin ${slot.label}`;
-  return `${PINNED_SLOTS} slots pinned`;
+  const elsewhere = PINNED_SLOTS - pinnedHere;
+  const missing = elsewhere > 0 ? `, ${elsewhere} not in this world` : "";
+  return `${PINNED_SLOTS} slots pinned${missing}`;
 }
 
 function PinButton({
   slot,
+  pinnedHere,
   onToggle,
 }: {
   readonly slot: HotbarSlotView;
+  readonly pinnedHere: number;
   readonly onToggle: () => void;
 }) {
   return (
@@ -198,7 +202,7 @@ function PinButton({
       className="hotbar-pin"
       aria-pressed={slot.pinned}
       aria-label={`Pin ${slot.label}`}
-      title={pinTitle(slot)}
+      title={pinTitle(slot, pinnedHere)}
       disabled={!slot.pinnable}
       onClick={onToggle}
     >
@@ -209,6 +213,7 @@ function PinButton({
 
 function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   const { keys } = commandSpec("pick-slot");
+  const pinnedHere = slots.filter((slot) => slot.pinned).length;
   return (
     <ol className="hotbar" aria-label="Hotbar">
       {slots.map((slot, index) => (
@@ -220,7 +225,7 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />
-          <PinButton slot={slot} onToggle={() => hotbar.togglePin(index)} />
+          <PinButton slot={slot} pinnedHere={pinnedHere} onToggle={() => hotbar.togglePin(index)} />
         </li>
       ))}
     </ol>
@@ -313,11 +318,8 @@ export function HotbarDock({
   shellMode,
   driving,
 }: HotbarDockProps) {
-  const hotbarSnapshot = useHotbarSnapshot(hotbar);
-  const slots = useMemo(
-    () => hotbarView(hotbarSnapshot, snapshot.catalog),
-    [hotbarSnapshot, snapshot.catalog],
-  );
+  const kept = useKeptHotbar(hotbar);
+  const slots = useMemo(() => hotbarView(kept, snapshot.catalog), [kept, snapshot.catalog]);
   return (
     <section aria-label="Tool">
       {editor.comparison !== null && shellMode !== "play" && (
