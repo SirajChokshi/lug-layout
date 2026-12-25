@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
+import type { MergeMethod } from "./batch.ts";
 import { git, output } from "./git.ts";
 
 export interface PullRequest {
@@ -9,6 +10,9 @@ export interface PullRequest {
   readonly title: string;
   readonly head: { readonly sha: string };
   readonly base: { readonly ref: string };
+  readonly merged: boolean;
+  readonly mergeable: boolean | null;
+  readonly merge_commit_sha: string | null;
 }
 
 interface CheckRun {
@@ -21,9 +25,16 @@ export interface WorkflowRun {
   readonly status: string;
   readonly conclusion: string | null;
   readonly html_url: string;
+  readonly head_sha: string;
+  readonly head_branch: string | null;
+  readonly event: string;
+  readonly path: string;
+  readonly run_attempt: number;
+  readonly head_commit: { readonly tree_id: string } | null;
 }
 
-interface Job {
+export interface Job {
+  readonly id: number;
   readonly name: string;
   readonly conclusion: string | null;
 }
@@ -36,6 +47,9 @@ export type RunEvent = "push" | "pull_request";
 
 const CHECK = "check";
 const WORKFLOW = "pr.yml";
+const MAIN_WORKFLOW = "ci.yml";
+const GROUP_RUNS_READ = 50;
+const TESTED_RUNS_READ = 100;
 const MAIN_STILL_SETTLING = /Base branch was modified|not mergeable/i;
 const MERGE_ATTEMPTS = 8;
 const MERGE_RETRY_MS = 4_000;
@@ -68,8 +82,6 @@ export function openPullRequestOf(branch: string): PullRequest | undefined {
 export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
 }
-
-export type MergeMethod = "squash" | "merge";
 
 export async function merge(
   number: number,
@@ -111,13 +123,42 @@ export function newestRun(commit: string, event: RunEvent): WorkflowRun | undefi
   return runs.toSorted((a, b) => b.id - a.id)[0];
 }
 
-export function failedJobs(run: number): ReadonlyArray<string> {
+function runsOf(workflow: string, query: string): ReadonlyArray<WorkflowRun> {
+  const { workflow_runs: runs } = read<{ readonly workflow_runs: ReadonlyArray<WorkflowRun> }>(
+    `actions/workflows/${workflow}/runs?event=push&${query}`,
+  );
+  if (!Array.isArray(runs)) throw new Error(`GitHub listed no runs of ${workflow}`);
+  return runs;
+}
+
+export function groupRuns(prefix: string): ReadonlyArray<WorkflowRun> {
+  return runsOf(WORKFLOW, `per_page=${GROUP_RUNS_READ}`).filter(
+    (run) => run.head_branch?.startsWith(prefix) === true,
+  );
+}
+
+export function newestPushRuns(): ReadonlyArray<WorkflowRun> {
+  return runsOf(WORKFLOW, `per_page=${TESTED_RUNS_READ}`);
+}
+
+export function mainRunsOf(commit: string): ReadonlyArray<WorkflowRun> {
+  return runsOf(MAIN_WORKFLOW, `head_sha=${commit}&branch=main&per_page=100`);
+}
+
+export function tipOf(branch: string): string {
+  const { object } = read<{ readonly object: { readonly sha: string } }>(`git/ref/heads/${branch}`);
+  return object.sha;
+}
+
+export function jobsOf(run: number): ReadonlyArray<Job> {
   const { jobs } = read<{ readonly jobs: ReadonlyArray<Job> }>(
     `actions/runs/${run}/jobs?filter=latest&per_page=100`,
   );
-  return jobs
-    .filter(({ conclusion }) => conclusion === "failure" || conclusion === "timed_out")
-    .map(({ name }) => name);
+  return jobs;
+}
+
+export function jobLog(job: number): string {
+  return output("gh", ["api", `repos/${slug()}/actions/jobs/${job}/logs`]);
 }
 
 export function stop(run: number): void {
@@ -126,18 +167,24 @@ export function stop(run: number): void {
   });
 }
 
-export function latestCheck(commit: string): string {
+function checksOf(commit: string, filter: "latest" | "all"): ReadonlyArray<CheckRun> {
   const { check_runs: runs } = read<{ readonly check_runs: ReadonlyArray<CheckRun> }>(
-    `commits/${commit}/check-runs?check_name=${CHECK}&filter=latest&per_page=100`,
+    `commits/${commit}/check-runs?check_name=${CHECK}&filter=${filter}&per_page=100`,
   );
-  const newest = runs.toSorted((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  return runs.toSorted((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+export function latestCheck(commit: string): string {
+  const newest = checksOf(commit, "latest")[0];
   return newest === undefined ? "missing" : (newest.conclusion ?? "running");
 }
 
 export function newestFinishedMainCheck(commits: ReadonlyArray<string>): string {
   for (const commit of commits) {
-    const conclusion = latestCheck(commit);
-    if (conclusion === "success" || conclusion === "failure") return conclusion;
+    const verdict = checksOf(commit, "all").find(
+      ({ conclusion }) => conclusion === "success" || conclusion === "failure",
+    );
+    if (verdict?.conclusion !== undefined && verdict.conclusion !== null) return verdict.conclusion;
   }
   return "missing";
 }
