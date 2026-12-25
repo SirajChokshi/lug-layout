@@ -2,6 +2,7 @@ use brick_math::zeta16::Pose16;
 use lug_engine::track::branch_side::{
     same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
 };
+use lug_engine::track::plan_room::{laid_room, on_one_table};
 use lug_engine::track::plan_track::{
     laid_findings, laid_outline_reach, laid_place, laid_reach, laid_seams, Axis as PlanAxis,
     Edge as PlanEdge, LaidPiece, Outline as PlanOutline, OutlineEdge as PlanOutlineEdge,
@@ -611,6 +612,7 @@ fn repeated<T>(count: usize, mut read: impl FnMut() -> Option<T>) -> Option<Vec<
 const PLAN_FINDINGS: usize = 0;
 const PLAN_SEAMS: usize = 1;
 const PLAN_REACH: usize = 2;
+const PLAN_ONE_TABLE: usize = 3;
 const PLAN_PLACE: usize = 4;
 
 struct PlanInput {
@@ -816,6 +818,7 @@ impl State {
                 Some(laid_reach(&input.regions, &input.pieces))
             }
             PLAN_REACH => laid_outline_reach(&input.regions, &input.outlines, &input.pieces),
+            PLAN_ONE_TABLE => on_one_table(&input.regions, &input.outlines, &input.pieces),
             PLAN_PLACE => laid_place(&input.regions, &input.outlines, &input.pieces),
             _ => None,
         };
@@ -939,6 +942,27 @@ impl State {
             }
         }
         i32::try_from(sites.len()).unwrap_or(i32::MAX)
+    }
+
+    pub fn track_room(&mut self, words: usize, floats: usize, turnable: u32) -> i32 {
+        let (Some(words), Some(floats)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(words, floats) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(found) = laid_room(
+            &input.regions,
+            &input.outlines,
+            &input.pieces,
+            turnable != 0,
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.extend(found);
+        self.out.len() as i32
     }
 
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
@@ -1413,6 +1437,12 @@ pub extern "C" fn brr_layout_track_cut_in(liftable: u32, through: u32, words: us
 #[no_mangle]
 pub extern "C" fn brr_layout_track_beside(start: u32, words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_beside(start, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_room(words: usize, floats: usize, turnable: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_room(words, floats, turnable))
 }
 
 #[allow(unsafe_code)]
