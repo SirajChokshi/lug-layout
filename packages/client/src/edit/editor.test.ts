@@ -10346,11 +10346,7 @@ it("says a plan file is already in the world it was saved from, and still names 
 
 async function userWorldWithAPlan(factory: IDBFactory) {
   const tab = await storingEditor(factory);
-  const cottage = await importUserFile(
-    tab.editor,
-    "my-cottage.ldr",
-    new TextEncoder().encode(MY_COTTAGE),
-  );
+  const cottage = await importMyCottage(tab.editor);
   await placer(tab.editor, tab.backend)(cottage, 0, 0);
   const { planId } = tab.container
     .get(PLAN_SERVICE)
@@ -12291,11 +12287,7 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   const { editor, backend, container } = await startImportingEditor(undefined, [PLACEABLE_SET]);
   const place = placer(editor, backend);
   const ownBaseplate = await importMyBaseplate(editor);
-  const cottage = await importUserFile(
-    editor,
-    "my-cottage.ldr",
-    new TextEncoder().encode(MY_COTTAGE),
-  );
+  const cottage = await importMyCottage(editor);
   const brick = await importUserFile(
     editor,
     "my-brick.ldr",
@@ -16196,7 +16188,7 @@ it("tells a builder about their own model's import in one notice that follows it
   const told: Array<ReturnType<typeof shown>> = [];
   const unsubscribe = notices.subscribe(() => told.push(shown()));
 
-  await importUserFile(editor, "my-cottage.ldr", new TextEncoder().encode(MY_COTTAGE));
+  await importMyCottage(editor);
   unsubscribe();
   await vi.waitFor(() => expect(shown()).toEqual([["note", "my-cottage.ldr added"]]));
   const placeable = shown();
