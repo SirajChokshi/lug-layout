@@ -10324,6 +10324,57 @@ function startModuleEditor() {
   });
 }
 
+async function replacementSupportQueries(crowd: number) {
+  const { editor, backend, container } = await startModuleEditor();
+  const post = await importUserFile(
+    editor,
+    "my-post.ldr",
+    usersBricks("my-post.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const old = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const rider = await importUserFile(
+    editor,
+    "my-rider.ldr",
+    usersBricks("my-rider.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 0, 0);
+  await place(post, 0, 0);
+  await place(old, 0, 0);
+  await place(old, 0, 0);
+  await place(rider, 0, 0);
+  for (let n = 0; n < crowd; n++) {
+    const column = n % 12;
+    const row = Math.floor(n / 12);
+    await place(post, -300 + column * 50, 100 + row * 50);
+  }
+  editor.chooseItem(null);
+  const placed = posesOf(editor).length;
+  const updated = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", ["1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const search = container.get(PLACEMENT_SEARCH);
+  const spies = [
+    vi.spyOn(search, "holdingMates"),
+    vi.spyOn(search, "matedPartners"),
+    vi.spyOn(search, "restingOn"),
+  ];
+  editor.replacePlacedCopies(updated, 0);
+  const queries = spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  for (const spy of spies) spy.mockRestore();
+  return { placed, queries, replaced: editor.snapshot().modelImport?.replaced?.replaced };
+}
+
 describe("replacing an updated module", () => {
   it("offers to update the placed copies of a newly imported file with the same name and author, leaving another author's file of that name alone, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating, even a rider bridging it to a copy it doesn't touch, or overlap, also when no author is stated", async () => {
     const { editor, backend, catalog } = await startModuleEditor();
@@ -10456,7 +10507,10 @@ describe("replacing an updated module", () => {
     const updated = await importUserFile(
       editor,
       MODULE_FILE,
-      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+      membersModule(MODULE_FILE, "Alice Example", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 14 0 0 60 1 0 0 0 1 0 0 0 1 3003.dat",
+      ]),
     );
     editor.replacePlacedCopies(updated, 0);
 
@@ -10476,11 +10530,123 @@ describe("replacing an updated module", () => {
     expect(posesOf(editor)).toEqual(
       [
         `${pillars} 1660,640 y0`,
-        `${updated} 1580,640 y12`,
-        `${updated} 1740,640 y12`,
-        `${updated} 1800,640 y9`,
+        `${updated} 1600,620 y12`,
+        `${updated} 1760,620 y12`,
+        `${updated} 1820,620 y9`,
       ].toSorted(),
     );
+  }, 240_000);
+
+  it("keeps a placed copy whose new version would be left hanging once the copy holding it is replaced too, and keeps that copy rather than strand the old one", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    const floating = expect.stringContaining("wouldn't hold");
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 1,
+      kept: [
+        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+      ],
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${pillars} 1660,640 y0`,
+        `${updated} 1580,640 y12`,
+        `${old} 1760,640 y12`,
+        `${old} 1820,640 y9`,
+      ].toSorted(),
+    );
+  }, 240_000);
+
+  it("keeps the remaining copies of a hanging chain, saying why, when no single copy can be blamed for the stranding", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    Object.assign(editor, { strandingReplacement: () => null });
+    editor.replacePlacedCopies(updated, 0);
+
+    const floating = expect.stringContaining("wouldn't hold");
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 1,
+      kept: [
+        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+      ],
+    });
   }, 240_000);
 
   it("keeps the stud check's failure in the import's line when its placed copies were replaced while the studs were still being checked", async () => {
@@ -10546,6 +10712,68 @@ describe("replacing an updated module", () => {
       warns: true,
     });
   }, 240_000);
+
+  it("keeps a stacked copy whose new version would float once the copy under it is kept, even when a rider still rests on that new version", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const post = await importUserFile(
+      editor,
+      "my-post.ldr",
+      usersBricks("my-post.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    const rider = await importUserFile(
+      editor,
+      "my-rider.ldr",
+      usersBricks("my-rider.ldr", [
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+        "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      ]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(post, 0, 0);
+    await place(old, 0, 0);
+    await place(old, 0, 0);
+    await place(rider, 0, 0);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(before).toEqual(
+      [`${old} 0,0 y3`, `${old} 0,0 y6`, `${post} 0,0 y0`, `${rider} 0,0 y9`].toSorted(),
+    );
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 0,
+      kept: [
+        {
+          label: MODULE_FILE,
+          x: 0,
+          z: 0,
+          reason: expect.stringContaining("nothing here to rest on"),
+        },
+        { label: MODULE_FILE, x: 0, z: 0, reason: expect.stringContaining("wouldn't hold") },
+      ],
+    });
+    expect(posesOf(editor)).toEqual(before);
+  }, 240_000);
+
+  it("checks a replaced stack's support without walking the rest of a large layout on the same baseplate", async () => {
+    const small = await replacementSupportQueries(12);
+    const large = await replacementSupportQueries(120);
+    expect({ small: small.replaced, large: large.replaced }).toEqual({ small: 0, large: 0 });
+    expect(large.placed - small.placed).toBe(108);
+    expect(large.queries).toBeLessThanOrEqual(small.queries * 2);
+  }, 600_000);
 
   it("lets go of the imported file's seating copy, which the editor held in its place over a builder's own post, when its placed copies are replaced", async () => {
     const { editor, backend } = await startModuleEditor();

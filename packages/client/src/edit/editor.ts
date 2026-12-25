@@ -2513,6 +2513,21 @@ interface Copied {
   readonly groups: GroupTable | null;
 }
 
+interface ReplacementClosure {
+  readonly bodies: Map<number, SupportRider>;
+  readonly holders: Map<number, Set<number>>;
+  readonly holdees: Map<number, Set<number>>;
+  readonly copies: Map<number, PlacedModel>;
+  readonly oldOf: Map<PlacedModel, number>;
+  readonly kept: Set<PlacedModel>;
+  readonly before: Set<number>;
+  readonly after: Set<number>;
+  readonly riders: ReadonlyMap<number, SupportRider>;
+  readonly trials: Set<number>;
+}
+
+const NO_CLOSURE_IDS: ReadonlySet<number> = new Set();
+
 interface SupportRider {
   readonly placeable: Placeable;
   readonly pose: LatticePose;
@@ -2525,6 +2540,7 @@ type ModelStranding =
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
 const NO_STAGED_RIDERS: ReadonlyMap<number, SupportRider> = new Map();
+const NO_ANCHORS: ReadonlyArray<number> = [];
 
 interface PinHolder {
   readonly placeable: Placeable;
@@ -3931,6 +3947,10 @@ function fillSkips(
     skipped.push({ kind: "skipped", count: alreadyThere, reason: reasons.length - 1 });
   }
   return { changes: skipped, reasons };
+}
+
+function riderLost(rider: string, fresh: Placeable): string {
+  return `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`;
 }
 
 function studCount(ldu: number): string {
@@ -6519,7 +6539,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): { readonly replaced: ReadonlyArray<PlacedModel>; readonly kept: ReadonlyArray<KeptCopyView> } {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
-    const trial: number[] = [];
+    const standing = new Map<PlacedModel, SupportRider>();
     try {
       for (const copy of copies) {
         const { x: atX, z: atZ } = copy.handle;
@@ -6558,28 +6578,339 @@ export class Editor implements IEditor, IEditedWorld {
         }
         const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
-        this.search.add(id, this.connectedOf(fresh), { x, z, yPlates, rot }, fresh.id);
-        trial.push(id);
+        const at = { x, z, yPlates, rot };
+        this.search.add(id, this.connectedOf(fresh), at, fresh.id);
+        standing.set(copy, { placeable: fresh, pose: at, searchId: id });
         const stranding = this.strandedBy(
           new Set([...around, copy]),
-          new Set([...this.searchIdsOf(new Set(replaced)), ...trial]),
+          new Set([
+            ...this.searchIdsOf(new Set(replaced)),
+            ...[...standing.values()].map((rider) => rider.searchId),
+          ]),
           NO_LAID_SUPPORTS,
         );
         if (stranding.kind === "stranded") {
           this.search.remove(id);
-          trial.pop();
+          standing.delete(copy);
           const rider = stranding.rider.placeable.label;
-          keep(
-            `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`,
-          );
+          keep(riderLost(rider, fresh));
           continue;
         }
         replaced.push(copy);
       }
+      this.keepStrandedReplacements(replaced, kept, standing, offered);
     } finally {
-      for (const id of trial) this.search.remove(id);
+      for (const { searchId } of standing.values()) this.search.remove(searchId);
     }
     return { replaced, kept };
+  }
+
+  private keepStrandedReplacements(
+    replaced: PlacedModel[],
+    kept: KeptCopyView[],
+    standing: Map<PlacedModel, SupportRider>,
+    fresh: Placeable,
+  ): void {
+    const trialOf = new Map<PlacedModel, number>();
+    const riders = new Map<number, SupportRider>();
+    for (const [copy, rider] of standing) {
+      trialOf.set(copy, rider.searchId);
+      riders.set(rider.searchId, rider);
+    }
+    const closure = this.replacementClosure(replaced, standing, riders);
+    for (;;) {
+      let refusedOne = false;
+      for (const copy of replaced.slice()) {
+        const own = standing.get(copy);
+        const version = own?.placeable ?? fresh;
+        const pose = replacementPose(copy, version, copy.handle.refId);
+        if (own) this.search.remove(own.searchId);
+        const refusal =
+          pose === null
+            ? null
+            : this.replacementRefusal(
+                copy,
+                version,
+                pose,
+                replaced.filter((other) => other !== copy),
+                true,
+              );
+        if (own) {
+          this.search.add(
+            own.searchId,
+            this.connectedOf(own.placeable),
+            own.pose,
+            own.placeable.id,
+          );
+        }
+        if (refusal === null) continue;
+        this.keepCopy(copy, refusal, replaced, kept, standing, riders, closure);
+        refusedOne = true;
+      }
+      if (refusedOne) continue;
+      const anchors = [...standing.values()].map((trial) => {
+        const id = this.nextSearchId++;
+        this.search.add(id, this.connectedOf(trial.placeable), trial.pose, trial.placeable.id);
+        return id;
+      });
+      const swapping = this.searchIdsOf(new Set(replaced));
+      let stranding: ModelStranding;
+      try {
+        stranding = this.strandedBy(
+          replaced,
+          swapping,
+          NO_LAID_SUPPORTS,
+          NOTHING_STAGED.placed,
+          riders,
+          anchors,
+        );
+      } finally {
+        for (const id of anchors) this.search.remove(id);
+      }
+      if (stranding.kind === "none") stranding = this.ungroundedReplacement(standing, closure);
+      if (stranding.kind === "none") return;
+      const { rider } = stranding;
+      const culprit = this.strandingReplacement(rider, replaced, trialOf);
+      const strandingCopies =
+        culprit === null ? this.involvedReplacements(rider, replaced, standing) : [culprit];
+      const reason = riderLost(rider.placeable.label, fresh);
+      for (const copy of strandingCopies) {
+        this.keepCopy(copy, reason, replaced, kept, standing, riders, closure);
+      }
+    }
+  }
+
+  private replacementClosure(
+    replaced: ReadonlyArray<PlacedModel>,
+    standing: ReadonlyMap<PlacedModel, SupportRider>,
+    riders: ReadonlyMap<number, SupportRider>,
+  ): ReplacementClosure {
+    const closure: ReplacementClosure = {
+      bodies: new Map(),
+      holders: new Map(),
+      holdees: new Map(),
+      copies: new Map(),
+      oldOf: new Map(),
+      kept: new Set(),
+      before: new Set(),
+      after: new Set(),
+      riders,
+      trials: new Set([...standing.values()].map((trial) => trial.searchId)),
+    };
+    const seeds: number[] = [];
+    for (const copy of replaced) {
+      const oldId = this.searchIds.get(copy.id);
+      const trial = standing.get(copy);
+      if (oldId === undefined || !trial) continue;
+      closure.copies.set(oldId, copy);
+      closure.copies.set(trial.searchId, copy);
+      closure.oldOf.set(copy, oldId);
+      seeds.push(oldId, trial.searchId);
+    }
+    this.growClosure(closure, seeds);
+    this.groundClosure(closure, closure.before, true);
+    this.groundClosure(closure, closure.after, false);
+    return closure;
+  }
+
+  private growClosure(closure: ReplacementClosure, seeds: ReadonlyArray<number>): void {
+    const open = [...seeds];
+    const partners = new Set<number>();
+    const above: PlacedModel[] = [];
+    while (open.length > 0) {
+      const id = open.pop() ?? 0;
+      if (closure.bodies.has(id)) continue;
+      const body = closure.riders.get(id) ?? (this.searchModels.has(id) ? this.riderOf(id) : null);
+      if (!body) continue;
+      closure.bodies.set(id, body);
+      if (lowestOnTable(body.placeable, body.pose.yPlates)) continue;
+      const holders = new Set<number>();
+      this.search.holdingMates(id, holders);
+      for (const carrier of this.carriersOf(body)) holders.add(carrier);
+      holders.delete(id);
+      closure.holders.set(id, holders);
+      for (const holder of holders) {
+        let holdees = closure.holdees.get(holder);
+        if (!holdees) {
+          holdees = new Set();
+          closure.holdees.set(holder, holdees);
+        }
+        holdees.add(id);
+        open.push(holder);
+      }
+      partners.clear();
+      this.search.matedPartners(id, partners);
+      for (const partner of partners) open.push(partner);
+      const { x, z, yPlates, rot } = body.pose;
+      const box = posedBox(body.placeable.box, x, z, yPlates * PLATE_LDU, rot);
+      const count = this.placed.over(box, above);
+      for (let n = 0; n < count; n++) {
+        const model = above[n];
+        const other = model ? this.searchIds.get(model.id) : undefined;
+        if (other !== undefined && !closure.bodies.has(other)) open.push(other);
+      }
+      for (const trial of closure.trials) {
+        if (closure.bodies.has(trial) || !closure.riders.has(trial)) continue;
+        const rider = closure.riders.get(trial);
+        if (!rider) continue;
+        const at = rider.pose;
+        if (
+          boxesTouch(box, posedBox(rider.placeable.box, at.x, at.z, at.yPlates * PLATE_LDU, at.rot))
+        ) {
+          open.push(trial);
+        }
+      }
+    }
+  }
+
+  private closurePresent(closure: ReplacementClosure, id: number, original: boolean): boolean {
+    const copy = closure.copies.get(id);
+    if (!copy) return true;
+    const old = closure.oldOf.get(copy) === id;
+    if (original || closure.kept.has(copy)) return old;
+    return !old;
+  }
+
+  private groundClosure(
+    closure: ReplacementClosure,
+    grounded: Set<number>,
+    original: boolean,
+  ): void {
+    grounded.clear();
+    const open: number[] = [];
+    for (const [id, body] of closure.bodies) {
+      if (!this.closurePresent(closure, id, original)) continue;
+      if (lowestOnTable(body.placeable, body.pose.yPlates)) {
+        grounded.add(id);
+        open.push(id);
+        continue;
+      }
+      for (const holder of closure.holders.get(id) ?? NO_CLOSURE_IDS) {
+        if (closure.bodies.has(holder)) continue;
+        grounded.add(id);
+        open.push(id);
+        break;
+      }
+    }
+    while (open.length > 0) {
+      const id = open.pop() ?? 0;
+      for (const holdee of closure.holdees.get(id) ?? NO_CLOSURE_IDS) {
+        if (grounded.has(holdee) || !this.closurePresent(closure, holdee, original)) continue;
+        grounded.add(holdee);
+        open.push(holdee);
+      }
+    }
+  }
+
+  private ungroundedReplacement(
+    standing: ReadonlyMap<PlacedModel, SupportRider>,
+    closure: ReplacementClosure,
+  ): ModelStranding {
+    for (const [copy, trial] of standing) {
+      const oldId = closure.oldOf.get(copy);
+      if (oldId !== undefined && closure.before.has(oldId) && !closure.after.has(trial.searchId)) {
+        return { kind: "stranded", rider: trial };
+      }
+    }
+    for (const [id, body] of closure.bodies) {
+      if (closure.copies.has(id)) continue;
+      if (closure.before.has(id) && !closure.after.has(id))
+        return { kind: "stranded", rider: body };
+    }
+    return NOT_STRANDED;
+  }
+
+  private keepCopy(
+    copy: PlacedModel,
+    reason: string,
+    replaced: PlacedModel[],
+    kept: KeptCopyView[],
+    standing: Map<PlacedModel, SupportRider>,
+    riders: Map<number, SupportRider>,
+    closure: ReplacementClosure,
+  ): void {
+    const trial = standing.get(copy);
+    if (trial) {
+      this.search.remove(trial.searchId);
+      riders.delete(trial.searchId);
+      standing.delete(copy);
+      closure.trials.delete(trial.searchId);
+    }
+    closure.kept.add(copy);
+    const oldId = closure.oldOf.get(copy);
+    if (oldId !== undefined && !closure.bodies.has(oldId)) this.growClosure(closure, [oldId]);
+    this.groundClosure(closure, closure.after, false);
+    replaced.splice(replaced.indexOf(copy), 1);
+    kept.push({ label: copy.placeable.label, x: copy.handle.x, z: copy.handle.z, reason });
+  }
+
+  private involvedReplacements(
+    rider: SupportRider,
+    replaced: ReadonlyArray<PlacedModel>,
+    standing: ReadonlyMap<PlacedModel, SupportRider>,
+  ): ReadonlyArray<PlacedModel> {
+    const { x, z, yPlates, rot } = rider.pose;
+    const region = [posedBox(rider.placeable.box, x, z, yPlates * PLATE_LDU, rot)];
+    const bodies = [
+      ...this.placed
+        .models()
+        .filter(
+          (model) =>
+            !replaced.includes(model) && !lowestOnTable(model.placeable, model.handle.yPlates),
+        )
+        .map((model) => ({ copy: null, boxes: [model.box] })),
+      ...replaced.map((copy) => {
+        const trial = standing.get(copy);
+        return {
+          copy,
+          boxes: trial
+            ? [
+                copy.box,
+                posedBox(
+                  trial.placeable.box,
+                  trial.pose.x,
+                  trial.pose.z,
+                  trial.pose.yPlates * PLATE_LDU,
+                  trial.pose.rot,
+                ),
+              ]
+            : [copy.box],
+        };
+      }),
+    ];
+    const open = new Set(bodies);
+    const involved: PlacedModel[] = [];
+    for (let reached = 0; reached < region.length; reached++) {
+      const near = region[reached];
+      if (!near) continue;
+      for (const body of open) {
+        if (!body.boxes.some((box) => boxesTouch(box, near))) continue;
+        open.delete(body);
+        region.push(...body.boxes);
+        if (body.copy) involved.push(body.copy);
+      }
+    }
+    return involved.length > 0 ? involved : [...replaced];
+  }
+
+  private strandingReplacement(
+    rider: SupportRider,
+    replaced: ReadonlyArray<PlacedModel>,
+    trialOf: ReadonlyMap<PlacedModel, number>,
+  ): PlacedModel | null {
+    const own = replaced.find((copy) => trialOf.get(copy) === rider.searchId);
+    if (own) return own;
+    const { x, z, yPlates, rot } = rider.pose;
+    const box = posedBox(rider.placeable.box, x, z, yPlates * PLATE_LDU, rot);
+    const carriers = this.carriersOf(rider);
+    return (
+      this.carrierAmong(rider, replaced) ??
+      firstByPlacement(replaced, (copy) => {
+        const trial = trialOf.get(copy);
+        return trial !== undefined && carriers.includes(trial);
+      }) ??
+      firstByPlacement(replaced, (copy) => plansTouch(copy.box, box))
+    );
   }
 
   private acceptedAround(
@@ -6606,9 +6937,10 @@ export class Editor implements IEditor, IEditedWorld {
     fresh: Placeable,
     pose: TaggedPose,
     alongside: ReadonlyArray<PlacedModel>,
+    onlyOverlap = false,
   ): string | null {
     const layers = this.layers.table();
-    if (layers.isLocked(copy.handle.layer)) {
+    if (!onlyOverlap && layers.isLocked(copy.handle.layer)) {
       return `layer "${layers.layer(copy.handle.layer)?.name ?? copy.handle.layer}" is locked`;
     }
     const exempt = new Set<PlacedModel>([...alongside, copy]);
@@ -6629,7 +6961,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refused = this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] });
     if (refused === null) return null;
     const { overlapped } = refused;
-    if (overlapped === undefined) return refused.reason;
+    if (overlapped === undefined) return onlyOverlap ? null : refused.reason;
     const beside = besideCopy(copy.handle, overlapped.pose);
     return `the new version would overlap the ${overlapped.label} ${beside}`;
   }
@@ -21757,11 +22089,14 @@ export class Editor implements IEditor, IEditedWorld {
     swapping: ReadonlySet<number>,
     laid: ReadonlyArray<LaidSupport> = NO_LAID_SUPPORTS,
     staged: ReadonlyArray<PlacedPiece> = NOTHING_STAGED.placed,
+    standing: ReadonlyMap<number, SupportRider> = NO_STAGED_RIDERS,
+    anchors: ReadonlyArray<number> = NO_ANCHORS,
   ): ModelStranding {
     const ids = this.searchIdsInto(removed, this.strandIds);
+    for (const anchor of anchors) this.strandIds.add(anchor);
     for (const { owner } of laid) this.strandIds.add(owner);
     if (ids.size === 0) return NOT_STRANDED;
-    const riders = this.stagedRiders(staged);
+    const riders = this.stagedRiders(staged, standing);
     try {
       const stranding = this.search.strandedByRemoval(ids, (other) => {
         if (swapping.has(other)) return true;
@@ -21784,13 +22119,18 @@ export class Editor implements IEditor, IEditedWorld {
         }
       }
     } finally {
-      if (riders.size > 0) for (const searchId of riders.keys()) this.search.remove(searchId);
+      for (const searchId of riders.keys()) {
+        if (!standing.has(searchId)) this.search.remove(searchId);
+      }
     }
   }
 
-  private stagedRiders(staged: ReadonlyArray<PlacedPiece>): ReadonlyMap<number, SupportRider> {
-    if (staged.length === 0) return NO_STAGED_RIDERS;
-    const riders = new Map<number, SupportRider>();
+  private stagedRiders(
+    staged: ReadonlyArray<PlacedPiece>,
+    standing: ReadonlyMap<number, SupportRider>,
+  ): ReadonlyMap<number, SupportRider> {
+    if (staged.length === 0) return standing;
+    const riders = new Map(standing);
     for (const { placeable, pose } of staged) {
       const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
       this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, placeable.id);
