@@ -236,6 +236,10 @@ fn curves_whose_rails_end_on_their_own_joints_take_the_exact_r40_ends_and_other_
         .expect("loose rail pairs");
     assert_eq!(paired.len(), 1);
     assert_eq!(paired[0]["part"], "3229bc01");
+    assert_eq!(
+        paired[0]["matrix"],
+        serde_json::json!(["0", "0", "-1", "170", "0", "1", "0", "0", "1", "0", "0", "40"])
+    );
     let read = watched.read.borrow();
     assert!(!read.iter().any(|path| path == "parts/3241ac01.dat"));
     assert!(!read.iter().any(|path| path == "parts/3228bc01.dat"));

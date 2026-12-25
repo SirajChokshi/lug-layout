@@ -7,7 +7,7 @@ use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::trig::{atan2, cos, sin};
 use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{
-    conjugate, encode, find_representation, js_round, normalize_heading, scale, step_radians,
+    add, conjugate, encode, find_representation, js_round, normalize_heading, scale, step_radians,
     subtract, to_studs, unit, Pose16, HALF_TURN, ORDER, ZERO,
 };
 use num_bigint::BigInt;
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::rail_joints::{
     loose_rail_of, rail_curve_of, rail_straight_of, RailBands, RailCurve, RailProfile,
 };
+use crate::subplacements::Cyclotomic;
 
 const MODEL_PREFIX: &str = "brr-model-track-";
 const PAIR_FILE: &str = "brr-loose-rail-pair";
@@ -602,9 +603,9 @@ impl<L: Library> JointReader<'_, L> {
         })
     }
 
-    fn model_pairs(&mut self, model: &str, catalog: &[Carrier]) -> Vec<Value> {
+    fn model_pairs(&mut self, model: &str, catalog: &[Carrier]) -> (Vec<Value>, Option<String>) {
         let Some(source) = self.library.source(&format!("parts/{}.dat", bare(model))) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let instances: Vec<(String, [f64; 12])> = parse_exact(source)
             .lines
@@ -620,10 +621,11 @@ impl<L: Library> JointReader<'_, L> {
             .filter(|&index| self.loose_rail(&instances[index].0))
             .collect();
         if loose.is_empty() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let mut used = vec![false; instances.len()];
         let mut out = Vec::new();
+        let mut refusal = None;
         for (k, &i) in loose.iter().enumerate() {
             if used[i] {
                 continue;
@@ -643,8 +645,13 @@ impl<L: Library> JointReader<'_, L> {
                 let Some((carrier, curve)) = self.carrier_curve(catalog, &pair) else {
                     continue;
                 };
-                let Some(matrix) = curve_placement(&pair, &curve, a[7]) else {
-                    continue;
+                let matrix = match curve_placement(&pair, &curve, a[7]) {
+                    Placement::Placed(matrix) => matrix,
+                    Placement::Unmatched => continue,
+                    Placement::OffLattice => {
+                        refusal = Some(OFF_LATTICE.to_string());
+                        continue;
+                    }
                 };
                 used[i] = true;
                 used[j] = true;
@@ -655,7 +662,7 @@ impl<L: Library> JointReader<'_, L> {
                 break;
             }
         }
-        out
+        (out, refusal)
     }
 
     fn bands_reach(&self) -> f64 {
@@ -676,42 +683,141 @@ impl<L: Library> JointReader<'_, L> {
     }
 }
 
-fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Option<[f64; 12]> {
-    let angle = |way: crate::rail_joints::Plan| atan2(way.z, way.x);
-    [(&pair.entry, &pair.exit), (&pair.exit, &pair.entry)]
-        .into_iter()
-        .find_map(|(from, to)| {
-            let turn = angle(from.outward) - angle(carrier.entry.outward);
-            let grid = step_radians() / 2.0;
-            let turn = (turn / grid).round() * grid;
-            let (sine, cosine) = (sin(turn), cos(turn));
-            let x = from.at.x - (cosine * carrier.entry.at.x - sine * carrier.entry.at.z);
-            let z = from.at.z - (sine * carrier.entry.at.x + cosine * carrier.entry.at.z);
-            let half = f64::from(STUD_LDU) / 2.0;
-            let snap = |v: f64| {
-                let nearest = (v / half).round() * half;
-                if (v - nearest).abs() <= IDENTIFY_ACCEPTED_LDU {
-                    nearest
-                } else {
-                    v
+const HALF_STUD_LDU: f64 = STUD_LDU as f64 / 2.0;
+const OFF_LATTICE: &str = "loose rail pair is off the half-stud lattice";
+
+enum Placement {
+    Placed([f64; 12]),
+    Unmatched,
+    OffLattice,
+}
+
+fn half_stud_lattice(x: f64, z: f64, half: i64) -> Option<Cyclotomic> {
+    let angle = half as f64 * step_radians() / 2.0;
+    let (cosine, sine) = (cos(angle), sin(angle));
+    let along = (x * cosine + z * sine) / HALF_STUD_LDU;
+    let across = (-x * sine + z * cosine) / HALF_STUD_LDU;
+    let whole_along = js_round(along);
+    let whole_across = js_round(across);
+    let found = find_representation(
+        along - whole_along,
+        across - whole_across,
+        IDENTIFY_ACCEPTED_LDU / HALF_STUD_LDU,
+    )?;
+    let mut whole = ZERO;
+    whole[0] = whole_along as i64;
+    whole[4] = whole_across as i64;
+    let coefficients = add(&whole, &found.coefficients);
+    let mut point = Cyclotomic::zero();
+    for (k, coefficient) in coefficients.iter().enumerate() {
+        let term = Cyclotomic::integer(*coefficient * (STUD_LDU as i64 / 2))
+            .mul(&Cyclotomic::zeta(2 * k as i64 + half));
+        point = point.add(&term);
+    }
+    ((point.real().to_f64() - x).abs() <= IDENTIFY_ACCEPTED_LDU
+        && (point.imaginary().to_f64() - z).abs() <= IDENTIFY_ACCEPTED_LDU)
+        .then_some(point)
+}
+
+fn lattice_candidates(at: crate::rail_joints::Plan) -> Vec<(i64, Cyclotomic)> {
+    (0..2)
+        .filter_map(|half| half_stud_lattice(at.x, at.z, half).map(|point| (half, point)))
+        .collect()
+}
+
+fn heading_half_steps(way: crate::rail_joints::Plan) -> Option<i64> {
+    let length = brick_math::trig::planar_length(way.x, way.z);
+    if length == 0.0 {
+        return None;
+    }
+    let steps = crate::subplacements::nearest_half_step(way.x / length, way.z / length);
+    let exact = Cyclotomic::zeta(steps);
+    ((exact.real().to_f64() - way.x / length).abs() * HALF_STUD_LDU <= IDENTIFY_ACCEPTED_LDU
+        && (exact.imaginary().to_f64() - way.z / length).abs() * HALF_STUD_LDU
+            <= IDENTIFY_ACCEPTED_LDU)
+        .then_some(steps)
+}
+
+fn exact_ldu(value: &Cyclotomic) -> f64 {
+    let coefficients = value.coefficients();
+    if coefficients[1..]
+        .iter()
+        .all(|c| c.sign() == std::cmp::Ordering::Equal)
+    {
+        coefficients[0].to_f64()
+    } else {
+        value.to_f64()
+    }
+}
+
+fn turn_matrix(half_steps: i64) -> (f64, f64) {
+    match half_steps.rem_euclid(32) {
+        0 => (1.0, 0.0),
+        8 => (0.0, 1.0),
+        16 => (-1.0, 0.0),
+        24 => (0.0, -1.0),
+        other => (
+            Cyclotomic::cosine(other).to_f64(),
+            Cyclotomic::sine(other).to_f64(),
+        ),
+    }
+}
+
+fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
+    let joints = [&pair.entry, &pair.exit, &carrier.entry, &carrier.exit];
+    let headings = joints.map(|joint| heading_half_steps(joint.outward));
+    let [Some(pair_entry_h), Some(pair_exit_h), Some(carrier_entry_h), Some(_)] = headings else {
+        return Placement::OffLattice;
+    };
+    let candidates = joints.map(|joint| lattice_candidates(joint.at));
+    if candidates.iter().any(Vec::is_empty) {
+        return Placement::OffLattice;
+    }
+    let mut placed: Vec<[f64; 12]> = Vec::new();
+    for (from_index, to_index, from_heading) in [(0, 1, pair_entry_h), (1, 0, pair_exit_h)] {
+        let turn = (from_heading - carrier_entry_h).rem_euclid(32);
+        let rotation = Cyclotomic::zeta(turn);
+        for (_, from) in &candidates[from_index] {
+            for (_, carrier_entry) in &candidates[2] {
+                let origin = from.sub(&carrier_entry.mul(&rotation));
+                for (_, carrier_exit) in &candidates[3] {
+                    let exit = origin.add(&carrier_exit.mul(&rotation));
+                    if !candidates[to_index].iter().any(|(_, to)| *to == exit) {
+                        continue;
+                    }
+                    let (cosine, sine) = turn_matrix(turn);
+                    let matrix = [
+                        cosine,
+                        0.0,
+                        -sine,
+                        exact_ldu(&origin.real()),
+                        0.0,
+                        1.0,
+                        0.0,
+                        y,
+                        sine,
+                        0.0,
+                        cosine,
+                        exact_ldu(&origin.imaginary()),
+                    ];
+                    if !placed.contains(&matrix) {
+                        placed.push(matrix);
+                    }
                 }
-            };
-            let (x, z) = (snap(x), snap(z));
-            let exit_x = cosine * carrier.exit.at.x - sine * carrier.exit.at.z + x;
-            let exit_z = sine * carrier.exit.at.x + cosine * carrier.exit.at.z + z;
-            let stud = f64::from(STUD_LDU);
-            let (x, z) = find_representation(x / stud, z / stud, IDENTIFY_ACCEPTED_LDU / stud)
-                .map(|found| {
-                    let exact = to_studs(&found.coefficients);
-                    (exact.x * stud, exact.z * stud)
-                })
-                .unwrap_or((x, z));
-            ((exit_x - to.at.x).abs() <= IDENTIFY_ACCEPTED_LDU
-                && (exit_z - to.at.z).abs() <= IDENTIFY_ACCEPTED_LDU)
-                .then_some([
-                    cosine, 0.0, -sine, x, 0.0, 1.0, 0.0, y, sine, 0.0, cosine, z,
-                ])
-        })
+            }
+        }
+    }
+    let Some(first) = placed.first().copied() else {
+        return Placement::Unmatched;
+    };
+    let same_origin = placed
+        .iter()
+        .all(|matrix| matrix[3] == first[3] && matrix[11] == first[11]);
+    if same_origin {
+        Placement::Placed(first)
+    } else {
+        Placement::OffLattice
+    }
 }
 
 fn same_placement(a: &Value, b: &Value) -> bool {
@@ -1300,8 +1406,12 @@ impl<L: Library> JointReader<'_, L> {
         for model in parts(request, "parts") {
             if bare(&model).starts_with(MODEL_PREFIX) {
                 let catalog = carriers(request);
-                let placed = self.model_pairs(&model, &catalog);
-                rows.push(json!({ "part": model, "faceEnds": 0, "gate": [], "placed": placed }));
+                let (placed, refusal) = self.model_pairs(&model, &catalog);
+                let mut row = json!({ "part": model, "faceEnds": 0, "gate": [], "placed": placed });
+                if let Some(refusal) = refusal {
+                    row["refusal"] = json!(refusal);
+                }
+                rows.push(row);
             }
         }
         for row in rows.iter_mut() {
