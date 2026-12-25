@@ -2,6 +2,9 @@ name: PR
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: ["land-group/**"]
 
 permissions:
   contents: read
@@ -9,7 +12,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -68,6 +71,8 @@ jobs:
           terraform_wrapper: false
       - if: ${{ matrix.rust }}
         uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.kani }}
+        uses: ./.github/actions/kani
       - uses: ./.github/actions/test-lane
         with:
           lane: ${{ matrix.lane }}

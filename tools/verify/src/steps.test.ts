@@ -24,6 +24,12 @@ function clientCommand(file: string): string | undefined {
   )?.command;
 }
 
+function proves(file: string): boolean {
+  return stepsFor({ base: "base", files: [file], specs: [], scope: EVERYTHING }).some(
+    ({ id }) => id === "prove",
+  );
+}
+
 describe("the steps a change needs", () => {
   it("are none for a change no check reads", () => {
     const nothing = parseScope(
@@ -59,6 +65,13 @@ describe("the steps a change needs", () => {
         .map(({ shard }) => shard);
     expect(undealt.map(({ id }) => id)).toEqual(["restore-ldraw", "generated-inputs"]);
     expect(browsers(small).length).toBeLessThan(browsers(large).length);
+  });
+
+  it("prove the engine when a crate with proofs, or how they run, changes", () => {
+    expect(proves("crates/brick-layout/src/pose.rs")).toBe(true);
+    expect(proves("tools/prove.sh")).toBe(true);
+    expect(proves("crates/brick-layout-wasm/src/lib.rs")).toBe(false);
+    expect(proves("apps/client/package.json")).toBe(false);
   });
 
   it("refuses a scope it can't read", () => {
