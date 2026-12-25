@@ -679,7 +679,7 @@ import {
   type CoupledEnd,
   type FootprintOut,
   type IRailYard,
-  type PlanarMove,
+  type SeatMove,
   type RailAim,
   type RailPick,
   type RailSeat,
@@ -3147,7 +3147,7 @@ function restoredMembers(
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
-function writePlanarMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): void {
+function writePieceSeatMove(from: Pose16, to: Pose16, out: Writable<SeatMove>): void {
   const before = zeta16ToStuds(from.position);
   const after = zeta16ToStuds(to.position);
   out.turn = ((to.heading - from.heading) * 2 * HALF_TURN_RADIANS) / HEADINGS_PER_TURN;
@@ -3155,6 +3155,7 @@ function writePlanarMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): v
   out.fromZ = before.z * STUD_LDU;
   out.toX = after.x * STUD_LDU;
   out.toZ = after.z * STUD_LDU;
+  out.liftLdu = 0;
 }
 
 function movingPieceMember(pieces: ReadonlyArray<PieceMember>, placement: number): number | null {
@@ -4234,16 +4235,15 @@ export class Editor implements IEditor, IEditedWorld {
     maxZ: 0,
   };
   private readonly trainNeighbours: PlacedModel[] = [];
-  private readonly ridingPieces = new Set<number>();
-  private ridingPiecesOf: ReadonlyArray<PieceMember> | null = null;
   private readonly ridingCoefficients = new Float64Array(2 * ZETA16_COEFFICIENT_COUNT);
   private readonly ridingStuds = new Float64Array(2);
-  private readonly ridingPlanarMove: Writable<PlanarMove> = {
+  private readonly ridingSeatMove: Writable<SeatMove> = {
     turn: 0,
     fromX: 0,
     fromZ: 0,
     toX: 0,
     toZ: 0,
+    liftLdu: 0,
   };
   private readonly ridingFootprint: FootprintOut = {
     outline: new Float64Array(FOOTPRINT_OUTLINE_FLOATS),
@@ -15874,13 +15874,13 @@ export class Editor implements IEditor, IEditedWorld {
     edit: GroupEdit,
     train: RidingTrain,
     targets: GroupTargets,
-    out: Writable<PlanarMove>,
+    out: Writable<SeatMove>,
   ): boolean {
     if (train.piece !== null) {
       const from = edit.pieces[train.piece]?.pose;
       const to = targets.piecePoses[train.piece];
       if (!from || !to) return false;
-      if (!this.writePieceMove(from, to, out)) writePlanarMove(from, to, out);
+      if (!this.writePieceMove(from, to, out)) writePieceSeatMove(from, to, out);
       return true;
     }
     if (train.carrier !== null) {
@@ -15896,12 +15896,13 @@ export class Editor implements IEditor, IEditedWorld {
       out.fromZ = from.z;
       out.toX = to.x;
       out.toZ = to.z;
+      out.liftLdu = (to.yPlates - from.yPlates) * PLATE_LDU;
       return true;
     }
     return false;
   }
 
-  private writePieceMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): boolean {
+  private writePieceMove(from: Pose16, to: Pose16, out: Writable<SeatMove>): boolean {
     const coefficients = this.ridingCoefficients;
     const studs = this.ridingStuds;
     if (
@@ -15917,6 +15918,7 @@ export class Editor implements IEditor, IEditedWorld {
     writeZeta16NumberStuds(coefficients, ZETA16_COEFFICIENT_COUNT, 0, 0, studs);
     out.toX = (studs[0] ?? 0) * STUD_LDU;
     out.toZ = (studs[1] ?? 0) * STUD_LDU;
+    out.liftLdu = 0;
     return true;
   }
 
@@ -15963,23 +15965,11 @@ export class Editor implements IEditor, IEditedWorld {
     }));
   }
 
-  private movingPiecesOf(pieces: ReadonlyArray<PieceMember>): ReadonlySet<number> {
-    const moving = this.ridingPieces;
-    if (this.ridingPiecesOf === pieces) return moving;
-    this.ridingPiecesOf = pieces;
-    moving.clear();
-    for (let p = 0; p < pieces.length; p++) {
-      const index = pieces[p]?.index ?? null;
-      if (index !== null) moving.add(index);
-    }
-    return moving;
-  }
-
   private ridingRefusal(edit: GroupEdit, targets: GroupTargets): RefusedClick | null {
     if (edit.action === "delete" || edit.trains.length === 0) return null;
     const track = this.trackWorld.drawing();
-    const moving = this.movingPiecesOf(edit.pieces);
-    const move = this.ridingPlanarMove;
+    const { moving } = edit.trackSkip;
+    const move = this.ridingSeatMove;
     for (let t = 0; t < edit.trains.length; t++) {
       const train = edit.trains[t];
       if (!train || !this.ridingMove(edit, train, targets, move)) continue;
