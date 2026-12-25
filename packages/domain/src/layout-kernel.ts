@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 65;
+export const LAYOUT_PROTOCOL = 66;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -516,6 +516,10 @@ export interface KernelSeamFrame {
   readonly exit: KernelSeamPose;
   readonly outline: KernelPlanOutline;
 }
+const BRANCH_DROP = 1;
+const BRANCH_AIMS = { openGround: 0, laidTrack: 1, openEnd: 2 } as const;
+
+export type KernelBranchAim = keyof typeof BRANCH_AIMS;
 
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
@@ -884,6 +888,7 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
+  readonly brr_layout_track_branch_end: Call;
   readonly brr_layout_track_end_fit: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_rail_meetings: Call;
@@ -1083,6 +1088,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
+  "brr_layout_track_branch_end",
   "brr_layout_track_end_fit",
   "brr_layout_track_fit_miss",
   "brr_layout_track_rail_meetings",
@@ -1306,6 +1312,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
+    brr_layout_track_branch_end: take("brr_layout_track_branch_end"),
     brr_layout_track_end_fit: take("brr_layout_track_end_fit"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
@@ -3546,6 +3553,16 @@ export class LayoutKernel {
 
   trackKitDrop(handle: number): void {
     this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  trackBranchEnd(branched: boolean, aim: KernelBranchAim, finished: boolean): boolean {
+    const code = this.exports.brr_layout_track_branch_end(
+      branched ? 1 : 0,
+      BRANCH_AIMS[aim],
+      finished ? 1 : 0,
+    );
+    if (code < 0) throw this.failure(code);
+    return code === BRANCH_DROP;
   }
 
   trackRailMeetings(rails: ReadonlyArray<KernelEndRail>): Uint8Array {
