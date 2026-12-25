@@ -161,6 +161,9 @@ import {
   type LatticePose,
   type FootprintColumns,
   SCREEN_FLOATS,
+  trackDragOf,
+  type KernelDescent,
+  type KernelDescentPlan,
 } from "@brr/domain";
 import type { Reason, Subject } from "@brr/schema/outcome";
 import {
@@ -287,6 +290,7 @@ import type { TallestTrain } from "../trains/tallest-train.ts";
 import { TrackPieceSet, type Lever } from "./track-pieces.ts";
 import {
   TrackExtension,
+  type DescentRun,
   type ExtensionJoin,
   type ExtensionRun,
   type ExtensionSite,
@@ -703,6 +707,7 @@ interface ModelBlock {
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
 const TRACK_BLOCK: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
+const DESCENT_LOOPS_BLOCK: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
 const NO_STUD_SHAPE = -1;
 const NO_RINGS: ReadonlyArray<Float64Array> = [];
 const PLACEMENT_OWNERS: Pick<DragField, "pieceOwner"> = {
@@ -5316,6 +5321,53 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
+  descent(from: number): DescentRun | null {
+    const start = this.ends[from];
+    if (!start) throw new RangeError(`there is no open end ${from}`);
+    const startPlates = this.endHeight(from);
+    const query = {
+      plates: startPlates,
+      risePerPiece: this.risePerPiece,
+      heading: start.heading,
+      obstacles: null,
+    };
+    const planned = this.descentPlan(query);
+    if (!planned) return null;
+    const { kit } = this;
+    const candidates = [kit.straight, kit.left, kit.right].map((move) => {
+      const moves = Array.from({ length: planned.yPlates.length }, () => move);
+      const { placed, end } = layMoves(start, moves);
+      const blocked = placed.map((piece, at) =>
+        this.pieceBlock(
+          this.movePart(move).catalogIndex,
+          piece.placement,
+          planned.yPlates[at] ?? startPlates,
+          planned.rises[at] ?? 0,
+        ),
+      );
+      return { moves, end, blocked };
+    });
+    const obstacles = candidates.flatMap((candidate) => candidate.blocked.map((b) => b !== null));
+    const chosen = this.descentPlan({ ...query, obstacles });
+    const at = chosen?.chosen ?? planned.chosen;
+    const run = candidates[at];
+    if (!run) return null;
+    const loops = planned.loopsAt[at] ?? null;
+    const blocked =
+      run.blocked.find((b) => b !== null) ?? (loops === null ? null : DESCENT_LOOPS_BLOCK);
+    return {
+      moves: run.moves,
+      joins: this.openEndJoining(run.end, GROUND_PLATES),
+      blocked,
+      rises: planned.rises,
+    };
+  }
+
+  private descentPlan(query: Omit<KernelDescent, "kit">): KernelDescentPlan | null {
+    const engine = trackDragOf(this.kernel());
+    return engine.descent({ ...query, kit: this.active.router.kitHandle(engine) });
+  }
+
   pieceLabel(piece: TrackPieceDef): string {
     return this.pieceSet.label(this.placeablePiece(piece.id).catalogIndex);
   }
@@ -5835,6 +5887,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (choice.kind === "piece") {
       const level = new Int8Array(choice.moves.length);
       return { kind: "heights", heights: runHeights(choice.moves, startPlates, level) };
+    }
+    if (choice.kind === "descent") {
+      return { kind: "heights", heights: runHeights(choice.moves, startPlates, choice.rises) };
     }
     const goal = choice.joins === null ? null : this.endHeight(choice.joins);
     return this.runPlan(startPlates, choice.moves, goal);

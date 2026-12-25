@@ -42964,6 +42964,166 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
+const MY_VIADUCT = `0 My viaduct
+0 Name: my-viaduct.ldr
+0 Author: A Builder
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 7 -200 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 7 -200 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 7 200 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 7 200 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat
+1 16 -160 -56 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 16 160 -56 0 1 0 0 0 1 0 0 0 1 74746.dat
+`;
+const MY_VIADUCT_PLATES = 6;
+
+it("offers a run down to the table from the raised end of a user's own viaduct while the track tool still draws at the viaduct's height, and lays it on the piers the climb would build, every piece held", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await editor.importModelFile({
+    name: "my-viaduct.ldr",
+    bytes: new TextEncoder().encode(MY_VIADUCT),
+  });
+  const viaduct = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("precise");
+  const placed = placerNow(editor, backend)(viaduct, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackRampPlates(2);
+  editor.raiseTrack(MY_VIADUCT_PLATES);
+  const ends = editor.dump().trackEnds.map((end) => [end.xLdu, end.zLdu, end.yPlates]);
+  backend.aim(16 * STUD, 0);
+  editor.pointerMove(0, 0);
+  const offered = editor.snapshot().track?.extend?.choices.map((choice) => choice.kind) ?? [];
+  editor.downToTable(0);
+  await piersPlaced(editor);
+  const piers = placedImports(editor).filter((pier) => pier.ref !== viaduct);
+
+  expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(ends.toSorted((a, b) => (a[0] ?? 0) - (b[0] ?? 0))).toEqual([
+    [-16 * STUD, 0, MY_VIADUCT_PLATES],
+    [16 * STUD, 0, MY_VIADUCT_PLATES],
+  ]);
+  expect(offered).toContain("descent");
+  expect(laidHeights(editor)).toEqual([
+    [6, -2],
+    [4, -2],
+    [2, -2],
+  ]);
+  expect(piers.map((pier) => catalogLabel(editor, pier.ref)).toSorted()).toEqual([
+    "Track pier 2 x 4, 2 plates",
+    "Track pier 2 x 4, 4 plates",
+  ]);
+  expect(editor.snapshot().track?.height.drawingPlates).toBe(0);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const MY_ODD_VIADUCT = MY_VIADUCT.replace(
+  "1 7 200 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  [
+    "1 7 -200 -56 0 0 0 1 0 1 0 -1 0 0 3020.dat",
+    "1 7 200 -48 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+    "1 7 200 -56 0 0 0 1 0 1 0 -1 0 0 3020.dat",
+  ].join("\n"),
+).replaceAll(" -56 0 1 0 0 0 1 0 0 0 1 74746.dat", " -64 0 1 0 0 0 1 0 0 0 1 74746.dat");
+const MY_ODD_VIADUCT_PLATES = 7;
+
+it("brings a user's own viaduct at an odd height down to the table at two plates a piece, the last piece one plate down, every piece held", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await editor.importModelFile({
+    name: "my-odd-viaduct.ldr",
+    bytes: new TextEncoder().encode(MY_ODD_VIADUCT),
+  });
+  const viaduct = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("precise");
+  const placed = placerNow(editor, backend)(viaduct, 0, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackRampPlates(2);
+  editor.raiseTrack(MY_ODD_VIADUCT_PLATES);
+  backend.aim(16 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.downToTable(0);
+  await piersPlaced(editor);
+
+  expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(laidHeights(editor)).toEqual([
+    [7, -2],
+    [5, -2],
+    [3, -2],
+    [1, -1],
+  ]);
+  expect(editor.snapshot().track?.height.drawingPlates).toBe(0);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+const WIDE_WALL_X = 32 * STUD + 160;
+
+function tallViaduct(plates: number): string {
+  const courses = (x: number) => {
+    const lines: string[] = [];
+    let top = 0;
+    while (top < plates) {
+      const brick = plates - top >= 3;
+      top += brick ? 3 : 1;
+      lines.push(`1 7 ${x} ${-8 * top} 0 0 0 1 0 1 0 -1 0 0 ${brick ? "3001" : "3020"}.dat`);
+    }
+    return lines;
+  };
+  const wall = courses(WIDE_WALL_X);
+  return [
+    "0 My tall viaduct",
+    "0 Name: my-tall-viaduct.ldr",
+    "0 Author: A Builder",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ...courses(-200),
+    ...courses(200),
+    ...wall,
+    `1 16 -160 ${-8 * (plates + 1)} 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 160 ${-8 * (plates + 1)} 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+    "",
+  ].join("\n");
+}
+const LOOPING_VIADUCT_PLATES = 17;
+const TURNING_VIADUCT_PLATES = 6;
+
+async function walledDescent(plates: number) {
+  const started = await raisedEditor([]);
+  const { editor, backend } = started;
+  await editor.importModelFile({
+    name: "my-tall-viaduct.ldr",
+    bytes: new TextEncoder().encode(tallViaduct(plates)),
+  });
+  const viaduct = editor.snapshot().modelImport?.item ?? "";
+  editor.setPlacementMode("precise");
+  const placed = placerNow(editor, backend)(viaduct, 16 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackRampPlates(1);
+  editor.raiseTrack(plates);
+  const east = editor.dump().trackEnds.toSorted((a, b) => b.xLdu - a.xLdu)[0];
+  backend.aim(east?.xLdu ?? 0, east?.zLdu ?? 0);
+  editor.pointerMove(0, 0);
+  const descent = editor
+    .snapshot()
+    .track?.extend?.choices.find((choice) => choice.kind === "descent");
+  editor.downToTable(0);
+  await piersPlaced(editor);
+  return { editor, placed, east, descent };
+}
+
+it("turns a descent away from a wall in front of a user's own viaduct, but doesn't offer a curved descent that comes back round onto itself from a tall one", async () => {
+  const turning = await walledDescent(TURNING_VIADUCT_PLATES);
+  const looping = await walledDescent(LOOPING_VIADUCT_PLATES);
+
+  expect(turning.placed).toMatchObject({ refusedClicks: 0 });
+  expect(turning.east?.yPlates).toBe(TURNING_VIADUCT_PLATES);
+  expect(turning.descent).toMatchObject({ curves: TURNING_VIADUCT_PLATES, blocked: null });
+  expect(turning.editor.dump().laidTrack).toHaveLength(TURNING_VIADUCT_PLATES);
+  expect(looping.placed).toMatchObject({ refusedClicks: 0 });
+  expect(looping.east?.yPlates).toBe(LOOPING_VIADUCT_PLATES);
+  expect(looping.descent?.curves).toBe(0);
+  expect(looping.descent?.blocked).not.toBeNull();
+  expect(looping.editor.dump().laidTrack).toEqual([]);
+}, 300_000);
+
 async function deckOfGeneratedPiers(editor: IEditor, backend: AimedBackend): Promise<void> {
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(DECK_PLATES);
