@@ -634,6 +634,7 @@ import {
 import {
   editAction,
   editChanges,
+  layoutChanges,
   placementSubject,
   placementSubjectId,
   type EditSubjectNames,
@@ -706,7 +707,13 @@ import {
 } from "./module-update.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
-import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
+import {
+  guideGridAround,
+  TableTool,
+  type ArmedTable,
+  type TableMove,
+  type TablePress,
+} from "./table-tool.ts";
 import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
@@ -3168,6 +3175,12 @@ interface EditExtra {
   readonly reasons: ReadonlyArray<Reason>;
 }
 
+interface TableLayoutMove {
+  readonly edit: GroupEdit;
+  readonly placement: GroupPlacement;
+  readonly reasons: ReadonlyArray<Reason>;
+}
+
 interface PendingAction extends EditSample {
   readonly step: HistoryStep;
   readonly action: EditAction;
@@ -3190,6 +3203,14 @@ const CARRIED_TRAIN_KEEPS_NAME =
   "This train is part of a model, so it can't be given a name of its own.";
 const TAKE_OUT: OutcomeAction = { name: "Take out", done: "Took out" };
 const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
+const MOVE_TABLE_AND_LAYOUT: OutcomeAction = {
+  name: "Move the table and what stands on it",
+  done: "Moved",
+};
+const TABLE_ALONE = 'untick "Dragging a table moves what stands on it" to move the table alone';
+const STANDING_UNKNOWN =
+  "this plan's models are still being measured, so what stands on the table isn't known yet";
+const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 const DOESNT_FIT = "it doesn't fit there";
 
@@ -4286,6 +4307,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly selectionBodyDelta = new PlanDelta();
   private measure: MeasureTool | null = null;
   private tables: TableTool | null = null;
+  private tableLayout: TableLayoutMove | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
@@ -4854,7 +4876,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
-      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
+      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
       const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
@@ -11769,8 +11791,82 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private planEdited(change: PlanChange): void {
-    this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
+    const layout = this.tableLayout;
+    this.tableLayout = null;
+    if (layout === null) {
+      this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
+      return;
+    }
+    const { edit, placement, reasons } = layout;
+    const requests = edit.models.flatMap(({ model }, index) => {
+      const to = placement.modelPoses[index];
+      return model && to ? [{ placement: model.placement, to }] : [];
+    });
+    const applied = this.history.commit(
+      "move",
+      requests,
+      this.trackChange(edit.pieces, placement.piecePoses),
+      change,
+      null,
+      null,
+      this.ridingRequests(edit, placement),
+    );
+    this.show(applied, performance.now(), undefined, undefined, {
+      changes: layoutChanges(applied, this.subjectNames),
+      reasons,
+    });
   }
+
+  private readonly moveTable: TableMove = (planId, tableId, from, to) => {
+    const dx = nearestStud(to.minX - from.minX);
+    const dz = nearestStud(to.minZ - from.minZ);
+    const taken = this.plans.tablesTakeLayout() && (dx !== 0 || dz !== 0);
+    const keys = taken ? this.plans.standingOnlyOn(planId, tableId) : NO_PLACEMENT_KEYS;
+    const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
+    if (keys !== null && standing.length === 0) {
+      this.plans.placeTable(planId, tableId, to);
+      return;
+    }
+    const layers = this.layers.table();
+    const locked = standing.filter((member) => {
+      const layer = this.memberLayer(member);
+      return layer !== null && layers.isLocked(layer);
+    }).length;
+    const edit = keys === null || locked > 0 ? null : this.groupEdit(standing, "move");
+    const placement = edit && this.placeGroup(edit, shiftedTargets(edit, dx, dz), false);
+    const refusal = placement?.refusal ?? null;
+    if (!edit || !placement || refusal) {
+      const unplaced =
+        keys === null
+          ? STANDING_UNKNOWN
+          : `${counted(locked, "placement on it is", "placements on it are")} on a locked layer`;
+      const why = refusal?.cause ?? explained(refusal ? refusal.reason || DOESNT_FIT : unplaced);
+      this.outcomes.report(
+        MOVE_TABLE_AND_LAYOUT,
+        settleOutcome([], [why, explained(TABLE_ALONE)], "refused"),
+      );
+      return;
+    }
+    const opens = this.opensJoins(edit, placement);
+    const leaves = this.leftJoins(edit, placement).length;
+    this.tableLayout = {
+      edit,
+      placement,
+      reasons: [
+        ...(opens > 0
+          ? [explained(`opens ${counted(opens, "join", "joins")} with track that stays`)]
+          : []),
+        ...(leaves > 0
+          ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
+          : []),
+      ],
+    };
+    try {
+      this.plans.placeTable(planId, tableId, to);
+    } finally {
+      this.tableLayout = null;
+    }
+  };
 
   private notesEdited(change: NoteChange): void {
     this.show(this.history.annotate(change), performance.now());
