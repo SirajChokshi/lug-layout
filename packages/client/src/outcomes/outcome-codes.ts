@@ -126,6 +126,7 @@ export const REASON = {
   damagedLine: "lug:damaged-line",
   layerLocked: "lug:layer-locked",
   layerHidden: "lug:layer-hidden",
+  outsideSelectFilter: "lug:outside-select-filter",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
   replaceLocked: "lug:replace-on-locked-layer",
@@ -156,6 +157,7 @@ export const REMEDY = {
   exportAnotherPlan: "lug:export-another-plan",
   unlockLayer: "lug:unlock-layer",
   showLayer: "lug:show-layer",
+  changeSelectFilter: "lug:change-select-filter",
 } as const;
 
 export type LayerReasonCode = typeof REASON.layerLocked | typeof REASON.layerHidden;

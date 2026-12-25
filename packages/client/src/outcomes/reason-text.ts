@@ -203,6 +203,12 @@ function itOrNames(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 0 ? "it" : namesOf(subjects);
 }
 
+function selectSetting(kinds: string | undefined, layer: Subject | undefined): string {
+  if (layer === undefined) return kinds ?? SOMETHING;
+  const onLayer = `layer "${layer.name ?? SOMETHING}"`;
+  return kinds === undefined ? onLayer : `${kinds} on ${onLayer}`;
+}
+
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
@@ -321,6 +327,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     detail ?? `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
   [REASON.layerHidden]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
+  [REASON.outsideSelectFilter]: ({ subjects, detail }) =>
+    `Select is set to ${selectSetting(detail, subjects[0])}`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceLocked]: ({ subjects }) =>
@@ -477,6 +485,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.exportAnotherPlan]: () => "export another plan",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [REMEDY.showLayer]: () => "click its eye in Layers to show it",
+  [REMEDY.changeSelectFilter]: () => "change it under Select to pick this",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 

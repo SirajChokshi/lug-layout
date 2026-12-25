@@ -13,6 +13,12 @@ export interface SelectionFilter {
 
 export const ANY_SELECTION: SelectionFilter = { kinds: "everything", layer: null, shape: "box" };
 
+export const SELECT_KINDS_LABEL: Readonly<Record<SelectKinds, string>> = {
+  everything: "Everything",
+  track: "Track",
+  models: "Models",
+};
+
 export type BoxRule = "inside" | "touching" | "side";
 
 type CutAxis = "x" | "z";
@@ -23,14 +29,17 @@ export interface CutSide {
   readonly sign: 1 | -1;
 }
 
+export function kindsTake(kinds: SelectKinds, kind: SelectionMember["kind"]): boolean {
+  if (kinds === "track") return kind === "track";
+  return kinds !== "models" || kind !== "track";
+}
+
 export function filterTakes(
   filter: SelectionFilter,
   kind: SelectionMember["kind"],
   layer: number | null,
 ): boolean {
-  if (filter.kinds === "track" && kind !== "track") return false;
-  if (filter.kinds === "models" && kind === "track") return false;
-  return filter.layer === null || layer === filter.layer;
+  return kindsTake(filter.kinds, kind) && (filter.layer === null || layer === filter.layer);
 }
 
 export function cutSideOf(
