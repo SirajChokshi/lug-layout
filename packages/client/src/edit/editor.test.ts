@@ -149,6 +149,7 @@ import {
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
+  type PlacementRecordV2,
   NoteShardV2,
   type SavedViewV1,
   type TrackRecordV2,
@@ -32964,6 +32965,145 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   expect(reopened).toBe(true);
   expect(editor.snapshot().allowThirdParty).toBe(true);
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
+}, 120_000);
+
+it("turns third-party parts back on when undo brings back a third-party curve lifted before they were turned off, so the world still reopens", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [0, 0]);
+  const laid = editor.dump().laidTrack.length;
+  editor.undo(0);
+  editor.setAllowThirdParty(false);
+  const off = editor.snapshot().allowThirdParty;
+
+  editor.redo(0);
+
+  const allowed = editor.snapshot().allowThirdParty;
+  const bytes = (await editor.exportWorld()).bytes;
+  expect({ laid, off, allowed }).toEqual({ laid: 1, off: false, allowed: true });
+  expect(await editor.importWorld(bytes)).toBe(true);
+
+  const archive = await repository.readArchive(bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards, notes } = archive.value;
+  const { allowThirdParty: _flag, ...broken } = worldHeader(manifest);
+  const stored = await repository.create({ ...broken, name: "Saved while off" }, shards, notes);
+  expect(await editor.openWorld(stored.id)).toBe(true);
+  expect(editor.snapshot().allowThirdParty).toBe(true);
+  expect(editor.dump().laidTrack).toHaveLength(1);
+}, 120_000);
+
+it("keeps the colour of laid track in a kit, and opens a stored world whose track colour this app no longer offers with that piece listed as not loaded", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-20 * STUD, 0], [20 * STUD, 0]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards, notes } = archive.value;
+  const coloured = (color: number) =>
+    shards.map((shard) => ({
+      ...shard,
+      track: shard.track.map((record) => ({ ...record, color })),
+    }));
+  const stored = (name: string, color: number) =>
+    repository.create({ ...worldHeader(manifest), name }, coloured(color), notes);
+  const pieces = shards.flatMap((shard) => shard.track).length;
+
+  const grey = await stored("Dark grey", DARK_GREY);
+  expect(await editor.openWorld(grey.id)).toBe(true);
+  expect(editor.dump().laidTrack).toHaveLength(pieces);
+  boxSelect(editor, backend, [-1000, -400], [1000, 400]);
+  const kit = await editor.saveKit("Grey run", "personal");
+  const kitArchive = kit && (await repository.readArchive(kit.bytes));
+  const gone = await stored("Gone colour", 9999);
+  const opened = await editor.openWorld(gone.id);
+
+  expect(
+    kitArchive?.ok &&
+      kitArchive.value.shards.flatMap((shard) => shard.track.map(({ color }) => color)),
+  ).toEqual(Array.from({ length: pieces }, () => DARK_GREY));
+  expect({ opened, laid: editor.dump().laidTrack.length }).toEqual({ opened: true, laid: 0 });
+  expect(unloadedWarning(editor)).not.toBeNull();
+}, 120_000);
+
+it("refuses to ungroup a group that also holds a part this app couldn't load, so the world stays readable", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 1280, 0);
+  selectAt(editor, backend, 0, 0);
+  toggleAt(editor, backend, [1280, 0]);
+  editor.groupSelection(0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === 1280 ? { ...placement, ref: "ldraw:3811zz" } : placement,
+    ),
+  }));
+  expect(await editor.importWorld(repository.packArchive({ ...archive.value, shards }))).toBe(true);
+  const id = editor.snapshot().world?.id ?? "";
+  selectAt(editor, backend, 0, 0);
+
+  editor.ungroupSelection(0);
+  const refusal = editor.snapshot().selectionRefusal;
+  editor.moveSelectionBy(0, 640, 0);
+  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+
+  expect((await repository.read(id)).ok).toBe(true);
+  expect(refusal).toContain("couldn't be loaded here");
+}, 120_000);
+
+it("opens a stored world whose rulers name an older part number or a part that isn't placed: the first follows its part, the other keeps its spot", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const [placed] = archive.value.shards.flatMap((shard) => shard.placements);
+  if (!placed) throw new Error("the baseplate wasn't placed");
+  const older = { ...placed, ref: "ldraw:262" };
+  const ruler = (index: number, at: PlacementRecordV2): NoteRecordV2 => ({
+    kind: "ruler",
+    index,
+    layer: NOTES_LAYER.id,
+    from: modelEnd(at, { x: at.x, z: at.z }),
+    to: { on: "point", x: 400, z: 800 },
+    color: "#ff0000",
+  });
+  const header = worldHeader(archive.value.manifest);
+  const world = await repository.create(
+    { ...header, layers: [...header.layers.filter(({ kind }) => kind !== "notes"), NOTES_LAYER] },
+    archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) => ({ ...placement, ref: older.ref })),
+    })),
+    noteShards([ruler(0, older), ruler(1, { ...older, x: 1280 })]),
+  );
+
+  expect(await editor.openWorld(world.id)).toBe(true);
+  const annotations = container.get(ANNOTATION_SERVICE);
+  const opened = rulerEnds(annotations);
+  selectAt(editor, backend, 0, 0);
+  editor.moveSelectionBy(640, 0, 0);
+  const moved = rulerEnds(annotations);
+  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  await editor.newWorld("Elsewhere");
+
+  expect(opened).toEqual([
+    { on: "model", a: [0, 0] },
+    { on: "point", a: [1280, 0] },
+  ]);
+  expect(moved).toEqual([
+    { on: "model", a: [640, 0] },
+    { on: "point", a: [1280, 0] },
+  ]);
+  expect(await editor.openWorld(world.id)).toBe(true);
+  expect(rulerEnds(annotations)).toEqual(moved);
 }, 120_000);
 
 const HALF_AN_LDU = 0.5;
