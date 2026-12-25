@@ -313,6 +313,12 @@ function Report({
           here.
         </p>
       )}
+      {!report.equivalentsRead && (
+        <p className="bom-note">
+          Only exact part numbers were compared: the list of assemblies and other moulds didn't
+          load.
+        </p>
+      )}
       {report.unknown.length > 0 && (
         <details>
           <summary>Unmapped owned rows ({integer.format(report.unknown.length)})</summary>

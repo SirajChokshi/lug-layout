@@ -276,6 +276,7 @@ export interface OwnVsBuyReport {
   readonly unmatched: number;
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
+  readonly equivalentsRead: boolean;
   readonly shortfall: BomFiles;
 }
 
@@ -517,7 +518,7 @@ export class BomService implements IBomService {
 
   async ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport> {
     const { crosswalk, disclaimer } = await this.crosswalkOf(bom.lod);
-    const equivalents = await this.equivalentsOf(bom.lod, crosswalk);
+    const equivalents = await this.equivalentsOf(bom.lod, crosswalk).catch(() => EXACT_PARTS_ONLY);
     const compared = ownVsBuy(resolveLines(bom.ldraw, crosswalk), crosswalk, owned, equivalents);
     const shortfall = catalogViews(compared.shortfall, NOTHING_UNCOUNTED, crosswalk, disclaimer);
     const buy = buyable(shortfall.rebrickable);
@@ -541,6 +542,7 @@ export class BomService implements IBomService {
       unmatched: compared.unmatched,
       custom: compared.custom,
       unknown: compared.unknown,
+      equivalentsRead: equivalents !== EXACT_PARTS_ONLY,
       shortfall: shortfall.files,
     };
   }
