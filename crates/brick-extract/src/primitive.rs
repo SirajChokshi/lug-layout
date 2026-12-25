@@ -758,7 +758,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         if depth <= MAX_DEPTH {
             if let Some(source) = self.library.source(path) {
                 let parsed = ldraw::parse(source);
-                if parsed.unparsed > 0 {
+                if !parsed.unparsed.is_empty() {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;

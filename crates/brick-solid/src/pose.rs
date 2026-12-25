@@ -1,7 +1,7 @@
-use brick_ldraw::authored::is_signed_permutation;
+use brick_ldraw::authored::identified_quarter_turn;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
-use brick_math::identify::{identified, identifies};
+use brick_math::identify::identified;
 use brick_math::vec3::ldraw_point_to_y_up;
 
 type Bounds = [Vec3; 2];
@@ -35,16 +35,8 @@ pub fn inverse(matrix: &Affine) -> Option<Affine> {
 
 pub fn identified_pose(pose: Affine) -> Affine {
     let mut m = pose.m;
-    let rotation = ROTATION_ENTRIES.map(|entry| {
-        let unit = m[entry].round();
-        if identifies(m[entry] - unit) {
-            unit + 0.0
-        } else {
-            m[entry]
-        }
-    });
-    if is_signed_permutation(rotation) {
-        for (entry, value) in ROTATION_ENTRIES.into_iter().zip(rotation) {
+    if let Some(turn) = identified_quarter_turn(ROTATION_ENTRIES.map(|entry| m[entry])) {
+        for (entry, value) in ROTATION_ENTRIES.into_iter().zip(turn) {
             m[entry] = value;
         }
     }

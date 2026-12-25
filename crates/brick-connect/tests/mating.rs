@@ -2,8 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use brick_connect::{
-    engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, SnapShape, ROUND,
+    engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, ShapeError, SnapShape, ROUND,
 };
+use brick_math::units::{REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU};
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -276,4 +277,34 @@ fn faces_off_the_shared_axis_or_not_facing_each_other_never_engage() {
     assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 0)).is_none());
     assert!(engaged_offset(male([0, 0, 0], 0), female([0, 0, 0], 3)).is_none());
     assert!(engaged_offset(male([0, 0, 0], 0), male([0, 0, 0], 1)).is_none());
+}
+
+#[test]
+fn a_connector_longer_than_the_world_reaches_is_refused_and_the_longest_allowed_one_never_wraps() {
+    let reach = f64::from(REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU);
+    let section = |length| FaceSection {
+        code: ROUND,
+        size: 6.0,
+        length,
+    };
+    for spans in [vec![1e18], vec![reach + 1.0], vec![reach, 1.0]] {
+        let sections: Vec<FaceSection> = spans.into_iter().map(section).collect();
+        assert!(matches!(
+            SnapShape::new(0, true, None, &sections),
+            Err(ShapeError::Span { .. })
+        ));
+    }
+    let (stud, longest) = (
+        sectioned(0, true, &[(ROUND, 6.0, 4.0)]),
+        sectioned(0, true, &[(ROUND, 6.0, reach)]),
+    );
+    let ends_inside = 4 * SIXTEENTHS_PER_LDU - 1;
+    assert_eq!(
+        Mate::new(&longest, &stud).offsets().ranges(),
+        [[-ends_inside, REACH_SIXTEENTHS - 1]]
+    );
+    assert_eq!(
+        Mate::new(&stud, &longest).offsets().ranges(),
+        [[1 - REACH_SIXTEENTHS, ends_inside]]
+    );
 }
