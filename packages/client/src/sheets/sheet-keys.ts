@@ -4,7 +4,7 @@ import { cmText, studsText } from "../edit/size-labels.ts";
 import { issueNote, mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
 import type { PlanSheet, SheetPlacement, SheetTable } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
-import { drawableRings } from "./plan-drawing.ts";
+import { drawableRings, ringsBounds } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
 import { longestNamePiece, wrappedName } from "./sheet-names.ts";
 import { plural, railVehiclesText, text, type Block } from "./sheet-blocks.ts";
@@ -30,6 +30,7 @@ const SWATCH_WIDTH_MM = 6;
 const SWATCH_HEIGHT_MM = 3;
 const PLACEMENT_TITLE = "Key: numbers on the plan, by table";
 const TABLE_TITLE = "Tables: numbers on the plan";
+const SEVERAL_TABLES = "Tables";
 const OFF_TABLES = "Not on a table";
 const OFF_TABLES_FROM_WALLS = "Not on a table (from the room walls)";
 const CONTINUED = " (continued)";
@@ -165,26 +166,70 @@ function measured(box: LduRect | null, from: LduRect | null): string {
   return `${studsText(left)}, ${studsText(back)} studs · ${cmText(left)}, ${cmText(back)} cm`;
 }
 
+function tablesUnder(
+  { placements }: KeyEntry,
+  tables: ReadonlyArray<TableTop>,
+): ReadonlyArray<TableTop> {
+  const under = new Set<string>();
+  for (const placement of placements) {
+    if (!drawableRings(placement.rings)) continue;
+    const across = placements.length > 1 ? placement.acrossTables : undefined;
+    const home = across ? null : homeTable(ringsBounds(placement.rings), tables);
+    for (const id of across ?? (home ? [home.id] : [])) under.add(id);
+  }
+  return tables.filter((table) => under.has(table.id));
+}
+
+function severalTablesTitle(tables: ReadonlyArray<TableTop>): string {
+  const spans: Array<[number, number]> = [];
+  for (const number of tables.map((table) => table.number).toSorted((a, b) => a - b)) {
+    const last = spans.at(-1);
+    if (last && number === last[1] + 1) last[1] = number;
+    else spans.push([number, number]);
+  }
+  const named = spans.flatMap(([first, last]) =>
+    last - first > 1
+      ? [`${first} to ${last}`]
+      : last > first
+        ? [`${first}`, `${last}`]
+        : [`${first}`],
+  );
+  const leading = named.slice(0, -1).join(", ");
+  return `${SEVERAL_TABLES} ${leading === "" ? "" : `${leading} and `}${named.at(-1) ?? ""}`;
+}
+
+function listedUnder<Group>(groups: Map<Group, PlacedEntry[]>, group: Group): PlacedEntry[] {
+  const listed = groups.get(group);
+  if (listed) return listed;
+  const started: PlacedEntry[] = [];
+  groups.set(group, started);
+  return started;
+}
+
 function entryGroups(
   sheet: PlanSheet,
   entries: ReadonlyArray<KeyEntry>,
   positions: boolean,
 ): EntryGroup[] {
   const byTable = new Map<TableTop | null, PlacedEntry[]>();
+  const acrossTables = new Map<string, PlacedEntry[]>();
   for (const entry of entries) {
     const box = placementsBox(entry.placements);
-    const table = box === null ? null : homeTable(box, sheet.tables);
+    const under = positions ? null : tablesUnder(entry, sheet.tables);
+    const table =
+      under === null ? (box === null ? null : homeTable(box, sheet.tables)) : (under[0] ?? null);
     const from = table === null ? (finiteRect(sheet.room) ? sheet.room : null) : table.surface;
     const placed: PlacedEntry = { entry, line: entryLine(entry), where: measured(box, from) };
-    const listed = byTable.get(table);
-    if (listed) listed.push(placed);
-    else byTable.set(table, [placed]);
+    if (under !== null && under.length > 1) {
+      listedUnder(acrossTables, severalTablesTitle(under)).push(placed);
+    } else listedUnder(byTable, table).push(placed);
   }
   const groups: EntryGroup[] = [];
   for (const table of sheet.tables) {
     const listed = byTable.get(table);
     if (listed) groups.push({ title: tableLabel(table), entries: listed });
   }
+  for (const [title, listed] of acrossTables) groups.push({ title, entries: listed });
   const off = byTable.get(null);
   if (off) {
     const fromWalls = positions && finiteRect(sheet.room);

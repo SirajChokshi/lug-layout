@@ -1003,6 +1003,70 @@ describe("a sheet fitted to one page", () => {
     });
   });
 
+  it("lists a run under every table its pieces stand on in a whole plan's key: one table, several together after the single tables also when a piece only overhangs the next one, or none when it only passes round them, and a single model still under the table it stands on most", () => {
+    const [front, back] = tableTops(REGION);
+    if (!front || !back) throw new Error("the region has two tables");
+    const acrossBoth = [
+      straightAt(1, front.surface.minX + 320, front.surface.minZ + 160),
+      straightAt(1, back.surface.minX + 320, back.surface.minZ + 160),
+    ];
+    const onTheFront = [
+      straightAt(2, front.surface.minX + 320, front.surface.minZ + 640),
+      straightAt(2, front.surface.minX + 640, front.surface.minZ + 640),
+    ];
+    const roundBoth = [
+      straightAt(3, front.surface.minX - 400, front.surface.minZ + 1120),
+      straightAt(3, back.surface.maxX + 80, front.surface.minZ + 1120),
+    ];
+    const gap = back.surface.minX - front.surface.maxX;
+    const overhangingTheBack: SheetPlacement[] = [
+      straightAt(4, front.surface.minX + 320, front.surface.minZ + 960),
+      {
+        ...straightAt(4, front.surface.maxX - 200, front.surface.minZ + 960),
+        rings: rectangle(front.surface.maxX - 200, front.surface.minZ + 960, 280 + gap, 160),
+        acrossTables: [front.id, back.id],
+      },
+    ];
+    const mostlyOnTheBack: SheetPlacement = {
+      ...MY_COTTAGE,
+      number: 5,
+      rings: rectangle(front.surface.maxX - 80, back.surface.minZ + 480, 680 + gap, 320),
+      acrossTables: [front.id, back.id],
+    };
+    const rows = composer
+      .compose(
+        sheetWith([
+          ...acrossBoth,
+          ...onTheFront,
+          ...roundBoth,
+          ...overhangingTheBack,
+          mostlyOnTheBack,
+        ]),
+        { kind: "fit", paper: "a3", orientation: "landscape" },
+        WHOLE_PLAN_SELECTION,
+      )
+      .pages.flatMap((page) => page.items.filter((item) => item.role === "key"))
+      .flatMap(keyRows);
+
+    expect(
+      rows
+        .slice(1)
+        .filter((row) => !row.includes("Total:"))
+        .map((row) => /^(?:\d+(?= )|Tables? .*|Not on a table.*)/u.exec(row)?.[0])
+        .filter((row) => row !== undefined),
+    ).toEqual([
+      "Table 1 · Front",
+      "2",
+      "Table 2 · Back",
+      "5",
+      "Tables 1 and 2",
+      "1",
+      "4",
+      "Not on a table",
+      "3",
+    ]);
+  });
+
   it("keeps every line of the key inside the margins, for a plan with nothing placed yet, for one with only rail vehicles to count and for one whose table has a long name, on every paper either way up", () => {
     const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
     const longNamed = sheetWith([{ ...COTTAGE, rings: square(600, 600, 160) }]);
@@ -2828,6 +2892,10 @@ const MY_STRAIGHT: SheetPlacement = {
   rings: square(2000, 1400, 160),
   issue: null,
 };
+
+function straightAt(number: number, x: number, z: number): SheetPlacement {
+  return { ...MY_STRAIGHT, number, rings: rectangle(x, z, 320, 160) };
+}
 
 const MY_COTTAGE: SheetPlacement = {
   number: 3,
