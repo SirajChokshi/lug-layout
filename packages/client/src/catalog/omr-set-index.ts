@@ -2,6 +2,7 @@ import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import {
+  joinedWords,
   ownOrFiledQuality,
   phraseScore,
   searchWords,
@@ -194,7 +195,7 @@ export class OmrSetIndex {
       this.numberText.push(spaced(searchWords(set.number)));
       this.nameText.push(spaced(ownName));
       this.tagText.push(spaced(tags));
-      this.nameStems.push(spaced(withStems(withSizeForms(ownName))));
+      this.nameStems.push(spaced(withStems(withSizeForms([...ownName, ...joinedWords(set.name)]))));
       this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
       this.words.add(i, this.numberText[i] ?? "");

@@ -14,6 +14,15 @@ export function normalizedSearchText(text: string): string {
 
 const TYPED_SIZE = /^(\d+)x(\d+)(?:x(\d+))?$/u;
 
+const HYPHENATED = /\p{L}+(?:-\p{L}+)+/gu;
+const HYPHEN = /-/gu;
+
+export function joinedWords(text: string): ReadonlyArray<string> {
+  return [...normalizedSearchText(text).matchAll(HYPHENATED)].map(([word]) =>
+    word.replace(HYPHEN, ""),
+  );
+}
+
 export function withSizeForms(words: ReadonlyArray<string>): ReadonlyArray<string> {
   const forms: string[] = [];
   for (const word of words) {
