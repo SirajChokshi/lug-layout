@@ -140,6 +140,7 @@ export class TrackBands {
   ) {}
 
   private adopted(field: DragField): DragField {
+    field.adopt = this.adopt;
     this.adopt(field);
     return field;
   }
@@ -253,6 +254,7 @@ export class TrackBands {
       this.supportedOn(obstacles.seats),
       this.pieceName,
     );
+    field.adopt = this.adopt;
     this.adopt(field);
     return { field, obstacles, seats: obstacles.seats, pending };
   }
@@ -261,8 +263,9 @@ export class TrackBands {
     const known = this.solidBands.get(lowPlates, highPlates);
     if (known) return known;
     const outlines = this.sharingHeight(lowPlates, highPlates);
-    const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
-    this.adopt(field);
+    const field = this.adopted(
+      new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+    );
     this.solidBands.set(lowPlates, highPlates, field);
     return field;
   }
