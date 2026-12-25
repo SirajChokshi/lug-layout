@@ -507,6 +507,10 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async layoutFrames(): Promise<never> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   writeLayout(): Promise<string> {
     return Promise.reject(new Error("this test writes no LDraw files"));
   }
@@ -555,6 +559,10 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
+    return this.importer.layoutFrames(pieces);
   }
 
   writeLayout(layout: LayoutFileInput): Promise<string> {

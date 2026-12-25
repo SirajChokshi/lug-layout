@@ -31,6 +31,7 @@ export {
   World,
   groupAt,
   ownerAt,
+  type OffGrid,
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";

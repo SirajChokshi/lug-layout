@@ -30,6 +30,8 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
   type StudioSource,
@@ -460,6 +462,10 @@ class InProcessImportPool implements IImportWorkerPool {
 
   async writeLayout({ layout }: Omit<WriteLayoutRequest, "kind">): Promise<string> {
     return new BrickCompiler(this.bundle.compiler).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return new BrickCompiler(this.bundle.compiler).layoutFrames(pieces);
   }
 
   studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {

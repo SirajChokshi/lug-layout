@@ -2537,6 +2537,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
+| `packages/test-fixtures/compiler-wire/bake-origin-frame.json` |
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
 | `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
@@ -2550,6 +2551,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
 | `packages/test-fixtures/compiler-wire/host.json` |
+| `packages/test-fixtures/compiler-wire/layout-frames.json` |
 | `packages/test-fixtures/compiler-wire/lift-layout-frames.json` |
 | `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
