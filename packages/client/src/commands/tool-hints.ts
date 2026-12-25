@@ -39,7 +39,7 @@ import type {
   TrackDragView,
   TrackRefusal,
 } from "../edit/track-drawing.ts";
-import { andList, reasonText } from "../outcomes/reason-text.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import type { NoFit } from "../edit/smart-run.ts";
@@ -450,10 +450,15 @@ function namedText({ kind, part, count }: NamedPieceCount): string {
   return count === 1 ? `${one} ${part}` : `${count} ${many} ${part}`;
 }
 
+function listText(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
 function layingTitle({ smart, pieces: count }: TrackDragView): string {
   if (smart === null) return `Laying ${pieces(count)}`;
   const named = byKind(smart.inserted).map(namedText);
-  return `Laying ${andList([...named, ...byKind(smart.leads).map(kindText)])}`;
+  return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
 }
 
 function railMismatchText({ piece, part, run, pieceRailsLdu, runRailsLdu }: RailMismatch): string {
@@ -466,7 +471,7 @@ function railMismatchText({ piece, part, run, pieceRailsLdu, runRailsLdu }: Rail
 
 function replacingText({ smart, replaces }: TrackDragView): string | null {
   if (smart === null) return replaces > 0 ? replacedText(replaces, 0) : null;
-  const lifted = `replaces ${andList(byKind(smart.lifted).map(kindText))}`;
+  const lifted = `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
   return [lifted, ...smart.mismatched.map(railMismatchText)].join("; ");
 }
 
