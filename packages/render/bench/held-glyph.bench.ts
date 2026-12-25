@@ -10,7 +10,7 @@ import {
   type HeldMembers,
 } from "../src/three/held-glyph.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS } from "../src/three/plan-scale.ts";
-import { CALLS, probe } from "./probe.ts";
+import { CALLS, probe } from "./probe.bench.ts";
 
 const STAIR_STEPS: ReadonlyArray<number> = [100, 2_000];
 const WARMUP_CALLS = 60_000;

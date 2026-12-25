@@ -8,7 +8,7 @@ import {
 } from "three/webgpu";
 import { MATRIX4_FLOATS } from "../src/three/instance-page.ts";
 import { TransparentInstanceOrder } from "../src/three/transparent-instance-order.ts";
-import { CALLS, probe, WARMUP_CALLS } from "./probe.ts";
+import { CALLS, probe, WARMUP_CALLS } from "./probe.bench.ts";
 
 const INSTANCE_COUNTS: ReadonlyArray<number> = [100, 1_000, 10_000];
 const SPREAD_LDU = 640;

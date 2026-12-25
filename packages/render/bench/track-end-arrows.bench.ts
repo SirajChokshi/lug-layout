@@ -9,7 +9,7 @@ import {
 } from "three/webgpu";
 import type { TrackEndKind, TrackEndMarker } from "../src/scene-backend.ts";
 import { TrackEndArrows } from "../src/three/track-end-arrows.ts";
-import { CALLS, probe, WARMUP_CALLS } from "./probe.ts";
+import { CALLS, probe, WARMUP_CALLS } from "./probe.bench.ts";
 
 const ARROW_COUNTS: ReadonlyArray<number> = [1_000, 10_000];
 const SPREAD_LDU = 20_000;

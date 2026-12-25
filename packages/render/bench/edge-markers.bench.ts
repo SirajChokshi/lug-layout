@@ -2,7 +2,7 @@ import { cpus } from "node:os";
 import { InstancedBufferGeometry, InterleavedBufferAttribute, Mesh } from "three/webgpu";
 import type { EdgeMarker, MarkerKind } from "../src/scene-backend.ts";
 import { EdgeMarkers } from "../src/three/edge-markers.ts";
-import { CALLS, probe, WARMUP_CALLS } from "./probe.ts";
+import { CALLS, probe, WARMUP_CALLS } from "./probe.bench.ts";
 
 const MARKER_COUNTS: ReadonlyArray<number> = [1_000, 10_000];
 const SPREAD_LDU = 20_000;
