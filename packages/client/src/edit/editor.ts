@@ -1512,11 +1512,6 @@ function wholeImport(id: string): boolean {
   return importedSha256(id) !== null && pieceOfRef(id) === null;
 }
 
-interface ReplacingWait {
-  readonly from: "offer" | "manual";
-  readonly retry: () => void;
-}
-
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
   const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
   return `${label} can't seat where its connectors meet that partner: it would sit ${offset.join(" ")} LDU off its own frame, and that copy couldn't be made (${reason}). It still places where its own frame fits.`;
@@ -5284,19 +5279,25 @@ export class Editor implements IEditor, IEditedWorld {
   private countedPlaced: PlacedChunks | null = null;
   private countedVersion = -1;
 
-  private readonly replacingWaits: ReplacingWait[] = [];
+  private readonly offeredReplacements = new Map<string, () => void>();
+  private readonly chosenReplacements = new Map<string, () => void>();
 
   private resumeModuleUpdate(): void {
-    if (this.replacingWaits.length === 0) return;
-    const waits = this.replacingWaits.splice(0);
+    const retries = [...this.offeredReplacements.values(), ...this.chosenReplacements.values()];
+    if (retries.length === 0) return;
+    this.forgetReplacements();
     queueMicrotask(() => {
-      for (const wait of waits) wait.retry();
+      for (const retry of retries) retry();
     });
   }
 
+  private forgetReplacements(): void {
+    this.offeredReplacements.clear();
+    this.chosenReplacements.clear();
+  }
+
   dismissModuleUpdate(): void {
-    const manual = this.replacingWaits.filter((wait) => wait.from === "manual");
-    this.replacingWaits.splice(0, this.replacingWaits.length, ...manual);
+    this.offeredReplacements.clear();
     const standing = this.shownModuleUpdate;
     if (standing !== null && !standing.dismissed) {
       this.update({}, { ...standing, dismissed: true });
@@ -5311,13 +5312,10 @@ export class Editor implements IEditor, IEditedWorld {
       standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
     const copies = this.olderCopies(earlier);
     if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
-      this.replacingWaits.push({
-        from: "offer",
-        retry: () => {
-          const now = this.shownModuleUpdate;
-          if (now?.item !== item || now.dismissed) return;
-          this.replacePlacedCopies(item, eventTimeMs);
-        },
+      this.offeredReplacements.set(item, () => {
+        const now = this.shownModuleUpdate;
+        if (now?.item !== item || now.dismissed) return;
+        this.replacePlacedCopies(item, eventTimeMs);
       });
       return;
     }
@@ -5340,10 +5338,9 @@ export class Editor implements IEditor, IEditedWorld {
       .filter(({ placeable }) => placeable.id === from)
       .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
     if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
-      this.replacingWaits.push({
-        from: "manual",
-        retry: () => this.replaceCopiesWith(from, to, eventTimeMs),
-      });
+      this.chosenReplacements.set(`${from} ${to}`, () =>
+        this.replaceCopiesWith(from, to, eventTimeMs),
+      );
       return;
     }
     this.replaceCopies(copies, fresh, eventTimeMs);
@@ -17999,7 +17996,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private replaceWorld({ world, handles }: RestoredWorld, opening: "opened" | "reloaded"): void {
-    this.replacingWaits.length = 0;
+    this.forgetReplacements();
     this.tracks.setPiering(false);
     this.cancelGesture();
     for (const listener of this.worldClosedListeners) listener();

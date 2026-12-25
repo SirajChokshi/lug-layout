@@ -8828,6 +8828,41 @@ describe("replacing a module after the first attempt", () => {
     });
   }, 240_000);
 
+  it("keeps saying how many placed copies an update replaced when Update is pressed twice while the new file's seated copy is still being made", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const seated = await container.get(WORLD_SESSION).addFrameVariant(old, [8, 0, 0], null);
+    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
+    await vi.waitFor(() =>
+      expect(editor.snapshot().catalog.some((c) => c.id === seated.item)).toBe(true),
+    );
+    editor.setPlacementMode("precise");
+    await placer(editor, backend)(seated.item, 0, 0);
+    editor.chooseItem(null);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]),
+    );
+
+    editor.replacePlacedCopies(updated, 0);
+    editor.replacePlacedCopies(updated, 0);
+    const stillPlaced = editor.placedModels.get(seated.item);
+    await vi.waitFor(() => expect(editor.placedModels.get(seated.item)).toBeUndefined());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const replaced = { name: MODULE_FILE, replaced: 1, kept: [] };
+    expect({
+      stillPlaced,
+      update: editor.moduleUpdate?.replaced,
+      importLine: editor.snapshot().modelImport?.replaced,
+    }).toEqual({ stillPlaced: 1, update: replaced, importLine: replaced });
+  }, 120_000);
+
   it("offers one standing update for a renamed file, another author's file of that name or a file built like the placed copies, keeps it through other imports and a refused attempt, drops it when dismissed, done or another world opens, updates seated copies in their seat, ignores a small unrelated model.ldr, and counts which library entries the layout places", async () => {
     const { editor, backend, container } = await startModuleEditor();
     const notices = container.get(NOTICES);
