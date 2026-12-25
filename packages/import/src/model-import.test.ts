@@ -7,13 +7,18 @@ import {
   BundleIndex,
   CONNECTOR_SOURCE,
   CONNECTOR_STATUS,
+  LIBRARY_BAKE_BUCKETS,
+  LIBRARY_BAKE_FORMAT,
+  LIBRARY_BAKE_INDEX_FILE,
   ModelFile as ModelFileSchema,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
   SectionVocabularyFile,
   ShadowLibraryPin,
+  contentAddressedFile,
   decodePlanGlyph,
   isCustomPartId,
+  libraryBakeBucket,
   type CompilerVehicles,
   type LibraryBakePart,
   type UnreadBandDiagnostic,
@@ -43,7 +48,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BakeCache } from "./bake-cache.ts";
 import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
-import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
+import {
+  LibraryBakeStore,
+  type IPartRecords,
+  type RecordOptions,
+  type RecordStats,
+} from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
 import type { ILibraryListing } from "./library-listing.ts";
 import {
@@ -265,6 +275,7 @@ interface ImportOptions {
   readonly track?: boolean;
   readonly piece?: ModelPiece;
   readonly connectors?: PartConnectorSource;
+  readonly records?: IPartRecords;
 }
 
 async function importWith(
@@ -284,6 +295,7 @@ async function importWith(
     track = false,
     piece,
     connectors,
+    records,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -295,7 +307,7 @@ async function importWith(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
     connectors ?? bundleConnectors(manifest),
-    null,
+    records ?? null,
     () => 0,
     helpers,
     shadowLibrary ?? null,
@@ -1559,6 +1571,56 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(one?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).not.toBe(one?.partId);
+});
+
+const PRINTED_PART = [
+  ...customHeader("printed.dat", CC_BY_4),
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
+];
+const PRINTED_SUBPART = [...customHeader("s/printed-s01.dat", CC_BY_4), TRIANGLE];
+const HOUSE = ["0 FILE house.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat"];
+const PRINTED_SECTIONS = [
+  "0 FILE printed.dat",
+  ...PRINTED_PART,
+  "0 FILE s/printed-s01.dat",
+  ...PRINTED_SUBPART,
+];
+const SHED = ["0 FILE shed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"];
+const PRINTED_PART_WRITTEN = {
+  "last in a file that ends with a line break": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\n"),
+  "last in a file that ends without one": [...HOUSE, ...PRINTED_SECTIONS].join("\n"),
+  "before another model": [...HOUSE, ...PRINTED_SECTIONS, ...SHED, ""].join("\n"),
+  "after another model": [...HOUSE, ...SHED, ...PRINTED_SECTIONS, "", ""].join("\n"),
+  "ended by NOFILE": [
+    ...HOUSE,
+    "0 FILE printed.dat",
+    ...PRINTED_PART,
+    "0 NOFILE",
+    "0 FILE s/printed-s01.dat",
+    ...PRINTED_SUBPART,
+    "0 NOFILE",
+    "",
+  ].join("\n"),
+  "with Windows line endings": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\r\n"),
+};
+
+it("gives a custom part one id wherever its section sits in a file, however the file ends its lines and sections, and as a Studio CustomParts file", async () => {
+  const written = await Promise.all(
+    Object.values(PRINTED_PART_WRITTEN).map((text) => importWith(pinnedMirror, "house.mpd", text)),
+  );
+  const studio = await importWith(pinnedMirror, "house.io", HOUSE.slice(1).join("\n"), {
+    customFiles: [
+      { name: "printed.dat", text: `${PRINTED_PART.join("\r\n")}\r\n` },
+      { name: "s/printed-s01.dat", text: PRINTED_SUBPART.join("\n") },
+    ],
+  });
+
+  const ids = [...written, studio].map((result) =>
+    drawnCustomParts(result).map((part) => part.partId),
+  );
+  const [first] = ids;
+  expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
+  expect(ids).toEqual(ids.map(() => first));
 });
 
 function studioPart(
@@ -2912,6 +2974,109 @@ it(
       ],
       freightLoadingStation: [["4557 - ls60.dat", "4557 - LS60.dat"]],
     });
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const SERVED_BAKE_URL = "https://records.test/library-bake/";
+
+async function servedBake(ids: ReadonlyArray<string>): Promise<LibraryBakeStore> {
+  const manifest = await bundleManifest();
+  const options: RecordOptions = {
+    source: manifest.source,
+    studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
+    unofficialAllowlist: [],
+    primitives: manifest.compiler.primitives ?? null,
+  };
+  const compiled = new CompiledRecords(
+    await bundleCompiler(),
+    await bundleVocabulary(manifest),
+    manifest.compiler.cavityProbe,
+  );
+  const files = new Map<string, Uint8Array>();
+  const add = (file: string, bytes: Uint8Array): string => {
+    const name = contentAddressedFile(file, createHash("sha256").update(bytes).digest("hex"));
+    files.set(name, bytes);
+    return name;
+  };
+  const buckets: Array<Record<string, LibraryBakePart>> = Array.from(
+    { length: LIBRARY_BAKE_BUCKETS },
+    () => ({}),
+  );
+  for (const [id, part] of await compiled.lookup(ids, options)) {
+    const bucket = buckets[libraryBakeBucket(id)];
+    if (bucket === undefined) continue;
+    bucket[id] = {
+      record: add(part.record, await compiled.bytes(part.record)),
+      glb: add(part.glb, await compiled.bytes(part.glb)),
+    };
+  }
+  const index = new TextEncoder().encode(
+    JSON.stringify({
+      format: LIBRARY_BAKE_FORMAT,
+      source: { kind: "github-mirror", ...manifest.source },
+      options: {
+        studPrimitives: options.studPrimitives,
+        unofficialAllowlist: [],
+        primitives: options.primitives,
+      },
+      licenses: [],
+      buckets: buckets.map((parts, bucket) =>
+        add(
+          `buckets/${String(bucket).padStart(3, "0")}.json`,
+          new TextEncoder().encode(JSON.stringify({ bucket, parts })),
+        ),
+      ),
+      failed: {},
+    }),
+  );
+  add(LIBRARY_BAKE_INDEX_FILE, index);
+  return new LibraryBakeStore(
+    SERVED_BAKE_URL,
+    { file: LIBRARY_BAKE_INDEX_FILE, sha256: createHash("sha256").update(index).digest("hex") },
+    async (url) => {
+      const bytes = files.get(url.slice(SERVED_BAKE_URL.length));
+      return bytes === undefined
+        ? new Response(null, { status: HTTP_NOT_FOUND })
+        : new Response(bytes.slice());
+    },
+    NO_BYTE_CACHE,
+  );
+}
+
+it(
+  "bakes bundled parts from library-bake records it hasn't loaded yet, reading none of their LDraw files, into the model their LDraw files compile to",
+  async () => {
+    const text = [
+      "0 A model of bundled parts only",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 -10 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "1 14 0 24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 15 30 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+      "",
+    ].join("\n");
+    const ids = ["ldraw:3001", "ldraw:3003", "ldraw:3020", "ldraw:3068b"];
+    const fromLdraw = await importWith(pinnedMirror, "bundled-only.ldr", text);
+    const read: string[] = [];
+    const fromRecords = await importWith(
+      async (url) => {
+        read.push(url);
+        return pinnedMirror(url);
+      },
+      "bundled-only.ldr",
+      text,
+      { records: await servedBake(ids) },
+    );
+
+    const stems = ids.map((id) => id.slice("ldraw:".length));
+    const ownFile = (url: string): boolean =>
+      stems.some((stem) => url.endsWith(`/parts/${stem}.dat`) || url.includes(`/parts/s/${stem}s`));
+
+    expect({
+      bakedFromRecords: fromRecords.report.records?.bakedFromRecords,
+      bundledPartFilesRead: read.filter(ownFile),
+    }).toEqual({ bakedFromRecords: ids.length, bundledPartFilesRead: [] });
+    expect(comparable(fromRecords)).toEqual(comparable(fromLdraw));
   },
   BAKE_TIMEOUT_MS,
 );

@@ -131,7 +131,16 @@ impl Clearance {
     }
 
     pub fn blocker(&self, placed: Placed<'_>, joined: [i32; 2]) -> Result<i32, ClearanceError> {
-        self.first_overlap(placed, self, joined, true)
+        self.blocker_except(placed, joined, &[])
+    }
+
+    pub fn blocker_except(
+        &self,
+        placed: Placed<'_>,
+        joined: [i32; 2],
+        skipped: &[i32],
+    ) -> Result<i32, ClearanceError> {
+        self.first_overlap(placed, self, joined, true, skipped)
     }
 
     pub fn blocker_beside_joins(
@@ -140,7 +149,7 @@ impl Clearance {
         joined_in: &Clearance,
         joined: [i32; 2],
     ) -> Result<i32, ClearanceError> {
-        self.first_overlap(placed, joined_in, joined, false)
+        self.first_overlap(placed, joined_in, joined, false, &[])
     }
 
     fn first_overlap(
@@ -149,6 +158,7 @@ impl Clearance {
         joined_in: &Clearance,
         joined: [i32; 2],
         joined_here: bool,
+        skipped: &[i32],
     ) -> Result<i32, ClearanceError> {
         let Placed {
             outline,
@@ -169,7 +179,7 @@ impl Clearance {
             }
             let generation = scratch.generation;
             if joined_here {
-                for id in joined {
+                for &id in joined.iter().chain(skipped) {
                     if id >= 0 && (id as usize) < self.boxes.len() {
                         scratch.visit[id as usize] = generation;
                     }
@@ -320,6 +330,34 @@ mod tests {
             blocker_at(&clearance, 5.0, 5.0, [joined, inside]),
             NO_OBSTACLE
         );
+    }
+
+    #[test]
+    fn a_skipped_outline_lets_the_next_one_block() {
+        let mut clearance = Clearance::default();
+        clearance.add(&square(0.0, 0.0)).unwrap();
+        clearance.add(&square(5.0, 5.0)).unwrap();
+        let outline = square(0.0, 0.0);
+        let mut normals = Vec::new();
+        edge_normals(&outline, &mut normals);
+        let bounds = outline_box(&outline);
+        let placed = Placed {
+            outline: Polygon {
+                points: &outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 2.0,
+            z: 2.0,
+        };
+        let joined = [NO_OBSTACLE; 2];
+        assert_eq!(clearance.blocker_except(placed, joined, &[]), Ok(0));
+        assert_eq!(clearance.blocker_except(placed, joined, &[0]), Ok(1));
+        assert_eq!(
+            clearance.blocker_except(placed, joined, &[0, 1]),
+            Ok(NO_OBSTACLE)
+        );
+        assert_eq!(clearance.blocker_except(placed, joined, &[1]), Ok(0));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import {
   CHUNK_LDU,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   lduFromMm,
@@ -12,14 +13,18 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
+  type PlanIssue,
   type IPlanService,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
+
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
 
 afterEach(cleanup);
 
@@ -28,6 +33,8 @@ function field(label: string): HTMLInputElement {
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return input;
 }
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -38,6 +45,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -70,7 +78,11 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
-function renderPanel(container: Container, held: HeldItemView | null = null): void {
+function renderPanel(
+  container: Container,
+  held: HeldItemView | null = null,
+  readOnly = false,
+): void {
   render(
     createElement(PlanPanel, {
       camera: container.get(EDITOR_CAMERA),
@@ -80,11 +92,12 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
       ready: true,
-      readOnly: false,
+      readOnly,
       armedType: null,
     }),
   );
@@ -100,6 +113,21 @@ it("opens the Plan section in a world with no plan yet, so New plan here and the
     newPlan: section.contains(screen.getByRole("button", { name: "New plan here" })),
     tableLibrary: section.contains(screen.getByRole("region", { name: "Table library" })),
   }).toEqual({ open: true, newPlan: true, tableLibrary: true });
+});
+
+it("keeps a read-only world's marked track ends as they are, with every mark button disabled", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.markEnd(planId, { x: 137, z: 211 }, "continues");
+  const before = plans.markedEnds(planId);
+  renderPanel(container, null, true);
+
+  const marks = [...document.querySelectorAll<HTMLButtonElement>("[data-marked-end] button")];
+  marks.forEach((button) => fireEvent.click(button));
+
+  expect(marks.map((button) => button.matches(":disabled"))).toEqual([true, true]);
+  expect(plans.markedEnds(planId)).toEqual(before);
 });
 
 it("commits a typed table size on Enter or blur, keeps the typed text while the size changes underneath, and Escape puts it back", () => {
@@ -269,9 +297,82 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
+});
+
+const MY_SPUR = { chunkKey: 7, slot: 0 };
+const MY_LOOP_PIECES = [[0, 0, 0, 320, 8, 160]] as const;
+
+function trackIssue(found: Pick<PlanIssue, "rule" | "end" | "loop">): PlanIssue {
+  return {
+    severity: "error",
+    placements: [MY_SPUR],
+    message: `my yard has a ${found.rule}`,
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+    ...found,
+  };
+}
+
+function withTrackFound(plans: IPlanService): IPlanService {
+  const found = [
+    trackIssue({ rule: "trackOpenEnd", end: { x: 640, z: 320 } }),
+    trackIssue({ rule: "trackReversing", loop: { pieces: MY_LOOP_PIECES, isolated: false } }),
+  ];
+  return new Proxy(plans, {
+    get: (target, key) => (key === "issues" ? () => found : Reflect.get(target, key, target)),
+  });
+}
+
+it.each([
+  { readOnly: true, marked: 0, selectable: 2 },
+  { readOnly: false, marked: 6, selectable: 2 },
+])(
+  "changes track-end and loop marks from the plan's rows only in a world it can edit, and selects a row's placements in either (read-only: $readOnly)",
+  ({ readOnly, marked, selectable }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 160, z: 160 }, "continues");
+    plans.markLoopIsolated(planId, [[640, 0, 0, 960, 8, 160]], true);
+    container.rebind(PLAN_SERVICE).toConstantValue(withTrackFound(plans));
+    renderPanel(container, null, readOnly);
+    const rows = screen.getByRole("region", { name: "Plan issues" });
+    const buttons = [...rows.querySelectorAll<HTMLButtonElement>(".plan-end-actions button")];
+    const usable = buttons.filter((button) => !button.disabled);
+    const frames = within(rows)
+      .getAllByRole<HTMLButtonElement>("button", { name: /my yard/u })
+      .filter((button) => !button.disabled);
+
+    expect({ offered: buttons.length, usable: usable.length, frames: frames.length }).toEqual({
+      offered: 6,
+      usable: marked,
+      frames: selectable,
+    });
+  },
+);
+
+function addRoom(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+}
+
+it("numbers a room added after another was removed with the lowest number no room has", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  addRoom();
+  addRoom();
+  const [first] = plans.plans()[0]?.footprint.rooms ?? [];
+  act(() => plans.removeVenueItem(plans.activePlanId() ?? "", "rooms", first?.id ?? ""));
+  addRoom();
+
+  expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
 });
 
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
@@ -414,6 +515,23 @@ it("names each table, table type, obstacle and aisle's group after its own headi
     clubTableOwned: true,
     openPlanFile: true,
   });
+});
+
+it("says under each table how many whole studs on the lattice it holds, so two tables of one size drawn back to back off the stud grid don't read as two sizes", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1828);
+  const deep = lduFromMm(762);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep });
+  renderPanel(container);
+
+  expect(
+    ["1 · Table 1", "2 · Table 2"].map(
+      (table) =>
+        within(screen.getByRole("group", { name: table })).getByText(/ studs\b/u).textContent,
+    ),
+  ).toEqual(["228 × 95 studs on the lattice", "228 × 94 studs on the lattice"]);
 });
 
 it("names the plan picker that appears once there are two plans", () => {
@@ -650,6 +768,7 @@ it.each([
           held: null,
           fillGridStuds: 8,
           plans: container.get(PLAN_SERVICE),
+          roster: container.get(CONTRIBUTOR_ROSTER),
           sheets: container.get(PLAN_SHEET_SERVICE),
           sheetSets: container.get(SHEET_SETS),
           underlay: container.get(UNDERLAY_SERVICE),
@@ -725,6 +844,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
@@ -772,6 +892,7 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
         held: null,
         fillGridStuds: 8,
         plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
         sheets: container.get(PLAN_SHEET_SERVICE),
         sheetSets: container.get(SHEET_SETS),
         underlay: container.get(UNDERLAY_SERVICE),
