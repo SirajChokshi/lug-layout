@@ -10817,16 +10817,20 @@ export class Editor implements IEditor, IEditedWorld {
     const rot = isRot90(base.rot) ? base.rot : 0;
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
-    const at = (refId: number): TaggedPose => ({
-      ...base,
+    const { name: _name, ...unnamed } = base;
+    const at = (refId: number, from: TaggedPose): TaggedPose => ({
+      ...from,
       refId,
       x: base.x + cos * offset[0] + sin * offset[2] + 0,
       z: base.z - sin * offset[0] + cos * offset[2] + 0,
       yPlates: base.yPlates + offset[1] / PLATE_LDU,
     });
     return {
-      rest: restLeft && { placeable: restLeft.placeable, pose: at(restLeft.refId) },
-      piece: pieceLeft && { placeable: pieceLeft.placeable, pose: at(pieceLeft.refId) },
+      rest: restLeft && { placeable: restLeft.placeable, pose: at(restLeft.refId, base) },
+      piece: pieceLeft && {
+        placeable: pieceLeft.placeable,
+        pose: at(pieceLeft.refId, restLeft ? unnamed : base),
+      },
     };
   }
 
