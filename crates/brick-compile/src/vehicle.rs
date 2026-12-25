@@ -25,7 +25,7 @@ use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{
     axis_unit, direction_sign, direction_unit, dot, lattice_direction, ldraw_point_to_y_up, lerp,
-    midpoint, norm, origin, rotate, scale, sub,
+    midpoint, norm, origin, scale, sub,
 };
 use brick_solid::coaxial::{
     across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, Piece,
@@ -885,7 +885,7 @@ fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLi
 }
 
 fn horizontal(matrix: &Affine, axis: usize) -> bool {
-    rotate(matrix, axis_unit(axis))[1] == 0.0
+    matrix.rotate(axis_unit(axis))[1] == 0.0
 }
 
 fn y_up_triangles(triangles: &[Triangle]) -> Vec<Triangle> {
@@ -938,9 +938,9 @@ impl<'a, L: Library> Geometry<'a, L> {
             })
     }
 
-    fn flatten(&self, part: &str, targets: &[String]) -> Result<Flattened, GeometryError> {
+    fn flatten(&self, part: &str) -> Result<Flattened, GeometryError> {
         let path = self.path(part)?;
-        let mut flattener = Flattener::new(self.library, Lod::Standard, targets);
+        let mut flattener = Flattener::new(self.library, Lod::Standard, &[]);
         let flattened = flattener.flatten(&path)?;
         if flattener.malformed().is_empty() {
             Ok(flattened)
@@ -953,7 +953,7 @@ impl<'a, L: Library> Geometry<'a, L> {
 
     fn triangles(&mut self, part: &str) -> Result<&[Triangle], GeometryError> {
         if !self.triangles.contains_key(part) {
-            let flattened = self.flatten(part, &[])?;
+            let flattened = self.flatten(part)?;
             self.triangles.insert(part.to_string(), flattened.triangles);
         }
         Ok(self
@@ -983,7 +983,7 @@ impl<'a, L: Library> Geometry<'a, L> {
 
     fn obsolete_sources(&self, part: &str) -> Result<Vec<String>, GeometryError> {
         Ok(self
-            .flatten(part, &[])?
+            .flatten(part)?
             .files
             .into_iter()
             .filter(|file| file.header.title.contains(OBSOLETE_TITLE_MARK))
@@ -1098,7 +1098,7 @@ pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], Geo
 
 fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
     let level: Vec<Vec3> = (0..3)
-        .map(|axis| rotate(matrix, axis_unit(axis)))
+        .map(|axis| matrix.rotate(axis_unit(axis)))
         .filter(|along| along[UP] == 0.0)
         .collect();
     match level.as_slice() {
@@ -1229,21 +1229,15 @@ fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
     height.is_some_and(|height| part[1][UP] <= height)
 }
 
-fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
-    wholly_below(running_surface, under)
-}
-
 struct PartBoxes<'a> {
-    instances: &'a [ModelInstance],
+    poses: &'a Poses<'a>,
     local: &'a [Bounds],
     model: &'a [Bounds],
-    inverses: &'a [Option<Affine>],
 }
 
 impl PartBoxes<'_> {
     fn seen_from(&self, frame: usize, instance: usize) -> Option<Bounds> {
-        let inverse = self.inverses[frame]?;
-        let relative = identified_pose(inverse.then(&self.instances[instance].matrix));
+        let relative = self.poses.seen_from(frame, instance)?;
         Some(world_bounds(&relative, self.local[instance]))
     }
 
@@ -1348,7 +1342,7 @@ fn lowest_axle(placed: &ModelInstance, lines: &[AxleLine]) -> Option<f64> {
         .reduce(f64::min)
 }
 
-fn component(
+pub(crate) fn component(
     seed: usize,
     neighbours: &[Vec<usize>],
     admit: impl Fn(usize) -> bool,
@@ -1560,7 +1554,7 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .map(|face| PlacedFace {
             face,
             direction: direction_unit(face.direction)
-                .and_then(|unit| lattice_direction(rotate(&placed.matrix, unit))),
+                .and_then(|unit| lattice_direction(placed.matrix.rotate(unit))),
             shape: face.shape(),
         })
         .collect()
@@ -1690,7 +1684,7 @@ impl SeenFace {
                 sixteenths(origin[1])?,
                 sixteenths(origin[2])?,
             ],
-            direction: lattice_direction(rotate(pose, direction_unit(face.direction)?))?,
+            direction: lattice_direction(pose.rotate(direction_unit(face.direction)?))?,
         })
     }
 
@@ -1961,7 +1955,7 @@ fn plate_top<L: Library>(
 }
 
 fn points_level(placed: &ModelInstance, face: &PartFace) -> bool {
-    direction_unit(face.direction).is_some_and(|unit| rotate(&placed.matrix, unit)[UP] == 0.0)
+    direction_unit(face.direction).is_some_and(|unit| placed.matrix.rotate(unit)[UP] == 0.0)
 }
 
 fn couples(placed: &ModelInstance, faces: &[PlacedFace]) -> bool {
@@ -2118,14 +2112,7 @@ fn fit_on_curves(rails: &[RailHeadBand], half: f64, followers: &[Follower]) -> F
 }
 
 fn coupler_face(points: &[Vec3], front: bool) -> Vec3 {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for p in points {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(p[axis]);
-            max[axis] = max[axis].max(p[axis]);
-        }
-    }
+    let [min, max] = enclose(points.iter().copied());
     [
         if front { max[0] } else { min[0] },
         (min[1] + max[1]) / 2.0,
@@ -2152,7 +2139,7 @@ fn rolls(members: &[usize], surfaces: &[Option<f64>], bounds: &[Bounds]) -> Opti
         .iter()
         .filter_map(|&i| surfaces[i])
         .reduce(f64::min)?;
-    Some(!members.iter().any(|&i| stands_on(Some(lowest), &bounds[i])))
+    Some(!members.iter().any(|&i| bounds[i][1][UP] <= lowest))
 }
 
 fn touching_groups(
@@ -2235,15 +2222,11 @@ fn running<L: Library>(
         .zip(&lines)
         .map(|(placed, lines)| lowest_axle(placed, lines))
         .collect();
-    let inverses: Vec<Option<Affine>> = instances
-        .iter()
-        .map(|placed| inverse(&placed.matrix))
-        .collect();
+    let poses = Poses::new(instances);
     let boxes = PartBoxes {
-        instances,
+        poses: &poses,
         local: &local_bounds,
         model: &bounds,
-        inverses: &inverses,
     };
     let mut neighbours = contact_graph(&boxes, &axles);
     uncouple(
@@ -2466,7 +2449,7 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
     let own = (a.face.origin.map(ldu), a.face.direction);
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
-        lattice_direction(rotate(pose, direction_unit(b.face.direction)?))?,
+        lattice_direction(pose.rotate(direction_unit(b.face.direction)?))?,
     );
     let ((root, outward), (mouth, opening), male, female) = match (a.face.gender, b.face.gender) {
         (Gender::Male, Gender::Female) => (own, seen, a.face, b.face),
@@ -3232,12 +3215,9 @@ fn analyse<L: Library>(
         .map(|(body, under)| guide_points(body, under, &shared, &gear))
         .collect::<Result<Vec<_>, _>>()?;
     orient(&bodies_under, &mut guides)?;
-    let owner: Vec<usize> = (0..layout.trucks.len())
-        .map(|t| {
-            (0..layout.bodies.len())
-                .find(|&b| layout.under[b].iter().any(|&(own, _)| own == t))
-                .unwrap_or_default()
-        })
+    let owner: Vec<usize> = bodies_under
+        .iter()
+        .map(|bodies| bodies.first().copied().unwrap_or_default())
         .collect();
     let mut vehicles = Vec::with_capacity(layout.bodies.len());
     for (b, body) in layout.bodies.iter().enumerate() {

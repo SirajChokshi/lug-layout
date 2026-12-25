@@ -8,7 +8,7 @@ use brick_math::affine::TRANSLATION_ENTRIES;
 use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-use crate::vehicle::{face_reach, parts_join, PartFace};
+use crate::vehicle::{component, face_reach, parts_join, PartFace};
 
 const IDENTIFIED_MOVE_MARGIN_LDU: f64 = 1.0;
 
@@ -349,23 +349,16 @@ fn carried_onto_authored_partners(
 type Joint = (usize, usize);
 
 fn joined_groups(partners: &[Vec<usize>]) -> Vec<usize> {
-    let mut group: Vec<Option<usize>> = vec![None; partners.len()];
+    let mut seen = vec![false; partners.len()];
+    let mut group = vec![0; partners.len()];
     for start in 0..partners.len() {
-        if group[start].is_some() {
-            continue;
-        }
-        group[start] = Some(start);
-        let mut frontier = vec![start];
-        while let Some(at) = frontier.pop() {
-            for &other in &partners[at] {
-                if group[other].is_none() {
-                    group[other] = Some(start);
-                    frontier.push(other);
-                }
+        if !seen[start] {
+            for member in component(start, partners, |_| true, &mut seen) {
+                group[member] = start;
             }
         }
     }
-    group.into_iter().flatten().collect()
+    group
 }
 
 fn carried_groups(
