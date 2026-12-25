@@ -2,7 +2,7 @@ use std::mem::size_of;
 
 use super::cell_range;
 use brick_math::affine::Vec3;
-use brick_math::units::STUD_LDU;
+use brick_math::units::{PLATE_LDU, STUD_LDU};
 
 type Wasm32Usize = u32;
 
@@ -59,11 +59,22 @@ pub struct AxisSpan {
     pub ldu: f64,
 }
 
+pub const MAX_COLUMN_PLATES: i16 = i16::MAX;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ModelTooLarge {
-    pub cells: CellsTooLarge,
-    pub x: AxisSpan,
-    pub z: AxisSpan,
+pub enum ModelTooLarge {
+    Cells {
+        cells: CellsTooLarge,
+        x: AxisSpan,
+        z: AxisSpan,
+    },
+    Plates {
+        y: AxisSpan,
+    },
+}
+
+pub(super) fn plates_fit(lowest: f64, highest: f64) -> bool {
+    (highest - lowest) / f64::from(PLATE_LDU) <= f64::from(MAX_COLUMN_PLATES)
 }
 
 pub(super) struct CellColumns {
