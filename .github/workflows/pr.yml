@@ -68,6 +68,8 @@ jobs:
           terraform_wrapper: false
       - if: ${{ matrix.rust }}
         uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.kani }}
+        uses: ./.github/actions/kani
       - uses: ./.github/actions/test-lane
         with:
           lane: ${{ matrix.lane }}
