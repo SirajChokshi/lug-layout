@@ -18846,6 +18846,13 @@ async function importChecking(editor: IEditor): Promise<string> {
   return editor.snapshot().modelImport?.item ?? "";
 }
 
+function toldInDocument(outcomes: IOutcomes) {
+  return outcomes
+    .recent()
+    .filter((reported) => reported.surface === "document")
+    .map((reported) => spokenText(reported.text));
+}
+
 it("says a file imported again while its studs are still checked is that same import, told once when the check lands and under the name just chosen, never as already in Your models and then added", async () => {
   const { editor, importer, container } = await checkingImport(
     new BundleDirectoryFetcher(),
@@ -18857,11 +18864,7 @@ it("says a file imported again while its studs are still checked is that same im
   );
   const outcomes = container.get(OUTCOMES);
   const terrain = new TextEncoder().encode("0 My terrain module\n");
-  const told = () =>
-    outcomes
-      .recent()
-      .filter((reported) => reported.surface === "document")
-      .map((reported) => spokenText(reported.text));
+  const told = () => toldInDocument(outcomes);
   const importLine = () => {
     const view = editor.snapshot().modelImport;
     return { status: view?.status, file: view?.file };
@@ -18921,11 +18924,7 @@ it.each([
     await worldPlacingSignalBox(repository, bytes);
     const { editor, importer, container } = await gatedEditorOn(repository);
     const outcomes = container.get(OUTCOMES);
-    const told = () =>
-      outcomes
-        .recent()
-        .filter((reported) => reported.surface === "document")
-        .map((reported) => spokenText(reported.text));
+    const told = () => toldInDocument(outcomes);
     await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 30_000 });
     const opened = told();
 
