@@ -2358,6 +2358,7 @@ button.plan-issue:hover {
 
 .scene-labels,
 .switch-routes,
+.train-routes,
 .train-tags,
 .switch-levers {
   position: fixed;
@@ -3902,6 +3903,47 @@ footer a {
   list-style: none;
 }
 
+.play-run-all {
+  width: 100%;
+}
+
+.play-train-route-row {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.play-train-route-swatch {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--train-route-1);
+}
+
+.play-train-route-swatch[data-colour="1"] {
+  background: var(--train-route-2);
+}
+
+.play-train-route-swatch[data-colour="2"] {
+  background: var(--train-route-3);
+}
+
+.play-train-route-swatch[data-colour="3"] {
+  background: var(--train-route-4);
+}
+
+.play-train-route-swatch[data-on="false"] {
+  opacity: 0.25;
+}
+
+.play-train-route {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
 .play-train-list button {
   display: flex;
   justify-content: space-between;
@@ -3928,6 +3970,27 @@ footer a {
   flex-shrink: 0;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.train-route-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 5;
+  opacity: 0.75;
+  stroke: var(--train-route-1);
+}
+
+.train-route-line[data-colour="1"] {
+  stroke: var(--train-route-2);
+}
+
+.train-route-line[data-colour="2"] {
+  stroke: var(--train-route-3);
+}
+
+.train-route-line[data-colour="3"] {
+  stroke: var(--train-route-4);
 }
 
 .switch-route-halo,

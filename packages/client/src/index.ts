@@ -437,6 +437,8 @@ export type {
   PlayStatus,
   PlaySwitchView,
   PlayTrainView,
+  PlayRouteView,
+  PlayRouteLines,
 } from "./play/train-play.ts";
 export type {
   IStarterWorlds,
