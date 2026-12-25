@@ -232,6 +232,7 @@ import {
   FIT_SCENE_MIN_Z,
   ShadowFit,
 } from "./shadow-fit.ts";
+import { sampleShadowsOnlyWhileShown } from "./shown-shadows.ts";
 import { StillShadowNode } from "./still-shadow-node.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
@@ -1637,8 +1638,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private nodeFrame: NodeFrame | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
+  private shadowsOn = false;
   private shadowStale = true;
-  private tierShadowsStale = false;
+  private restShadowsStale = false;
   private movingShadowsStale = false;
   private vehiclesMove = false;
   private shadowDraw = 0;
@@ -1654,7 +1656,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly sunAim = new Float64Array(SUN_AIM_FLOATS);
   private sunAimed = false;
-  private sunPlacementDue = false;
   private readonly orthographic = new OrthographicCamera(
     -1,
     1,
@@ -2261,7 +2262,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       activeApi: this.isWebGpu(renderer) ? "webgpu" : "webgl2",
       adapter,
       look: config.look,
-      shadows: this.sun.castShadow,
+      shadows: this.shadowsOn,
       ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
   }
@@ -2292,15 +2293,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     sun.shadow.autoUpdate = false;
     sun.shadow.shadowNode = this.sunShadow;
-    sun.castShadow = look.shadows && !software;
+    sampleShadowsOnlyWhileShown(sun.shadow);
+    this.shadowsOn = look.shadows && !software;
+    sun.castShadow = this.shadowsOn;
   }
 
   setShadows(on: boolean): void {
-    if (this.sun.castShadow === on) return;
-    this.sun.castShadow = on;
-    this.shadowFit.clear();
-    this.shadowFitStale = true;
-    this.shadowStale = true;
+    if (this.shadowsOn === on) return;
+    this.shadowsOn = on;
+    const sun = this.sun;
+    if (on) sun.castShadow = true;
+    sun.shadow.intensity = on ? 1 : 0;
+    if (on && this.shadowFitStale) this.shadowFit.clear();
     this.changed = true;
   }
 
@@ -2310,17 +2314,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private staleTierShadows(left: number): void {
     if (left === TIER_FAR) this.staleShadows();
-    else this.tierShadowsStale = true;
+    else this.restShadowsStale = true;
   }
 
   private refreshShadows(): void {
     this.fitShadows();
-    this.placeSun();
-    if (this.tierShadowsStale && !this.viewMoved) this.staleShadows();
-    if (!this.sun.castShadow || (!this.shadowStale && !this.movingShadowsStale)) return;
+    if (this.restShadowsStale && !this.viewMoved) this.staleShadows();
+    if (!this.shadowsOn || (!this.shadowStale && !this.movingShadowsStale)) return;
     if (this.shadowStale) {
       this.sortMovingVehicles();
-      this.tierShadowsStale = false;
+      this.restShadowsStale = false;
     }
     this.sunShadow.drawNext(this.shadowStale, this.vehiclesMove);
     this.sun.shadow.needsUpdate = true;
@@ -2338,7 +2341,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private fitShadows(): void {
-    if (!this.sun.castShadow || this.chunkList.length === 0) return;
+    if (!this.shadowsOn || this.chunkList.length === 0) return;
     const settling = !this.viewMoved && !this.shadowFitSettled;
     if (!this.shadowFitStale && !settling) return;
     this.shadowFitStale = false;
@@ -2369,8 +2372,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private shadowsAtRest(): boolean {
     return (
-      (this.shadowFitSettled && !this.tierShadowsStale) ||
-      !this.sun.castShadow ||
+      (this.shadowFitSettled && !this.restShadowsStale) ||
+      !this.shadowsOn ||
       this.chunkList.length === 0 ||
       this.camera === this.orthographic
     );
@@ -2453,12 +2456,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const texelLdu = span / SHADOW_MAP_SIZE;
     shadow.normalBias = texelLdu * SHADOW_NORMAL_BIAS_TEXELS;
     shadow.bias = -SHADOW_BIAS_LDU / depthRange;
-    this.sunPlacementDue = true;
+    this.placeSun();
+    this.staleShadows();
   }
 
   private placeSun(): void {
-    if (!this.sunPlacementDue || !this.sunAimed) return;
-    this.sunPlacementDue = false;
     const aim = this.sunAim;
     const sun = this.sun;
     const target = sun.target.position;
@@ -2471,7 +2473,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     position.z = (aim[SUN_POSITION_Z] ?? 0) - this.renderOriginZ;
     sun.updateMatrixWorld();
     sun.target.updateMatrixWorld();
-    this.staleShadows();
+  }
+
+  private rebaseShadows(): void {
+    if (!this.sunAimed) return;
+    this.placeSun();
+    this.sun.shadow.updateMatrices(this.sun);
+    this.restShadowsStale = true;
   }
 
   private watchForFailure(renderer: WebGPURenderer, canvas: HTMLCanvasElement): void {
@@ -2969,7 +2977,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.vehicleHolders.add(group, vehicle);
     this.orderVehicle(record);
     this.placeVehicle(record);
-    this.staleVehicleShadow(record);
   }
 
   setVehiclePose(
@@ -3002,7 +3009,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.roll = roll;
     record.movedBeforeShadowDraw = this.shadowDraw;
     this.placeVehicle(record);
-    this.staleVehicleShadow(record);
   }
 
   private staleVehicleShadow({ group }: VehicleRecord): void {
@@ -3011,6 +3017,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private placeVehicle(record: VehicleRecord): void {
+    this.positionVehicle(record);
+    this.staleVehicleShadow(record);
+  }
+
+  private positionVehicle(record: VehicleRecord): void {
     record.group.position.set(
       record.x - this.renderOriginX,
       record.y,
@@ -4520,7 +4531,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
     this.planBlockers.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
-    for (const record of this.vehicles.values()) this.placeVehicle(record);
+    for (const record of this.vehicles.values()) this.positionVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
     this.positionTrackEnds();
     for (const anchored of this.planObjects) this.positionAnchored(anchored);
@@ -4531,8 +4542,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
-    this.sunPlacementDue = true;
-    this.placeSun();
+    this.rebaseShadows();
     if (this.rebases.length === REBASE_LOG_LIMIT) this.rebases.shift();
     this.rebaseCount++;
     this.rebases.push({
