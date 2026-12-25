@@ -503,6 +503,7 @@ export interface IWorldFiles {
   openWorld(id: string): Promise<boolean>;
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
+  saveAgainIfFailed(): Promise<void>;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
@@ -766,6 +767,8 @@ function listedNames(names: ReadonlyArray<string>): string {
 type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
+const SAVE_RETRY_FIRST_MS = 5_000;
+const SAVE_RETRY_LONGEST_MS = 300_000;
 const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
@@ -1172,6 +1175,8 @@ export class WorldSession implements IWorldSession {
   private saveScheduled = false;
   private cameraSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private cameraSaveDueMs = 0;
+  private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
   private fileQueue: Promise<void> = Promise.resolve();
   private openingModels: OpeningModels | null = null;
   private openedWhenIn: WaitingOpenReport | null = null;
@@ -1182,6 +1187,7 @@ export class WorldSession implements IWorldSession {
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
+  private errorBeingRetried: string | null = null;
   private copyLost = false;
   private unstoredModels: ReadonlyArray<string> = [];
   private readonly exportedModels = new Map<string, Set<string>>();
@@ -1789,6 +1795,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private syncUnsaved(): void {
+    if (!this.saveFailed) this.stopRetryingSave();
     const unsavedEdits =
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
@@ -1807,6 +1814,35 @@ export class WorldSession implements IWorldSession {
       await this.storeUnstoredSheetSets();
       if (this.allStored() && this.savedReports === reported) this.reportSaved();
     });
+  }
+
+  saveAgainIfFailed(): Promise<void> {
+    return this.inFileQueue(async () => {
+      if (!this.failedSaveToRetry()) return;
+      this.errorBeingRetried = this.lastSaveError;
+      await this.saveNow().finally(() => {
+        this.errorBeingRetried = null;
+      });
+    });
+  }
+
+  private failedSaveToRetry(): boolean {
+    return this.saveFailed && !this.openWorldDeleted();
+  }
+
+  private retrySaveLater(): void {
+    if (this.saveRetryTimer !== null || !this.failedSaveToRetry()) return;
+    this.saveRetryTimer = setTimeout(() => {
+      this.saveRetryTimer = null;
+      this.saveRetryDelayMs = Math.min(this.saveRetryDelayMs * 2, SAVE_RETRY_LONGEST_MS);
+      void this.saveAgainIfFailed();
+    }, this.saveRetryDelayMs);
+  }
+
+  private stopRetryingSave(): void {
+    if (this.saveRetryTimer !== null) clearTimeout(this.saveRetryTimer);
+    this.saveRetryTimer = null;
+    this.saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
   }
 
   private allStored(): boolean {
@@ -1855,7 +1891,11 @@ export class WorldSession implements IWorldSession {
 
   private reportSavePending(cause: Reason): void {
     this.savePending = true;
-    reportRefused(this.outcomes, SAVE, cause, "document");
+    if (this.errorBeingRetried === null || this.lastSaveError !== this.errorBeingRetried) {
+      reportRefused(this.outcomes, SAVE, cause, "document");
+    }
+    if (cause.code === REASON.storageFull) this.stopRetryingSave();
+    else this.retrySaveLater();
   }
 
   private reportSavedOnceStored(): void {

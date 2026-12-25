@@ -591,7 +591,7 @@ async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plai
   else repository.storageFullSaves = Number.POSITIVE_INFINITY;
   session.placementsEdited(edited.place(1));
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
-  return { session, edited, repository };
+  return { session, edited, repository, outcomes: container.get(OUTCOMES) };
 }
 
 class CountingAssetCache implements IAssetCache {
@@ -1163,6 +1163,78 @@ describe("unsaved edits after a failed save", () => {
       toldOtherTabs: told.mock.calls.map(([world]) => world),
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
     }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
+  });
+});
+
+describe("a save that failed", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is tried again by itself for as long as it keeps failing, with no edit and no Retry, without reporting the same failure again, and stores the edits once what stopped it is gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository, outcomes } = await sessionWithFailingSaves();
+    const reported = outcomes.latest()?.serial;
+    const saves = vi.spyOn(repository, "save");
+    await vi.advanceTimersByTimeAsync(60_000);
+    const stillFailing = {
+      triedAgain: saves.mock.calls.length > 1,
+      reportedAgain: outcomes.latest()?.serial !== reported,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+    };
+
+    repository.failSaves = false;
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    const { world, unsavedEdits, fileError } = session.view();
+    expect({
+      stillFailing,
+      save: world?.save,
+      stored: repository.storedPlacements(),
+      unsavedEdits,
+      fileError,
+    }).toEqual({
+      stillFailing: { triedAgain: true, reportedAgain: false, save: "failed", stored: 1 },
+      save: "saved",
+      stored: 2,
+      unsavedEdits: false,
+      fileError: null,
+    });
+  });
+
+  it("waits for the page to be hidden or shown, not for a timer, before it's tried again after the site's storage was full, and stores the edits then", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository } = await sessionWithFullStorage(2);
+    await vi.advanceTimersByTimeAsync(600_000);
+    const afterWaiting = session.view().world?.save;
+
+    await session.saveAgainIfFailed();
+
+    expect({
+      afterWaiting,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({ afterWaiting: "failed", save: "saved", stored: 1, unsavedEdits: false });
+  });
+
+  it("isn't tried again, by itself or when the page is hidden or shown, once another tab deleted the world, which stays deleted", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository } = await sessionWithFailingSaves();
+    const id = session.view().world?.id ?? "";
+    await repository.remove(id);
+    await repository.tombstone(id);
+    await session.keepStoredWorld();
+    repository.failSaves = false;
+
+    await vi.advanceTimersByTimeAsync(600_000);
+    await session.saveAgainIfFailed();
+
+    expect({
+      stored: (await repository.list()).map((world) => world.id),
+      save: session.view().world?.save,
+    }).toEqual({ stored: [], save: "failed" });
   });
 });
 
