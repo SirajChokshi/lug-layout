@@ -237,11 +237,13 @@ dependencies = [
 name = "brick-track"
 version = "0.1.0"
 dependencies = [
+ "brick-geom",
  "brick-layout",
  "brick-math",
  "brick-plugin",
  "brick-rolling",
  "libm",
+ "num-bigint",
  "rustc-hash",
  "serde_json",
 ]
