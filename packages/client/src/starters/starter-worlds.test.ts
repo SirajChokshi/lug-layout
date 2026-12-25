@@ -40,7 +40,6 @@ import {
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
-  type StoredNames,
   type StoredWorld,
   type WorldChange,
 } from "@brr/storage";

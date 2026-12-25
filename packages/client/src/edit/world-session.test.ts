@@ -54,7 +54,6 @@ import {
   type IAssetCache,
   type IWorldRepository,
   type IWorldSaves,
-  type ImportName,
   type LibraryImport,
   type PersistentStorage,
   type WorldChange,
