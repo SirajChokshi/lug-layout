@@ -456,6 +456,17 @@ impl Railway {
         self.trains[t].turn_pending = false;
     }
 
+    pub fn set_throttle_share(&mut self, t: usize, share: f64) {
+        let speed = self.trains[t].max_speed * share;
+        self.set_throttle(t, speed);
+    }
+
+    pub fn unblock(&mut self, t: usize) {
+        self.sync_in(t);
+        self.trains[t].blocked_by = NOT_BLOCKED;
+        self.sync_out(t);
+    }
+
     pub fn turn_pending(&self, t: usize) -> bool {
         self.trains[t].turn_pending
     }
