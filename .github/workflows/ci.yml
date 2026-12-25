@@ -657,10 +657,10 @@ jobs:
         uses: ./.github/actions/pnpm-install
         with:
           filter: "@brr/asset-pipeline..."
-      - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
+      - name: Check that the app Production serves pins the bundle current/app.json names, and that it's served
         if: ${{ !cancelled() }}
         env:
-          PRODUCTION_URL: https://brick-railroad.vercel.app/
+          PRODUCTION_URL: https://brickrailroad.chokshi.org/
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
         run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
 
