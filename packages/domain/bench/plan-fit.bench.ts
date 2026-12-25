@@ -12,7 +12,7 @@ import {
   uncoveredPieces,
   UNDECIDED,
 } from "../src/plan/plan-rules.ts";
-import { collectGarbage, collectionsSoFar, stopCounting } from "./collections.ts";
+import { collectGarbage, collectionsSoFar, stopCounting } from "./collections.test-support.ts";
 
 const ROWS = 122_880;
 const PER_LAYER = 64 * 128;

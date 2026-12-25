@@ -12,7 +12,7 @@ import { TrackLayout, type TrackPieceSpec } from "../src/track/track-layout.ts";
 import { layMoves, type TrackPieceDef } from "../src/track/track-pose.ts";
 import { runMoves } from "../src/track/track-solver.ts";
 import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
-import { collectionsSoFar, settle, stopCounting } from "./collections.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const kernel = freshLayoutKernel();
 

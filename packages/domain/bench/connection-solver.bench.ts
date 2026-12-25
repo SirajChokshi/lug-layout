@@ -36,7 +36,7 @@ import {
   SECTION_SQUARE,
   SnapShapes,
 } from "../src/connect/snap-shapes.ts";
-import { collectionsSoFar, settle, stopCounting } from "./collections.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const BASEPLATE_STUDS = 32;
 const BASEPLATES_PER_SIDE = 44;

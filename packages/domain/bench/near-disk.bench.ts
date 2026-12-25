@@ -9,8 +9,8 @@ import {
 } from "../src/rail/route-geometry.ts";
 import { RAIL_SPOT_FLOATS, RailNetwork, SPOT_DISTANCE } from "../src/rail/rail-network.ts";
 import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "../src/rail/sim-track.ts";
-import { allocatedBy } from "./allocation.ts";
-import { collectionsSoFar, stopCounting } from "./collections.ts";
+import { allocatedBy } from "./allocation.test-support.ts";
+import { collectionsSoFar, stopCounting } from "./collections.test-support.ts";
 
 const QUERIES = 200_000;
 const WARMUP_QUERIES = 20_000;

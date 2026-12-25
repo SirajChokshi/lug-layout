@@ -5,7 +5,7 @@ import measured from "../../../docs/verified-facts/geometry.json" with { type: "
 import { LevelCrossings, levelCrossings, type CrossingTrack } from "../src/level-crossings.ts";
 import { PlacedOutline } from "../src/plan/placed-outline.ts";
 import { NO_STUD, type RoadPlacement, type RoadSurface } from "../src/road-joins.ts";
-import { allocatedBy } from "./allocation.ts";
+import { allocatedBy } from "./allocation.test-support.ts";
 
 const STUD = 20;
 const BASEPLATE_SPAN = 640;

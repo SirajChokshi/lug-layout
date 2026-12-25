@@ -22,7 +22,7 @@ import {
   type VehicleGeometry,
 } from "../src/rail/running-gear.ts";
 import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "../src/rail/sim-track.ts";
-import { collectionsSoFar, settle, stopCounting } from "./collections.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const RADIUS = 800;
 const ARCS_PER_HALF = 8;

@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
 import { cpus } from "node:os";
 import { boxesCross, solidsCross, type PartSolid, type StudSolid } from "../src/solid-contact.ts";
-import { collectionsSoFar, settle, stopCounting } from "./collections.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 type Vec = readonly [number, number, number];
 

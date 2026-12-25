@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { pose16, zeta16, ZETA16_ZERO, type Pose16 } from "@brr/math";
 import { nineVolt } from "../src/track/nine-volt-kit.test-support.ts";
 import { closuresWithinTurns } from "../src/track/track-solver.ts";
-import { allocatedBy } from "./allocation.ts";
+import { allocatedBy } from "./allocation.test-support.ts";
 
 const WARMUP_CALLS = 20_000;
 const MEASURED_CALLS = 5_000;
