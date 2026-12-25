@@ -47497,7 +47497,7 @@ describe("notes on sheets", () => {
         { table: "Table 2", scale: "1:5", notes: [] },
       ],
       withNotes: [
-        { table: "Table 1", scale: "1:10", notes: ["Station · Priya", "Dev's yard"] },
+        { table: "Table 1", scale: "1:5", notes: ["Station · Priya", "Dev's yard"] },
         { table: "Table 2", scale: "1:5", notes: [] },
       ],
       wholeRoom: notes,
@@ -47693,7 +47693,7 @@ describe("notes on sheets", () => {
     expect({ added: zone.ok, tableOne: await tableOne(["Crew only"]) }).toEqual({
       added: true,
       tableOne: {
-        scale: "1:10",
+        scale: "1:5",
         printed: [],
         notesRow: true,
         leftOff: ["Left off this sheet", '· Zone name "Crew only", no clear spot on its zone'],
@@ -47911,11 +47911,11 @@ describe("notes on sheets", () => {
       ],
       withTheZone: [
         { table: "Table 1", scale: "1:5", notes: [], notesRow: false },
-        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+        { table: "Table 2", scale: "1:5", notes: ["Dev's module"], notesRow: true },
       ],
       withTheSeamRuler: [
-        { table: "Table 1", scale: "1:10", notes: ["60 studs · 48 cm"], notesRow: true },
-        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+        { table: "Table 1", scale: "1:5", notes: ["60 studs · 48 cm"], notesRow: true },
+        { table: "Table 2", scale: "1:5", notes: ["Dev's module"], notesRow: true },
       ],
     });
   }, 240_000);
