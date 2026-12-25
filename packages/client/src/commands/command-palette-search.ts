@@ -29,6 +29,7 @@ export interface CommandPaletteSnapshot {
 export interface ICommandPaletteSearch {
   subscribe(listener: () => void): () => void;
   snapshot(): CommandPaletteSnapshot;
+  open(): void;
   search(query: string): void;
 }
 
@@ -61,6 +62,11 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
 
   snapshot(): CommandPaletteSnapshot {
     return this.state;
+  }
+
+  open(): void {
+    this.library.open();
+    this.omrSets.open();
   }
 
   search(query: string): void {
