@@ -490,7 +490,7 @@ class PartResolver {
       ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
-      ...this.components(id, rebrickable, bricklink),
+      ...this.components(id, rebrickable),
       ...(this.namesItsSheet(id, via, rebrickable, bricklink)
         ? { stickerSheet: true as const }
         : {}),
@@ -520,13 +520,9 @@ class PartResolver {
     return bothFromItsKeywords || onlyBrickLinksSheet;
   }
 
-  private components(
-    id: string,
-    rebrickable: string | null,
-    bricklink: string | null,
-  ): Pick<CrosswalkPart, "components"> {
+  private components(id: string, rebrickable: string | null): Pick<CrosswalkPart, "components"> {
     const facts = this.inputs.ldrawParts.get(id);
-    if (rebrickable !== null || bricklink !== null || !expandsToComponents(facts)) return {};
+    if (rebrickable !== null || !expandsToComponents(facts)) return {};
     const components = facts?.components ?? [];
     if (components.length === 0) return {};
     return {

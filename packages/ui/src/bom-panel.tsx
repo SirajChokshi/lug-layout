@@ -136,10 +136,16 @@ function toGetText(bom: BillOfMaterials): string {
 
 function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | null {
   const difference = foldReduction(catalog.folded) - foldReduction(basis);
-  if (difference === 0) return null;
+  if (difference === 0 || catalog.folded.stickers === 0) return null;
   const fewerOrMore = difference > 0 ? "fewer" : "more";
   const { stickers, sheets } = catalog.folded;
   return `it counts ${counted(stickers, "sticker", "stickers")} as ${counted(sheets, "sheet", "sheets")}, ${integer.format(Math.abs(difference))} ${fewerOrMore} than Parts to get`;
+}
+
+function soldWholeText(soldWhole: number): string | null {
+  if (soldWhole === 0) return null;
+  const fewerOrMore = soldWhole > 0 ? "fewer" : "more";
+  return `it counts each assembly BrickLink sells whole as one, ${integer.format(Math.abs(soldWhole))} ${fewerOrMore} than Parts to get`;
 }
 
 interface LeftOut {
@@ -167,7 +173,12 @@ function leftOutText(reasons: ReadonlyArray<LeftOut>): string | null {
   return `${listed(clauses)}, so the file leaves ${which} out`;
 }
 
-function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): string {
+function catalogText(
+  catalog: CatalogBom,
+  name: string,
+  basis: StickerFold,
+  soldWhole: number,
+): string {
   const parts = quantityOf(catalog.lines);
   const keywordOnly = quantityOf(catalog.lines.filter((line) => line.fromKeywordOnly));
   const notes: string[] = [];
@@ -179,6 +190,8 @@ function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): str
   if (leftOut !== null) notes.push(leftOut);
   const folding = foldDifferenceText(catalog, basis);
   if (folding !== null) notes.push(folding);
+  const whole = soldWholeText(soldWhole);
+  if (whole !== null) notes.push(whole);
   if (keywordOnly > 0) {
     notes.push(`${integer.format(keywordOnly)} with an id from an LDraw keyword only`);
   }
@@ -596,11 +609,13 @@ export function BomPanel({
               </div>
               <div>
                 <dt>Rebrickable file</dt>
-                <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
+                <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded, 0)}</dd>
               </div>
               <div>
                 <dt>BrickLink file</dt>
-                <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
+                <dd>
+                  {catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded, bom.soldWhole)}
+                </dd>
               </div>
             </dl>
           )}

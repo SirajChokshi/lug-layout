@@ -140,6 +140,13 @@ const inputs: CrosswalkInputs = {
     ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
     ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
     ["2454b", facts("Brick  1 x  2 x  5 with Blocked Open Studs", "BrickLink 2454")],
+    [
+      "3001d99",
+      {
+        ...shortcut("Brick  2 x  4 with Shop Sticker", ["3001", 16], ["190190a", 16]),
+        keywords: ["BrickLink 3001pb01"],
+      },
+    ],
     ["3660", facts("~Moved to 3660a")],
     ["3660a", facts("~Slope Brick 45  2 x  2 Inverted without Inner Stopper Ring (Obsolete)")],
     ["3660b", facts("Slope Brick 45  2 x  2 Inverted with Flat Bottom Pin")],
@@ -230,6 +237,14 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.parts["ldraw:2495c01"]?.components).toEqual([
       { part: "ldraw:2495", color: 16 },
       { part: "ldraw:2496", color: 0 },
+    ]);
+  });
+
+  it("names the parts of an assembly only BrickLink sells whole, so Rebrickable's list can hold them", () => {
+    const part = crosswalk.parts["ldraw:3001d99"];
+    expect([part?.bricklink, part?.components?.map((component) => component.part)]).toEqual([
+      "3001pb01",
+      ["ldraw:3001", "ldraw:190190a"],
     ]);
   });
 

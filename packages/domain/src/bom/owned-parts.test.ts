@@ -20,7 +20,7 @@ const crosswalk: Crosswalk = {
     [
       "ldraw:hose",
       {
-        rebrickable: "hose-assembly",
+        rebrickable: null,
         bricklink: null,
         components: [
           { part: "ldraw:hose-end", color: 16 },
@@ -29,6 +29,7 @@ const crosswalk: Crosswalk = {
       },
     ],
     ["ldraw:hose-end", { rebrickable: "end", bricklink: "end" }],
+    ["ldraw:hose-moulded", { rebrickable: "hose-assembly", bricklink: null }],
   ]),
   colors: new Map([
     [0, { rebrickable: 0, bricklink: 11 }],

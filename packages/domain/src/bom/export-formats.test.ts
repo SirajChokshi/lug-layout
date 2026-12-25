@@ -38,6 +38,38 @@ it("carries the trademark disclaimer in the exports that can hold free text", ()
   expect(rows.at(-1)).toBe(`,,,,,,,,"${DISCLAIMER}"`);
 });
 
+it("lists a stickered brick only BrickLink sells whole there, and as the brick and its sticker for Rebrickable", () => {
+  const stickered: Crosswalk = {
+    ...crosswalk,
+    parts: new Map<string, PartCrosswalkEntry>([
+      ...crosswalk.parts,
+      [
+        "ldraw:my-sign",
+        {
+          rebrickable: null,
+          bricklink: "3001pb01",
+          components: [
+            { part: "ldraw:3001", color: 16 },
+            { part: "ldraw:my-sticker", color: 16 },
+          ],
+        },
+      ],
+    ]),
+  };
+  const counter = new BomCounter(["ldraw:my-sign"], [4]);
+  counter.add(0, 4, 3);
+  const [rebrickable, bricklink] = (["rebrickable", "bricklink"] as const).map((system) => {
+    const { lines: sold, unmapped } = toCatalog(counter.lines(), stickered, system);
+    return {
+      sold: sold.map((line) => [line.part, line.quantity]),
+      unmapped: unmapped.map((line) => [line.part, line.quantity]),
+    };
+  });
+
+  expect(rebrickable).toEqual({ sold: [["3001", 3]], unmapped: [["ldraw:my-sticker", 3]] });
+  expect(bricklink).toEqual({ sold: [["3001pb01", 3]], unmapped: [] });
+});
+
 it("refuses text that would end the XML comment early", () => {
   expect(() => brickLinkWantedListXml([], "not -- allowed")).toThrow("XML comment");
 });
