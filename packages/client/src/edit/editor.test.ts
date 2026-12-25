@@ -70,6 +70,7 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import {
+  ASSEMBLY_ROOT,
   BomCounter,
   CandidatePoses,
   ConnectionSolver,
@@ -7026,6 +7027,100 @@ describe("a piece that something else depends on stays in its set", () => {
     const figure = `My figure (2) (${MY_STATION_PLATFORM})`;
     expect({ refusal, world: worldOf(editor) }).toEqual({
       refusal: `Can't delete. My platform (${MY_STATION_PLATFORM}): ${figure} rests on it, so deleting it would leave ${figure} floating. Delete ${figure} first, or select it too.`,
+      world: before,
+    });
+  }, 480_000);
+});
+
+function isPiece(id: string): boolean {
+  return id.startsWith("piece:");
+}
+
+describe("a piece whose connector records are still loading", () => {
+  const changed = `${MY_STATION_PLATFORM} changed while My figure (2) was coming out. Try again.`;
+  const platformWithFigures = async () => {
+    const placed = await placedSet(MY_STATION_PLATFORM, myStationPlatform());
+    const tables = placed.container.get(CONNECTOR_TABLES);
+    return { ...placed, tables, loadTables: tables.load.bind(tables) };
+  };
+
+  it.each([
+    {
+      what: "the set is moved",
+      meanwhile: (editor: IEditor) => {
+        editor.selectInAssembly(ASSEMBLY_ROOT);
+        editor.moveSelectionBy(10 * STUD, 0, 0);
+      },
+      placements: 1,
+      refusal: changed,
+    },
+    {
+      what: "placing the set is undone",
+      meanwhile: (editor: IEditor) => editor.undo(0),
+      placements: 0,
+      refusal: changed,
+    },
+    {
+      what: "another world is opened",
+      meanwhile: (editor: IEditor) => editor.newWorld("Second"),
+      placements: 0,
+      refusal: null,
+    },
+  ])(
+    "leaves the world as it stands when $what before a figure comes out of a user's own set",
+    async ({ meanwhile, placements, refusal }) => {
+      const { editor, pieceOfSet, tables, loadTables } = await platformWithFigures();
+      const records = Promise.withResolvers<void>();
+      const load = vi
+        .spyOn(tables, "load")
+        .mockImplementation((placeable) =>
+          isPiece(placeable.id)
+            ? records.promise.then(() => loadTables(placeable))
+            : loadTables(placeable),
+        );
+      pieceOfSet("My figure (2)");
+      const before = JSON.stringify(worldOf(editor));
+
+      const takingOut = editor.takeOutSelected(0);
+      await vi.waitFor(() => expect(load.mock.calls.some(([{ id }]) => isPiece(id))).toBe(true), {
+        timeout: 120_000,
+      });
+      await meanwhile(editor);
+      const after = worldOf(editor);
+      records.resolve();
+      const tookOut = await takingOut;
+
+      expect(JSON.stringify(after)).not.toBe(before);
+      expect(after.placed).toHaveLength(placements);
+      expect({
+        tookOut,
+        refusal: editor.snapshot().selectionRefusal,
+        takingOut: editor.snapshot().takingOut,
+        world: worldOf(editor),
+      }).toEqual({ tookOut: false, refusal, takingOut: null, world: after });
+    },
+    480_000,
+  );
+
+  it("says why a figure stays in a user's own set when its connector records can't be loaded, and leaves the world as it was", async () => {
+    const { editor, pieceOfSet, tables, loadTables } = await platformWithFigures();
+    vi.spyOn(tables, "load").mockImplementation((placeable) =>
+      isPiece(placeable.id)
+        ? Promise.reject(new Error("the network dropped."))
+        : loadTables(placeable),
+    );
+    pieceOfSet("My figure (2)");
+    const before = worldOf(editor);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      world: worldOf(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: `My figure (2) stays in ${MY_STATION_PLATFORM}: the network dropped.`,
       world: before,
     });
   }, 480_000);

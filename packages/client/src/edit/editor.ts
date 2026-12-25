@@ -2755,14 +2755,32 @@ interface PlacedPiece {
   readonly pose: TaggedPose;
 }
 
+interface CutPiece {
+  readonly placeable: Placeable;
+  readonly refId: number;
+}
+
 interface PiecesOut {
-  readonly rest: PlacedPiece | null;
-  readonly piece: PlacedPiece | null;
+  readonly rest: CutPiece | null;
+  readonly piece: CutPiece | null;
+  readonly offset: FileOffset;
 }
 
 interface WholeFile {
   readonly whole: Placeable;
   readonly offset: FileOffset;
+}
+
+function poseInFile(base: TaggedPose, offset: FileOffset): TaggedPose {
+  const rot = isRot90(base.rot) ? base.rot : 0;
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  return {
+    ...base,
+    x: base.x + cos * offset[0] + sin * offset[2] + 0,
+    z: base.z - sin * offset[0] + cos * offset[2] + 0,
+    yPlates: base.yPlates + offset[1] / PLATE_LDU,
+  };
 }
 
 function shallowestNamed(assembly: ModelAssembly, name: string): number | undefined {
@@ -10693,25 +10711,30 @@ export class Editor implements IEditor, IEditedWorld {
     const child = this.selection.child;
     if (!child || this.state.readOnly || this.gesture || this.state.takingOut !== null)
       return false;
+    const { world } = this;
     const { model, node } = child;
     const { label, of } = this.childView(model, node);
     const doing = action === "delete" ? "Deleting" : "Taking out";
     this.update({ takingOut: `${doing} ${label}…`, selectionRefusal: null });
     try {
-      const out = await this.piecesOut(model, node, action);
-      if (typeof out === "string") {
-        this.update({ selectionRefusal: `${label} stays in ${of}: ${out.replace(/\.$/u, "")}.` });
-        return false;
-      }
-      if (!model.handle.live) {
+      const cut = await this.piecesOut(model, node, action).catch(errorText);
+      if (this.world !== world) return false;
+      if (!model.handle.live || this.dragging(model)) {
         this.update({
           selectionRefusal: `${of} changed while ${label} was coming out. Try again.`,
         });
         return false;
       }
-      const added = [out.rest, out.piece].flatMap((placed) => (placed ? [placed] : []));
+      const out = this.uneditable(model) ?? cut;
+      if (typeof out === "string") {
+        this.update({ selectionRefusal: `${label} stays in ${of}: ${out.replace(/\.$/u, "")}.` });
+        return false;
+      }
+      const base = poseInFile(poseOf(model), out.offset);
+      const added = [out.rest, out.piece].flatMap((piece) =>
+        piece ? [{ placeable: piece.placeable, pose: { ...base, refId: piece.refId } }] : [],
+      );
       for (const { placeable } of added) {
-        await this.connectorTables.load(placeable);
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
       }
@@ -10730,12 +10753,23 @@ export class Editor implements IEditor, IEditedWorld {
       ];
       const kind = action === "delete" ? "remove" : "take-out";
       const view = this.show(this.history.commit(kind, requests), eventTimeMs);
-      const taken = view.added.find((placed) => placed.handle.refId === out.piece?.pose.refId);
+      const taken = view.added.find((placed) => placed.handle.refId === out.piece?.refId);
       this.select(taken ? [{ kind: "model", model: taken }] : []);
       return true;
     } finally {
       this.update({ takingOut: null });
     }
+  }
+
+  private dragging(model: PlacedModel): boolean {
+    return this.gesture?.kind === "move" && this.gesture.exempt.has(model);
+  }
+
+  private uneditable(model: PlacedModel): string | null {
+    const readOnly = this.refusedWhy();
+    return readOnly === null
+      ? this.lockedSelectionRefusal({ kind: "model", model })
+      : reasonText(reasonFor(readOnly));
   }
 
   private async piecesOut(
@@ -10768,21 +10802,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (pieceOut?.kind === "refused") return pieceOut.reason;
     const restLeft = restOut.kind === "piece" ? restOut : null;
     const pieceLeft = pieceOut?.kind === "piece" ? pieceOut : null;
-    const base = poseOf(model);
-    const rot = isRot90(base.rot) ? base.rot : 0;
-    const cos = rot90Cos(rot);
-    const sin = rot90Sin(rot);
-    const at = (refId: number): TaggedPose => ({
-      ...base,
-      refId,
-      x: base.x + cos * offset[0] + sin * offset[2] + 0,
-      z: base.z - sin * offset[0] + cos * offset[2] + 0,
-      yPlates: base.yPlates + offset[1] / PLATE_LDU,
-    });
-    return {
-      rest: restLeft && { placeable: restLeft.placeable, pose: at(restLeft.refId) },
-      piece: pieceLeft && { placeable: pieceLeft.placeable, pose: at(pieceLeft.refId) },
-    };
+    for (const left of [restLeft, pieceLeft]) {
+      if (left) await this.connectorTables.load(left.placeable);
+    }
+    return { rest: restLeft, piece: pieceLeft, offset };
   }
 
   private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
