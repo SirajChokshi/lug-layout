@@ -28,6 +28,7 @@ import {
   type ConnectorLoad,
   type PartConnectors,
 } from "@brr/catalog";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-failures";
 import type {
   BundleIndex,
   BundleLod,
@@ -177,12 +178,15 @@ import {
   type IWorldLocks,
   type IWorldRepository,
   type IWorldSaves,
+  type ImportName,
   type LibraryImport,
   type StoredImport,
+  type StoredNames,
   type WorldLease,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
+  worldDatabaseName,
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
@@ -328,7 +332,12 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { layoutExportsOf, layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import {
+  type BillOfMaterials,
+  NO_PART_NAMES,
+  type BomScope,
+  type IBomSource,
+} from "../bom/bom-service.ts";
 import { memberSheetsHtml } from "../bom/member-sheet.ts";
 import { UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
@@ -5384,6 +5393,14 @@ class HeldImporter implements IModelImporter {
   }
 }
 
+function openedDatabase(factory: IDBFactory, name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open(name);
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
@@ -5413,6 +5430,7 @@ function heldEditor(
   imports: Promise<void>,
   holds: (fileName: string) => boolean = () => true,
   drawsNothing: (fileName: string) => boolean = () => false,
+  rebind: (container: Container) => void = () => undefined,
 ) {
   return startEditor(
     [USER_BRICK],
@@ -5424,6 +5442,7 @@ function heldEditor(
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new HeldImporter(inThread, imports, holds, drawsNothing));
       bound.rebind(INDEXED_DB).toConstantValue(factory);
+      rebind(bound);
       bound.get(NOTICES);
     },
     false,
@@ -5451,6 +5470,13 @@ async function addRulerOnto(container: Container, item: string) {
     color: "#ff0000",
   });
   if (!ruled.ok) throw new Error(issueText(ruled.issues));
+}
+
+function rulersIn(container: Container): ReadonlyArray<string> {
+  return container
+    .get(ANNOTATION_SERVICE)
+    .records()
+    .flatMap((note) => (note.kind === "ruler" ? [note.from.on] : []));
 }
 
 describe("a reopened world whose own models are still importing", () => {
@@ -5596,7 +5622,7 @@ describe("a reopened world whose own models are still importing", () => {
     240_000,
   );
 
-  it("opens a world with a ruler on one of its own models still importing, and shows the ruler once the model is in", async () => {
+  it("opens a world with a ruler on one of its own models still importing, shows the ruler at once, and keeps it once the model is in", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
     const cottage = await importUserFile(
@@ -5639,7 +5665,7 @@ describe("a reopened world whose own models are still importing", () => {
     expect(whileImporting).toEqual({
       world: authored,
       opening: { models: 1, imported: 0 },
-      rulers: 0,
+      rulers: 1,
     });
     expect({
       world: editor.snapshot().world?.name,
@@ -5779,7 +5805,199 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
-  it("keeps the open world's own models when opening another world fails once that world's models are in", async () => {
+  it("opens a world whose own model joins the library while the rest of the world is being read, and places the model once it's ready", async () => {
+    const factory = new IDBFactory();
+    const { cottage, authored } = await authoredWorld(factory);
+    const imports = Promise.withResolvers<void>();
+    const listed = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const { editor } = await heldEditor(factory, imports.promise, undefined, undefined, (bound) => {
+      const tables = bound.get(CONNECTOR_TABLES);
+      bound.rebind(CONNECTOR_TABLES).toConstantValue({
+        loaded: (placeable) => tables.loaded(placeable),
+        load: async (placeable) => {
+          if (placeable.id === cottage) {
+            listed.resolve();
+            await ready.promise;
+          } else if (placeable.id === BASEPLATE) {
+            imports.resolve();
+            await listed.promise;
+          }
+          return tables.load(placeable);
+        },
+      });
+    });
+    const atOnce = { world: editor.snapshot().world?.name, shown: layeredPoses(editor) };
+    ready.resolve();
+    await modelsIn(editor);
+
+    expect(atOnce).toEqual({
+      world: "World 1",
+      shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+    });
+    expect(layeredPoses(editor)).toEqual(authored);
+    expect(editor.snapshot()).toMatchObject({ readOnly: false, unloaded: [], fileError: null });
+  }, 240_000);
+
+  it("opens a world on the parts it can read when a model's import breaks off at once or a part's connections can't be read, naming what's missing and leaving the stored world whole", async () => {
+    const factory = new IDBFactory();
+    const { authored } = await authoredWorld(factory);
+    const broken = Promise.reject(new Error("the import worker stopped"));
+    broken.catch(() => undefined);
+    const stopped = await heldEditor(factory, broken);
+    await vi.waitFor(() => expect(stopped.editor.snapshot().fileError).not.toBeNull());
+    const { world, readOnly, fileError, unloaded } = stopped.editor.snapshot();
+    const unread = await heldEditor(factory, Promise.resolve(), undefined, undefined, (bound) => {
+      const tables = bound.get(CONNECTOR_TABLES);
+      bound.rebind(CONNECTOR_TABLES).toConstantValue({
+        loaded: (placeable) => tables.loaded(placeable),
+        load: (placeable) =>
+          placeable.id === BASEPLATE
+            ? Promise.reject(new TypeError("Failed to fetch"))
+            : tables.load(placeable),
+      });
+    });
+    await modelsIn(unread.editor);
+    const partly = {
+      world: unread.editor.snapshot().world?.name,
+      missing: unread.editor.snapshot().unloaded.length,
+      shown: layeredPoses(unread.editor),
+    };
+    const reopened = await storingEditor(factory);
+
+    expect({ world: world?.name, readOnly, shown: layeredPoses(stopped.editor) }).toEqual({
+      world: "World 1",
+      readOnly: true,
+      shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+    });
+    expect(fileError).toContain("my-cottage.mpd: the import worker stopped");
+    expect(unloaded.map(({ what }) => what)).toEqual([expect.stringContaining("my-cottage.mpd")]);
+    expect(partly).toEqual({
+      world: "World 1",
+      missing: 1,
+      shown: authored.filter((pose) => !pose.startsWith(BASEPLATE)),
+    });
+    expect(layeredPoses(reopened.editor)).toEqual(authored);
+    expect(reopened.editor.snapshot().worlds.map(({ name }) => name)).toEqual(["World 1"]);
+  }, 240_000);
+
+  async function ruledWorld(factory: IDBFactory, ruled: "cottage" | "baseplate") {
+    const { cottage } = await authoredWorld(factory);
+    const { editor, container } = await storingEditor(factory);
+    const stored = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!stored.ok) throw new Error(issueText(stored.issues));
+    const measured = stored.value.shards
+      .flatMap((shard) => shard.placements)
+      .find((placement) => (placement.ref === cottage) === (ruled === "cottage"));
+    if (!measured) throw new Error(`the ${ruled} wasn't placed`);
+    const added = container.get(ANNOTATION_SERVICE).add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: modelEnd(measured, { x: measured.x + 7, z: measured.z - 3 }),
+      to: { on: "point", x: 300, z: 1280 },
+      color: "#ff0000",
+    });
+    if (!added.ok) throw new Error(issueText(added.issues));
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  }
+
+  it("opens a world with a ruler on a model that can't be placed any more ready to edit, keeps the ruler on it through a save, and frees the ruler's end when the builder removes the model", async () => {
+    const factory = new IDBFactory();
+    await ruledWorld(factory, "cottage");
+    const refusing = () =>
+      heldEditor(
+        factory,
+        Promise.resolve(),
+        () => false,
+        () => true,
+      );
+    const { editor, container } = await refusing();
+    await modelsIn(editor);
+    const opened = {
+      world: editor.snapshot().world?.name,
+      readOnly: editor.snapshot().readOnly,
+      missing: editor.snapshot().unloaded.length,
+      rulers: rulersIn(container),
+    };
+    const note = container.get(ANNOTATION_SERVICE).notes()[0];
+    if (note?.note.kind !== "ruler") throw new Error("the ruler wasn't kept");
+    const { index: _index, ...body } = note.note;
+    expect(
+      container.get(ANNOTATION_SERVICE).update(note.id, { ...body, color: "#00ff00" }),
+    ).toEqual([]);
+    expect(await editor.saveWorld()).toBe(true);
+    const whole = await storingEditor(factory);
+    const attached = {
+      rulers: rulersIn(whole.container),
+      missing: whole.editor.snapshot().unloaded,
+    };
+    editor.removeUnloaded(editor.snapshot().unloaded[0]?.id ?? "");
+    editor.undo(0);
+    const freed = rulersIn(container);
+    expect(await editor.saveWorld()).toBe(true);
+    const again = await refusing();
+    await modelsIn(again.editor);
+
+    expect(opened).toEqual({ world: "World 1", readOnly: false, missing: 1, rulers: ["model"] });
+    expect(attached).toEqual({ rulers: ["model"], missing: [] });
+    expect(freed).toEqual(["point"]);
+    expect({
+      world: again.editor.snapshot().world?.name,
+      missing: again.editor.snapshot().unloaded,
+      rulers: rulersIn(again.container),
+    }).toEqual({ world: "World 1", missing: [], rulers: ["point"] });
+  }, 240_000);
+
+  it("opens a world with a ruler on a part whose connections can't be read, not a new empty world", async () => {
+    const factory = new IDBFactory();
+    await ruledWorld(factory, "baseplate");
+    const { editor, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        const tables = bound.get(CONNECTOR_TABLES);
+        bound.rebind(CONNECTOR_TABLES).toConstantValue({
+          loaded: (placeable) => tables.loaded(placeable),
+          load: (placeable) =>
+            placeable.id === BASEPLATE
+              ? Promise.reject(new TypeError("Failed to fetch"))
+              : tables.load(placeable),
+        });
+      },
+    );
+    await modelsIn(editor);
+
+    expect({
+      worlds: editor.snapshot().worlds.map(({ name }) => name),
+      missing: editor.snapshot().unloaded.length,
+      rulers: rulersIn(container),
+    }).toEqual({ worlds: ["World 1"], missing: 1, rulers: ["model"] });
+  }, 240_000);
+
+  it("doesn't say it saved a world again when the file of one of its models was never stored here", async () => {
+    const factory = new IDBFactory();
+    await authoredWorld(factory);
+    const files = await openedDatabase(factory, "brr-imports");
+    const clearing = files.transaction("files", "readwrite");
+    clearing.objectStore("files").clear();
+    await new Promise((resolve) => clearing.addEventListener("complete", resolve));
+    files.close();
+    const { editor } = await heldEditor(factory, Promise.resolve());
+    await modelsIn(editor);
+    const told = editor.snapshot().fileError;
+    await editor.keepStoredWorld();
+
+    expect(told).toContain("isn't stored here");
+    expect(editor.snapshot().fileError).toBe(told);
+    expect(await editor.newWorld("Next")).toBe(true);
+    expect(editor.snapshot().fileError).toBeNull();
+  }, 240_000);
+
+  it("opens a world without the one model that can't be placed any more, naming it and keeping it in the file, and carries none of that world's models into the next world opened", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
     const place = placer(authoring.editor, authoring.backend);
@@ -5796,7 +6014,7 @@ describe("a reopened world whose own models are still importing", () => {
     await place(cottage, -200, 1280);
     await place(shed, 400, 1280);
     authoring.editor.chooseItem(null);
-    const failing = authoring.editor.snapshot().world?.id;
+    const refusing = authoring.editor.snapshot().world?.id;
     expect(await authoring.editor.newWorld("Kept")).toBe(true);
     await place(BASEPLATE, 0, 1280);
     authoring.editor.chooseItem(null);
@@ -5806,26 +6024,45 @@ describe("a reopened world whose own models are still importing", () => {
         world: { name: "Kept", save: "saved", placements: 1 },
       }),
     );
-    const shedImport = Promise.reject(new Error("the import worker stopped"));
-    shedImport.catch(() => undefined);
     const { editor, container } = await heldEditor(
       factory,
-      shedImport,
+      Promise.resolve(),
+      () => false,
       (fileName) => fileName === "my-shed.mpd",
     );
-    const opened = await editor.openWorld(failing ?? "");
-    const archive = await container
-      .get(WORLD_REPOSITORY)
-      .readArchive((await editor.exportWorld()).bytes);
-    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const kept = editor.snapshot().world?.id ?? "";
+    const exported = async () => {
+      const archive = await container
+        .get(WORLD_REPOSITORY)
+        .readArchive((await editor.exportWorld()).bytes);
+      if (!archive.ok) throw new Error(issueText(archive.issues));
+      const { manifest, shards, imports } = archive.value;
+      return {
+        world: manifest.name,
+        models: manifest.models ?? [],
+        placed: shards.flatMap((shard) => shard.placements).length,
+        files: imports.map((file) => `import:${file.sha256}`).toSorted(),
+      };
+    };
+    const opened = await editor.openWorld(refusing ?? "");
+    const drawn = layeredPoses(editor).length;
+    const notLoaded = editor.snapshot().unloaded.map(({ what }) => what);
+    const whole = await exported();
+    const back = await editor.openWorld(kept);
 
-    expect({
-      opened,
-      world: editor.snapshot().world?.name,
-      cottageImported: editor.snapshot().catalog.some((item) => item.id === cottage),
-      kept: archive.value.manifest.models ?? [],
-      exported: archive.value.imports.length,
-    }).toEqual({ opened: false, world: "Kept", cottageImported: true, kept: [], exported: 0 });
+    expect({ opened, drawn, notLoaded, whole, back, after: await exported() }).toEqual({
+      opened: true,
+      drawn: 1,
+      notLoaded: [expect.stringContaining("my-shed.mpd")],
+      whole: {
+        world: "World 1",
+        models: [cottage, shed].map((id) => id.slice("import:".length)).toSorted(),
+        placed: 2,
+        files: [cottage, shed].toSorted(),
+      },
+      back: true,
+      after: { world: "Kept", models: [], placed: 1, files: [] },
+    });
   }, 240_000);
 
   it("names a model refused while the world opens once, by its file, in the world's reopen outcome once every model is in, and exports its file with the world so it isn't lost", async () => {
@@ -8828,6 +9065,41 @@ describe("replacing a module after the first attempt", () => {
     });
   }, 240_000);
 
+  it("keeps saying how many placed copies an update replaced when Update is pressed twice while the new file's seated copy is still being made", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const seated = await container.get(WORLD_SESSION).addFrameVariant(old, [8, 0, 0], null);
+    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
+    await vi.waitFor(() =>
+      expect(editor.snapshot().catalog.some((c) => c.id === seated.item)).toBe(true),
+    );
+    editor.setPlacementMode("precise");
+    await placer(editor, backend)(seated.item, 0, 0);
+    editor.chooseItem(null);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]),
+    );
+
+    editor.replacePlacedCopies(updated, 0);
+    editor.replacePlacedCopies(updated, 0);
+    const stillPlaced = editor.placedModels.get(seated.item);
+    await vi.waitFor(() => expect(editor.placedModels.get(seated.item)).toBeUndefined());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const replaced = { name: MODULE_FILE, replaced: 1, kept: [] };
+    expect({
+      stillPlaced,
+      update: editor.moduleUpdate?.replaced,
+      importLine: editor.snapshot().modelImport?.replaced,
+    }).toEqual({ stillPlaced: 1, update: replaced, importLine: replaced });
+  }, 120_000);
+
   it("offers one standing update for a renamed file, another author's file of that name or a file built like the placed copies, keeps it through other imports and a refused attempt, drops it when dismissed, done or another world opens, updates seated copies in their seat, ignores a small unrelated model.ldr, and counts which library entries the layout places", async () => {
     const { editor, backend, container } = await startModuleEditor();
     const notices = container.get(NOTICES);
@@ -10352,6 +10624,69 @@ const NOT_COUNTED_ROW = "not counted (";
 function notCountedRows(csv: string | undefined): number {
   return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
 }
+
+it("lists a hose once after a figure is taken out of the user's own file that holds it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const file = "my-pump-and-figure.mpd";
+  const pump = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const text = [
+    `0 FILE ${file}`,
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 pump.ldr",
+    "1 16 60 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+    "0 FILE pump.ldr",
+    pump,
+    "0 FILE figure.ldr",
+    new TextDecoder().decode(myFigure()),
+  ].join("\n");
+  const item = await importUserFile(editor, file, new TextEncoder().encode(text));
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${file} wasn't placed`);
+  const listed = async () => {
+    const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+    return {
+      parts: bom.parts,
+      custom: bom.rebrickable.custom.length,
+      hoses: bom.lsynth.map((line) => [line.quantity, line.label, line.segmentsNotCounted]),
+    };
+  };
+  const whole = await listed();
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const selected = editor.snapshot().selection?.primary;
+  const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  expect(whole.hoses).toEqual([[1, "HOSE_FLEXIBLE_8.5L", 50]]);
+  expect(await listed()).toEqual(whole);
+}, 240_000);
+
+it("lists the parts of a user's own file it couldn't draw as not counted, once for each copy placed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const shed = [
+    "0 My shed",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 my-lost-part.dat",
+    "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 my-lost-part.dat",
+    `1 ${COLOUR_NO_LDCONFIG_NAMES} 0 -72 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+  ].join("\n");
+  const item = await importUserFile(editor, "my-shed.ldr", new TextEncoder().encode(shed));
+  const place = placer(editor, backend);
+  await place(item, 0, 0);
+  await place(item, 640, 0);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(bom.parts).toBe(2);
+  expect(
+    bom.notCounted.map(({ source, item: name, quantity, why }) => [source, name, quantity, why]),
+  ).toEqual([
+    ["my-shed.ldr", "my-lost-part.dat", 4, "partNotFound"],
+    ["my-shed.ldr", `colour ${COLOUR_NO_LDCONFIG_NAMES}`, 2, "unknownColour"],
+  ]);
+}, 120_000);
 
 it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -12701,6 +13036,44 @@ function shoppedParts(groups: ReadonlyArray<ShoppingGroup> | undefined): number 
   return lines.reduce((sum, line) => sum + line.quantity * line.partsEach, 0);
 }
 
+function placedAndSheets(bom: BillOfMaterials): ReadonlyArray<number | string> {
+  return [
+    bom.placements,
+    ...bom.bricklink.lines.map(({ part, quantity }) => `${part} ×${quantity}`),
+  ];
+}
+
+it("asks BrickLink for a sticker sheet per copy placed of a user's model that uses it", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const stickers = await importUserFile(
+    editor,
+    declareOutsideParts("my-tv-van-stickers.ldr", ["ldraw:003672a"]),
+    new TextEncoder().encode(MY_TV_VAN_STICKERS),
+  );
+  const place = placer(editor, backend);
+  await place(stickers, 0, 0);
+  await place(stickers, 640, 0);
+  const service = container.get(BOM_SERVICE);
+
+  const both = await service.billOfMaterials(editor, { kind: "world" });
+  editor.undo(0);
+  const one = await service.billOfMaterials(editor, { kind: "world" });
+
+  expect({ both: placedAndSheets(both), one: placedAndSheets(one) }).toEqual({
+    both: [2, "664stk01 ×2"],
+    one: [1, "664stk01 ×1"],
+  });
+}, 120_000);
+
 it("lists a layout for a shopper by what each placement is, from its parts and where it came from: track by piece, baseplates and road plates by part and colour however they were placed, a set as one set, the user's own model as theirs and a single part as a loose part, and shows the set as its parts on request, counting every part once either way", async () => {
   const set = `omr:${PLACEABLE_SET}`;
   const { editor, backend, container } = await startImportingEditor(undefined, [PLACEABLE_SET]);
@@ -12889,7 +13262,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -12920,13 +13293,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
   await place(own, 4000, 6000);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const issues = plans.issues(planId);
-  const sameIssues = [
-    [
-      "realElements",
-      "error",
-      true,
-      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
-    ],
+  const inEitherFile = [
     [
       "realElements",
       "warning",
@@ -12937,7 +13304,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
       "realElementsUnverifiable",
       "warning",
       false,
-      "has 8 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 3660 in Red ×2 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
+      "has 7 part and colour pairs that can't be checked against real elements: 168265a in White ×2 (no Rebrickable part); 2454 in Red ×3 (no Rebrickable part); 4343 in White ×1 (no Rebrickable part); 4344 in Trans Very Light Blue ×1 (no Rebrickable part); 4521703u in Trans Clear ×1 (no Rebrickable part); 973p73 in Green ×1 (no Rebrickable part); 973p83 in Yellow ×1 (no Rebrickable part).",
     ],
   ];
 
@@ -12948,8 +13315,24 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
-    pinned: sameIssues,
-    own: sameIssues,
+    pinned: [
+      [
+        "realElements",
+        "warning",
+        false,
+        "is drawn with 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1. Set 2150-1 is sold with its own parts, so build it from the set.",
+      ],
+      ...inEitherFile,
+    ],
+    own: [
+      [
+        "realElements",
+        "error",
+        true,
+        "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+      ],
+      ...inEitherFile,
+    ],
     realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
@@ -13209,16 +13592,24 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.imports.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.imports.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.imports.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 }
 
@@ -14740,7 +15131,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     coverageMatching: "ok",
     mismatchedWider: 4,
     coverageWider: "failing",
-    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark Bluish Grey", file],
     notMade: 2,
     roadChecksNotMade: [],
     verdict: expect.not.stringContaining("not made yet"),
@@ -14897,6 +15288,18 @@ it("offers none of the world's editing commands in a world another tab holds, an
   editor.turnSelectedModelTo(2, 0);
   expect({ poses: posesOf(editor), turns: turnsOf(editor) }).toEqual(held);
 
+  const kept = plans.plans();
+  const planId = kept[0]?.id ?? "";
+  plans.markEnd(planId, { x: 0, z: 0 }, "dead-end");
+  plans.updatePlan(planId, { maxReachMm: 1 });
+  plans.createPlan({
+    name: "Annexe",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 9,
+    originChunkZ: 9,
+  });
+  expect(plans.plans()).toEqual(kept);
   drawTable(editor, backend, [640, 640], [1280, 1280]);
   editor.undo(0);
   expect({ inSecond, readOnly: tablesAndTools() }).toEqual({
@@ -15885,7 +16288,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   editor.redo(0);
   const redoRefused = outcome();
 
-  const refusal = `${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`;
+  const refusal = `${LOCOMOTIVE_NAME} stands on this track · move it off to unlock this track`;
   expect({ thrown, clicked, trainLifted, undoRefused, undone, redoRefused }).toEqual({
     thrown: { lever: "branching", undoDepth: 4, redoDepth: 0, refusal: null, refusals: 0 },
     clicked: { lever: "branching", undoDepth: 5, redoDepth: 0, refusal, refusals: 1 },
@@ -18150,9 +18553,11 @@ it("keeps the number each file was listed with when it joined the library, after
   await placer(saving.editor, saving.backend)(second, 0, 0);
   await vi.waitFor(async () => {
     expect(repository.storedPlacements()).toBe(1);
-    expect((await repository.importNumbers([MY_TRACK_MODULE])).get(MY_TRACK_MODULE)).toHaveLength(
-      2,
-    );
+    expect(
+      (await repository.importNames([{ sha256: "", name: MY_TRACK_MODULE }])).taken.get(
+        MY_TRACK_MODULE,
+      ),
+    ).toHaveLength(2);
   });
   const imported = [listedLabel(saving.editor, first), listedLabel(saving.editor, second)];
 
@@ -18969,6 +19374,71 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
     letGo: null,
   });
 }, 180_000);
+
+const MY_BRICK_ON_ITS_SIDE = "1 4 0 0 0 1 0 0 0 0 1 0 -1 0 3700.dat\n";
+
+class OfflineImporter extends InThreadModelImporter {
+  offline = false;
+  readonly refused: Array<string> = [];
+
+  override importText(
+    ...file: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    if (!this.offline) return super.importText(...file);
+    this.refused.push(file[0]);
+    return Promise.reject(new PartLibraryUnanswered("2780"));
+  }
+}
+
+it("stands a builder's own pin up in the hole of their own brick lying on its side when the pin comes back to the hole once the network is back, having asked once while it stayed over the hole offline", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new OfflineImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof OfflineImporter)) throw new Error("the offline importer isn't bound");
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(editor, "my-brick.ldr", encoder.encode(MY_BRICK_ON_ITS_SIDE));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  await placer(editor, backend)(brick, 0, 0);
+  await chosen(editor, pin);
+  const pointAt = (x: number) => {
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+  };
+  const standing = () => {
+    const box =
+      catalog.placeables()[catalog.itemRefId(editor.snapshot().activeItem ?? "") ?? -1]?.box;
+    if (!box) throw new Error("nothing is held");
+    return box.max[1] - box.min[1] > box.max[0] - box.min[0];
+  };
+  const tipsRefused = () =>
+    importer.refused.filter((name) => name === "my-pin (tipped).ldr").length;
+
+  importer.offline = true;
+  pointAt(0);
+  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain("my-pin (tipped).ldr"));
+  for (const x of [4, 0, 4]) {
+    pointAt(x);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const offline = { standing: standing(), tipsRefused: tipsRefused() };
+  importer.offline = false;
+  pointAt(OUT_OF_ASSIST_REACH_LDU);
+  pointAt(0);
+
+  await vi.waitFor(() => expect(standing()).toBe(true), { timeout: 20_000 });
+  expect(offline).toEqual({ standing: false, tipsRefused: 1 });
+  expect(editor.snapshot().fileError).toBeNull();
+}, 120_000);
 
 it.each([
   { name: "my-suitcase.ldr", line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n" },
@@ -22272,8 +22742,9 @@ const MY_CAPPED_BRICK = moduleFile("my-capped-brick.ldr", [
 const MY_TRACK_CONTAINER_AT = [320, 320] as const;
 const OVER_ITS_TRACK_END = [40, 320] as const;
 const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
+const AWAY_FROM_ITS_TRACK = [-1280, -1280] as const;
 
-it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
+it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails, naming the caboose by the name the builder gave it", async () => {
   const { editor, backend, catalog, frame } = await startEditor(
     [CABOOSE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -22295,6 +22766,9 @@ it("my own capped brick held over the end of my own track-container module's tra
   editor.setPlacementMode("precise");
   const heldOverTheTrackEnd = async () => {
     await chosen(editor, held);
+    backend.aim(...AWAY_FROM_ITS_TRACK);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
     backend.aim(...OVER_ITS_TRACK_END);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
@@ -22308,14 +22782,17 @@ it("my own capped brick held over the end of my own track-container module's tra
   await place(CABOOSE, ...CABOOSE_ON_ITS_TRACK);
   const standing = editor.snapshot().trains.map(({ label }) => label);
   const trainOnTheTrack = await heldOverTheTrackEnd();
+  editor.renameTrain(0, "Night Mail", 0);
+  const namedTrainOnTheTrack = await heldOverTheTrackEnd();
 
-  expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
+  expect({ emptyTrack, standing, trainOnTheTrack, namedTrainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
     trainOnTheTrack: {
       lifts: [],
-      refusal: "10014-1 Caboose (2001) stands on this track",
+      refusal: `${CABOOSE_NAME} stands on this track`,
     },
+    namedTrainOnTheTrack: { lifts: [], refusal: "Night Mail stands on this track" },
   });
 }, 120_000);
 
@@ -32764,6 +33241,90 @@ it("carries a train standing on a user's own track file through a held move that
   expect(dropped.vehicles).toEqual(stood);
 }, 120_000);
 
+it("lets a user's own track file with a caboose on it be dragged from the table onto a raised module and back, checking the caboose at the height it is carried to", async () => {
+  const { editor, backend, frame } = await startTrainEditor([CABOOSE, PLAIN_MODULE], null);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(PLAIN_MODULE, 0, 0);
+  await place(file, 0, TABLE_AWAY_Z);
+  await place(CABOOSE, 0, TABLE_AWAY_Z);
+  editor.chooseItem(null);
+  const stood = standingPoses(backend);
+  const dragged = async (from: Ground, to: Ground) => {
+    selectAt(editor, backend, ...from);
+    backend.aim(...from);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(...to);
+    editor.selectDragMove(0, 0);
+    await settledGesture(editor, frame);
+    editor.selectDragEnd(0, 0, 0);
+    const pose = posesOf(editor).find((at) => at.startsWith(file)) ?? "";
+    const [standing] = standingPoses(backend);
+    return {
+      refusal: editor.snapshot().selectionRefusal,
+      plates: Number(pose.split(" y")[1]),
+      raisedLdu: (standing?.[1] ?? 0) - (stood[0]?.[1] ?? 0),
+      trains: trainsOf(editor),
+    };
+  };
+  const besideTrack = 6 * STUD;
+  const onModule = await dragged([0, TABLE_AWAY_Z - besideTrack], [0, -besideTrack]);
+  const onTable = await dragged([0, -besideTrack], [0, TABLE_AWAY_Z - besideTrack]);
+
+  expect(onModule).toEqual({
+    refusal: null,
+    plates: onModule.plates,
+    raisedLdu: onModule.plates * PLATE_LDU,
+    trains: [[CABOOSE, true]],
+  });
+  expect(onModule.plates).toBeGreaterThan(0);
+  expect(onTable).toEqual({ refusal: null, plates: 0, raisedLdu: 0, trains: [[CABOOSE, true]] });
+}, 120_000);
+
+it("lets a user's own two-level track file move sideways until the caboose on its lower track stands where its upper track was", async () => {
+  const { editor, backend } = await startTrainEditor([CABOOSE], null);
+  const apart = 12 * STUD;
+  const file = await importUserFile(
+    editor,
+    "my-two-level-halt.ldr",
+    userRoadFile("my-two-level-halt.ldr", [
+      ...[-160, 160].flatMap((x) => [
+        `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+        `1 16 ${x} -192 ${apart} 1 0 0 0 1 0 0 0 1 74746.dat`,
+      ]),
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map(
+        (up) => `1 4 0 ${-24 * up} ${apart} 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(file, 0, 0);
+  const { trackEnds } = editor.dump();
+  const lowest = Math.min(...trackEnds.map((end) => end.yPlates));
+  const lower = trackEnds.find((end) => end.yPlates === lowest);
+  const upper = trackEnds.find((end) => end.yPlates > lowest);
+  if (!lower || !upper) throw new Error("the file has no track at two levels");
+  await place(CABOOSE, 0, lower.zLdu);
+  editor.chooseItem(null);
+  const [stood] = standingPoses(backend);
+  const besideTrain = 14 * STUD;
+  expect(selectAt(editor, backend, besideTrain, lower.zLdu)?.item).toBe(file);
+  editor.moveSelectionBy(0, upper.zLdu - lower.zLdu, 0);
+  const [moved] = standingPoses(backend);
+
+  expect(editor.snapshot().selectionRefusal).toBeNull();
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect((moved?.[2] ?? 0) - (stood?.[2] ?? 0)).toBeCloseTo(upper.zLdu - lower.zLdu, 6);
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
@@ -32969,7 +33530,7 @@ it("lays a switch clicked in the library on the end drawn from a user's own trac
   });
 }, 120_000);
 
-it("drops a held switch into the straights laid off a user's own track model in place of two of them, still joined to the model's track, as one undo step, and never lifts the model's own track or track a train stands on", async () => {
+it("drops a held switch into the straights laid off a user's own track model in place of two of them, still joined to the model's track, as one undo step, and never lifts the model's own track or track a train stands on, naming the train as the builder named it", async () => {
   const { editor, backend, catalog, at } = await runsOffUsersSwitch();
   const laid = editor.dump().laidTrack;
   const ends = editor.dump().trackEnds;
@@ -32990,6 +33551,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   const onModel = holdAndClick(editor, backend, RIGHT_SWITCH, at.carrier);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await placer(editor, backend)(LOCOMOTIVE, 0, at.apart[1]);
+  editor.renameTrain(0, "Santa Fe", 0);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
   expect(hud.detail).toBe("replaces 2 pieces · 1 end open");
@@ -33002,7 +33564,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   expect(onModel).toMatchObject({ refusedClicks: refusedBefore + 1, pieces: laid.length });
   expect(underTrain).toEqual({
     refusedClicks: refusedBefore + 2,
-    reason: `Train Track 9V Switch Right Straight: ${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`,
+    reason: `Train Track 9V Switch Right Straight: Santa Fe stands on this track · move it off to unlock this track`,
     pieces: laid.length,
   });
 }, 120_000);
@@ -33190,6 +33752,78 @@ it("refuses to ungroup a group that also holds a part this app couldn't load, so
 
   expect((await repository.read(id)).ok).toBe(true);
   expect(refusal).toContain("couldn't be loaded here");
+}, 120_000);
+
+function storedShardTexts(factory: IDBFactory, id: string): Promise<ReadonlyArray<string>> {
+  return new Promise((resolve, reject) => {
+    const opening = factory.open(worldDatabaseName(id));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const reading = db.transaction("shards").objectStore("shards").getAll();
+      reading.addEventListener("success", () => {
+        db.close();
+        resolve(reading.result);
+      });
+      reading.addEventListener("error", () => reject(reading.error));
+    });
+    opening.addEventListener("error", () => reject(opening.error));
+  });
+}
+
+it("opens a layout an old ungroup left with a lost group, leaves its stored copy alone until an edit, and then never lets a new group claim the loose part", async () => {
+  const factory = new IDBFactory();
+  const { editor, backend, container } = await storingEditor(factory);
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  const far = 640 * 20;
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 1280, 0);
+  await place(BASEPLATE, far, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards, notes } = archive.value;
+  const grouped = shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === far ? { ...placement, ref: "ldraw:3811zz", group: 0 } : placement,
+    ),
+  }));
+  const header = { ...worldHeader(manifest), name: "Club yard" };
+  const { id } = await repository.create(
+    { ...header, groups: [{ id: 0, name: "Group 0" }] },
+    grouped,
+    notes,
+  );
+  await repository.save(id, { header, put: [], drop: [], putNotes: [], dropNotes: [] });
+  const storedText = async () => JSON.stringify(await storedShardTexts(factory, id));
+  const broken = await storedText();
+  const brokenFile = repository.packArchive({ ...archive.value, shards: grouped });
+
+  const opened = await editor.openWorld(id);
+  const untouched = (await storedText()) === broken && !editor.snapshot().unsavedEdits;
+  const warned = unloadedWarning(editor);
+  selectAt(editor, backend, 0, 0);
+  toggleAt(editor, backend, [1280, 0]);
+  editor.groupSelection(0);
+  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  const saved = await repository.read(id);
+  if (!saved.ok) throw new Error(issueText(saved.issues));
+
+  expect({ opened, untouched }).toEqual({ opened: true, untouched: true });
+  expect(warned).toContain("3811zz");
+  expect(saved.value.manifest.groups?.map((group) => group.id)).toEqual([0]);
+  expect(
+    saved.value.shards
+      .flatMap((shard) => shard.placements)
+      .map(({ x, group }) => ({ x, group }))
+      .toSorted((a, b) => a.x - b.x),
+  ).toEqual([
+    { x: 0, group: 0 },
+    { x: 1280, group: 0 },
+    { x: far, group: undefined },
+  ]);
+  expect(await editor.importWorld(brokenFile)).toBe(true);
+  expect(editor.snapshot().storageWarnings.join(" ")).toContain("so they opened ungrouped");
 }, 120_000);
 
 it("opens a stored world whose rulers name an older part number or a part that isn't placed: the first follows its part, the other keeps its spot", async () => {
@@ -38453,6 +39087,36 @@ it("marks two laid strings as two track runs on a plan sheet when they join only
   });
 }, 120_000);
 
+it("lists two switches of one part on one line of a printed plan's key and names both by that part in its issues, though one's lever is thrown", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -3200, minZ: -1600, maxX: 3200, maxZ: 1600 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [-32 * STUD, 0]);
+  holdAndClick(editor, backend, RIGHT_SWITCH, [0, 0]);
+  editor.chooseItem(null);
+  const [lever] = editor.snapshot().track?.switches ?? [];
+  if (!lever) throw new Error("a laid switch has a lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  await supportChecked(editor);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
+
+  expect({
+    levers: editor.snapshot().track?.switches.map((laid) => laid.lever),
+    run: texts.find((text) => text.startsWith("Track run")),
+    issuesOnSwitches: texts
+      .filter((text) => text.startsWith("· Error") && text.includes("Switch"))
+      .map((text) => text.slice(text.indexOf(" on ") + 4)),
+  }).toEqual({
+    levers: ["branching", "straight"],
+    run: "Track run, 6 pieces: 4 × Train Track 9V Straight, 2 × Train Track 9V Switch Right · error: open end",
+    issuesOnSwitches: ["1 · Train Track 9V Switch Right", "1 · Train Track 9V Switch Right"],
+  });
+}, 120_000);
+
 it("prints a plan of tables drawn on the canvas, a road plate with track laid across it and a user's own cottage: tables dimensioned in studs and cm, each model and each joined track run numbered once in plan order, track by its outline, and a key that totals the parts list", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -38510,7 +39174,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
     "Table 1",
     "1",
     "1",
-    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark_Bluish_Grey",
+    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark Bluish Grey",
     "3",
     "3",
     expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u),
@@ -40405,7 +41069,7 @@ async function storedPierNumbers(
   repository: MemoryRepository,
   name: string,
 ): Promise<ReadonlyArray<number> | undefined> {
-  return (await repository.importNumbers([name])).get(name);
+  return (await repository.importNames([{ sha256: "", name }])).taken.get(name);
 }
 
 function studPierTitle(plates: number): string {
