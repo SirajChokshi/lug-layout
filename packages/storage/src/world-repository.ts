@@ -9,7 +9,6 @@ import {
   WorldIndexEntry,
   WorldShardV2,
   canonicalJson,
-  compareSuperChunks,
   decodeWorldManifest,
   decodeWorldShard,
   importPath,
@@ -40,6 +39,7 @@ import {
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import {
+  closing,
   deleteDatabase,
   openDatabase,
   openExistingDatabase,
@@ -76,13 +76,6 @@ const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: SHEET_SET_STORE },
 ];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
-
-export interface ShardFile {
-  readonly name: string;
-  readonly placements: number;
-  readonly track: number;
-  readonly bytes: number;
-}
 
 export interface StoredWorld {
   readonly id: string;
@@ -140,7 +133,6 @@ export interface IWorldRepository {
   tombstone(id: string): Promise<void>;
   tombstoned(id: string): Promise<boolean>;
   untombstone(id: string): Promise<void>;
-  shardFiles(id: string): Promise<ReadonlyArray<ShardFile>>;
   packArchive(archive: WorldArchive): Uint8Array;
   readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>>;
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>>;
@@ -173,12 +165,7 @@ export async function withImportDatabase<T>(
   factory: IDBFactory,
   use: (db: IDBDatabase) => Promise<T>,
 ): Promise<T> {
-  const db = await openImportDatabase(factory);
-  try {
-    return await use(db);
-  } finally {
-    db.close();
-  }
+  return closing(await openImportDatabase(factory), use);
 }
 
 export async function contentSha256(bytes: Uint8Array): Promise<string> {
@@ -395,21 +382,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     use: (db: IDBDatabase) => Promise<T>,
   ): Promise<T | undefined> {
     const db = await this.openExistingWorld(id);
-    if (db === null) return undefined;
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+    return db === null ? undefined : closing(db, use);
   }
 
   private async withIndex<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await this.openIndex();
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+    return closing(await this.openIndex(), use);
   }
 
   private async withWorldCopy<T>(
@@ -424,12 +401,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private async withWorld<T>(id: string, use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await this.openWorld(id);
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+    return closing(await this.openWorld(id), use);
   }
 
   async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
@@ -748,27 +720,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private async withDeletedWorlds<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await openDatabase(this.factory, DELETED_WORLDS_DATABASE, [
-      { name: DELETED_WORLDS_STORE, keyPath: "id" },
-    ]);
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
-  }
-
-  async shardFiles(id: string): Promise<ReadonlyArray<ShardFile>> {
-    const stored = await this.read(id);
-    if (!stored.ok) return [];
-    return stored.value.shards
-      .toSorted((a, b) => compareSuperChunks(a.superChunk, b.superChunk))
-      .map((shard) => ({
-        name: shardName(shard.superChunk),
-        placements: shard.placements.length,
-        track: shard.track.length,
-        bytes: utf8.encode(canonicalJson(shardToV3(shard))).length,
-      }));
+    return closing(
+      await openDatabase(this.factory, DELETED_WORLDS_DATABASE, [
+        { name: DELETED_WORLDS_STORE, keyPath: "id" },
+      ]),
+      use,
+    );
   }
 
   packArchive(archive: WorldArchive): Uint8Array {
@@ -908,15 +865,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   private async withKits<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
-    const db = await openDatabase(this.factory, KIT_DATABASE, [
-      { name: KIT_STORE, keyPath: "id" },
-      { name: KIT_ARCHIVE_STORE },
-    ]);
-    try {
-      return await use(db);
-    } finally {
-      db.close();
-    }
+    return closing(
+      await openDatabase(this.factory, KIT_DATABASE, [
+        { name: KIT_STORE, keyPath: "id" },
+        { name: KIT_ARCHIVE_STORE },
+      ]),
+      use,
+    );
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {

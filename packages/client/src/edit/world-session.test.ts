@@ -515,10 +515,6 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     );
   }
 
-  async shardFiles(): Promise<never[]> {
-    return [];
-  }
-
   packArchive(): Uint8Array {
     return new Uint8Array();
   }

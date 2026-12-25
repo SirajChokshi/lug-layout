@@ -17,6 +17,17 @@ export function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+export async function closing<T>(
+  db: IDBDatabase,
+  use: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
+  try {
+    return await use(db);
+  } finally {
+    db.close();
+  }
+}
+
 export interface StoreSpec {
   readonly name: string;
   readonly keyPath?: string;

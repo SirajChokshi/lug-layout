@@ -334,10 +334,6 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     this.deleted.delete(id);
   }
 
-  async shardFiles(): Promise<never[]> {
-    return [];
-  }
-
   packArchive(archive: WorldArchive): Uint8Array {
     return this.archives.packArchive(archive);
   }
