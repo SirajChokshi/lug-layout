@@ -481,8 +481,11 @@ impl StudLatticeFinder {
                     let Some(levels) = self.buckets.get(bucket as usize) else {
                         continue;
                     };
-                    let from = levels.partition_point(|level| level.y < y + near);
-                    for level in levels[from..].iter().take_while(|level| level.y <= y + far) {
+                    let from = levels.partition_point(|level| level.y < y.saturating_add(near));
+                    for level in levels[from..]
+                        .iter()
+                        .take_while(|level| level.y <= y.saturating_add(far))
+                    {
                         if self.classes.engages(pair, (level.y - y) * group.axis_sign) {
                             lists.engagements.push(Engagement {
                                 group: g as u32,

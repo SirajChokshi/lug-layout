@@ -239,6 +239,13 @@ class MemoryWorldRepository implements IWorldRepository {
     };
   }
 
+  async relist(id: string): Promise<WorldIndexEntry | null> {
+    const world = this.worlds.get(id);
+    return world === undefined ? null : this.entry(id, world);
+  }
+
+  async relistStored(): Promise<void> {}
+
   watchStored(): () => void {
     return UNWATCHED;
   }
@@ -445,6 +452,8 @@ class InProcessImportPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {}
+
+  async prefetchRecords(): Promise<void> {}
 }
 
 export interface HeadlessEditor {

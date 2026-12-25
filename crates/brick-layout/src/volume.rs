@@ -117,11 +117,18 @@ fn turning(pose: VolumePose) -> (i32, i32) {
 
 pub fn posed_cell(cell_x: i32, cell_z: i32, pose: VolumePose) -> (i32, i32) {
     let (cos, sin) = turning(pose);
-    let cx = cell_x * STUD_LDU + HALF_STUD_LDU;
-    let cz = cell_z * STUD_LDU + HALF_STUD_LDU;
+    let (origin_x, origin_z) = posed_origin(pose);
     (
-        (cos * cx + sin * cz + pose.x).div_euclid(STUD_LDU),
-        (-sin * cx + cos * cz + pose.z).div_euclid(STUD_LDU),
+        origin_x + cos * cell_x + sin * cell_z,
+        origin_z - sin * cell_x + cos * cell_z,
+    )
+}
+
+fn posed_origin(pose: VolumePose) -> (i32, i32) {
+    let (cos, sin) = turning(pose);
+    (
+        ((cos + sin) * HALF_STUD_LDU + pose.x).div_euclid(STUD_LDU),
+        ((cos - sin) * HALF_STUD_LDU + pose.z).div_euclid(STUD_LDU),
     )
 }
 
@@ -140,6 +147,7 @@ impl PosedCells {
     pub fn place(&mut self, local: &LocalVolumes, pose: VolumePose) {
         let rot = if pose.rot < TURNS { pose.rot } else { 0 };
         let (cos, sin) = (turn_cos(rot), turn_sin(rot));
+        let (origin_x, origin_z) = posed_origin(pose);
         let y_ldu = pose.y_plates * PLATE_LDU;
         self.cell_x.clear();
         self.cell_z.clear();
@@ -147,12 +155,9 @@ impl PosedCells {
         self.top_ldu.clear();
         self.parts_at.clear();
         for c in 0..local.count() {
-            let cx = local.cell_x[c] * STUD_LDU + HALF_STUD_LDU;
-            let cz = local.cell_z[c] * STUD_LDU + HALF_STUD_LDU;
-            self.cell_x
-                .push((cos * cx + sin * cz + pose.x).div_euclid(STUD_LDU));
-            self.cell_z
-                .push((-sin * cx + cos * cz + pose.z).div_euclid(STUD_LDU));
+            let (cell_x, cell_z) = (local.cell_x[c], local.cell_z[c]);
+            self.cell_x.push(origin_x + cos * cell_x + sin * cell_z);
+            self.cell_z.push(origin_z - sin * cell_x + cos * cell_z);
             self.bottom_ldu.push(local.bottom_ldu[c] + y_ldu);
             self.top_ldu.push(local.top_ldu[c] + y_ldu);
             self.parts_at.push(local.parts_at[c]);
@@ -1422,3 +1427,6 @@ mod tests {
         assert_eq!(empty, vec![]);
     }
 }
+
+#[cfg(kani)]
+mod proofs;

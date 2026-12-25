@@ -58,10 +58,6 @@ async function mainSheetTexts(page: Page): Promise<ReadonlyArray<string>> {
   );
 }
 
-function counted(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 interface Hall {
   readonly editor: EditorPage;
   readonly panel: Locator;
@@ -115,7 +111,7 @@ test("in a hall of two plans, the parts list always shows the plan it names: swi
   ]);
 });
 
-test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks it lists as not made yet", async ({
+test("the hall's Main plan sheet states, in one title line, the verdict the plan panel shows, and lists the checks the panel lists as not made yet", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
@@ -124,11 +120,11 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   const errors = Number(await tally.getAttribute("data-plan-errors"));
   const shown = (await tally.textContent()) ?? "";
   const texts = await mainSheetTexts(page);
+  const listed = Number(await panel.locator("[data-not-made]").getAttribute("data-not-made"));
   const notMadeYet = texts
     .slice(texts.indexOf("Not checked yet"))
     .filter((text) => text.startsWith("· ")).length;
-  expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
-  expect(shown.endsWith(` · ${counted(notMadeYet, "check", "checks")} not made yet`)).toBe(true);
+  expect([errors > 0, listed > 0, notMadeYet]).toEqual([true, true, listed]);
   expect(texts).toContain(shown);
 });
 

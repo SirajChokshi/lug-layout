@@ -1,7 +1,13 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type Pose, heldRequests } from "./editor-page.ts";
+import {
+  EditorPage,
+  fileChooserOpenedBy,
+  heldRequests,
+  TRACK_ITEM,
+  type Pose,
+} from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -185,11 +191,7 @@ async function keyboardFileChooser(page: Page) {
   await page.keyboard.press("Enter");
   const item = page.locator('.menu-list [data-action="import-model"]');
   await item.focus();
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.keyboard.press("Enter"),
-  ]);
-  return chooser;
+  return fileChooserOpenedBy(page, () => page.keyboard.press("Enter"));
 }
 
 test("a dropped or imported model gets the keyboard cursor only when that same import came from the keyboard", async ({
