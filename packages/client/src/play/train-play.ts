@@ -319,6 +319,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.editor.onWorldClosed(() => this.stop());
   }
 
   subscribe(listener: () => void): () => void {
@@ -339,6 +340,7 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "idle") return;
     this.session++;
     this.enteredView = this.editorCamera.captureView();
+    this.editorCamera.storeInstead(this.enteredView);
     this.editor.chooseItem(null);
     this.update({ ...this.kept(), status: "waiting" });
     await this.startWhenReady(this.session);
@@ -518,6 +520,7 @@ export class TrainPlay implements ITrainPlay {
     this.halt();
     const view = this.enteredView;
     this.enteredView = null;
+    this.editorCamera.storeInstead(null);
     if (view) this.editorCamera.resumeView(view);
     this.update(this.kept());
   }
@@ -673,13 +676,14 @@ export class TrainPlay implements ITrainPlay {
     this.frameWhenReady = false;
     const x = this.trainX(frame.data, layout, train);
     const z = this.trainZ(frame.data, layout, train);
+    const railY = rails.railTopY + this.trainLift(frame.data, layout, train);
     const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
     this.editorCamera.frameFollowed({
       minX: x - half,
-      minY: rails.railTopY,
+      minY: railY,
       minZ: z - half,
       maxX: x + half,
-      maxY: rails.railTopY,
+      maxY: railY,
       maxZ: z + half,
     });
   }
@@ -696,7 +700,7 @@ export class TrainPlay implements ITrainPlay {
     if (mode === "follow" || this.editorCamera.snapshot().mode === "plan") {
       this.editorCamera.keepInView(
         this.trainX(frame.data, layout, train),
-        rails.railTopY,
+        rails.railTopY + this.trainLift(frame.data, layout, train),
         this.trainZ(frame.data, layout, train),
         FOLLOW_VIEW_SHARE,
       );
@@ -749,6 +753,12 @@ export class TrainPlay implements ITrainPlay {
     return this.trainCentre(data, layout, train, 1);
   }
 
+  private trainLift(data: Float64Array, layout: SimFrameLayout, train: RunningTrain): number {
+    const first = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
+    const last = first + (train.bodies.consist.vehicles.length - 1) * layout.vehiclePoseFloats;
+    return (rigidLift(data, first, BODY) + rigidLift(data, last, BODY)) / 2;
+  }
+
   private trainCentre(
     data: Float64Array,
     layout: SimFrameLayout,
@@ -779,10 +789,9 @@ export class TrainPlay implements ITrainPlay {
     for (let t = 0; t < count; t++) {
       const train = this.running[t];
       if (!train) continue;
-      const at = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
       this.backend.projectToNdc(
         this.trainX(frame.data, layout, train),
-        rails.railTopY + rigidLift(frame.data, at, BODY),
+        rails.railTopY + this.trainLift(frame.data, layout, train),
         this.trainZ(frame.data, layout, train),
         out,
         t * PROJECTION_FLOATS,
