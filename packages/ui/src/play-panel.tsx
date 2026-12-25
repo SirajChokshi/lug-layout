@@ -45,11 +45,15 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
+const HELD_BY_ITSELF = "held by its own cars on the track ahead";
+
 function heldText(
-  train: number | null,
+  held: PlayTrainView | undefined,
   label: string | null,
   trains: ReadonlyArray<PlayTrainView>,
 ): string {
+  const train = held?.heldByTrain ?? null;
+  if (train !== null && train === held?.index) return HELD_BY_ITSELF;
   if (train === null) return `held by ${label ?? "a train"}`;
   const holder = trains[train];
   return holder?.named ? `held by ${holder.label}` : `held by train ${train + 1}`;
@@ -68,7 +72,7 @@ function motionText(snapshot: PlaySnapshot): string {
     if (atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
-    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy, snapshot.trains);
+    return heldText(driven, snapshot.heldBy, snapshot.trains);
   }
   const direction = snapshot.direction < 0 ? "backward" : "forward";
   if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
@@ -96,11 +100,11 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   if (train.derailSpeedLduPerS > 0) return "derailed";
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
-  if (train.heldBy !== null && train.speedLduPerS === 0) {
-    return heldText(train.heldByTrain, train.heldBy, trains);
+  if (train.speedLduPerS !== 0) return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  if (train.heldBy !== null && train.targetLduPerS !== 0) {
+    return heldText(train, train.heldBy, trains);
   }
-  if (train.speedLduPerS === 0) return "stopped";
-  return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  return "stopped";
 }
 
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
