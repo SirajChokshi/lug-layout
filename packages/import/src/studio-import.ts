@@ -5,7 +5,9 @@ import type { StudioFileInput } from "./worker-protocol.ts";
 import type { LdrawMirror } from "./ldraw-mirror.ts";
 import {
   bundlePartId,
+  IGNORE_BUNDLE_PARTS,
   IGNORE_PLACEMENT,
+  type BundlePartsListener,
   type ImportResult,
   type ModelImportEngine,
   type PlacementListener,
@@ -96,6 +98,7 @@ export async function importStudioFile(
   mirror: LdrawMirror,
   input: StudioFileInput,
   onPlaced: PlacementListener = IGNORE_PLACEMENT,
+  onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
 ): Promise<ImportResult> {
   const prepared = await preparedFrom(compiler, mirror, input);
   const result = await engine.importText(
@@ -106,6 +109,7 @@ export async function importStudioFile(
     },
     onPlaced,
     prepared.customFiles,
+    onBundleParts,
   );
   return { ...result, studio: prepared.report };
 }
