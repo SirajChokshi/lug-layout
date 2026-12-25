@@ -212,12 +212,19 @@ function connectorTiers(connectors: ConnectorCounts | null): string | undefined 
   ).join(", ");
 }
 
+function instancesOfParts(instances: number, parts: number): string {
+  return `${integer.format(instances)} ${instances === 1 ? "instance" : "instances"} of ${integer.format(parts)} ${parts === 1 ? "part" : "parts"}`;
+}
+
 function CustomParts({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
   return (
     <>
       <h3 className="custom-heading">
-        Custom parts: {integer.format(parts.reduce((sum, part) => sum + part.instances, 0))}{" "}
-        instances of {parts.length} parts
+        Custom parts:{" "}
+        {instancesOfParts(
+          parts.reduce((sum, part) => sum + part.instances, 0),
+          parts.length,
+        )}
       </h3>
       <ul className="custom-parts">
         {parts.map((part) => (
@@ -550,7 +557,7 @@ export function ImportReportDetails({
       {(notDrawn.length > 0 || report.unknownColors.length > 0 || hasLooseGeometry) && (
         <>
           <h3>
-            Not drawn: {integer.format(notDrawnInstances)} instances of {notDrawn.length} parts
+            Not drawn: {instancesOfParts(notDrawnInstances, notDrawn.length)}
             {report.unknownColors.length > 0 ? ", plus unknown colours" : ""}
             {hasLooseGeometry ? ", plus loose geometry" : ""}
           </h3>
