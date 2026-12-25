@@ -9,10 +9,11 @@ use lug_engine::track::plan_track::{
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    descent_count, end_fit, fit_miss, plan_descent, rail_meetings, rests_on_studded_top,
-    yard_ladder, Algebraic, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart,
-    EndAt, EndRail, Entry, Exchange, Frame, KitFrames, LaidAt, ModelAt, Outcome, PieceMove, Placed,
-    Step, SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    cut_in_survey, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
+    rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance, ClosureEnds, CutIn,
+    DescentError, DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames,
+    LaidAt, LaidEnds, ModelAt, Outcome, PieceMove, Placed, Step, StraightThrough, SupportQuery,
+    Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -440,6 +441,84 @@ fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
     tokens.next().is_none().then_some(rails)
 }
 
+const UNJOINED_END: usize = u32::MAX as usize;
+const STRAIGHT_NONE: u32 = 0;
+const STRAIGHT_LEVEL: u32 = 1;
+const STRAIGHT_RAMP: u32 = 2;
+
+fn cut_in_input(words: &[u32]) -> Option<(Vec<LaidEnds>, Vec<HeldBlueprint>)> {
+    let mut staged = Staged { words, at: 0 };
+    let laid_count = staged.word()?;
+    let mut laid = Vec::new();
+    for _ in 0..laid_count {
+        let piece = u32::try_from(staged.word()?).ok()?;
+        let y_plates = i32::from_ne_bytes(u32::try_from(staged.word()?).ok()?.to_ne_bytes());
+        let rise = i32::from_ne_bytes(u32::try_from(staged.word()?).ok()?.to_ne_bytes());
+        let count = staged.word()?;
+        let mut ends = Vec::new();
+        let mut partners = Vec::new();
+        for _ in 0..count {
+            ends.push(staged.pose()?);
+            let partner = staged.word()?;
+            partners.push((partner != UNJOINED_END).then_some(partner));
+        }
+        laid.push(LaidEnds {
+            piece,
+            y_plates,
+            rise,
+            ends,
+            partners,
+        });
+    }
+    let total: usize = laid.iter().map(|placement| placement.ends.len()).sum();
+    if laid
+        .iter()
+        .flat_map(|placement| placement.partners.iter().flatten())
+        .any(|&partner| partner >= total)
+    {
+        return None;
+    }
+    let held_count = staged.word()?;
+    let mut held = Vec::new();
+    for _ in 0..held_count {
+        let pieces = (0..staged.word()?)
+            .map(|_| u32::try_from(staged.word()?).ok())
+            .collect::<Option<Vec<u32>>>()?;
+        let ends = (0..staged.word()?)
+            .map(|_| staged.pose())
+            .collect::<Option<Vec<Pose16>>>()?;
+        held.push(HeldBlueprint { pieces, ends });
+    }
+    Some((laid, held))
+}
+
+fn signed_word(value: i64) -> u32 {
+    u32::try_from(value & 0xffff_ffff).unwrap_or(0)
+}
+
+fn push_cut_in(out: &mut Vec<u32>, cut: &CutIn) -> Option<()> {
+    for &coefficient in &cut.placement.position {
+        let bits = coefficient.cast_unsigned();
+        out.push(u32::try_from(bits & 0xffff_ffff).ok()?);
+        out.push(u32::try_from(bits >> 32).ok()?);
+    }
+    out.push(signed_word(cut.placement.heading));
+    out.push(signed_word(i64::from(cut.y_plates)));
+    out.push(u32::try_from(cut.joins).ok()?);
+    out.push(u32::try_from(cut.ends[0]).ok()?);
+    out.push(u32::try_from(cut.ends[1]).ok()?);
+    out.push(u32::try_from(cut.other_runs).ok()?);
+    let off = cut.off_joint_studs.unwrap_or(0.0).to_bits();
+    out.push(u32::from(cut.off_joint_studs.is_some()));
+    out.push(u32::try_from(off & 0xffff_ffff).ok()?);
+    out.push(u32::try_from(off >> 32).ok()?);
+    out.push(u32::try_from(cut.replaces.len()).ok()?);
+    for &piece in &cut.replaces {
+        out.push(u32::try_from(piece).ok()?);
+    }
+    Some(())
+}
+
 impl State {
     pub fn track_swap(&mut self, words: usize) -> i32 {
         let Some(input) = self.words.get(..words).and_then(swap_input) else {
@@ -648,6 +727,36 @@ impl State {
         self.out.clear();
         self.out.extend(found);
         self.out.len() as i32
+    }
+
+    pub fn track_cut_in(&mut self, liftable: u32, through: u32, words: usize) -> i32 {
+        let Some((laid, held)) = self.words.get(..words).and_then(cut_in_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let (choices, straight) = cut_in_survey(&laid, liftable as usize, through as usize, &held);
+        self.out.clear();
+        let (kind, studs) = match straight {
+            None => (STRAIGHT_NONE, 0.0),
+            Some(StraightThrough::Level { studs }) => (STRAIGHT_LEVEL, studs),
+            Some(StraightThrough::Ramp) => (STRAIGHT_RAMP, 0.0),
+        };
+        let bits = studs.to_bits();
+        self.out.push(kind);
+        self.out
+            .push(u32::try_from(bits & 0xffff_ffff).unwrap_or(0));
+        self.out.push(u32::try_from(bits >> 32).unwrap_or(0));
+        for cuts in &choices {
+            let Ok(count) = u32::try_from(cuts.len()) else {
+                return BAD_TRACK_STAGING;
+            };
+            self.out.push(count);
+            for cut in cuts {
+                if push_cut_in(&mut self.out, cut).is_none() {
+                    return BAD_TRACK_STAGING;
+                }
+            }
+        }
+        i32::try_from(self.out.len()).unwrap_or(BAD_TRACK_STAGING)
     }
 
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
@@ -1110,6 +1219,12 @@ pub extern "C" fn brr_layout_track_straight_run(words: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_branch_side(floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_branch_side(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_cut_in(liftable: u32, through: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_cut_in(liftable, through, words))
 }
 
 #[allow(unsafe_code)]
