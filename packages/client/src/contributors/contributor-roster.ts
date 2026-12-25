@@ -28,7 +28,7 @@ export interface IContributorRoster {
   contributors(): ReadonlyArray<Contributor>;
   contributor(id: number): Contributor | undefined;
   add(name: string): Decoded<number>;
-  adopt(builder: Contributor): number;
+  adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number>;
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue>;
   onEdit(listener: () => void): () => void;
   restore(contributors: ReadonlyArray<Contributor>): void;
@@ -95,14 +95,30 @@ export class ContributorRoster implements IContributorRoster {
     return { ok: true, value: id };
   }
 
-  adopt({ name, color }: Contributor): number {
-    const namesakes = this.roster.filter((contributor) => contributor.name === name);
-    const known = namesakes.find((contributor) => contributor.color === color) ?? namesakes[0];
-    if (known) return known.id;
-    const id = freeId(this.roster);
-    if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
-    this.edit([...this.roster, { id, name, color }]);
-    return id;
+  adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number> {
+    const here = new Map<number, number>();
+    const unmatched = new Set(this.roster);
+    for (const sameColor of [true, false]) {
+      for (const { id, name, color } of arriving) {
+        if (here.has(id)) continue;
+        const known = [...unmatched].find(
+          (builder) => builder.name === name && (!sameColor || builder.color === color),
+        );
+        if (!known) continue;
+        unmatched.delete(known);
+        here.set(id, known.id);
+      }
+    }
+    const added: Contributor[] = [];
+    for (const builder of arriving) {
+      if (here.has(builder.id)) continue;
+      const id = freeId([...this.roster, ...added]);
+      if (id === null) throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
+      added.push({ ...builder, id });
+      here.set(builder.id, id);
+    }
+    if (added.length > 0) this.edit([...this.roster, ...added]);
+    return here;
   }
 
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue> {

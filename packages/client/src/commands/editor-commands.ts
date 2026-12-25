@@ -1465,8 +1465,16 @@ function selectModeBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.mode === "select" ? null : refused(REASON.notSelecting);
 }
 
-function unfinished({ gesture, fillDraft, noteTool }: EditorSnapshot): boolean {
-  return gesture !== null || fillDraft !== null || (noteTool?.draft ?? null) !== null;
+function unfinished(snapshot: EditorSnapshot): boolean {
+  const { gesture, fillDraft, noteTool, queuedPlacement, rulerDraft, tableDrag } = snapshot;
+  return (
+    gesture !== null ||
+    fillDraft !== null ||
+    queuedPlacement !== null ||
+    rulerDraft ||
+    tableDrag ||
+    (noteTool?.draft ?? null) !== null
+  );
 }
 
 export function commandBlocker(
@@ -1566,6 +1574,7 @@ export function commandBlocker(
       return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (unfinished(snapshot)) return null;
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
       return editBlocker(snapshot);

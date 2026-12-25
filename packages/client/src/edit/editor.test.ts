@@ -12853,6 +12853,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly deleted = new Set<string>();
   private readonly imports = new Map<string, LibraryImport>();
+  private readonly packed = new WeakMap<Uint8Array, WorldArchive>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository | null = null) {
@@ -13005,16 +13006,20 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return [];
   }
 
-  packArchive(): Uint8Array {
-    return new Uint8Array();
+  packArchive(archive: WorldArchive): Uint8Array {
+    const bytes = new Uint8Array();
+    this.packed.set(bytes, archive);
+    return bytes;
   }
 
-  async readArchive(): Promise<Decoded<WorldArchive>> {
+  async readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
+    const archive = this.packed.get(bytes);
+    if (archive) return { ok: true, value: archive };
     return { ok: false, issues: [{ path: "archive", message: "is not read in this test" }] };
   }
 
   async readWorldFiles(): Promise<Decoded<WorldArchive>> {
-    return this.readArchive();
+    return this.readArchive(new Uint8Array());
   }
 
   packPlanArchive(archive: PlanArchive): Uint8Array {
@@ -23755,6 +23760,33 @@ it("finishes a click on my own module queued while the hole world loads before a
     },
   });
 }, 240_000);
+
+it.each(["undo", "redo"] as const)(
+  "takes back only a click on my own module that waits for the hole world on %s, and leaves the baseplate placed before it for the next undo",
+  async (step) => {
+    const { editor, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads();
+    await chosen(editor, BASEPLATE);
+    clickAt(0, 1280);
+    await chosen(editor, module);
+    clickAt(660, 0);
+    const queued = editor.snapshot().queuedPlacement?.item;
+    editor[step](0);
+    const cancelled = { ...queuedOf(editor), placed: posesOf(editor) };
+    await holeWorldLoaded();
+    const loaded = posesOf(editor);
+    editor.undo(0);
+
+    const kept = [`${BASEPLATE} 0,1280 y0`];
+    expect({ queued, cancelled, loaded, undone: posesOf(editor) }).toEqual({
+      queued: module,
+      cancelled: { queuedPlacement: null, placed: kept },
+      loaded: kept,
+      undone: [],
+    });
+  },
+  120_000,
+);
 
 it("runs clicks made on my own module while one waits for the hole world in order once it loads, each placing or refused as a click made then: the queue shows the first until it resolves, a second click on the same spot is refused against the module the first placed, and the third places last", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
@@ -47407,6 +47439,34 @@ it("only cancels an unfinished table drag, ruler drag or fill drag on Ctrl+Z, an
     undone: 0,
   });
 }, 240_000);
+
+it.each(["undo", "redo"] as const)(
+  "offers %s to cancel the first table or ruler of a new world while it's being drawn",
+  async (step) => {
+    const { editor, backend } = await startImportingEditor();
+    const drawing = (arm: () => void) => {
+      arm();
+      const before = commandEnabled(step, editor.snapshot());
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(960, 960);
+      editor.dragMove(0, 0);
+      const during = commandEnabled(step, editor.snapshot());
+      editor[step](0);
+      const cancelled = commandEnabled(step, editor.snapshot());
+      editor.dragEnd(0, 0, 0);
+      return { before, during, cancelled, after: editor.snapshot().history.undo };
+    };
+
+    const offered = { before: false, during: true, cancelled: false, after: null };
+    expect({
+      table: drawing(() => editor.setTableTool(true)),
+      ruler: drawing(() => editor.setMeasuring(true)),
+    }).toEqual({ table: offered, ruler: offered });
+  },
+  120_000,
+);
 
 it("takes a table press through the input controller: over a drawn table's edge it publishes a resize cursor, inside it a move cursor, none once the tool is put down, and a drag from the edge resizes the table", async () => {
   const { editor, backend, container } = await startImportingEditor();

@@ -1147,6 +1147,7 @@ export interface EditorSnapshot
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
+  readonly tableDrag: boolean;
   readonly tablePress: TablePress | null;
   readonly drawingAisles: boolean;
   readonly pressedTable: number | null;
@@ -3114,6 +3115,13 @@ function railSeatOf(aim: RailAim): RailSeat | null {
 
 type ReplayDirection = "undo" | "redo";
 
+function withBuilder(pose: TaggedPose, builders: ReadonlyMap<number, number> | null): TaggedPose {
+  if (!builders || pose.owner === undefined) return pose;
+  const { owner: arrived, ...unowned } = pose;
+  const owner = arrived === null ? undefined : builders.get(arrived);
+  return owner === undefined ? unowned : { ...unowned, owner };
+}
+
 function reselected(
   added: ReadonlyArray<PlacedModel>,
   edit: AppliedEdit,
@@ -3765,6 +3773,7 @@ export class Editor implements IEditor, IEditedWorld {
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
+    tableDrag: false,
     tablePress: null,
     drawingAisles: false,
     pressedTable: null,
@@ -12908,6 +12917,7 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tableDrag: tables?.dragging ?? false,
       tablePress: tables?.press ?? null,
       drawingAisles: tables?.drawingAisles ?? false,
       pressedTable: tables?.pressedTable ?? null,
@@ -16128,14 +16138,10 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...pose, layer: this.layers.activeLayer(), group };
   }
 
-  private withBuilderHere(
-    pose: TaggedPose,
-    builders: ReadonlyArray<ContributorRecordV2> | undefined,
-  ): TaggedPose {
-    if (!builders || pose.owner === undefined) return pose;
-    const { owner, ...unowned } = pose;
-    const builder = builders.find(({ id }) => id === owner);
-    return builder ? { ...unowned, owner: this.roster.adopt(builder) } : unowned;
+  private buildersHere({ builders, models }: GroupEdit): ReadonlyMap<number, number> | null {
+    if (!builders) return null;
+    const used = new Set(models.map(({ pose }) => pose.owner));
+    return this.roster.adopt(builders.filter(({ id }) => used.has(id)));
   }
 
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
@@ -16587,12 +16593,13 @@ export class Editor implements IEditor, IEditedWorld {
       placement: model.placement,
       to: null,
     }));
+    const builders = this.buildersHere(edit);
     const moves: PlacementRequest[] = edit.models.map((member, index) => {
       const to = placement.modelPoses[index];
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
       if (member.model) return { placement: member.model.placement, to };
       const layer = landed?.modelLayers[index];
-      const tagged = this.withBuilderHere(this.asNewPlacement(to, group), edit.builders);
+      const tagged = withBuilder(this.asNewPlacement(to, group), builders);
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
     const pins =
@@ -16728,7 +16735,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const unfinished =
       this.gesture !== null ||
-      this.queuedGroup !== null ||
+      this.clickQueued() ||
       this.railDragging ||
       (fillTool?.drafting === true && !fillTool.cancelled) ||
       (this.notes.view().noteTool?.draft ?? null) !== null;
