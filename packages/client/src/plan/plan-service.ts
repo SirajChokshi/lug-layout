@@ -1,6 +1,10 @@
+import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
+import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import {
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -50,6 +54,7 @@ import {
   type PlanContents,
   type PlanDelta,
   type PlanIssue,
+  type MmRect,
   type PlanRegion,
   type PlanAisle,
   type PlanRegionContext,
@@ -159,7 +164,7 @@ export type PlanPatch = Partial<
 > &
   Partial<Pick<PlanRegion["footprint"], "roomWidthMm" | "roomDepthMm">>;
 
-export type TableInput = Omit<PlanTable, "id" | "number" | "typeId">;
+export type TableInput = Omit<PlanTable, "id" | "number" | "typeId" | "owner">;
 export type TableTypeInput = Omit<TableType, "id">;
 export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
 
@@ -247,6 +252,7 @@ export interface IPlanService {
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
+  setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
@@ -425,7 +431,7 @@ function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanR
   const { aisles } = grown.footprint;
   const aisle: PlanAisle = {
     id: aisleId,
-    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    name: lowestFreeName(AISLE_NOUN, aisles),
     rect: mmRectFromWorld(grown, rect),
     side: DRAWN_AISLE_SIDE,
   };
@@ -513,12 +519,41 @@ function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue
   return words;
 }
 
+function farEdges(items: ReadonlyArray<{ readonly rect: MmRect }>) {
+  return {
+    width: Math.max(0, ...items.map(({ rect }) => rect.x + rect.width)),
+    depth: Math.max(0, ...items.map(({ rect }) => rect.z + rect.depth)),
+  };
+}
+
+function sizedByRooms(before: PlanRegion, edited: PlanRegion): PlanRegion {
+  const { rooms, tables, obstacles, aisles } = edited.footprint;
+  if (rooms.length === 0) return edited;
+  const walls = farEdges(before.footprint.rooms);
+  const holds = farEdges([...rooms, ...tables, ...obstacles, ...aisles]);
+  const { roomWidthMm, roomDepthMm } = edited.footprint;
+  return {
+    ...edited,
+    footprint: {
+      ...edited.footprint,
+      roomWidthMm:
+        walls.width === before.footprint.roomWidthMm
+          ? Math.min(roomWidthMm, holds.width)
+          : roomWidthMm,
+      roomDepthMm:
+        walls.depth === before.footprint.roomDepthMm
+          ? Math.min(roomDepthMm, holds.depth)
+          : roomDepthMm,
+    },
+  };
+}
+
 @injectable()
 export class PlanService implements IPlanService {
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
-  private readonly evaluation = new PlanEvaluation();
+  private readonly evaluation: PlanEvaluation;
   private realSetOf: RealSetLookup | null = null;
   private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
   private realSetsReadFor: RealSetLookup | null = null;
@@ -541,7 +576,17 @@ export class PlanService implements IPlanService {
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
 
-  constructor(@inject(SCENE_BACKEND) private readonly backend: ISceneBackend) {
+  private static runsJudged(service: PlanService): void {
+    service.evaluation.resetChanges();
+    if (service.evaluation.recountRuns()) service.afterChange(false);
+  }
+
+  constructor(
+    @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
+    @inject(LAYOUT_KERNEL_INSTALLER) layout: Pick<ILayoutKernelInstaller, "kernel">,
+  ) {
+    this.evaluation = new PlanEvaluation(layout);
+    runJudge.subscribe(this, PlanService.runsJudged);
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),
@@ -626,7 +671,11 @@ export class PlanService implements IPlanService {
 
   unmeasuredCount(planId: string): number {
     const index = this.indexOf(planId);
-    return this.evaluation.unchecked() ? 0 : this.evaluation.unmeasuredCount(index);
+    return this.evaluation.unchecked()
+      ? 0
+      : this.evaluation.unmeasuredCount(index) +
+          this.evaluation.pendingRuns() +
+          (runJudge.busy() ? 1 : 0);
   }
 
   customParts(planId: string): number {
@@ -1139,19 +1188,23 @@ export class PlanService implements IPlanService {
   updatePlan(planId: string, patch: PlanPatch): void {
     this.editRegion(
       planId,
-      (plan) => ({
-        ...plan,
-        name: patch.name ?? plan.name,
-        originChunkX: patch.originChunkX ?? plan.originChunkX,
-        originChunkZ: patch.originChunkZ ?? plan.originChunkZ,
-        maxOverhangMm: patch.maxOverhangMm ?? plan.maxOverhangMm,
-        maxReachMm: patch.maxReachMm ?? plan.maxReachMm,
-        footprint: {
-          ...plan.footprint,
-          roomWidthMm: patch.roomWidthMm ?? plan.footprint.roomWidthMm,
-          roomDepthMm: patch.roomDepthMm ?? plan.footprint.roomDepthMm,
-        },
-      }),
+      (plan) =>
+        regionAroundEach(
+          {
+            ...plan,
+            name: patch.name ?? plan.name,
+            originChunkX: patch.originChunkX ?? plan.originChunkX,
+            originChunkZ: patch.originChunkZ ?? plan.originChunkZ,
+            maxOverhangMm: patch.maxOverhangMm ?? plan.maxOverhangMm,
+            maxReachMm: patch.maxReachMm ?? plan.maxReachMm,
+            footprint: {
+              ...plan.footprint,
+              roomWidthMm: patch.roomWidthMm ?? plan.footprint.roomWidthMm,
+              roomDepthMm: patch.roomDepthMm ?? plan.footprint.roomDepthMm,
+            },
+          },
+          "rooms",
+        ),
       !onlyName(patch),
     );
   }
@@ -1298,6 +1351,24 @@ export class PlanService implements IPlanService {
     );
   }
 
+  setTableOwner(planId: string, tableId: string, owner: number | null): void {
+    this.editRegion(
+      planId,
+      (plan) => ({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: plan.footprint.tables.map((table) => {
+            if (table.id !== tableId) return table;
+            const { owner: _before, ...unowned } = table;
+            return owner === null ? unowned : { ...unowned, owner };
+          }),
+        },
+      }),
+      false,
+    );
+  }
+
   removeTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withoutTable(plan, tableId), true);
   }
@@ -1368,7 +1439,7 @@ export class PlanService implements IPlanService {
     const active = this.active;
     if (active === null) {
       const region = this.newRegion({
-        name: lowestFreePlanName(this.regions),
+        name: lowestFreeName(PLAN_NOUN, this.regions),
         roomWidthMm: 0,
         roomDepthMm: 0,
         originChunkX: chunkOf(rect.minX),
@@ -1461,7 +1532,8 @@ export class PlanService implements IPlanService {
       (plan) => {
         const venue: PlanVenue = plan.footprint;
         const footprint = { ...plan.footprint, [list]: next(venue[list]) };
-        return regionAroundEach({ ...plan, footprint }, "rooms");
+        const edited = regionAroundEach({ ...plan, footprint }, "rooms");
+        return list === "rooms" ? sizedByRooms(plan, edited) : edited;
       },
       geometry,
     );

@@ -1,8 +1,16 @@
 import { appendFileSync } from "node:fs";
-import { argv, env, exit, stderr, stdout } from "node:process";
+import { argv, env, stderr, stdout } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
 import { creditProblems } from "./attribution.ts";
-import { landBatch, passingBatch, type Candidate, type LeftOut } from "./batch.ts";
+import {
+  landBatch,
+  names,
+  passingBatch,
+  type Candidate,
+  type Keeps,
+  type LeftOut,
+  type MainBranch,
+} from "./batch.ts";
 import {
   changeBetween,
   commitsBetween,
@@ -12,14 +20,9 @@ import {
   mergedTree,
   REPO_ROOT,
 } from "./git.ts";
-import {
-  merge,
-  newestFinishedMainCheck,
-  openPullRequestOf,
-  pullRequest,
-  type MergeMethod,
-} from "./github.ts";
-import { groupTester, ownCheck, type Flake } from "./group.ts";
+import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
+import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
+import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
 import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
 
@@ -29,6 +32,7 @@ interface JobResult {
 }
 
 const MAIN = "main";
+const KEEP_COMMITS = "--keep-commits";
 const MAIN_COMMITS_READ = 30;
 const OWN_CHECK_LANES: ReadonlyArray<string> = ["lint"];
 const MAIN_POLL_MS = 60_000;
@@ -87,8 +91,11 @@ function lanesOf(change: Change): {
   readonly inGroup: ReadonlyArray<LaneJob>;
 } {
   const jobs = laneJobs(change);
-  if (env["GITHUB_EVENT_NAME"] !== "pull_request") return { here: jobs, inGroup: [] };
-  return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
+  if (env["GITHUB_EVENT_NAME"] === "pull_request") {
+    return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
+  }
+  const message = git("log", "-1", "--format=%B", "HEAD");
+  return { here: jobsToRunAgain(env["GITHUB_REF_NAME"] ?? "", message, jobs), inGroup: [] };
 }
 
 function planLanes(outputFile: string): void {
@@ -124,8 +131,8 @@ function check(needsJson: string): void {
     .filter(([, result, expected]) => result !== expected)
     .map(([job, result, expected]) => `${job}'s result is ${result}, not ${expected}`);
   refuseUnless(wrong.length === 0, wrong.join("\n"));
-  const names = jobs.map(({ name }) => name).join(", ") || "none";
-  stdout.write(`every job this run needs passed: ${names}\n`);
+  const passed = jobs.map(({ name }) => name).join(", ") || "none";
+  stdout.write(`every job this run needs passed: ${passed}\n`);
   if (inGroup.length > 0) {
     const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
     stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
@@ -138,19 +145,30 @@ interface Asked extends Candidate {
   readonly ownCheck: Promise<string>;
 }
 
-function asked(number: number, mainTip: string, stopped: AbortSignal): Asked | LeftOut {
+const NO_CHECK = Promise.resolve("refused before its check was read");
+
+function asked(
+  number: number,
+  mainTip: string,
+  stopped: AbortSignal,
+  failedCheck: string | undefined,
+): Asked | LeftOut {
   const pull = pullRequest(number);
-  if (pull.state !== "open" || pull.draft) return { number, why: "isn't open and ready" };
-  if (pull.base.ref !== MAIN) return { number, why: `targets ${pull.base.ref}, not ${MAIN}` };
+  if (pull.merged) return { number, why: "is merged already" };
   const head = pull.head.sha;
-  git("fetch", "--quiet", "origin", `refs/pull/${number}/head`);
-  if (git("rev-parse", "FETCH_HEAD") !== head) return { number, why: "was pushed to just now" };
+  refuseUnless(known(head), `the repository doesn't hold ${head}, the head of #${number}`);
+  const refusal = (why: string): Asked => {
+    return { number, head, title: pull.title, message: "", refused: why, ownCheck: NO_CHECK };
+  };
+  if (pull.state !== "open" || pull.draft) return refusal("isn't open and ready");
+  if (pull.base.ref !== MAIN) return refusal(`targets ${pull.base.ref}, not ${MAIN}`);
+  if (failedCheck !== undefined) return refusal(failedCheck);
   if (mergedTree(mainTip, head) === null) {
-    return { number, why: `conflicts with ${MAIN}; merge ${MAIN} into it and push` };
+    return refusal(`conflicts with ${MAIN}; merge ${MAIN} into it and push`);
   }
   const branchPoint = git("merge-base", mainTip, head);
   const credit = claudeCredit(branchPoint, head);
-  if (credit !== undefined) return { number, why: credit };
+  if (credit !== undefined) return refusal(credit);
   const message = commitsBetween(branchPoint, head)
     .toReversed()
     .map((commit) => commit.message)
@@ -193,36 +211,44 @@ async function ownFailures(
 async function land(
   numbers: ReadonlyArray<number>,
   fixesMain: boolean,
-  method: MergeMethod,
+  keeps: Keeps,
+  testOnly: boolean,
 ): Promise<void> {
   const leftOut: LeftOut[] = [];
   const flaky: Flake[] = [];
+  const failedChecks = new Map<number, string>();
   const stopped = new AbortController();
   let landed = 0;
   let waiting = numbers;
   try {
     while (waiting.length > 0) {
       const mainTip = fetched(MAIN);
-      const answers = waiting.map((number) => asked(number, mainTip, stopped.signal));
-      const ready = answers.filter((one): one is Asked => "head" in one);
+      git("fetch", "--quiet", "origin", ...waiting.map((number) => `refs/pull/${number}/head`));
+      const answers = waiting.map((number) =>
+        asked(number, mainTip, stopped.signal, failedChecks.get(number)),
+      );
+      const ready = answers.filter((one): one is Asked => "ownCheck" in one);
       leftOut.push(...answers.filter((one): one is LeftOut => "why" in one));
       const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
       try {
-        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes);
-        const refused = await ownFailures(group.landings, ready);
-        leftOut.push(...group.leftOut, ...refused);
+        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes, keeps);
+        leftOut.push(...group.leftOut);
         waiting = group.later.map(({ number }) => number);
+        if (testOnly) {
+          say(`passed together on ${mainTip}: ${names(group.landings)}`);
+          continue;
+        }
+        const refused = await ownFailures(group.landings, ready);
         if (refused.length > 0) {
-          const kept = group.landings.filter(({ number }) =>
-            refused.every((one) => one.number !== number),
-          );
-          waiting = [...kept.map(({ number }) => number), ...waiting];
+          for (const { number, why } of refused) failedChecks.set(number, why);
+          waiting = [...group.landings.map(({ number }) => number), ...waiting];
           continue;
         }
         if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
-        const branch = {
+        const branch: MainBranch = {
           tip: () => fetched(MAIN),
-          merge: ({ number, head, title, message }: Candidate) =>
+          mergedTree: ({ number, head }, tip) => mergeGitHubWouldMake(number, head, tip),
+          merge: ({ number, head, title, message, method }) =>
             merge(number, head, method, title, message),
         };
         await landBatch(REPO_ROOT, mainTip, group.landings, branch, ({ number }, commit) => {
@@ -243,6 +269,15 @@ async function land(
   refuseUnless(leftOut.length === 0, `landed ${landed} of ${numbers.length}`);
 }
 
+function keepsCommits(args: ReadonlyArray<string>): Keeps {
+  if (args.includes(KEEP_COMMITS)) return () => true;
+  const named = args
+    .filter((arg) => arg.startsWith(`${KEEP_COMMITS}=`))
+    .flatMap((arg) => arg.slice(KEEP_COMMITS.length + 1).split(","))
+    .map(Number);
+  return (number) => named.includes(number);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = argv.slice(2);
   if (command === "run") return run();
@@ -251,11 +286,11 @@ async function main(): Promise<void> {
   if (command === "check") return check(env["NEEDS"] ?? "{}");
   const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
   if (command === "land" && numbers.length > 0) {
-    const method = args.includes("--keep-commits") ? "merge" : "squash";
-    return land([...new Set(numbers)], args.includes("--fixes-main"), method);
+    const testOnly = args.includes("--test-only");
+    return land([...new Set(numbers)], args.includes("--fixes-main"), keepsCommits(args), testOnly);
   }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits]",
+    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
   );
 }
 
@@ -263,5 +298,5 @@ try {
   await main();
 } catch (error) {
   stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  exit(1);
+  process.exitCode = 1;
 }

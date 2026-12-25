@@ -6,6 +6,7 @@ import {
   OWNED_PARTS,
   PLAN_SERVICE,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -13,6 +14,8 @@ import { afterEach, expect, it } from "vitest";
 import { BomPanel } from "./bom-panel.tsx";
 
 afterEach(cleanup);
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -23,6 +26,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
