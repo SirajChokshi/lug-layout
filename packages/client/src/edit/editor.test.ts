@@ -15921,7 +15921,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   editor.redo(0);
   const redoRefused = outcome();
 
-  const refusal = `${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`;
+  const refusal = `${LOCOMOTIVE_NAME} stands on this track · move it off to unlock this track`;
   expect({ thrown, clicked, trainLifted, undoRefused, undone, redoRefused }).toEqual({
     thrown: { lever: "branching", undoDepth: 4, redoDepth: 0, refusal: null, refusals: 0 },
     clicked: { lever: "branching", undoDepth: 5, redoDepth: 0, refusal, refusals: 1 },
@@ -22373,8 +22373,9 @@ const MY_CAPPED_BRICK = moduleFile("my-capped-brick.ldr", [
 const MY_TRACK_CONTAINER_AT = [320, 320] as const;
 const OVER_ITS_TRACK_END = [40, 320] as const;
 const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
+const AWAY_FROM_ITS_TRACK = [-1280, -1280] as const;
 
-it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
+it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails, naming the caboose by the name the builder gave it", async () => {
   const { editor, backend, catalog, frame } = await startEditor(
     [CABOOSE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -22396,6 +22397,9 @@ it("my own capped brick held over the end of my own track-container module's tra
   editor.setPlacementMode("precise");
   const heldOverTheTrackEnd = async () => {
     await chosen(editor, held);
+    backend.aim(...AWAY_FROM_ITS_TRACK);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
     backend.aim(...OVER_ITS_TRACK_END);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
@@ -22409,14 +22413,17 @@ it("my own capped brick held over the end of my own track-container module's tra
   await place(CABOOSE, ...CABOOSE_ON_ITS_TRACK);
   const standing = editor.snapshot().trains.map(({ label }) => label);
   const trainOnTheTrack = await heldOverTheTrackEnd();
+  editor.renameTrain(0, "Night Mail", 0);
+  const namedTrainOnTheTrack = await heldOverTheTrackEnd();
 
-  expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
+  expect({ emptyTrack, standing, trainOnTheTrack, namedTrainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
     trainOnTheTrack: {
       lifts: [],
-      refusal: "10014-1 Caboose (2001) stands on this track",
+      refusal: `${CABOOSE_NAME} stands on this track`,
     },
+    namedTrainOnTheTrack: { lifts: [], refusal: "Night Mail stands on this track" },
   });
 }, 120_000);
 
@@ -33070,7 +33077,7 @@ it("lays a switch clicked in the library on the end drawn from a user's own trac
   });
 }, 120_000);
 
-it("drops a held switch into the straights laid off a user's own track model in place of two of them, still joined to the model's track, as one undo step, and never lifts the model's own track or track a train stands on", async () => {
+it("drops a held switch into the straights laid off a user's own track model in place of two of them, still joined to the model's track, as one undo step, and never lifts the model's own track or track a train stands on, naming the train as the builder named it", async () => {
   const { editor, backend, catalog, at } = await runsOffUsersSwitch();
   const laid = editor.dump().laidTrack;
   const ends = editor.dump().trackEnds;
@@ -33091,6 +33098,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   const onModel = holdAndClick(editor, backend, RIGHT_SWITCH, at.carrier);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await placer(editor, backend)(LOCOMOTIVE, 0, at.apart[1]);
+  editor.renameTrain(0, "Santa Fe", 0);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
   expect(hud.detail).toBe("replaces 2 pieces · 1 end open");
@@ -33103,7 +33111,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   expect(onModel).toMatchObject({ refusedClicks: refusedBefore + 1, pieces: laid.length });
   expect(underTrain).toEqual({
     refusedClicks: refusedBefore + 2,
-    reason: `Train Track 9V Switch Right Straight: ${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`,
+    reason: `Train Track 9V Switch Right Straight: Santa Fe stands on this track · move it off to unlock this track`,
     pieces: laid.length,
   });
 }, 120_000);

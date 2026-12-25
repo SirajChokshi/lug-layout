@@ -24,6 +24,7 @@ import {
 } from "@brr/math";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { trainLabel } from "../catalog/model-label.ts";
 import type {
   CatalogColorView,
   CatalogItemView,
@@ -1578,10 +1579,11 @@ export class TrackEditSession implements ITrackEditSession {
   private trainOn(piece: number): string | null {
     const standing = this.railYard.standingOn(piece);
     if (!standing) return null;
-    const refId = standing.pose.refId;
-    const holder = this.catalog.placeables()[refId];
-    if (!holder) throw new Error(`no catalog item has ref id ${refId}`);
-    return holder.label;
+    return trainLabel(standing.pose, (refId) => {
+      const vehicle = this.catalog.placeables()[refId];
+      if (!vehicle) throw new Error(`no catalog item has ref id ${refId}`);
+      return vehicle.label;
+    });
   }
 
   private lockedOn(piece: number): TrackBlock | null {

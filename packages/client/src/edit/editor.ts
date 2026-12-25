@@ -687,7 +687,7 @@ import {
   type VehicleFootprint,
 } from "../trains/rail-yard.ts";
 import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
-import { consistLabel } from "../catalog/model-label.ts";
+import { consistLabel, trainLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
@@ -8912,7 +8912,7 @@ export class Editor implements IEditor, IEditedWorld {
     const laid = this.trackWorld.pieceCount;
     for (let p = laid + range[0]; p < laid + range[1]; p++) {
       const standing = this.railYard.standingOn(p);
-      if (standing) return this.catalog.placeables()[standing.pose.refId]?.label ?? "A train";
+      if (standing) return this.trainLabelOf(standing.pose);
     }
     return null;
   }
@@ -12159,8 +12159,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trainLabelOf(pose: ConsistPose): string {
-    if (pose.name !== undefined) return pose.name;
-    return consistLabel(vehicleRefs(pose).map((ref) => this.placeableAt(ref).label));
+    return trainLabel(pose, (refId) => this.placeableAt(refId).label);
   }
 
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
