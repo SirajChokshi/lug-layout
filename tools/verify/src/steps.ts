@@ -601,11 +601,11 @@ export function leftBy(
     .map(({ name }) => name);
 }
 
-export function leftToMain(scope: Scope, whole = false): ReadonlyArray<string> {
-  const run: Change = { base: "", files: [], specs: [], scope, whole };
+export function leftToMain(scope: Scope, groupRun = false): ReadonlyArray<string> {
+  const run: Change = { base: "", files: [], specs: [], scope, whole: groupRun };
   const dealt = new Set(laneJobs(run).map(({ lane }) => lane));
   const planned = stepsFor(run)
-    .filter(({ lane }) => whole && lane !== null && dealt.has(lane))
+    .filter(({ lane }) => groupRun && lane !== null && dealt.has(lane))
     .map(({ id }) => id);
   return leftBy(MAIN_ONLY, scope, new Set(planned));
 }

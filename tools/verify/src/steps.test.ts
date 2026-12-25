@@ -89,6 +89,10 @@ function shardsOf(lane: string, scope: Scope = EVERYTHING): ReadonlyArray<string
     .map(({ shard }) => shard);
 }
 
+function counted(count: number): ReadonlyArray<string> {
+  return Array.from({ length: count }, (_, at) => `${at + 1}/${count}`);
+}
+
 function clientCommand(file: string): string | undefined {
   return stepsFor({
     base: "base",
@@ -182,11 +186,8 @@ describe("the steps a change needs", () => {
     const planned = groupCommands(EVERYTHING);
     for (const job of MAIN_JOBS) {
       const commands = mainCommands(job);
-      expect(commands.length, job).toBeGreaterThan(0);
-      expect(
-        commands.filter((command) => !planned.includes(command)),
-        job,
-      ).toEqual([]);
+      expect(commands.length).toBeGreaterThan(0);
+      expect(commands.filter((command) => !planned.includes(command))).toEqual([]);
     }
     expect(mainCommands("verify")).toHaveLength(29);
     expect(mainCommands("library-connectors")).toHaveLength(5);
@@ -206,8 +207,6 @@ describe("the steps a change needs", () => {
   });
 
   it("deal a landing group's sharded commands to shards 1 to n of n, each once, and the held-out and connector parts to a job each", () => {
-    const counted = (count: number) =>
-      Array.from({ length: count }, (_, at) => `${at + 1}/${count}`);
     expect(shardsOf("all-client")).toEqual(counted(12));
     expect(shardsOf("all-browser")).toEqual(counted(24));
     expect(shardsOf("compile-parity")).toEqual(counted(6));
@@ -225,7 +224,7 @@ describe("the steps a change needs", () => {
       "seats",
     ]);
     for (const lane of ["held-out-builds", "held-out-trains", "connector-seats", "bake-drive"]) {
-      expect(shardsOf(lane), lane).toEqual([""]);
+      expect(shardsOf(lane)).toEqual([""]);
     }
   });
 
@@ -233,7 +232,7 @@ describe("the steps a change needs", () => {
     const jobs = laneJobs(group(EVERYTHING));
     const setup = (lane: string) => jobs.find((job) => job.lane === lane);
     for (const lane of ["all-browser", "bake-drive"]) {
-      expect(setup(lane), lane).toMatchObject({
+      expect(setup(lane)).toMatchObject({
         early: false,
         rust: true,
         bake: true,
@@ -241,7 +240,7 @@ describe("the steps a change needs", () => {
       });
     }
     for (const lane of ["held-out-builds", "held-out-trains"]) {
-      expect(setup(lane), lane).toMatchObject({
+      expect(setup(lane)).toMatchObject({
         early: false,
         rust: true,
         bake: true,
@@ -249,7 +248,7 @@ describe("the steps a change needs", () => {
       });
     }
     for (const lane of ["compile-parity", "track-parity"]) {
-      expect(setup(lane), lane).toMatchObject({
+      expect(setup(lane)).toMatchObject({
         rust: true,
         bake: true,
         catalog: "library-bake-inputs",

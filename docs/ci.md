@@ -5,7 +5,7 @@ A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run
 | | Where | What |
 | --- | --- | --- |
 | Pull request | `pr.yml` | the `lint` lane, and no commit crediting Claude |
-| Landing group | `pr.yml`, on a push to `land-group/…` | every step the group's changed files need, in `tools/verify/src/steps.ts`, on the group stacked on `main` |
+| Landing group | `pr.yml`, on a push to `land-group/…` | everything `main`'s run would test for the group's change, as lanes planned in `tools/verify/src/steps.ts`, on the group stacked on `main` |
 | Your machine | `pnpm verify` | a PR's landing steps one after another, when you want them before pushing |
 | `main`, nightly | `ci.yml` | the full suite, unless a landing group's run already passed on exactly the same files |
 
@@ -42,7 +42,26 @@ Every part restores the Rust cache `v0-rust-verify-…` and none saves it, becau
 
 ## What waits for `main`
 
-A landing group runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
+Nothing waits for `main` once a landing group's run has passed. For the group's change, `main`'s tip to the stacked files, a push to `land-group/…` runs every command the `verify`, `client-tests`, `e2e`, `held-out`, `library-connectors`, `library-bake`, `compile-parity` and `track-geometry-parity` jobs of `ci.yml` run, under the same scope flags (`tools/asset-pipeline/src/run-scope`), and `leftToMain` in `steps.ts` is empty for it whatever the change. `steps.test.ts` reads `ci.yml` and fails when a command of one of those jobs is in no lane, when a shard is missing or dealt twice, or when a scope leaves a check to `main`.
+
+| Lane | Runs | `ci.yml` job |
+| --- | --- | --- |
+| `lint`, `rust-lints`, `rust-compiler`, `rust-crates`, `prove`, `pipeline`, `build` | as for any change, with `check:infra`, `starter-inputs verify` and `shadow-library:check` always | `verify` |
+| `wire-corpus` | the wire corpus and `pnpm test:wasm` | `verify` (`wasm`) |
+| `parity` | `part-faces-parity`, `pnpm pins-parity` | `verify` |
+| `models` | `test:bundle-models`, `bench:plan-sync probe` | `verify` (`code`) |
+| `all-packages` | every package's tests but the client's | `verify` (`tests`) |
+| `all-client` 1 to 12 | the whole client suite, by `TEST_SHARD` | `client-tests` |
+| `all-browser` 1 to 24 | `pnpm turbo run e2e`, every spec on lavapipe, by `E2E_SHARD` | `e2e` |
+| `bake-drive` | `pnpm turbo run e2e:library-bake` | `e2e` (shard 2) |
+| `held-out-builds`, `held-out-trains` | `HELD_OUT_PART` of the held-out run | `held-out` |
+| `connector-records`, `connector-end-faces`, `connector-seats` | `library-connectors --check --only` its phases, the shadow patches, `pnpm glyph-parity` | `library-connectors` |
+| `library-bake` | `library-bake --check` and the wheelset rides parity | `library-bake` |
+| `compile-parity` 1 to 6, `track-parity` 1 to 6 | the sweeps, by `--shard "$LANE_SHARD"` | `compile-parity`, `track-geometry-parity` |
+
+A lane's matrix flags give it what the job sets up: `rust` the toolchain and `main`'s Rust cache, `bake` the pinned library bake, `vulkan` lavapipe, `catalog` the `.cache/catalog` entry `main` saved under that key prefix, `records` the checked connector records and `heldOut` the held-out corpus. The last three are restores of caches only `main` saves, and the commands download or compute what a miss leaves out. A group's run never reuses `main`'s recorded pass of a WASM parity sweep; it runs the sweep.
+
+A pull request's own `check` is unchanged: it runs the `lint` lane and the commit rules, and its log lists what it left to the group's run and, as a narrow plan would, to `main`. `pnpm verify` on your own machine plans narrowly too: the client tests the files reach, the tests of the packages they reach, and the core browser tests with any spec they edit.
 
 Two kinds of change keep more before merging. Code that reads or writes saved layouts runs the whole client suite and the saving browser specs, and the deploy runs its browser specs (`SAVED_LAYOUTS` and `DEPLOY` in `steps.ts`).
 
@@ -68,7 +87,7 @@ It squashes each PR. For a PR that combines separate changes, `--keep-commits` l
 
 A group's last merge leaves `main` holding byte for byte the files the group's run tested. So a push run of `ci.yml` on `main` first asks `node tools/verify/src/cli.ts tested` (`tools/verify/src/tested.ts`), and tests nothing in two cases:
 
-- **Already tested.** One run of `pr.yml` passed on the same git tree as the commit: a `push` to a `land-group/…` branch, finished `success`, on its first attempt, so nothing in it failed and was run again. `check` is then green, and the run's summary links that run and names the tree. This also needs the planner to leave nothing to `main` for any change (`leftToMain` in `steps.ts` empty when every scope is set); while a group's run leaves any test to `main`, `main` runs everything.
+- **Already tested.** One run of `pr.yml` passed on the same git tree as the commit: a `push` to a `land-group/…` branch, finished `success`, on its first attempt, so nothing in it failed and was run again. `check` is then green, and the run's summary links that run and names the tree. This also needs the planner to leave nothing to `main` in a group's run for any change: `tested` asks `leftByAGroupRun` in `steps.ts`, which plans a group's run for every combination of scope flags and names each check whose covering steps the plan lacks. It names none today, so the skip is on; a check added to `MAIN_ONLY` without steps that cover it turns it off again, and `main` runs everything.
 - **Superseded.** The commit isn't `main`'s tip any more, because the lander merged the next PR of the group, and the tip has a run of its own that will give a verdict. This run then gives none: its `check` is skipped, neither green nor red, and `pnpm land` reads `main`'s health from the tip's run. Before it tests a commit that is still the tip, the run reads the tip five times over 20 seconds, so the lander has time to merge the next PR.
 
 Anything else tests everything: a tree no group's run passed on, a run that passed only on a second attempt, a lookup that fails or times out (the step has three minutes and may fail without failing the job), a tip that can't be read, or a tip with no run. The nightly run and a run started by hand never ask.
