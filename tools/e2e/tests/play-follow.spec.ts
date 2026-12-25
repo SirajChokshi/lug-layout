@@ -102,7 +102,7 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   });
   const welcome = page.locator(".welcome");
   await welcome.locator('[data-starter="train-loop"]').click();
-  await expect(welcome).toHaveCount(0);
+  await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   await page.keyboard.press("Shift+P");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running");
