@@ -58,7 +58,6 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
@@ -130,6 +129,8 @@ function freshNote({ noteTool }: Pick<EditorSnapshot, "noteTool">): string | nul
   const selected = noteTool?.selected;
   return selected?.fresh === true ? selected.id : null;
 }
+
+const PARTS_LIST_HEADINGS: ReadonlyArray<string> = ["Parts list"];
 
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
@@ -473,7 +474,7 @@ function EditorShell({
   );
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
-  const [deferred, retryDeferred] = useDeferredPanels();
+  const [deferred, retryDeferred] = useDeferredPanels(snapshot.status === "loading");
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -804,18 +805,25 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
-          {snapshot.status === "ready" && (
-            <BomPanel
-              service={bomService}
-              ownedParts={ownedParts}
-              source={editor}
-              roster={roster}
-              selectionLabel={selectionLabel(snapshot.selection)}
-              plans={plans}
-              thumbnails={palette.thumbnails}
-              defaultOpen={mode === "plan"}
-            />
-          )}
+          {snapshot.status === "ready" &&
+            (deferred.status === "loaded" ? (
+              <deferred.panels.BomPanel
+                service={bomService}
+                ownedParts={ownedParts}
+                source={editor}
+                roster={roster}
+                selectionLabel={selectionLabel(snapshot.selection)}
+                plans={plans}
+                thumbnails={palette.thumbnails}
+                defaultOpen={mode === "plan"}
+              />
+            ) : (
+              <DeferredPanelsFallback
+                headings={PARTS_LIST_HEADINGS}
+                status={deferred.status}
+                onRetry={retryDeferred}
+              />
+            ))}
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>

@@ -75,24 +75,18 @@ function wrapperOf(section: ModelCredit["sections"][number] | undefined) {
 }
 
 function moduleIdentity(credit: ModelCredit): ModuleIdentity {
-  const wrapper = credit.sections[0];
-  const wrapped = wrapperOf(wrapper);
-  if (wrapped !== undefined) {
-    let depth = 1;
-    let source = wrapped["source"] ?? credit.name;
-    const shift: [number, number, number] = [
-      Number(wrapped["x"]),
-      Number(wrapped["y"]),
-      Number(wrapped["z"]),
-    ];
-    for (let inner = wrapperOf(credit.sections[depth]); inner !== undefined;) {
-      source = inner["source"] ?? source;
-      shift[0] += Number(inner["x"]);
-      shift[1] += Number(inner["y"]);
-      shift[2] += Number(inner["z"]);
-      depth++;
-      inner = wrapperOf(credit.sections[depth]);
-    }
+  let depth = 0;
+  let source = credit.name;
+  const shift: [number, number, number] = [0, 0, 0];
+  for (let wrapped = wrapperOf(credit.sections[depth]); wrapped !== undefined;) {
+    source = wrapped["source"] ?? source;
+    shift[0] += Number(wrapped["x"]);
+    shift[1] += Number(wrapped["y"]);
+    shift[2] += Number(wrapped["z"]);
+    depth++;
+    wrapped = wrapperOf(credit.sections[depth]);
+  }
+  if (depth > 0) {
     const inner = credit.sections[depth];
     return {
       name: source,
@@ -101,7 +95,8 @@ function moduleIdentity(credit: ModelCredit): ModuleIdentity {
       shift,
     };
   }
-  const main = credit.sections.find((section) => section.name === credit.name) ?? wrapper;
+  const main =
+    credit.sections.find((section) => section.name === credit.name) ?? credit.sections[0];
   return {
     name: credit.name,
     title: main?.title.trim() ?? "",
