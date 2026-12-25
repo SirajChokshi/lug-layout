@@ -50,12 +50,6 @@ export async function withRunDirectory<T>(
   await removeAbandoned(parent, (entry) =>
     entry.startsWith(name) ? ownerPid(entry.slice(name.length)) : null,
   );
-  if (name.endsWith(PREFIX_SEPARATOR)) {
-    await rm(join(parent, name.slice(0, -PREFIX_SEPARATOR.length)), {
-      recursive: true,
-      force: true,
-    });
-  }
   const directory = await mkdtemp(`${prefix}${process.pid}${PREFIX_SEPARATOR}`);
   try {
     return await use(directory);

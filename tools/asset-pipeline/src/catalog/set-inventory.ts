@@ -22,17 +22,6 @@ export interface SetInventory {
 
 type MutableParts = Map<string, Map<number, InventoryCount>>;
 
-function groupBy(rows: ReadonlyArray<CsvRecord>, column: string): Map<string, CsvRecord[]> {
-  const grouped = new Map<string, CsvRecord[]>();
-  for (const row of rows) {
-    const key = row[column] ?? "";
-    const list = grouped.get(key) ?? [];
-    list.push(row);
-    grouped.set(key, list);
-  }
-  return grouped;
-}
-
 function rowText(row: CsvRecord): string {
   return [
     row["inventory_id"],
@@ -47,9 +36,9 @@ export function reachedInventories(
   sets: Iterable<string>,
   tables: Omit<InventoryTables, "inventoryParts">,
 ): ReadonlySet<string> {
-  const versions = groupBy(tables.inventories, "set_num");
-  const minifigs = groupBy(tables.inventoryMinifigs, "inventory_id");
-  const inner = groupBy(tables.inventorySets, "inventory_id");
+  const versions = Map.groupBy(tables.inventories, (row) => row["set_num"] ?? "");
+  const minifigs = Map.groupBy(tables.inventoryMinifigs, (row) => row["inventory_id"] ?? "");
+  const inner = Map.groupBy(tables.inventorySets, (row) => row["inventory_id"] ?? "");
   const firstVersion = (set: string): string | undefined =>
     (versions.get(set) ?? [])
       .toSorted((a, b) => Number(a["version"]) - Number(b["version"]))
@@ -73,10 +62,10 @@ export class SetInventories {
   private readonly sets: Map<string, CsvRecord[]>;
 
   constructor(tables: InventoryTables) {
-    this.versions = groupBy(tables.inventories, "set_num");
-    this.parts = groupBy(tables.inventoryParts, "inventory_id");
-    this.minifigs = groupBy(tables.inventoryMinifigs, "inventory_id");
-    this.sets = groupBy(tables.inventorySets, "inventory_id");
+    this.versions = Map.groupBy(tables.inventories, (row) => row["set_num"] ?? "");
+    this.parts = Map.groupBy(tables.inventoryParts, (row) => row["inventory_id"] ?? "");
+    this.minifigs = Map.groupBy(tables.inventoryMinifigs, (row) => row["inventory_id"] ?? "");
+    this.sets = Map.groupBy(tables.inventorySets, (row) => row["inventory_id"] ?? "");
   }
 
   setInventory(set: string): SetInventory | null {

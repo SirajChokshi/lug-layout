@@ -55,14 +55,13 @@ function runOfChild(prefix: string, ending: ChildEnding) {
   );
 }
 
-it("removes the build directory of a run that was killed and the old shared one, keeps a running run's, and removes its own when done", async () => {
+it("removes the build directory of a run that was killed, keeps a running run's, and removes its own when done", async () => {
   const parent = await mkdtemp(join(tmpdir(), "run-directory-"));
   cleanups.push(() => rm(parent, { recursive: true, force: true }));
   const prefix = join(parent, "build-");
   const running = await runOfChild(prefix, "running");
   cleanups.push(() => running.stop());
   const killed = await runOfChild(prefix, "killed");
-  await mkdir(join(parent, "build"));
   const before = (await readdir(parent)).toSorted();
 
   const during = await withRunDirectory(prefix, async (own) => ({
@@ -75,7 +74,7 @@ it("removes the build directory of a run that was killed and the old shared one,
     during: during.entries,
     after: await readdir(parent),
   }).toEqual({
-    before: ["build", basename(killed.path), basename(running.path)].toSorted(),
+    before: [basename(killed.path), basename(running.path)].toSorted(),
     during: [during.own, basename(running.path)].toSorted(),
     after: [basename(running.path)],
   });

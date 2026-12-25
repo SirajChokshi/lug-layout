@@ -15,6 +15,7 @@ const MOVED_PREFIX = "~Moved to ";
 const OBSOLETE_PREFIX = "~";
 const OBSOLETE_TITLE_SUFFIX = /\s*\(Obsolete\)\s*$/u;
 const OBSOLETE_CATEGORY = "Obsolete";
+const NON_CANONICAL_TITLE = /^[=~_]/u;
 const LEADING_NUMBER = /^\d+/u;
 const VARIANT_LETTER = /^[a-z]$/u;
 const MIN_AGREEING_VARIANTS = 2;
@@ -112,7 +113,7 @@ function sortedUnique<T extends string | number>(values: Iterable<T>): T[] {
   return [...new Set(values)].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
   if (list) list.push(value);
   else map.set(key, [value]);
@@ -220,7 +221,6 @@ function isUnresolved(part: CrosswalkPart): boolean {
     part.bricklink === null &&
     part.components === undefined &&
     part.rebrickableAlternatives === undefined &&
-    part.bricklinkAlternatives === undefined &&
     part.rejectedAssemblyIds === undefined
   );
 }
@@ -245,7 +245,7 @@ class PartResolver {
       for (const bricklink of part.b) pushTo(this.rebrickableByBrickLink, bricklink, part.r);
     }
     for (const [id, facts] of inputs.ldrawParts) {
-      if (fileKind(facts) !== "canonical") continue;
+      if (!isCanonical(facts)) continue;
       const key = replacementKey(id, facts.title);
       if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
       if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
@@ -457,17 +457,8 @@ function deriveColors(inputs: CrosswalkInputs): Record<string, CrosswalkColor> {
   return colors;
 }
 
-type LdrawFileKind = "canonical" | "alias" | "obsolete" | "physical-colour";
-
-const FILE_KIND_PREFIXES: ReadonlyArray<readonly [string, LdrawFileKind]> = [
-  ["=", "alias"],
-  ["~", "obsolete"],
-  ["_", "physical-colour"],
-];
-
-function fileKind(facts: LdrawPartFacts | undefined): LdrawFileKind {
-  const title = facts?.title ?? "";
-  return FILE_KIND_PREFIXES.find(([prefix]) => title.startsWith(prefix))?.[1] ?? "canonical";
+function isCanonical(facts: LdrawPartFacts | undefined): boolean {
+  return !NON_CANONICAL_TITLE.test(facts?.title ?? "");
 }
 
 export function canonicalTarget(
@@ -520,7 +511,7 @@ function reverseBrickLinkParts(
   const variants: Record<string, string[]> = {};
   for (const bricklink of sortedUnique(reverse.keys())) {
     const ids = sortedUnique(reverse.get(bricklink) ?? []);
-    const canonical = ids.filter((id) => fileKind(inputs.ldrawParts.get(id)) === "canonical");
+    const canonical = ids.filter((id) => isCanonical(inputs.ldrawParts.get(id)));
     const others = ids.filter((id) => !canonical.includes(id));
     const chosen = canonical.length > 0 ? canonical : others;
     candidates[bricklink] = chosen.map((id) => LDRAW_NAMESPACE + id);
@@ -594,14 +585,9 @@ export function deriveCrosswalk(
   const reverse = reverseBrickLinkParts(inputs, assemblyIds);
   const stickerSheetColor = sheetColor(Object.values(parts), inputs);
   const sheets = Object.values(parts).filter((part) => part.stickerSheet === true).length;
-  if (
-    sheets > 0 &&
-    (stickerSheetColor === null ||
-      stickerSheetColor.rebrickable === null ||
-      stickerSheetColor.bricklink === null)
-  ) {
+  if (sheets > 0 && (stickerSheetColor === null || stickerSheetColor.bricklink === null)) {
     throw new Error(
-      `${sheets} parts are marked as sticker sheets, but the pinned inventories give no sheet colour for ${stickerSheetColor === null ? "either catalog" : stickerSheetColor.rebrickable === null ? "Rebrickable" : "BrickLink"}`,
+      `${sheets} parts are marked as sticker sheets, but the pinned inventories give no sheet colour for ${stickerSheetColor === null ? "either catalog" : "BrickLink"}`,
     );
   }
   return {

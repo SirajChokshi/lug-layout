@@ -113,8 +113,8 @@ export async function readPartCategories(
   lock: CatalogLock,
   catalogRoot: string,
 ): Promise<ReadonlyMap<string, string>> {
-  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
-  return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
+  const parts = await readRebrickableParts(lock, catalogRoot);
+  return new Map(parts.map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
 }
 
 export async function readInventoryTables(

@@ -371,6 +371,19 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
       const context = { use, rebrickablePart, rebrickableColor, inventory, uses };
       const prefix = `Set ${model.set}'s Rebrickable inventory ${inventory.id} (version ${inventory.version})`;
       const neverText = `The file has ${use.part} in ${colorName(crosswalk, use.color)} (LDraw ${use.color}, Rebrickable ${rebrickableColor}) ×${use.quantity}, which Rebrickable lists in no set or element`;
+      const addDrafts = (edit: ErratumDraft["edit"], evidence: ErratumDraft["evidence"]): void => {
+        for (const { line, text } of use.lines) {
+          drafts.push({
+            model: model.name,
+            file: model.file,
+            sha256: model.sha256,
+            line,
+            from: text,
+            edit,
+            evidence,
+          });
+        }
+      };
       const colour = colourTarget(context, crosswalk);
       if (colour.kind === "found") {
         const { rebrickable, ldraw, count } = colour.target;
@@ -381,27 +394,20 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
           use.quantity,
         );
         const summary = `${prefix} ${basis}, in ${rowsText(count)}. ${neverText}, so this line takes LDraw ${ldraw}.`;
-        for (const { line, text } of use.lines) {
-          drafts.push({
-            model: model.name,
-            file: model.file,
-            sha256: model.sha256,
-            line,
-            from: text,
-            edit: { color: ldraw },
-            evidence: {
-              kind: "inventory-colour",
-              set: model.set,
-              inventory: { id: inventory.id, version: inventory.version },
-              part: rebrickablePart,
-              fromColor: rebrickableColor,
-              toColor: rebrickable,
-              quantity: use.quantity,
-              rows: count.rows,
-              summary,
-            },
-          });
-        }
+        addDrafts(
+          { color: ldraw },
+          {
+            kind: "inventory-colour",
+            set: model.set,
+            inventory: { id: inventory.id, version: inventory.version },
+            part: rebrickablePart,
+            fromColor: rebrickableColor,
+            toColor: rebrickable,
+            quantity: use.quantity,
+            rows: count.rows,
+            summary,
+          },
+        );
         continue;
       }
       const part = partTarget(context, inputs, relations);
@@ -411,28 +417,21 @@ export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata 
       }
       const { rebrickable, ldraw, relation, count } = part.target;
       const summary = `${prefix} lists ${rebrickable} ${use.quantity} times in ${colorName(crosswalk, use.color)} beyond what the file already has, in ${rowsText(count)}, and no other part a file part of this colour could stand for. ${neverText}. ${ldraw} is its ${RELATION_TEXT[relation]}, so this line places ${ldraw}.`;
-      for (const { line, text } of use.lines) {
-        drafts.push({
-          model: model.name,
-          file: model.file,
-          sha256: model.sha256,
-          line,
-          from: text,
-          edit: { part: ldraw },
-          evidence: {
-            kind: "inventory-part",
-            set: model.set,
-            inventory: { id: inventory.id, version: inventory.version },
-            fromPart: rebrickablePart,
-            toPart: rebrickable,
-            color: rebrickableColor,
-            relation,
-            quantity: use.quantity,
-            rows: count.rows,
-            summary,
-          },
-        });
-      }
+      addDrafts(
+        { part: ldraw },
+        {
+          kind: "inventory-part",
+          set: model.set,
+          inventory: { id: inventory.id, version: inventory.version },
+          fromPart: rebrickablePart,
+          toPart: rebrickable,
+          color: rebrickableColor,
+          relation,
+          quantity: use.quantity,
+          rows: count.rows,
+          summary,
+        },
+      );
     }
   }
   return { drafts, skipped };

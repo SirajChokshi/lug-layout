@@ -6,6 +6,7 @@ import type { CsvRecord } from "./csv.ts";
 import {
   expandsToComponents,
   LDRAW_NAMESPACE,
+  pushTo,
   type ApiColor,
   type LdrawPartFacts,
 } from "./crosswalk.ts";
@@ -82,10 +83,6 @@ type Found = AssemblyComposition | ReportedAssembly | null;
 
 function ldrawPartFile(id: string): string {
   return `parts/${id}.dat`;
-}
-
-function pushTo<K, T>(map: Map<K, T[]>, key: K, value: T): void {
-  map.set(key, [...(map.get(key) ?? []), value]);
 }
 
 function aggregated(

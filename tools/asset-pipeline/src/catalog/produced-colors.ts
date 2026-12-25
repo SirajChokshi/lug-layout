@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
+import { parseCsv } from "./csv.ts";
 
 export interface RebrickableExportFile {
   readonly file: string;
@@ -51,14 +52,6 @@ export async function verifiedText(
   return gunzipSync(bytes).toString("utf8");
 }
 
-function csvRows(text: string): ReadonlyArray<ReadonlyArray<string>> {
-  return text
-    .split("\n")
-    .slice(1)
-    .filter((line) => line.length > 0)
-    .map((line) => line.split(","));
-}
-
 export function comparableColorName(name: string): string {
   return name
     .toLowerCase()
@@ -79,12 +72,12 @@ export interface ProducedColorInputs {
 
 export function producedColors(inputs: ProducedColorInputs): ProducedColorReport {
   const rebrickableNames = new Map<number, string>();
-  for (const [id, name] of csvRows(inputs.colorsCsv)) {
+  for (const [id, name] of parseCsv(inputs.colorsCsv).slice(1)) {
     if (id !== undefined && name !== undefined) rebrickableNames.set(Number(id), name);
   }
   const ldraw = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
   const elementsByPart = new Map<string, Map<number, string[]>>();
-  for (const [element, part, color] of csvRows(inputs.elementsCsv)) {
+  for (const [element, part, color] of parseCsv(inputs.elementsCsv).slice(1)) {
     if (element === undefined || part === undefined || color === undefined) continue;
     const byColor = elementsByPart.get(part) ?? new Map<number, string[]>();
     const code = Number(color);

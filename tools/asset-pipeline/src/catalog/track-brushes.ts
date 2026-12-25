@@ -205,19 +205,27 @@ function intersect(sets: ReadonlyArray<ReadonlySet<string> | undefined>): Readon
   return new Set([...first].filter((item) => rest.every((other) => other?.has(item) ?? false)));
 }
 
+function* inventoryLines(
+  inventoryPartsCsv: string,
+  parts: ReadonlySet<string>,
+): Generator<readonly [string, string, string, string, string]> {
+  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
+  while (start > 0 && start < inventoryPartsCsv.length) {
+    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
+    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
+    start = end < 0 ? inventoryPartsCsv.length : end + 1;
+    const [inventory = "", part = "", color = "", quantity = "", spare = ""] = line.split(COMMA, 5);
+    if (parts.has(part)) yield [inventory, part, color, quantity, spare];
+  }
+}
+
 function inventoryColors(
   inventoryPartsCsv: string,
   inventories: ReadonlyMap<string, string>,
   parts: ReadonlySet<string>,
 ): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<number>>> {
   const colors = new Map<string, Map<string, Set<number>>>();
-  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
-  while (start > 0 && start < inventoryPartsCsv.length) {
-    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
-    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
-    start = end < 0 ? inventoryPartsCsv.length : end + 1;
-    const [inventory = "", part = "", color = ""] = line.split(COMMA, 3);
-    if (!parts.has(part)) continue;
+  for (const [inventory, part, color] of inventoryLines(inventoryPartsCsv, parts)) {
     const set = inventories.get(inventory);
     if (set === undefined) continue;
     const bySet = colors.get(part) ?? new Map<string, Set<number>>();
@@ -304,13 +312,8 @@ function setsHoldingParts(
   parts: ReadonlySet<string>,
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const holding = new Map<string, Set<string>>();
-  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
-  while (start > 0 && start < inventoryPartsCsv.length) {
-    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
-    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
-    start = end < 0 ? inventoryPartsCsv.length : end + 1;
-    const [inventory = "", part = "", , , spare = ""] = line.split(COMMA, 5);
-    if (!parts.has(part) || spare === SPARE) continue;
+  for (const [inventory, part, , , spare] of inventoryLines(inventoryPartsCsv, parts)) {
+    if (spare === SPARE) continue;
     const set = inventories.get(inventory);
     if (set === undefined) continue;
     const sets = holding.get(part) ?? new Set<string>();
@@ -325,13 +328,8 @@ function inventoryQuantities(
   parts: ReadonlySet<string>,
 ): ReadonlyMap<string, ReadonlyMap<string, number>> {
   const quantities = new Map<string, Map<string, number>>();
-  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
-  while (start > 0 && start < inventoryPartsCsv.length) {
-    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
-    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
-    start = end < 0 ? inventoryPartsCsv.length : end + 1;
-    const [inventory = "", part = "", , quantity = "", spare = ""] = line.split(COMMA, 5);
-    if (!parts.has(part) || spare === SPARE) continue;
+  for (const [inventory, part, , quantity, spare] of inventoryLines(inventoryPartsCsv, parts)) {
+    if (spare === SPARE) continue;
     const held = quantities.get(inventory) ?? new Map<string, number>();
     held.set(part, (held.get(part) ?? 0) + Number(quantity));
     quantities.set(inventory, held);
@@ -660,11 +658,7 @@ export async function readTrackBrushInputs(
   return {
     themesCsv: await verifiedText(rebrickableDirectory, SET_EXPORT.themes),
     setsCsv: await verifiedText(rebrickableDirectory, SET_EXPORT.sets),
-    inventoriesCsv: await verifiedText(rebrickableDirectory, INVENTORY_EXPORT.inventories),
-    inventoryPartsCsv: await verifiedText(rebrickableDirectory, INVENTORY_EXPORT.inventoryParts),
-    elementsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.elements),
-    colorsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.colors),
-    ldrawColors: ldconfigColors(await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8")),
+    ...(await readShortcutColorInputs(rebrickableDirectory, ldrawRoot)),
     pieces: await Promise.all(
       pieces.map(async (piece) => {
         const datText = await readFile(join(ldrawRoot, "parts", `${piece.ldraw}.dat`), "utf8");

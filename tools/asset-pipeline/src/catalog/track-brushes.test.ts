@@ -286,23 +286,6 @@ it("gives a system the sets of two brushes hold to the brush with more sets hold
   ]);
 });
 
-it("stops on a system two brushes' sets hold equally often, naming both and the count", () => {
-  expect(() =>
-    deriveTrackBrushes(
-      SHORTCUT_BRUSHES,
-      shortcutInputs({
-        a: INSERT_SET,
-        b: PLAIN_IN_INSERT_THEME,
-        c: { ...PLAIN_IN_INSERT_THEME },
-        d: PLAIN_SET,
-        e: MANY_PLAIN_SET,
-      }),
-    ),
-  ).toThrow(
-    "track system ldraw:s200: the sets of Insert track and Plain track hold its pieces most often, 2 sets each; give it one brush",
-  );
-});
-
 it("reads a shortcut's components through the library's moves, so a renumbered stub counts as the part it moved to", () => {
   const datText = [
     "0 Train Track Straight (Complete)",
