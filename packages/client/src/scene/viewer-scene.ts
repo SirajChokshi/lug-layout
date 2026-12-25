@@ -99,6 +99,11 @@ export class ColorTable {
     return color === undefined ? null : `${color.name} (${ldrawColorText(color.code)})`;
   }
 
+  fileColor(code: number): Pick<DefinedColor, "code" | "name"> | null {
+    const color = this.defined.get(code);
+    return color === undefined ? null : { code: color.code, name: color.name };
+  }
+
   bundleColor(code: number): PartBundle["colors"][number] | null {
     return this.bundle.colors.find((c) => c.code === code) ?? null;
   }

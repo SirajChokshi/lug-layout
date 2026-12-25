@@ -572,6 +572,8 @@ export {
 export {
   brickLinkWantedListXml,
   plainBomCsv,
+  type FileColorOf,
+  type FileColorRef,
   rebrickableCsv,
   type UncountedItem,
   type UncountedWhy,
