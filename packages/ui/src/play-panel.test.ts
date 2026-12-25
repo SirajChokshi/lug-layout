@@ -1,6 +1,5 @@
 import {
   EDITOR,
-  mainThreadModules,
   RUNNING_GEAR,
   TRAIN_PLAY,
   type ITrainPlay,
@@ -8,9 +7,9 @@ import {
   type PlayTrainView,
 } from "@brr/client";
 import { cleanup, render } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { PlayPanel } from "./play-panel.tsx";
 
 afterEach(cleanup);
@@ -38,14 +37,7 @@ function train(index: number, label: string, named: boolean): PlayTrainView {
 }
 
 function heldRowText(holder: PlayTrainView): string {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   const real = container.get(TRAIN_PLAY);
   const held: PlayTrainView = {
     ...train(0, "my-log-train.ldr", false),

@@ -3,7 +3,6 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   lduFromMm,
-  mainThreadModules,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   roomOriginCentredOn,
@@ -15,9 +14,10 @@ import {
   type IPlanService,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Container } from "inversify";
+import type { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
@@ -27,18 +27,6 @@ function field(label: string): HTMLInputElement {
   const input = screen.getByLabelText(label);
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return input;
-}
-
-function clientContainer(): Container {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  return container;
 }
 
 function namedField(name: string): HTMLInputElement {
@@ -70,24 +58,26 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
+function planPanel(container: Container, held: HeldItemView | null = null) {
+  return createElement(PlanPanel, {
+    camera: container.get(EDITOR_CAMERA),
+    editor: container.get(EDITOR),
+    drawing: false,
+    drawingAisles: false,
+    held,
+    fillGridStuds: 8,
+    plans: container.get(PLAN_SERVICE),
+    sheets: container.get(PLAN_SHEET_SERVICE),
+    sheetSets: container.get(SHEET_SETS),
+    underlay: container.get(UNDERLAY_SERVICE),
+    ready: true,
+    readOnly: false,
+    armedType: null,
+  });
+}
+
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
-  render(
-    createElement(PlanPanel, {
-      camera: container.get(EDITOR_CAMERA),
-      editor: container.get(EDITOR),
-      drawing: false,
-      drawingAisles: false,
-      held,
-      fillGridStuds: 8,
-      plans: container.get(PLAN_SERVICE),
-      sheets: container.get(PLAN_SHEET_SERVICE),
-      sheetSets: container.get(SHEET_SETS),
-      underlay: container.get(UNDERLAY_SERVICE),
-      ready: true,
-      readOnly: false,
-      armedType: null,
-    }),
-  );
+  render(planPanel(container, held));
 }
 
 it("opens the Plan section in a world with no plan yet, so New plan here and the table library are in view", () => {
@@ -609,13 +599,29 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
   });
 });
 
-function PrintRequests({ children }: { readonly children: ReactNode }) {
+function FindsPrintSheets({ children }: { readonly children: ReactNode }) {
   const [count, setCount] = useState(0);
+  const request = () => setCount((n) => n + 1);
   return createElement(
     PrintRequestContext.Provider,
-    { value: { count, request: () => setCount((n) => n + 1) } },
+    { value: { count, request } },
+    createElement("button", { type: "button", onClick: request }, "Find: Print sheets"),
     children,
   );
+}
+
+function recordScrolls() {
+  const scrolled: Element[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  return { scrolled, restore: () => spy.mockRestore() };
+}
+
+function renderWithFind(container: Container): void {
+  render(createElement(FindsPrintSheets, null, planPanel(container)));
 }
 
 it.each([
@@ -633,36 +639,11 @@ it.each([
         refused: () => undefined,
       });
     }
-    const scrolled: Element[] = [];
-    const scrollIntoView = vi
-      .spyOn(Element.prototype, "scrollIntoView")
-      .mockImplementation(function (this: Element) {
-        scrolled.push(this);
-      });
-    render(
-      createElement(
-        PrintRequests,
-        null,
-        createElement(PlanPanel, {
-          camera: container.get(EDITOR_CAMERA),
-          editor: container.get(EDITOR),
-          drawing: false,
-          drawingAisles: false,
-          held: null,
-          fillGridStuds: 8,
-          plans: container.get(PLAN_SERVICE),
-          sheets: container.get(PLAN_SHEET_SERVICE),
-          sheetSets: container.get(SHEET_SETS),
-          underlay: container.get(UNDERLAY_SERVICE),
-          ready: true,
-          readOnly: false,
-          armedType: null,
-        }),
-      ),
-    );
+    const { scrolled, restore } = recordScrolls();
+    renderWithFind(container);
     const before = scrolled.length;
     fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
-    scrollIntoView.mockRestore();
+    restore();
 
     expect({
       before,
@@ -694,47 +675,11 @@ it("counts a table type the club owns too few of among the plan's warnings in th
   }).toEqual({ glance: "1 warning", planRules: "1" });
 });
 
-function FindsPrintSheets({ children }: { readonly children: ReactNode }) {
-  const [count, setCount] = useState(0);
-  const request = () => setCount((n) => n + 1);
-  return createElement(
-    PrintRequestContext.Provider,
-    { value: { count, request } },
-    createElement("button", { type: "button", onClick: request }, "Find: Print sheets"),
-    children,
-  );
-}
-
 it("opens the folded Plan section when Print sheets is chosen in Find, scrolled to Print sheets with its sheet picker focused", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
-  const scrolled: Element[] = [];
-  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
-    this: Element,
-  ) {
-    scrolled.push(this);
-  });
-  render(
-    createElement(
-      FindsPrintSheets,
-      null,
-      createElement(PlanPanel, {
-        camera: container.get(EDITOR_CAMERA),
-        editor: container.get(EDITOR),
-        drawing: false,
-        drawingAisles: false,
-        held: null,
-        fillGridStuds: 8,
-        plans: container.get(PLAN_SERVICE),
-        sheets: container.get(PLAN_SHEET_SERVICE),
-        sheetSets: container.get(SHEET_SETS),
-        underlay: container.get(UNDERLAY_SERVICE),
-        ready: true,
-        readOnly: false,
-        armedType: null,
-      }),
-    ),
-  );
+  const { scrolled, restore } = recordScrolls();
+  renderWithFind(container);
   const plan = document.querySelector("details.plan-panel");
   if (!(plan instanceof HTMLDetailsElement)) throw new Error("no Plan section");
   act(() => {
@@ -743,7 +688,7 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
   });
   const folded = plan.open;
   fireEvent.click(screen.getByRole("button", { name: "Find: Print sheets" }));
-  scrollIntoView.mockRestore();
+  restore();
 
   expect({
     folded,
@@ -755,40 +700,15 @@ it("opens the folded Plan section when Print sheets is chosen in Find, scrolled 
 
 it("drops a Print sheets request from an empty layout, so a table drawn later leaves the builder where they are", () => {
   const container = clientContainer();
-  const scrolled: Element[] = [];
-  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
-    this: Element,
-  ) {
-    scrolled.push(this);
-  });
-  render(
-    createElement(
-      FindsPrintSheets,
-      null,
-      createElement(PlanPanel, {
-        camera: container.get(EDITOR_CAMERA),
-        editor: container.get(EDITOR),
-        drawing: false,
-        drawingAisles: false,
-        held: null,
-        fillGridStuds: 8,
-        plans: container.get(PLAN_SERVICE),
-        sheets: container.get(PLAN_SHEET_SERVICE),
-        sheetSets: container.get(SHEET_SETS),
-        underlay: container.get(UNDERLAY_SERVICE),
-        ready: true,
-        readOnly: false,
-        armedType: null,
-      }),
-    ),
-  );
+  const { scrolled, restore } = recordScrolls();
+  renderWithFind(container);
   const find = screen.getByRole("button", { name: "Find: Print sheets" });
   find.focus();
   fireEvent.click(find);
   act(() => {
     container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   });
-  scrollIntoView.mockRestore();
+  restore();
 
   expect(screen.getByRole("region", { name: "Print sheets" })).toBeTruthy();
   expect({

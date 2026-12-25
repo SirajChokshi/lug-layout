@@ -1,6 +1,5 @@
 import {
   EDITOR,
-  mainThreadModules,
   PLAN_SERVICE,
   SHEET_SETS,
   type IPlanSheetService,
@@ -10,9 +9,9 @@ import {
   type SheetRequest,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { PrintSheets } from "./print-sheets.tsx";
 
 afterEach(() => {
@@ -56,14 +55,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
 }
 
 function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = () => []) {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   const single: SheetRequest[] = [];
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {

@@ -1,21 +1,14 @@
-import { EDITOR, EDITOR_CAMERA, commandSpec, mainThreadModules } from "@brr/client";
+import { EDITOR, EDITOR_CAMERA, commandSpec } from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { ViewControls } from "./view-controls.tsx";
 
 afterEach(cleanup);
 
 it("names the zoom menu's item for framing the selection after the command it runs, with its key, as the selection panel, the HUD and the shortcut sheet do", () => {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   render(
     createElement(ViewControls, {
       editor: container.get(EDITOR),

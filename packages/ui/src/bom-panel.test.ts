@@ -1,30 +1,11 @@
-import {
-  BOM_SERVICE,
-  CONTRIBUTOR_ROSTER,
-  EDITOR,
-  mainThreadModules,
-  OWNED_PARTS,
-  PLAN_SERVICE,
-} from "@brr/client";
+import { BOM_SERVICE, CONTRIBUTOR_ROSTER, EDITOR, OWNED_PARTS, PLAN_SERVICE } from "@brr/client";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { BomPanel } from "./bom-panel.tsx";
 
 afterEach(cleanup);
-
-function clientContainer(): Container {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  return container;
-}
 
 it("groups the parts list's scope choices under one name", () => {
   const container = clientContainer();

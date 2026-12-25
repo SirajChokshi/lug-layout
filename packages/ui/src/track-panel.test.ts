@@ -1,15 +1,14 @@
 import {
   EDITOR,
-  mainThreadModules,
   type CatalogColorView,
   type EditorSnapshot,
   type IEditor,
   type TrackBrushChoice,
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { TrackToolSection } from "./track-panel.tsx";
 
 afterEach(cleanup);
@@ -51,15 +50,7 @@ const BRUSHES: ReadonlyArray<TrackBrushChoice> = [
 ];
 
 function editor(): IEditor {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  return container.get(EDITOR);
+  return clientContainer().get(EDITOR);
 }
 
 function renderSection(trackBrushes: ReadonlyArray<TrackBrushChoice>): void {

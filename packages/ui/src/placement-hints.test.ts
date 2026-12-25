@@ -2,7 +2,6 @@ import {
   EDITOR,
   HOTBAR,
   OUTCOMES,
-  mainThreadModules,
   TRAIN_PLAY,
   type EditorActionId,
   type EditorSnapshot,
@@ -12,9 +11,9 @@ import {
   type PlaySnapshot,
 } from "@brr/client";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { PlacementToolbar } from "./editor-panels.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { ToolStatus } from "./tool-hud.tsx";
@@ -80,14 +79,7 @@ const REFUSED: PlacementHover = {
 };
 
 function services() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   return {
     editor: container.get(EDITOR),
     play: container.get(TRAIN_PLAY).snapshot(),

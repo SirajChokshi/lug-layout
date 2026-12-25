@@ -3,7 +3,6 @@ import {
   EDITOR_CAMERA,
   INPUT_CONTROLLER,
   OUTCOMES,
-  mainThreadModules,
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
@@ -15,9 +14,9 @@ import {
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { Container } from "inversify";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
@@ -34,14 +33,7 @@ const CANVAS_OPTIONS: EditorOptions = {
 };
 
 function services() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   return {
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),

@@ -1,8 +1,8 @@
-import { EDITOR, EVENT_DETAILS, LAYOUT_SIZE, mainThreadModules } from "@brr/client";
+import { EDITOR, EVENT_DETAILS, LAYOUT_SIZE } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { EventPanel } from "./event-panel.tsx";
 
 afterEach(cleanup);
@@ -20,14 +20,7 @@ function apply(): HTMLButtonElement {
 }
 
 it("applies typed details as one undo step, holds Apply while a field has an issue, and shows the stored details again after undo", () => {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   const editor = container.get(EDITOR);
   const events = container.get(EVENT_DETAILS);
   const { container: root } = render(

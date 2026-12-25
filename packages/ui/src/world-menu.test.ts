@@ -1,8 +1,8 @@
-import { EDITOR, mainThreadModules, OUTCOMES, type EditorSnapshot } from "@brr/client";
+import { EDITOR, OUTCOMES, type EditorSnapshot } from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { WorldMenu } from "./world-menu.tsx";
 
 afterEach(cleanup);
@@ -11,14 +11,7 @@ const UNSTORED =
   "the plan opened, but its model files couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with them after a reload. Export the world while this tab holds them.";
 
 function worldMenuServices() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   return {
     editor: container.get(EDITOR),
     outcomes: container.get(OUTCOMES),

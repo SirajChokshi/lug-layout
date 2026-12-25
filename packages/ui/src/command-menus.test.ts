@@ -3,27 +3,19 @@ import {
   INPUT_CONTROLLER,
   TRAIN_PLAY,
   commandEnabled,
-  mainThreadModules,
   type EditorSnapshot,
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { EditMenu } from "./command-menus.tsx";
 
 afterEach(cleanup);
 
 function services() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   return {
     start: container.get(EDITOR).snapshot(),
     play: container.get(TRAIN_PLAY).snapshot(),

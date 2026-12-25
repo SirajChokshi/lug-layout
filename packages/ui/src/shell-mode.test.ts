@@ -1,8 +1,8 @@
-import { TRAIN_PLAY, mainThreadModules, type PlaySnapshot } from "@brr/client";
+import { TRAIN_PLAY, type PlaySnapshot } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
-import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { ShellModeSwitch } from "./shell-mode.tsx";
 
 afterEach(cleanup);
@@ -10,15 +10,7 @@ afterEach(cleanup);
 const MODES = ["Build", "Plan", "Play"];
 
 function idlePlay(): PlaySnapshot {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  return container.get(TRAIN_PLAY).snapshot();
+  return clientContainer().get(TRAIN_PLAY).snapshot();
 }
 
 it("keeps Build and Plan out of reach while the trains start, so choosing them can't leave a train starting behind the switch", () => {

@@ -1,7 +1,6 @@
 import {
   EDITOR,
   INPUT_CONTROLLER,
-  mainThreadModules,
   PALETTE,
   SHOWCASE,
   type EditorOptions,
@@ -9,9 +8,9 @@ import {
 } from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { Container } from "inversify";
 import { createElement, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { clientContainer } from "./client-container.test-support.ts";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { useEditorInput } from "./use-editor-input.ts";
@@ -34,14 +33,7 @@ const SHELL: InputShell = {
 };
 
 function Editor() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
+  const container = clientContainer();
   const editor = container.get(EDITOR);
   const input = container.get(INPUT_CONTROLLER);
   const paletteDrag = container.get(PALETTE).drag;
