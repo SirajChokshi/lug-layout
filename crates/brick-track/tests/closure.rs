@@ -387,8 +387,9 @@ fn solve(scene: &Scene, kit: &KitFrames, algebraic: &Algebraic, slice: u32) -> O
         match closure.advance(kit, &solids, &tops, &mut slice.clone()) {
             Step::Done(outcome) => return outcome,
             Step::NeedSupport(query) => {
-                assert!(closure.answer(supported(scene.supported_every, query)));
+                assert!(closure.answer(supported(scene.supported_every, query), &[]));
             }
+            Step::NeedClearing(query) => panic!("asked about {query:?} without being told to"),
             Step::Pending => {}
         }
     }
