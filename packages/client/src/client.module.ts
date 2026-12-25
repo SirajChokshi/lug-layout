@@ -394,7 +394,7 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
         const modules = context.get(ENGINE_MODULES);
         if (startPlan)
           runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
-        return new PlanService(context.get(SCENE_BACKEND));
+        return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_KERNEL_INSTALLER));
       })
       .inSingletonScope();
     bind(SIM_WORKER_PORT)

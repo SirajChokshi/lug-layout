@@ -13,6 +13,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
@@ -29,6 +30,8 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
   };
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function hall(widthMm: number, depthMm: number) {
   const container = new Container();
   container.load(
@@ -38,6 +41,7 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
