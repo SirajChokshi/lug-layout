@@ -6,11 +6,13 @@ import {
   type BlueBrickPartsRequest,
   type FlushBakesRequest,
   type ImportWorkerPlaced,
+  type ImportWorkerBundleParts,
   type ImportWorkerProgress,
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
   type ThumbnailRequest,
@@ -63,7 +65,7 @@ function failureOf(error: unknown): FailedReply {
 @injectable()
 export class ImportWorkerHost {
   private readonly endpoint: RpcEndpoint<
-    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
+    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
@@ -73,6 +75,7 @@ export class ImportWorkerHost {
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
 
@@ -122,6 +125,8 @@ export class ImportWorkerHost {
               message,
               (placed) => this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
               progress.report,
+              (partIds) =>
+                this.endpoint.post({ kind: "bundleParts", ticket: message.ticket, partIds }),
             )
             .then(
               (model) => {
@@ -185,6 +190,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "prefetchRecords":
+          this.service.prefetchRecords(message).catch(() => undefined);
           return;
         case "flushBakes":
           void this.bakeWrites.flush();

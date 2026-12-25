@@ -1,6 +1,7 @@
 import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import type { ILibraryListing } from "./library-listing.ts";
+import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
 export interface MirrorSource {
   readonly repo: string;
@@ -55,15 +56,19 @@ export class LdrawMirror {
     private readonly fetchUrl: FetchFunction,
     baseUrl: string = GITHUB_RAW_BASE_URL,
     private readonly listing: ILibraryListing | null = null,
+    private readonly cache: IByteCache = NO_BYTE_CACHE,
   ) {
     this.baseUrl = baseUrl.replace(TRAILING_SLASHES, "");
   }
 
   url(path: string): string {
-    const key = [this.source.repo, this.source.commit, this.source.root, path]
+    return `${this.baseUrl}/${this.pinnedPath(path).split("/").map(encodeURIComponent).join("/")}`;
+  }
+
+  private pinnedPath(path: string): string {
+    return [this.source.repo, this.source.commit, this.source.root, path]
       .filter((segment) => segment !== "")
       .join("/");
-    return `${this.baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`;
   }
 
   countFilesIn(files: PartFileCount): void {
@@ -82,6 +87,9 @@ export class LdrawMirror {
 
   private async fetched(path: string): Promise<string | undefined> {
     if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
+    const cacheKey = `ldraw-file/${this.pinnedPath(path)}`;
+    const kept = await this.cache.get(cacheKey);
+    if (kept !== undefined) return this.read(new TextDecoder().decode(kept));
     const url = this.url(path);
     this.requests++;
     const response = await this.fetchUrl(url).catch((error: unknown) => {
@@ -96,6 +104,11 @@ export class LdrawMirror {
       throw new PartLibraryUnserved(path, failure, response.status);
     }
     const text = await response.text();
+    await this.cache.put(cacheKey, new TextEncoder().encode(text));
+    return this.read(text);
+  }
+
+  private read(text: string): string {
     this.found++;
     this.bytes += text.length;
     return text;
@@ -112,6 +125,13 @@ export class LdrawMirror {
       );
     }
     return listed.files.has(path);
+  }
+
+  async unlisted(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    if (this.listing === null) return [];
+    const listed = await this.listing.read();
+    if (!sameSource(listed.source, this.source)) return [];
+    return paths.filter((path) => !listed.files.has(path));
   }
 
   async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {

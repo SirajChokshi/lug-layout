@@ -3515,6 +3515,26 @@ it("draws a studded ghost rebuilt through models of more and fewer studs exactly
   expect(rebuilt).toEqual(fresh);
 });
 
+it("hides a held ghost's studs while any of its parts is still loading, also when the ghost's body is hidden and shown again, and shows them once the last part settles", () => {
+  const backend = edgeBackend();
+  const studsShown = () =>
+    backend["ghostStudRows"].some((row) => row !== undefined && row.mesh.visible);
+  backend.expectMesh(0, "detailed");
+  backend.setGhost(partsAndStudAt(0, 0));
+
+  const waiting = studsShown();
+  backend["showGhostBody"](false);
+  backend["showGhostBody"](true);
+  const shownAgain = studsShown();
+  backend.settleMissingMesh(0, "detailed");
+
+  expect({ waiting, shownAgain, settled: studsShown() }).toEqual({
+    waiting: false,
+    shownAgain: false,
+    settled: true,
+  });
+});
+
 it("disposes no geometry that shares a buffer with a chunk's meshes while the ghost outgrows its stud rows", () => {
   const backend = edgeBackend();
   backend.forceTier("near");

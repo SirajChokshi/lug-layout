@@ -208,6 +208,7 @@ export interface IPlanService {
   seamTally(planId: string): SeamTally;
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
+  tablesUnder(planId: string, row: number): ReadonlyArray<string>;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
@@ -229,6 +230,7 @@ export interface IPlanService {
     train: string,
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
+  setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   setTrains(count: number): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
@@ -699,6 +701,10 @@ export class PlanService implements IPlanService {
     return !this.evaluation.unchecked() && this.evaluation.isInside(index, row);
   }
 
+  tablesUnder(planId: string, row: number): ReadonlyArray<string> {
+    return this.evaluation.tablesUnder(this.indexOf(planId), row);
+  }
+
   containsBox(planId: string, box: WorldBox): boolean {
     const index = this.indexOf(planId);
     if (this.evaluation.unchecked()) return false;
@@ -859,6 +865,14 @@ export class PlanService implements IPlanService {
     evaluation.resetChanges();
     const trackChanged = evaluation.setRaisedTrack(TRACK_SEGMENT, track);
     const modelsChanged = evaluation.setRaisedTrack(MODEL_SEGMENT, models);
+    if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const trackChanged = evaluation.setTrackOverRoad(TRACK_SEGMENT, track);
+    const modelsChanged = evaluation.setTrackOverRoad(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
