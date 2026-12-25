@@ -100,11 +100,11 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   if (train.derailSpeedLduPerS > 0) return "derailed";
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
-  if (train.heldBy !== null && train.speedLduPerS === 0) {
+  if (train.speedLduPerS !== 0) return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  if (train.heldBy !== null && train.targetLduPerS !== 0) {
     return heldText(train, train.heldBy, trains);
   }
-  if (train.speedLduPerS === 0) return "stopped";
-  return `${studsPerSecond(train.speedLduPerS)} studs/s`;
+  return "stopped";
 }
 
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
