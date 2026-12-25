@@ -261,3 +261,16 @@ describe("world schema v3 poses that can't be read", () => {
     ]);
   });
 });
+
+describe("a shard filled with things that aren't records", () => {
+  it("names every one of 200,000 entries that isn't a placement without the work growing with the square of their number", () => {
+    const junk = { ...richShardV3, placements: Array.from({ length: 200_000 }, () => 0) };
+
+    const decoded = decodeWorldShard(junk, "shards/0_0.json");
+
+    expect(decoded.ok ? [] : [decoded.issues.length, decoded.issues.at(-1)]).toEqual([
+      200_000,
+      { path: "shards/0_0.json.placements.199999", message: "must be an object" },
+    ]);
+  }, 5_000);
+});
