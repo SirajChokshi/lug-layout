@@ -206,6 +206,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
+import { servedEncoding, storedEncodingNote } from "./put-if-absent.ts";
 import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
@@ -1679,6 +1680,15 @@ async function partBundleBucket(): Promise<string> {
   return bucket;
 }
 
+async function partBundlePublicUrl(): Promise<string | undefined> {
+  const fromEnv = process.env["PART_BUNDLE_BASE_URL"];
+  if (fromEnv) return fromEnv;
+  const store = JSON.parse(await readFile(partBundleStorePath, "utf8")) as {
+    readonly public_base_url?: string | null;
+  };
+  return store.public_base_url ?? undefined;
+}
+
 async function partBundleStore(): Promise<R2ObjectStore | undefined> {
   const tokenId = process.env["CLOUDFLARE_API_TOKEN_ID"];
   const token = process.env["CLOUDFLARE_API_TOKEN"];
@@ -1725,11 +1735,14 @@ async function uploadCommand(): Promise<void> {
     throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   }
   const manifestFile = currentManifestFile();
+  const encoding = await servedEncoding(store, await partBundlePublicUrl());
+  process.stdout.write(storedEncodingNote(encoding));
   const { uploaded, present } = await uploadPartBundle(
     store,
     bundleRoot,
     BundleLod.options,
     manifestFile,
+    encoding,
   );
   process.stdout.write(`${manifestFile}: ${uploaded} uploaded, ${present} already present\n`);
 }

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { httpReader } from "./library/ldraw-library.ts";
-import { putIfAbsent } from "./put-if-absent.ts";
+import { putIfAbsent, servedEncoding } from "./put-if-absent.ts";
 import { R2ObjectStore } from "./r2.ts";
 
 const BUCKET = "bucket";
@@ -17,6 +17,7 @@ interface Stored {
 }
 
 async function withPublicBucket(
+  serving: "decoded" | "undecoded",
   run: (store: R2ObjectStore, publicUrl: string, objects: Map<string, Stored>) => Promise<void>,
 ): Promise<void> {
   const objects = new Map<string, Stored>();
@@ -35,7 +36,7 @@ async function withPublicBucket(
         response.writeHead(404).end();
         return;
       }
-      const encoding = stored.headers["content-encoding"];
+      const encoding = serving === "decoded" ? stored.headers["content-encoding"] : undefined;
       response.writeHead(200, encoding === undefined ? {} : { "Content-Encoding": encoding });
       response.end(request.method === "HEAD" ? undefined : stored.body);
     });
@@ -54,22 +55,52 @@ async function withPublicBucket(
   }
 }
 
-it("stores JSON compressed, serves it back as its own bytes, and compresses a copy stored plain before", async () => {
-  await withPublicBucket(async (store, publicUrl, objects) => {
-    const body = new TextEncoder().encode(
-      JSON.stringify(Array.from({ length: 2000 }, (_, i) => i)),
-    );
+function numbers(): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(Array.from({ length: 2000 }, (_, i) => i)));
+}
+
+it("stores JSON compressed once the public address serves a compressed probe decoded, serves it back as its own bytes, and compresses a copy stored plain before", async () => {
+  await withPublicBucket("decoded", async (store, publicUrl, objects) => {
+    const body = numbers();
     await store.put("a.json", body, { "Content-Type": JSON_TYPE });
 
+    const encoding = await servedEncoding(store, publicUrl);
     const uploads = [
-      await putIfAbsent(store, "a.json", body, JSON_TYPE),
-      await putIfAbsent(store, "a.json", body, JSON_TYPE),
+      await putIfAbsent(store, "a.json", body, JSON_TYPE, encoding),
+      await putIfAbsent(store, "a.json", body, JSON_TYPE, encoding),
     ];
 
-    expect(uploads).toEqual([true, false]);
+    expect({ encoding, uploads }).toEqual({ encoding: "gzip", uploads: [true, false] });
     expect(objects.get("a.json")?.body.length).toBeLessThan(body.length / 2);
     expect(await httpReader(publicUrl)("a.json")).toEqual(body);
     expect(await store.get("a.json")).toEqual(body);
+  });
+});
+
+it("stores files as they are, and leaves a copy stored plain alone, when the public address serves a compressed probe undecoded or isn't known", async () => {
+  await withPublicBucket("undecoded", async (store, publicUrl, objects) => {
+    const body = numbers();
+    await store.put("a.json", body, { "Content-Type": JSON_TYPE });
+
+    const encoding = await servedEncoding(store, publicUrl);
+    const unknown = await servedEncoding(store, undefined);
+    const uploads = [
+      await putIfAbsent(store, "a.json", body, JSON_TYPE, encoding),
+      await putIfAbsent(store, "b.json", body, JSON_TYPE, encoding),
+    ];
+
+    expect({ encoding, unknown, uploads }).toEqual({
+      encoding: "plain",
+      unknown: "plain",
+      uploads: [false, true],
+    });
+    expect(await httpReader(publicUrl)("a.json")).toEqual(body);
+    expect(await httpReader(publicUrl)("b.json")).toEqual(body);
+    expect([...objects.keys()].toSorted()).toEqual([
+      "a.json",
+      "b.json",
+      expect.stringMatching(/^probe\/gzip\.[0-9a-f]{16}\.json$/u),
+    ]);
   });
 });
 
@@ -87,15 +118,16 @@ function shapeFile(): Uint8Array {
 }
 
 it("stores a part's shape compressed, serves it back as its own bytes, compresses a copy stored plain before, and leaves a mesh pack as it is", async () => {
-  await withPublicBucket(async (store, publicUrl, objects) => {
+  await withPublicBucket("decoded", async (store, publicUrl, objects) => {
     const shape = shapeFile();
     const pack = gzipSync(shape);
     await store.put("3001.glb", shape, { "Content-Type": SHAPE_TYPE });
 
+    const encoding = await servedEncoding(store, publicUrl);
     const uploads = [
-      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE),
-      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE),
-      await putIfAbsent(store, "mesh-pack.bin", pack, PACK_TYPE),
+      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE, encoding),
+      await putIfAbsent(store, "3001.glb", shape, SHAPE_TYPE, encoding),
+      await putIfAbsent(store, "mesh-pack.bin", pack, PACK_TYPE, encoding),
     ];
 
     expect(uploads).toEqual([true, false, true]);
