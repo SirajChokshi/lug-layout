@@ -20,6 +20,7 @@ import {
   OmrSetsFile,
   RealSetInputsFile,
   ModelFile,
+  type ModelFileUndrawn,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -65,6 +66,7 @@ import type {
   PartModelLattice,
   ModelFarMesh,
   ModelRecord,
+  UndrawnParts,
   PartAsset,
   PartMesh,
   PartShapeRecord,
@@ -418,6 +420,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
       identification: file.authoredIdentification ?? null,
+      undrawnSource: file.undrawnSource ?? null,
+      undrawn: file.undrawn === undefined ? null : undrawnParts(file.undrawn, file.name),
     };
   }
 
@@ -898,6 +902,31 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
     topSurface: shape.topSurface ?? null,
     outline: shape.outline ?? null,
     ...(cells ? { cells } : {}),
+  };
+}
+
+function undrawnParts(undrawn: ModelFileUndrawn, label: string): UndrawnParts {
+  return {
+    sections: undrawn.sections,
+    names: undrawn.names,
+    at: Uint32Array.from(undrawn.at),
+    part: Uint16Array.from(undrawn.part),
+    ldrawColor: Uint32Array.from(undrawn.color),
+    matrices: Float32Array.from(undrawn.matrix),
+    partTransforms: Float64Array.from(undrawn.transform),
+    submodel: Int32Array.from(undrawn.submodel),
+    rest: undrawn.rest.map((shape) => ({
+      boundsMin: shape.bounds.min,
+      boundsMax: shape.bounds.max,
+      studMatrices: Float32Array.from(shape.studs),
+    })),
+    lattice: modelLattice(undrawn.lattice),
+    studCover: {
+      studs: undrawn.cover.studs,
+      covered: undrawn.cover.coveredStuds,
+      visibleBits: Uint32Array.from(undrawn.cover.visibleBits),
+    },
+    cells: modelCells(undrawn.cover.cells, label),
   };
 }
 

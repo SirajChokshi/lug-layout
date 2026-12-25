@@ -494,6 +494,12 @@ pub extern "C" fn brr_layout_volumes_item(handle: u32, item: u32, units: u32) ->
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_volumes_recheck(handle: u32, owner: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_recheck(handle, owner))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_volumes_remove(handle: u32, owner: i32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_remove(handle, owner))
 }
