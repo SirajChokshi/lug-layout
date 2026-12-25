@@ -497,7 +497,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   loadReport(): WorldLoadReport;
   placedCredits(): ReadonlyArray<ModelCredit>;
-  importedCredits(): ReadonlyArray<WorldImportCredit>;
+  importedCredits(kept: ReadonlyArray<string>): ReadonlyArray<WorldImportCredit>;
   placedImports(): ReadonlyArray<string>;
   validate(stored: StoredContents): ReadonlyArray<Issue>;
   load(
@@ -3438,7 +3438,7 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const imported = this.importedModelCredits(edited.importedCredits());
+      const imported = this.importedModelCredits(edited.importedCredits([]));
       const credits = this.credits.exportText(
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
@@ -3463,7 +3463,8 @@ export class WorldSession implements IWorldSession {
       const current = this.current;
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
-      const imported = this.importedModelCredits(edited.importedCredits());
+      const kept = [...this.keptModels].filter((sha256) => this.importedFiles.has(sha256));
+      const imported = this.importedModelCredits(edited.importedCredits(kept));
       const credits = this.credits.exportText(
         creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
       );
