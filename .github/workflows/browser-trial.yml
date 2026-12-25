@@ -1,0 +1,59 @@
+name: Browser workers trial
+
+on:
+  push:
+    branches: ["siraj/project-thread-7nheb3-trial"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: browser-workers-trial
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: workers ${{ matrix.order }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ["2 3 4", "3 4 2", "4 2 3"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: inputs
+        uses: ./.github/actions/lane-inputs
+        with:
+          look-only: "true"
+      - run: test "${{ steps.inputs.outputs.ready }}" = true
+      - uses: ./.github/actions/library-bake
+      - uses: ./.github/actions/pnpm-install
+      - uses: actions/cache/restore@v4
+        with:
+          path: .turbo/cache
+          key: ${{ steps.inputs.outputs.turbo-key }}
+          fail-on-cache-miss: true
+      - uses: ./.github/actions/ldraw-inputs
+      - run: pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
+      - run: pnpm turbo run build --filter=@brr/web
+      - name: The same tests at each number of workers
+        env:
+          ORDER: ${{ matrix.order }}
+          E2E_SHARD: 5/18
+        run: |
+          lscpu | grep -E "Model name|^CPU\(s\)|Thread"
+          busy() { awk '/^cpu /{print $2+$3+$4+$7+$8+$9, $2+$3+$4+$5+$6+$7+$8+$9}' /proc/stat; }
+          for workers in $ORDER; do
+            read -r b0 t0 < <(busy)
+            start=$(date +%s.%N)
+            status=0
+            pnpm --filter @brr/e2e e2e --workers="$workers" > "pass-$workers.log" 2>&1 || status=$?
+            end=$(date +%s.%N)
+            read -r b1 t1 < <(busy)
+            grep -E "✓|✘|E2E_SHARD" "pass-$workers.log" | cut -c1-200 || true
+            awk -v w="$workers" -v s="$start" -v e="$end" -v b="$((b1 - b0))" -v t="$((t1 - t0))" -v st="$status" 'BEGIN { printf "RESULT workers=%s seconds=%.1f cpu=%.0f%% status=%s\n", w, e - s, 100 * b / t, st }'
+          done
