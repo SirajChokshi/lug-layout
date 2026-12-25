@@ -1,37 +1,36 @@
 # CI
 
-A PR is tested on its author's machine, and `main` is tested on GitHub.
+A PR is tested on GitHub with only the steps its files need, side by side on many small jobs. `main` runs everything.
 
 | | Where | What |
 | --- | --- | --- |
-| Pull request | the author's machine, `pnpm verify` | every step its changed files need, in `tools/verify/src/steps.ts` |
-| Pull request | GitHub, `check` in `pr-check.yml` | validates the posted report, and runs no tests |
-| `main`, nightly | GitHub, `ci.yml` | the full suite |
+| Pull request | `pr.yml` | every step its changed files need, in `tools/verify/src/steps.ts` |
+| Your machine | `pnpm verify` | the same steps one after another, when you want them before pushing |
+| `main`, nightly | `ci.yml` | the full suite |
 
-## Why
+## How a PR's run works
 
-In three passing runs measured on 2026-12-24, the full suite took about 4.5 to 5 hours of runner time over 18 jobs, and 9 to 11 hours from start to finish. Nearly all of that was waiting for a free runner, because every push to every PR queued all 18 jobs.
+1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. Lints and the Rust and WASM test jobs start straight away.
+2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main` fills that cache, so `inputs` runs only for a PR that changes the engine, the asset pipeline or the lockfile.
+3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json` and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs.
+4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
 
-## What a report proves
+To split a slow step, give it its own lane or more shards in `LANES` in `tools/verify/src/steps.ts`. No workflow changes. GitHub runs about 20 of the account's jobs at a time, so more shards stop helping once a run needs more than that.
 
-`pnpm verify` refuses a dirty tree, a branch without its base's tip, and a head that moves during the run. It writes the commit, its tree, its base, and each step's command, exit code and time into the PR description.
+Browser tests in CI run without traces, which took a quarter of their time. When one fails, the job runs the failed tests again with traces for its artifact, and still fails.
 
-The `check` job works out from the PR's own diff which steps it needs. It fails when the report is missing, malformed, or names another commit, tree or base, and when any step is missing, failed, repeated, unknown, or ran a different command. A new push has a new head, so an old report never carries over. It also fails when a commit credits Claude. A PR from a fork always fails, because its author can't vouch for it.
-
-**What it can't prove:** that the author really ran the steps. Anyone who can edit the PR can write a report, and a PR can change the code that checks it. The full run on `main` doesn't trust the report, and is what catches a false one.
+**What it can't prove:** a PR can change the code that picks and runs its own steps. The full run on `main` is what catches that.
 
 ## What waits for `main`
 
-A PR doesn't run these, and its report lists the ones its change could affect:
-- client tests that `vitest --changed` finds unaffected (a change to Rust or pipeline inputs runs the whole client suite)
-- browser tests outside the smoke set and the specs the PR touches
-- the held-out models
-- the whole-library connector survey and WASM parity sweeps
+A PR runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
+
+Two kinds of change keep more before merging. Code that reads or writes saved layouts runs the whole client suite and the saving browser specs, and the deploy runs its browser specs (`SAVED_LAYOUTS` and `DEPLOY` in `steps.ts`).
 
 So a regression only those catch reaches `main` and is found after the merge. `pnpm land` then refuses every PR until `main` is green, except one passed with `--fixes-main`.
 
 ## Landing
 
-PRs land one at a time with `pnpm land <number>`. When `main` has moved since the report, it merges `main` locally without committing, runs lint and typecheck on the result, undoes the merge, and lands only if they pass. It doesn't run the tests on the merged result, which `main`'s run does.
+PRs land one at a time with `pnpm land <number>`. When `main` has moved since the check, it merges `main` locally without committing, runs lint and typecheck on the result, undoes the merge, and lands only if they pass. It doesn't run the tests on the merged result, which `main`'s run does.
 
 `ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.

@@ -450,6 +450,29 @@ export function runScope(change: ChangedRun): RunScope {
   return change.files.reduce((scope, file) => either(scope, fileScope(file, inputs)), ciScope(ci));
 }
 
+export function filesByCheck(
+  files: ReadonlyArray<string>,
+  repository: Omit<ChangedRun, "files" | "workflowBefore">,
+): ReadonlyMap<keyof RunScope, ReadonlyArray<string>> {
+  const inputs: Inputs = {
+    packages: repository.packages,
+    pipeline: pipelineInputs(repository.packages),
+    rustTools: rustToolInputs(
+      repository.workflowAfter,
+      repository.rootScripts,
+      repository.packages,
+    ),
+  };
+  const scoped = files.map((file) => ({ file, scope: fileScope(file, inputs) }));
+  const checks = Object.keys(EVERY_JOB) as ReadonlyArray<keyof RunScope>;
+  return new Map(
+    checks.map((check) => [
+      check,
+      scoped.filter(({ scope }) => scope[check]).map(({ file }) => file),
+    ]),
+  );
+}
+
 export function scopeOutputs(scope: RunScope): string {
   return [
     `verify=${scope.verify}`,
