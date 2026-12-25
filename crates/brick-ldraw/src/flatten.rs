@@ -200,7 +200,7 @@ impl<'a, L: Library> Flattener<'a, L> {
             return Some(Rc::clone(file));
         }
         let file = if self.exact {
-            Rc::new(ldraw::parse_exact(self.library.source(path)?))
+            self.library.parsed_exact(path)?
         } else {
             self.library.parsed(path)?
         };

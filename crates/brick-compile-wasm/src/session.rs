@@ -23,10 +23,10 @@ use brick_extract::TechnicPrimitives;
 use brick_ldraw::authored::Rational;
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
-use brick_ldraw::library::Library;
+use brick_ldraw::library::{resolve_reference, Library};
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
-    RecordedIdentification, RecordedRow, UndrawnSections,
+    mpd_sections, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
+    ModelSource, RecordedIdentification, RecordedRow, UndrawnSections,
 };
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -45,7 +45,7 @@ const PIPELINE_ONLY_SOURCES: &str =
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
 
 use crate::clock::Stopwatch;
-use crate::connectors::ConnectorInference;
+use crate::connectors::{ConnectorInference, InferenceFiles, PartInference};
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
@@ -68,6 +68,21 @@ pub struct Session {
     records_offered: bool,
     decoded_since_bake: f64,
     kept: Option<KeptBake>,
+    model: LastModel,
+}
+
+#[derive(Default)]
+struct LastModel(Option<(String, ModelSource)>);
+
+impl LastModel {
+    fn read(&mut self, text: String) -> &ModelSource {
+        let kept = self.0.take().filter(|(kept, _)| *kept == text);
+        let (_, model) = self.0.insert(kept.unwrap_or_else(|| {
+            let model = ModelSource::read(&text);
+            (text, model)
+        }));
+        model
+    }
 }
 
 struct KeptBake {
@@ -168,7 +183,7 @@ impl Session {
                     .map(recorded_rows)
                     .transpose()?;
                 read_model(
-                    &request.text(wire::segment::SOURCE)?,
+                    self.model.read(request.text(wire::segment::SOURCE)?),
                     kept_authored
                         .as_ref()
                         .map(KeptAuthored::joints)
@@ -301,8 +316,9 @@ impl Session {
                 stud_primitives,
                 vehicles,
             } => {
+                let model = self.model.read(request.text(wire::segment::SOURCE)?);
                 let drawn = drawn_instances(
-                    &request.text(wire::segment::SOURCE)?,
+                    model,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
                 )?
@@ -337,7 +353,7 @@ impl Session {
                 glyph,
                 seat_offset,
             } => {
-                let source = request.text(wire::segment::SOURCE)?;
+                let model = self.model.read(request.text(wire::segment::SOURCE)?);
                 let mask = request.segment(wire::segment::DRAWN)?;
                 let recorded = recorded_identification
                     .as_ref()
@@ -365,7 +381,7 @@ impl Session {
                     .unwrap_or_default();
                 let kept_joints = match (kept_authored, &faces, &recorded) {
                     (None, Some(faces), None) => keep_authored_joints(
-                        &source,
+                        model,
                         &identification,
                         &mask.iter().map(|&drawn| drawn != 0).collect::<Vec<_>>(),
                         &faces.of_instances(),
@@ -377,7 +393,7 @@ impl Session {
                     instances: drawn,
                     framed_by_origin,
                     file_colours,
-                } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
+                } = drawn_instances(model, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
                     Some(piece_mask(
                         request.segment(wire::segment::PIECE)?,
@@ -509,8 +525,12 @@ fn wire_index(index: i64) -> Result<i32, String> {
     i32::try_from(index).map_err(|_| format!("sub-model index {index} does not fit an Int32"))
 }
 
-fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
-    let model = match bake_model_with(source, options) {
+fn read_model(
+    source: &ModelSource,
+    options: BakeOptions,
+    body: &mut Body,
+) -> Result<Reply, String> {
+    let model = match source.bake(options) {
         Ok(model) => model,
         Err(error) => {
             return Ok(Reply::Error {
@@ -636,19 +656,46 @@ fn compile(
         records,
         glyphs,
     } = work;
+    let inference_files = InferenceFiles::of(library);
+    let mut inferring = None;
     let mut parts = Vec::with_capacity(references.len());
     for reference in references {
+        let wanted = inference.wants(reference);
+        if wanted {
+            inferring = inferring.or_else(|| inference.over(&inference_files).ok());
+            if let (Some(ready), Some(path)) = (
+                inferring.as_mut(),
+                resolve_reference(library, options.lod, reference),
+            ) {
+                PartInference::reach(ready, &path);
+            }
+            let mut missing = library.take_requested();
+            missing.extend(stud_needs.iter().cloned());
+            if !missing.is_empty() {
+                inferring = None;
+                parts.push(PartOutcome::Need {
+                    reference: reference.clone(),
+                    paths: missing,
+                });
+                continue;
+            }
+        }
         let result = compiled_part(library, reference, options, records);
         let mut requested = library.take_requested();
         requested.extend(stud_needs.iter().cloned());
         let connectors = match &result {
-            Ok((compiled, _)) if requested.is_empty() && inference.wants(reference) => {
+            Ok((compiled, _)) if requested.is_empty() && wanted => {
                 let header = &compiled.flattened_files[0].header;
                 let license = header.license.as_deref().unwrap_or_default();
-                let record = inference.record(library, reference, &compiled.path, license);
+                let mut ready = match inferring.take() {
+                    Some(ready) => ready,
+                    None => inference.over(&inference_files)?,
+                };
+                let record = ready.record(reference, &compiled.path, license);
                 requested = library.take_requested();
                 if requested.is_empty() {
-                    Some(record?)
+                    inferring = Some(ready);
+                    Some(record)
                 } else {
                     None
                 }
@@ -691,9 +738,14 @@ fn compile(
             },
         });
     }
+    let sections = if inline_checks.is_empty() {
+        HashMap::new()
+    } else {
+        mpd_sections(model)
+    };
     let mut inline = Vec::with_capacity(inline_checks.len());
     for check in inline_checks {
-        let result = compare_inline_part(library, model, &check.inline, &check.official);
+        let result = compare_inline_part(library, &sections, &check.inline, &check.official);
         let requested = library.take_requested();
         let pair = InlinePair {
             inline: check.inline.clone(),
@@ -799,8 +851,12 @@ struct Drawn {
     file_colours: Vec<FileColour>,
 }
 
-fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
-    let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
+fn drawn_instances(
+    source: &ModelSource,
+    mask: &[u8],
+    options: BakeOptions,
+) -> Result<Drawn, String> {
+    let model = source.bake(options).map_err(|e| e.to_string())?;
     if mask.len() != model.instances.len() {
         return Err(format!(
             "bake got a drawn mask for {} instances, but the model has {}",

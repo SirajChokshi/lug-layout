@@ -33,8 +33,8 @@ use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
-    UndrawnSections,
+    bake_model_with, mpd_sections, submodel_index, AuthoredColumns, BakeOptions, ModelInstance,
+    ModelSource, RationalText, UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -898,6 +898,7 @@ fn run(args: &Args) -> Result<(), String> {
             not_drawn.push(json!({ "section": loose.section, "kind": "looseGeometry", "triangles": loose.triangles, "quads": loose.quads, "reason": reason }));
         }
         let mut inline_parts: Vec<Value> = Vec::new();
+        let sections = mpd_sections(&text);
         for part in &baked.inline_parts {
             if let Some(reason) = acknowledged.get(&part.inline) {
                 used.insert(part.inline.clone());
@@ -915,7 +916,7 @@ fn run(args: &Args) -> Result<(), String> {
                 not_drawn.push(json!({ "section": part.inline, "kind": "customPart", "instances": instances, "colors": colors, "reason": reason }));
                 continue;
             }
-            let comparison = compare_inline_part(&library, &text, &part.inline, &part.official)
+            let comparison = compare_inline_part(&library, &sections, &part.inline, &part.official)
                 .map_err(|e| format!("{file}: {}: {e:?}", part.inline))?;
             if !comparison.equivalent() {
                 return Err(format!(
@@ -1025,8 +1026,13 @@ fn run(args: &Args) -> Result<(), String> {
             .map(|&index| &shapes[index])
             .collect();
         let drawn_mask: Vec<bool> = baked.instances.iter().map(is_drawn).collect();
-        let kept = keep_authored_joints(&text, &options, &drawn_mask, &drawn_faces)
-            .map_err(|e| format!("{file}: {e}"))?;
+        let kept = keep_authored_joints(
+            &ModelSource::read(&text),
+            &options,
+            &drawn_mask,
+            &drawn_faces,
+        )
+        .map_err(|e| format!("{file}: {e}"))?;
         let baked = if kept == KeptJoints::default() {
             baked
         } else {
