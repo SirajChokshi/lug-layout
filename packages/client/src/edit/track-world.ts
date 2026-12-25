@@ -1201,6 +1201,7 @@ export class TrackWorld implements ITrackWorld {
     band: readonly [number, number],
   ): TrackClearance {
     const clearance = new TrackClearance();
+    track.serveClearances(clearance);
     const rects = solidRectsIn(models, band, (model) => this.carriedParts(model.placeable));
     for (let r = 0; r < rects.length; r += OBSTACLE_RECT_FLOATS) {
       clearance.addRect(rects[r] ?? 0, rects[r + 1] ?? 0, rects[r + 2] ?? 0, rects[r + 3] ?? 0);
