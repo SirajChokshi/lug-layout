@@ -60,7 +60,7 @@ pub fn tile_exactly(
     if cells.width == 0 {
         return true;
     }
-    runs_fit(cells, sizes) && fill_from(cells, 0, sizes, placed, budget)
+    runs_fit(cells, sizes) && fill_from(cells, sizes, placed, budget)
 }
 
 fn sums_of(sides: impl Iterator<Item = usize> + Clone, longest: usize) -> Vec<bool> {
@@ -98,33 +98,32 @@ fn runs_fit(cells: &OpenCells, sizes: &[TileSize]) -> bool {
 
 fn fill_from(
     cells: &mut OpenCells,
-    from: usize,
     sizes: &[TileSize],
     placed: &mut Vec<PlacedTile>,
     budget: &mut usize,
 ) -> bool {
-    let Some(first) = cells.open[from..].iter().position(|&open| open) else {
-        return true;
-    };
-    let first = from + first;
-    let (x, z) = (first % cells.width, first / cells.width);
-    for (index, &size) in sizes.iter().enumerate() {
-        if *budget == 0 {
-            return false;
-        }
-        if !cells.admits(x, z, index, size) {
+    let (mut from, mut next) = (0, 0);
+    loop {
+        let Some(open) = cells.open[from..].iter().position(|&open| open) else {
+            return true;
+        };
+        from += open;
+        let (x, z) = (from % cells.width, from / cells.width);
+        let found = (next..sizes.len()).find(|&size| cells.admits(x, z, size, sizes[size]));
+        if let Some(size) = found.filter(|_| *budget > 0) {
+            *budget -= 1;
+            cells.set(x, z, sizes[size], false);
+            placed.push(PlacedTile { x, z, size });
+            next = 0;
             continue;
         }
-        *budget -= 1;
-        cells.set(x, z, size, false);
-        placed.push(PlacedTile { x, z, size: index });
-        if fill_from(cells, first, sizes, placed, budget) {
-            return true;
-        }
-        placed.pop();
-        cells.set(x, z, size, true);
+        let Some(last) = placed.pop() else {
+            return false;
+        };
+        cells.set(last.x, last.z, sizes[last.size], true);
+        from = last.z * cells.width + last.x;
+        next = last.size + 1;
     }
-    false
 }
 
 pub const COVER_BUDGET: usize = 200_000;
@@ -805,6 +804,31 @@ mod tests {
                 size: 1
             }]
         );
+    }
+
+    #[test]
+    fn lays_eleven_thousand_small_plates_or_takes_them_all_back_without_running_out_of_stack() {
+        const SMALL: TileSize = TileSize { width: 2, depth: 2 };
+        let open = vec![true; 304 * 152];
+        let mut last_banned = vec![false; open.len()];
+        last_banned[150 * 304 + 302] = true;
+        let fill = |excluded: &[bool]| {
+            let mut left = open.clone();
+            let mut placed = Vec::new();
+            let mut region = OpenCells {
+                open: &mut left,
+                width: 304,
+                excluded,
+            };
+            let mut budget = super::COVER_BUDGET;
+            let covered = tile_exactly(&mut region, &[SMALL], &mut placed, &mut budget);
+            (covered, placed, left)
+        };
+        let (covered, placed, _) = fill(&[]);
+        assert!(covered);
+        assert_eq!(placed.len(), 152 * 76);
+        covers_exactly(&open, 304, &[SMALL], &placed);
+        assert_eq!(fill(&last_banned), (false, vec![], open.clone()));
     }
 
     #[test]
