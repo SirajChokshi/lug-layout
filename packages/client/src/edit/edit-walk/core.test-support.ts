@@ -218,9 +218,7 @@ export function broughtIn(session: WalkSession): ReadonlySet<string> {
 
 async function savedWorld(session: WalkSession): Promise<SavedWorld> {
   const exported = await session.editor.exportWorld();
-  const own = new Set(
-    Array.from(broughtIn(session), (item) => item.slice(item.indexOf(":") + 1)),
-  );
+  const own = new Set(Array.from(broughtIn(session), (item) => item.slice(item.indexOf(":") + 1)));
   const files = await readZip(exported.bytes);
   if (!files.ok) throw new Error("the exported world isn't a readable archive");
   const texts: Record<string, string> = {};
@@ -358,14 +356,16 @@ function keptOf(session: WalkSession, families: ReadonlyArray<WalkFamily>): stri
 }
 
 const FRAMES_AT_LEAST = 2;
-const FRAMES_AT_MOST = 240;
+const TRAIN_CHECK_TIMEOUT_MS = 60_000;
 
 async function framesRun(session: WalkSession): Promise<void> {
-  for (let frame = 1; frame <= FRAMES_AT_MOST; frame++) {
+  const until = performance.now() + TRAIN_CHECK_TIMEOUT_MS;
+  for (let frame = 1; performance.now() < until; frame++) {
     await session.frame();
     const checking = session.editor.snapshot().trainClearance.checking;
     if (frame >= FRAMES_AT_LEAST && !checking) return;
   }
+  throw new Error("the trains were still being checked against the models after a minute");
 }
 
 async function seenIn(session: WalkSession, families: ReadonlyArray<WalkFamily>): Promise<Seen> {

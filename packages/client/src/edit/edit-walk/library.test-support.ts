@@ -27,7 +27,12 @@ type LibraryStep =
     }
   | { readonly op: "update"; readonly file: string; readonly version: number }
   | { readonly op: "decline"; readonly file: string; readonly version: number }
-  | { readonly op: "owned-parts"; readonly model: number; readonly at: Ground; readonly turns: number }
+  | {
+      readonly op: "owned-parts";
+      readonly model: number;
+      readonly at: Ground;
+      readonly turns: number;
+    }
   | { readonly op: "swap"; readonly from: number; readonly to: number }
   | { readonly op: "take-out"; readonly copy: number; readonly piece: number }
   | {
