@@ -59,14 +59,15 @@ function pairKey(kind: string, element: Mapped | Unverifiable): string {
 
 function PairText({
   element,
-  names,
+  view,
 }: {
   readonly element: Mapped | Unverifiable;
-  readonly names: CheckedView["colorNames"];
+  readonly view: CheckedView;
 }) {
   return (
     <>
-      <code>{element.part}</code> in {colorText(element.ldrawColor, names)} ×{element.quantity}
+      <code>{view.customPartNames[element.part] ?? element.part}</code> in{" "}
+      {colorText(element.ldrawColor, view.colorNames)} ×{element.quantity}
       {assemblyText(element)}
     </>
   );
@@ -95,7 +96,7 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
             data-part={element.part}
             data-color={element.ldrawColor}
           >
-            <PairText element={element} names={view.colorNames} />: never produced (Rebrickable{" "}
+            <PairText element={element} view={view} />: never produced (Rebrickable{" "}
             {element.rebrickablePart} in colour {element.rebrickableColor})
           </div>
         ))}
@@ -106,8 +107,7 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
             data-part={element.part}
             data-color={element.ldrawColor}
           >
-            <PairText element={element} names={view.colorNames} />: produced only as a printed or
-            mould variant
+            <PairText element={element} view={view} />: produced only as a printed or mould variant
           </div>
         ))}
         {unverifiable.map((element) => (
@@ -118,8 +118,7 @@ export function RealElementsRow({ view }: { readonly view: RealElementsView | un
             data-color={element.ldrawColor}
             data-reason={element.reason}
           >
-            <PairText element={element} names={view.colorNames} />:{" "}
-            {UNVERIFIABLE_TEXT[element.reason]}
+            <PairText element={element} view={view} />: {UNVERIFIABLE_TEXT[element.reason]}
           </div>
         ))}
       </dd>
