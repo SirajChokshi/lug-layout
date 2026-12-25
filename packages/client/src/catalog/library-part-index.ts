@@ -15,6 +15,7 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface LibraryPartView {
   readonly id: string;
@@ -56,7 +57,10 @@ interface ColorText {
   readonly phrase: string;
 }
 
-type ColorWordMatch = "start" | "whole";
+interface NamedColors {
+  readonly start: ReadonlySet<number>;
+  readonly whole: ReadonlySet<number>;
+}
 
 const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
@@ -74,6 +78,7 @@ const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
 const SHELF_LOCALE = "en";
 const PARTS_PER_PAUSE = 64;
+const NO_COLORS_NAMED: NamedColors = { start: new Set(), whole: new Set() };
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
@@ -81,6 +86,21 @@ function keywordNumber(keyword: string): string | null {
 
 function termLength(term: QueryTerm): number {
   return term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
+}
+
+function lookup(term: QueryTerm): WordLookup {
+  switch (term.kind) {
+    case "word":
+      return { word: term.word, whole: false };
+    case "number":
+      return { word: term.number, whole: false };
+    case "phrase":
+      return { word: term.words[0] ?? "", whole: term.words.length > 1 };
+    default: {
+      const unhandled: never = term;
+      throw new Error(`unhandled query term ${String(unhandled)}`);
+    }
+  }
 }
 
 function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
@@ -121,6 +141,7 @@ class LibraryPartRows {
   readonly tagPhrase: string[] = [];
   readonly numberText: string[] = [];
   readonly leadWord: string[] = [];
+  readonly words = new WordIndex();
   readonly titleWords: Uint16Array;
   readonly colorText = new Map<number, ColorText>();
   readonly byId = new Map<string, number>();
@@ -193,6 +214,9 @@ class LibraryPartRows {
     this.leadWord.push(ownTitle[0] ?? "");
     this.titleWords[i] = ownTitle.length;
     this.byId.set(part.id, i);
+    this.words.add(i, this.numberText[i] ?? "");
+    this.words.add(i, this.titleText[i] ?? "");
+    this.words.add(i, this.tagText[i] ?? "");
   }
 }
 
@@ -204,6 +228,7 @@ export class LibraryPartIndex {
   private readonly tagPhrase: ReadonlyArray<string>;
   private readonly numberText: ReadonlyArray<string>;
   private readonly leadWord: ReadonlyArray<string>;
+  private readonly words: WordIndex;
   private readonly titleWords: Uint16Array;
   private readonly colorText: ReadonlyMap<number, ColorText>;
   private readonly byId: ReadonlyMap<string, number>;
@@ -230,6 +255,7 @@ export class LibraryPartIndex {
     this.tagPhrase = rows.tagPhrase;
     this.numberText = rows.numberText;
     this.leadWord = rows.leadWord;
+    this.words = rows.words;
     this.titleWords = rows.titleWords;
     this.colorText = rows.colorText;
     this.byId = rows.byId;
@@ -296,10 +322,11 @@ export class LibraryPartIndex {
   ): { readonly ranked: ReadonlyArray<Ranked>; readonly offered: ReadonlyArray<LibraryPartHit> } {
     const ranked: Ranked[] = [];
     const offered: LibraryPartHit[] = [];
-    for (let i = 0; i < this.parts.length; i++) {
+    const named = terms.map((term) => this.namedColors(term));
+    for (const i of this.candidates(terms, named)) {
       const part = this.parts[i];
       if (part === undefined) continue;
-      const match = this.match(i, part, terms);
+      const match = this.match(i, part, terms, named);
       if (match === null) continue;
       if (excluded.has(part.id)) {
         offered.push({ part, colors: match.colors, quality: match.quality });
@@ -344,38 +371,47 @@ export class LibraryPartIndex {
     }
   }
 
-  private names(color: CatalogColorView, term: QueryTerm, match: ColorWordMatch): boolean {
-    const text = this.colorText.get(color.code);
-    if (text === undefined) return false;
-    const end = match === "whole" ? SPACE : "";
-    switch (term.kind) {
-      case "word":
-        return text.words.includes(`${SPACE}${term.word}${end}`);
-      case "phrase":
-        return text.phrase.includes(`${SPACE}${term.words.join(SPACE)}${end}`);
-      case "number":
-        return false;
-      default: {
-        const unhandled: never = term;
-        throw new Error(`unhandled query term ${String(unhandled)}`);
-      }
+  private candidates(
+    terms: ReadonlyArray<QueryTerm>,
+    named: ReadonlyArray<NamedColors>,
+  ): ReadonlyArray<number> {
+    const included = terms.flatMap((term, at) => (term.negated ? [] : [{ term, at }]));
+    const worded = included.filter(({ at }) => named[at]?.start.size === 0);
+    return worded.length > 0
+      ? this.words.rowsWithEvery(worded.map(({ term }) => lookup(term)))
+      : this.words.rowsWithAny(included.map(({ term }) => lookup(term)));
+  }
+
+  private namedColors(term: QueryTerm): NamedColors {
+    const start = new Set<number>();
+    const whole = new Set<number>();
+    if (term.kind === "number") return { start, whole };
+    const typed = term.kind === "word" ? term.word : term.words.join(SPACE);
+    for (const [code, text] of this.colorText) {
+      const within = term.kind === "word" ? text.words : text.phrase;
+      if (!within.includes(`${SPACE}${typed}`)) continue;
+      start.add(code);
+      if (within.includes(`${SPACE}${typed}${SPACE}`)) whole.add(code);
     }
+    return { start, whole };
   }
 
   private match(
     index: number,
     part: LibraryPartView,
     terms: ReadonlyArray<QueryTerm>,
+    namedColors: ReadonlyArray<NamedColors>,
   ): Ranked | null {
     let score = 0;
     let ownMatches = 0;
     let quality: MatchQuality = "named";
     let colors = part.colors;
-    for (const term of terms) {
+    for (const [at, term] of terms.entries()) {
       const scores = this.termScore(index, term);
       const own = totalScore(scores, term);
-      const named = colors.filter((color) => this.names(color, term, "start"));
-      const namedWhole = named.some((color) => this.names(color, term, "whole"));
+      const { start, whole } = namedColors[at] ?? NO_COLORS_NAMED;
+      const named = start.size === 0 ? [] : colors.filter((color) => start.has(color.code));
+      const namedWhole = named.some((color) => whole.has(color.code));
       if (term.negated) {
         if (own > 0) return null;
         colors = colors.filter((color) => !named.includes(color));
