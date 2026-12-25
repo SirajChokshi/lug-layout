@@ -72,6 +72,7 @@ function withEnd(ruler: RulerNoteV2, side: RulerSide, end: RulerEndV2): RulerNot
 function segmentDistance({ ax, az, bx, bz }: NoteSpan, x: number, z: number): number {
   const dx = bx - ax;
   const dz = bz - az;
+  if (dx === 0 && dz === 0) return planeHypot(ax - x, az - z);
   const along = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
   return planeHypot(ax + along * dx - x, az + along * dz - z);
 }
@@ -162,9 +163,13 @@ export class RulerTool implements NoteTool {
     if (id !== null) this.host.choose(id);
   }
 
+  dropPress(): void {
+    this.gesture = null;
+  }
+
   cancel(): boolean {
     const drafting = this.gesture !== null;
-    this.gesture = null;
+    this.dropPress();
     return drafting;
   }
 

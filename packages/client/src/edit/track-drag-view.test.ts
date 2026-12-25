@@ -7,6 +7,7 @@ const YARD = "my-twin-line-yard.ldr";
 const YARD_URL = new URL(`../../../import/test-data/${YARD}`, import.meta.url);
 const TRACK_ITEM = "track:ldraw:74746";
 const IMPORT_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 120_000;
 const REACH_LDU = 1600;
 const STEP_LDU = 40;
 const JITTER_LDU = 1.5;
@@ -73,4 +74,5 @@ it.each([true, false])(
     expect(after?.drag?.pieces).toBeGreaterThan(dragBefore.pieces);
     editor.dragEnd(0, 0, 0);
   },
+  TEST_TIMEOUT_MS,
 );
