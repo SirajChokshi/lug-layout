@@ -1,0 +1,599 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND } from "@brr/render";
+import { INDEXED_DB } from "@brr/storage";
+import { readZip } from "@brr/storage/zip";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { IDBFactory } from "fake-indexeddb";
+import { Container } from "inversify";
+import { vi } from "vitest";
+import { mainThreadModules } from "../../client.module.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../../import/in-thread-importer.test-support.ts";
+import { EDITOR, ENGINE_MODULE_SOURCES, HOLE_PINS, MODEL_IMPORTER } from "../../tokens.ts";
+import type { EditorSnapshot, IEditor } from "../editor.ts";
+import {
+  BundleDirectoryFetcher,
+  HeadlessBackend,
+  NO_LOOK,
+} from "../headless-editor.test-support.ts";
+
+export const STUD = 20;
+const LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
+const SETTLE_TIMEOUT_MS = 60_000;
+const MANIFEST_FILE = "manifest.json";
+const IMPORTS_FOLDER = "imports/";
+const VIEW_FIELD = "view";
+const MATRIX_DIGITS = 3;
+
+export type Ground = readonly [number, number];
+
+export interface WalkStep {
+  readonly op: string;
+}
+
+export type CoreStep =
+  | { readonly op: "undo" }
+  | { readonly op: "redo" }
+  | { readonly op: "reopen" };
+
+export interface WalkSession {
+  readonly editor: IEditor;
+  readonly backend: HeadlessBackend;
+  readonly container: Container;
+  readonly items: Map<string, string>;
+}
+
+export interface WalkFamily {
+  readonly name: string;
+  readonly weight: number;
+  prepare(session: WalkSession): Promise<void>;
+  next(session: WalkSession, random: () => number): WalkStep | null;
+  apply(session: WalkSession, step: WalkStep): Promise<boolean>;
+  live(session: WalkSession): unknown;
+}
+
+export interface WalkFailure {
+  readonly step: number;
+  readonly did: WalkStep;
+  readonly rule: string;
+  readonly expected: string;
+  readonly actual: string;
+}
+
+export interface WalkResult {
+  readonly steps: ReadonlyArray<WalkStep>;
+  readonly failure: WalkFailure | null;
+  readonly edits: Readonly<Record<string, number>>;
+  readonly recorded: number;
+  readonly undone: number;
+  readonly redone: number;
+  readonly reopened: number;
+}
+
+export function modelFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 ${name}, a builder's own model`,
+      `0 Name: ${name}`,
+      "0 Author: a builder",
+      LICENSE,
+      ...lines,
+      "",
+    ].join("\n"),
+  );
+}
+
+export function snapshotWhen(
+  editor: IEditor,
+  ready: (snapshot: EditorSnapshot) => boolean,
+): Promise<EditorSnapshot> {
+  return new Promise((resolve, reject) => {
+    const late = setTimeout(
+      () => reject(new Error("the editor didn't settle in time")),
+      SETTLE_TIMEOUT_MS,
+    );
+    const check = (): void => {
+      const snapshot = editor.snapshot();
+      if (!ready(snapshot)) return;
+      clearTimeout(late);
+      unsubscribe();
+      resolve(snapshot);
+    };
+    const unsubscribe = editor.subscribe(check);
+    check();
+  });
+}
+
+export async function settled(editor: IEditor): Promise<void> {
+  await snapshotWhen(
+    editor,
+    (snapshot) =>
+      snapshot.queuedPlacement === null &&
+      snapshot.pendingItem === null &&
+      snapshot.studChecks === 0 &&
+      snapshot.opening === null,
+  );
+}
+
+export async function importedItem(
+  session: WalkSession,
+  name: string,
+  bytes: Uint8Array,
+): Promise<string> {
+  const { editor } = session;
+  if (!(await editor.importModelFile({ name, bytes }))) {
+    throw new Error(`${name} wasn't imported: ${editor.snapshot().fileError}`);
+  }
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 0);
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${name} didn't import`);
+  session.items.set(name, item);
+  editor.chooseItem(null);
+  return item;
+}
+
+export function itemOf(session: WalkSession, name: string): string {
+  const item = session.items.get(name);
+  if (item === undefined) throw new Error(`${name} isn't in this walk's library`);
+  return item;
+}
+
+async function startSession(factory: IDBFactory): Promise<WalkSession> {
+  const backend = new HeadlessBackend();
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
+    layout: { bytes: await engineModuleBytes("layout") },
+    compiler: null,
+    sim: null,
+  });
+  const loader = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  container.rebind(INDEXED_DB).toConstantValue(factory);
+  const editor = container.get(EDITOR);
+  const canvas = {
+    clientWidth: 640,
+    clientHeight: 480,
+    dataset: {},
+  } as unknown as HTMLCanvasElement;
+  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await snapshotWhen(editor, (snapshot) => snapshot.opening === null);
+  await snapshotWhen(editor, (snapshot) => snapshot.engine.layout.state !== "loading");
+  await container.get(HOLE_PINS).start();
+  return { editor, backend, container, items: new Map() };
+}
+
+export function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) => {
+    if (inner === null || typeof inner !== "object" || Array.isArray(inner)) return inner;
+    return Object.fromEntries(
+      Object.entries(inner as Record<string, unknown>).toSorted(([a], [b]) => (a < b ? -1 : 1)),
+    );
+  });
+}
+
+async function savedLayout(editor: IEditor): Promise<Record<string, string>> {
+  const exported = await editor.exportWorld();
+  const files = await readZip(exported.bytes);
+  if (!files.ok) throw new Error("the exported world isn't a readable archive");
+  const texts: Record<string, string> = {};
+  const decoder = new TextDecoder();
+  for (const [path, bytes] of files.value) {
+    if (path.startsWith(IMPORTS_FOLDER)) continue;
+    const text = decoder.decode(bytes);
+    if (path !== MANIFEST_FILE) {
+      texts[path] = text;
+      continue;
+    }
+    const manifest = JSON.parse(text) as Record<string, unknown>;
+    delete manifest[VIEW_FIELD];
+    texts[path] = sortedJson(manifest);
+  }
+  return texts;
+}
+
+function drawn(backend: HeadlessBackend): ReadonlyArray<string> {
+  const rows: string[] = [];
+  for (const [key, chunk] of backend.chunks) {
+    for (let instance = 0; instance < chunk.count; instance++) {
+      const part = backend.partIds[chunk.partIndex[instance] ?? -1] ?? "?";
+      const from = instance * INSTANCE_MATRIX_FLOATS;
+      const matrix = Array.from(chunk.matrices.subarray(from, from + INSTANCE_MATRIX_FLOATS), (m) =>
+        m.toFixed(MATRIX_DIGITS),
+      ).join(",");
+      rows.push(`${key} ${part} ${chunk.colorIndex[instance]} ${matrix}`);
+    }
+  }
+  return rows.toSorted();
+}
+
+function liveLayout(session: WalkSession, families: ReadonlyArray<WalkFamily>) {
+  const { editor, backend } = session;
+  const dump = editor.dump();
+  const { refs, placements } = dump;
+  const snapshot = editor.snapshot();
+  const rows = Array.from(placements.refId, (ref, i) =>
+    [
+      refs[ref],
+      placements.x[i],
+      placements.z[i],
+      placements.yPlates[i],
+      placements.rot[i],
+      placements.layer[i],
+      placements.group[i] ?? "loose",
+    ].join(" "),
+  ).toSorted();
+  return {
+    rows,
+    count: snapshot.placements,
+    laidTrack: dump.laidTrack,
+    groups: dump.groups,
+    trackEnds: dump.trackEnds,
+    roads: dump.roads,
+    roadPlacements: dump.roadPlacements,
+    crossings: dump.crossings,
+    studs: dump.studs,
+    track: snapshot.track
+      ? {
+          openEnds: snapshot.track.openEnds,
+          joins: snapshot.track.joins,
+          coincidentEndIssues: snapshot.track.coincidentEndIssues,
+        }
+      : null,
+    trains: snapshot.trains.map((train) => [train.item, train.onRails]),
+    allowThirdParty: snapshot.allowThirdParty,
+    drawn: drawn(backend),
+    vehicles: [...backend.vehicles.values()]
+      .map((pose) => pose.map((value) => value.toFixed(MATRIX_DIGITS)).join(","))
+      .toSorted(),
+    families: Object.fromEntries(families.map((family) => [family.name, family.live(session)])),
+  };
+}
+
+async function layoutOf(
+  session: WalkSession,
+  families: ReadonlyArray<WalkFamily>,
+): Promise<string> {
+  const saved = await savedLayout(session.editor);
+  return sortedJson({ saved, live: liveLayout(session, families) });
+}
+
+export function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+export function pick<T>(choices: ReadonlyArray<T>, random: () => number): T {
+  const choice = choices[Math.floor(random() * choices.length)];
+  if (choice === undefined) throw new Error("nothing to pick from");
+  return choice;
+}
+
+export function below(random: () => number, limit: number): number {
+  return Math.floor(random() * limit);
+}
+
+const FIELD_STUDS = 96;
+
+export function spot(random: () => number, gridStuds = 8): Ground {
+  const cells = FIELD_STUDS / gridStuds;
+  const cell = (): number => (below(random, cells) - cells / 2) * gridStuds * STUD;
+  return [cell(), cell()];
+}
+
+function depths(editor: IEditor): readonly [number, number] {
+  const { undoDepth, redoDepth } = editor.snapshot().history;
+  return [undoDepth, redoDepth];
+}
+
+const THROWS_RULE = "an action never throws";
+
+function isCoreStep(step: WalkStep): step is CoreStep {
+  return step.op === "undo" || step.op === "redo" || step.op === "reopen";
+}
+
+class Walk {
+  private layouts: string[] = [];
+  private undoDepth = 0;
+  recorded = 0;
+  readonly edits: Record<string, number> = {};
+  undone = 0;
+  redone = 0;
+  reopened = 0;
+
+  private constructor(
+    private readonly factory: IDBFactory,
+    private session: WalkSession,
+    private readonly families: ReadonlyArray<WalkFamily>,
+  ) {}
+
+  static async start(families: ReadonlyArray<WalkFamily>): Promise<Walk> {
+    const factory = new IDBFactory();
+    const session = await startSession(factory);
+    for (const family of families) await family.prepare(session);
+    session.editor.chooseItem(null);
+    await settled(session.editor);
+    const walk = new Walk(factory, session, families);
+    walk.layouts = [await layoutOf(session, families)];
+    return walk;
+  }
+
+  get current(): WalkSession {
+    return this.session;
+  }
+
+  get undoable(): number {
+    return this.undoDepth;
+  }
+
+  get redoable(): number {
+    return this.layouts.length - 1 - this.undoDepth;
+  }
+
+  private async applied(step: WalkStep): Promise<void> {
+    if (isCoreStep(step)) {
+      if (step.op === "undo") this.session.editor.undo(0);
+      if (step.op === "redo") this.session.editor.redo(0);
+      return;
+    }
+    for (const family of this.families) {
+      if (await family.apply(this.session, step)) return;
+    }
+    throw new Error(`no family takes the step ${JSON.stringify(step)}`);
+  }
+
+  private async reopen(): Promise<string> {
+    const reopened = await startSession(this.factory);
+    for (const [name, item] of this.session.items) reopened.items.set(name, item);
+    await settled(reopened.editor);
+    this.session = reopened;
+    this.reopened += 1;
+    return layoutOf(reopened, this.families);
+  }
+
+  async take(step: WalkStep, index: number): Promise<WalkFailure | null> {
+    const fail = (rule: string, expected: string, actual: string): WalkFailure => ({
+      step: index,
+      did: step,
+      rule,
+      expected,
+      actual,
+    });
+    const before = this.layouts[this.undoDepth];
+    if (before === undefined) throw new Error("the walk lost its place in the history");
+    if (step.op === "reopen") {
+      const after = await this.reopen();
+      this.layouts = [after];
+      this.undoDepth = 0;
+      return after === before ? null : fail("saving and reopening changes nothing", before, after);
+    }
+    const [undoBefore, redoBefore] = depths(this.session.editor);
+    try {
+      await this.applied(step);
+      await settled(this.session.editor);
+    } catch (error) {
+      return fail(THROWS_RULE, "no error", error instanceof Error ? error.message : String(error));
+    }
+    const [undoAfter, redoAfter] = depths(this.session.editor);
+    const after = await layoutOf(this.session, this.families);
+    if (step.op === "undo" && undoAfter === undoBefore - 1 && redoAfter === redoBefore + 1) {
+      this.undoDepth -= 1;
+      this.undone += 1;
+      const earlier = this.layouts[this.undoDepth] ?? "";
+      return after === earlier ? null : fail("undo gives back the earlier layout", earlier, after);
+    }
+    if (step.op === "redo" && redoAfter === redoBefore - 1 && undoAfter === undoBefore + 1) {
+      this.undoDepth += 1;
+      this.redone += 1;
+      const later = this.layouts[this.undoDepth] ?? "";
+      return after === later ? null : fail("redo gives back the later layout", later, after);
+    }
+    if (undoAfter === undoBefore && redoAfter === redoBefore) {
+      return after === before
+        ? null
+        : fail("an action that records no undo step changes nothing", before, after);
+    }
+    if (step.op === "undo" || step.op === "redo") {
+      return fail(
+        "undo and redo move one step",
+        `${undoBefore} undo, ${redoBefore} redo`,
+        `${undoAfter} undo, ${redoAfter} redo`,
+      );
+    }
+    if (undoAfter !== undoBefore + 1 || redoAfter !== 0) {
+      return fail(
+        "an edit records one undo step and clears redo",
+        `${undoBefore + 1} undo, 0 redo`,
+        `${undoAfter} undo, ${redoAfter} redo`,
+      );
+    }
+    this.layouts.length = this.undoDepth + 1;
+    this.layouts.push(after);
+    this.undoDepth += 1;
+    this.recorded += 1;
+    const label = `${step.op}: ${this.session.editor.snapshot().history.undo ?? "?"}`;
+    this.edits[label] = (this.edits[label] ?? 0) + 1;
+    return null;
+  }
+
+  private async walked(
+    step: CoreStep,
+    index: number,
+    left: () => number,
+  ): Promise<WalkFailure | null> {
+    while (left() > 0) {
+      const before = left();
+      const failure = await this.take(step, index);
+      if (failure) return failure;
+      if (left() === before) return null;
+    }
+    return null;
+  }
+
+  async finish(index: number): Promise<WalkFailure | null> {
+    return (
+      (await this.walked({ op: "undo" }, index, () => this.undoable)) ??
+      (await this.walked({ op: "redo" }, index, () => this.redoable)) ??
+      (await this.take({ op: "reopen" }, index))
+    );
+  }
+
+  result(steps: ReadonlyArray<WalkStep>, failure: WalkFailure | null): WalkResult {
+    return {
+      steps,
+      failure,
+      edits: this.edits,
+      recorded: this.recorded,
+      undone: this.undone,
+      redone: this.redone,
+      reopened: this.reopened,
+    };
+  }
+}
+
+const UNDO_SHARE = 0.14;
+const REDO_SHARE = 0.1;
+const REOPEN_SHARE = 0.008;
+const BURST_SHARE = 0.03;
+const LONGEST_BURST = 12;
+
+function familyStep(
+  families: ReadonlyArray<WalkFamily>,
+  session: WalkSession,
+  random: () => number,
+): WalkStep {
+  const total = families.reduce((sum, family) => sum + family.weight, 0);
+  for (let attempt = 0; attempt < 4 * families.length; attempt++) {
+    let roll = random() * total;
+    const family = families.find((candidate) => {
+      roll -= candidate.weight;
+      return roll < 0;
+    });
+    const step = family?.next(session, random) ?? null;
+    if (step !== null) return step;
+  }
+  return { op: "undo" };
+}
+
+export async function randomWalk(
+  families: ReadonlyArray<WalkFamily>,
+  seed: number,
+  length: number,
+): Promise<WalkResult> {
+  const walk = await Walk.start(families);
+  const random = seededRandom(seed);
+  const steps: WalkStep[] = [];
+  const queued: WalkStep[] = [];
+  for (let index = 0; index < length; index++) {
+    const roll = random();
+    let step = queued.shift();
+    if (step === undefined) {
+      if (roll < BURST_SHARE) {
+        const back = 1 + below(random, Math.min(LONGEST_BURST, Math.max(1, walk.undoable)));
+        const forth = below(random, back + 1);
+        for (let i = 1; i < back; i++) queued.push({ op: "undo" });
+        for (let i = 0; i < forth; i++) queued.push({ op: "redo" });
+        step = { op: "undo" };
+      } else if (roll < BURST_SHARE + UNDO_SHARE) step = { op: "undo" };
+      else if (roll < BURST_SHARE + UNDO_SHARE + REDO_SHARE) step = { op: "redo" };
+      else if (roll < BURST_SHARE + UNDO_SHARE + REDO_SHARE + REOPEN_SHARE) step = { op: "reopen" };
+      else step = familyStep(families, walk.current, random);
+    }
+    steps.push(step);
+    const failure = await walk.take(step, index);
+    if (failure) return walk.result(steps, failure);
+  }
+  return walk.result(steps, await walk.finish(length));
+}
+
+export async function replayWalk(
+  families: ReadonlyArray<WalkFamily>,
+  steps: ReadonlyArray<WalkStep>,
+): Promise<WalkResult> {
+  const walk = await Walk.start(families);
+  for (const [index, step] of steps.entries()) {
+    const failure = await walk.take(step, index);
+    if (failure) return walk.result(steps, failure);
+  }
+  return walk.result(steps, await walk.finish(steps.length));
+}
+
+export async function shrunkWalk(
+  families: ReadonlyArray<WalkFamily>,
+  steps: ReadonlyArray<WalkStep>,
+  rule: string,
+): Promise<ReadonlyArray<WalkStep>> {
+  let kept = [...steps];
+  const fails = async (candidate: ReadonlyArray<WalkStep>): Promise<boolean> =>
+    (await replayWalk(families, candidate)).failure?.rule === rule;
+  for (let size = Math.ceil(kept.length / 2); size >= 1; size = Math.floor(size / 2)) {
+    for (let from = 0; from < kept.length;) {
+      const candidate = [...kept.slice(0, from), ...kept.slice(from + size)];
+      if (candidate.length < kept.length && (await fails(candidate))) kept = candidate;
+      else from += size;
+    }
+  }
+  return kept;
+}
+
+function flattened(text: string): Map<string, string> {
+  const rows = new Map<string, string>();
+  const visit = (value: unknown, path: string): void => {
+    if (typeof value === "string" && (value.startsWith("{") || value.startsWith("["))) {
+      try {
+        visit(JSON.parse(value), path);
+        return;
+      } catch {
+        rows.set(path, value);
+        return;
+      }
+    }
+    if (value === null || typeof value !== "object") {
+      rows.set(path, JSON.stringify(value));
+      return;
+    }
+    for (const [key, inner] of Object.entries(value)) visit(inner, `${path}/${key}`);
+  };
+  visit(JSON.parse(text), "");
+  return rows;
+}
+
+const DIFFERENCES_SHOWN = 40;
+
+export function differences(expected: string, actual: string): string {
+  let before: Map<string, string>;
+  let after: Map<string, string>;
+  try {
+    before = flattened(expected);
+    after = flattened(actual);
+  } catch {
+    return `expected ${expected}, got ${actual}`;
+  }
+  const lines: string[] = [];
+  for (const [path, value] of before) {
+    const now = after.get(path);
+    if (now !== value) lines.push(`${path}: expected ${value}, got ${now ?? "nothing"}`);
+  }
+  for (const [path, value] of after) {
+    if (!before.has(path)) lines.push(`${path}: expected nothing, got ${value}`);
+  }
+  const shown = lines.slice(0, DIFFERENCES_SHOWN);
+  if (lines.length > shown.length) shown.push(`… and ${lines.length - shown.length} more`);
+  return shown.join("\n");
+}
