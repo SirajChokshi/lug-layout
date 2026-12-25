@@ -23486,6 +23486,14 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
+async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await editor["realElements"].load();
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+    timeout: 60_000,
+  });
+}
+
 it("places a baseplate at once while the pin parts are still being measured, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
   const first = await startPinEditor();
   const module = await importUserFile(
@@ -23829,6 +23837,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
   await sweep(beyondItsHoles, 0);
   await pinImportsSettled(editor);
   await sweep(beyondItsHoles, 0);
+  await backgroundLoadsSettled(editor);
   await frame();
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
@@ -30898,6 +30907,7 @@ describe("laid track and a held model's own track in one track network, on the l
       }
     };
     await sweep();
+    await backgroundLoadsSettled(editor);
     await frame();
     joined = 0;
     const constructed = await typedArraysConstructedDuring(sweep);
@@ -31218,6 +31228,7 @@ it("constructs no typed array once warm while a user's file is held joined to la
     }
   };
   await sweep();
+  await backgroundLoadsSettled(editor);
   await frame();
   joined = 0;
   const constructed = await typedArraysConstructedDuring(sweep);
