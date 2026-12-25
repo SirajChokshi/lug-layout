@@ -13,6 +13,8 @@ const VITEST_BIN = join(
 );
 const SHARD_COUNT = 3;
 const TOP_LEVEL_TEST = "top-level test ";
+const SLOWEST_TEST = "top-level test 1";
+const BLOCK = "a block whose tests share state ";
 const FIXTURE_RUNS_TIMEOUT_MS = 60_000;
 
 interface FixtureRun {
@@ -71,7 +73,7 @@ function passes(outcomes: FixtureRun["outcomes"], name: string): number {
 
 describe("TEST_SHARD", () => {
   it(
-    "runs each test of every project in exactly one shard, spreads the top-level tests of a file split into parts over the shards but keeps a top-level block's tests together, and runs every test once without it",
+    "runs each test of every project in exactly one shard, deals the top-level tests of a file split into parts by their measured seconds so the slowest has a part to itself, keeps a top-level block's tests together, and runs every test once without it",
     () => {
       const whole = runFixture(null);
       const shards = Array.from({ length: SHARD_COUNT }, (_, at) =>
@@ -89,6 +91,22 @@ describe("TEST_SHARD", () => {
         shardsSplittingAFile: shards.filter(({ outcomes }) =>
           outcomes.some(([name, status]) => name.startsWith(TOP_LEVEL_TEST) && status === "passed"),
         ).length,
+        besideTheSlowest: shards
+          .filter(({ outcomes }) => passes(outcomes, SLOWEST_TEST) === 1)
+          .flatMap(({ outcomes }) =>
+            outcomes.flatMap(([name, status]) =>
+              status === "passed" &&
+              name !== SLOWEST_TEST &&
+              (name.startsWith(TOP_LEVEL_TEST) || name.startsWith(BLOCK))
+                ? [name]
+                : [],
+            ),
+          ),
+        blockSplit: shards.filter(
+          ({ outcomes }) =>
+            new Set(outcomes.flatMap(([name, status]) => (name.startsWith(BLOCK) ? [status] : [])))
+              .size > 1,
+        ).length,
       }).toEqual({
         wholeNotOnce: [],
         exits: [0, 0, 0, 0],
@@ -96,6 +114,8 @@ describe("TEST_SHARD", () => {
         notOnce: [],
         notSkipped: [],
         shardsSplittingAFile: SHARD_COUNT,
+        besideTheSlowest: [],
+        blockSplit: 0,
       });
     },
     FIXTURE_RUNS_TIMEOUT_MS,

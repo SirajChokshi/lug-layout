@@ -1,4 +1,5 @@
 import seconds from "./test-seconds.json" with { type: "json" };
+import unitSeconds from "./test-unit-seconds.json" with { type: "json" };
 import { GENERATED_INPUTS_CHECK, nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
 
 export default nodeProjectsWithAllocation(
@@ -18,5 +19,6 @@ export default nodeProjectsWithAllocation(
       "src/edit/group-drag-allocation.test.ts": 2,
     },
     seconds,
+    unitSeconds,
   },
 );
