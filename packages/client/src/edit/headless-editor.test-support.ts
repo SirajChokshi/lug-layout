@@ -134,6 +134,7 @@ export class HeadlessBackend implements ISceneBackend {
   ghostColors: ReadonlyArray<number> = [];
   ghostParts: ReadonlyArray<string> = [];
   ghostMarks: ReadonlyArray<number> = [];
+  ghostReplacedOutline: ReadonlyArray<number> = [];
   ghostStudMarks: ReadonlyArray<number> = [];
   ghostStudColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
@@ -158,6 +159,7 @@ export class HeadlessBackend implements ISceneBackend {
     this.ghostMarks = glyphs?.parts
       ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
       : [];
+    this.ghostReplacedOutline = glyphs?.replaced ? Array.from(glyphs.replaced.segments) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {

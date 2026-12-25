@@ -146,6 +146,7 @@ import {
   type InstancePage,
   type InstanceRuns,
 } from "./instance-page.ts";
+import { LIFTED_SRGB } from "./held-glyph.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
@@ -159,6 +160,7 @@ import {
   PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
+  REPLACED_OUTLINE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
@@ -328,6 +330,7 @@ const EMPTY_PAGE: InstancePage = {
   studRuns: NO_RUNS,
 };
 const SHARED_IDENTITY = frozen(matrixWithFrozenElements());
+const REPLACED_OUTLINE_HALF_WIDTH_LDU = 2.5;
 const SHARED_POSITION = frozen(new Vector3());
 const SHARED_ROTATION = frozen(new Euler());
 const SHARED_QUATERNION = frozen(new Quaternion());
@@ -1769,6 +1772,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly versionGuides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
   private readonly envelope = new EnvelopeLines();
+  private readonly replacedOutlines = new EnvelopeLines(
+    LIFTED_SRGB,
+    REPLACED_OUTLINE_HALF_WIDTH_LDU,
+    REPLACED_OUTLINE_RENDER_ORDER,
+  );
   private detailedLevel: LevelGeometries = emptyLevel();
   private farLevel: LevelGeometries = emptyLevel();
   private paletteCounts: PaletteCounts | undefined;
@@ -1780,6 +1788,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private neededMeshListener: NeededMeshListener | null = null;
   private readonly rebuildKeys: number[] = [];
   private ghostModel: ChunkInstances | null = null;
+  private shownReplaced: EnvelopeShape | null = null;
+  private flatView = false;
   private ghostStreets: Mesh | null = null;
   private readonly ghostStreetMaterial = streetArrowMaterial();
   private readonly ghostPose = new Float64Array(4);
@@ -3100,6 +3110,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
+    const replaced = model ? (glyphs?.replaced ?? null) : null;
+    if (replaced !== this.shownReplaced) {
+      this.shownReplaced = replaced;
+      this.replacedOutlines.set(replaced);
+      this.replacedOutlines.show(replaced !== null && !this.flatView);
+      this.replacedOutlines.place(this.renderOriginX, this.renderOriginZ);
+      this.changed = true;
+    }
     if (model === this.ghostModel) return;
     this.fitPose = null;
     this.ghostModel = model;
@@ -4650,6 +4668,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.versionGuides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
+    this.replacedOutlines.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
     this.sunPlacementDue = true;
     this.placeSun();
@@ -4942,6 +4961,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.noteShapes.fills,
       this.noteShapes.lines,
       this.envelope.ribbons,
+      this.replacedOutlines.ribbons,
     );
     this.scene.add(this.plan.root);
     this.scene.add(this.plan.standIns);
@@ -4951,7 +4971,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
+    this.flatView = flat;
     this.envelope.show(flat);
+    this.replacedOutlines.show(this.shownReplaced !== null && !flat);
     this.selectionGroup.visible = !flat;
     this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);

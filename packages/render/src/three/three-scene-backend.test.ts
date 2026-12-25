@@ -844,6 +844,55 @@ function drawnScene(backend: ThreeSceneBackend): string[] {
   return drawn.toSorted();
 }
 
+const REPLACED_SQUARE = {
+  y: 6,
+  segments: Float64Array.of(0, 0, 320, 0, 320, 0, 320, 80, 320, 80, 0, 80, 0, 80, 0, 0),
+};
+
+function holdCuttingIn(backend: ThreeSceneBackend): void {
+  backend.setGhost(chunkOf(1), null, { parts: null, studs: null, replaced: REPLACED_SQUARE });
+}
+
+function ribbonShown(backend: ThreeSceneBackend): boolean {
+  drawnScene(backend);
+  return backend["replacedOutlines"].ribbons.visible;
+}
+
+it("outlines the pieces a cutting-in blueprint replaces in the 3D view and leaves that outline to the plan's own ink in the 2D plan, whichever view the blueprint was first held in", () => {
+  const fromThreeD = laidOut("3D view");
+  holdCuttingIn(fromThreeD);
+  const inThreeD = ribbonShown(fromThreeD);
+  showView(fromThreeD, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const afterSwitchingToPlan = ribbonShown(fromThreeD);
+  viewDownOn(fromThreeD, 0);
+  const backInThreeD = ribbonShown(fromThreeD);
+
+  const fromPlan = laidOut("2D plan");
+  drawnScene(fromPlan);
+  holdCuttingIn(fromPlan);
+  const heldInPlan = fromPlan["replacedOutlines"].ribbons.visible;
+  const drawnInPlan = ribbonShown(fromPlan);
+  fromPlan.setGhost(null);
+  viewDownOn(fromPlan, 0);
+  const clearedInThreeD = ribbonShown(fromPlan);
+
+  expect({
+    inThreeD,
+    afterSwitchingToPlan,
+    backInThreeD,
+    heldInPlan,
+    drawnInPlan,
+    clearedInThreeD,
+  }).toEqual({
+    inThreeD: true,
+    afterSwitchingToPlan: false,
+    backInThreeD: true,
+    heldInPlan: false,
+    drawnInPlan: false,
+    clearedInThreeD: false,
+  });
+});
+
 it.each<ViewKind>(["3D view", "2D plan"])(
   "with its overlays hidden the %s draws exactly what a layout on its display table without a ghost, selection, issues, road joins, track ends, guides or notes draws, and shows them all again after",
   (view) => {

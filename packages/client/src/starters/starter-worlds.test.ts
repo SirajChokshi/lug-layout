@@ -1102,7 +1102,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
     grew: (after?.pieces ?? 0) > (before?.pieces ?? 0),
     trains: trainsOf(editor),
   }).toEqual({
-    held: "replaces 8 pieces",
+    held: "replaces 8 straights",
     openEnds: [0, 0],
     grew: true,
     trains: [`${LOCOMOTIVE} on rails true`],

@@ -195,7 +195,6 @@ export {
 } from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
-  prepareInsertions,
   straightThrough,
   trackInsertions,
   type InsertionEnds,

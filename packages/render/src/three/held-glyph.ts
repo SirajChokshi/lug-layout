@@ -67,7 +67,7 @@ const INK_SRGB = CUE_INK_SRGB;
 const REFUSED_SRGB = CUE_REFUSED_SRGB;
 const WARNED_WASH_SRGB = 0xf0b400;
 const WARNED_INK_SRGB = CUE_WARNS_SRGB;
-const LIFTED_SRGB = 0x901f76;
+export const LIFTED_SRGB = 0x901f76;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
 const SIDE_SRGB = 0x1d63c9;
@@ -170,7 +170,7 @@ const MARK_INKS = markColors([
   { mark: GHOST_PART_PLAIN, srgb: 0, amount: 1 },
   { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: 0 },
   { mark: GHOST_PART_WARNED, srgb: WARNED_INK_SRGB, amount: 0 },
-  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 0 },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 1 },
 ]);
 
 export interface HeldMembers {

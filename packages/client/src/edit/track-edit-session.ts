@@ -57,7 +57,7 @@ import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
-import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
+import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
@@ -539,6 +539,11 @@ const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
 const VERDICT_REFUSED = 2;
 const NO_LAID: ReadonlySet<number> = new Set();
+const replacedKindsOfView = new WeakMap<TrackPieceView, ReadonlyArray<PieceCount>>();
+
+export function replacedKindsOf(view: TrackPieceView): ReadonlyArray<PieceCount> | undefined {
+  return replacedKindsOfView.get(view);
+}
 
 type HeldSource =
   | { readonly kind: "piece"; readonly catalogIndex: number }
@@ -554,6 +559,18 @@ type BlueprintSource = Extract<HeldSource, { readonly kind: "blueprint" }>;
 
 function toolOfRow(id: string, source: HeldSource | null): string | null {
   return trackToolSystem(id) ?? (source?.kind === "blueprint" ? source.system : null);
+}
+
+interface ShorterCut {
+  readonly source: BlueprintSource;
+  readonly arrangement: TrackArrangement;
+}
+
+interface ShorterCutCache {
+  readonly version: number;
+  readonly through: number;
+  readonly wanted: BlueprintSource;
+  readonly cuts: ReadonlyArray<ShorterCut>;
 }
 
 interface HeldAim {
@@ -580,6 +597,8 @@ interface HeldPiece {
   readonly blocked: TrackBlock | null;
   readonly aim: HeldAim | null;
   readonly onLaid: boolean;
+  readonly sized: boolean;
+  readonly wanted: HeldSource | null;
 }
 
 function spanStuds(arrangement: TrackArrangement): number {
@@ -712,6 +731,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastNoFit: NoFit | null = null;
   private lastFitMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
   private laidPieces: ReadonlySet<number> = NO_LAID;
+  private shorterCutCache: ShorterCutCache | null = null;
   private laidVersion = -1;
   private laidVerdicts = new WeakMap<Pose16, boolean>();
   private laidVerdictsBands = -1;
@@ -951,6 +971,8 @@ export class TrackEditSession implements ITrackEditSession {
             blocked: null,
             aim: null,
             onLaid: false,
+            sized: false,
+            wanted: null,
           };
     this.laidPieces = NO_LAID;
     this.showGhost(null);
@@ -994,25 +1016,32 @@ export class TrackEditSession implements ITrackEditSession {
       return null;
     }
     this.aimTables(track);
-    const snap = this.snapHeld(track, held, latticeX, latticeZ);
-    const blocked = this.heldBlock(track, held, snap);
+    const fitted = this.fittedToLaid(track, held, latticeX, latticeZ);
+    if (fitted !== held) this.held = fitted;
+    const snap = this.snapHeld(track, fitted, latticeX, latticeZ);
+    const blocked = this.heldBlock(track, fitted, snap);
     const prefer =
-      held.prefer &&
+      fitted.prefer &&
       snap.end !== null &&
-      track.openEndAt(held.prefer.placement, held.prefer.target) === snap.end
-        ? held.prefer
+      track.openEndAt(fitted.prefer.placement, fitted.prefer.target) === snap.end
+        ? fitted.prefer
         : null;
-    if (snap !== held.snap || blocked !== held.blocked || prefer !== held.prefer) {
+    if (
+      fitted !== held ||
+      snap !== fitted.snap ||
+      blocked !== fitted.blocked ||
+      prefer !== fitted.prefer
+    ) {
       const aim = { hitX, hitZ, latticeX, latticeZ };
       const onLaid =
-        blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, held, snap, aim);
-      this.held = { ...held, prefer, snap, blocked, onLaid, aim };
+        blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, fitted, snap, aim);
+      this.held = { ...fitted, prefer, snap, blocked, onLaid, aim };
     }
     this.showGhost(
       this.held?.onLaid
         ? null
         : track.arrangementGhost(
-            held.arrangement,
+            fitted.arrangement,
             snap.placement,
             snap.yPlates,
             blocked !== null,
@@ -1022,9 +1051,85 @@ export class TrackEditSession implements ITrackEditSession {
     const joinable =
       snap.end !== null && blocked === null
         ? null
-        : this.joinableEnd(track, held, latticeX, latticeZ);
+        : this.joinableEnd(track, fitted, latticeX, latticeZ);
     this.targetTrackEnds(this.snapTargetsOf(snap), snap.misses, this.joinablesOf(joinable));
     return this.view();
+  }
+
+  private fittedToLaid(
+    track: TrackDrawing,
+    held: HeldPiece,
+    latticeX: number,
+    latticeZ: number,
+  ): HeldPiece {
+    const wanted = held.wanted ?? held.source;
+    if (held.sized || wanted.kind !== "blueprint" || BLUEPRINT_SIZES[wanted.blueprint] === null) {
+      return held;
+    }
+    const asked = wanted === held.source ? held : this.resized(track, held, wanted, wanted);
+    if (!asked) return held;
+    const snap = this.snapHeld(track, asked, latticeX, latticeZ);
+    if (snap.replaces.size > 0 || snap.shortfall?.kind !== "short") return asked;
+    const through = track.laidPieceUnder(latticeX, latticeZ);
+    if (through === null) return asked;
+    const shorter = this.shorterCuts(track, wanted, through);
+    if (shorter[0]?.arrangement === held.arrangement) {
+      const kept = this.snapHeld(track, held, latticeX, latticeZ);
+      if (kept.replaces.size > 0 && this.snapBlock(track, held, kept) === null) return held;
+    }
+    for (const candidate of shorter) {
+      const tried = this.resized(track, held, candidate.source, wanted);
+      if (!tried) continue;
+      const triedSnap = this.snapHeld(track, tried, latticeX, latticeZ);
+      if (triedSnap.replaces.size > 0 && this.snapBlock(track, tried, triedSnap) === null) {
+        return tried;
+      }
+    }
+    return asked;
+  }
+
+  private shorterCuts(
+    track: TrackDrawing,
+    wanted: BlueprintSource,
+    through: number,
+  ): ReadonlyArray<ShorterCut> {
+    const known = this.shorterCutCache;
+    if (
+      known &&
+      known.version === track.version &&
+      known.through === through &&
+      known.wanted.blueprint === wanted.blueprint &&
+      known.wanted.system === wanted.system &&
+      known.wanted.size === wanted.size &&
+      known.wanted.hand === wanted.hand
+    ) {
+      return known.cuts;
+    }
+    const shorter: ShorterCut[] = [];
+    for (let size = wanted.size - 1; size >= 0; size--) {
+      const source = { ...wanted, size };
+      const arrangement = this.arrangementOf(track, source);
+      if (arrangement) shorter.push({ source, arrangement });
+    }
+    const cutIns = track.cutInsOnto(
+      through,
+      shorter.map(({ arrangement }) => arrangement),
+    );
+    const cuts = shorter.filter((_unused, k) => (cutIns[k]?.length ?? 0) > 0);
+    this.shorterCutCache = { version: track.version, through, wanted, cuts };
+    return cuts;
+  }
+
+  private resized(
+    track: TrackDrawing,
+    held: HeldPiece,
+    source: HeldSource,
+    wanted: HeldSource,
+  ): HeldPiece | null {
+    const arrangement = this.arrangementOf(track, source);
+    if (!arrangement) return null;
+    if (held.arrangement === arrangement) return held;
+    return { ...held, source, arrangement, wanted, snap: null, blocked: null, onLaid: false };
   }
 
   private sitsOnLaid(track: TrackDrawing, held: HeldPiece, snap: PieceSnap, aim: HeldAim): boolean {
@@ -1948,11 +2053,13 @@ export class TrackEditSession implements ITrackEditSession {
     const arrangement = source && this.arrangementOf(track, source);
     if (!source || !arrangement) return null;
     this.laidPieces = NO_LAID;
+    const wanted =
+      held.wanted === null ? null : (this.mirroredSource(track, held.wanted) ?? held.wanted);
     const inserted = held.snap?.ends;
     this.reaim(
       inserted
-        ? { ...held, source, arrangement, insertEnds: inserted, connector: 0 }
-        : { ...held, source, arrangement },
+        ? { ...held, source, arrangement, wanted, insertEnds: inserted, connector: 0 }
+        : { ...held, source, arrangement, wanted },
     );
     return this.heldItem(track, source);
   }
@@ -1966,7 +2073,16 @@ export class TrackEditSession implements ITrackEditSession {
     const arrangement = source.size < 0 ? null : this.arrangementOf(track, source);
     if (!arrangement) return false;
     this.laidPieces = NO_LAID;
-    this.held = { ...held, source, arrangement, snap: null, blocked: null, onLaid: false };
+    this.held = {
+      ...held,
+      source,
+      arrangement,
+      snap: null,
+      blocked: null,
+      onLaid: false,
+      sized: true,
+      wanted: null,
+    };
     return true;
   }
 
@@ -2273,7 +2389,7 @@ export class TrackEditSession implements ITrackEditSession {
     const { source } = held;
     const mirror = this.mirroredSource(track, source);
     const count = Math.max(held.arrangement.ends.length, 1);
-    return {
+    const view: TrackPieceView = {
       item:
         source.kind === "piece"
           ? track.pieceByIndex(source.catalogIndex).piece.id
@@ -2311,6 +2427,10 @@ export class TrackEditSession implements ITrackEditSession {
       onLaid: held.onLaid,
       hangs: held.snap?.hangs ?? 0,
     };
+    if (held.snap && held.snap.replaces.size > 0) {
+      replacedKindsOfView.set(view, track.replacedKinds(held.snap.replaces));
+    }
+    return view;
   }
 
   private trackView(): TrackView | null {
