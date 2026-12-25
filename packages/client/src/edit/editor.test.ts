@@ -17695,13 +17695,12 @@ it("lists each different file a builder imports under one name as that name with
   for (const color of [2, 4, 1]) {
     items.push(await importUserFile(editor, MY_TRACK_MODULE, trackModuleIn(color)));
   }
-  const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
   const third = `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`;
   await vi.waitFor(() => expect(saidLast(outcomes)?.detail ?? "").toContain(third));
 
   expect({
     distinct: new Set(items).size,
-    labels: items.map(listed),
+    labels: items.map((item) => listedLabel(editor, item)),
     said: saidLast(outcomes)?.detail,
   }).toEqual({
     distinct: 3,
@@ -17987,10 +17986,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
     status: shown?.status,
     reason: shown?.reason,
     reported: shown?.report !== null,
-    offLattice: shown?.offLattice.map(({ part, at }) => ({
-      part,
-      at: at.map((ldu) => Number(ldu.toFixed(4))),
-    })),
+    offLattice: offLatticeShown(editor),
   }).toEqual({
     status: "check-failed",
     reason: `stud check failed: ${FAILED_STUD_CHECK}`,
@@ -18310,10 +18306,7 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
       part.reference,
       "partId" in part ? part.partId : null,
     ]),
-    offLattice: shown?.offLattice.map(({ part, at }) => ({
-      part,
-      at: at.map((ldu) => Number(ldu.toFixed(4))),
-    })),
+    offLattice: offLatticeShown(editor),
   }).toEqual({
     named: [
       ["3001.dat", "ldraw:3001"],
