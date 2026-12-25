@@ -2169,14 +2169,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const material = this.mergedMaterials(record, merge.tier).mergedRows(OPAQUE_PLASTIC);
     record.merge = null;
     record.holdMerged(merge.finish(material));
-    this.drawnRowsChanged(record);
+    this.drawnRowsChanged();
     if (merge.tier !== record.tier) this.retryOutOfRoom(record.merging);
   }
 
   private mergedMaterials(record: ChunkRecord, tier: number): PlasticMaterials {
-    const near = tier === TIER_NEAR;
-    if (!record.storage) return near ? this.vehicleMaterials : this.vehicleShellMaterials;
-    return near ? this.materials : this.shellMaterials;
+    if (!record.storage) return this.vehicleMaterials;
+    return tier === TIER_NEAR ? this.materials : this.shellMaterials;
   }
 
   private startMerge(record: ChunkRecord): RowMerge | null {
@@ -2275,7 +2274,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const merged of dropped) {
       record.merging.bytes -= merged.bytes;
       record.dropMerged(merged);
-      this.drawnRowsChanged(record);
+      this.drawnRowsChanged();
     }
   }
 
@@ -2297,7 +2296,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  private drawnRowsChanged(record: ChunkRecord): void {
+  private drawnRowsChanged(): void {
     this.changed = true;
   }
 
@@ -3099,6 +3098,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = new VehicleRecord(vehicle, group, body);
     this.vehicles.set(vehicle, record);
     this.vehicleHolders.add(group, vehicle);
+    this.orderVehicle(record);
     this.placeVehicle(record);
   }
 
@@ -3131,7 +3131,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     body.applyTier(tier, studs);
     if (!retiered) return;
     this.staleShadows();
-    this.orderVehicle(record);
     this.mergeOnceRested(body);
     this.retryOutOfRoom(body.merging);
   }
@@ -3194,6 +3193,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     after.y = before.y;
     after.z = before.z;
     after.yaw = before.yaw;
+    after.body.applyTier(before.body.tier, before.body.studsShown);
     this.placeVehicle(after);
   }
 
