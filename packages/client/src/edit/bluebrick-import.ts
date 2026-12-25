@@ -169,6 +169,7 @@ function notesText(
   const count = (kind: BlueBrickNoteIssue["kind"]) =>
     issues.filter((issue) => issue.kind === kind).length;
   const notKept = [
+    [count("skippedLayer"), "layer of a type we can't read", "layers of a type we can't read"],
     [count("gridLayer"), "grid layer", "grid layers"],
     [count("circularRuler"), "circular ruler", "circular rulers"],
     [count("unknownColor"), "note in a colour we can't read", "notes in a colour we can't read"],
