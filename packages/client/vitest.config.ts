@@ -8,11 +8,14 @@ export default nodeProjectsWithAllocation(
   ["./src/import/outside-part-teardown.test-support.ts", "./src/sim/sim-engine.test-support.ts"],
   {
     parts: {
-      "src/edit/editor.test.ts": 24,
-      "src/edit/smart-track.test.ts": 6,
-      "src/catalog/palette-services.test.ts": 2,
+      "src/edit/editor.test.ts": 60,
+      "src/edit/smart-track.test.ts": 10,
+      "src/catalog/palette-services.test.ts": 4,
       "src/layout/placement-walk-allocation.test.ts": 3,
-      "src/edit/held-model-track-join-allocation.test.ts": 2,
+      "src/edit/held-model-track-join-allocation.test.ts": 4,
+      "src/edit/held-track-blocking-allocation.test.ts": 3,
+      "src/edit/held-plan-check-allocation.test.ts": 2,
+      "src/edit/group-drag-allocation.test.ts": 2,
     },
     seconds,
   },
