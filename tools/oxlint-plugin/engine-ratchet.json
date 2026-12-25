@@ -76,7 +76,7 @@
     "packages/domain/src/road-fit.ts": 8,
     "packages/domain/src/road-joins.ts": 109,
     "packages/domain/src/road-meeting.ts": 14,
-    "packages/domain/src/solid-contact.ts": 656,
+    "packages/domain/src/solid-contact.ts": 202,
     "packages/domain/src/technic-fit.ts": 230,
     "packages/domain/src/track/clear-closure.ts": 61,
     "packages/domain/src/track/closure.ts": 591,
