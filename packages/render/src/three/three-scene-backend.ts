@@ -2090,7 +2090,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record.mergeAt === MERGE_WANTED) record.mergeAt = started + RESTED_ROWS_MS;
       if (started >= record.mergeAt && performance.now() - started < MERGING_MS_PER_FRAME) {
         record.mergeAt = NO_MERGE_WANTED;
-        this.changed = true;
         this.mergeRows(record);
       } else next = Math.min(next, record.mergeAt);
     }
