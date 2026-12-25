@@ -27,6 +27,7 @@ import {
   type ILayerService,
   type InputShell,
   type INotices,
+  type IConfirmations,
   type IOutcomes,
   type ILayoutSize,
   type IOwnedParts,
@@ -60,6 +61,7 @@ import {
   type ReactNode,
 } from "react";
 import { CommandPalette } from "./command-palette.tsx";
+import { ConfirmationsContext, ConfirmHost, useConfirming } from "./confirm-dialog.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
@@ -158,6 +160,7 @@ interface EditorAppProps {
   readonly input: IInputController;
   readonly notices: INotices;
   readonly outcomes: IOutcomes;
+  readonly confirmations: IConfirmations;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
   readonly showcase: IShowcase;
@@ -361,9 +364,11 @@ export function EditorApp(props: EditorAppProps) {
     [printRequests, requestPrint],
   );
   return (
-    <PrintRequestContext.Provider value={printRequest}>
-      <EditorShell {...props} />
-    </PrintRequestContext.Provider>
+    <ConfirmationsContext.Provider value={props.confirmations}>
+      <PrintRequestContext.Provider value={printRequest}>
+        <EditorShell {...props} />
+      </PrintRequestContext.Provider>
+    </ConfirmationsContext.Provider>
   );
 }
 
@@ -393,6 +398,7 @@ function EditorShell({
   input,
   notices,
   outcomes,
+  confirmations,
   runningGear,
   starters,
   showcase,
@@ -429,10 +435,11 @@ function EditorShell({
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
+    if (confirmations.pending() !== null) return;
     if (overlay !== null) setOverlay(null);
     else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
-  }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
+  }, [overlay, filesDialogOpen, closeFilesDialog, starters, confirmations]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
@@ -465,6 +472,7 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (confirmations.pending() !== null) return;
       if (isFileCommand(id)) {
         setOverlay(null);
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
@@ -503,6 +511,7 @@ function EditorShell({
       mode,
       narrow,
       outcomes,
+      confirmations,
       panels,
       play,
       showcase,
@@ -513,7 +522,8 @@ function EditorShell({
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
+  const confirming = useConfirming();
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen || confirming;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -874,6 +884,7 @@ function EditorShell({
           )}
         </LiveSnapshot>
       )}
+      <ConfirmHost />
     </div>
   );
 }

@@ -54,6 +54,7 @@ import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { WindowLayoutMove } from "./move/layout-move.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { Confirmations } from "./outcomes/confirmations.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
@@ -170,6 +171,7 @@ import {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -329,6 +331,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
+  bind(CONFIRMATIONS).to(Confirmations).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();

@@ -10,6 +10,7 @@ import {
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
@@ -83,11 +84,18 @@ function UnloadedList({
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly readOnly: boolean;
 }) {
+  const confirmations = useConfirmations();
   if (unloaded.length === 0) return null;
   const onDelete = (item: UnloadedView): void => {
-    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
-      editor.removeUnloaded(item.id);
-    }
+    void confirmations
+      .ask({
+        title: `Delete ${item.label} from this world?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) editor.removeUnloaded(item.id);
+      });
   };
   return (
     <details className="world-unloaded">
@@ -176,6 +184,7 @@ function openingText({ file, model }: WorldFileOpeningView): string {
 }
 
 export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
+  const confirmations = useConfirmations();
   const [open, setOpen] = useState(false);
   const { world, storageError, storageWarnings, readOnly } = snapshot;
   const modelImport = snapshot.modelImport;
@@ -203,9 +212,15 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   if (!reports) return null;
 
   const onDiscard = (): void => {
-    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
-      void editor.discardUnsavedEdits();
-    }
+    void confirmations
+      .ask({
+        title: `Discard the edits made since "${world?.name ?? ""}" was last saved?`,
+        detail: "The world goes back to its last save.",
+        action: "Discard",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.discardUnsavedEdits();
+      });
   };
 
   return (
