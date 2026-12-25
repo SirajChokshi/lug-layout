@@ -91,7 +91,11 @@ export {
 } from "./plan-scene.ts";
 export type { TrackLevelTone } from "./plan-track-levels.ts";
 export {
+  EVERY_LEVEL_FROM,
+  EVERY_LEVEL_TO,
   GROUND_CENTRELINE_SRGB,
+  LevelBand,
+  RAISED_TRACK_MIN_LDU,
   srgbHex,
   trackLevelTone,
   trackRampFootTone,
