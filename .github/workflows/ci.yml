@@ -477,6 +477,10 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -499,7 +503,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-compile-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the compile parity sweep on byte-identical inputs
@@ -526,15 +530,16 @@ jobs:
         run: pnpm --filter @brr/engine-wasm build
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
-        run: pnpm --filter @brr/e2e library-bake-parity
+        run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
         env:
           KEY: ${{ steps.wasm-parity.outputs.key }}
+          SHARD: ${{ matrix.shard }}/6
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed the compile parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed shard ${SHARD} of the compile parity sweep on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -546,6 +551,10 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -568,7 +577,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-track-geometry-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-track-geometry-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the track geometry parity sweep on byte-identical inputs
@@ -601,15 +610,16 @@ jobs:
         run: cargo build --release -p brick-compile-cli --bin track-geometry
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
-        run: pnpm --filter @brr/e2e track-geometry-parity
+        run: pnpm --filter @brr/e2e track-geometry-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
         env:
           KEY: ${{ steps.wasm-parity.outputs.key }}
+          SHARD: ${{ matrix.shard }}/6
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed the track geometry parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed shard ${SHARD} of the track geometry parity sweep on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
