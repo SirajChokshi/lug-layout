@@ -2480,7 +2480,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         frame: layout.frame(p).id,
         yPlates,
         ownerFrame: POSE16_IDENTITY,
-        placement: layout.pose(p),
+        placement: this.placements.at(p).pose,
         ends: connectors.map((pose, c) => ({
           pose,
           risePlates: layout.endYPlates(p, c) - yPlates,
@@ -2583,7 +2583,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!part) throw new Error(`placement ${placement} is not a placeable track piece`);
     return {
       part,
-      placement: layout.pose(placement),
+      placement: this.placements.at(placement).pose,
       yPlates: layout.yPlates(placement),
       rise: layout.rise(placement),
     };
@@ -3979,7 +3979,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private worldOutline(p: number, shape: CrossingShape): PlacedOutline {
-    const pose = this.combined.pose(p);
+    const pose = p < this.layout.count ? this.placements.at(p).pose : this.combined.pose(p);
     const key = crossingOutlineKey(this.combined.piece(p), pose);
     let outline = this.crossingOutlines.get(key) ?? this.previousCrossingOutlines.get(key);
     if (!outline) outline = PlacedOutline.ofTrackPiece(shape.planOutline, pose);
@@ -6959,7 +6959,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (let p = 0; p < this.layout.count; p++) {
       combined.place(
         this.layout.piece(p),
-        this.layout.pose(p),
+        this.placements.at(p).pose,
         this.layout.yPlates(p),
         this.layout.rise(p),
       );
@@ -7509,7 +7509,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private planOutline(piece: number): TrackOutline {
-    return this.outlineAt(this.layout.piece(piece), this.layout.pose(piece));
+    return this.outlineAt(this.layout.piece(piece), this.placements.at(piece).pose);
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {
