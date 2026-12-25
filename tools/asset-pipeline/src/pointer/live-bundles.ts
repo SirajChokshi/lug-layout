@@ -4,12 +4,8 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import type { ObjectReader } from "../library/ldraw-library.ts";
-import {
-  decodeJsonFile,
-  readPointer,
-  type PinnedIndex,
-} from "../publication/pinned-publication.ts";
-import { partBundlePointer } from "./part-bundle-pointer.ts";
+import { decodeJsonFile, type PinnedIndex } from "../publication/pinned-publication.ts";
+import { liveAppManifests } from "./part-bundle-pointer.ts";
 
 interface StoreConfig {
   readonly public_base_url?: string | null;
@@ -26,16 +22,14 @@ export async function liveBundleManifestValues<const TSchema extends v.GenericSc
   read: ObjectReader,
   schema: TSchema,
 ): Promise<Array<v.InferOutput<TSchema>>> {
-  const pointer = await readPointer(partBundlePointer(), read);
-  if (pointer === null) {
+  const manifests = await liveAppManifests(read);
+  if (manifests.length === 0) {
     throw new Error(
       `${BUNDLE_POINTER_FILE} is not served, so what the live bundles name is unknown`,
     );
   }
-  const manifests = [pointer.current];
-  if (pointer.previous !== null) manifests.push(pointer.previous);
   const values: Array<v.InferOutput<TSchema>> = [];
-  for (const manifest of new Set(manifests)) {
+  for (const manifest of manifests) {
     for (const lod of BundleLod.options) {
       const key = `${lod}/${manifest}`;
       const bytes = await read(key);
