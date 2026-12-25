@@ -2869,6 +2869,32 @@ it("refuses track across laid track only where their heights meet, and reports e
   );
 });
 
+const ABOVE_A_SWITCH_LEVER_PLATES = 5;
+
+it("refuses a switch under raised track that clears a straight's rails but not the switch's lever, and passes it under track above the lever", async () => {
+  const probe = await bareDrawing();
+  const halfLength = Number(probe.kit.straightStuds) / 2;
+  const [, railTop] = probe.verticalRange();
+  const under = studPose(-halfLength, 0, 0);
+  const bridged = async (plates: number) => {
+    const layout = await bareDrawing();
+    layAt(layout, studPose(0, -halfLength, ACROSS), plates);
+    return {
+      straight: layout.pieceBlock(placeableIndex(layout, NINE_VOLT_STRAIGHT), under),
+      turnout: layout.pieceBlock(placeableIndex(layout, RIGHT_SWITCH), under),
+    };
+  };
+  const overTheRails = await bridged(Math.ceil(railTop / PLATE_LDU));
+  const overTheLever = await bridged(ABOVE_A_SWITCH_LEVER_PLATES);
+
+  expect(overTheRails.straight).toBeNull();
+  expect(blockSeen(overTheRails.turnout)).toEqual({
+    code: TRACK_REASON.crossesPiece,
+    on: ["Train Track 9V Straight"],
+  });
+  expect(overTheLever).toEqual({ straight: null, turnout: null });
+});
+
 it("refuses a model that reaches into raised track's own band and passes one that stops at its underside", async () => {
   const layout = await bareDrawing();
   const halfLength = Number(layout.kit.straightStuds) / 2;

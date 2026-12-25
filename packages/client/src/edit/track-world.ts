@@ -827,7 +827,7 @@ export class TrackWorld implements ITrackWorld {
   setObstacles(): void {
     const drawing = this.track;
     if (!drawing) return;
-    drawing.setBands((low, high, reach) => this.supportBand(drawing, low, high, reach));
+    drawing.setBands((low, high, reach, head) => this.supportBand(drawing, low, high, reach, head));
     this.obstaclesVersion = this.layoutVersion;
   }
 
@@ -1166,9 +1166,10 @@ export class TrackWorld implements ITrackWorld {
     lowPlates: number,
     highPlates: number,
     reach: PlanReach | null,
+    headLdu = 0,
   ): SupportBand {
     const [bottom, top] = track.verticalRange();
-    const band = [bottom + lowPlates * PLATE_LDU, top + highPlates * PLATE_LDU] as const;
+    const band = [bottom + lowPlates * PLATE_LDU, top + headLdu + highPlates * PLATE_LDU] as const;
     const modelBand = this.modelBands.band(this.placed, this.trackCatalog, band, reach);
     return withStanding(modelBand, band, this.railYard.standingFootprints());
   }

@@ -3610,8 +3610,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [bottom, top];
   }
 
-  private bandOf(yPlates: number, rise: number): LayingBand {
-    return this.bands.laying(Math.min(yPlates, yPlates + rise), Math.max(yPlates, yPlates + rise));
+  private bandOf(part: KitPart, yPlates: number, rise: number): LayingBand {
+    const headLdu = part.yLdu + part.meshY[1] - this.bands.bandTopLdu(GROUND_PLATES);
+    return this.bands
+      .reachingAbove(headLdu)
+      .laying(Math.min(yPlates, yPlates + rise), Math.max(yPlates, yPlates + rise));
   }
 
   pieceBlock(
@@ -3622,8 +3625,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     moving: ReadonlySet<number> = NO_PLACEMENTS,
     movingOwners: ReadonlySet<number> = NO_OWNERS,
   ): TrackBlock | null {
-    const { field } = this.bandOf(yPlates, rise);
     const part = this.pieceByIndex(catalogIndex);
+    const { field } = this.bandOf(part, yPlates, rise);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
     const { outline, box } = this.headingOutline(part, placement.heading);
     const studs = this.placementStuds(placement);
