@@ -1102,6 +1102,15 @@ export interface WorldTrackNetwork {
 
 const NOT_IN_COMBINED = -1;
 
+type CarriedRange = readonly [number, number];
+
+export interface CarriedJoins {
+  readonly ends: number;
+  readonly joins: number;
+  readonly partners: ReadonlyArray<number>;
+  readonly laidTrack: boolean;
+}
+
 export interface TrackCarrier {
   readonly model: TrackOwner;
   readonly layer: number;
@@ -2774,6 +2783,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   get bandsVersion(): number {
     return this.bandsChanges;
+  }
+
+  carriedJoins(
+    ranges: ReadonlyArray<CarriedRange>,
+    laidWithThem: ReadonlyArray<number>,
+  ): CarriedJoins {
+    const { endStart, endPlacement, endPartner } = this.graph;
+    const laid = this.layout.count;
+    const own = (placement: number) =>
+      placement < laid
+        ? laidWithThem.includes(placement)
+        : ranges.some(([first, last]) => placement >= laid + first && placement < laid + last);
+    let ends = 0;
+    let joins = 0;
+    let laidTrack = false;
+    const partners: number[] = [];
+    const countEnds = (fromPlacement: number, toPlacement: number) => {
+      for (let end = endStart[fromPlacement] ?? 0; end < (endStart[toPlacement] ?? 0); end++) {
+        const partner = endPartner[end] ?? NO_END;
+        const other = partner === NO_END ? NO_END : (endPlacement[partner] ?? NO_END);
+        if (other !== NO_END && own(other)) continue;
+        ends++;
+        if (other === NO_END) continue;
+        joins++;
+        if (other < laid) laidTrack = true;
+        else partners.push(other);
+      }
+    };
+    for (const [first, last] of ranges) countEnds(laid + first, laid + last);
+    for (const placement of laidWithThem) {
+      if (placement < laid) countEnds(placement, placement + 1);
+    }
+    return { ends, joins, partners, laidTrack };
   }
 
   openEnds(): ReadonlyArray<TrackEndView> {

@@ -401,6 +401,7 @@ import {
   type HoverBridgeCount,
   type HoverRefusalHit,
   type LeftJoinView,
+  type HoverMateCount,
   type PlacedModelView,
   type PlacementHover,
   type SeamShortfall,
@@ -436,7 +437,13 @@ import {
   trackPieceSubject,
   trainSubject,
 } from "../outcomes/reason-subjects.ts";
-import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
+import {
+  ghostSettles,
+  ghostVerdict,
+  sameVerdict,
+  selectionJoins,
+  type SelectionJoinsView,
+} from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
@@ -1181,6 +1188,7 @@ export interface EditorSnapshot
   readonly selectionOpensJoins: number;
   readonly selectionLeaves: ReadonlyArray<LeftJoinView>;
   readonly selectionNote: string | null;
+  readonly selectionJoins: SelectionJoinsView | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
   readonly placements: number;
@@ -2759,6 +2767,17 @@ const UNGROUP_UNLOADED_REFUSED =
   "Can't ungroup: the group also holds parts that couldn't be loaded here. Remove them in the World section first.";
 const DELETE_REFUSED = "Can't delete.";
 const MIXED_PLACE_MORE_REFUSED = "Mixed selection · copy and paste instead";
+interface SelectionJoinsKey {
+  readonly members: ReadonlyArray<SelectionMember>;
+  readonly search: number;
+  readonly track: number;
+  readonly parts: number;
+  readonly groups: GroupTable;
+}
+
+const LAID_TRACK_NAME = "laid track";
+const NO_SELECTED_MODELS: ReadonlyArray<PlacedModel> = [];
+
 const NO_SELECTION_NOTES = {
   selectionRefusal: null,
   selectionNote: null,
@@ -3867,6 +3886,7 @@ export class Editor implements IEditor, IEditedWorld {
     selectionOpensJoins: 0,
     selectionLeaves: NO_LEFT_JOINS,
     selectionNote: null,
+    selectionJoins: null,
     gesture: null,
     clipboard: 0,
     placements: 0,
@@ -4156,6 +4176,50 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly viewOfPlaced = (owner: number): PlacedModelView | null =>
     this.placedViewOf(owner);
   private readonly memberMates = new MateReport();
+  private readonly selectionMates = new MateReport();
+  private readonly selectionWithdrawn = new Set<number>();
+  private readonly selectionLaid: number[] = [];
+  private selectionJoinsKey: SelectionJoinsKey | null = null;
+  private readonly selectionSeats: SeatModels = {
+    placed: (owner) => this.placedConnectorsOf(owner),
+  };
+  private readonly viewOfJoined = (owner: number): PlacedModelView | null => {
+    const view = this.placedViewOf(owner);
+    const model = this.searchModels.get(owner);
+    if (!view || !model?.handle.live) return view;
+    const group = this.grouping.outermostOf({ kind: "model", model });
+    const name = group === null ? "" : (this.groupTable.group(group)?.name ?? "");
+    return name === "" ? view : { ...view, label: name };
+  };
+  private selectionMateList: HoverMateCount[] = [];
+  private selectionModelList: ReadonlyArray<PlacedModel> = [];
+  private readonly evaluateSelectionMates = (): void => {
+    let renumbered = 0;
+    for (const model of this.selectionModelList) {
+      const connected = this.connectedOf(model.placeable);
+      const report = this.selectionMates;
+      this.search.evaluate(connected.model, poseOf(model), report);
+      const mates = mateCounts(
+        report,
+        this.shapes,
+        this.studShapes,
+        this.viewOfJoined,
+        connected.model,
+        this.selectionSeats,
+      );
+      const offset = renumbered;
+      let highest = 0;
+      for (const mate of mates) {
+        const jointIds = new Set<number>();
+        for (const joint of mate.jointIds) {
+          jointIds.add(offset + joint);
+          highest = Math.max(highest, joint);
+        }
+        this.selectionMateList.push({ ...mate, jointIds });
+      }
+      renumbered += highest + 1;
+    }
+  };
   private cursorAimX = 0;
   private cursorAimZ = 0;
   private cursorAimYPlates = 0;
@@ -4821,8 +4885,11 @@ export class Editor implements IEditor, IEditedWorld {
     return this.frames.subscribeStats(listener);
   }
 
-  private update(patch: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
+  private update(unjoined: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
+    const joins = this.selectionJoinsOf(before.selectionJoins);
+    const patch =
+      joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
     if (
       !changesAny(before, patch) &&
       (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
@@ -5960,10 +6027,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const connected = this.connected.get(checked.id);
     if (connected) this.noteStudShapes(checked, connected.model);
-    if (swapped && !this.gesture) this.showSelection();
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (swapped && !this.gesture) this.showSelection();
     if (carriedTrackChanged) {
       this.facts.noteTrackChanged();
       this.queueFactFlush();
@@ -14514,6 +14581,128 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
     this.update({ selection, ...NO_SELECTION_NOTES });
+  }
+
+  private selectionMidEdit(): boolean {
+    const laid = this.trackWorld.drawing()?.pieceCount ?? 0;
+    const members = this.selection.members;
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      if (member?.kind === "track") {
+        if (member.placement >= laid) return true;
+      } else if (
+        (member?.kind === "model" || member?.kind === "child") &&
+        !member.model.handle.live
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private selectedModels(): ReadonlyArray<PlacedModel> {
+    const members = this.selection.members;
+    const first = members[0];
+    this.selectionLaid.length = 0;
+    if (!first) return NO_SELECTED_MODELS;
+    let whole: ReadonlyArray<SelectionMember> = members;
+    if (first.kind === "child") {
+      for (const member of members)
+        if (member.kind !== "child" || member.model !== first.model) return NO_SELECTED_MODELS;
+      whole = this.grouping.withGroups([{ kind: "model", model: first.model }]);
+    } else {
+      const group = this.grouping.outermostOf(first);
+      if (members.length > 1) {
+        if (group === null) return NO_SELECTED_MODELS;
+        for (const member of members)
+          if (this.grouping.outermostOf(member) !== group) return NO_SELECTED_MODELS;
+      }
+    }
+    const models: PlacedModel[] = [];
+    for (const member of whole) {
+      if (member.kind === "track") {
+        this.selectionLaid.push(member.placement);
+      } else if (member.kind === "model" && member.model.handle.live) {
+        models.push(member.model);
+      } else {
+        return NO_SELECTED_MODELS;
+      }
+    }
+    return models.length === 0 ? NO_SELECTED_MODELS : models;
+  }
+
+  private selectionJoinsOf(shown: SelectionJoinsView | null): SelectionJoinsView | null {
+    const members = this.selection.members;
+    const known = this.selectionJoinsKey;
+    if (members.length === 0) {
+      this.selectionJoinsKey = null;
+      return null;
+    }
+    if (known !== null && known.members === members) {
+      if (this.gesture !== null) return shown;
+      if (
+        known.search === this.search.revision() &&
+        known.track === (this.trackWorld.drawing()?.version ?? 0) &&
+        known.parts === this.partsRevision &&
+        known.groups === this.groupTable
+      ) {
+        return shown;
+      }
+    }
+    if (this.selectionMidEdit()) {
+      this.selectionJoinsKey = null;
+      return known?.members === members ? shown : null;
+    }
+    const models = this.selectedModels();
+    const search = this.search.revision();
+    const track = this.trackWorld.drawing()?.version ?? 0;
+    const key = { members, search, track, parts: this.partsRevision, groups: this.groupTable };
+    if (models.length === 0) {
+      this.selectionJoinsKey = key;
+      return null;
+    }
+    if (this.gesture !== null) return null;
+    this.selectionWithdrawn.clear();
+    for (const model of models) {
+      if (!model.handle.live) return shown;
+      const owner = this.searchIds.get(model.id);
+      if (owner === undefined || !this.search.has(owner)) return null;
+      if (!this.connectorTables.loaded(model.placeable)) return null;
+      this.selectionWithdrawn.add(owner);
+    }
+    const drawing = this.trackWorld.drawing();
+    if (drawing) {
+      for (const placement of this.selectionLaid) {
+        if (placement >= drawing.pieceCount) continue;
+        const fixed = this.laidSets.get(drawing.laidStudSetKey(placement));
+        if (fixed) this.selectionWithdrawn.add(fixed.owner);
+      }
+    }
+    this.selectionJoinsKey = key;
+    this.selectionModelList = models;
+    this.selectionMateList = [];
+    this.search.withdrawn(this.selectionWithdrawn, this.evaluateSelectionMates);
+    const mates = this.selectionMateList;
+    const carried = this.trackWorld.carriedJoins(models, this.selectionLaid);
+    const named = new Set<string>();
+    for (const carrier of carried.carriers) {
+      if (!carrier.handle.live) {
+        this.selectionJoinsKey = null;
+        continue;
+      }
+      const group = this.grouping.outermostOf({ kind: "model", model: carrier });
+      const grouped = group === null ? "" : (this.groupTable.group(group)?.name ?? "");
+      named.add(grouped || carrier.placeable.label);
+    }
+    const partners = [...named];
+    if (carried.laidTrack) partners.push(LAID_TRACK_NAME);
+    const view = selectionJoins(mates, { ends: carried.ends, joins: carried.joins, partners });
+    return shown !== null &&
+      shown.joined === view.joined &&
+      shown.lines.length === view.lines.length &&
+      shown.lines.every((text, index) => text === view.lines[index])
+      ? shown
+      : view;
   }
 
   private judgeSelectionAsOneBody(): void {

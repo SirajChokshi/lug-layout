@@ -477,6 +477,7 @@ export {
   type PlacementLine,
   type PlacementTone,
   type PlacementVerdict,
+  type SelectionJoinsView,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,
