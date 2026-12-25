@@ -82,10 +82,12 @@ export function focusedByPointer(element: Element): boolean {
 
 class FocusOrigins {
   private pressed: Node | null = null;
+  private released = false;
   private readonly origins = FOCUS_ORIGINS;
 
   readonly pressStart = (event: PointerEvent): void => {
     this.pressed = event.target instanceof Node ? event.target : null;
+    this.released = false;
     const active = document.activeElement;
     if (active !== null && this.pressed !== null && active.contains(this.pressed)) {
       this.origins.set(active, "pointer");
@@ -93,9 +95,14 @@ class FocusOrigins {
   };
 
   readonly pressEnd = (): void => {
+    this.released = true;
     setTimeout(() => {
       this.pressed = null;
     }, 0);
+  };
+
+  readonly keyed = (): void => {
+    if (this.released) this.pressed = null;
   };
 
   readonly focused = (event: FocusEvent): void => {
@@ -266,6 +273,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
     document.addEventListener("focusin", origins.focused, true);
+    window.addEventListener("keydown", origins.keyed, true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("pointermove", onPointer, { passive: true });
@@ -276,6 +284,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       document.removeEventListener("pointerup", origins.pressEnd, true);
       document.removeEventListener("pointercancel", origins.pressEnd, true);
       document.removeEventListener("focusin", origins.focused, true);
+      window.removeEventListener("keydown", origins.keyed, true);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("pointermove", onPointer);
