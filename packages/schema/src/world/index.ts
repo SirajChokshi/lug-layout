@@ -113,6 +113,7 @@ export {
   noteShardReferenceIssues,
   shardEntry,
   shardReferenceIssues,
+  withoutLostGroups,
   worldHeader,
   worldManifest,
   worldShard,
@@ -156,7 +157,12 @@ export {
   type WorldArchive,
   type WorldFiles,
 } from "./archive.ts";
-export { KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
+export {
+  KitIndexEntry,
+  WorldIndexEntry,
+  WorldVersionEntry,
+  type KitLibrary,
+} from "./world-index.ts";
 export {
   PlanSheetsV2,
   SHEETS_OF_UNLISTED_TABLES,
