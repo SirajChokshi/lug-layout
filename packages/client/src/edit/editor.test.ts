@@ -44719,6 +44719,48 @@ it("moves laid track together with a user's platform seated on its studs, the pl
   });
 }, 240_000);
 
+const MEBIBYTE = 2 ** 20;
+const MOST_ARRAY_BUFFER_GROWTH_MIB = 64;
+
+it("nudges a user's platform seated on the sleeper studs of laid track one stud along without holding array buffers sized by the ids the laid studs are known by", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  selectAt(editor, backend, ...PLATFORM_PAST_THE_SLEEPER_ENDS);
+  const held = process.memoryUsage().arrayBuffers;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const grownMebibytes = (process.memoryUsage().arrayBuffers - held) / MEBIBYTE;
+
+  expect(hover?.placement?.mates.reduce((sum, mate) => sum + mate.connectors, 0)).toBe(2);
+  expect(posesOf(editor)).toEqual([`${platform} 100,80 y1`]);
+  expect(grownMebibytes).toBeLessThan(MOST_ARRAY_BUFFER_GROWTH_MIB);
+}, 240_000);
+
 it("leaves the placement search unchanged while laid track with no model on it is dragged, and while a user's platform is dragged with the straight it sits on, adding a bare straight to the group changes the search no further", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
