@@ -16112,30 +16112,10 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
 }, 120_000);
 
 it("saves the world without a track run once it is undone, and with it again once it is redone", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository),
+  );
 
   await placer(editor, backend)(BASEPLATE, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -16253,7 +16233,9 @@ class StubbedImporterMethods {
 }
 
 class RefusingModelImporter extends StubbedImporterMethods implements IModelImporter {
-  constructor(private readonly refused: (fileName: string) => ImportResult) {
+  constructor(
+    private readonly refused: (fileName: string) => ImportResult | Promise<ImportResult>,
+  ) {
     super();
   }
 
@@ -16294,30 +16276,17 @@ it.each([
 ])(
   "resolves a model file whose bake $bake as not imported, says why, and lets go of the held item, so neither the drop nor the next click places anything",
   async ({ refused, reason }) => {
-    vi.stubGlobal("requestAnimationFrame", () => 0);
-    const container = new Container();
-    container.load(
-      ...mainThreadModules({
-        bundleBaseUrl: "unused",
-        disclaimer: "disclaimer",
-        engine: await layoutEngine(),
-      }),
-    );
-    container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-    const realLoader = container.get(PART_BUNDLE_LOADER);
-    container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-    container.rebind(SCENE_BACKEND).toConstantValue(new HeadlessBackend());
-    container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    const record = await realLoader.loadModelRecord("standard", PLACEABLE_SET);
-    container.rebind(MODEL_IMPORTER).toConstantValue(new RefusingModelImporter(refused(record)));
-    const editor = container.get(EDITOR);
-    const canvas = {
-      clientWidth: 640,
-      clientHeight: 480,
-      dataset: {},
-    } as unknown as HTMLCanvasElement;
-    await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-    await container.get(HOLE_PINS).start();
+    const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new RefusingModelImporter(async (fileName) =>
+            refused(await loader.loadModelRecord("standard", PLACEABLE_SET))(fileName),
+          ),
+        );
+    });
     await chosen(editor, BASEPLATE);
 
     const imported = await editor.importModelFile({
