@@ -110,7 +110,7 @@ export interface IInputController {
   blur(): void;
   pointerDown(pointer: PointerInput): boolean;
   pointerMove(pointer: PointerInput): void;
-  pointerUp(pointer: PointerInput, cancelled: boolean): void;
+  pointerUp(pointer: PointerInput, cancelled: boolean, offCanvas?: boolean): void;
   pointerLeave(): void;
   hover(ndcX: number, ndcY: number): void;
   wheel(input: WheelInput): void;
@@ -630,7 +630,7 @@ export class InputController implements IInputController {
     });
   }
 
-  pointerUp(pointer: PointerInput, cancelled: boolean): void {
+  pointerUp(pointer: PointerInput, cancelled: boolean, offCanvas = false): void {
     if (this.twoFingers.holds(pointer.pointerId)) {
       this.liftTwoFingers(pointer.pointerId);
       return;
@@ -651,7 +651,8 @@ export class InputController implements IInputController {
       return;
     }
     if (finished.kind === "box" || finished.kind === "move") {
-      this.editor.selectDragEnd(ndcX, ndcY, timeStampMs);
+      if (offCanvas && finished.kind === "move") this.editor.cancelGesture();
+      else this.editor.selectDragEnd(ndcX, ndcY, timeStampMs);
       return;
     }
     if ((finished.kind !== "click" && finished.kind !== "extend") || finished.moved) return;

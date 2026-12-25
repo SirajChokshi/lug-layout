@@ -149,6 +149,7 @@ export {
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
+  type AssemblePartFilesRequest,
   type StudioSourceRequest,
   type PostedCompiler,
   type PrefetchRecordsRequest,

@@ -16,6 +16,7 @@ import {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
+  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
@@ -99,6 +100,7 @@ export interface PlanContents {
   readonly seams: number;
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
+  readonly holdUnknownModels: number;
   readonly offGridTrackModels: number;
   readonly trackOverRoad: number;
   readonly unmeasured: number;
@@ -199,6 +201,7 @@ class RegionState {
   trackCarriers = 0;
   raisedTrack = 0;
   roadPartSkippedModels = 0;
+  holdUnknownModels = 0;
   offGridTrackModels = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
@@ -237,6 +240,7 @@ class RegionState {
     this.trackCarriers = 0;
     this.raisedTrack = 0;
     this.roadPartSkippedModels = 0;
+    this.holdUnknownModels = 0;
     this.offGridTrackModels = 0;
     this.seams.fill(0);
   }
@@ -256,6 +260,7 @@ class RegionState {
     this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_ROAD_PART_SKIPPED) !== 0)
       this.roadPartSkippedModels += sign;
+    if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_HOLD_UNKNOWN) !== 0) this.holdUnknownModels += sign;
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_TRACK_OFF_GRID) !== 0)
       this.offGridTrackModels += sign;
   }
@@ -275,6 +280,7 @@ class RegionState {
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
       roadPartSkippedModels: this.roadPartSkippedModels,
+      holdUnknownModels: this.holdUnknownModels,
       offGridTrackModels: this.offGridTrackModels,
       unmeasured: this.unmeasured,
       reachMeasured: this.ctx.reach !== null,

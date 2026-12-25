@@ -331,6 +331,7 @@ export interface PartConnectorSource {
 export interface RefusedConnectorRecord {
   readonly partId: string;
   readonly reason: string;
+  readonly unread?: true;
 }
 
 const MAX_COMPILE_ROUNDS = 64;
@@ -341,7 +342,9 @@ function refusedRecords(
 ): ReadonlyArray<RefusedConnectorRecord> {
   return partIds.flatMap((partId, index) => {
     const load = loads[index];
-    return load?.kind === "refused" ? [{ partId, reason: load.reason }] : [];
+    if (load?.kind !== "refused") return [];
+    const { reason, unread } = load;
+    return [{ partId, reason, ...(unread === undefined ? {} : { unread }) }];
   });
 }
 
@@ -445,6 +448,18 @@ function trackPoseParts(track: ImportTrackInputs | null): ReadonlyArray<string> 
       ...track.placedBy.map(({ part }) => libraryReference(part)),
     ]),
   ];
+}
+
+function ownTrackReferences(track: ImportedTrack, custom: CustomPass): ReadonlyArray<string> {
+  const tracked = new Set([
+    ...track.pieces.map(({ part }) => part),
+    ...track.placed.map(({ partId }) => partId),
+  ]);
+  return custom.parts.flatMap((part) =>
+    "partId" in part && tracked.has(part.partId)
+      ? [part.reference, custom.renames.get(part.reference) ?? part.reference]
+      : [],
+  );
 }
 
 export function bundlePartId(reference: string): string {
@@ -794,12 +809,13 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const identification = {
+    const catalogTrack = trackPoseParts(job.track);
+    const identifying = (authoredPoseParts: ReadonlyArray<string>) => ({
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
       ...recordedOf(job),
-    };
-    const read = this.compiler.readModel(job.text, identification);
+    });
+    const listed = this.compiler.readModel(job.text, identifying(catalogTrack));
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -807,8 +823,8 @@ export class ModelImportEngine {
       absent: new Set(),
     };
     const bundleIds = new Set(job.bundlePartIds);
-    const officialOf = new Map(read.inlineParts.map((part) => [part.inline, part.official]));
-    const officials = new Set(read.parts.map((key) => officialOf.get(key) ?? key));
+    const officialOf = new Map(listed.inlineParts.map((part) => [part.inline, part.official]));
+    const officials = new Set(listed.parts.map((key) => officialOf.get(key) ?? key));
     const officialIds = [...officials].map(bundlePartId);
     for (const id of officialIds) this.connectors.read(id).catch(() => undefined);
     const pinned = await spent.during("recordFetchMs", () => this.pinnedParts(job, officials));
@@ -818,13 +834,13 @@ export class ModelImportEngine {
       job,
       library,
       outside,
-      read.inlineParts,
+      listed.inlineParts,
       pinned,
       spent,
     );
     const resolvedAt = this.now();
-    const counts = instanceCounts(read);
-    const resolved = read.parts.map((key, index) => {
+    const counts = instanceCounts(listed);
+    const resolved = listed.parts.map((key, index) => {
       const official = officialOf.get(key);
       const instances = counts[index] ?? 0;
       return official === undefined
@@ -832,6 +848,11 @@ export class ModelImportEngine {
         : inlineResolution({ reference: key, official, instances }, bundleIds, outcomes);
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
+    const track = await this.deriveTrack(job, library, custom, spent);
+    const ownTrack = ownTrackReferences(track, custom);
+    const authoredPoseParts = [...catalogTrack, ...ownTrack];
+    const identification = identifying(authoredPoseParts);
+    const read = ownTrack.length === 0 ? listed : this.compiler.readModel(job.text, identification);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
     const piece = pieceMask(job, assembled.result.instanceCount);
     const baking = pieceBake(job, assembled.drawn, assembled.result.partIndex, piece);
@@ -887,13 +908,12 @@ export class ModelImportEngine {
       library,
       { mask: baking.mask, piece: baking.piece, faces },
       recordFiles,
-      custom,
+      { ...custom, authoredPoseParts },
       spent,
       announce,
     );
     const loads = await loading;
     const connectors = loadedConnectors(loads);
-    const track = await this.deriveTrack(job, library, custom, spent);
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
@@ -1091,7 +1111,7 @@ export class ModelImportEngine {
       };
     } catch (error) {
       const reason = `the pinned shadow library could not be read: ${error instanceof Error ? error.message : String(error)}`;
-      return { kind: "notInferred", load: { kind: "refused", reason } };
+      return { kind: "notInferred", load: { kind: "refused", reason, unread: true } };
     }
   }
 
@@ -1272,7 +1292,10 @@ export class ModelImportEngine {
       bakeSource,
       renames,
       unofficialAllowlist,
-    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist">,
+      authoredPoseParts,
+    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist"> & {
+      readonly authoredPoseParts: ReadonlyArray<string>;
+    },
     spent: TimeSpent,
     announce: (placement: BakedModel) => Promise<void>,
   ): Promise<BakeRounds> {
@@ -1303,7 +1326,7 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
     };
     let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;

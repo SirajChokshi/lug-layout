@@ -82,6 +82,7 @@ export interface PlacedModel {
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
   studAt(cellX: number, cellZ: number, baseLdu: number, studs: StudSet): boolean;
   flatTopsAt(baseLdu: number, out: number[]): void;
+  endsUnder(box: WorldBox): boolean;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
@@ -899,6 +900,21 @@ class PlacedEntry implements PlacedModel {
         );
       }
     }
+  }
+
+  endsUnder(box: WorldBox): boolean {
+    const { cells } = this.placeable;
+    for (let wz = Math.floor(box.minZ / STUD_LDU); wz * STUD_LDU < box.maxZ; wz++) {
+      for (let wx = Math.floor(box.minX / STUD_LDU); wx * STUD_LDU < box.maxX; wx++) {
+        const i = this.pose.localCellX(wx, wz) - cells.cellX0;
+        const j = this.pose.localCellZ(wx, wz) - cells.cellZ0;
+        if (i < 0 || j < 0 || i >= cells.width || j >= cells.depth) continue;
+        const top = cells.columnTop[j * cells.width + i] ?? EMPTY_COLUMN;
+        if (top === EMPTY_COLUMN) continue;
+        if (Math.abs(this.yLdu + top * PLATE_LDU - box.minY) < PLATE_LDU / 2) return true;
+      }
+    }
+    return false;
   }
 
   indexColumns(index: CellWindowIndex): void {

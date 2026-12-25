@@ -277,6 +277,14 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     size: TrackPieceSize,
     partFrame: TrackPartFrame,
+    railTopLdu: v.optional(
+      v.pipe(
+        Finite,
+        v.description(
+          "how far the top of the piece's own rails is above its underside, measured on the part; a catalog piece without it stands at its system's straight",
+        ),
+      ),
+    ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
   }),
@@ -454,6 +462,12 @@ export const LibrarySeats = v.strictObject({
   unplaceable: v.array(v.string()),
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
+
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
 
 const modelSectionEntries = {
   name: v.string(),
@@ -1576,6 +1590,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
@@ -2242,6 +2257,19 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+export const ChosenFileText = v.strictObject({
+  name: v.string(),
+  text: v.string(),
+  part: v.boolean(),
+});
+export type ChosenFileText = v.InferOutput<typeof ChosenFileText>;
+
+export const PartFilesAssembled = v.strictObject({
+  status: v.literal("assembled"),
+  files: v.array(v.strictObject({ from: Count, text: v.nullable(v.string()) })),
+});
+export type AssembledFileText = v.InferOutput<typeof PartFilesAssembled>["files"][number];
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2251,6 +2279,7 @@ export const CompilerRequest = v.variant("op", [
     recordedIdentification: v.exactOptional(RecordedIdentification),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
+  v.strictObject({ op: v.literal("assemblePartFiles"), files: v.array(ChosenFileText) }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
@@ -2580,6 +2609,7 @@ const ImportedTrackPiece = v.strictObject({
   ),
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
+  railTopAboveUndersideLdu: Finite,
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 

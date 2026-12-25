@@ -2,6 +2,7 @@ import { OMR_SETS_FORMAT, type OmrSetsFile } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
 import { OmrSetIndex, omrModelLabel, pinnedOmrModel, type OmrSetFilter } from "./omr-set-index.ts";
+import { OmrSetIndexSource } from "./omr-set-index-source.ts";
 import { OmrSetSearch, type OmrSetSearchView } from "./omr-set-search.ts";
 
 const BASE_URL = "https://mirror.test/models/";
@@ -196,7 +197,9 @@ describe("OmrSetIndex", () => {
   });
 
   it("counts the sets with a model across the whole index, whatever a search or theme lists, in the view the Sets tab's hint reads", async () => {
-    const search = new OmrSetSearch({ loadOmrSets: () => Promise.resolve(FILE) });
+    const search = new OmrSetSearch(
+      new OmrSetIndexSource({ loadOmrSets: () => Promise.resolve(FILE) }),
+    );
     const settled = (text: string, filter?: OmrSetFilter) =>
       new Promise<OmrSetSearchView>((resolve) => {
         const unsubscribe = search.subscribe(() => {

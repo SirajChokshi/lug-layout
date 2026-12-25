@@ -1,9 +1,9 @@
 import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
-import type { LibraryQuery, QueryTerm } from "./library-query.ts";
+import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import {
+  ownOrFiledQuality,
   phraseScore,
-  scoredQuality,
   searchWords,
   spaced,
   textScore,
@@ -11,6 +11,7 @@ import {
   withStems,
   type MatchQuality,
   type MatchScores,
+  type OwnAndFiledScore,
 } from "./search-text.ts";
 
 export interface OmrModelView {
@@ -33,6 +34,7 @@ export interface OmrSetView {
 
 export interface OmrSetHit extends OmrSetView {
   readonly quality: MatchQuality;
+  readonly identified?: true;
 }
 
 export interface OmrSetMatches {
@@ -91,6 +93,13 @@ const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER 
 const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const NAMED_AND_FILED = 3;
+const DIGIT = /\d/u;
+
+function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
+  return term.kind === "word" && own > 0 && filed >= TAG.exact
+    ? own + NAMED_AND_FILED
+    : Math.max(own, filed);
+}
 
 function modelView(file: OmrSetsFile, index: number): OmrModelView {
   const modelFile = file.models.file[index] ?? "";
@@ -265,33 +274,44 @@ export class OmrSetIndex {
     return {
       hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
         const view = this.sets[set];
-        return view ? [{ ...view, models, quality }] : [];
+        if (view === undefined) return [];
+        const identified = quality === "named" && this.identifies(set, query.terms);
+        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
       }),
       total: ranked.length,
       withoutModel,
     };
   }
 
-  private termScore(index: number, term: QueryTerm): number {
+  private identifies(index: number, terms: ReadonlyArray<QueryTerm>): boolean {
+    const typed = terms.filter((term) => !term.negated).flatMap(termWords);
+    const number = this.numberText[index] ?? "";
+    return (
+      typed.some((word) => DIGIT.test(word) && number.startsWith(spaced([word]))) ||
+      (typed.length > 1 && typed.length === this.nameWords[index])
+    );
+  }
+
+  private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
     const numbers = this.numberText[index] ?? "";
     const name = this.nameText[index] ?? "";
     const tags = this.tagText[index] ?? "";
     switch (term.kind) {
-      case "word": {
-        const own = Math.max(
-          textScore(numbers, term.word, NUMBER),
-          textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
-        );
-        const tag = textScore(this.tagStems[index] ?? "", term.word, TAG);
-        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
-      }
+      case "word":
+        return {
+          own: Math.max(
+            textScore(numbers, term.word, NUMBER),
+            textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
+          ),
+          filed: textScore(this.tagStems[index] ?? "", term.word, TAG),
+        };
       case "number":
-        return textScore(numbers, term.number, NUMBER);
+        return { own: textScore(numbers, term.number, NUMBER), filed: 0 };
       case "phrase":
-        return Math.max(
-          phraseScore(name, term.words, NAME_WORD),
-          phraseScore(tags, term.words, TAG),
-        );
+        return {
+          own: phraseScore(name, term.words, NAME_WORD),
+          filed: phraseScore(tags, term.words, TAG),
+        };
       default: {
         const unhandled: never = term;
         throw new Error(`unhandled query term ${String(unhandled)}`);
@@ -301,14 +321,15 @@ export class OmrSetIndex {
 
   private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
-    let quality: MatchQuality = "exact";
+    let quality: MatchQuality = "named";
     for (const term of terms) {
-      const own = this.termScore(index, term);
+      const scores = this.termScore(index, term);
+      const own = totalScore(scores, term);
       if (term.negated ? own > 0 : own === 0) return null;
       if (term.negated) continue;
       score += own;
       const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
-      quality = weaker(quality, scoredQuality(own / words, TAG.exact, TAG.prefix));
+      quality = weaker(quality, ownOrFiledQuality(scores, words, NAME_WORD, TAG));
     }
     return score > 0 ? { score, quality } : null;
   }

@@ -4,7 +4,12 @@ import {
   type ImportContext,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  BundleLod,
+  ChosenFileText,
+  RecordedIdentification,
+} from "@brr/schema/bundle";
 import type {
   BlueBrickBundle,
   BlueBrickLayout,
@@ -68,6 +73,9 @@ export interface IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
@@ -179,6 +187,12 @@ export class WorkerModelImporter implements IModelImporter {
       { url: this.libraryBakeBaseUrl, pin: context.libraryBake },
       partIds,
     );
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.workers.assemblePartFiles({ files });
   }
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
