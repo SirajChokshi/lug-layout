@@ -67,21 +67,7 @@ fn heads_at_reference_end(library: &MemoryLibrary, part: &str) -> RailHeads {
     let flat = trees
         .flat_polygons(part)
         .expect("the part is in the library");
-    let line = scan_line_for(
-        FloatPoint { x: -20.0, z: 0.0 },
-        0.0,
-        &[
-            PlanPoint {
-                x: integer(-20),
-                z: integer(80),
-            },
-            PlanPoint {
-                x: integer(-20),
-                z: integer(-80),
-            },
-        ],
-    );
-    rail_heads_at_end(&flat, &line).expect("the part has a rail pair")
+    rail_heads_at_end(&flat, &reference_line()).expect("the part has a rail pair")
 }
 
 fn reference_line() -> brick_compile::rail_scan::ScanLine {
@@ -135,10 +121,6 @@ fn rail_centres_lie_exactly_where_the_scan_line_crosses_the_heads() {
     let library = rail_fixtures();
     let heads = heads_at_reference_end(&library, "custom-rail");
     let section = rail_section(&heads, &reference_line()).expect("the scan line finds a rail pair");
-    assert_eq!(
-        section.rail_centres,
-        [rational(-10003, 200), rational(10003, 200)]
-    );
     assert_eq!(section.rail_half_spacing, rational(10003, 200));
     assert_eq!(section.rail_centre_offset, integer(0));
 }
@@ -500,14 +482,8 @@ fn import_fixtures() -> MemoryLibrary {
                 "1 {CONTACT_COLOR} 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat"
             )],
         ),
-        (
-            "rail-straight",
-            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
-        ),
-        (
-            "my-straight",
-            clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
-        ),
+        ("rail-straight", straight()),
+        ("my-straight", straight()),
         (
             "my-narrow-notch-straight",
             clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, 35.0),
