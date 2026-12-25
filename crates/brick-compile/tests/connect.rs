@@ -531,6 +531,117 @@ fn a_partly_held_connector_keeps_a_free_male_face_without_deciding_its_end() {
         .any(|issue| matches!(issue, Issue::FreeFaceWithheld { .. })));
 }
 
+#[test]
+fn a_shadow_stud_the_part_does_not_draw_is_withheld_and_reported() {
+    let block = "0 Block\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 0 0 0 -8 0 0 0 20 box5.dat\n";
+    let stud = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat\n";
+    let post = |radius: u8| {
+        format!(
+            "1 16 0 -4 0 {radius} 0 0 0 4 0 0 0 {radius} 4-4cyli.dat\n\
+             1 16 0 -4 0 {radius} 0 0 0 1 0 0 0 {radius} 4-4disc.dat\n"
+        )
+    };
+    let four_studs = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [grid=C 2 C 2 20 20]\n";
+    let middle_stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n";
+    let copied = format!("0 !LDCAD SNAP_INCL [ref=zz-plain.dat]\n{middle_stud}");
+    let sunken = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 12 0]\n";
+    let cases = [
+        (
+            "parts/zz-plain.dat",
+            custom_plate(2, 2, &[]),
+            four_studs,
+            vec![],
+        ),
+        (
+            "parts/zz-jumper.dat",
+            format!("{block}{stud}"),
+            copied.as_str(),
+            vec![
+                [-10.0, 0.0, 10.0],
+                [-10.0, 0.0, -10.0],
+                [10.0, 0.0, 10.0],
+                [10.0, 0.0, -10.0],
+            ],
+        ),
+        (
+            "parts/zz-bare.dat",
+            block.to_string(),
+            middle_stud,
+            vec![[0.0, 0.0, 0.0]],
+        ),
+        (
+            "parts/zz-wide-post.dat",
+            format!("{block}{}", post(7)),
+            middle_stud,
+            vec![],
+        ),
+        (
+            "parts/zz-thin-post.dat",
+            format!("{block}{}", post(4)),
+            middle_stud,
+            vec![],
+        ),
+        ("parts/zz-sunken.dat", block.to_string(), sunken, vec![]),
+        (
+            "parts/zz-no-facing.dat",
+            block.replace("0 BFC CERTIFY CCW\n", "") + &post(7),
+            middle_stud,
+            vec![],
+        ),
+    ];
+    let library = with_parts(
+        pinned("ldraw"),
+        &cases
+            .iter()
+            .map(|(part, text, _, _)| (*part, text.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let shadow = memory(
+        &cases
+            .iter()
+            .map(|(part, _, snaps, _)| (*part, *snaps))
+            .collect::<Vec<_>>(),
+    );
+    let table: Value =
+        serde_json::from_str(&fs::read_to_string(table_path()).expect("table")).expect("json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(
+            &library,
+            shadow_vocabulary(&pinned("ldcad-shadow")),
+            "p/stud.dat",
+        )
+        .expect("the pinned stud measures"),
+    );
+    for (part, _, _, undrawn) in cases {
+        let extraction = extractor.extract(part);
+        let reported: Vec<Vec3> = extraction
+            .issues
+            .iter()
+            .filter_map(|issue| match issue {
+                Issue::UndrawnPlug { plug } => Some(plug.origin),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reported, undrawn, "{part}");
+        let claimed = faces_of(&extraction.connectors);
+        let published = PartRecords::of(&extraction).connectivity.faces;
+        assert!(
+            claimed
+                .iter()
+                .filter(|face| face.source == Source::Shadow && !undrawn.contains(&face.origin))
+                .all(|face| published.contains(face)),
+            "{part}"
+        );
+        assert!(
+            published.iter().all(|face| !undrawn.contains(&face.origin)),
+            "{part}"
+        );
+        assert!(!claimed.is_empty(), "{part}");
+    }
+}
+
 fn peghole_pair(at_free_end: &str) -> String {
     format!(
         "0 Peghole Pair\n0 BFC CERTIFY CCW\n\
