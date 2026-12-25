@@ -89,6 +89,8 @@ import {
   type EventChange,
   type HistoryStep,
   type NoteChange,
+  loopKey,
+  type PieceBox,
   type PlanChange,
   type PlanState,
   type PlacementHandle,
@@ -685,7 +687,7 @@ import {
   type NotePointer,
   type NoteToolKind,
 } from "../notes/note-tool.ts";
-import type { IPlanService } from "../plan/plan-service.ts";
+import { NO_MARK_MOVES, type IPlanService, type MarkMoves } from "../plan/plan-service.ts";
 import { placementsBox } from "../plan/placements-box.ts";
 import {
   appendTrackChange,
@@ -3657,6 +3659,10 @@ const NO_LOW_CLEARANCE: ReadonlyMap<number, PlateHeights> = new Map();
 const NO_RAISED_TRACK: ReadonlyMap<number, number> = new Map();
 const NO_PLACEMENT_POSES: ReadonlyArray<PlacementPose> = [];
 const AT_ORIGIN: Pose16 = pose16(ZETA16_ZERO, 0);
+
+function pieceBoxOf({ minX, minY, minZ, maxX, maxY, maxZ }: WorldBox): PieceBox {
+  return [minX, minY, minZ, maxX, maxY, maxZ];
+}
 
 function worldBoxOf(posed: Float64Array): WorldBox {
   const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = posed;
@@ -12484,10 +12490,10 @@ export class Editor implements IEditor, IEditedWorld {
     const standing = keys === null ? NO_MEMBERS : this.placementMembers(keys);
     const carried = this.withoutHeldBack(standing);
     const left = standing.length - carried.length;
-    const place = (layout: TableLayoutMove): void => {
+    const place = (layout: TableLayoutMove, marks = NO_MARK_MOVES): void => {
       this.tableLayout = layout;
       try {
-        this.plans.placeTable(planId, tableId, to);
+        this.plans.placeTable(planId, tableId, to, marks);
       } finally {
         this.tableLayout = null;
       }
@@ -12513,19 +12519,49 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const opens = this.opensJoins(edit, placement);
     const leaves = this.leftJoins(edit, placement).length;
-    place({
-      carried: { edit, placement },
-      reasons: [
-        ...heldBack,
-        ...(opens > 0
-          ? [explained(`opens ${counted(opens, "join", "joins")} with track that stays`)]
-          : []),
-        ...(leaves > 0
-          ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
-          : []),
-      ],
-    });
+    const reasons = [
+      ...heldBack,
+      ...(opens > 0
+        ? [explained(`opens ${counted(opens, "join", "joins")} with track that stays`)]
+        : []),
+      ...(leaves > 0
+        ? [explained(`unjoins from ${counted(leaves, "model that stays", "models that stay")}`)]
+        : []),
+    ];
+    place({ carried: { edit, placement }, reasons }, this.markMoves(planId, edit, dx, dz));
   };
+
+  private markMoves(planId: string, edit: GroupEdit, dx: number, dz: number): MarkMoves {
+    const track = this.trackWorld.drawing();
+    if (!track) return NO_MARK_MOVES;
+    const moved = (pose: Pose16) => pieceTranslated(pose, dx, dz);
+    const ends = this.plans.markedEnds(planId).flatMap(({ x, z, kind }) => {
+      const to = track.endPointMoved({ x, z }, edit.trackSkip.moving, moved);
+      return to ? [{ from: { x, z }, to, kind }] : [];
+    });
+    const isolated = this.plans.isolatedLoops(planId);
+    if (isolated.length === 0) return { ends, loops: [] };
+    const landed = new Map<string, PieceBox>();
+    for (const { piece, pose, yPlates, rise } of edit.pieces) {
+      const to = track.pieceBox(piece, moved(pose), yPlates, rise);
+      const from = track.pieceBox(piece, pose, yPlates, rise);
+      landed.set(loopKey([pieceBoxOf(from)]), pieceBoxOf(to));
+    }
+    for (const { model, placeable, pose } of edit.models) {
+      if (!model) continue;
+      const { x, z, yPlates, rot } = translated(pose, dx, dz);
+      const to = posedBox(placeable.box, x, z, yPlates * PLATE_LDU, rot);
+      landed.set(loopKey([pieceBoxOf(model.box)]), pieceBoxOf(to));
+    }
+    const loops = isolated.flatMap(({ pieces }) => {
+      const to = pieces.flatMap((box) => {
+        const at = landed.get(loopKey([box]));
+        return at ? [at] : [];
+      });
+      return to.length === pieces.length ? [{ from: pieces, to }] : [];
+    });
+    return { ends, loops };
+  }
 
   private withoutHeldBack(
     standing: ReadonlyArray<SelectionMember>,

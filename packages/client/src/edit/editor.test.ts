@@ -26457,6 +26457,63 @@ it("drags a table with what stands on it while the part numbers haven't arrived,
   });
 }, 120_000);
 
+const MY_NINE_VOLT_RUN = userRoadFile("my-9v-run.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+it("moves the marks of the track a dragged table carries along with it, the open end of a user's own track file, a loose curve's two ends and an isolated reversing loop alike, as part of the same undo step, and leaves the marks on the next table's track where they are", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const run = await importUserFile(editor, "my-9v-run.ldr", MY_NINE_VOLT_RUN);
+  await placer(editor, backend)(run, 0, 0);
+  const lay = trackDrawer(editor, backend);
+  lay([-320, 0], [-960, 0]);
+  lay([3200, 640], [3840, 640]);
+  for (const [item, at] of [
+    [blueprintId("reversing-loop", TRACK_SYSTEM), [-960, 0]],
+    [`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`, [0, 1600]],
+  ] as const) {
+    editor.chooseItem(item);
+    heldDetail(editor, backend, at);
+    editor.click(0, 0, 0);
+  }
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: -5120, minZ: -2560, maxX: 2560, maxZ: 2560 });
+  plans.drawTable({ minX: 2560, minZ: -2560, maxX: 5120, maxZ: 2560 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  for (const { end, loop } of plans.issues(planId)) {
+    if (end) plans.markEnd(planId, end, "dead-end");
+    if (loop) plans.markLoopIsolated(planId, loop.pieces, true);
+  }
+  const marks = () => ({
+    ends: plans.markedEnds(planId).map(({ x, stale }) => ({ x: Math.round(x), stale })),
+    loops: plans.isolatedLoops(planId).map(({ pieces, stale }) => ({
+      x: Math.round(Math.min(...pieces.map(([minX]) => minX))),
+      stale,
+    })),
+    undoDepth: editor.snapshot().history.undoDepth,
+  });
+  const start = marks();
+  tableDragger(editor, backend, plans, planId)(-160, -2000);
+  const moved = marks();
+  editor.undo(0);
+
+  const track = [0, 306, 320, 3200, 3840];
+  expect(start).toEqual({
+    ends: track.map((x) => ({ x, stale: false })),
+    loops: [{ x: -4278, stale: false }],
+    undoDepth: start.undoDepth,
+  });
+  expect(moved).toEqual({
+    ends: track.map((x) => ({ x: x < 2560 ? x - 160 : x, stale: false })),
+    loops: [{ x: -4438, stale: false }],
+    undoDepth: start.undoDepth + 1,
+  });
+  expect(marks()).toEqual(start);
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

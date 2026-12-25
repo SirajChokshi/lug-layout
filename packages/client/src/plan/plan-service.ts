@@ -79,6 +79,7 @@ import {
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
+  comparePieceBoxes,
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
   type PlanRecordV2,
@@ -191,6 +192,31 @@ export interface SupportVerdicts {
   readonly unmeasured: ReadonlySet<number>;
 }
 
+export interface MarkMoves {
+  readonly ends: ReadonlyArray<{
+    readonly from: TrackEndPoint;
+    readonly to: TrackEndPoint;
+    readonly kind: EndMark;
+  }>;
+  readonly loops: ReadonlyArray<{
+    readonly from: ReadonlyArray<PieceBox>;
+    readonly to: ReadonlyArray<PieceBox>;
+  }>;
+}
+
+export const NO_MARK_MOVES: MarkMoves = { ends: [], loops: [] };
+
+function withMarksMoved(plan: PlanRegion, { ends, loops }: MarkMoves): PlanRegion {
+  let moved = plan;
+  for (const { from } of ends) moved = withEndMarked(moved, from, null);
+  for (const { to, kind } of ends) moved = withEndMarked(moved, to, kind);
+  for (const { from } of loops) moved = withLoopIsolated(moved, from, false);
+  for (const { to } of loops) {
+    moved = withLoopIsolated(moved, to.toSorted(comparePieceBoxes), true);
+  }
+  return moved;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -258,7 +284,7 @@ export interface IPlanService {
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
-  placeTable(planId: string, tableId: string, rect: LduRect): void;
+  placeTable(planId: string, tableId: string, rect: LduRect, marks?: MarkMoves): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
@@ -1481,8 +1507,17 @@ export class PlanService implements IPlanService {
     };
   }
 
-  placeTable(planId: string, tableId: string, rect: LduRect): void {
-    this.placeTables(planId, [{ id: tableId, rect }]);
+  placeTable(
+    planId: string,
+    tableId: string,
+    rect: LduRect,
+    marks: MarkMoves = NO_MARK_MOVES,
+  ): void {
+    this.editRegion(
+      planId,
+      (plan) => withMarksMoved(withPlacedTable(plan, tableId, rect, this.types), marks),
+      true,
+    );
   }
 
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void {

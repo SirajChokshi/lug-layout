@@ -123,6 +123,7 @@ import {
   type PlanRegionContext,
   type TrackChange,
   type TrackEnd,
+  type TrackEndPoint,
   type TrackFrame,
   type TrackMove,
   type TrackPieceAt,
@@ -2827,6 +2828,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       yPlates: end.yPlates,
       frame: WORLD_TRACK_FRAME,
     }));
+  }
+
+  endPointMoved(
+    at: TrackEndPoint,
+    moving: ReadonlySet<number>,
+    moved: (pose: Pose16) => Pose16,
+  ): TrackEndPoint | null {
+    const { endCount, endXLdu, endZLdu, endPlacement, endConnector } = this.graph;
+    let to: TrackEndPoint | null = null;
+    for (let end = 0; end < endCount; end++) {
+      if (endXLdu[end] !== at.x || endZLdu[end] !== at.z) continue;
+      const placement = endPlacement[end] ?? 0;
+      const entry = this.placements.at(placement);
+      const spec = this.combined.pieces[entry.piece];
+      if (!spec || !moving.has(placement)) return null;
+      const { ends } = pieceEnds(spec, { ...entry, pose: moved(entry.pose) });
+      const landed = ends[endConnector[end] ?? 0];
+      to = landed ? { x: landed.xLdu, z: landed.zLdu } : null;
+    }
+    return to;
   }
 
   laidStudSetKey(placement: number): string {
