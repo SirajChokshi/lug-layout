@@ -64,6 +64,21 @@ struct Placed {
     pose: VolumePose,
     item: Rc<[u16]>,
     reaches: bool,
+    sequence: u64,
+    extent: [i32; 4],
+}
+
+fn extent_of(local: &LocalVolumes, pose: VolumePose) -> [i32; 4] {
+    if local.count() == 0 {
+        return [0, 0, -1, -1];
+    }
+    let x0 = local.cell_x.iter().copied().min().unwrap_or(0);
+    let z0 = local.cell_z.iter().copied().min().unwrap_or(0);
+    let x1 = local.cell_x.iter().copied().max().unwrap_or(-1);
+    let z1 = local.cell_z.iter().copied().max().unwrap_or(-1);
+    let a = posed_cell(x0, z0, pose);
+    let b = posed_cell(x1, z1, pose);
+    [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
 }
 
 fn before(a: &Placed, b: &Placed) -> bool {
@@ -171,6 +186,7 @@ pub struct BodyWorld {
     studs: PosedCells,
     studs_as: Option<(u64, VolumePose)>,
     grids: FxHashMap<u64, Option<CellGrid>>,
+    sequence: u64,
 }
 
 impl BodyWorld {
@@ -245,6 +261,11 @@ impl BodyWorld {
             .cloned()
             .ok_or(BodyError::UnknownItem(item))?;
         let row = self.volumes.add(owner, parts.volumes, pose)?;
+        let extent = self
+            .volumes
+            .volumes(parts.volumes)
+            .map_or([0, 0, -1, -1], |local| extent_of(local, pose));
+        self.sequence += 1;
         let reaches = self
             .reach
             .volumes(body)
@@ -260,9 +281,46 @@ impl BodyWorld {
                 pose,
                 item,
                 reaches,
+                sequence: self.sequence,
+                extent,
             },
         );
         Ok(row)
+    }
+
+    pub fn holds(&self, owner: i32) -> bool {
+        self.placed.contains_key(&owner)
+    }
+
+    pub fn footprints_meet(&self, a: i32, b: i32) -> bool {
+        let (Some(a), Some(b)) = (self.placed.get(&a), self.placed.get(&b)) else {
+            return false;
+        };
+        a.extent[0] <= b.extent[2]
+            && b.extent[0] <= a.extent[2]
+            && a.extent[1] <= b.extent[3]
+            && b.extent[1] <= a.extent[3]
+    }
+
+    pub fn precedes_in_stranding(&self, a: i32, b: i32) -> bool {
+        match (self.placed.get(&a), self.placed.get(&b)) {
+            (Some(first), Some(second)) => {
+                if before(first, second) {
+                    true
+                } else if before(second, first) {
+                    false
+                } else {
+                    first.sequence < second.sequence
+                }
+            }
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    pub fn local_volumes(&self, owner: i32) -> Option<&LocalVolumes> {
+        let placed = self.placed.get(&owner)?;
+        self.volumes.volumes(placed.body.volumes)
     }
 
     pub fn remove(&mut self, owner: i32) -> Result<(), BodyError> {

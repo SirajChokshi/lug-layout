@@ -108,8 +108,6 @@ export function LibraryPartRow({
       data-library-part={part.id}
       data-unplaceable={part.unplaceable === true ? part.id : undefined}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       <button
         type="button"
