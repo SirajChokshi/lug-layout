@@ -200,7 +200,10 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return {
         name: "Replace",
         done: "Replaced",
-        object: counted(summary.placements, "placed copy", "placed copies"),
+        object:
+          summary.pieces > 0
+            ? counted(summary.pieces, "track piece", "track pieces")
+            : counted(summary.placements, "placed copy", "placed copies"),
       };
     case "rotate":
       return { name: "Rotate", done: "Rotated" };
