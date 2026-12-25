@@ -40,10 +40,13 @@ import { CONTRIBUTOR_ROSTER, LAYER_SERVICE, PLACEABLE_CATALOG, WORLD_SESSION } f
 
 export type NoteDocument = Pick<WorldDocument, "layers" | "contributors">;
 
+export type UnloadedPlacement = PlacementRecordV1;
+
 export interface NoteContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly document: NoteDocument;
   readonly world: World;
+  readonly unloaded: ReadonlyArray<UnloadedPlacement>;
 }
 
 export interface IAnnotationService extends PlacementFollower {
@@ -63,8 +66,14 @@ export interface IAnnotationService extends PlacementFollower {
   onEdit(listener: (change: NoteChange) => void): () => void;
   restore(state: NoteState): void;
   check(contents: NoteContents): ReadonlyArray<Issue>;
-  settled(notes: ReadonlyArray<NoteRecordV2>, world: World): ReadonlyArray<NoteRecordV2>;
+  settled(
+    notes: ReadonlyArray<NoteRecordV2>,
+    world: World,
+    unloaded: ReadonlyArray<UnloadedPlacement>,
+  ): ReadonlyArray<NoteRecordV2>;
   load(contents: NoteContents): ReadonlyArray<Issue>;
+  unloadedArrived(unloaded: ReadonlyArray<UnloadedPlacement>): void;
+  unloadedRemoved(removed: UnloadedPlacement, unloaded: ReadonlyArray<UnloadedPlacement>): boolean;
 }
 
 const NEW_NOTE_PATH = "note";
@@ -88,6 +97,8 @@ export class AnnotationService implements IAnnotationService {
   private entries: NoteState = [];
   private recordList: ReadonlyArray<NoteRecordV2> | null = null;
   private world = new World();
+  private unloaded: ReadonlyArray<UnloadedPlacement> = [];
+  private readonly removed: UnloadedPlacement[] = [];
   private attached = 0;
   private nextId = 1;
   private changes = 0;
@@ -183,7 +194,7 @@ export class AnnotationService implements IAnnotationService {
 
   restore(state: NoteState): void {
     if (state === this.entries) return;
-    this.entries = state;
+    this.entries = this.detached(state);
     this.changed();
   }
 
@@ -209,14 +220,18 @@ export class AnnotationService implements IAnnotationService {
       const path = `note ${position}`;
       const decoded = decode(NoteRecordV2, note, path);
       return decoded.ok
-        ? this.referenceIssues(decoded.value, path, index, contents.world)
+        ? this.referenceIssues(decoded.value, path, index, contents.world, [], contents.unloaded)
         : decoded.issues;
     });
   }
 
-  settled(notes: ReadonlyArray<NoteRecordV2>, world: World): ReadonlyArray<NoteRecordV2> {
+  settled(
+    notes: ReadonlyArray<NoteRecordV2>,
+    world: World,
+    unloaded: ReadonlyArray<UnloadedPlacement>,
+  ): ReadonlyArray<NoteRecordV2> {
     return withSettledEnds(notes, (end) =>
-      this.unplacedEnd(end, world, []) === null
+      this.namesOneOf(end, unloaded) || this.unplacedEnd(end, world, []) === null
         ? { ...end, ref: this.catalog.movedRef(end.ref) ?? end.ref }
         : null,
     );
@@ -226,12 +241,54 @@ export class AnnotationService implements IAnnotationService {
     const issues = this.check(contents);
     if (issues.length > 0) return issues;
     this.world = contents.world;
+    this.unloaded = contents.unloaded;
+    this.removed.length = 0;
     this.entries = contents.notes.map((note, index) => ({
       id: `note-${this.nextId++}`,
       note: note.index === index ? note : { ...note, index },
     }));
     this.changed();
     return [];
+  }
+
+  unloadedArrived(unloaded: ReadonlyArray<UnloadedPlacement>): void {
+    this.unloaded = unloaded;
+  }
+
+  unloadedRemoved(removed: UnloadedPlacement, unloaded: ReadonlyArray<UnloadedPlacement>): boolean {
+    this.unloaded = unloaded;
+    this.removed.push(removed);
+    const next = this.detached(this.entries);
+    if (next === this.entries) return false;
+    this.entries = next;
+    this.changed();
+    return true;
+  }
+
+  private detached(state: NoteState): NoteState {
+    if (this.removed.length === 0) return state;
+    const lost = state
+      .flatMap(({ note }) => attachedEnds(note))
+      .filter((end) => this.namesOneOf(end, this.removed));
+    return lost.length === 0
+      ? state
+      : followPlacements(
+          state,
+          lost.map((before) => ({ before, after: null })),
+        );
+  }
+
+  private namesOneOf(end: ModelEndV2, records: ReadonlyArray<UnloadedPlacement>): boolean {
+    const ref = this.catalog.movedRef(end.ref) ?? end.ref;
+    return records.some(
+      (record) =>
+        record.ref === ref &&
+        record.color === end.color &&
+        record.x === end.x &&
+        record.z === end.z &&
+        record.yPlates === end.yPlates &&
+        record.rot === end.rot,
+    );
   }
 
   private readOnlyText(): string {
@@ -262,6 +319,7 @@ export class AnnotationService implements IAnnotationService {
     index: WorldDocumentIndex,
     world: World,
     landing: ReadonlyArray<PlacementPose> = [],
+    unloaded: ReadonlyArray<UnloadedPlacement> = this.unloaded,
   ): Issue[] {
     const issues: Issue[] = [];
     const layer = index.layerIssue(note.layer, "notes");
@@ -273,7 +331,10 @@ export class AnnotationService implements IAnnotationService {
         ["from", note.from],
         ["to", note.to],
       ] as const) {
-        const unplaced = end.on === "model" ? this.unplacedEnd(end, world, landing) : null;
+        const unplaced =
+          end.on === "model" && !this.namesOneOf(end, unloaded)
+            ? this.unplacedEnd(end, world, landing)
+            : null;
         if (unplaced !== null) issues.push({ path: `${path}.${field}`, message: unplaced });
       }
     }

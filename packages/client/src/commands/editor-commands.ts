@@ -1123,8 +1123,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   return false;
 }
 
-const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
-  "select-tool",
+const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "focus",
   "fit-all",
   "toggle-plan-view",
@@ -1141,6 +1140,11 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "tilt-up",
   "zoom-in",
   "zoom-out",
+]);
+
+const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "select-tool",
+  ...SHOWCASE_VIEW_COMMANDS,
   "toggle-joins",
   "toggle-grid",
   "toggle-shadows",
@@ -1166,25 +1170,6 @@ export function runsDuringPlay(id: CommandId): boolean {
     id === "save"
   );
 }
-
-const SHOWCASE_VIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
-  "focus",
-  "fit-all",
-  "toggle-plan-view",
-  "cycle-tier",
-  "measure-frames",
-  "centre",
-  "pan-left",
-  "pan-right",
-  "pan-forward",
-  "pan-back",
-  "orbit-left",
-  "orbit-right",
-  "tilt-down",
-  "tilt-up",
-  "zoom-in",
-  "zoom-out",
-]);
 
 const CLOSES_OVERLAY: ReadonlySet<CommandId> = new Set<CommandId>([
   "select-tool",
@@ -1321,9 +1306,12 @@ function editBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
 }
 
-function trackDrawingBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+function trackDrawingBlocker(
+  snapshot: EditorSnapshot,
+  notDrawing: ReasonCode,
+): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  return snapshot.mode === "track" ? null : refused(REASON.notDrawingTrack);
+  return snapshot.mode === "track" ? null : refused(notDrawing);
 }
 
 function rotateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
@@ -1405,20 +1393,15 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 }
 
 function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const drawing = trackDrawingBlocker(snapshot);
+  const drawing = trackDrawingBlocker(snapshot, REASON.notDrawingTrack);
   if (drawing !== null) return drawing;
   if (!snapshot.track) return refused(REASON.noTrackSystem);
   if (snapshot.track.held !== null) return refused(REASON.holdingPiece);
   return snapshot.track.loops.closures.length > 0 ? null : nothingToDo(REASON.noGap);
 }
 
-function heightBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-  return snapshot.mode === "track" ? null : refused(REASON.heightWhileDrawing);
-}
-
 function lowerTrackBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const blocked = heightBlocker(snapshot);
+  const blocked = trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
   if (blocked !== null) return blocked;
   return (snapshot.track?.height.drawingPlates ?? 0) > 0 ? null : nothingToDo(REASON.atTableHeight);
 }
@@ -1596,7 +1579,7 @@ export function commandBlocker(
       return snapshot.track !== null ? null : refused(REASON.noTrackSystem);
     case "raise-track":
     case "raise-track-brick":
-      return heightBlocker(snapshot);
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);

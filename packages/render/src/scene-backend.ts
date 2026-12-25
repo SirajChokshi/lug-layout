@@ -71,8 +71,6 @@ export interface PaletteColors {
 
 export interface PartPalette {
   readonly detailed: GeometrySet;
-  readonly far?: GeometrySet;
-  readonly farModels?: ReadonlyArray<PartMesh>;
   readonly colors: PaletteColors;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
