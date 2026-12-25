@@ -496,9 +496,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     DECK_HALO_EXTRA_PX,
     linearColor(DECK_HALO_COLOR),
     this.lduPerPx.x,
-    true,
   );
-  private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx.x, true);
+  private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx.x);
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
@@ -1065,11 +1064,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
-      disposeChildren(batch.standIn);
-      batch.standInLayers.length = 0;
-      batch.standInShown = 0;
-      this.unindexStandIns(batch);
-      this.standIns.remove(batch.standIn);
+      this.rebuildStandIn(batch);
       this.batches.delete(batch.key);
       return;
     }
