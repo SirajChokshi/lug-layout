@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
-import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import { bundleInputKey, compilerSourcesOutsideTheKey, remoteManifestFile } from "./bundle-key.ts";
 import {
   MILS_FIXTURES,
   renderCommittedFixtureAttribution,
@@ -1160,6 +1160,11 @@ async function trackBrushesCommand(
 }
 
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+const COMPILER_DEP_INFO = join(
+  process.env["CARGO_TARGET_DIR"] ?? join(repoRoot, "target"),
+  "release",
+  "brick-compile.d",
+);
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
@@ -1551,6 +1556,15 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
+  const unhashed = compilerSourcesOutsideTheKey(
+    repoRoot,
+    await readFile(COMPILER_DEP_INFO, "utf8"),
+  );
+  if (unhashed.length > 0) {
+    throw new Error(
+      `the bundle's key leaves out files its compiler is built from, so editing them wouldn't rebuild the bundle:\n${unhashed.join("\n")}\nlist them in the inputs of @brr/asset-pipeline#build in turbo.json`,
+    );
+  }
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
