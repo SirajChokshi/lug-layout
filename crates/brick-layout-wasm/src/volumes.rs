@@ -56,7 +56,7 @@ const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
-    worlds: Vec<Option<BodyWorld>>,
+    pub(crate) worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
     #[cfg(test)]
     rows: Vec<MateRow>,
@@ -487,6 +487,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
             male: gender == 0,
             engaged,
             whole: false,
+            slanted: None,
         });
     }
     Some(())
@@ -512,7 +513,11 @@ impl State {
         let VolumeWorlds {
             worlds, classes, ..
         } = &mut self.volumes;
-        let world = Some(BodyWorld::default());
+        let mut fresh = BodyWorld::default();
+        if let Some(solids) = &self.solids {
+            fresh.share_solids(solids.clone());
+        }
+        let world = Some(fresh);
         match worlds.iter().position(Option::is_none) {
             Some(free) => {
                 worlds[free] = world;
