@@ -9976,7 +9976,8 @@ it("exports a layout's pieces with the colours their file gave them, library sub
   const text = new TextDecoder().decode(exported.bytes);
   const leaves = exportedLeaves(text);
   expect(text).toContain("0 !COLOUR My_Glass CODE 5000 VALUE #40A0E0 EDGE #203040 ALPHA 96\r\n");
-  expect(text).toMatch(/^1 0x220A0A0 /mu);
+  expect(text).toContain("0 !COLOUR My_Teal CODE 5001 VALUE #20A0A0 EDGE #103030\r\n");
+  expect(text).toMatch(/^1 5001 /mu);
   expect(text).toContain(" s\\3001s01.dat\r\n");
   expect(text).not.toContain("0 FILE s\\3023s01.dat");
   expect(text).toContain("0 FILE s\\1 - 3023s01.dat\r\n");
