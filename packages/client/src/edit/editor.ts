@@ -828,6 +828,7 @@ export type GestureView =
 
 export interface PlacedCopy {
   readonly item: string;
+  readonly name: string | null;
   readonly key: PlacementKey;
   readonly x: number;
   readonly z: number;
@@ -1271,7 +1272,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setSelectionFilter(filter: SelectionFilter): void;
   selectedPlacements(): ReadonlyArray<PlacementKey>;
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
-  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
+  placedCopies(
+    items: ReadonlySet<string>,
+    named?: (name: string) => boolean,
+  ): ReadonlyArray<PlacedCopy>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -11038,13 +11042,17 @@ export class Editor implements IEditor, IEditedWorld {
     ];
   }
 
-  placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy> {
+  placedCopies(
+    items: ReadonlySet<string>,
+    named: (name: string) => boolean = () => false,
+  ): ReadonlyArray<PlacedCopy> {
     const copies: PlacedCopy[] = [];
     for (const model of this.placed.models()) {
       const item = model.placeable.id;
-      if (!items.has(item) || !this.selectableModel(model)) continue;
-      const { chunkKey, slot, x, z } = model.handle;
-      copies.push({ item, key: { chunkKey, slot }, x, z });
+      const { chunkKey, slot, x, z, name } = model.handle;
+      const matches = items.has(item) || (name !== null && named(name));
+      if (!matches || !this.selectableModel(model)) continue;
+      copies.push({ item, name, key: { chunkKey, slot }, x, z });
     }
     return copies;
   }

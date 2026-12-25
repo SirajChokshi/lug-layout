@@ -3,6 +3,7 @@ import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 import { sizeText } from "../edit/size-labels.ts";
 import {
+  asNamed,
   continuesNumber,
   normalizedSearchText,
   scoredQuality,
@@ -65,6 +66,7 @@ interface IndexedEntry {
   readonly kindWords: ReadonlyArray<string>;
   readonly shelf: ReadonlyArray<string>;
   readonly titleWords: ReadonlyArray<string>;
+  readonly ownWords: ReadonlyArray<string>;
   readonly shelfWords: ReadonlyArray<string>;
   readonly leadWord: string | undefined;
 }
@@ -299,6 +301,16 @@ function filedUnder(indexed: IndexedEntry, term: QueryTerm): boolean {
   }
 }
 
+function namesWord(ownWords: ReadonlyArray<string>, word: string): boolean {
+  return ownWords.some((own) => own.startsWith(word) && !continuesNumber(word, own));
+}
+
+function namedByTitle({ ownWords }: IndexedEntry, term: QueryTerm, quality: MatchQuality): boolean {
+  return termWords(term).every((word) =>
+    quality === "exact" ? ownWords.includes(word) : namesWord(ownWords, word),
+  );
+}
+
 function kindWordScore(token: string, words: ReadonlyArray<string>): number {
   if (words.includes(token)) return PREFIX;
   return words.some((word) => word.startsWith(token)) ? SUBSTRING : 0;
@@ -362,6 +374,14 @@ function isLatticeSize(word: string): boolean {
   return /^\d+x\d+$/u.test(word);
 }
 
+function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch): MatchQuality {
+  if (filedUnder(indexed, term)) return "filed";
+  const quality = scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX);
+  return matched.colors !== null || namedByTitle(indexed, term, quality)
+    ? asNamed(quality)
+    : quality;
+}
+
 export class PaletteIndex {
   private readonly indexed: ReadonlyArray<IndexedEntry>;
   private readonly entryOfItem = new Map<string, IndexedEntry>();
@@ -392,12 +412,13 @@ export class PaletteIndex {
       const ownWords = [...withStems(named.flat()), ...(first ? sizeWords(first) : [])];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
       const phrases = [...named, ...filed];
+      const aliases = withStems((first?.aliases ?? []).map(normalizedSearchText));
       return {
         entry,
         order,
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
-          ...(first?.aliases ?? []).map(normalizedSearchText),
+          ...aliases,
           ...ownWords.filter((word) => /^\d/u.test(word) && !isLatticeSize(word)),
         ],
         words: [...ownWords, ...withStems(filed.flat())],
@@ -405,6 +426,12 @@ export class PaletteIndex {
         leadWord: searchWords(entry.title).find(
           (word) => entry.partNumber === null || word !== normalizedSearchText(entry.partNumber),
         ),
+        ownWords: [
+          ...withSpellingsAndStems(searchWords(entry.title)),
+          ...(first ? sizeWords(first) : []),
+          ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
+          ...aliases,
+        ],
         colorWords: entry.items.map((item) =>
           item.color ? [...withSpellings(searchWords(item.color.name)), ...item.elements] : [],
         ),
@@ -444,6 +471,10 @@ export class PaletteIndex {
       .filter((entry) => filter === "all" || entry.category === filter);
     this.entryCache.set(filter, entries);
     return entries;
+  }
+
+  entry(key: string): PaletteEntry | undefined {
+    return this.entries("all").find((entry) => entry.key === key);
   }
 
   defaultItem(
@@ -528,12 +559,7 @@ export class PaletteIndex {
       } else {
         if (!matched) return null;
         score += matched.score;
-        quality = weaker(
-          quality,
-          filedUnder(indexed, term)
-            ? "filed"
-            : scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX),
-        );
+        quality = weaker(quality, termQuality(indexed, term, matched));
         const colors = matched.colors;
         if (colors) {
           kept = kept.filter((i) => colors.has(i));
