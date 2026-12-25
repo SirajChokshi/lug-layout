@@ -17,7 +17,6 @@ export interface PaletteResults {
   readonly hits: ReadonlyArray<PaletteHit>;
   readonly allHits: ReadonlyArray<PaletteHit>;
   readonly counts: ReadonlyMap<PaletteFilter, number>;
-  readonly remoteOnly: ReadonlyArray<BundleSearchHit>;
   readonly status: CatalogSearchStatus;
 }
 
@@ -45,22 +44,14 @@ function merged(
   index: PaletteIndex,
   query: LibraryQuery,
   remote: ReadonlyArray<BundleSearchHit>,
-): {
-  readonly hits: ReadonlyArray<PaletteHit>;
-  readonly remoteOnly: ReadonlyArray<BundleSearchHit>;
-} {
+): ReadonlyArray<PaletteHit> {
   const byId = locate(index);
   const hits = new Map<string, PaletteHit>(
     index.search(query, "all").map((hit) => [hit.entry.key, hit]),
   );
-  const remoteOnly: BundleSearchHit[] = [];
   for (const hit of remote) {
     const located = byId.get(hit.id);
-    if (located === undefined) {
-      remoteOnly.push(hit);
-      continue;
-    }
-    if (!index.admits(hit.id, query)) continue;
+    if (located === undefined || !index.admits(hit.id, query)) continue;
     const existing = hits.get(located.entry.key);
     if (existing?.items.some((item) => item.id === hit.id)) continue;
     hits.set(located.entry.key, {
@@ -70,7 +61,7 @@ function merged(
       quality: existing?.quality ?? REMOTE_QUALITY,
     });
   }
-  return { hits: [...hits.values()], remoteOnly };
+  return [...hits.values()];
 }
 
 function inFilter(category: PaletteFilter, filter: PaletteFilter): boolean {
@@ -86,17 +77,16 @@ export function paletteResults(
   const workerHits = workerHitsFor(query, remote);
   const all = merged(index, query, workerHits ?? []);
   const counts = new Map<PaletteFilter, number>([
-    ["all", all.hits.length],
+    ["all", all.length],
     ...PALETTE_CATEGORIES.map(
       (category) =>
-        [category, all.hits.filter((hit) => hit.entry.category === category).length] as const,
+        [category, all.filter((hit) => hit.entry.category === category).length] as const,
     ),
   ]);
   return {
-    hits: all.hits.filter((hit) => inFilter(hit.entry.category, filter)),
-    allHits: all.hits,
+    hits: all.filter((hit) => inFilter(hit.entry.category, filter)),
+    allHits: all,
     counts,
-    remoteOnly: all.remoteOnly.filter((hit) => inFilter(hit.section, filter)),
     status: workerHits !== null || remote.status === "off" ? remote.status : "idle",
   };
 }

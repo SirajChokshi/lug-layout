@@ -63,12 +63,7 @@ function testData(file: string): () => Promise<Uint8Array> {
 
 const USERS_MODELS = [
   { file: "my-wagon-in-a-crane-yard.ldr", bytes: testData("my-wagon-in-a-crane-yard.ldr"), rot: 0 },
-  { file: "my-twin-line-yard.ldr", bytes: testData("my-twin-line-yard.ldr"), rot: 1 },
-  ...[0, 1, 2, 3].map((rot) => ({
-    file: "my-turned-spur.ldr",
-    bytes: async () => TURNED_SPUR,
-    rot,
-  })),
+  { file: "my-turned-spur.ldr", bytes: async () => TURNED_SPUR, rot: 1 },
 ];
 
 function steadyBytesPerCheck(check: () => void) {

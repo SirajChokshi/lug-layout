@@ -27,18 +27,12 @@ import {
   WorldShardV3,
   canonicalJson,
   readWorldFiles,
-  noteShardEntry,
-  shardEntry,
-  shardName,
   worldArchiveFiles,
-  worldManifest,
   type ImportedFile,
   type WorldArchive,
   type WorldFiles,
   type WorldManifestV2,
   type WorldShardV2,
-  type WorldHeader,
-  type NoteShardV2,
   type WorldIndexEntry,
   importedSha256,
   parseImportPath,
@@ -47,7 +41,6 @@ import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type StoredWorld,
-  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -72,7 +65,7 @@ import {
   sourceInstances,
   type SourceInstance,
 } from "./source-orientation.test-support.ts";
-import { MemoryKits } from "../edit/memory-kits.test-support.ts";
+import { MemoryWorlds } from "../edit/memory-world-repository.test-support.ts";
 import { copiedChunk } from "../edit/copied-chunk.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
@@ -151,113 +144,16 @@ class HeadlessBackend extends AimedBackend {
   }
 }
 
-interface MemoryWorld {
-  header: WorldHeader;
-  readonly shards: Map<string, WorldShardV2>;
-  readonly notes: Map<string, NoteShardV2>;
-}
-
-const UNWATCHED = (): void => undefined;
-
-class MemoryRepository extends MemoryKits implements IWorldRepository {
+class MemoryRepository extends MemoryWorlds implements IWorldRepository {
   failSaves = false;
-  private readonly worlds = new Map<string, MemoryWorld>();
-  private readonly deleted = new Set<string>();
-  private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository) {
     super();
   }
 
-  private entry(id: string, world: MemoryWorld): WorldIndexEntry {
-    const manifest = worldManifest(world.header, [...world.shards.values()].map(shardEntry));
-    return {
-      id,
-      name: world.header.name,
-      placements: manifest.placements,
-      track: manifest.track,
-      shards: manifest.shards.length,
-      savedAt: 0,
-    };
-  }
-
-  async list(): Promise<ReadonlyArray<WorldIndexEntry>> {
-    return [...this.worlds].map(([id, world]) => this.entry(id, world));
-  }
-
-  async checkStored(id: string, _imports: Iterable<string>): Promise<StoredWorldCheck> {
-    const stored = this.worlds.has(id);
-    return { listed: stored, manifest: stored, missingImports: [] };
-  }
-
-  watchStored(): () => void {
-    return UNWATCHED;
-  }
-
-  async create(
-    header: WorldHeader,
-    shards: ReadonlyArray<WorldShardV2>,
-    notes: ReadonlyArray<NoteShardV2>,
-  ): Promise<WorldIndexEntry> {
-    const id = `world-${this.nextId++}`;
-    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
-  }
-
-  async restore(
-    id: string,
-    header: WorldHeader,
-    shards: ReadonlyArray<WorldShardV2>,
-    notes: ReadonlyArray<NoteShardV2>,
-  ): Promise<WorldIndexEntry> {
-    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
-  }
-
-  async read(id: string): Promise<Decoded<StoredWorld>> {
-    const world = this.worlds.get(id);
-    if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
-    const shards = [...world.shards.values()];
-    const notes = [...world.notes.values()];
-    const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
-  }
-
-  async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+  override async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     if (this.failSaves) throw new DOMException("", "QuotaExceededError");
-    const world = this.worlds.get(id) ?? {
-      header: change.header,
-      shards: new Map(),
-      notes: new Map(),
-    };
-    world.header = change.header;
-    for (const superChunk of change.drop) world.shards.delete(shardName(superChunk));
-    for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
-    for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
-    for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
-    this.worlds.set(id, world);
-    return this.entry(id, world);
-  }
-
-  async remove(id: string): Promise<void> {
-    this.worlds.delete(id);
-  }
-
-  async tombstone(id: string): Promise<void> {
-    this.deleted.add(id);
-  }
-
-  async tombstoned(id: string): Promise<boolean> {
-    return this.deleted.has(id);
-  }
-
-  async untombstone(id: string): Promise<void> {
-    this.deleted.delete(id);
-  }
-
-  async shardFiles(): Promise<never[]> {
-    return [];
+    return super.save(id, change);
   }
 
   packArchive(archive: WorldArchive): Uint8Array {
@@ -278,16 +174,6 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>> {
     return this.archives.readPlanArchive(bytes);
-  }
-
-  async putImportedFiles(): Promise<void> {}
-
-  async importedFile(): Promise<ImportedFile | undefined> {
-    return undefined;
-  }
-
-  async importNumbers(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    return new Map();
   }
 }
 

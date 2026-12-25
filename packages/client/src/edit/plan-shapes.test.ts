@@ -37,7 +37,7 @@ function source(
     flatCells: 0,
     heightPlates: 3,
   };
-  return { id, cells, slabBoxes: new Float32Array(0) };
+  return { id, cells };
 }
 
 function studs(rects: Float64Array | undefined): number[] {

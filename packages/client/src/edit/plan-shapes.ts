@@ -1,75 +1,29 @@
-import { RECT_FLOATS, type CellVolumes, type PlanShape } from "@brr/domain";
+import { EMPTY_COLUMN } from "@brr/catalog";
+import { RECT_FLOATS, type PlanShape } from "@brr/domain";
 import { STUD_LDU, isRot90, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
-import { FrozenVolumes, type PlaceableColumns } from "../connect/placeable-volumes.ts";
 import type { PlaceableCells } from "./placeable.ts";
 
 const QUARTER_TURNS = 4;
 const NO_CELL = -1;
 const NO_INSTANCES: ReadonlySet<number> = new Set();
 
-export interface ShapeSource extends PlaceableColumns {
-  readonly id: string;
-  readonly cells: PlaceableColumns["cells"] & Pick<PlaceableCells, "footing">;
-}
+type CellGrid = Pick<PlaceableCells, "cellX0" | "cellZ0" | "width" | "depth">;
 
-interface CellGrid {
-  readonly cellX0: number;
-  readonly cellZ0: number;
-  readonly width: number;
-  readonly depth: number;
+export interface ShapeSource {
+  readonly id: string;
+  readonly cells: CellGrid & Pick<PlaceableCells, "columnTop" | "footing">;
 }
 
 interface CachedShapes {
-  readonly volumes: CellVolumes;
   readonly without: ReadonlySet<number>;
   readonly byTurn: Array<PlanShape | null | undefined>;
 }
 
-function gridOf(volumes: CellVolumes): CellGrid {
-  let x0 = Number.POSITIVE_INFINITY;
-  let z0 = Number.POSITIVE_INFINITY;
-  let x1 = Number.NEGATIVE_INFINITY;
-  let z1 = Number.NEGATIVE_INFINITY;
-  for (let c = 0; c < volumes.count; c++) {
-    const x = volumes.cellX[c] ?? 0;
-    const z = volumes.cellZ[c] ?? 0;
-    x0 = Math.min(x0, x);
-    z0 = Math.min(z0, z);
-    x1 = Math.max(x1, x);
-    z1 = Math.max(z1, z);
-  }
-  return { cellX0: x0, cellZ0: z0, width: x1 - x0 + 1, depth: z1 - z0 + 1 };
-}
-
-function chosenCells(
-  volumes: CellVolumes,
-  grid: CellGrid,
-  keep: (cell: number) => boolean,
-): Uint8Array {
-  const chosen = new Uint8Array(grid.width * grid.depth);
-  for (let c = 0; c < volumes.count; c++) {
-    if (!keep(c)) continue;
-    const i = (volumes.cellX[c] ?? 0) - grid.cellX0;
-    const j = (volumes.cellZ[c] ?? 0) - grid.cellZ0;
-    chosen[j * grid.width + i] = 1;
-  }
-  return chosen;
-}
-
-function footingCells(
-  source: ShapeSource,
-  grid: CellGrid,
-  without: ReadonlySet<number>,
-): Uint8Array {
-  const { cells } = source;
+function footingCells({ cells }: ShapeSource, without: ReadonlySet<number>): Uint8Array {
   const { instance, cell } = cells.footing;
-  const chosen = new Uint8Array(grid.width * grid.depth);
+  const chosen = new Uint8Array(cells.width * cells.depth);
   for (let k = 0; k < cell.length; k++) {
-    if (without.has(instance[k] ?? -1)) continue;
-    const c = cell[k] ?? 0;
-    const i = cells.cellX0 + (c % cells.width) - grid.cellX0;
-    const j = cells.cellZ0 + Math.floor(c / cells.width) - grid.cellZ0;
-    chosen[j * grid.width + i] = 1;
+    if (!without.has(instance[k] ?? -1)) chosen[cell[k] ?? 0] = 1;
   }
   return chosen;
 }
@@ -123,19 +77,15 @@ function turnedRects(grid: CellGrid, rects: ReadonlyArray<number>, rot: Rot90): 
 
 function buildShape(
   source: ShapeSource,
-  volumes: CellVolumes,
   without: ReadonlySet<number>,
   rot: Rot90,
 ): PlanShape | null {
-  if (volumes.count === 0) return null;
-  const grid = gridOf(volumes);
-  const occupancy = coverRects(
-    grid,
-    chosenCells(volumes, grid, () => true),
-  );
+  const { cells } = source;
+  const occupied = Uint8Array.from(cells.columnTop, (top) => (top === EMPTY_COLUMN ? 0 : 1));
+  if (!occupied.includes(1)) return null;
   return {
-    footing: turnedRects(grid, coverRects(grid, footingCells(source, grid, without)), rot),
-    occupancy: turnedRects(grid, occupancy, rot),
+    footing: turnedRects(cells, coverRects(cells, footingCells(source, without)), rot),
+    occupancy: turnedRects(cells, coverRects(cells, occupied), rot),
   };
 }
 
@@ -151,7 +101,6 @@ export class PlanShapes {
     let cached = this.byPlaceable.get(source.id);
     if (!cached || cached.without !== without) {
       cached = {
-        volumes: FrozenVolumes.ofPlaceable(source),
         without,
         byTurn: Array.from<PlanShape | null | undefined>({ length: QUARTER_TURNS }),
       };
@@ -159,7 +108,7 @@ export class PlanShapes {
     }
     const known = cached.byTurn[rot];
     if (known !== undefined) return known;
-    const shape = buildShape(source, cached.volumes, without, rot);
+    const shape = buildShape(source, without, rot);
     cached.byTurn[rot] = shape;
     return shape;
   }

@@ -7,16 +7,13 @@ import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, HOLE_PINS, MODEL_IMPORTER } from "../tokens.ts";
-import { NO_LOOK } from "./aimed-backend.test-support.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const NDC_SPAN_LDU = 4000;
-const RAY_HEIGHT_LDU = 10_000;
 const ONE_STUD_INTO_IT = 640 - 20;
 const REFUSED_CLICK: PerCallAllocation = { young: 1778.44, old: 0 };
 const CLICK_WINDOWS = {
@@ -26,26 +23,6 @@ const CLICK_WINDOWS = {
   budgetMs: 300_000,
   confirmCalls: 2_000,
 };
-
-class AimedBackend extends RecordingBackend {
-  private aimX = 0;
-  private aimZ = 0;
-
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-
-  override rayThrough(ndcX = 0, ndcY = 0, out?: Float64Array): void {
-    if (!out) return;
-    out[0] = this.aimX + ndcX * NDC_SPAN_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-}
 
 function beyond(more: PerCallAllocation, than: PerCallAllocation): PerCallAllocation {
   return {

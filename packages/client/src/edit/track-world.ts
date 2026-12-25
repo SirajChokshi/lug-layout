@@ -64,7 +64,6 @@ import {
   PosedPlaceable,
   clashOut,
   type ClashOut,
-  type SolidKernel,
 } from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
@@ -104,8 +103,6 @@ import {
   type TrackStuds,
   type TrackUnderside,
 } from "./track-support.ts";
-
-const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -307,7 +304,6 @@ const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
 @injectable()
 export class TrackWorld implements ITrackWorld {
   private bundle: TrackBundle | null = null;
-  private trackCatalog: TrackCatalog | null = null;
   private placed: PlacedModels = NO_PLACED_MODELS;
   private roads: ReadonlyArray<RoadPlacement> = [];
   private track: TrackDrawing | null = null;
@@ -384,7 +380,6 @@ export class TrackWorld implements ITrackWorld {
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
     this.bundle = bundle;
-    this.trackCatalog = bundle.trackCatalog;
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
@@ -458,7 +453,7 @@ export class TrackWorld implements ITrackWorld {
   }
 
   pieceCatalog(): TrackCatalog["pieces"] {
-    return this.trackCatalog?.pieces ?? [];
+    return this.bundle?.trackCatalog.pieces ?? [];
   }
 
   requestPieceMeshes(): void {
@@ -641,7 +636,7 @@ export class TrackWorld implements ITrackWorld {
   }
 
   modelTrack(placeable: Placeable): ModelTrackEnds | null {
-    const catalog = this.trackCatalog;
+    const catalog = this.bundle?.trackCatalog;
     if (!catalog) return null;
     let track = this.modelTracks.get(placeable);
     if (!track) {
@@ -706,7 +701,7 @@ export class TrackWorld implements ITrackWorld {
     if (!this.track || !carried || carried.pieces.length === 0) return null;
     const known = this.exactTrackParts.get(placeable.id);
     if (known) return known;
-    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const catalogSize = this.pieceCatalog().length;
     const instances = new Set<number>();
     for (const piece of carried.pieces) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
@@ -723,7 +718,7 @@ export class TrackWorld implements ITrackWorld {
     if (instances === null || !drawing || !carried) return null;
     const frame = latticeFrame(at.x, at.z, at.rot);
     if (!frame) return null;
-    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const catalogSize = this.pieceCatalog().length;
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
@@ -973,12 +968,8 @@ export class TrackWorld implements ITrackWorld {
   }
 
   crossingViews(): ReadonlyArray<CrossingView> {
-    this.suggestedViews ??= this.viewCrossings();
+    this.suggestedViews ??= this.suggested.map((crossing) => this.crossingView(crossing));
     return this.suggestedViews;
-  }
-
-  private viewCrossings(): ReadonlyArray<CrossingView> {
-    return this.suggested.map((crossing) => this.crossingView(crossing));
   }
 
   private crossingView({ crossing, ramps, placed }: SuggestedCrossing): CrossingView {
@@ -1039,10 +1030,7 @@ export class TrackWorld implements ITrackWorld {
     }
     this.syncLaidTrack();
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
-    for (const key of track?.chunkKeys() ?? []) {
-      const chunk = track?.chunkInstances(key, this.visibility);
-      if (chunk) this.backend.setChunk(key, chunk);
-    }
+    if (track) this.redraw(track, track.chunkKeys());
     this.heldTrackModels = [];
     this.exactLayers.clear();
     this.unsupportedTrack = null;
@@ -1144,7 +1132,7 @@ export class TrackWorld implements ITrackWorld {
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);
     this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
-    this.clash ??= new PartClash(solids, this.layoutKernel ?? WITHOUT_LAYOUT_MODULE);
+    this.clash ??= new PartClash(solids, this.layoutKernel);
     this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), out);
     if (out.kind === "waiting") {
       this.awaitingSolids = true;
@@ -1169,7 +1157,12 @@ export class TrackWorld implements ITrackWorld {
   ): SupportBand {
     const [bottom, top] = track.verticalRange();
     const band = [bottom + lowPlates * PLATE_LDU, top + highPlates * PLATE_LDU] as const;
-    const modelBand = this.modelBands.band(this.placed, this.trackCatalog, band, reach);
+    const modelBand = this.modelBands.band(
+      this.placed,
+      this.bundle?.trackCatalog ?? null,
+      band,
+      reach,
+    );
     return withStanding(modelBand, band, this.railYard.standingFootprints());
   }
 

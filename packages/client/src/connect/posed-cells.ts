@@ -31,12 +31,6 @@ export class PosedCells implements CellVolumes {
   }
 
   place(local: CellVolumes, pose: LatticePose): this {
-    this.prepare(local, pose);
-    for (let c = 0; c < local.count; c++) placeCell(local, pose, c, this, c);
-    return this;
-  }
-
-  prepare(local: CellVolumes, pose: LatticePose): this {
     if (this.cellX.length < local.count) {
       this.cellX = new Int32Array(local.count);
       this.cellZ = new Int32Array(local.count);
@@ -44,33 +38,22 @@ export class PosedCells implements CellVolumes {
       this.topLdu = new Int32Array(local.count);
       this.partsAt = new Int32Array(local.count);
     }
-    this.posedAs(local, pose);
-    this.count = local.count;
-    return this;
-  }
-
-  posedAs(local: CellVolumes, pose: LatticePose): void {
     this.parts = local.parts;
     this.turn = (local.turn + (isRot90(pose.rot) ? pose.rot : 0)) % TURNS;
     this.sixteenthsUp = local.sixteenthsUp + pose.yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU;
+    this.count = local.count;
+    const yLdu = pose.yPlates * PLATE_LDU;
+    for (let c = 0; c < local.count; c++) {
+      const cellX = local.cellX[c] ?? 0;
+      const cellZ = local.cellZ[c] ?? 0;
+      this.cellX[c] = posedCellX(cellX, cellZ, pose);
+      this.cellZ[c] = posedCellZ(cellX, cellZ, pose);
+      this.bottomLdu[c] = (local.bottomLdu[c] ?? 0) + yLdu;
+      this.topLdu[c] = (local.topLdu[c] ?? 0) + yLdu;
+      this.partsAt[c] = local.partsAt[c] ?? 0;
+    }
+    return this;
   }
-}
-
-export function placeCell(
-  local: CellVolumes,
-  pose: LatticePose,
-  c: number,
-  out: PosedCells,
-  at: number,
-): void {
-  const yLdu = pose.yPlates * PLATE_LDU;
-  const cellX = local.cellX[c] ?? 0;
-  const cellZ = local.cellZ[c] ?? 0;
-  out.cellX[at] = posedCellX(cellX, cellZ, pose);
-  out.cellZ[at] = posedCellZ(cellX, cellZ, pose);
-  out.bottomLdu[at] = (local.bottomLdu[c] ?? 0) + yLdu;
-  out.topLdu[at] = (local.topLdu[c] ?? 0) + yLdu;
-  out.partsAt[at] = local.partsAt[c] ?? 0;
 }
 
 export function posedCellX(cellX: number, cellZ: number, pose: LatticePose): number {

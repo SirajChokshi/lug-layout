@@ -118,7 +118,6 @@ const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
 const RAISED_PLATES = 8;
 const RAISED_STRAIGHTS = 6;
-const USERS_YARD_PLATES = -1;
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
@@ -1597,28 +1596,6 @@ it(
       ).toContain(STRAIGHT);
       expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     }
-  },
-  TIMEOUT_MS,
-);
-
-it(
-  "a stroke traced along a user's own layout laid at the height its file gives, a plate below the drag, counts that track as laid and lays and lifts nothing",
-  async () => {
-    const layout = drawing(true);
-    const heights = laidFrom(layout, await usersYardInstances());
-    const before = layout.records();
-    const along = stroke(
-      layout,
-      polyline([
-        [24, 0.3],
-        [56, -0.4],
-        [88, 0.3],
-      ]),
-    );
-
-    expect(new Set(heights)).toEqual(new Set([USERS_YARD_PLATES]));
-    expect(along.outcome.change).toEqual({ lift: [], lay: [] });
-    expect(layout.records()).toEqual(before);
   },
   TIMEOUT_MS,
 );

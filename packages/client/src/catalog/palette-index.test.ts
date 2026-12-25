@@ -1,13 +1,8 @@
-import { STUD_LDU } from "@brr/math";
-import type { ItemSize } from "../edit/size-labels.ts";
 import { expect, it } from "vitest";
+import { catalogItemView } from "./catalog-item-view.test-support.ts";
 import { LibraryQuery } from "./library-query.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import { PaletteIndex, itemInColor } from "./palette-index.ts";
-
-function studField(wide: number, deep: number): ItemSize {
-  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
-}
 
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 const DARK_GREEN = { code: 288, name: "Dark_Green", rgb: "#184632" };
@@ -27,28 +22,20 @@ function plate(
     readonly display?: number;
   } = {},
 ): ReadonlyArray<CatalogItemView> {
-  return colors.map((color) => ({
-    id: `ldraw:${id}@${color.code}`,
-    label: `${id} ${title}, ${color.name}`,
-    group: `ldraw:${id}`,
-    shortLabel: `${id} ${studs}×${studs}`,
-    groupLabel: `${id} ${title}`,
-    color,
-    kind,
-    parts: 1,
-    studsWide: studs,
-    studsDeep: studs,
-    size: studField(studs, studs),
-    thumbnail: null,
-    aliases: produced.rebrickable ? [produced.rebrickable] : [],
-    elements: produced.elements?.[color.code] ?? [],
-    displayColor: produced.display === color.code,
-    draggable: true,
-    toggleable: false,
-    listedUnder: null,
-    customParts: 0,
-    shelf: null,
-  }));
+  return colors.map((color) =>
+    catalogItemView(studs, studs, {
+      id: `ldraw:${id}@${color.code}`,
+      label: `${id} ${title}, ${color.name}`,
+      group: `ldraw:${id}`,
+      shortLabel: `${id} ${studs}×${studs}`,
+      groupLabel: `${id} ${title}`,
+      color,
+      kind,
+      aliases: produced.rebrickable ? [produced.rebrickable] : [],
+      elements: produced.elements?.[color.code] ?? [],
+      displayColor: produced.display === color.code,
+    }),
+  );
 }
 
 const catalog: ReadonlyArray<CatalogItemView> = [
@@ -64,74 +51,29 @@ const catalog: ReadonlyArray<CatalogItemView> = [
   ...plate("2358p02", "Baseplate 48 x 48 Road Crossroads", "road-plate", 48, [DARK_GREY], {
     rebrickable: "2358pr0002",
   }),
-  {
+  catalogItemView(8, 90, {
     id: "omr:7938-1",
     label: "7938-1 Passenger Train",
-    group: "omr:7938-1",
-    shortLabel: "7938-1 Passenger Train",
-    groupLabel: "7938-1 Passenger Train",
-    color: null,
     kind: "model",
     parts: 663,
-    studsWide: 8,
-    studsDeep: 90,
-    size: studField(8, 90),
-    thumbnail: null,
-    aliases: [],
-    elements: [],
-    displayColor: false,
-    draggable: true,
-    toggleable: false,
-    listedUnder: null,
-    customParts: 0,
-    shelf: null,
-  },
-  {
+  }),
+  catalogItemView(16, 8, {
     id: "track:ldraw:74746",
     label: "Track: 9V straights and R40 curves",
-    group: "track:ldraw:74746",
     shortLabel: "Track",
-    groupLabel: "Track: 9V straights and R40 curves",
-    color: null,
     kind: "track",
     parts: 2,
-    studsWide: 16,
-    studsDeep: 8,
-    size: studField(16, 8),
-    thumbnail: null,
-    aliases: [],
-    elements: [],
-    displayColor: false,
     draggable: false,
     toggleable: true,
-    listedUnder: null,
-    customParts: 0,
-    shelf: null,
-  },
+  }),
 ];
 
-const trackSiding: CatalogItemView = {
+const trackSiding: CatalogItemView = catalogItemView(32, 32, {
   id: "generated:station-track-siding",
   label: "Station Track Siding",
-  group: "generated:station-track-siding",
-  shortLabel: "Station Track Siding",
-  groupLabel: "Station Track Siding",
-  color: null,
   kind: "model",
   parts: 30,
-  studsWide: 32,
-  studsDeep: 32,
-  size: studField(32, 32),
-  thumbnail: null,
-  aliases: [],
-  elements: [],
-  displayColor: false,
-  draggable: true,
-  toggleable: false,
-  listedUnder: null,
-  customParts: 0,
-  shelf: null,
-};
+});
 
 const index = new PaletteIndex(catalog, [
   { entryKey: "track:ldraw:74746", terms: ["2865", "Train Track 9V Straight", "2867"] },
@@ -344,28 +286,17 @@ it("defaults a part to the current colour, else its display colour, else its sec
 });
 
 function trackPiece(number: string, title: string): CatalogItemView {
-  return {
+  return catalogItemView(16, 8, {
     id: `track-piece:ldraw:${number}`,
     label: `${number} ${title}`,
     group: "track-pieces",
     shortLabel: "Track",
     groupLabel: "Track pieces",
-    color: null,
     kind: "track",
-    parts: 1,
-    studsWide: 16,
-    studsDeep: 8,
-    size: studField(16, 8),
-    thumbnail: null,
-    aliases: [],
-    elements: [],
-    displayColor: false,
     draggable: false,
     toggleable: true,
     listedUnder: "track:ldraw:74746",
-    customParts: 0,
-    shelf: null,
-  };
+  });
 }
 
 it("keeps colourless parts that share a group as separate parts", () => {

@@ -39,6 +39,7 @@ import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
 import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
+import { idleSlices } from "./idle-time.ts";
 import { inventoryCounts, producedColors } from "./produced-colors.ts";
 import { StalePlacements } from "./stale-placements.ts";
 import type { IWorldSession, ModelFileInput } from "./world-session.ts";
@@ -61,7 +62,6 @@ const GROUP_MEMBERS_TOP = GROUP_FRAME - 1;
 const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
 const CORNERS = 8;
-const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const ORIGIN_BOX: LocalBox = { min: [0, 0, 0], max: [0, 0, 0] };
@@ -136,13 +136,8 @@ interface Placed {
   readonly pose: LatticePose;
 }
 
-function slicedPauses(): () => Promise<void> {
-  let sliceStarted = performance.now();
-  return async () => {
-    if (performance.now() - sliceStarted < POOL_SLICE_MS) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    sliceStarted = performance.now();
-  };
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function collinear(columns: PartConnectors): boolean {
@@ -740,7 +735,7 @@ export class HolePins implements IHolePins {
     this.measuringPool = true;
     try {
       const pool = await this.measurePool();
-      const pause = slicedPauses();
+      const pause = idleSlices(nextTask);
       for (const { table, pin } of pool) {
         await pause();
         const key = this.keyOf(kernel, table);
@@ -902,7 +897,7 @@ export class HolePins implements IHolePins {
         (colors.get(part.id) ?? []).length > 0,
     );
     const measured: Array<{ table: ConnectorTable; pin: PinPart }> = [];
-    const pause = slicedPauses();
+    const pause = idleSlices(nextTask);
     for (const part of offered) {
       await pause();
       const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part.id);

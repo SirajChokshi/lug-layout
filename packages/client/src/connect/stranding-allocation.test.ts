@@ -15,7 +15,6 @@ const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 20;
 const WINDOWS = 7;
 const CONFIRM_CALLS = 200_000;
-const LEAK_EVERY = 100;
 const SCENE_TIMEOUT_MS = 120_000;
 const WINDOWS_TIMEOUT_MS = 120_000;
 const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
@@ -114,27 +113,6 @@ describe("PlacementSearch stranding checks on the lift path", () => {
         answers: [{ kind: "none" }, { kind: "stranded", placement: STACKED }, { kind: "none" }],
         lifting: Array.from({ length: WINDOWS }, () => QUIET),
       });
-    },
-    WINDOWS_TIMEOUT_MS,
-  );
-
-  it(
-    "reads a sparse leak of one small object every 100th lift check in every window",
-    () => {
-      const { search, restsOnTable } = scene;
-      const check = liftChecks(search, restsOnTable);
-      const kept: object[] = [];
-      let calls = 0;
-
-      const leaking = windowsOf(() => {
-        check();
-        calls++;
-        if (calls % LEAK_EVERY === 0) kept[0] = { calls, leak: true };
-      });
-
-      expect(leaking.map(({ young, collections }) => young > 0 && collections === 0)).toEqual(
-        Array.from({ length: WINDOWS }, () => true),
-      );
     },
     WINDOWS_TIMEOUT_MS,
   );

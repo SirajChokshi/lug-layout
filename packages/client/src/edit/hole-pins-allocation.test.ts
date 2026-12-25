@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { measureSteady } from "@brr/config/allocation";
 import {
   ConnectorTable,
@@ -9,7 +9,6 @@ import {
 } from "@brr/domain";
 import { CHUNK_LDU } from "@brr/math";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
@@ -19,9 +18,9 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { IHolePins } from "./hole-pins.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
 const PIN_HOLE_MODULE_TEXT = [
   "0 Module with empty Technic holes at two edges",
@@ -60,17 +59,6 @@ interface BesideAPlacedCopy {
   readonly model: ModelConnectors;
 }
 
-class BundleFiles implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
   const container = new Container();
   container.load(
@@ -80,7 +68,7 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleFiles());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
   const loader = container.get(PART_BUNDLE_LOADER);
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(

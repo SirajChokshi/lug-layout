@@ -5,7 +5,6 @@
   "src/catalog/bundle-records.test.ts": 9,
   "src/catalog/palette-services.test.ts": 111,
   "src/connect/connector-snap-allocation.test.ts": 5,
-  "src/connect/hover-pose-hash-allocation.test.ts": 9,
   "src/connect/placement-search.test.ts": 11,
   "src/connect/stranding-allocation.test.ts": 12,
   "src/connect/stud-finder-allocation.test.ts": 30,

@@ -123,13 +123,11 @@ export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
       model,
     })),
   ];
-  const position = new Map(rows.map((row, at) => [row, at]));
   return rows.toSorted(
     (a, b) =>
       notPlaceable(a) - notPlaceable(b) ||
       qualityRank(b.quality) - qualityRank(a.quality) ||
       standing(a) - standing(b) ||
-      SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] ||
-      (position.get(a) ?? 0) - (position.get(b) ?? 0),
+      SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind],
   );
 }

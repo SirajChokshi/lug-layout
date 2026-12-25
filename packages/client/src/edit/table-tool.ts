@@ -365,17 +365,6 @@ function area(rect: LduRect): number {
   return (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ);
 }
 
-function retracted(rect: LduRect, axis: Axis, side: GrowingSide, blocker: LduRect): LduRect | null {
-  if (side === null) return null;
-  if (axis === "x") {
-    const pulled =
-      side === "max" ? { ...rect, maxX: blocker.minX } : { ...rect, minX: blocker.maxX };
-    return pulled.maxX > pulled.minX ? pulled : null;
-  }
-  const pulled = side === "max" ? { ...rect, maxZ: blocker.minZ } : { ...rect, minZ: blocker.maxZ };
-  return pulled.maxZ > pulled.minZ ? pulled : null;
-}
-
 function overlapOn(a: LduRect, b: LduRect, axis: Axis): number {
   const [aFrom, aTo] = spanOn(a, axis);
   const [bFrom, bTo] = spanOn(b, axis);
@@ -417,8 +406,8 @@ function worsens(rect: LduRect, from: LduRect, blocker: LduRect): boolean {
 function escapes(rect: LduRect, from: LduRect, growth: Growth, blocker: LduRect): LduRect[] {
   if (!overlaps(from, blocker)) {
     return [
-      retracted(rect, "x", growth.x, blocker),
-      retracted(rect, "z", growth.z, blocker),
+      heldBack(rect, "x", growth.x, blocker, 0),
+      heldBack(rect, "z", growth.z, blocker, 0),
     ].filter((option): option is LduRect => option !== null);
   }
   const depthX = overlapOn(from, blocker, "x");

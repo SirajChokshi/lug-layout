@@ -2,7 +2,6 @@ import type { ICatalogApi, IPartBundleLoader } from "@brr/catalog";
 import {
   BundleSearchParams,
   bundleManifestKeyOf,
-  type BundleManifestKey,
   type BundleSearchHit,
 } from "@brr/schema/catalog-api";
 import { decode } from "@brr/schema/decode";
@@ -25,7 +24,6 @@ export const CATALOG_SEARCH_DEBOUNCE_MS = 150;
 const REMOTE_RESULT_LIMIT = "50";
 
 export class CatalogSearch implements ICatalogSearch {
-  private manifestKey: Promise<BundleManifestKey | null> | undefined;
   private readonly listeners = new Set<() => void>();
   private state: CatalogSearchView;
   private pending: ReturnType<typeof setTimeout> | null = null;
@@ -63,17 +61,12 @@ export class CatalogSearch implements ICatalogSearch {
     }, CATALOG_SEARCH_DEBOUNCE_MS);
   }
 
-  private loadedManifestKey(): Promise<BundleManifestKey | null> {
-    this.manifestKey ??= this.bundle.loadManifestFile().then(bundleManifestKeyOf);
-    return this.manifestKey;
-  }
-
   private async ask(query: string): Promise<void> {
     const api = this.api;
     if (api === null) return;
     let next: CatalogSearchView;
     try {
-      const key = await this.loadedManifestKey();
+      const key = bundleManifestKeyOf(await this.bundle.loadManifestFile());
       if (key === null) {
         this.set({ query, status: "off", hits: [] });
         return;
