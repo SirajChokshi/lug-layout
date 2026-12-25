@@ -871,7 +871,6 @@ describe("the plan scene", () => {
     backend.plan.setPartGlyph(0, laidGlyphSprite(), Float32Array.of(0, 0, 20, 0));
     const inBlue = { ...chunkWithStuds(0, []), colorIndex: Uint16Array.of(BLUE_PALETTE_INDEX) };
     backend.plan.holdGlyphs(inBlue, {
-      sprites: null,
       parts: Uint8Array.of(GHOST_PART_PLAIN),
       studs: null,
     });
