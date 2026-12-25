@@ -1,31 +1,14 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { PART_BUNDLE_LOADER } from "@brr/catalog";
 import { AXIS_NEG_Y, GENDER_FEMALE, type ConnectorTable } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { PierCourse } from "@brr/schema/bundle";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import {
-  InThreadModelImporter,
-  servedConnectors,
-} from "../import/in-thread-importer.test-support.ts";
-import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { CONNECTOR_TABLES, EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
+import { startBundleEditor } from "./bundle-editor.test-support.ts";
 import { pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const HALF_STUD_LDU = STUD_LDU / 2;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 function cellsOf(
   course: PierCourse,
@@ -94,32 +77,7 @@ function userFile(part: string): { readonly name: string; readonly bytes: Uint8A
 }
 
 it("reads the same pier geometry from a user's own one-part file of every kit course as the bundle's course facts state: studs on every cell of its stud grid at its top, an anti-stud on the stud lattice under every one to clutch what it stands on, and that underside resting on the table", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(
-      new InThreadModelImporter(
-        container.get(PART_BUNDLE_LOADER),
-        servedConnectors(container.get(PART_BUNDLE_LOADER)),
-      ),
-    );
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const { container, editor } = await startBundleEditor({ connectors: true });
   const catalog = container.get(PLACEABLE_CATALOG);
   const connectorTables = container.get(CONNECTOR_TABLES);
   const { pierCourses } = await container.get(PART_BUNDLE_LOADER).loadManifest("standard");
