@@ -1,4 +1,4 @@
-import type { IUnderlayService } from "@brr/client";
+import type { IUnderlayService, UnderlayView } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -67,4 +67,59 @@ it("names a floor plan whose file can't be read, and takes it once it can", asyn
     problem: document.querySelector("[data-underlay-problem]"),
     picture: pictureToScale(),
   }).toEqual({ problem: null, picture: "blob:moved.png" });
+});
+
+it("keeps every opacity step made while an earlier one waits to be stored, and goes back when one is refused", async () => {
+  const listeners = new Set<() => void>();
+  const stored: UnderlayView = {
+    record: {
+      image: "0".repeat(64),
+      from: [0, 0],
+      to: [100, 0],
+      distanceMm: 1000,
+      x: 0,
+      z: 0,
+      opacity: 50,
+      locked: false,
+    },
+    name: "hall.png",
+    image: new Blob([]),
+    mmPerPixel: 10,
+    undrawn: null,
+  };
+  let view = stored;
+  let refused = false;
+  let saving = Promise.withResolvers<void>();
+  show({
+    ...NO_UNDERLAY,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    view: () => view,
+    edit: async (patch) => {
+      await saving.promise;
+      if (refused) return [{ path: "underlay", message: "can't be edited" }];
+      view = { ...view, record: { ...view.record, ...patch } };
+      for (const listener of listeners) listener();
+      return [];
+    },
+  });
+  const slider = screen.getByRole("slider");
+  if (!(slider instanceof HTMLInputElement)) throw new Error("opacity isn't an input");
+  const stepUp = () =>
+    fireEvent.change(slider, { target: { value: String(Number(slider.value) + 5) } });
+
+  stepUp();
+  stepUp();
+  stepUp();
+  expect(slider.value).toBe("65");
+  await act(async () => saving.resolve());
+  expect({ shown: slider.value, stored: view.record.opacity }).toEqual({ shown: "65", stored: 65 });
+
+  refused = true;
+  saving = Promise.withResolvers<void>();
+  stepUp();
+  await act(async () => saving.resolve());
+  expect(slider.value).toBe("65");
 });
