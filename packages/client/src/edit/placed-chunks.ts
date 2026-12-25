@@ -116,6 +116,8 @@ export interface PlanFootprint {
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
 
+const UNLAYERED = 0;
+
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
 export const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
@@ -1441,6 +1443,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly entriesById = new Map<number, PlacedEntry>();
   private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
@@ -1604,6 +1607,10 @@ export class PlacedChunks {
 
   models(): ReadonlyArray<PlacedModel> {
     return this.entries;
+  }
+
+  layerOfModel(id: number): number {
+    return this.entriesById.get(id)?.handle.layer ?? UNLAYERED;
   }
 
   copiesOf(placeable: Placeable): number {
@@ -1815,6 +1822,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.entriesById.clear();
     this.copies.clear();
     this.changes++;
   }
@@ -1838,6 +1846,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.entriesById.set(entry.id, entry);
     this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
@@ -1899,6 +1908,7 @@ export class PlacedChunks {
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.entriesById.delete(entry.id);
     this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
