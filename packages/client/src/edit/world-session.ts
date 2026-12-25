@@ -892,6 +892,15 @@ export function newWorldName(
   return trimmed === "" ? firstFreeWorldName(worlds) : unusedWorldName(trimmed, worlds);
 }
 
+export function unusedVersionName(
+  versions: ReadonlyArray<Pick<WorldVersionEntry, "name">>,
+): string {
+  const taken = new Set(versions.map((version) => version.name));
+  let number = versions.length + 1;
+  while (taken.has(`Version ${number}`)) number++;
+  return `Version ${number}`;
+}
+
 function groupTable(document: WorldDocument): GroupTable {
   const table = GroupTable.of(document.groups, "groups");
   if (!table.ok)
@@ -2303,6 +2312,7 @@ export class WorldSession implements IWorldSession {
         this.reloadsQueued.delete(lease);
         if (this.lease !== lease || !this.state.readOnly) return;
         await this.loadWorld(id, "reloaded");
+        await this.listVersions(id);
       },
       true,
       false,
@@ -2359,6 +2369,7 @@ export class WorldSession implements IWorldSession {
     plans: PlanState,
     held: NextLease | null,
   ): void {
+    const sameWorld = current.id !== null && this.current?.id === current.id;
     this.events.restore(event);
     this.current = current;
     this.plans = plans;
@@ -2380,11 +2391,12 @@ export class WorldSession implements IWorldSession {
     this.copyLost = false;
     this.openingModels = null;
     this.openedWhenIn = null;
-    this.savedVersions = [];
     this.update({ fileError: null, opening: null, storageWarnings: [] });
-    this.comparedVersion = null;
-    void this.editedWorld().compareWith(null);
-    if (current.id !== null) void this.listVersions(current.id);
+    if (!sameWorld) {
+      this.savedVersions = [];
+      this.comparedVersion = null;
+      void this.editedWorld().compareWith(null);
+    }
     this.syncUnsaved();
     this.watchStoredCopy();
   }
@@ -3189,10 +3201,10 @@ export class WorldSession implements IWorldSession {
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
       const trimmed = name.trim();
-      const taken = new Set(this.savedVersions.map((saved) => saved.name));
-      let number = this.savedVersions.length + 1;
-      while (taken.has(`Version ${number}`)) number++;
-      await this.repository.saveVersion(id, trimmed === "" ? `Version ${number}` : trimmed);
+      await this.repository.saveVersion(
+        id,
+        trimmed === "" ? unusedVersionName(this.savedVersions) : trimmed,
+      );
       await this.listVersions(id);
     });
   }

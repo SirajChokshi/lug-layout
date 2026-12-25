@@ -110,6 +110,7 @@ import type {
   WorldContents,
   WorldLoadReport,
 } from "./world-session.ts";
+import { unusedVersionName } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
@@ -1002,6 +1003,52 @@ describe("unsaved edits after a failed save", () => {
 
     expect(await session.openWorld(other.id)).toBe(true);
     expect(session.view().world?.name).toBe("Other");
+  });
+
+  it("reads a world's versions once when it opens, and says so when they can't be read", async () => {
+    const versions = { reads: 0, fail: false };
+    const readVersions = (stored: IWorldRepository) => async (id: string) => {
+      versions.reads++;
+      if (versions.fail) throw new Error("the versions can't be read");
+      return stored.versions(id);
+    };
+    const { session } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        new Proxy(stored, {
+          get: (target, key, receiver) =>
+            key === "versions" ? readVersions(target) : Reflect.get(target, key, receiver),
+        }),
+    });
+    const first = session.view().world?.id ?? "";
+    await session.newWorld("Other");
+    versions.reads = 0;
+    const opened = await session.openWorld(first);
+    const readsToOpen = versions.reads;
+    versions.fail = true;
+    const other = session.view().worlds.find((world) => world.name === "Other")?.id ?? "";
+    await session.openWorld(other);
+
+    expect({ opened, readsToOpen, told: session.view().fileError }).toEqual({
+      opened: true,
+      readsToOpen: 1,
+      told: "open failed: the versions can't be read",
+    });
+  });
+
+  it("saves an unnamed version under the name offered for it, past the names already taken", async () => {
+    const { session } = await sessionOnIndexedDb();
+    for (let i = 0; i < 3; i++) await session.saveVersion("");
+    const first = session.versions.find((saved) => saved.name === "Version 1");
+    await session.removeVersion(first?.version ?? 0);
+    const offered = unusedVersionName(session.versions);
+    await session.saveVersion("");
+
+    expect(offered).toBe("Version 4");
+    expect(session.versions.map((saved) => saved.name).toSorted()).toEqual([
+      "Version 2",
+      "Version 3",
+      offered,
+    ]);
   });
 
   it("refuses to discard when the browser cleared the saved copy and storing it again failed, and keeps the tab's world", async () => {
