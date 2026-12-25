@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
@@ -432,22 +433,22 @@ export function BomPanel({
       data-scope={scopeKey}
       data-members={overview ? "overview" : "none"}
     >
-      <details
+      <InspectorSection
+        title="Parts list"
         className="bom-fold"
-        open={open}
-        onToggle={(event) => {
-          const shown = event.currentTarget.open;
-          if (shown !== open) setChosenOpen(shown);
-        }}
-      >
-        <summary>
-          <h2>Parts list</h2>
+        aria-label={undefined}
+        glance={
           <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
             {overview
               ? counted(builders.length, "builder", "builders")
               : glanceText(bom, error, updating)}
           </span>
-        </summary>
+        }
+        open={open}
+        onOpenChange={(shown) => {
+          if (shown !== open) setChosenOpen(shown);
+        }}
+      >
         <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
           <label>
             <input
@@ -710,7 +711,7 @@ export function BomPanel({
         {!byBuilder && (
           <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
         )}
-      </details>
+      </InspectorSection>
     </section>
   );
 }

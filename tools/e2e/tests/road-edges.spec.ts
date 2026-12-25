@@ -21,7 +21,7 @@ function myCottage(): string {
   ].join("\n");
 }
 
-test("a road plate held end-on to a user's own cottage says its road dead-ends there in amber, and once placed the Roads panel counts that edge flush and turns the table's edges off and on", async ({
+test("a road plate held end-on to a user's own cottage says its road dead-ends there in amber, and once a second plate carries the road on the Roads panel counts that edge flush and turns the table's edges off and on", async ({
   page,
 }) => {
   const file = test.info().outputPath("my-cottage.ldr");
@@ -46,8 +46,12 @@ test("a road plate held end-on to a user's own cottage says its road dead-ends t
   await editor.escape();
 
   const roads = page.getByRole("region", { name: "Roads" });
+  await expect(editor.root).toHaveAttribute("data-road-flush", "16");
+  await expect(roads).toHaveCount(0);
+  await editor.placeAt(SIX_STUD_STRAIGHT, { x: 0, z: 1120 });
+  await editor.escape();
   await expect(roads).toHaveAttribute("data-flush", "16");
-  await expect(roads).toHaveAttribute("data-open", "24");
+  await expect(roads).not.toHaveAttribute("data-joined", "0");
   const shown = roads.getByRole("checkbox", { name: /Show edges on the table/u });
   await expect(shown).toBeChecked();
   await shown.click();

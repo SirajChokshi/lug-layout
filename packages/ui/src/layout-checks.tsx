@@ -1,3 +1,4 @@
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   issueTallyText,
   planVerdict,
@@ -143,16 +144,13 @@ export function LayoutChecks({
     if (selection) camera.focus(selection.box);
   };
   return (
-    <details
+    <InspectorSection
+      title="Checks"
       className="layout-checks"
-      aria-label="Checks"
+      glance={glanceText(plans, outside.length, placed)}
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
     >
-      <summary>
-        <h2>Checks</h2>
-        <span className="checks-glance">{glanceText(plans, outside.length, placed)}</span>
-      </summary>
       {regions.length === 0 ? (
         <div className="layout-checks-start">
           <button
@@ -192,6 +190,6 @@ export function LayoutChecks({
         currentRow={currentRow}
         onShow={show}
       />
-    </details>
+    </InspectorSection>
   );
 }

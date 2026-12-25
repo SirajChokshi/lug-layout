@@ -1,6 +1,7 @@
 import { LAYER_NAME_MAX_LENGTH, type IContributorRoster } from "@brr/client";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { InspectorSection } from "./inspector-section.tsx";
 
 const NO_OWNER = "";
 const NEW_BUILDER = "new";
@@ -165,16 +166,13 @@ export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
     if (added.ok) setName("");
   };
   return (
-    <details
+    <InspectorSection
+      title="Builders"
       className="builders-panel"
-      aria-label="Builders"
+      glance={rosterGlance(builders.length)}
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
     >
-      <summary>
-        <h2>Builders</h2>
-        <span className="builders-glance">{rosterGlance(builders.length)}</span>
-      </summary>
       {open && (
         <>
           <p className="builders-note">
@@ -203,6 +201,6 @@ export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
           {issue !== null && <p role="alert">{issue}</p>}
         </>
       )}
-    </details>
+    </InspectorSection>
   );
 }

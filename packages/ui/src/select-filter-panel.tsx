@@ -6,7 +6,8 @@ import type {
   SelectionFilter,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { useId, useState, useSyncExternalStore } from "react";
+import { InspectorSection } from "./inspector-section.tsx";
+import { useId, useSyncExternalStore } from "react";
 
 const KINDS: ReadonlyArray<{ readonly kinds: SelectKinds; readonly label: string }> = [
   { kinds: "everything", label: "Everything" },
@@ -46,73 +47,66 @@ export function SelectFilterPanel({
     () => layers.table(),
   );
   const layerId = useId();
-  const [open, setOpen] = useState(true);
   const filter = snapshot.selectionFilter;
   const partsLayers = table.layers.filter((layer) => layer.kind === "parts");
   const choose = (patch: Partial<SelectionFilter>): void =>
     editor.setSelectionFilter({ ...filter, ...patch });
   const layerName = partsLayers.find((layer) => layer.id === filter.layer)?.name ?? null;
   return (
-    <details
+    <InspectorSection
+      title="Select"
       className="inspector select-filter"
       aria-label="Select filter"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      glance={legendOf(filter, layerName)}
     >
-      <summary>
-        <h2>Select</h2>
-        <span className="select-filter-legend">{legendOf(filter, layerName)}</span>
-      </summary>
-      <div className="select-filter-body">
-        <div className="selection-segment" role="group" aria-label="Pick">
-          {KINDS.map(({ kinds, label }) => (
-            <button
-              key={kinds}
-              type="button"
-              data-pick={kinds}
-              aria-pressed={filter.kinds === kinds}
-              onClick={() => choose({ kinds })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {partsLayers.length > 1 && (
-          <label className="selection-field" htmlFor={layerId}>
-            <span className="selection-field-label">Layer</span>
-            <select
-              id={layerId}
-              value={filter.layer === null ? ANY_LAYER : String(filter.layer)}
-              onChange={(event) =>
-                choose({
-                  layer: event.target.value === ANY_LAYER ? null : Number(event.target.value),
-                })
-              }
-            >
-              <option value={ANY_LAYER}>Any layer</option>
-              {partsLayers.map((layer) => (
-                <option key={layer.id} value={String(layer.id)}>
-                  {layer.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <div className="selection-segment" role="group" aria-label="Drag">
-          {SHAPES.map(({ shape, label }) => (
-            <button
-              key={shape}
-              type="button"
-              data-shape={shape}
-              aria-pressed={filter.shape === shape}
-              onClick={() => choose({ shape })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="select-filter-hint">{SHAPE_HINTS[filter.shape]}</p>
+      <div className="selection-segment" role="group" aria-label="Pick">
+        {KINDS.map(({ kinds, label }) => (
+          <button
+            key={kinds}
+            type="button"
+            data-pick={kinds}
+            aria-pressed={filter.kinds === kinds}
+            onClick={() => choose({ kinds })}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-    </details>
+      {partsLayers.length > 1 && (
+        <label className="selection-field" htmlFor={layerId}>
+          <span className="selection-field-label">Layer</span>
+          <select
+            id={layerId}
+            value={filter.layer === null ? ANY_LAYER : String(filter.layer)}
+            onChange={(event) =>
+              choose({
+                layer: event.target.value === ANY_LAYER ? null : Number(event.target.value),
+              })
+            }
+          >
+            <option value={ANY_LAYER}>Any layer</option>
+            {partsLayers.map((layer) => (
+              <option key={layer.id} value={String(layer.id)}>
+                {layer.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="selection-segment" role="group" aria-label="Drag">
+        {SHAPES.map(({ shape, label }) => (
+          <button
+            key={shape}
+            type="button"
+            data-shape={shape}
+            aria-pressed={filter.shape === shape}
+            onClick={() => choose({ shape })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="select-filter-hint">{SHAPE_HINTS[filter.shape]}</p>
+    </InspectorSection>
   );
 }

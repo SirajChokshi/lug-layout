@@ -575,7 +575,9 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
 
   expect(
     Array.from(
-      document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
+      document.querySelectorAll(
+        "details.plan-panel h3, details.plan-panel .inspector-section-body > .plan-actions button",
+      ),
       (element) => (element.textContent ?? "").split(":")[0],
     ),
   ).toEqual([

@@ -683,9 +683,7 @@ function EditorShell({
           <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
-          {snapshot.mode === "select" && (
-            <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
-          )}
+          <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           <ChromeSnapshot editor={editor}>
             {(live) => (
               <SelectionPanel
@@ -839,7 +837,7 @@ function EditorShell({
       {welcome.open && (
         <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
       )}
-      {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
+      {overlay === "show-shortcuts" && <ShortcutSheet dev={devReadouts} onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <LiveSnapshot editor={editor}>
           {(live) => (

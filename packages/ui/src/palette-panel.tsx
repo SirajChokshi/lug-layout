@@ -213,6 +213,13 @@ function colorName(choices: ReadonlyArray<PaletteColorChoice>, code: number): st
   return option ? colorDisplayName(option.color.name) : `LDraw colour ${code}`;
 }
 
+export function titleWithoutSize({ title, size }: Pick<PaletteEntry, "title" | "size">): string {
+  const [wide, deep] = size.split("×");
+  if (wide === undefined || deep === undefined) return title;
+  const either = `${wide}\\s+[x×]\\s+${deep}|${deep}\\s+[x×]\\s+${wide}`.replaceAll(".", "\\.");
+  return title.replace(new RegExp(`\\s+(?:${either})(?![\\d.]|\\s+[x×])`, "u"), "");
+}
+
 function PaintedRow({
   row,
   showsColors,
@@ -242,12 +249,12 @@ function PaintedRow({
           disabled={!chosen || snapshot.readOnly}
           aria-pressed={chosen !== undefined && snapshot.activeItem === chosen.id}
           aria-busy={chosen !== undefined && snapshot.pendingItem === chosen.id}
-          title={chosen ? `Place ${chosen.label}` : undefined}
+          title={chosen ? `Place ${chosen.label}` : entry.title}
           onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
           {...(chosen ? paletteDragProps(drag, chosen) : {})}
         >
           <span className="palette-size">{entry.size}</span>
-          <span className="palette-title">{entry.title}</span>
+          <span className="palette-title">{titleWithoutSize(entry)}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
@@ -769,6 +776,7 @@ function ResultRow({
         className="palette-result-main"
         {...(chosen ? prefetchProps(prefetch, chosen.id) : {})}
         aria-pressed={row.items.some((item) => item.id === snapshot.activeItem)}
+        title={entry.title}
         onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
         {...(chosen ? paletteDragProps(drag, chosen) : {})}
       >

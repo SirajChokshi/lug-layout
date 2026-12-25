@@ -169,7 +169,14 @@ import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.t
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
 import { HATCHED, SOLID } from "./hatch.ts";
-import { PLAN_BLOCKER_STYLE, PLAN_SELECTION_STYLE, PlanSelection } from "./plan-selection.ts";
+import {
+  OUTLINED_EACH_UP_TO,
+  PLAN_BLOCKER_STYLE,
+  PLAN_SELECTION_STYLE,
+  PlanSelection,
+  emptyBox,
+  enclose,
+} from "./plan-selection.ts";
 import {
   CUE_FITS_SRGB,
   CUE_REFUSED_SRGB,
@@ -1679,6 +1686,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
+  private readonly selectionBounds = emptyBox();
   private hoverObjects: Anchored[] = [];
   private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly hoverMaterial = new LineBasicNodeMaterial({
@@ -3586,8 +3594,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.changed = true;
-    this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
-      this.selectionStrokes.box(),
+    const outlined =
+      boxes.length > OUTLINED_EACH_UP_TO ? [enclose(boxes, this.selectionBounds)] : boxes;
+    this.selectionObjects = this.fitBoxes(
+      this.selectionGroup,
+      this.selectionObjects,
+      outlined,
+      () => this.selectionStrokes.box(),
     );
     this.planSelection.set(boxes);
   }

@@ -5,6 +5,7 @@ import {
   isHotbarCommand,
   keyPlatform,
   type CommandId,
+  type CommandSpec,
   type KeyChord,
 } from "@brr/client";
 
@@ -41,6 +42,23 @@ export function CommandKeys({ id }: { readonly id: CommandId }) {
           <Chord chord={chord} />
         </span>
       ))}
+    </span>
+  );
+}
+
+export function DirectionKeys({ specs }: { readonly specs: ReadonlyArray<CommandSpec> }) {
+  const chords = specs.flatMap(({ keys }) =>
+    keys.slice(0, 1).map((chord) => chordKeys(chord, PLATFORM)),
+  );
+  const held = chords[0]?.slice(0, -1) ?? [];
+  const pressed = chords.flatMap((keys) => keys.slice(-1));
+  return (
+    <span className="command-keys">
+      <span className="chord">
+        {[...held, ...pressed].map((key) => (
+          <kbd key={key}>{key}</kbd>
+        ))}
+      </span>
     </span>
   );
 }

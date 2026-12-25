@@ -10,6 +10,7 @@ import {
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
+import { InspectorSection } from "./inspector-section.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
@@ -209,19 +210,15 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   };
 
   return (
-    <details
+    <InspectorSection
+      title="World"
       className="world-menu"
-      aria-label="World"
       open={shown}
-      onToggle={(event) => {
-        const opened = event.currentTarget.open;
+      onOpenChange={(opened) => {
         if (opened !== shown) setOpen(opened);
         if (opened) void editor.keepStoredWorld();
       }}
     >
-      <summary>
-        <h2>World</h2>
-      </summary>
       {world && failedSave && (
         <p className="world-name" data-world-id={world.id ?? ""} data-save={world.save}>
           <span>Not saved</span>
@@ -270,6 +267,6 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
         </p>
       )}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
-    </details>
+    </InspectorSection>
   );
 }
