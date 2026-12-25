@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 58;
+pub const PROTOCOL: u32 = 59;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -82,7 +82,7 @@ pub struct State {
     pub(crate) walkers: crate::walk::Walkers,
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
-    solids: Option<SolidTable>,
+    pub(crate) solids: Option<std::rc::Rc<std::cell::RefCell<SolidTable>>>,
 }
 
 fn bounds_at(floats: &[f64]) -> Option<Bounds> {
@@ -261,7 +261,11 @@ impl State {
             solids.push(solid);
             at += length;
         }
-        self.solids = Some(SolidTable::new(rays, solids));
+        let table = std::rc::Rc::new(std::cell::RefCell::new(SolidTable::new(rays, solids)));
+        for world in self.volumes.worlds.iter_mut().flatten() {
+            world.share_solids(table.clone());
+        }
+        self.solids = Some(table);
         LOADED
     }
 
@@ -272,9 +276,10 @@ impl State {
         body_triangles: usize,
         studs: usize,
     ) -> i32 {
-        let Some(table) = &mut self.solids else {
+        let Some(shared) = &self.solids else {
             return NOT_LOADED;
         };
+        let mut table = shared.borrow_mut();
         let triangle_floats = triangles.checked_mul(TRIANGLE_FLOATS);
         let frame_floats = studs.checked_mul(MATRIX_FLOATS);
         let length = triangle_floats
@@ -309,9 +314,10 @@ impl State {
     }
 
     pub fn solids_cross(&mut self, a: u32, b: u32) -> i32 {
-        let Some(table) = &mut self.solids else {
+        let Some(shared) = &self.solids else {
             return NOT_LOADED;
         };
+        let mut table = shared.borrow_mut();
         let Some((ma, mb)) = self
             .floats
             .get(..2 * MATRIX_FLOATS)
@@ -1973,6 +1979,77 @@ pub(crate) mod tests {
         let many = Surfaces::shared(slanted_meshes(101)).unwrap();
         let per_instance = 4 * 13 + 48;
         assert_eq!(many.stored_bytes() - one.stored_bytes(), 100 * per_instance);
+    }
+
+    #[test]
+    fn finds_slanted_joints_without_allocating_once_warm() {
+        let mut state = State::new(None);
+        stage_pin_and_holes(&mut state);
+        let world = state.volumes_new() as u32;
+        let floor = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor.len());
+        state.words[..floor.len()].copy_from_slice(&floor);
+        for key in [3u64, 4] {
+            assert_eq!(
+                state.volumes_load(
+                    world,
+                    crate::volumes::LoadVolumes {
+                        key,
+                        cells: 2,
+                        groups: 1,
+                        entries: 0,
+                        turn: 0,
+                        sixteenths_up: 0,
+                    },
+                ),
+                0
+            );
+        }
+        state.words(10);
+        state.words[..10].copy_from_slice(&[0; 10]);
+        assert_eq!(state.volumes_body(world, 3, 3, 10), 0);
+        assert_eq!(state.volumes_body(world, 4, 4, 10), 0);
+        let count = 64usize;
+        for (key, gender, shape, sign) in [(3u64, 0.0, 0.0, 1.0), (4u64, 1.0, 1.0, -1.0)] {
+            state.floats(count * 11);
+            for i in 0..count {
+                let at = i * 11;
+                let connector = [
+                    (i as f64) * 20.0,
+                    0.0,
+                    0.0,
+                    0.6 * sign * if key == 4 { 2.0 } else { 1.0 },
+                    0.8 * sign * if key == 4 { 2.0 } else { 1.0 },
+                    0.0,
+                    shape,
+                    gender,
+                    i as f64,
+                    0.0,
+                    1.0,
+                ];
+                state.floats[at..at + 11].copy_from_slice(&connector);
+            }
+            assert_eq!(state.slanted_body(world, key, count, count * 11), 0);
+        }
+        state.words[0] = 97;
+        assert_eq!(state.volumes_item(world, 0, 1), 0);
+        let placed = crate::volumes::volume_pose(0, 0, 0, 0)
+            .map(|pose| crate::volumes::Held { key: 4, pose });
+        assert!(state.volumes_add(world, 1, placed, 0) >= 0);
+        let mut warm = Vec::new();
+        for k in 0..4 {
+            warm.push(state.slanted_joints(world, 3, k, 0, 0, 0));
+        }
+        assert!(warm.iter().any(|&found| found > 0), "{warm:?}");
+        let (found, bytes) = bytes_allocated_by(|| {
+            let mut total = 0;
+            for k in 0..20 {
+                total += state.slanted_joints(world, 3, k % 4, 0, 0, 0);
+            }
+            total
+        });
+        assert_eq!(found, warm.iter().sum::<i32>() * 5);
+        assert_eq!(bytes, 0);
     }
 
     #[test]
