@@ -118,6 +118,7 @@ fn rows_of(call: &Call) -> Vec<MateRow> {
                 to,
                 radius,
             }),
+            whole: false,
         })
         .collect()
 }

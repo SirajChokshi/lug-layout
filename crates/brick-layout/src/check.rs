@@ -209,6 +209,15 @@ fn shape_length(shapes: &[SnapShape], shape: u32) -> f64 {
     shapes.get(shape as usize).map_or(0.0, SnapShape::length) * SIXTEENTHS
 }
 
+fn sphere_mate(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> bool {
+    shapes
+        .get(usize::from(fact.shape))
+        .is_some_and(SnapShape::sphere)
+        && shapes
+            .get(spanned.partner_shape as usize)
+            .is_some_and(SnapShape::sphere)
+}
+
 fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> Engagement {
     let own_male = fact.gender == Gender::Male;
     let own = u32::from(fact.shape);
@@ -218,8 +227,8 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
         (spanned.partner_shape, own)
     };
     let offset = f64::from(spanned.offset);
-    let from = offset.max(0.0);
-    let to = shape_length(shapes, male).min(offset + shape_length(shapes, female));
+    let ball = shapes.get(male as usize).is_some_and(SnapShape::sphere)
+        && shapes.get(female as usize).is_some_and(SnapShape::sphere);
     let widest = shapes
         .get(male as usize)
         .map_or(0.0, SnapShape::widest_male)
@@ -229,6 +238,12 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
                 .map_or(0.0, SnapShape::widest_female),
         )
         * SIXTEENTHS;
+    let from = if ball { -widest } else { offset.max(0.0) };
+    let to = if ball {
+        widest
+    } else {
+        shape_length(shapes, male).min(offset + shape_length(shapes, female))
+    };
     let axis = if own_male {
         spanned.axis
     } else {
@@ -593,12 +608,13 @@ impl Checker {
         self.joints.restart();
         for mate in &self.mates {
             let fact = fact_of(facts, part, mate.connector)?;
-            let engaged = engagement(&fact, &mate.spanned, worlds.shapes);
+            let whole = sphere_mate(&fact, &mate.spanned, worlds.shapes);
+            let engaged = (!whole).then(|| engagement(&fact, &mate.spanned, worlds.shapes));
             let joint = self.joints.of(
                 mate.partner,
                 fact.instance,
                 mate.partner_instance,
-                Some(&engaged),
+                engaged.as_ref(),
             );
             self.rows.push(MateRow {
                 partner: mate.partner,
@@ -606,7 +622,8 @@ impl Checker {
                 partner_instance: mate.partner_instance,
                 joint,
                 male: fact.gender == Gender::Male,
-                engaged: Some(engaged),
+                engaged,
+                whole,
             });
         }
         for mate in query.plugin_mates {
@@ -618,6 +635,7 @@ impl Checker {
                 joint,
                 male: true,
                 engaged: None,
+                whole: false,
             });
         }
         let joints = self.joints.total as usize;
@@ -637,12 +655,13 @@ impl Checker {
         self.joints.restart();
         for mate in &self.mates {
             let fact = fact_of(facts, part, mate.connector)?;
-            let engaged = engagement(&fact, &mate.spanned, worlds.shapes);
+            let whole = sphere_mate(&fact, &mate.spanned, worlds.shapes);
+            let engaged = (!whole).then(|| engagement(&fact, &mate.spanned, worlds.shapes));
             self.joints.of(
                 mate.partner,
                 fact.instance,
                 mate.partner_instance,
-                Some(&engaged),
+                engaged.as_ref(),
             );
             match fact.facing {
                 Facing::LowestDown => carried = true,

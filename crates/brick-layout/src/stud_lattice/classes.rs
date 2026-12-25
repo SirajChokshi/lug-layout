@@ -12,9 +12,14 @@ pub struct MateClassTable {
     pair_range_start: Vec<u32>,
     range_low: Vec<i32>,
     range_high: Vec<i32>,
+    ball: Vec<bool>,
 }
 
 impl MateClassTable {
+    pub fn ball(&self, class: u32) -> bool {
+        self.ball.get(class as usize).copied().unwrap_or(false)
+    }
+
     pub fn classes(&self) -> u32 {
         self.pair_start.len().saturating_sub(1) as u32
     }
@@ -92,6 +97,7 @@ pub struct MateClasses {
     ids: FxHashMap<(u32, Gender), u32>,
     partners: Vec<Vec<Engaged>>,
     ranges: Vec<[i32; 2]>,
+    ball: Vec<bool>,
     reach: i32,
 }
 
@@ -112,6 +118,7 @@ impl MateClasses {
         let class = *self.ids.entry((shape, gender)).or_insert(next);
         if class == next {
             self.members.push((shape, gender));
+            self.ball.push(shapes[shape as usize].ball());
         }
         Ok(class)
     }
@@ -183,6 +190,7 @@ impl MateClasses {
             }
         }
         table.pair_start.push(table.pair_class.len() as u32);
+        table.ball = self.ball.clone();
         self.reach = reach;
         table
     }

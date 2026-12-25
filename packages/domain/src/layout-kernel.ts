@@ -1,6 +1,8 @@
-import { isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, isRot90, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
+import { installTrackDrag } from "./kernel-track-drag.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
 import {
   PROBE_RAYS,
@@ -11,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 41;
+export const LAYOUT_PROTOCOL = 44;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -260,6 +262,7 @@ export const STAGED_SECTION_FLOATS = 2;
 export const STAGED_FACE_WORDS = 7;
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
+const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -389,6 +392,10 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
   words[at + NETWORK_POSITION_WORDS] = pose.heading;
 }
 const NO_RUN = 0xffffffff;
+const DRAG_CHANNEL = 0xfffffffe;
+const ROW_VIEW_ROOM = 1 << 12;
+const NO_CLOSURE_SKIPS = { ids: new Int32Array(0), length: 0 };
+const DRAG_BLOCKER = 3;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const STROKE_SIDE_FLOATS = 5;
@@ -584,22 +591,12 @@ const CLEAR_QUERY_BITS = new Int32Array(2);
 const CLEAR_QUERY_FLOAT = new Float64Array(CLEAR_QUERY_BITS.buffer);
 const ENTRY_FLOATS = ZETA_COEFFICIENTS + 1;
 const CLEARING_FIELDS = 4;
-const PLACED_FIELDS = 3;
-
-export type PlacePiece<Frame> = (
-  frame: Frame,
-  originX: number,
-  originZ: number,
-  coefficients: Float64Array,
-  heading: number,
-) => Float64Array;
 
 export function clearQueryStuds(query: Int32Array, at: number): number {
   CLEAR_QUERY_BITS[0] = query[at] ?? 0;
   CLEAR_QUERY_BITS[1] = query[at + 1] ?? 0;
   return CLEAR_QUERY_FLOAT[0] ?? 0;
 }
-const NO_CLOSURE_SKIPS = { ids: new Int32Array(0), length: 0 };
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
 const ENVELOPE_UNSURE = 2;
@@ -654,7 +651,6 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
-  readonly brr_layout_track_placement: Call;
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_rail_meetings: Call;
@@ -823,7 +819,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
-  "brr_layout_track_placement",
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
   "brr_layout_track_rail_meetings",
@@ -1016,7 +1011,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
-    brr_layout_track_placement: take("brr_layout_track_placement"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
@@ -1171,7 +1165,7 @@ export interface FaceColumns {
   readonly axis: ArrayLike<number>;
 }
 
-export interface KernelShapes {
+export interface KernelShapes extends TwinProfiles {
   readonly count: number;
   caps(shape: number): number;
   slides(shape: number): boolean;
@@ -1181,6 +1175,28 @@ export interface KernelShapes {
   internedCode(section: number): number;
   internedSize(section: number): number;
   span(section: number): number;
+}
+
+const TWIN_PROFILE_WORDS = 7;
+const twinBits = new DataView(new ArrayBuffer(8));
+
+function twinDouble(rows: Int32Array, at: number): number {
+  twinBits.setInt32(0, rows[at] ?? 0, true);
+  twinBits.setInt32(4, rows[at + 1] ?? 0, true);
+  return twinBits.getFloat64(0, true);
+}
+
+function readTwinProfiles(shapes: KernelShapes, first: number, rows: Int32Array): void {
+  if (!shapes.twin) return;
+  for (let k = 0; k < shapes.count - first; k++) {
+    const at = k * TWIN_PROFILE_WORDS;
+    const head = rows[at] ?? 0;
+    const directionless = (head & 1) === 1;
+    const role = (head & 2) !== 0 ? (head >>> 8) & 0xff : -1;
+    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 4) : 0;
+    const family = directionless ? `${rows[at + 6] ?? 0}:${rows[at + 5] ?? 0}` : "";
+    shapes.twin(first + k, axes, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
+  }
 }
 
 export interface StagedShapeCounts {
@@ -1204,7 +1220,7 @@ export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number)
     words[at] = i;
     words[at + 1] = faces.shape[i] ?? 0;
     words[at + 2] = faces.gender[i] ?? 0;
-    words[at + 3] = axis;
+    words[at + 3] = axis >= AXIS_CODES ? axis - AXIS_CODES : axis;
     words[at + 4] = faces.origin[origin] ?? 0;
     words[at + 5] = faces.origin[origin + 1] ?? 0;
     words[at + 6] = faces.origin[origin + 2] ?? 0;
@@ -1683,7 +1699,12 @@ export interface SnapAim {
   riseSixteenths: number;
   targetPlacement: number;
   target: number;
+  screen: Float64Array | null;
 }
+
+export const SCREEN_REACH = { xToX: 0, zToX: 1, xToY: 2, zToY: 3, px: 4 } as const;
+export const SCREEN_FLOATS = 5;
+const UNLIMITED_SNAP_SIXTEENTHS = 2 ** 30 - 1;
 
 function checkWindow(window: KernelSnapWindow): void {
   const whole =
@@ -1902,6 +1923,7 @@ export class LayoutKernel {
   private readonly editsStaged: EditsStaging = { words: new Uint32Array(0), at: 0 };
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
   private mirrored: KernelShapes | null = null;
+  private followed: TwinProfiles | null = null;
   private shapesSent = 0;
 
   constructor(private readonly exports: LayoutExports) {
@@ -1915,6 +1937,7 @@ export class LayoutKernel {
       );
     }
     this.plugins = this.listPlugins();
+    installTrackDrag(this);
   }
 
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
@@ -1932,6 +1955,11 @@ export class LayoutKernel {
   }
 
   mirror(shapes: KernelShapes): void {
+    if (this.followed !== shapes) {
+      this.followed = shapes;
+      shapes.follow?.(() => this.mirror(shapes));
+      return;
+    }
     if (this.mirrored !== shapes) {
       if (this.mirrored !== null) {
         throw new Error("the layout module already mirrors another table of snap shapes");
@@ -1952,6 +1980,13 @@ export class LayoutKernel {
     );
     if (status !== shapes.count) throw this.failure(status);
     this.shapesSent = shapes.count;
+    readTwinProfiles(shapes, first, this.rows(counts.shapes * TWIN_PROFILE_WORDS));
+  }
+
+  follow(shapes: KernelShapes | TwinProfiles): void {
+    if (this.followed === shapes) return;
+    this.followed = shapes;
+    shapes.follow(() => this.mirror(shapes));
   }
 
   partUnload(part: number): "unloaded" | "placed" | "unknown" {
@@ -2095,13 +2130,25 @@ export class LayoutKernel {
   }
 
   snap(aim: SnapAim): number {
+    const screen = aim.screen;
+    const onScreen =
+      screen !== null &&
+      (screen[SCREEN_REACH.px] ?? 0) > 0 &&
+      aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
+    if (onScreen) {
+      const at = this.stageFloats(SCREEN_FLOATS);
+      for (let i = 0; i < SCREEN_REACH.px; i++) {
+        this.floatView[at + i] = (screen[i] ?? 0) / SIXTEENTHS_PER_LDU;
+      }
+      this.floatView[at + SCREEN_REACH.px] = screen[SCREEN_REACH.px] ?? 0;
+    }
     const count = this.exports.brr_layout_snap(
       aim.xSixteenths,
       aim.zSixteenths,
       aim.heightSixteenths,
       aim.heading,
       aim.anchor,
-      aim.reachSixteenths,
+      onScreen ? -Math.max(1, aim.behindSixteenths) : aim.reachSixteenths,
       aim.behindSixteenths,
       aim.riseSixteenths,
       aim.targetPlacement,
@@ -2295,35 +2342,6 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return Uint8Array.from({ length: count * count }, (_, i) => words[at + i] ?? 0);
-  }
-
-  readonly placed = new Float64Array(PLACED_FIELDS);
-
-  trackPlacement(
-    kit: number,
-    frame: number,
-    heading: number,
-    originX: number,
-    originZ: number,
-    coefficients: ArrayLike<number>,
-  ): Float64Array {
-    const floats = this.floatsView(2 + ZETA_COEFFICIENTS);
-    floats[0] = originX;
-    floats[1] = originZ;
-    for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[2 + k] = coefficients[k] ?? 0;
-    const code = this.exports.brr_layout_track_placement(kit, frame, heading);
-    if (code < 0) throw this.failure(code);
-    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
-    const words = this.memoryInts();
-    const placed = this.placed;
-    placed[0] = words[at] ?? 0;
-    CLEAR_QUERY_BITS[0] = words[at + 1] ?? 0;
-    CLEAR_QUERY_BITS[1] = words[at + 2] ?? 0;
-    placed[1] = CLEAR_QUERY_FLOAT[0] ?? 0;
-    CLEAR_QUERY_BITS[0] = words[at + 3] ?? 0;
-    CLEAR_QUERY_BITS[1] = words[at + 4] ?? 0;
-    placed[2] = CLEAR_QUERY_FLOAT[0] ?? 0;
-    return placed;
   }
 
   trackEndMiss(
@@ -2717,6 +2735,130 @@ export class LayoutKernel {
     for (let w = 0; w < length; w++) query[w] = words[at + w] ?? 0;
   }
 
+  trackDrag(
+    op: number,
+    kit: number,
+    clearance: number,
+    studlessTops: number,
+    startHeading: number,
+    finalHeading: number,
+    startOwner: number,
+    goalOwner: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
+    const length = 3 + wordCount;
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = op;
+    memory[at + 2] = floatCount;
+    for (let k = 0; k < wordCount; k++) memory[at + 3 + k] = words[k] ?? 0;
+    const status = this.exports.brr_layout_closure_begin(
+      kit,
+      clearance,
+      studlessTops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      length,
+    );
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  trackDragBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
+    const length = 3 + wordCount;
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = DRAG_BLOCKER;
+    memory[at + 2] = floatCount;
+    for (let k = 0; k < wordCount; k++) memory[at + 3 + k] = words[k] ?? 0;
+    const status = this.exports.brr_layout_closure_begin(
+      0,
+      clearance,
+      joinedIn,
+      heading,
+      0,
+      0,
+      0,
+      length,
+    );
+    if (status < 0) throw this.failure(status);
+    return this.closureBlocker();
+  }
+
+  trackClearanceAppend(handle: number, outline: Float64Array): void {
+    const wordAt = this.exports.brr_layout_words(1) >>> WORD_SHIFT;
+    this.memoryWords()[wordAt] = outline.length;
+    const floatAt = this.exports.brr_layout_floats(outline.length) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < outline.length; k++) staged[floatAt + k] = outline[k] ?? 0;
+    const count = this.exports.brr_layout_clearance_add(handle, 1, outline.length);
+    if (count < 0) throw this.failure(count);
+  }
+
+  trackDragStep(handle: number): number {
+    const status = this.exports.brr_layout_closure_advance(handle, 0);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  trackDragStart(): number {
+    return this.exports.brr_layout_out() >>> WORD_SHIFT;
+  }
+
+  trackDragInts(): Int32Array {
+    return this.memoryInts();
+  }
+
+  trackDragQuery(
+    op: number,
+    clearance: number,
+    studlessTops: number,
+    floatA: number,
+    floatB: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    staged[floatAt] = floatA;
+    staged[floatAt + 1] = floatB;
+    for (let k = 2; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
+    const at = this.exports.brr_layout_words(3) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = op;
+    memory[at + 2] = floatCount;
+    const status = this.exports.brr_layout_closure_begin(0, clearance, studlessTops, 0, 0, 0, 0, 3);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  trackOut(): Int32Array {
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    return this.memoryInts().subarray(at);
+  }
+
   closureRun(): number[] {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
@@ -2978,7 +3120,7 @@ export class LayoutKernel {
       words[w++] = model.origin[i * 3] ?? 0;
       words[w++] = model.origin[i * 3 + 1] ?? 0;
       words[w++] = model.origin[i * 3 + 2] ?? 0;
-      words[w++] = model.axis[i] ?? 0;
+      words[w++] = (model.axis[i] ?? 0) % AXIS_CODES;
       words[w++] = model.gender[i] ?? 0;
       words[w++] = model.source[i] ?? 0;
       words[w++] = model.status[i] ?? 0;
@@ -3524,7 +3666,8 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> 0;
     const buffer = this.exports.memory.buffer;
     if (buffer !== this.rowBuffer || at !== this.rowAt || this.rowView.length < ints) {
-      this.rowView = new Int32Array(buffer, at, ints);
+      const room = Math.min(Math.max(ints, ROW_VIEW_ROOM), (buffer.byteLength - at) >>> 2);
+      this.rowView = new Int32Array(buffer, at, room);
       this.rowBuffer = buffer;
       this.rowAt = at;
     }
