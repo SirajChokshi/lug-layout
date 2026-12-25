@@ -32,6 +32,7 @@ import {
   type IOwnedParts,
   type IPalette,
   type IPanelLayout,
+  type IToolTips,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
@@ -93,7 +94,7 @@ import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
-import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
@@ -155,6 +156,7 @@ interface EditorAppProps {
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
+  readonly toolTips: IToolTips;
   readonly hotbar: IHotbar;
   readonly input: IInputController;
   readonly notices: INotices;
@@ -397,6 +399,7 @@ function EditorShell({
   switchRoutes,
   palette,
   panels,
+  toolTips,
   hotbar,
   input,
   notices,
@@ -555,6 +558,13 @@ function EditorShell({
   const libraryShown = mode !== "play";
   const shownDrawer = narrow && (drawer !== "library" || libraryShown) ? drawer : null;
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
+  const toolTip = (
+    <LiveSnapshot editor={editor}>
+      {(live) => (
+        <ToolTip snapshot={live} shellMode={mode} toolTips={toolTips} welcomeOpen={welcome.open} />
+      )}
+    </LiveSnapshot>
+  );
   return (
     <div
       ref={setRoot}
@@ -679,6 +689,7 @@ function EditorShell({
         panels={panels}
         hidden={!libraryShown}
         drawerOpen={narrow ? shownDrawer === "library" : null}
+        tip={toolTip}
       >
         <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         <KitLibrary editor={editor} snapshot={snapshot} />
@@ -687,6 +698,7 @@ function EditorShell({
         panels={panels}
         compact={layout !== "wide"}
         drawerOpen={narrow ? shownDrawer === "side" : null}
+        tip={toolTip}
       >
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
@@ -852,12 +864,15 @@ function EditorShell({
       {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
+        {toolTip}
         <LiveSnapshot editor={editor}>
           {(live) => (
             <ToolStatus
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              toolTips={toolTips}
+              welcomeOpen={welcome.open}
               onTryAgain={() => editor.retryStart()}
             />
           )}

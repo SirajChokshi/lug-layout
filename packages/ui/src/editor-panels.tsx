@@ -973,7 +973,7 @@ export function EditorFooter({
     <footer className="editor-footer">
       {children}
       <p className="status-legal">
-        {`${disclaimer} `}
+        <span className="status-legal-text">{`${disclaimer} `}</span>
         <CreditLinks />
       </p>
     </footer>
