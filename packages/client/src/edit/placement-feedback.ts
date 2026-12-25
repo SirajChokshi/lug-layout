@@ -501,7 +501,8 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
   for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
     if (pinsMet >= pinPlaces) continue;
     const along = partner ? ` along ${partner.label || partner.item}` : "";
-    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} places${along}`));
+    const places = pinPlaces === 1 ? "place" : "places";
+    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} ${places}${along}`));
   }
   return lines;
 }

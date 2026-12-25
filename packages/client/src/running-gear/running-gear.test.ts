@@ -255,6 +255,14 @@ describe("Running gear overrides on 10133-1", () => {
         { vehicle: 0, bogies: [{ ...first, pivot: pivotAt(5000) }, second] },
         [/^bogie 1's pivot lies [\d.]+ LDU outside the footprint of its parts$/],
       ],
+      [
+        "every wheel gathered into one bogie",
+        {
+          vehicle: 0,
+          bogies: [{ ...first, instances: [...first.instances, ...second.instances] }],
+        },
+        [/it has 1 bogie and 0 fixed axles$/],
+      ],
     ];
     for (const [, override, reasons] of refusals) {
       const result = effectiveVehicle(vehicle, override, boxes, corners);
