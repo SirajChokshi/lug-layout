@@ -116,3 +116,29 @@ it("takes a listed file the mirror doesn't serve as the library failing, and a l
     ]),
   ).toEqual(["unserved 3001.dat", "unserved 3001.dat", "unanswered 3001.dat"]);
 });
+
+it("reads a library file it has kept without asking the library again, by its commit, and never keeps a failed read", async () => {
+  const held = new Map<string, Uint8Array>();
+  const cache = {
+    get: async (key: string) => held.get(key),
+    put: async (key: string, bytes: Uint8Array) => void held.set(key, bytes),
+  };
+  let status = 503;
+  let requests = 0;
+  const fetchUrl: FetchFunction = async () => {
+    requests++;
+    return new Response("0 Stud\n", { status });
+  };
+  const mirror = (commit: string) =>
+    new LdrawMirror({ ...SOURCE, commit }, fetchUrl, undefined, null, cache);
+
+  await expect(mirror("one").file("p/stud.dat")).rejects.toBeInstanceOf(PartLibraryUnserved);
+  status = 200;
+  const texts = [
+    await mirror("one").file("p/stud.dat"),
+    await mirror("one").file("p/stud.dat"),
+    await mirror("two").file("p/stud.dat"),
+  ];
+
+  expect({ texts, requests }).toEqual({ texts: ["0 Stud\n", "0 Stud\n", "0 Stud\n"], requests: 3 });
+});

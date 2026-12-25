@@ -72,6 +72,12 @@ fn identified_face_across(end: &MeasuredEnd, radius_ldu: f64) -> Option<Interval
     })
 }
 
+fn identified_radius(curve: &CurveMeasurement) -> Option<f64> {
+    let studs = js_round(curve.centreline_radius_ldu / LDU_PER_STUD);
+    let residual = (curve.centreline_radius_ldu - studs * LDU_PER_STUD).abs();
+    (residual <= IDENTIFY_ACCEPTED_LDU).then_some(studs)
+}
+
 fn identified_steps(turn: f64, step: f64) -> Option<f64> {
     let steps = js_round(turn / step);
     let exact = steps * step;
@@ -141,7 +147,8 @@ fn end_face(curve: &CurveMeasurement, end: &MeasuredEnd, radius_ldu: f64) -> End
 }
 
 pub fn measured_curve_faces(curve: &CurveMeasurement) -> Vec<EndFaceLine> {
-    let radius_ldu = js_round(curve.centreline_radius_ldu / LDU_PER_STUD) * LDU_PER_STUD;
+    let radius_ldu =
+        identified_radius(curve).map_or(curve.centreline_radius_ldu, |studs| studs * LDU_PER_STUD);
     curve
         .ends
         .iter()
@@ -192,17 +199,16 @@ pub fn build_measured_curve(
     );
     let step = step_radians();
     let steps16 = identified_steps(turn, step);
-    let radius_studs = js_round(curve.centreline_radius_ldu / LDU_PER_STUD);
-    let radius_residual = (curve.centreline_radius_ldu - radius_studs * LDU_PER_STUD).abs();
-    if radius_residual > IDENTIFY_ACCEPTED_LDU {
+    let Some(radius_studs) = identified_radius(curve) else {
         return Ok(skipped(None, Some(turn), MeasuredReason::RadiusNotWhole));
-    }
+    };
+    let refused = |reason| Ok(skipped(Some(radius_studs), Some(turn), reason));
     if steps16.is_none() {
         let reason = match identified_steps(turn, step / 2.0) {
             None => MeasuredReason::UnsteppedTurn,
             Some(half_steps) => MeasuredReason::NeedsThirtyTwo(half_steps),
         };
-        return Ok(skipped(Some(radius_studs), Some(turn), reason));
+        return refused(reason);
     }
     let radius_ldu = radius_studs * LDU_PER_STUD;
     let low_joint = radial_joint(curve, low, radius_ldu);
@@ -245,22 +251,14 @@ pub fn build_measured_curve(
     let rails_at = [entry_end, exit_end]
         .map(|end| identify_end_rail(flat, &end_face(curve, end, radius_ldu), rails, contacts));
     let Some(heads) = rail_heads_at_end(flat, &scans[0]) else {
-        return Ok(skipped(
-            Some(radius_studs),
-            Some(turn),
-            MeasuredReason::NoRailPairAtEntry,
-        ));
+        return refused(MeasuredReason::NoRailPairAtEntry);
     };
     let sections = [
         rail_section(&heads, &scans[0]),
         rail_section(&heads, &scans[1]),
     ];
     let Some(entry_section) = &sections[0] else {
-        return Ok(skipped(
-            Some(radius_studs),
-            Some(turn),
-            MeasuredReason::NoRailPairAcrossEntry,
-        ));
+        return refused(MeasuredReason::NoRailPairAcrossEntry);
     };
     let start_pose = pose_in_entry_frame(&ZERO, HALF_TURN);
     let to_part = |point: FloatPoint| to_part_frame(&frame, point);

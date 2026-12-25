@@ -56,6 +56,15 @@ impl Pose {
         )
     }
 
+    pub fn carrying(self, local: Pose, turn: i64) -> Pose {
+        let heading = i64::from(self.heading) + turn - i64::from(local.heading);
+        Pose::new(
+            zeta16::subtract(&self.position, &zeta16::rotate(&local.position, heading)),
+            heading,
+            self.height - local.height,
+        )
+    }
+
     pub fn lattice(self) -> Option<LatticePose> {
         if !self.heading.is_multiple_of(QUARTER_TURN_HEADINGS) {
             return None;
@@ -126,3 +135,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs;
