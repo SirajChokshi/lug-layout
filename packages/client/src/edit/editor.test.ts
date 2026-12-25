@@ -34635,6 +34635,34 @@ it("refills a one-straight gap between two of a user's own track files with the 
   expect(laidState(editor)).toMatchObject({ laid: before.laid + 1, ends: before.ends - 2 });
 }, 120_000);
 
+it("keeps a held straight on the open end beside the cursor at the drawing height, not in a gap in the bridge above it, and fills that gap when the drawing height is the bridge's", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const lay = (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const joinsAt = (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().track?.held?.joins;
+  };
+  lay(0, 0);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(BRIDGE_PLATES);
+  joinsAt(60, 60);
+  editor.rotate(0, 1);
+  lay(15, 8);
+  lay(15, -24);
+  const bridge = joinsAt(15, 0);
+  editor.raiseTrack(-BRIDGE_PLATES);
+  const ground = joinsAt(15, 0);
+
+  expect({ ground, bridge }).toEqual({ ground: 1, bridge: 2 });
+}, 120_000);
+
 it("drops track blueprints as one undo step each: a passing siding in place of the straights laid off a user's own track file, clear of its baseplate and one straight longer on '.', a reversing loop on the run's open end, and an oval on open ground", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
@@ -35614,7 +35642,7 @@ const MY_REPEATED_STRAIGHT = new URL(
   import.meta.url,
 );
 
-const WEST_OF_THE_FILE: PlanPoint = [-20 * STUD, 0];
+const WEST_OF_THE_FILE: PlanPoint = [-40 * STUD, 0];
 
 it("offers a held straight no end of a user's file that repeats one 9V straight, where the file's two coincident ends crowd each point, neither as the end it attaches to nor as its snap, and offers the ends of the same file with the straight written once", async () => {
   const offered = async (name: string, bytes: Uint8Array) => {

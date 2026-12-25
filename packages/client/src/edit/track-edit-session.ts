@@ -3,6 +3,7 @@ import type { PoseStatus } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import { NO_FIT_MISS } from "./smart-run.ts";
 import {
+  CANDIDATE_HEIGHT,
   CANDIDATE_HELD,
   CANDIDATE_JOINS,
   CANDIDATE_PLACEMENT,
@@ -1246,7 +1247,9 @@ export class TrackEditSession implements ITrackEditSession {
     if (nearJoins >= CLOSED_JOINS) return false;
     const count = this.aimBody(track, held, latticeX, latticeZ);
     if (count === 0) return false;
-    return near === 0 || (this.bodyWords[CANDIDATE_JOINS] ?? 0) >= CLOSED_JOINS;
+    if (near === 0) return true;
+    const level = this.bodyWords[CANDIDATE_HEIGHT] === this.candidateWords[CANDIDATE_HEIGHT];
+    return level && (this.bodyWords[CANDIDATE_JOINS] ?? 0) >= CLOSED_JOINS;
   }
 
   private aimBody(
