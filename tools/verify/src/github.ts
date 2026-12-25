@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import type { MergeMethod } from "./batch.ts";
 import { git, output } from "./git.ts";
 
@@ -37,6 +38,7 @@ export interface Job {
   readonly id: number;
   readonly name: string;
   readonly conclusion: string | null;
+  readonly steps?: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
 }
 
 interface Label {
@@ -51,9 +53,11 @@ const MAIN_WORKFLOW = "ci.yml";
 const GROUP_RUNS_READ = 50;
 const TESTED_RUNS_READ = 100;
 const MAIN_COMMITS_READ = 100;
-const MAIN_STILL_SETTLING = /Base branch was modified|not mergeable/i;
+const MAIN_STILL_SETTLING = /(?:Base|Head) branch was modified|not mergeable/i;
 const MERGE_ATTEMPTS = 8;
 const MERGE_RETRY_MS = 4_000;
+const READS_AT_ONCE = 12;
+const READ_LIMIT_BYTES = 1 << 28;
 const SLUG = /([^/:]+\/[^/]+?)(?:\.git)?$/;
 
 function slug(): string {
@@ -66,7 +70,32 @@ function read<T>(path: string): T {
   return JSON.parse(output("gh", ["api", `repos/${slug()}/${path}`])) as T;
 }
 
-function send(method: "PUT" | "POST" | "DELETE", path: string, body: object): string {
+const execute = promisify(execFile);
+
+async function readOf<T>(path: string): Promise<T> {
+  const { stdout } = await execute("gh", ["api", `repos/${slug()}/${path}`], {
+    maxBuffer: READ_LIMIT_BYTES,
+  });
+  return JSON.parse(stdout) as T;
+}
+
+export async function sideBySide<In, Out>(
+  items: ReadonlyArray<In>,
+  work: (item: In) => Promise<Out>,
+): Promise<ReadonlyArray<Out>> {
+  const results: Out[] = [];
+  const waiting = [...items.entries()];
+  const worker = async (): Promise<void> => {
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      const [at, item] = next;
+      results[at] = await work(item);
+    }
+  };
+  await Promise.all(Array.from({ length: READS_AT_ONCE }, worker));
+  return results;
+}
+
+function send(method: "PUT" | "POST" | "PATCH" | "DELETE", path: string, body: object): string {
   const sent = spawnSync("gh", ["api", "-X", method, `repos/${slug()}/${path}`, "--input", "-"], {
     encoding: "utf8",
     input: JSON.stringify(body),
@@ -82,6 +111,24 @@ export function openPullRequestOf(branch: string): PullRequest | undefined {
 
 export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
+}
+
+export function pullRequests(numbers: ReadonlyArray<number>): Promise<ReadonlyArray<PullRequest>> {
+  return sideBySide(numbers, (number) => readOf<PullRequest>(`pulls/${number}`));
+}
+
+export function openedPullRequest(
+  branch: string,
+  base: string,
+  title: string,
+  body: string,
+): PullRequest {
+  const open = openPullRequestOf(branch);
+  const answer =
+    open === undefined
+      ? send("POST", "pulls", { head: branch, base, title, body })
+      : send("PATCH", `pulls/${open.number}`, { title, body });
+  return JSON.parse(answer) as PullRequest;
 }
 
 export async function merge(
@@ -146,12 +193,17 @@ export function mainRunsOf(commit: string): ReadonlyArray<WorkflowRun> {
   return runsOf(MAIN_WORKFLOW, `head_sha=${commit}&branch=main&per_page=100`);
 }
 
-export function commitsBefore(commit: string): ReadonlyArray<string> {
-  const listed = read<ReadonlyArray<{ readonly sha: string }>>(
-    `commits?sha=${commit}&per_page=${MAIN_COMMITS_READ}`,
-  );
-  if (!Array.isArray(listed)) throw new Error(`GitHub listed no commits before ${commit}`);
-  return listed.map(({ sha }) => sha).filter((sha) => sha !== commit);
+export function* commitsBefore(commit: string): Generator<string> {
+  let at = commit;
+  for (let step = 0; step < MAIN_COMMITS_READ; step += 1) {
+    const { parents } = read<{ readonly parents: ReadonlyArray<{ readonly sha: string }> }>(
+      `git/commits/${at}`,
+    );
+    const first = parents[0]?.sha;
+    if (first === undefined) return;
+    yield first;
+    at = first;
+  }
 }
 
 export function mainsRunPassedOn(commit: string): boolean {
@@ -185,21 +237,25 @@ export function stop(run: number): void {
   });
 }
 
-function checksOf(commit: string, filter: "latest" | "all"): ReadonlyArray<CheckRun> {
-  const { check_runs: runs } = read<{ readonly check_runs: ReadonlyArray<CheckRun> }>(
+async function checksOf(
+  commit: string,
+  filter: "latest" | "all",
+): Promise<ReadonlyArray<CheckRun>> {
+  const { check_runs: runs } = await readOf<{ readonly check_runs: ReadonlyArray<CheckRun> }>(
     `commits/${commit}/check-runs?check_name=${CHECK}&filter=${filter}&per_page=100`,
   );
   return runs.toSorted((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
-export function latestCheck(commit: string): string {
-  const newest = checksOf(commit, "latest")[0];
+export async function latestCheck(commit: string): Promise<string> {
+  const [newest] = await checksOf(commit, "latest");
   return newest === undefined ? "missing" : (newest.conclusion ?? "running");
 }
 
-export function newestFinishedMainCheck(commits: ReadonlyArray<string>): string {
+export async function newestFinishedMainCheck(commits: ReadonlyArray<string>): Promise<string> {
   for (const commit of commits) {
-    const verdict = checksOf(commit, "all").find(
+    const checks = await checksOf(commit, "all");
+    const verdict = checks.find(
       ({ conclusion }) => conclusion === "success" || conclusion === "failure",
     );
     if (verdict?.conclusion !== undefined && verdict.conclusion !== null) return verdict.conclusion;

@@ -10,7 +10,8 @@ export interface Reads {
   readonly treeOf: (commit: string) => string;
   readonly leftToMain: () => ReadonlyArray<string>;
   readonly pushRunsOfGroups: () => ReadonlyArray<WorkflowRun>;
-  readonly mainBefore: (commit: string) => ReadonlyArray<string>;
+  readonly mainBefore: (commit: string) => Iterable<string>;
+  readonly reusedIn: (run: WorkflowRun) => ReadonlyArray<string>;
   readonly passedOnMain: (commit: string) => boolean;
   readonly changedSince: (base: string, commit: string) => ReadonlyArray<string>;
   readonly tip: () => string;
@@ -63,6 +64,11 @@ function givesAVerdict({ status, conclusion }: WorkflowRun): boolean {
   return status !== "completed" || conclusion === "success" || conclusion === "failure";
 }
 
+function lastPassed(commit: string, reads: Reads): string | undefined {
+  for (const earlier of reads.mainBefore(commit)) if (reads.passedOnMain(earlier)) return earlier;
+  return undefined;
+}
+
 function alreadyTested({ commit }: MainRun, reads: Reads): Decision {
   const tree = reads.treeOf(commit);
   if (!OBJECT_NAME.test(tree)) {
@@ -85,7 +91,7 @@ function alreadyTested({ commit }: MainRun, reads: Reads): Decision {
       why: `no landing group's run passed first time on tree ${tree}`,
     };
   }
-  const passed = reads.mainBefore(commit).find((earlier) => reads.passedOnMain(earlier));
+  const passed = lastPassed(commit, reads);
   if (passed === undefined) {
     return {
       tests: "everything",
@@ -117,6 +123,11 @@ export function waitsForGreenMain(commit: string, reads: Reads): string | undefi
     if (other !== undefined) {
       return `a run on these files didn't pass first time: ${other.html_url}`;
     }
+    const reused = reads
+      .pushRunsOfGroups()
+      .filter((run) => testedIt(run, tree))
+      .flatMap((run) => reads.reusedIn(run));
+    if (reused.length > 0) return `its run reused an earlier pass in ${reused.join(", ")}`;
     return undefined;
   } catch (error) {
     return `looking for a run that tested it failed: ${said(error)}`;

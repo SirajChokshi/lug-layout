@@ -1,6 +1,6 @@
 import { env } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
-import { names, type Landing } from "./batch.ts";
+import { names, type Landing, type Merging } from "./batch.ts";
 import { commitOf, filesChanged, git, mergedTree, succeeds, treeOf } from "./git.ts";
 import {
   groupRuns,
@@ -9,7 +9,9 @@ import {
   labelAgain,
   latestCheck,
   newestRun,
+  openedPullRequest,
   pullRequest,
+  pullRequests,
   stop,
   type Job,
   type RunEvent,
@@ -34,6 +36,8 @@ const GROUP_PREFIX = "land-group/";
 const LINE_VARIABLE = "LAND_LINE";
 const LINE_FORMAT = /^[a-z0-9-]+$/u;
 const GROUP_BRANCH = `${GROUP_PREFIX}${line()}`;
+const LANDING_BRANCH = `siraj/project-thread-land-${line()}`;
+const PREFACE_VARIABLE = "LAND_PREFACE";
 const JOBS_AROUND_THE_LANES = ["plan", "inputs", "check"];
 const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
@@ -45,6 +49,8 @@ const OWN_CHECK_LIMIT_MS = 120 * 60_000;
 const TEST_MERGE_POLL_MS = 1_000;
 const OUTDATED_TEST_MERGE_MS = 5_000;
 const TEST_MERGE_LIMIT_MS = 90_000;
+const MARK_POLL_MS = 15_000;
+const MARK_LIMIT_MS = 5 * 60_000;
 
 class NoRunStarted extends Error {}
 
@@ -192,9 +198,10 @@ export function groupTester(
 export async function ownCheck(
   number: number,
   head: string,
+  already: string,
   stopped: AbortSignal,
 ): Promise<string> {
-  if (latestCheck(head) === "success") return "success";
+  if (already === "success") return already;
   const before = newestRun(head, "pull_request");
   const running = before !== undefined && before.status !== "completed";
   const after = running ? 0 : (before?.id ?? 0);
@@ -230,4 +237,31 @@ export async function mergeGitHubWouldMake(
     await wait(TEST_MERGE_POLL_MS);
   }
   throw new Error(`GitHub ${answer} what merging #${number} onto ${tip} gives`);
+}
+
+export function openedForAll(landings: ReadonlyArray<Landing>, base: string): Merging {
+  const head = landings.at(-1)?.commit;
+  if (head === undefined) throw new Error("a group needs a pull request");
+  const title = `Land ${landings.length} pull requests`;
+  const message = landings.map((one) => `- #${one.number} ${one.title}`).join("\n");
+  const about = [
+    env[PREFACE_VARIABLE] ?? "",
+    "Lands these together, after one run passed the whole suite on the files they give. Each is a merge commit named after it, so `git revert -m 1 <that commit>` takes one out.",
+    message,
+  ];
+  const body = about.filter((part) => part !== "").join("\n\n");
+  git("push", "--quiet", "--force", "origin", `${head}:refs/heads/${LANDING_BRANCH}`);
+  const { number } = openedPullRequest(LANDING_BRANCH, base, title, body);
+  return { number, head, title, message, method: "merge" };
+}
+
+export async function notMarkedMerged(
+  landings: ReadonlyArray<Landing>,
+): Promise<ReadonlyArray<number>> {
+  let left = landings.map(({ number }) => number);
+  for (let waited = 0; ; waited += MARK_POLL_MS) {
+    left = (await pullRequests(left)).filter(({ merged }) => !merged).map(({ number }) => number);
+    if (left.length === 0 || waited >= MARK_LIMIT_MS) return left;
+    await wait(MARK_POLL_MS);
+  }
 }
