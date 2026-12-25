@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { TrackGraph, simTrackFromGraph } from "@brr/domain";
 import {
@@ -10,31 +10,19 @@ import {
   type VehicleSpec,
 } from "@brr/sim";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { vehicleSpec } from "../sim/consist.ts";
 import { routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import { buildTrackPlan } from "./track-plan.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
 const TRACK_PARTS = (part: { readonly role: string }): boolean => part.role === "track";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const AUTOPILOT_TIMEOUT_MS = 60_000;
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 const BALLOON =
   "ldraw:74746, ldraw:74747.1*3, ldraw:74747*7, ldraw:74746, ldraw:74747*5, ldraw:74746*5";
@@ -68,7 +56,7 @@ let locomotive: VehicleSpec;
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   catalog = (await loader.load("standard", TRACK_PARTS)).trackCatalog;
   const model = await loader.loadModel("standard", LOCOMOTIVE_MODEL);

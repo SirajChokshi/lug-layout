@@ -1,9 +1,8 @@
 import { testRoads } from "../layout/layout-module.test-support.ts";
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { EditHistory, World } from "@brr/domain";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -11,25 +10,14 @@ import { HeadlessBackend } from "./headless-editor.test-support.ts";
 import { modelPlaceable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GREEN_GROCER = "10185-1";
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 it("draws a placed set's parts from one chunk, so each part type is drawn once, though its box crosses chunk corners", async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const { bundle, model, entry } = await container
     .get(PART_BUNDLE_LOADER)
     .loadModel("standard", GREEN_GROCER);

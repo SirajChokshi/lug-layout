@@ -1,9 +1,4 @@
-import {
-  ASSET_FETCHER,
-  PART_BUNDLE_LOADER,
-  type IAssetFetcher,
-  type PartBundle,
-} from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type PartBundle } from "@brr/catalog";
 import {
   EditHistory,
   PlanDelta,
@@ -16,7 +11,6 @@ import {
 import { pose16, STUD_LDU, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import {
@@ -33,11 +27,11 @@ import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GROUND_PARTS = ["ldraw:3811", "ldraw:30225b"];
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const SEEDS = 4;
@@ -46,24 +40,13 @@ const CELL_LDU = 640;
 const ACTIONS = 300;
 const SWEEP_TIMEOUT_MS = 120_000;
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 let bundle: PartBundle;
 let placeables: Placeable[];
 
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   bundle = await container
     .get(PART_BUNDLE_LOADER)

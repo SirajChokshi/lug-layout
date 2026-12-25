@@ -1,9 +1,4 @@
-import {
-  ASSET_FETCHER,
-  PART_BUNDLE_LOADER,
-  type IAssetFetcher,
-  type PartBundle,
-} from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type PartBundle } from "@brr/catalog";
 import { LayerTable, MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
@@ -19,7 +14,6 @@ import {
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
@@ -39,11 +33,11 @@ import {
 } from "./model-track-ends.ts";
 import { catalogPieceOf, chainedPoses, instancesAt } from "./track-instances.test-support.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const FLOAT_LDU = 1e-6;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
 const PRINTED_DECIMALS = 3;
@@ -63,17 +57,6 @@ const STUD_POINT = zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const TWENTY_STUDS_OUT = zeta16([20n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
 const PLAN_TRANSLATION_ENTRIES = [3, 11];
 const SINE_ENTRIES = [2, 8];
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 const container = new Container();
 let bundle: PartBundle;
@@ -198,7 +181,7 @@ function sortedEnds(
 beforeAll(async () => {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   await installTestLayoutKernel(container);
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const catalogOnly = await loader.load("standard", () => false);
   const trackParts = new Set([

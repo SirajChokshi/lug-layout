@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, BUNDLE_LODS, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, BUNDLE_LODS } from "@brr/catalog";
 import { BundleIndex, ConnectorIndexFile, SectionVocabularyFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { Container } from "inversify";
@@ -6,19 +6,9 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { CREDITS } from "../tokens.ts";
+import { BundleDirectoryFetcher } from "../edit/headless-editor.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class UnreachableFetcher extends BundleDirectoryFetcher {
   constructor(private readonly reachable: (path: string) => boolean) {

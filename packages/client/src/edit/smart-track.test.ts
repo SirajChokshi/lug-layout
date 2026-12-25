@@ -1,7 +1,6 @@
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
-  type IAssetFetcher,
   type IPartBundleLoader,
   type PartBundle,
 } from "@brr/catalog";
@@ -76,11 +75,11 @@ import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
   "../../../test-fixtures/track-drawing/smart-off-strokes.json",
   import.meta.url,
@@ -138,17 +137,6 @@ const SLOW_SPIRAL = {
 const SLOW_SEMICIRCLE = { radiusStuds: 40, stepStuds: 0.4, turns: 0.5 } as const;
 const NORMAL_SPEED_EVERY = 3;
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 let railHeads: RailHeadSource;
 let bundle: PartBundle;
 let loader: IPartBundleLoader;
@@ -156,7 +144,7 @@ let loader: IPartBundleLoader;
 function clientContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   return container;
 }
 

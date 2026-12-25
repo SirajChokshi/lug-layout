@@ -35,7 +35,7 @@ import {
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import { TRACK_FAMILY } from "./finders.ts";
-import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   PLATE_LDU,
   isRot90,
@@ -50,14 +50,13 @@ import {
 } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { importedFile, loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogBody, studless } from "../layout/boxed-volumes.test-support.ts";
 import { lcg } from "../plan/plan-sync.test-support.ts";
 import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
-import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
+import { builtBundleFetcher, fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
 import { connectorKind, mateCounts } from "../edit/placement-hover-view.ts";
 import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts";
@@ -3501,17 +3500,6 @@ interface Overlap {
 }
 
 const NOT_BLOCKED = "not blocked";
-const realBundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-
-function realBundleFetcher(): IAssetFetcher {
-  return {
-    async bytes(path) {
-      const buffer = await readFile(new URL(path, realBundleRoot));
-      return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-    },
-    text: (path) => readFile(new URL(path, realBundleRoot), "utf8"),
-  };
-}
 
 class NamingHistory {
   private readonly ids = new Map<string, number>();
@@ -3648,7 +3636,7 @@ const LONE_PLATE = ["1 1 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 
 async function technicNamingParts(): Promise<NamingParts> {
   const container = searchContainer();
-  container.rebind(ASSET_FETCHER).toConstantValue(realBundleFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
   container.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));

@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   LAID_TRACK_OWNER,
   ModelConnectors,
@@ -21,26 +21,14 @@ import {
 } from "@brr/math";
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { mainThreadModules } from "../client.module.ts";
 import { openTrackEnds } from "../connect/model-track-ends.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RUN_PARTS = ["ldraw:74746", "ldraw:74747", "ldraw:75541-f1", "ldraw:75542-f2", "ldraw:53401"];
 const NO_INSTANCES = { count: 0, partIndex: new Int32Array(0), matrices: new Float64Array(0) };
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 export class Seeded {
   constructor(private state: number) {}
@@ -67,7 +55,7 @@ let mating: SnapMating;
 export async function loadTrackNetworkScene(): Promise<void> {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   trackCatalog = (await container.get(PART_BUNDLE_LOADER).load("standard", () => false))
     .trackCatalog;
   mating = container.get(SNAP_MATING);

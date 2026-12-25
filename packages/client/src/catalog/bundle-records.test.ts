@@ -2,7 +2,6 @@ import {
   ASSET_FETCHER,
   BUNDLE_LODS,
   PART_BUNDLE_LOADER,
-  type IAssetFetcher,
   type IPartBundleLoader,
 } from "@brr/catalog";
 import { parseGlb, readPartMesh } from "@brr/catalog/glb";
@@ -25,8 +24,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { finishIndexOf } from "@brr/render";
 import { ColorTable } from "../scene/viewer-scene.ts";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const fixtureBundleRoot = new URL(
   "../../../../tools/asset-pipeline/fixture-bundle/standard/",
   import.meta.url,
@@ -34,18 +33,7 @@ const fixtureBundleRoot = new URL(
 const MIN_RING_POINTS = 3;
 const BUNDLE_SWEEP_TIMEOUT_MS = 60_000;
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-const fetcher = new BundleDirectoryFetcher();
+const fetcher = builtBundleFetcher();
 const manifests = new Map<string, BundleManifest>();
 let loader: IPartBundleLoader;
 
