@@ -361,7 +361,7 @@ it("publishes every file the assembly wrote as JSON under library-connectors/, w
   const { out, pin } = await assembled();
   const store = new RecordingStore();
 
-  await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
 
   const indexKey = `library-connectors/library-connectors.${pin.index.sha256.slice(0, 16)}.json`;
   expect(publicationIndexKey(libraryConnectorsPublication, pin)).toBe(indexKey);
@@ -410,7 +410,7 @@ it("routes the CLI's served command to the committed pin's index under library-c
 it("the library-connectors pointer's manifest references the pinned index, both package indexes and every record they list", async () => {
   const { out, pin } = await assembled();
   const store = new MemoryStore();
-  await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
 
   const { indexes, files } = await libraryConnectorsPointer.references(pin.index, store.read);
 
@@ -435,7 +435,7 @@ it("the library-connectors pointer verifies the previous index an earlier releas
   const earlier = await assembled(2);
   const current = await assembled(3);
   for (const { out, pin } of [earlier, current]) {
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
   }
   const top = v.parse(
     v.looseObject({ connectors: v.looseObject({ file: v.string() }) }),
@@ -487,7 +487,7 @@ it("prune keeps the current and previous indexes and every record they share, de
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4]) {
     const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
     pins.push(pin);
   }
   const [first, second, third] = pins;
@@ -524,7 +524,7 @@ it("the library-connectors prune keeps the index the bundle the replaced app pin
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4, 5]) {
     const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+    await uploadPublication(libraryConnectorsPublication, store, out, pin, "gzip");
     pins.push(pin);
   }
   const [replacedPin, firstPin, secondPin, thirdPin] = pins;

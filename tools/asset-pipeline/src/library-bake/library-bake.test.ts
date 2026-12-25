@@ -258,7 +258,7 @@ it("packs a world's compiled parts with their records, and the GLBs of those the
     expect(Buffer.from(bytes)).toEqual(await readFile(join(inputs.out, file)));
   }
   const store = new MemoryStore();
-  await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+  await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
   const kept = await libraryBakePointer.references(pin.index, (key) => store.get(key));
   expect(kept.files.map(({ key }) => key)).toContain(`library-bake/${pack.file}`);
 });
@@ -421,7 +421,7 @@ it("publishes every file the assembly wrote under library-bake/, records and gly
   const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   const store = new RecordingStore();
 
-  await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+  await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
 
   const indexKey = `library-bake/library-bake.${pin.index.sha256.slice(0, 16)}.json`;
   expect(publicationIndexKey(libraryBakePublication, pin)).toBe(indexKey);
@@ -547,7 +547,7 @@ it("the library-bake prune keeps the index the bundle the replaced app pins name
       options: OPTIONS,
       packs: {},
     });
-    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
     pins.push(pin);
   }
   const [replacedPin, firstPin, secondPin, thirdPin] = pins;
@@ -618,7 +618,7 @@ it("the library-bake pointer verifies the previous index an earlier release wrot
       options: OPTIONS,
       packs: {},
     });
-    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
     bakes.push({ out: inputs.out, pin });
   }
   const [earlier, current] = bakes;

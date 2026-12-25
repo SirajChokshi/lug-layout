@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { bundleFiles, MANIFEST_FILE } from "./publish.ts";
-import { putIfAbsent } from "./put-if-absent.ts";
+import { putIfAbsent, type StoredEncoding } from "./put-if-absent.ts";
 import { sha256Hex, type ObjectStore } from "./r2.ts";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -70,8 +70,12 @@ async function keyedManifests(
   return manifests;
 }
 
-async function putBundleObject(store: ObjectStore, { key, path }: BundleObject): Promise<boolean> {
-  return putIfAbsent(store, key, await readFile(path), contentType(key));
+async function putBundleObject(
+  store: ObjectStore,
+  { key, path }: BundleObject,
+  encoding: StoredEncoding,
+): Promise<boolean> {
+  return putIfAbsent(store, key, await readFile(path), contentType(key), encoding);
 }
 
 export async function uploadPartBundle(
@@ -79,6 +83,7 @@ export async function uploadPartBundle(
   bundleRoot: string,
   lods: ReadonlyArray<string>,
   manifestFile: string,
+  encoding: StoredEncoding,
 ): Promise<UploadResult> {
   const manifests = await keyedManifests(bundleRoot, lods, manifestFile);
   const objects = await contentAddressedObjects(bundleRoot, lods, manifestFile);
@@ -92,13 +97,13 @@ export async function uploadPartBundle(
   const pending = [...objects];
   const worker = async (): Promise<void> => {
     for (let object = pending.shift(); object !== undefined; object = pending.shift()) {
-      if (await putBundleObject(store, object)) uploaded += 1;
+      if (await putBundleObject(store, object, encoding)) uploaded += 1;
       else present += 1;
     }
   };
   await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
   for (const manifest of manifests) {
-    if (await putBundleObject(store, manifest)) uploaded += 1;
+    if (await putBundleObject(store, manifest, encoding)) uploaded += 1;
     else present += 1;
   }
   return { uploaded, present };

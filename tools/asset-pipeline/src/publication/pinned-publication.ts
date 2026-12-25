@@ -7,7 +7,12 @@ import { httpReader, publicObjectUrl, type ObjectReader } from "../library/ldraw
 import { CONTENT_HASH_HEX_DIGITS } from "../content-hash.ts";
 import { decodeJsonFile } from "../pin-file.ts";
 import { contentAddressedName } from "../publish.ts";
-import { putIfAbsent } from "../put-if-absent.ts";
+import {
+  putIfAbsent,
+  servedEncoding,
+  storedEncodingNote,
+  type StoredEncoding,
+} from "../put-if-absent.ts";
 import {
   R2ObjectStore,
   sha256Hex,
@@ -194,6 +199,7 @@ export async function uploadPublication<TPin>(
   store: ObjectStore,
   root: string,
   pin: TPin,
+  encoding: StoredEncoding,
 ): Promise<UploadResult> {
   const { index, files } = await publicationFiles(publication, root, pin);
   let uploaded = 0;
@@ -202,15 +208,14 @@ export async function uploadPublication<TPin>(
     const bytes = await readFile(join(root, file));
     if (!isContentAddressed(file, bytes))
       throw new Error(`${file} is not named by its content hash`);
-    if (
-      await putIfAbsent(store, objectKey(publication, file), bytes, publication.contentType(file))
-    )
+    const type = publication.contentType(file);
+    if (await putIfAbsent(store, objectKey(publication, file), bytes, type, encoding))
       uploaded += 1;
     else present += 1;
   });
   const key = publicationIndexKey(publication, pin);
-  if (await putIfAbsent(store, key, index, publication.contentType(publication.indexFile)))
-    uploaded += 1;
+  const indexType = publication.contentType(publication.indexFile);
+  if (await putIfAbsent(store, key, index, indexType, encoding)) uploaded += 1;
   else present += 1;
   return { uploaded, present };
 }
@@ -379,12 +384,15 @@ async function uploadCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   const store = await bucketStore(commands.storeConfigPath);
   if (store === undefined) throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   const pin = await commands.readPin();
+  const encoding = await servedEncoding(store, await publicBaseUrl(commands.storeConfigPath));
+  process.stdout.write(storedEncodingNote(encoding));
   const started = performance.now();
   const { uploaded, present } = await uploadPublication(
     commands.publication,
     store,
     commands.root,
     pin,
+    encoding,
   );
   const seconds = Math.round((performance.now() - started) / 1000);
   process.stdout.write(

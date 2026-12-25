@@ -17,7 +17,9 @@ The `bundle` command records what it built from in `dist/bundle/build-key.json`:
 
 Every object except the two pointers is stored with `Cache-Control: public, max-age=31536000, immutable`. The pointers are stored with `public, max-age=60`.
 
-r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So every upload stores a JSON or text object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
+r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So an upload stores a JSON or text object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
+
+That only works while the public address sends the stored `Content-Encoding` back, so every upload proves it first (`servedEncoding`): it stores one small compressed object at `probe/gzip.<16 hex>.json`, reads it through the bucket's public address, and compresses this run's files only if the probe's own bytes come back. If they don't, or the bucket has no public address yet, it stores every file as it is and replaces nothing that is already stored, and says so in its first line of output. No app reads the probe, and pruning never lists its prefix, so the one object stays.
 
 ## What a LOD holds
 
