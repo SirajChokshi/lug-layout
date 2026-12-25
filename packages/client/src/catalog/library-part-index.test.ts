@@ -308,7 +308,7 @@ describe("library part search", () => {
     };
     const bridgeTile: Part = {
       id: "3068bp01",
-      title: "Tile 2 x 2 with Tree and Bridge Pattern",
+      title: "Tile 2 x 2 Tree Bridge",
       category: "Tile",
       colors: [4],
     };
@@ -332,6 +332,31 @@ describe("library part search", () => {
       ["3068bp01", "named-prefix", [4]],
     ]);
     expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "named", [10]]]);
+  });
+
+  it('reads the words after "with" in a title that ends in "Pattern" as printed on the part: they still find it, and a part named by the word leads however often the printed one is used', () => {
+    const printed: Part = {
+      id: "3004pf1",
+      title: "Brick  1 x  2 with Fence and Gate Pattern",
+      category: "Brick",
+      uses: 900,
+      colors: [15],
+    };
+    const fence: Part = {
+      id: "30055",
+      title: "Fence Spindled  1 x  4 x  2",
+      category: "Bar",
+      uses: 10,
+      colors: [15],
+    };
+
+    expect(matches("fence", [printed, fence])).toEqual([
+      ["30055", "named", [15]],
+      ["3004pf1", "exact", [15]],
+    ]);
+    expect(matches("gate", [printed, fence])).toEqual([["3004pf1", "exact", [15]]]);
+    expect(matches("brick fence", [printed, fence])).toEqual([["3004pf1", "exact", [15]]]);
+    expect(matches("street", PARTS)).toEqual([["44343", "named", [71]]]);
   });
 
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {

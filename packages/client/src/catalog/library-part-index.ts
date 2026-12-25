@@ -79,6 +79,21 @@ const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
 const SHELF_LOCALE = "en";
 const PARTS_PER_PAUSE = 64;
 const NO_COLORS_NAMED: NamedColors = { start: new Set(), whole: new Set() };
+const PRINT_NAMED = /\bpatt(?:ern\b|\.)/iu;
+const PRINT_INTRODUCED = /\s(?:with|w\/|w\.)\s/giu;
+
+interface PrintedTitle {
+  readonly moulded: string;
+  readonly printed: string;
+}
+
+function printedTitle(title: string): PrintedTitle {
+  const named = PRINT_NAMED.exec(title);
+  if (named === null) return { moulded: title, printed: "" };
+  const introduced = [...title.slice(0, named.index).matchAll(PRINT_INTRODUCED)].at(-1);
+  if (introduced === undefined) return { moulded: title, printed: "" };
+  return { moulded: title.slice(0, introduced.index), printed: title.slice(introduced.index) };
+}
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
@@ -195,13 +210,16 @@ class LibraryPartRows {
       colors: produced,
       ...(this.unplaceable.has(id[i] ?? "") ? { unplaceable: true as const } : {}),
     };
-    const ownTitle = searchWords(part.title);
+    const { moulded, printed } = printedTitle(part.title);
+    const ownTitle = searchWords(moulded);
+    const printedWords = searchWords(printed);
     const ownKeywords = keywords[i] ?? [];
     const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
     const tags = [
       searchWords(part.category),
       searchWords(part.group ?? ""),
       ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
+      printedWords,
     ];
     this.parts.push(part);
     this.titleText.push(spaced(withSpellingsAndStems(withSwappedSizes(ownTitle))));
@@ -212,7 +230,7 @@ class LibraryPartRows {
       spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
     );
     this.leadWord.push(ownTitle[0] ?? "");
-    this.titleWords[i] = ownTitle.length;
+    this.titleWords[i] = ownTitle.length + printedWords.length;
     this.byId.set(part.id, i);
     this.words.add(i, this.numberText[i] ?? "");
     this.words.add(i, this.titleText[i] ?? "");
