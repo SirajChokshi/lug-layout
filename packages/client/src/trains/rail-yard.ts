@@ -494,12 +494,12 @@ export class RailYard implements IRailYard {
     const models = [
       ...new Set(this.parked.flatMap((parked) => parked.members.map((member) => member.model))),
     ];
-    const names = models
-      .map((model) => model.name)
+    const files = models
+      .map((model) => model.gear.sha256)
       .toSorted()
       .join("\n");
-    if (names === this.gearModels) return;
-    this.gearModels = names;
+    if (files === this.gearModels) return;
+    this.gearModels = files;
     void this.runningGear.setModels(models.map((model) => model.gear));
   }
 
@@ -507,7 +507,7 @@ export class RailYard implements IRailYard {
     const registered = this.parked.some(({ members }) =>
       members.some((member) => member.model === model),
     );
-    return registered ? this.runningGear.effectiveVehicles(model.name) : model.model.vehicles;
+    return registered ? this.runningGear.effectiveVehicles(model.gear) : model.model.vehicles;
   }
 
   setTrack(track: PlayTrack | null, carriers: ReadonlyArray<RailCarrier>): void {

@@ -339,14 +339,14 @@ export const RunningGearPanel = memo(function RunningGearPanel({
   );
   const options = snapshot.models.flatMap((model) =>
     Array.from({ length: model.vehicles }, (_, v) => ({
-      key: `${model.name}#${v}`,
-      model: model.name,
+      key: `${model.sha256}#${v}`,
+      sha256: model.sha256,
       vehicle: v,
-      label: `${model.name}${model.vehicles > 1 ? ` vehicle ${v + 1}` : ""}${SOURCE_LABELS[model.sources[v] ?? "detected"]}`,
+      label: `${model.label}${model.vehicles > 1 ? ` vehicle ${v + 1}` : ""}${SOURCE_LABELS[model.sources[v] ?? "detected"]}`,
     })),
   );
   const selectedKey = snapshot.selected
-    ? `${snapshot.selected.model}#${snapshot.selected.vehicle}`
+    ? `${snapshot.selected.sha256}#${snapshot.selected.vehicle}`
     : "";
   return (
     <details className="gear-panel">
@@ -355,7 +355,7 @@ export const RunningGearPanel = memo(function RunningGearPanel({
         value={selectedKey}
         onChange={(event) => {
           const option = options.find((o) => o.key === event.target.value);
-          if (option) gear.select(option.model, option.vehicle);
+          if (option) gear.select(option.sha256, option.vehicle);
         }}
       >
         <option value="" disabled>

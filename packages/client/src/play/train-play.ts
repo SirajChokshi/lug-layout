@@ -412,7 +412,7 @@ export class TrainPlay implements ITrainPlay {
       const halfWidths: number[] = [];
       const heights: number[] = [];
       for (const { model, reversed } of train.members) {
-        const gear = this.runningGear.effectiveVehicles(model.name);
+        const gear = this.runningGear.effectiveVehicles(model.gear);
         const memberVehicles = consistVehicles(
           model.model,
           model.name,
