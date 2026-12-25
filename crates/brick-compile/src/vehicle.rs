@@ -1708,15 +1708,19 @@ pub fn parts_join(
         return false;
     };
     let pose = identified_pose(inverse_a.then(&b.matrix));
-    a_faces.iter().any(|x| {
-        let own = SeenFace::own(x);
-        b_faces.iter().any(|y| {
-            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
-                (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                (Gender::Female, Gender::Male) => mates(y, other, x, own),
-                _ => false,
-            })
-        })
+    a_faces
+        .iter()
+        .any(|x| b_faces.iter().any(|y| faces_mate(&pose, x, y)))
+}
+
+fn faces_mate(pose: &Affine, own_face: &PartFace, other_face: &PartFace) -> bool {
+    SeenFace::seen(pose, other_face).is_some_and(|other| {
+        let own = SeenFace::own(own_face);
+        match (own_face.gender, other_face.gender) {
+            (Gender::Male, Gender::Female) => mates(own_face, own, other_face, other),
+            (Gender::Female, Gender::Male) => mates(other_face, other, own_face, own),
+            _ => false,
+        }
     })
 }
 
@@ -1759,15 +1763,7 @@ fn face_lines<'f>(
 }
 
 fn engages_seen(pose: Option<&Affine>, a: &FaceLine, b: &FaceLine) -> bool {
-    let Some(other) = pose.and_then(|pose| SeenFace::seen(pose, b.face)) else {
-        return false;
-    };
-    let own = SeenFace::own(a.face);
-    match (a.face.gender, b.face.gender) {
-        (Gender::Male, Gender::Female) => mates(a.face, own, b.face, other),
-        (Gender::Female, Gender::Male) => mates(b.face, other, a.face, own),
-        _ => false,
-    }
+    pose.is_some_and(|pose| faces_mate(pose, a.face, b.face))
 }
 
 fn engages(poses: &Poses, a: &FaceLine, b: &FaceLine) -> bool {
