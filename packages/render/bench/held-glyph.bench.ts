@@ -1,6 +1,5 @@
 import type { PlanGlyph } from "@brr/schema/bundle";
 import { cpus } from "node:os";
-import { PerformanceObserver, performance } from "node:perf_hooks";
 import { GHOST_PART_PLAIN, GHOST_PART_WARNED, type GhostTone } from "../src/scene-backend.ts";
 import type { AtlasSlot } from "../src/three/glyph-atlas.ts";
 import {
@@ -11,9 +10,9 @@ import {
   type HeldMembers,
 } from "../src/three/held-glyph.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS } from "../src/three/plan-scale.ts";
+import { CALLS, probe } from "./probe.bench.ts";
 
 const STAIR_STEPS: ReadonlyArray<number> = [100, 2_000];
-const CALLS = 1_000;
 const WARMUP_CALLS = 60_000;
 const CELL_LDU = 20;
 const CELLS_SWEPT = 64;
@@ -62,29 +61,6 @@ function staircase(steps: number): PlanGlyph {
   };
 }
 
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-
-async function probe(
-  name: string,
-  call: (index: number) => void,
-  warmup = WARMUP_CALLS,
-): Promise<string> {
-  for (let i = 0; i < warmup; i++) call(i);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcBefore = collections;
-  const heapBefore = process.memoryUsage().heapUsed;
-  const start = performance.now();
-  for (let i = 0; i < CALLS; i++) call(i);
-  const elapsedMs = performance.now() - start;
-  const heapGrowth = process.memoryUsage().heapUsed - heapBefore;
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  return `| ${name} | ${((elapsedMs * 1000) / CALLS).toFixed(1)} | ${collections - gcBefore} | ${(heapGrowth / CALLS).toFixed(1)} |`;
-}
-
 function oneMember(outline: Float32Array): HeldMembers {
   const affines = new Float32Array(GLYPH_AFFINE_FLOATS);
   quarterTurnAffine(0, 0, 0, affines, 0);
@@ -127,14 +103,18 @@ for (const steps of STAIR_STEPS) {
   if (!held.drawn) throw new Error("the held outline isn't drawn");
   const label = `held outline of ${(2 * steps + 2).toLocaleString("en-US")} vertices`;
   rows.push(
-    await probe(`${label}: follow the pointer to a new cell and turn`, (index) => {
-      held.place((index % CELLS_SWEPT) * CELL_LDU, 0, 0, index % QUARTER_TURNS);
-    }),
-    await probe(`${label}: a plan frame at a new zoom`, (index) => {
+    await probe(
+      `${label}: follow the pointer to a new cell and turn`,
+      { warmupCalls: WARMUP_CALLS },
+      (index) => {
+        held.place((index % CELLS_SWEPT) * CELL_LDU, 0, 0, index % QUARTER_TURNS);
+      },
+    ),
+    await probe(`${label}: a plan frame at a new zoom`, { warmupCalls: WARMUP_CALLS }, (index) => {
       scale[PLAN_LDU_PER_PX] = CELL_LDU / (STUD_PITCHES_PX[index % STUD_PITCHES_PX.length] ?? 1);
       held.setScale(scale);
     }),
-    await probe(`${label}: a new verdict`, (index) => {
+    await probe(`${label}: a new verdict`, { warmupCalls: WARMUP_CALLS }, (index) => {
       held.setTone(TONES[index % TONES.length] ?? null);
     }),
   );
@@ -145,6 +125,7 @@ const segments = (RUN_PIECES * (run.outlines[0]?.length ?? 0)) / 4;
 rows.push(
   await probe(
     `a ${RUN_PIECES}-piece run of ${segments.toLocaleString("en-US")} outline segments, rebuilt as a drag moves`,
+    { warmupCalls: REBUILD_WARMUP_CALLS },
     (index) => {
       for (let p = 0; p < RUN_PIECES; p++) {
         quarterTurnAffine(
@@ -157,10 +138,8 @@ rows.push(
       }
       drawn.show(run, []);
     },
-    REBUILD_WARMUP_CALLS,
   ),
 );
-observer.disconnect();
 process.stdout.write(
   [
     `node ${process.version}, ${cpus()[0]?.model ?? "unknown CPU"}, ${CALLS.toLocaleString("en-US")} calls after ${WARMUP_CALLS.toLocaleString("en-US")} warm-up calls`,

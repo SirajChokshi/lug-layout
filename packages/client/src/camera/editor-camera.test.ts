@@ -36,16 +36,7 @@ function editorCamera() {
 }
 
 function verticalScroll(deltaY: number, eventTimeMs: number): WheelInput {
-  return {
-    deltaX: 0,
-    deltaY,
-    deltaMode: 0,
-    ctrlKey: false,
-    altKey: false,
-    eventTimeMs,
-    ndcX: 0,
-    ndcY: 0,
-  };
+  return wheel({ deltaY, eventTimeMs });
 }
 
 it("keeps a fast straight two-finger flick panning when the editor draws a frame a second and gets one wheel event a frame, and zooms on a mouse notch after three idle frames", () => {
