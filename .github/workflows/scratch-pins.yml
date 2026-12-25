@@ -1,0 +1,28 @@
+name: Scratch pins
+on:
+  push:
+    branches: [siraj/project-thread-daeocw-pins-trial]
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ldraw-inputs
+        with:
+          share: "true"
+      - uses: ./.github/actions/ldraw-inputs
+        with:
+          share: "true"
+  second:
+    needs: first
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/ldraw-inputs
+      - run: pnpm --filter @brr/asset-pipeline third-party-track verify
+      - run: du -sh .cache/*
