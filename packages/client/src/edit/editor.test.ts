@@ -16226,24 +16226,10 @@ function refusedBake(fileName: string): ImportResult {
   };
 }
 
-class RefusingModelImporter implements IModelImporter {
+class StubbedImporterMethods {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
-
-  constructor(private readonly refused: (fileName: string) => ImportResult) {}
-
-  async importText(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
-
-  async importStudio(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
-
-  async importPiece(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
 
   studioSource(fileName: string): Promise<StudioSource> {
     return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
@@ -16263,6 +16249,24 @@ class RefusingModelImporter implements IModelImporter {
 
   blueBrickParts(): Promise<BlueBrickPartPlacements> {
     return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+}
+
+class RefusingModelImporter extends StubbedImporterMethods implements IModelImporter {
+  constructor(private readonly refused: (fileName: string) => ImportResult) {
+    super();
+  }
+
+  async importText(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
+  async importStudio(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
   }
 }
 
@@ -18765,11 +18769,7 @@ function importedRecord(
   };
 }
 
-class GatedModelImporter implements IModelImporter {
-  cancelImports(): void {}
-
-  async warmCompiler(): Promise<void> {}
-
+class GatedModelImporter extends StubbedImporterMethods implements IModelImporter {
   private result: ImportResult | null = null;
   private passing: {
     readonly gated: ReadonlyArray<string>;
@@ -18827,26 +18827,6 @@ class GatedModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     return this.importText(fileName, "", lod, onPlaced);
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return {};
-  }
-
-  layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
-    return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
-  }
-
-  blueBrickLayout(): Promise<BlueBrickLayout> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<BlueBrickPartPlacements> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
