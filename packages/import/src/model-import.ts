@@ -552,7 +552,13 @@ function pieceBake(
 
 type InstanceArrays = Pick<
   ImportResult,
-  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+  | "instanceCount"
+  | "partIndex"
+  | "instanceReference"
+  | "ldrawColor"
+  | "matrices"
+  | "partTransforms"
+  | "submodels"
 >;
 
 function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
@@ -574,6 +580,10 @@ function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null)
     ...result,
     instanceCount: kept.length,
     partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    instanceReference: Uint32Array.from(
+      kept,
+      (instance) => result.instanceReference[instance] ?? 0,
+    ),
     ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
     matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
     partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
