@@ -10,8 +10,10 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import type {
+  ImportName,
   LibraryImport,
   StoredImport,
+  StoredNames,
   StoredWorld,
   StoredWorldCheck,
   WorldChange,
@@ -144,16 +146,24 @@ export class MemoryWorlds extends MemoryKits {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.imports.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.imports.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.imports.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 
   async shardFiles(): Promise<never[]> {
