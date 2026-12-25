@@ -43823,6 +43823,174 @@ it("ramps a run from a raised end toward the drawing height one plate per straig
   expect(jointBare).toBe(2);
 }, 180_000);
 
+const CURVED_DRAG_STEPS = 12;
+const CURVED_DRAG_RADIUS = 40 * STUD;
+
+function myFlatPier(plates: number): string {
+  const lines = [
+    `0 My ${plates}-plate flat pier`,
+    `0 Name: my-flat-pier-${plates}.ldr`,
+    "0 Author: A Builder",
+  ];
+  for (let plate = 1; plate < plates; plate++) {
+    lines.push(`1 7 0 ${-8 * (plate - 1)} 0 1 0 0 0 1 0 0 0 1 3022.dat`);
+  }
+  lines.push(`1 7 0 ${-8 * (plates - 1)} 0 1 0 0 0 1 0 0 0 1 3068b.dat`);
+  return lines.join("\n") + "\n";
+}
+
+function dragCurvedTrack(editor: IEditor, backend: AimedBackend): void {
+  backend.aim(-32 * STUD, 0);
+  editor.pointerMove(0, 0);
+  expect(editor.dragStart(0, 0)).toBe(true);
+  for (let step = 1; step <= CURVED_DRAG_STEPS; step++) {
+    const angle = (Math.PI / 2) * (step / CURVED_DRAG_STEPS);
+    backend.aim(
+      -32 * STUD + CURVED_DRAG_RADIUS * Math.sin(angle),
+      CURVED_DRAG_RADIUS * (1 - Math.cos(angle)),
+    );
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+}
+
+function myPier(plates: number): string {
+  const lines = [
+    `0 My ${plates}-plate pier`,
+    `0 Name: my-pier-${plates}.ldr`,
+    "0 Author: A Builder",
+  ];
+  for (let plate = 1; plate <= plates; plate++) {
+    lines.push(`1 7 0 ${-8 * (plate - 1)} 0 1 0 0 0 1 0 0 0 1 3020.dat`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+it("draws a ramp over piers a builder placed first, resting on each pier whose top seats the ramp's end at that height, and still refuses a pier that stands taller than the ramp", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackRampPlates(2);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-32 * STUD, 0]);
+  editor.raiseTrack(6);
+  await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  const sites = placedImports(editor).map((pier) => ({ x: pier.x, z: pier.z, rot: pier.rot }));
+  editor.undo(0);
+  await piersPlaced(editor);
+  editor.setPlacementMode("precise");
+  const mine: string[] = [];
+  for (const [index, site] of sites.toSorted((a, b) => a.x - b.x).entries()) {
+    const plates = 2 * (index + 1);
+    await editor.importModelFile({
+      name: `my-pier-${plates}.ldr`,
+      bytes: new TextEncoder().encode(myPier(plates)),
+    });
+    const item = editor.snapshot().modelImport?.item ?? "";
+    mine.push(item);
+    await chosen(editor, item);
+    for (let r = 0; r < site.rot; r++) editor.rotate(0, 1);
+    placerNow(editor, backend)(item, site.x, site.z);
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  await piersPlaced(editor);
+  const laid = laidHeights(editor);
+  const piers = placedImports(editor);
+  const unsupported = editor.snapshot().track?.unsupported;
+
+  editor.undo(0);
+  await piersPlaced(editor);
+  const tall = sites.toSorted((a, b) => a.x - b.x)[0];
+  selectFromSide(editor, backend, tall?.x ?? 0, tall?.z ?? 0);
+  editor.deleteSelection(0);
+  await editor.importModelFile({
+    name: "my-pier-8.ldr",
+    bytes: new TextEncoder().encode(myPier(8)),
+  });
+  const taller = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, taller);
+  for (let r = 0; r < (tall?.rot ?? 0); r++) editor.rotate(0, 1);
+  placerNow(editor, backend)(taller, tall?.x ?? 0, tall?.z ?? 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
+  await piersPlaced(editor);
+
+  expect(sites).toHaveLength(3);
+  expect(laid).toEqual([
+    [0, 0],
+    [0, 2],
+    [2, 2],
+    [4, 2],
+  ]);
+  expect(piers.map((pier) => pier.ref).toSorted()).toEqual(mine.toSorted());
+  expect(unsupported).toBe(0);
+  expect(laidHeights(editor)).toEqual([[0, 0]]);
+}, 180_000);
+
+async function curvedRampOverMyPiers(myCurvePier: (plates: number, name: string) => string) {
+  const { editor, backend } = await raisedEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackRampPlates(2);
+  await layRaised(editor, backend, [-48 * STUD, 0], [-32 * STUD, 0]);
+  editor.raiseTrack(6);
+  dragCurvedTrack(editor, backend);
+  await piersPlaced(editor);
+  const generated = laidHeights(editor);
+  const curved = editor.dump().laidTrack.some((piece) => piece.heading !== 0);
+  const sites = placedImports(editor).map((pier) => ({
+    x: pier.x,
+    z: pier.z,
+    rot: pier.rot,
+    plates: Number(/(\d+) plates/.exec(catalogLabel(editor, pier.ref))?.[1] ?? 0),
+  }));
+  editor.undo(0);
+  await piersPlaced(editor);
+  editor.setPlacementMode("precise");
+  const mine: string[] = [];
+  for (const [index, site] of sites.entries()) {
+    const name = `my-curve-pier-${index}.ldr`;
+    await editor.importModelFile({
+      name,
+      bytes: new TextEncoder().encode(myCurvePier(site.plates, name)),
+    });
+    await vi.waitFor(() => expect(editor.snapshot().modelImport?.item ?? "").not.toBe(""));
+    const item = editor.snapshot().modelImport?.item ?? "";
+    mine.push(item);
+    await chosen(editor, item);
+    for (let r = 0; r < site.rot; r++) editor.rotate(0, 1);
+    placerNow(editor, backend)(item, site.x, site.z);
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragCurvedTrack(editor, backend);
+  await piersPlaced(editor);
+  return { editor, generated, curved, sites, mine };
+}
+
+it("draws a curved ramp over piers a builder placed first, each pier as tall as the ramp's end where the run reaches it along the curve", async () => {
+  const { editor, generated, curved, sites, mine } = await curvedRampOverMyPiers((plates, name) =>
+    myFlatPier(plates).replace(`my-flat-pier-${plates}.ldr`, name),
+  );
+
+  expect(generated.length).toBeGreaterThan(2);
+  expect(curved).toBe(true);
+  expect(sites.length).toBeGreaterThan(1);
+  expect(laidHeights(editor)).toEqual(generated);
+  expect(placedImports(editor).map((pier) => pier.ref)).toEqual(expect.arrayContaining(mine));
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("draws a curved ramp toward stud-topped piers a builder placed first no further than the curve rests, never laying a piece it then reports unsupported", async () => {
+  const { editor, generated, curved, sites, mine } = await curvedRampOverMyPiers((plates, name) =>
+    myPier(plates).replace(`my-pier-${plates}.ldr`, name),
+  );
+  const laid = laidHeights(editor);
+
+  expect(curved).toBe(true);
+  expect(sites.length).toBeGreaterThan(1);
+  expect(laid).toEqual(generated.slice(0, laid.length));
+  expect(placedImports(editor).map((pier) => pier.ref)).toEqual(expect.arrayContaining(mine));
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
 const MY_RAMP_PIER = `0 My ramp pier
 0 Name: my-ramp-pier.ldr
 0 Author: A Builder
