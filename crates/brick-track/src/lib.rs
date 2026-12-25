@@ -22,6 +22,7 @@ pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
 pub mod rails;
+pub mod ramp_rest;
 pub mod run_frame;
 pub mod seams;
 #[cfg(feature = "layout")]
@@ -59,6 +60,7 @@ pub use network::{
     PieceEnd, SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
+pub use ramp_rest::{ramp_rests_on, RampRest};
 pub use seams::{frame_clear, run_clear, SeamFrame, SeamKit, SeamLine};
 #[cfg(feature = "layout")]
 pub use seat::{ModelSeats, RecordedPiece, SeatOffset, TrackSeat};
