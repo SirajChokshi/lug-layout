@@ -156,11 +156,13 @@ import {
   type NetworkMember,
   type GraphMembers,
   type TrackNetworkIndex,
-  type KernelEndMiss,
+  type KernelEndFit,
+  type KernelModelAt,
+  type LatticePose,
   type FootprintColumns,
   SCREEN_FLOATS,
 } from "@brr/domain";
-import type { Reason } from "@brr/schema/outcome";
+import type { Reason, Subject } from "@brr/schema/outcome";
 import {
   CHUNK_LDU,
   HALF_TURN_16,
@@ -304,7 +306,7 @@ import {
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
-import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
+import { TRACK_REASON, type TrackBlock, type TrackReasonCode } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { MixedRails, mixedRailText } from "./mixed-rails.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
@@ -428,24 +430,42 @@ const GROUND_PLATES = 0;
 const SAME_SPOT = 0;
 const OFF_QUARTER = 1;
 const AHEAD = 2;
+const TURNED_ROUND = 3;
 
-interface MissedEnd {
-  readonly rank: number;
-  readonly reason: Reason;
+export interface TrackFitMiss {
+  readonly reasons: ReadonlyArray<Reason>;
+  readonly fit: LatticePose | null;
 }
 
-const MISS_RANKS: Readonly<Record<KernelEndMiss["kind"], number>> = {
-  higher: SAME_SPOT,
-  lower: SAME_SPOT,
-  turned: OFF_QUARTER,
-  short: AHEAD,
-};
-const MISS_CODES = {
-  higher: TRACK_REASON.endHigher,
-  lower: TRACK_REASON.endLower,
-  turned: TRACK_REASON.endTurned,
-  short: TRACK_REASON.endShort,
-} as const satisfies Record<KernelEndMiss["kind"], string>;
+function missRank(miss: KernelEndFit): number {
+  if (miss.turn !== 0) return OFF_QUARTER;
+  if (miss.along === 0 && miss.aside === 0 && !miss.skewed) return SAME_SPOT;
+  if (miss.quarter !== 0) return TURNED_ROUND;
+  return AHEAD;
+}
+
+function missReasons(miss: KernelEndFit, subjects: Subject[]): Reason[] {
+  const reasons: Reason[] = [];
+  const say = (code: TrackReasonCode, count: number): void => {
+    reasons.push({ code, subjects, count });
+  };
+  if (miss.turn !== 0) {
+    say(TRACK_REASON.endTurned, Math.abs(miss.turn));
+    if (miss.rise > 0) say(TRACK_REASON.endHigher, miss.rise);
+    if (miss.rise < 0) say(TRACK_REASON.endLower, -miss.rise);
+    return reasons;
+  }
+  if (miss.quarter !== 0) say(TRACK_REASON.endQuarter, Math.abs(miss.quarter));
+  if (miss.rise > 0) say(TRACK_REASON.endHigher, miss.rise);
+  if (miss.rise < 0) say(TRACK_REASON.endLower, -miss.rise);
+  if (miss.skewed) reasons.push({ code: TRACK_REASON.endSkewed, subjects });
+  if (miss.along > 0) say(TRACK_REASON.endShort, miss.along);
+  if (miss.along < 0) say(TRACK_REASON.endPast, -miss.along);
+  if (miss.aside > 0) say(TRACK_REASON.endRight, miss.aside);
+  if (miss.aside < 0) say(TRACK_REASON.endLeft, -miss.aside);
+  return reasons;
+}
+
 const HELD_LEVEL: LevelVerdict = { held: true };
 const RAMP_HIGH_END = 1;
 const NO_REPLACED: ReadonlySet<number> = new Set();
@@ -1037,6 +1057,7 @@ interface PreviewRun {
   readonly refused: TrackMove | null;
   readonly heights: RunHeights;
   readonly lifts: ReadonlyArray<number>;
+  readonly fitGhost?: { readonly fit: SmartFit; readonly yPlates: number } | null;
 }
 
 interface DragRun extends PreviewRun {
@@ -1243,6 +1264,7 @@ export interface PreviewGhost {
   readonly z: number;
   readonly overhangs: number;
   readonly seams: number;
+  readonly fitCopy: boolean;
 }
 
 interface GhostSlots {
@@ -1920,6 +1942,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private ends: Pose16[] = [];
+  private readonly missScratch: KernelEndFit = {
+    along: 0,
+    aside: 0,
+    rise: 0,
+    turn: 0,
+    quarter: 0,
+    skewed: false,
+    fitted: false,
+    fit: { x: 0, z: 0, plates: 0, rot: 0 },
+  };
   private endPlates: number[] = [];
   private endOwners: number[] = [];
   private readonly carriedRails = new WeakMap<ReadonlyArray<HeldTrackPiece>, CarriedRails>();
@@ -3022,40 +3054,57 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
-  nearMiss(end: Pose16, yPlates: number): Reason | null {
+  modelNearMiss(
+    model: KernelModelAt,
+    local: Pose16,
+    localPlates: number,
+    end: Pose16,
+  ): TrackFitMiss | null {
     const studs = this.endStuds();
     const at = zeta16ToStuds(end.position);
-    let best: MissedEnd | null = null;
+    const kernel = this.kernel();
+    const from = model;
+    const scratch = this.missScratch;
+    let best = -1;
+    let bestRank = Number.POSITIVE_INFINITY;
     let bestApart = Number.POSITIVE_INFINITY;
     for (let index = 0; index < this.ends.length; index++) {
       const open = this.ends[index];
       if (!open) continue;
       const apart = planeHypot((studs[2 * index] ?? 0) - at.x, (studs[2 * index + 1] ?? 0) - at.z);
       if (apart * STUD_LDU > NEAR_MISS_RADIUS_LDU) continue;
-      const missed = this.missedEnd(end, yPlates, index, open);
-      if (!missed) continue;
-      if (
-        best === null ||
-        missed.rank < best.rank ||
-        (missed.rank === best.rank && apart < bestApart)
-      ) {
-        best = missed;
+      const plates = this.endPlates[index] ?? GROUND_PLATES;
+      if (!kernel.trackEndFit(from, local, localPlates, open, plates, scratch)) continue;
+      const rank = missRank(scratch);
+      if (rank < bestRank || (rank === bestRank && apart < bestApart)) {
+        best = index;
+        bestRank = rank;
         bestApart = apart;
       }
     }
-    return best?.reason ?? null;
-  }
-
-  private missedEnd(end: Pose16, yPlates: number, index: number, open: Pose16): MissedEnd | null {
-    const plates = this.endPlates[index] ?? GROUND_PLATES;
-    const missed = this.kernel().trackEndMiss(end, yPlates, open, plates);
-    if (missed === null) return null;
-    const owner = this.endOwners[index] ?? -1;
+    if (best < 0) return null;
+    const open = this.ends[best];
+    if (!open) return null;
+    kernel.trackEndFit(
+      from,
+      local,
+      localPlates,
+      open,
+      this.endPlates[best] ?? GROUND_PLATES,
+      scratch,
+    );
+    const owner = this.endOwners[best] ?? -1;
     const subjects = [trackPieceSubject(owner, this.blockerPiece(owner)?.label ?? null)];
-    return {
-      rank: MISS_RANKS[missed.kind],
-      reason: { code: MISS_CODES[missed.kind], subjects, count: missed.count },
-    };
+    const reasons = missReasons(scratch, subjects);
+    const fit = scratch.fitted
+      ? {
+          x: scratch.fit.x * STUD_LDU,
+          z: scratch.fit.z * STUD_LDU,
+          yPlates: scratch.fit.plates,
+          rot: scratch.fit.rot,
+        }
+      : null;
+    return { reasons, fit };
   }
 
   meetsOpenEnd(end: Pose16, yPlates: number): boolean {
@@ -5633,6 +5682,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       moves: route.moves,
       refused: route.blockedMove,
       replaces,
+      fitGhost: route.fitGhost ? { fit: route.fitGhost, yPlates: startPlates } : null,
     };
     if (planned.kind === "too-steep") {
       return { ...whole, refusal: "too-steep", blocked: null, lifts: NO_LIFTS };
@@ -5758,7 +5808,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private layPreview(run: PreviewRun | null): LaidPreview | null {
     if (!run) return null;
     const moves = run.refused ? [...run.moves, run.refused] : run.moves;
-    if (moves.length === 0) return null;
+    if (moves.length === 0 && !run.fitGhost) return null;
     return { run, moves, laid: this.laidRun(run.start, moves) };
   }
 
@@ -5797,7 +5847,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private buildGhost({ run: route, moves, laid }: LaidPreview): PreviewGhost {
     const { start, lifts } = route;
     const { placed } = laid;
-    const count = placed.length + lifts.length;
+    const fitGhost = route.fitGhost ?? null;
+    const count = placed.length + lifts.length + (fitGhost ? 1 : 0);
     const partIndex = new Uint16Array(count);
     const colorIndex = new Uint16Array(count);
     const marks = new Uint8Array(count);
@@ -5835,6 +5886,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const slots = { partIndex, colorIndex, marks, matrices };
     this.writeLiftedMarks(lifts, placed.length, slots, originX, originZ);
+    if (fitGhost) {
+      const slot = count - 1;
+      const part = this.pieceByIndex(fitGhost.fit.catalogIndex);
+      const yPlates = fitGhost.yPlates;
+      slots.partIndex[slot] = part.partIndex;
+      slots.colorIndex[slot] = this.colorIndexOf(part, this.drawnColor(part));
+      slots.marks[slot] = GHOST_PART_PLAIN;
+      writeMatrix(
+        matrices,
+        slot,
+        fitGhost.fit.placement,
+        part.piece.partFrame,
+        part.yLdu + yPlates * PLATE_LDU,
+        originX,
+        originZ,
+        rampShear({ part, placement: fitGhost.fit.placement, yPlates, rise: 0 }),
+      );
+    }
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
     const instances = withStuds(base, this.parts, this.colors);
     this.dragStudMarks = studMarks(instances, this.parts, marks, this.dragStudMarks);
@@ -5845,6 +5914,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       z: originZ,
       overhangs,
       seams,
+      fitCopy: fitGhost !== null,
     };
   }
 
@@ -7030,6 +7100,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       z: originZ,
       overhangs,
       seams,
+      fitCopy: false,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
