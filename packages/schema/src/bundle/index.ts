@@ -2928,8 +2928,20 @@ export const LibraryConnectorsIndex = v.strictObject({
   sectionVocabulary: Sha256Hex,
   connectivity: v.strictObject({ file: v.string() }),
   connectors: v.strictObject({ file: v.string() }),
+  packs: v.optional(v.pipe(v.array(RecordPackRef), v.readonly())),
 });
 export type LibraryConnectorsIndex = v.InferOutput<typeof LibraryConnectorsIndex>;
+
+export const PartConnectorRecords = v.strictObject({
+  connectivity: v.nullable(ConnectorRecordFile),
+  connectors: v.nullable(ConnectorRecordFile),
+});
+export type PartConnectorRecords = v.InferOutput<typeof PartConnectorRecords>;
+
+export const LibraryConnectorsPack = v.strictObject({
+  parts: v.record(v.string(), PartConnectorRecords),
+});
+export type LibraryConnectorsPack = v.InferOutput<typeof LibraryConnectorsPack>;
 
 export const LibraryConnectorsPin = v.strictObject({
   index: LibraryConnectorsIndexRef,

@@ -202,8 +202,7 @@ export class ImportWorkerService implements IImportWorkerService {
     );
     await Promise.allSettled([
       prefetch.studs(),
-      prefetch.indexes(),
-      prefetch.models(request.texts),
+      request.texts.length === 0 ? prefetch.indexes() : prefetch.models(request.texts),
     ]);
   }
 

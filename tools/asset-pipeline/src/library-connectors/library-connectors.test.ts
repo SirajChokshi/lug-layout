@@ -115,6 +115,12 @@ async function assembled(
     ldraw,
     shadow,
     sectionVocabulary: VOCABULARY,
+    packs: {
+      town: {
+        parts: ["ldraw:3001", "ldraw:3815c01", "ldraw:gone"],
+        outsideBundle: ["ldraw:3815c01", "ldraw:gone"],
+      },
+    },
   });
   return { out, pin };
 }
@@ -156,7 +162,14 @@ it("leaves one whole set of records when two assemblies into the same directory 
   directories.push(parent);
   const out = join(parent, "library-connectors");
   const assemble = () =>
-    assembleLibraryConnectors({ build, out, ldraw, shadow, sectionVocabulary: VOCABULARY });
+    assembleLibraryConnectors({
+      build,
+      out,
+      ldraw,
+      shadow,
+      sectionVocabulary: VOCABULARY,
+      packs: {},
+    });
 
   const firstRun = assemble();
   const settled = { first: false };
@@ -221,6 +234,25 @@ it("publishes each part's records under their content addresses, whatever licenc
   }
 });
 
+it("packs both records of each listed part a world places outside the bundle, as the files hold them", async () => {
+  const { out } = await assembled();
+  const read = async (file: string) => JSON.parse(await readFile(join(out, file), "utf8"));
+
+  const index = await read(LIBRARY_CONNECTORS_INDEX_FILE);
+
+  const recordOf = async (pkg: "connectivity" | "connectors") =>
+    read((await read(index[pkg].file)).parts["ldraw:3815c01"].file);
+  expect(index.packs).toEqual([{ file: expect.any(String), parts: ["ldraw:3815c01"] }]);
+  expect(await read(index.packs[0].file)).toEqual({
+    parts: {
+      "ldraw:3815c01": {
+        connectivity: await recordOf("connectivity"),
+        connectors: await recordOf("connectors"),
+      },
+    },
+  });
+});
+
 it("assembles a byte-identical index whatever locale the pipeline runs in", async () => {
   const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
@@ -259,6 +291,7 @@ it("assembles a byte-identical index whatever locale the pipeline runs in", asyn
             ldraw,
             shadow,
             sectionVocabulary: VOCABULARY,
+            packs: {},
           }),
         },
       },
