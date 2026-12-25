@@ -1,10 +1,8 @@
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
+import { STUD_SIXTEENTHS, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { LatticePose } from "./candidate-poses.ts";
 import { AXIS_CODES, AXIS_NEG_Y, AXIS_POS_Y, axisDimension, axisSign } from "./connector-table.ts";
 
 export const QUARTER_TURNS = 4;
-export const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
-export const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 const X = 0;
 const Z = 2;
@@ -16,10 +14,6 @@ export function checkPose(pose: LatticePose): void {
   }
 }
 
-export function sixteenths(ldu: number): number {
-  return ldu * SIXTEENTHS_PER_LDU;
-}
-
 export function turnCos(rot: number): number {
   return isRot90(rot) ? rot90Cos(rot) : 1;
 }
@@ -28,11 +22,7 @@ export function turnSin(rot: number): number {
   return isRot90(rot) ? rot90Sin(rot) : 0;
 }
 
-export function phaseOf(sixteenthsAlong: number): number {
-  return ((sixteenthsAlong % STUD_SIXTEENTHS) + STUD_SIXTEENTHS) % STUD_SIXTEENTHS;
-}
-
-export function verticalSign(axis: number): number {
+function verticalSign(axis: number): number {
   if (axis === AXIS_POS_Y) return 1;
   return axis === AXIS_NEG_Y ? -1 : 0;
 }
