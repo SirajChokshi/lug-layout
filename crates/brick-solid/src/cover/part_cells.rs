@@ -23,6 +23,16 @@ pub struct PartCells {
     pub boxes: Vec<i32>,
 }
 
+impl PartCells {
+    pub fn len(&self) -> usize {
+        self.cell.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cell.is_empty()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Extent {
     low: Vec3,

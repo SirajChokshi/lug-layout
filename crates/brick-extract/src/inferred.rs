@@ -359,6 +359,14 @@ fn depth_along(probe: &Probe) -> f64 {
     probe.entrance[probe.axis] * probe.inward
 }
 
+struct Borrowed<'a, L: Library + ?Sized>(&'a L);
+
+impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.source(path)
+    }
+}
+
 fn column(m: &Affine, c: usize) -> Vec3 {
     [m.m[c], m.m[4 + c], m.m[8 + c]]
 }
@@ -562,8 +570,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 return Rc::clone(prepared);
             }
         }
+        let borrowed = Borrowed(self.library);
         let pieces = self.numbering.map(path);
-        let mut flattener = Flattener::new(self.library, Lod::Standard, &[])
+        let mut flattener = Flattener::new(&borrowed, Lod::Standard, &[])
             .numbering_pieces(&pieces)
             .exact_geometry();
         let flattened = flattener.flatten(path);
@@ -1841,7 +1850,8 @@ pub(super) fn axle_section<L: Library + ?Sized>(
 ) -> Result<Profile, String> {
     let path = resolve_reference(library, Lod::Standard, probe_part)
         .ok_or(format!("axle probe {probe_part} is not in the library"))?;
-    let flattened = Flattener::new(library, Lod::Standard, &[])
+    let borrowed = Borrowed(library);
+    let flattened = Flattener::new(&borrowed, Lod::Standard, &[])
         .flatten(&path)
         .map_err(|e| format!("axle probe {probe_part}: {e:?}"))?;
     let level = flattened

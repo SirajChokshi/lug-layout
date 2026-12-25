@@ -2037,7 +2037,7 @@ mod tests {
                 .expect("the part has a box");
             assert!(cells.part_cells.cell.iter().all(|&c| c == cell));
             let sixteenths = |at: usize| f64::from(cells.part_cells.boxes[at]) / 16.0;
-            (0..cells.part_cells.cell.len())
+            (0..cells.part_cells.len())
                 .map(|k| {
                     let at = k * PART_BOX_INTS;
                     [
