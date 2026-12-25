@@ -14,6 +14,8 @@ const COMMIT = "c".repeat(40);
 const TREE = "a".repeat(40);
 const OTHER_TREE = "b".repeat(40);
 const NEWER_TIP = "d".repeat(40);
+const PASSED_BEFORE = "f".repeat(40);
+const UNSETTLED_BEFORE = "9".repeat(40);
 const PUSH_OF_MAIN: MainRun = { event: "push", ref: "refs/heads/main", commit: COMMIT };
 
 function groupRun(changes: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -50,6 +52,9 @@ function reads(changes: Partial<Reads> = {}, pauses: number[] = []): Reads {
     treeOf: () => TREE,
     leftToMain: () => [],
     pushRunsOfGroups: () => [groupRun()],
+    mainBefore: () => [UNSETTLED_BEFORE, PASSED_BEFORE],
+    passedOnMain: (commit) => commit === PASSED_BEFORE,
+    changedSince: () => ["packages/client/src/edit/editor.ts", "docs/ci.md"],
     tip: () => COMMIT,
     mainRunsOf: () => [mainRun()],
     pause: async (milliseconds) => {
@@ -124,6 +129,72 @@ describe("main's run on a commit a landing group already tested", () => {
     expect(outputs).toBe(TESTS_EVERYTHING);
   });
 
+  it.each([
+    ".github/workflows/ci.yml",
+    ".github/workflows/pr.yml",
+    ".github/actions/test-lane/action.yml",
+    "tools/verify/src/steps.ts",
+    "tools/verify/src/tested.ts",
+    "tools/asset-pipeline/src/run-scope/cli.ts",
+  ])(
+    "tests everything, though a group's run passed on the tree, when %s changed since main's own run last passed",
+    async (file) => {
+      const compared: string[] = [];
+      const { decision, outputs } = await decided({
+        changedSince: (base, commit) => {
+          compared.push(base, commit);
+          return ["packages/client/src/edit/editor.ts", file];
+        },
+      });
+      expect(compared).toEqual([PASSED_BEFORE, COMMIT]);
+      expect(decision).toMatchObject({ tests: "everything" });
+      expect(decision).toHaveProperty("why", expect.stringContaining(file));
+      expect(outputs).toBe(TESTS_EVERYTHING);
+    },
+  );
+
+  it("measures the change from the newest earlier commit main's own run passed on, past the ones it didn't", async () => {
+    const earlier = ["1", "2", "3", "4", "5"].map((digit) => digit.repeat(40));
+    const asked: string[] = [];
+    const bases: string[] = [];
+    const { outputs } = await decided({
+      mainBefore: () => earlier,
+      passedOnMain: (commit) => {
+        asked.push(commit);
+        return commit === earlier[2] || commit === earlier[4];
+      },
+      changedSince: (base) => {
+        bases.push(base);
+        return [];
+      },
+    });
+    expect(asked).toEqual(earlier.slice(0, 3));
+    expect(bases).toEqual([earlier[2]]);
+    expect(outputs).toBe("run=false\nsuperseded=false\n");
+  });
+
+  it.each<readonly [string, Partial<Reads>]>([
+    ["main's own run passed on no earlier commit", { passedOnMain: () => false }],
+    ["main has no earlier commit", { mainBefore: () => [] }],
+    ["main's earlier commits can't be listed", { mainBefore: unreadable("main's commits") }],
+    ["main's runs on an earlier commit can't be read", { passedOnMain: unreadable("main's runs") }],
+    ["the changed files can't be listed", { changedSince: unreadable("the changed files") }],
+  ])("tests everything, though a group's run passed on the tree, when %s", async (_, changes) => {
+    expect((await decided(changes)).outputs).toBe(TESTS_EVERYTHING);
+  });
+
+  it("skips when only files that decide nothing about which tests run changed, whatever their names resemble", async () => {
+    const { outputs } = await decided({
+      changedSince: () => [
+        "docs/.github/workflows/ci.yml",
+        "tools/verify-notes.md",
+        "tools/asset-pipeline/src/run-scope.md",
+        "packages/tools/verify/src/steps.ts",
+      ],
+    });
+    expect(outputs).toBe("run=false\nsuperseded=false\n");
+  });
+
   it("tests everything when there is no run at all", async () => {
     expect((await decided({ pushRunsOfGroups: () => [] })).outputs).toBe(TESTS_EVERYTHING);
   });
@@ -160,6 +231,9 @@ describe("main's run on a commit a landing group already tested", () => {
       treeOf: unreadable("the tree"),
       leftToMain: unreadable("the plan"),
       pushRunsOfGroups: unreadable("the runs"),
+      mainBefore: unreadable("main's commits"),
+      passedOnMain: unreadable("main's runs"),
+      changedSince: unreadable("the changed files"),
       tip: unreadable("the tip"),
       mainRunsOf: unreadable("main's runs"),
       pause: unreadable("the clock"),

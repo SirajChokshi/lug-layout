@@ -31,6 +31,11 @@ export function succeeds(command: string, args: ReadonlyArray<string>, cwd = REP
   return spawnSync(command, args, { cwd, stdio: "ignore" }).status === 0;
 }
 
+export function fetchCommit(commit: string, repository = REPO_ROOT): void {
+  if (succeeds("git", ["cat-file", "-e", `${commit}^{tree}`], repository)) return;
+  output("git", ["fetch", "--quiet", "--no-tags", "--depth=1", "origin", commit], repository);
+}
+
 export function isAncestor(ancestor: string, commit: string, repository = REPO_ROOT): boolean {
   return succeeds("git", ["merge-base", "--is-ancestor", ancestor, commit], repository);
 }

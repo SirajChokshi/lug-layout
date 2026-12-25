@@ -14,6 +14,8 @@ import {
 import {
   changeBetween,
   commitsBetween,
+  fetchCommit,
+  filesChanged,
   git,
   inputHashes,
   isAncestor,
@@ -22,7 +24,9 @@ import {
   treeOf,
 } from "./git.ts";
 import {
+  commitsBefore,
   mainRunsOf,
+  mainsRunPassedOn,
   merge,
   newestFinishedMainCheck,
   newestPushRuns,
@@ -175,6 +179,12 @@ async function tested(outputFile: string, summaryFile: string): Promise<void> {
     },
     leftToMain: leftByAGroupRun,
     pushRunsOfGroups: newestPushRuns,
+    mainBefore: commitsBefore,
+    passedOnMain: mainsRunPassedOn,
+    changedSince: (base, commit) => {
+      fetchCommit(base);
+      return filesChanged(base, commit);
+    },
     tip: () => tipOf(MAIN),
     mainRunsOf,
     pause: (milliseconds) => wait(milliseconds),

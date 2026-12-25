@@ -10,6 +10,9 @@ export interface Reads {
   readonly treeOf: (commit: string) => string;
   readonly leftToMain: () => ReadonlyArray<string>;
   readonly pushRunsOfGroups: () => ReadonlyArray<WorkflowRun>;
+  readonly mainBefore: (commit: string) => ReadonlyArray<string>;
+  readonly passedOnMain: (commit: string) => boolean;
+  readonly changedSince: (base: string, commit: string) => ReadonlyArray<string>;
   readonly tip: () => string;
   readonly mainRunsOf: (commit: string) => ReadonlyArray<WorkflowRun>;
   readonly pause: (milliseconds: number) => Promise<void>;
@@ -33,6 +36,8 @@ export type Decision =
 export const GROUP_PREFIX = "land-group/";
 export const GROUP_WORKFLOW_PATH = ".github/workflows/pr.yml";
 export const MAIN_REF = "refs/heads/main";
+export const DECIDES_WHAT_RUNS =
+  /^(?:\.github\/|tools\/verify\/|tools\/asset-pipeline\/src\/run-scope\/)/u;
 export const TIP_READS = 5;
 export const TIP_PAUSE_MS = 5_000;
 
@@ -78,6 +83,24 @@ function alreadyTested({ commit }: MainRun, reads: Reads): Decision {
     return {
       tests: "everything",
       why: `no landing group's run passed first time on tree ${tree}`,
+    };
+  }
+  const passed = reads.mainBefore(commit).find((earlier) => reads.passedOnMain(earlier));
+  if (passed === undefined) {
+    return {
+      tests: "everything",
+      why: "main's own run passed on none of the commits before this one",
+    };
+  }
+  const deciding = reads
+    .changedSince(passed, commit)
+    .filter((file) => DECIDES_WHAT_RUNS.test(file));
+  const [first] = deciding;
+  if (first !== undefined) {
+    const others = deciding.length === 1 ? "" : ` and ${deciding.length - 1} more`;
+    return {
+      tests: "everything",
+      why: `${first}${others} changed since ${passed}, the last commit main's own run passed on, and a change to what decides which tests run is tested by main's own run`,
     };
   }
   return { tests: "nothing", because: "tested", tree, url: run.html_url };

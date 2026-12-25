@@ -50,6 +50,7 @@ const WORKFLOW = "pr.yml";
 const MAIN_WORKFLOW = "ci.yml";
 const GROUP_RUNS_READ = 50;
 const TESTED_RUNS_READ = 100;
+const MAIN_COMMITS_READ = 100;
 const MAIN_STILL_SETTLING = /Base branch was modified|not mergeable/i;
 const MERGE_ATTEMPTS = 8;
 const MERGE_RETRY_MS = 4_000;
@@ -143,6 +144,23 @@ export function newestPushRuns(): ReadonlyArray<WorkflowRun> {
 
 export function mainRunsOf(commit: string): ReadonlyArray<WorkflowRun> {
   return runsOf(MAIN_WORKFLOW, `head_sha=${commit}&branch=main&per_page=100`);
+}
+
+export function commitsBefore(commit: string): ReadonlyArray<string> {
+  const listed = read<ReadonlyArray<{ readonly sha: string }>>(
+    `commits?sha=${commit}&per_page=${MAIN_COMMITS_READ}`,
+  );
+  if (!Array.isArray(listed)) throw new Error(`GitHub listed no commits before ${commit}`);
+  return listed.map(({ sha }) => sha).filter((sha) => sha !== commit);
+}
+
+export function mainsRunPassedOn(commit: string): boolean {
+  return mainRunsOf(commit).some(
+    (run) =>
+      run.status === "completed" &&
+      run.conclusion === "success" &&
+      jobsOf(run.id).some(({ name, conclusion }) => name === CHECK && conclusion === "success"),
+  );
 }
 
 export function tipOf(branch: string): string {
