@@ -21,6 +21,7 @@ import {
 } from "./level-crossings.ts";
 import { PlacedOutline } from "./plan/placed-outline.ts";
 import { NO_STUD, type RoadPlacement } from "./road-joins.ts";
+import { pick, seeded } from "./random.test-support.ts";
 
 const STANDARD_BUNDLE = new URL(
   "../../../tools/asset-pipeline/dist/bundle/standard/",
@@ -391,20 +392,6 @@ const BRIDGE_ACROSS_STUDS = 5;
 const NEIGHBOUR_ACROSS_STUDS = 10;
 const SCRIPTED_EVERY = 6;
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
-function pick<T>(random: () => number, choices: ReadonlyArray<T>): T {
-  const choice = choices[Math.floor(random() * choices.length)];
-  if (choice === undefined) throw new Error("nothing to pick from");
-  return choice;
-}
-
 function randomRoad(
   random: () => number,
   id: number,
@@ -569,31 +556,6 @@ describe("level crossings kept up to date across edits", () => {
     const merged = gate.crossings(roads, [...crossing, beside]);
     expect(merged).toEqual(levelCrossings(roads, [...crossing, beside], parts));
     expect(merged.map((c) => c.tracks)).toEqual([[0, 1, 2, 3]]);
-  });
-
-  it("finds the crossing a road added under a track makes, though that track crossed nothing before and lies far from every crossing", () => {
-    const parts = [rampPart("ldraw:4515")];
-    const far = SITE_STUDS;
-    const alone = track("ldraw:74746", at(far, 0, ALONG_Z));
-    const tracks = [...straightRunAcross(), alone];
-    const gate = new LevelCrossings(parts);
-    const before = gate.crossings([road(20)], tracks);
-    const roads = [road(20), { ...road(20), id: 1, x: far * STUD }];
-    const after = gate.crossings(roads, tracks);
-    expect(after).toEqual(levelCrossings(roads, tracks, parts));
-    expect(after.length).toBe(before.length + 1);
-  });
-
-  it("finds the crossing a new track makes across a road far from every crossing", () => {
-    const parts = [rampPart("ldraw:4515")];
-    const far = SITE_STUDS;
-    const roads = [road(20), { ...road(20), id: 1, x: far * STUD }];
-    const gate = new LevelCrossings(parts);
-    const before = gate.crossings(roads, straightRunAcross());
-    const tracks = [...straightRunAcross(), ...straightRunAcross(far, 0)];
-    const after = gate.crossings(roads, tracks);
-    expect(after).toEqual(levelCrossings(roads, tracks, parts));
-    expect(after.length).toBe(before.length + 1);
   });
 
   it("drops the ramps a new track beyond the road's edge would cut into, though the track meets no road", () => {

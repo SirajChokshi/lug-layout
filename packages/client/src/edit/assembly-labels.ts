@@ -77,8 +77,12 @@ function inPiece(assembly: ModelAssembly, node: number, instance: number, part: 
   return node === NO_NODE ? part === instance : assembly.holds(node, part);
 }
 
+function partCount(assembly: ModelAssembly): number {
+  return assembly.instances(ASSEMBLY_ROOT).length;
+}
+
 function isPart(assembly: ModelAssembly, instance: number): boolean {
-  return Number.isInteger(instance) && instance >= 0 && instance < assembly.instanceCount;
+  return Number.isInteger(instance) && instance >= 0 && instance < partCount(assembly);
 }
 
 export function pieceSubmodel(
@@ -106,7 +110,8 @@ export function standsApart(
   let restMinZ = Number.POSITIVE_INFINITY;
   let restMaxX = Number.NEGATIVE_INFINITY;
   let restMaxZ = Number.NEGATIVE_INFINITY;
-  for (let part = 0; part < assembly.instanceCount; part++) {
+  const parts = partCount(assembly);
+  for (let part = 0; part < parts; part++) {
     const b = part * BOX_FLOATS;
     const x0 = partBoxes[b] ?? 0;
     const z0 = partBoxes[b + 2] ?? 0;
@@ -133,7 +138,8 @@ export function standsApart(
 function widestPart(assembly: ModelAssembly, partBoxes: ArrayLike<number>): number {
   let widest = -1;
   let area = 0;
-  for (let part = 0; part < assembly.instanceCount; part++) {
+  const parts = partCount(assembly);
+  for (let part = 0; part < parts; part++) {
     const b = part * BOX_FLOATS;
     const covered =
       ((partBoxes[b + 3] ?? 0) - (partBoxes[b] ?? 0)) *
@@ -166,7 +172,8 @@ export function pastBase(
   let minZ = baseMinZ;
   let maxX = baseMaxX;
   let maxZ = baseMaxZ;
-  for (let part = 0; part < assembly.instanceCount; part++) {
+  const parts = partCount(assembly);
+  for (let part = 0; part < parts; part++) {
     const b = part * BOX_FLOATS;
     const x0 = partBoxes[b] ?? 0;
     const z0 = partBoxes[b + 2] ?? 0;
