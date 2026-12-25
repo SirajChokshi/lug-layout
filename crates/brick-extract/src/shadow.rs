@@ -258,7 +258,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             return Rc::new(out);
         }
         if let Some(parsed) = self.library.parsed(path) {
-            if parsed.unparsed > 0 {
+            if !parsed.unparsed.is_empty() {
                 report(&mut out, path, Malformation::Unparsed);
             }
             let mut next_ordinal: u32 = 0;

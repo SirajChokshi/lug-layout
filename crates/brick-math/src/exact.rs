@@ -639,3 +639,6 @@ impl ExactAffine {
         self.column(3)
     }
 }
+
+#[cfg(kani)]
+mod proofs;

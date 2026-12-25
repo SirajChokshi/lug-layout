@@ -730,7 +730,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         let mut out = Found::default();
         if depth <= MAX_DEPTH {
             if let Some(parsed) = self.library.parsed(path) {
-                if parsed.unparsed > 0 {
+                if !parsed.unparsed.is_empty() {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;

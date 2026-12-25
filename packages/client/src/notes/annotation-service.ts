@@ -6,6 +6,7 @@ import {
   noteAt,
   rulerSpan,
   withNote,
+  withSettledEnds,
   withReplacedNote,
   withoutNote,
   type LayerTable,
@@ -62,6 +63,7 @@ export interface IAnnotationService extends PlacementFollower {
   onEdit(listener: (change: NoteChange) => void): () => void;
   restore(state: NoteState): void;
   check(contents: NoteContents): ReadonlyArray<Issue>;
+  settled(notes: ReadonlyArray<NoteRecordV2>, world: World): ReadonlyArray<NoteRecordV2>;
   load(contents: NoteContents): ReadonlyArray<Issue>;
 }
 
@@ -210,6 +212,14 @@ export class AnnotationService implements IAnnotationService {
         ? this.referenceIssues(decoded.value, path, index, contents.world)
         : decoded.issues;
     });
+  }
+
+  settled(notes: ReadonlyArray<NoteRecordV2>, world: World): ReadonlyArray<NoteRecordV2> {
+    return withSettledEnds(notes, (end) =>
+      this.unplacedEnd(end, world, []) === null
+        ? { ...end, ref: this.catalog.movedRef(end.ref) ?? end.ref }
+        : null,
+    );
   }
 
   load(contents: NoteContents): ReadonlyArray<Issue> {

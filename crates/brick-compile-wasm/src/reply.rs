@@ -132,6 +132,7 @@ pub enum Reply {
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
+        damaged_lines: Vec<usize>,
         file_colors: Vec<FileColor>,
         instances: usize,
         lsynth: Vec<LsynthGroup>,

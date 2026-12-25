@@ -364,7 +364,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                 path: path.to_string(),
             });
         }
-        if file.unparsed > 0 {
+        if !file.unparsed.is_empty() {
             record(&mut self.malformed, path, Malformation::Unparsed);
         }
         let mut certified = false;
