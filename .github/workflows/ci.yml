@@ -279,6 +279,10 @@ jobs:
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [builds, trains]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/pnpm-install
@@ -305,12 +309,13 @@ jobs:
           restore-keys: held-out-inputs-
       - run: pnpm --filter @brr/engine-wasm build
       - id: held-out
-        name: Run the held-out models through the import worker path and place generated module pairs through the editor
+        name: Run this part of the held-out run, the pinned corpus and generated builds through the import worker path and generated module pairs through the editor, or the generated trains
         run: pnpm --filter @brr/e2e held-out
         env:
+          HELD_OUT_PART: ${{ matrix.part }}
           HELD_OUT_SEED: ${{ inputs.seed }}
           HELD_OUT_SWEEP: ${{ github.event_name == 'schedule' && 'full' || '' }}
-      - if: ${{ !cancelled() && env.SAVE_CACHES == 'true' && steps.held-out.outcome == 'success' && steps.held-out-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && env.SAVE_CACHES == 'true' && matrix.part == 'builds' && steps.held-out.outcome == 'success' && steps.held-out-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -320,7 +325,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (steps.held-out.outcome == 'success' || steps.held-out.outcome == 'failure') }}
         with:
-          name: held-out-report
+          name: held-out-report-${{ matrix.part }}
           path: .cache/held-out/results/*.md
           retention-days: 90
 
