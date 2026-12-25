@@ -635,6 +635,23 @@ const FieldStuds = v.pipe(
   ),
 );
 
+const SiteVec3 = v.pipe(v.tuple([Finite, Finite, Finite]), v.readonly());
+
+export const UnseatableConnectors = v.object({
+  sites: v.array(
+    v.object({
+      male: v.boolean(),
+      origin: SiteVec3,
+      axis: SiteVec3,
+      caps: Count,
+      slide: v.boolean(),
+      group: v.optional(v.string()),
+      sections: v.array(v.object({ code: Count, size: Finite, length: Finite })),
+    }),
+  ),
+});
+export type UnseatableConnectors = v.InferOutput<typeof UnseatableConnectors>;
+
 export const ModelFileCells = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -647,6 +664,7 @@ export const ModelFileCells = v.pipe(
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
     partCells: v.optional(ModelFilePartCells),
+    unseatable: v.optional(UnseatableConnectors),
     fieldStuds: v.optional(FieldStuds, null),
   }),
   v.check(
@@ -2516,6 +2534,19 @@ export const CompilerLayoutFrames = v.strictObject({
 });
 export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
 
+const LduVec3 = v.pipe(v.tuple([Finite, Finite, Finite]), v.readonly());
+
+const FreeConnectorInput = v.strictObject({
+  part: Count,
+  male: v.boolean(),
+  origin: LduVec3,
+  axis: LduVec3,
+  caps: Count,
+  slide: v.boolean(),
+  group: v.exactOptional(v.string()),
+  sections: v.array(v.strictObject({ code: Count, size: Finite, length: Finite })),
+});
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2578,6 +2609,7 @@ export const CompilerRequest = v.variant("op", [
         "for a visibility-only shard: the seat offset the placement shard found, so this shard moves the model into the same frame before it draws the glyph",
       ),
     ),
+    freeConnectors: v.exactOptional(v.array(FreeConnectorInput)),
   }),
 ]);
 export type CompilerRequest = v.InferOutput<typeof CompilerRequest>;
@@ -2801,6 +2833,21 @@ export const CompilerBaked = v.strictObject({
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
   offGridInstances: v.exactOptional(v.array(OffGridInstance)),
+  unseatable: v.exactOptional(
+    v.strictObject({
+      sites: v.array(
+        v.strictObject({
+          male: v.boolean(),
+          origin: SiteVec3,
+          axis: SiteVec3,
+          caps: Count,
+          slide: v.boolean(),
+          group: v.exactOptional(v.string()),
+          sections: v.array(v.strictObject({ code: Count, size: Finite, length: Finite })),
+        }),
+      ),
+    }),
+  ),
   cover: v.strictObject({
     studs: Count,
     coveredStuds: Count,
@@ -3022,6 +3069,36 @@ const SubmodelTree = v.object({
   names: v.array(v.string()),
 });
 
+export const ModelFileUndrawn = v.pipe(
+  v.object({
+    sections: v.string(),
+    names: v.array(v.string()),
+    at: v.array(Count),
+    part: v.array(Count),
+    color: v.array(Integer),
+    matrix: v.array(Finite),
+    transform: v.array(Finite),
+    submodel: v.array(Integer),
+    rest: v.array(v.object({ bounds: Bounds, studs: v.array(Finite) })),
+    lattice: v.nullable(ModelLattice),
+    cover: ModelFileCover,
+  }),
+  v.check(
+    ({ names, at, part, color, matrix, transform, submodel, rest }) =>
+      rest.length === names.length &&
+      rest.every((shape) => shape.studs.length % MATRIX_FLOATS === 0) &&
+      part.length === at.length &&
+      color.length === at.length &&
+      submodel.length === at.length &&
+      matrix.length === at.length * MATRIX_FLOATS &&
+      transform.length === at.length * MATRIX_FLOATS &&
+      part.every((index) => index < names.length) &&
+      at.every((index, k) => k === 0 || index > (at[k - 1] ?? -1)),
+    "undrawn instance columns must match and rise",
+  ),
+);
+export type ModelFileUndrawn = v.InferOutput<typeof ModelFileUndrawn>;
+
 export const ModelFile = v.pipe(
   v.object({
     name: v.string(),
@@ -3049,6 +3126,8 @@ export const ModelFile = v.pipe(
         }),
       ),
     ),
+    undrawnSource: v.optional(v.string()),
+    undrawn: v.optional(ModelFileUndrawn),
     instances: v.object({
       part: v.array(Count),
       color: v.array(Integer),
@@ -3071,15 +3150,16 @@ export const ModelFile = v.pipe(
     ({ instances, submodels }) => submodelTreeFits(submodels, instances.part.length),
     "model sub-model tree is inconsistent",
   ),
-  v.check(
-    ({ instances, submodels, authoredIdentification }) =>
+  v.check(({ instances, submodels, authoredIdentification, undrawn }) => {
+    const published = instances.part.length + (undrawn?.at.length ?? 0);
+    return (
       authoredIdentification === undefined ||
       ([authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
-        authoredLinesFit(lines, instances.part.length, submodels.parent.length),
+        authoredLinesFit(lines, published, submodels.parent.length),
       ) &&
-        carriedPartsFit(authoredIdentification.carried, instances.part.length)),
-    "authored identification names an instance or placement the model doesn't have",
-  ),
+        carriedPartsFit(authoredIdentification.carried, published))
+    );
+  }, "authored identification names an instance or placement the model doesn't have"),
   v.check(
     ({ parts, shapes }) =>
       shapes.length === parts.length && shapes.every((shape, i) => shape.id === parts[i]),
@@ -3234,6 +3314,7 @@ export const PaletteModel = v.strictObject({
   retrieved: v.string(),
   notDrawn: v.optional(v.array(v.strictObject({ section: v.string(), reason: v.string() }))),
   set: v.optional(v.strictObject(ModelSet.entries)),
+  identifyAuthored: v.optional(v.literal(true)),
 });
 export type PaletteModel = v.InferOutput<typeof PaletteModel>;
 

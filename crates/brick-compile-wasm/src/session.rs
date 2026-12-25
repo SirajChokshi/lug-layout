@@ -55,11 +55,11 @@ use crate::frame::{respond, split, Body, Request};
 use crate::layout_file::layout_file;
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, Unseatable,
 };
 use crate::request::{
-    colour_table, FlexibleDonorsInput, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range,
-    RationalInput, RecordedIdentificationInput, VehicleInputs,
+    colour_table, FlexibleDonorsInput, FreeConnector, GlyphInputs, InlineCheck, KeptAuthored,
+    Operation, Range, RationalInput, RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
 use crate::wire;
@@ -109,6 +109,7 @@ struct BakeInputs<'a> {
     glyph: bool,
     piece: Option<Vec<bool>>,
     seat_offset: Option<[f64; 2]>,
+    free_connectors: &'a [FreeConnector],
     framed_by_origin: bool,
     file_colours: Vec<FileColour>,
 }
@@ -383,6 +384,7 @@ impl Session {
                 recorded_identification,
                 glyph,
                 seat_offset,
+                free_connectors,
             } => {
                 let source = request.text(wire::segment::SOURCE)?;
                 let mask = request.segment(wire::segment::DRAWN)?;
@@ -446,6 +448,7 @@ impl Session {
                     glyph: *glyph,
                     piece,
                     seat_offset: *seat_offset,
+                    free_connectors,
                     framed_by_origin,
                     file_colours,
                 };
@@ -1111,6 +1114,7 @@ fn bake_drawn(
             lattice_reason: None,
             off_grid_instances: Vec::new(),
             seat_refusals: Vec::new(),
+            unseatable: Unseatable::default(),
             cover: Cover::from(&cover),
             vehicles: None,
             vehicle_issue: None,
@@ -1190,6 +1194,11 @@ fn bake_drawn(
             .collect(),
         None => drawn_faces,
     };
+    let unseatable = Unseatable::from(&faces.connector_sites(
+        inputs.free_connectors,
+        geometry,
+        inputs.piece.as_deref(),
+    ));
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
         Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
@@ -1214,6 +1223,7 @@ fn bake_drawn(
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,
+        unseatable,
         cover: Cover::from(&cover),
         vehicles,
         vehicle_issue,

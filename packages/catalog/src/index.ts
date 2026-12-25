@@ -46,6 +46,7 @@ export type {
   MeshArrays,
   ModelBundle,
   ModelRecord,
+  UndrawnParts,
   ModelCells,
   InstanceFooting,
   ModelPartCells,
@@ -60,6 +61,7 @@ export type {
   PartModel,
   PartVehicle,
   StudPrimitiveAsset,
+  UnseatableConnectors,
 } from "./part-bundle.ts";
 export {
   ASSET_FETCHER,

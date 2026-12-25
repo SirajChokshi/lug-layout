@@ -56,7 +56,7 @@ const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
-    worlds: Vec<Option<BodyWorld>>,
+    pub(crate) worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
     #[cfg(test)]
     rows: Vec<MateRow>,
@@ -476,6 +476,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
                 from,
                 to,
                 radius,
+                whole_parts: false,
             }),
             _ => return None,
         };
@@ -487,6 +488,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
             male: gender == 0,
             engaged,
             whole: false,
+            slanted: None,
         });
     }
     Some(())
@@ -512,7 +514,11 @@ impl State {
         let VolumeWorlds {
             worlds, classes, ..
         } = &mut self.volumes;
-        let world = Some(BodyWorld::default());
+        let mut fresh = BodyWorld::default();
+        if let Some(solids) = &self.solids {
+            fresh.share_solids(solids.clone());
+        }
+        let world = Some(fresh);
         match worlds.iter().position(Option::is_none) {
             Some(free) => {
                 worlds[free] = world;
@@ -641,6 +647,22 @@ impl State {
         };
         match world.add(owner, key, pose, item) {
             Ok(row) => row as i32,
+            Err(error) => report(&mut self.out, error),
+        }
+    }
+
+    pub fn volumes_recheck(&mut self, handle: u32, owner: i32) -> i32 {
+        let Some(world) = self.volume_world(handle) else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        let mut neighbours = Vec::new();
+        match world.recheck_neighbours(owner, &mut neighbours) {
+            Ok(()) => {
+                self.out.clear();
+                self.out
+                    .extend(neighbours.iter().map(|&neighbour| neighbour as u32));
+                self.out.len() as i32
+            }
             Err(error) => report(&mut self.out, error),
         }
     }

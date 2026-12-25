@@ -26,7 +26,7 @@ export const AXIS_POS_Z = COMPILER_WIRE.axis.posZ;
 export const AXIS_NEG_Z = COMPILER_WIRE.axis.negZ;
 export const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 export const VECTOR_FLOATS = 3;
-const LAST_SECTION_CODE = COMPILER_WIRE.section.sphere;
+const LAST_SECTION_CODE = COMPILER_WIRE.section.box;
 
 export function axisDimension(code: number): number {
   return (code >> 1) % VECTOR_FLOATS;

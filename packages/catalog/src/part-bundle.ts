@@ -7,6 +7,7 @@ import type {
 } from "./connector-records.ts";
 import {
   BundleLod,
+  type UnseatableConnectors,
   type BundleIndex,
   type BundleManifest,
   type AuthoredIdentification,
@@ -98,6 +99,29 @@ export interface ModelRecord {
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
   readonly identification: AuthoredIdentification | null;
+  readonly undrawnSource: string | null;
+  readonly undrawn: UndrawnParts | null;
+}
+
+export interface UndrawnParts {
+  readonly sections: string;
+  readonly names: ReadonlyArray<string>;
+  readonly at: Uint32Array;
+  readonly part: Uint16Array;
+  readonly ldrawColor: Uint32Array;
+  readonly matrices: Float32Array;
+  readonly partTransforms: Float64Array;
+  readonly submodel: Int32Array;
+  readonly rest: ReadonlyArray<UndrawnRest>;
+  readonly lattice: PartModelLattice | null;
+  readonly studCover: ModelStudCover;
+  readonly cells: ModelCells | null;
+}
+
+export interface UndrawnRest {
+  readonly boundsMin: Vec3;
+  readonly boundsMax: Vec3;
+  readonly studMatrices: Float32Array;
 }
 
 export type FetchPriority = "high" | "low";
@@ -130,7 +154,7 @@ export interface PartModelLattice {
 
 export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
 
-export { EMPTY_COLUMN } from "@brr/schema/bundle";
+export { EMPTY_COLUMN, type UnseatableConnectors } from "@brr/schema/bundle";
 
 export type { ModelPartCells } from "./model-part-cells.ts";
 
@@ -148,6 +172,7 @@ export interface ModelCells {
   readonly footing: InstanceFooting;
   readonly partCells: ModelPartCells | null;
   readonly fieldStuds: readonly [number, number] | null;
+  readonly unseatable?: UnseatableConnectors;
 }
 
 export interface InstanceFooting {

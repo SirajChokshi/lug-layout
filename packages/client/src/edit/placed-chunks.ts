@@ -2,6 +2,7 @@ import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
+  type LayoutKernel,
   BOX_MIN_X,
   BOX_MIN_Z,
   BOX_STRIDE,
@@ -51,6 +52,7 @@ import { BOX_FLOATS, writeLocalBox, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
 import type { TopsListener } from "../layout/kernel-roads.ts";
 import {
@@ -1455,7 +1457,11 @@ export class PlacedChunks {
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
   private readonly overEdges = new Float64Array(BOX_STRIDE);
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
-  private readonly planShapes = new PlanShapes();
+  private readonly planShapes: PlanShapes;
+
+  useLayoutKernel(kernel: LayoutKernel): void {
+    this.planShapes.useKernel(kernel);
+  }
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private nextOrder = 0;
@@ -1509,8 +1515,11 @@ export class PlacedChunks {
     private readonly backend: ISceneBackend,
     plan: IPlanSceneBackend,
     private readonly carriedTrack: CarriedTrackSource = NO_CARRIED_TRACK,
+    kernel: LayoutKernel | null = null,
+    prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
   ) {
     this.planChunks = new PlanChunks(plan);
+    this.planShapes = new PlanShapes(kernel, prebuilt);
   }
 
   private farModelOf(placeable: Placeable): number | null {
@@ -1638,6 +1647,10 @@ export class PlacedChunks {
       added.push(entry);
     }
     return { added, removed, report: this.rebuild(touched) };
+  }
+
+  forgetShapes(id: string): void {
+    this.planShapes.forget(id);
   }
 
   replacePlaceable(previous: Placeable, next: Placeable): ViewUpdate {

@@ -1318,6 +1318,43 @@ it("holds back every close while a model's studs are still being checked, says h
   expect(checked.closures.length).toBeGreaterThanOrEqual(2);
 });
 
+function tablesSplitAt(seamLdu: number) {
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -4000, minZ: -4000, maxX: seamLdu, maxZ: 4000 });
+  plans.drawTable({ minX: seamLdu, minZ: -4000, maxX: 4000, maxZ: 4000 });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], drawing);
+  plans.apply(delta);
+  return { plans, planId };
+}
+
+it("keeps the loop preview across a table seam drawn across its closure", async () => {
+  const layout = (await openOval())();
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const [offer] = layout.closer.closures();
+  if (!offer) throw new Error("the open oval offers nothing to close");
+  layout.closer.preview(offer.key);
+  const clear = layout.ghost()?.instances.count;
+  const seam = -80;
+  const { plans, planId } = tablesSplitAt(seam);
+  layout.aimTables(plans.tableRegions());
+  const crossed = layout.ghost()?.instances.count;
+  const committed = layout.loopPlan(offer.key);
+  plans.removePlan(planId);
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], drawing);
+  plans.apply(delta);
+  layout.aimTables(plans.tableRegions());
+  const restored = layout.ghost()?.instances.count;
+
+  expect({ clear, crossed, committed: committed === null, restored }).toEqual({
+    clear: offer.moves.length,
+    crossed: offer.moves.length,
+    committed: false,
+    restored: offer.moves.length,
+  });
+});
+
 it("drops its offers and the preview while the ends change, offers again once a rescan finds the same ends, previewing the same pair, and drops the preview of a pair it closed", async () => {
   const layout = (await openOval())();
   layout.closer.advance(Number.POSITIVE_INFINITY);
@@ -1654,7 +1691,12 @@ function blockSeen(block: TrackBlock | null | undefined) {
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
   const history = new EditHistory(new World());
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {
     const placeable = refs[refId];
