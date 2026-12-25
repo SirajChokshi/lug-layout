@@ -48,7 +48,7 @@ The solver can't unroll these, so native tests compare them with a slow, direct 
 | `tile_exactly`, in `tiling.rs` | Trying every tile | Every region up to 4 by 4, with four sets of tiles |
 | Which models are held, in `support.rs` | A full walk from the ground | 4,000 random batches of edits |
 | What a part rests on, whether it tips and the levels proposed, `brick-layout/tests/rest.rs` | Its centre of mass inside a triangle of touching corners, over every pair of cells | 12,000 random placements. Levels are checked as for studs |
-| The way up a tipped part takes, `brick-layout/tests/tip.rs` | Counting joins at every origin of all 24 orientations | 400 random placements |
+| The way up a tipped part takes, `brick-layout/tests/tip.rs` | Counting joins at every origin of all 24 orientations | 400 random placements. Which of several equally good ways up is taken isn't checked |
 | Track joints, open ends, seams and proposals, `brick-track/tests/network.rs` | Counting every end in the world | 2,400 random worlds, edited between questions |
 | Which outline blocks a track piece, `brick-track/tests/closure.rs` | The area it shares with every outline | 6,000 random pieces |
 | Runs that close a gap, `brick-track/tests/closure.rs` | Trying every run of up to seven pieces | 500 random scenes with obstacles, and 40 with longer runs compared by piece count |

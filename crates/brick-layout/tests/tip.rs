@@ -199,14 +199,17 @@ fn a_held_part_tips_to_the_orientation_that_takes_the_most_connectors() {
                 continue;
             };
             assert_eq!(found as usize, most, "scene {seed}");
-            let ties = || {
-                let tied = Orientation::ALL.into_iter().zip(joins);
-                tied.filter(|&(_, joins)| joins == most).map(|(o, _)| o)
-            };
-            let stays = ties().find(|&other| upright(other));
-            assert_eq!(Some(orientation), stays.or(ties().next()), "scene {seed}");
+            let best: Vec<Orientation> = Orientation::ALL
+                .into_iter()
+                .zip(joins)
+                .filter(|&(_, joins)| joins == most)
+                .map(|(orientation, _)| orientation)
+                .collect();
+            let stays = best.iter().any(|&other| upright(other));
+            assert!(best.contains(&orientation), "scene {seed}");
+            assert_eq!(upright(orientation), stays, "scene {seed}");
             deep += usize::from(most > 1);
-            kept_upright += usize::from(stays.is_some());
+            kept_upright += usize::from(stays);
         }
     }
     assert!(
