@@ -309,8 +309,9 @@ function Editor({
           type="button"
           disabled={
             snapshot.busy ||
-            snapshot.models.find((m) => m.sha256 === view.sha256)?.sources[view.vehicle] ===
-              "detected"
+            (!snapshot.dirty &&
+              snapshot.models.find((m) => m.sha256 === view.sha256)?.sources[view.vehicle] ===
+                "detected")
           }
           onClick={() => void gear.reset()}
         >
