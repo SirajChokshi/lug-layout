@@ -54,6 +54,7 @@ import type {
 import type { PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
 import type { ShellMode } from "./shell-mode.ts";
+import type { ViewMode } from "../camera/view-camera.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import type { SmartSkip } from "../edit/track-drag.ts";
@@ -1096,7 +1097,7 @@ function stillWaitingFor(snapshot: EditorSnapshot): string | null {
   }
 }
 
-function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
+function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode): HintView {
   if (snapshot.status === "loading") {
     return { tone: "idle", title: "Loading…", detail: stillWaitingFor(snapshot), hints: [] };
   }
@@ -1352,7 +1353,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             ? [
                 gesture("Click", "select"),
                 gesture("Drag", "box-select"),
-                gesture("Right-drag", "orbit"),
+                gesture("Right-drag", viewMode === "plan" ? "pan" : "orbit"),
                 key("paste", "paste"),
                 key("open-palette", "find a part"),
                 key("draw-track", "draw track"),
@@ -1403,11 +1404,12 @@ export function toolHints(
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
   shellMode: ShellMode = "build",
+  viewMode: ViewMode = "orbit",
 ): ToolHintView {
   const hinted =
     play?.status === "running" && snapshot.status === "ready"
       ? playView(play)
-      : view(snapshot, shellMode);
+      : view(snapshot, shellMode, viewMode);
   return {
     ...UNSPOKEN,
     ...hinted,

@@ -829,6 +829,7 @@ function EditorShell({
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              camera={camera}
               onTryAgain={() => editor.retryStart()}
             />
           )}
