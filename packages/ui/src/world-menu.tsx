@@ -31,9 +31,25 @@ function settledOutcome(view: ModelImportView): ReportedOutcome | null {
   return running || view.replaced !== undefined ? null : (view.outcome ?? null);
 }
 
+const KEPT_OFF_GRID = "Kept as authored, off the stud grid: ";
+
+function keptOffGridNote(reason: string | null): string | null {
+  if (reason === null || !reason.startsWith(KEPT_OFF_GRID)) return null;
+  const end = reason.indexOf(". Left out: ");
+  return end < 0 ? reason : reason.slice(0, end + 1);
+}
+
 function ImportLine({ view }: { readonly view: ModelImportView }) {
   const outcome = settledOutcome(view);
-  if (outcome !== null) return <DocumentOutcome reported={outcome} onRetry={null} />;
+  if (outcome !== null) {
+    const kept = keptOffGridNote(view.reason);
+    return (
+      <>
+        <DocumentOutcome reported={outcome} onRetry={null} />
+        {kept !== null && <p className="world-warning">{kept}</p>}
+      </>
+    );
+  }
   return (
     <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
       {modelImportText(view)}

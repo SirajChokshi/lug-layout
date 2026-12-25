@@ -504,11 +504,6 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     definitions
 }
 
-fn parse_placed(rest: &[&str]) -> Option<Line> {
-    parse_subfile(rest)
-        .filter(|line| matches!(line, Line::Subfile { matrix, .. } if !non_finite(&matrix.m)))
-}
-
 fn parse_subfile(rest: &[&str]) -> Option<Line> {
     let color = parse_color(rest.first()?)?;
     let numbers = parse_numbers::<SUBFILE_NUMBER_COUNT>(&rest[1..])?;
@@ -528,6 +523,11 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
 
 const SUBFILE_COLOR_TOKEN: usize = 1;
 const SUBFILE_REFERENCE_TOKEN: usize = 1 + 1 + SUBFILE_NUMBER_COUNT;
+
+fn parse_placed(rest: &[&str]) -> Option<Line> {
+    parse_subfile(rest)
+        .filter(|line| matches!(line, Line::Subfile { matrix, .. } if !non_finite(&matrix.m)))
+}
 
 fn token_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
