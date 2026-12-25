@@ -8,6 +8,7 @@ import {
   EDGE_LINE,
   EDGE_TO,
 } from "./plan-table-edges.ts";
+import type { TrackOutline } from "./track-outline.ts";
 import { PIECES_PER_CUT, RECT_STRIDE, growTo, subtractCut } from "./rect-cut.ts";
 
 const CERTIFIED_MAGNITUDE = 2 ** 1021;
@@ -234,6 +235,7 @@ function clipUncovered(
   piece: number,
   tables: Float64Array,
   clip: Float64Array,
+  outline: TrackOutline | null,
 ): boolean {
   const pMinX = pieces[piece] ?? NaN;
   const pMinZ = pieces[piece + 1] ?? NaN;
@@ -250,6 +252,7 @@ function clipUncovered(
     clip[1] = minZ;
     clip[2] = maxX;
     clip[3] = maxZ;
+    if (outline !== null && !outline.meetsOpenRect(clip, 0)) continue;
     if (!clipDisksCover(reach, clip)) return true;
   }
   return false;
@@ -290,6 +293,7 @@ function reachFailsExact(
   surfaces: ReadonlyArray<LduRect>,
   rects: Float64Array,
   count: number,
+  outline: TrackOutline | null,
 ): boolean {
   const values = [...rects.subarray(0, count * RECT_STRIDE), ...reach.free, reach.limitLdu];
   for (const s of surfaces) values.push(s.minX, s.minZ, s.maxX, s.maxZ);
@@ -311,7 +315,9 @@ function reachFailsExact(
       for (const table of tables) {
         if (!exactOverlap(piece, table)) continue;
         const clip = exactClip(piece, table);
-        if (hasArea(clip) && !disksCover(clip, centres, radius)) return true;
+        if (!hasArea(clip)) continue;
+        if (outline !== null && !outline.meetsExactRect(clip, frame.shift)) continue;
+        if (!disksCover(clip, centres, radius)) return true;
       }
     }
   }
@@ -325,8 +331,9 @@ export function reachFails(
   rects: Float64Array,
   count: number,
   scratch: ReachScratch,
+  outline: TrackOutline | null = null,
 ): boolean {
-  if (!reach.certified) return reachFailsExact(reach, surfaces, rects, count);
+  if (!reach.certified) return reachFailsExact(reach, surfaces, rects, count, outline);
   const strips = reach.strips;
   for (let r = 0; r < count; r++) {
     let current = growTo(scratch.pieces, RECT_STRIDE);
@@ -347,7 +354,8 @@ export function reachFails(
     scratch.pieces = current;
     scratch.spare = next;
     for (let p = 0; p < left; p++) {
-      if (clipUncovered(reach, current, p * RECT_STRIDE, tables, scratch.clip)) return true;
+      if (clipUncovered(reach, current, p * RECT_STRIDE, tables, scratch.clip, outline))
+        return true;
     }
   }
   return false;
