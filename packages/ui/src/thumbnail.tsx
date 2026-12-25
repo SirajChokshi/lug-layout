@@ -28,14 +28,27 @@ function useScrolledIntoView(node: HTMLElement | null): boolean {
   return seen;
 }
 
+function useDrawn(thumbnails: IPaletteThumbnails | null): PaletteThumbnailsView {
+  return useSyncExternalStore(
+    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
+    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
+  );
+}
+
+export function useThumbnailUrl({ id, thumbnail }: Thumbnailed): string | null {
+  const thumbnails = useContext(ThumbnailsContext);
+  const drawn = useDrawn(thumbnails);
+  useEffect(() => {
+    if (thumbnail === null) thumbnails?.request(id);
+  }, [thumbnails, id, thumbnail]);
+  return thumbnail ?? drawn.urls.get(id) ?? null;
+}
+
 function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined }) {
   const thumbnails = useContext(ThumbnailsContext);
   const [node, setNode] = useState<HTMLElement | null>(null);
   const seen = useScrolledIntoView(node);
-  const drawn = useSyncExternalStore(
-    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
-    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
-  );
+  const drawn = useDrawn(thumbnails);
   const id = item?.id;
   useEffect(() => {
     if (seen && id !== undefined) thumbnails?.request(id);

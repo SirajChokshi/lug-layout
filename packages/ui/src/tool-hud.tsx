@@ -22,7 +22,7 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
-import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
+import { ThumbnailsContext, useThumbnailUrl } from "./thumbnail.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
@@ -144,10 +144,15 @@ function shapeStyle({ footprint, color }: HotbarSlotView): CSSProperties {
   return color === null ? size : { ...size, background: color };
 }
 
+function SlotThumbnail({ slot }: { readonly slot: HotbarSlotView }) {
+  const url = useThumbnailUrl({ id: slot.pick, thumbnail: slot.thumbnail });
+  if (url === null) return <span className="hotbar-shape" style={shapeStyle(slot)} />;
+  return <img className="palette-thumb" src={url} alt="" data-thumb={slot.pick} />;
+}
+
 function SlotPicture({ slot }: { readonly slot: HotbarSlotView }) {
   if (slot.sketch !== null) return <img className="hotbar-sketch" src={slot.sketch} alt="" />;
-  if (slot.pictured) return <Thumbnail item={{ id: slot.pick, thumbnail: null }} />;
-  return <span className="hotbar-shape" style={shapeStyle(slot)} />;
+  return <SlotThumbnail slot={slot} />;
 }
 
 function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonProps) {

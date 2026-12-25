@@ -88,7 +88,7 @@ describe("hotbar view", () => {
         footprint: { studsWide: 32, studsDeep: 32, sizeLabel: "32×32", wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
         sketch: null,
-        pictured: false,
+        thumbnail: null,
         pinned: true,
         pinnable: true,
       },
@@ -107,7 +107,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
-        pictured: true,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
@@ -126,7 +126,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
-        pictured: true,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
@@ -145,51 +145,62 @@ describe("hotbar view", () => {
         },
         color: GREEN.rgb,
         sketch: null,
-        pictured: false,
+        thumbnail: null,
         pinned: false,
         pinnable: true,
       },
     ]);
   });
 
-  it("shows a track blueprint's plan sketch in its slot, and keeps a set's footprint in its slot though the set has a rendered thumbnail", () => {
+  it("shows a track blueprint's plan sketch in its slot, gives a set's slot the picture its library row shows, and leaves the picture of a slot whose item has none in the bundle to be drawn, keeping the footprint for the wait", () => {
     const hotbar = [
       { item: BLUEPRINT.id, pick: BLUEPRINT.id },
       { item: PICTURED_SET.id, pick: PICTURED_SET.id },
+      { item: IMPORTED.id, pick: IMPORTED.id },
+      { item: "ldraw:3470@2", pick: TREE.id },
     ].reduce(hotbarWith, EMPTY_HOTBAR);
 
     expect(
-      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET]).map(({ item, sketch, footprint }) => ({
-        item,
-        sketch,
-        footprint: footprint !== null,
-      })),
+      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET, IMPORTED, TREE]).map(
+        ({ pick, sketch, thumbnail, footprint }) => ({
+          pick,
+          sketch,
+          thumbnail,
+          footprint: footprint !== null,
+        }),
+      ),
     ).toEqual([
-      { item: BLUEPRINT.id, sketch: SKETCH, footprint: true },
-      { item: PICTURED_SET.id, sketch: null, footprint: true },
+      { pick: BLUEPRINT.id, sketch: SKETCH, thumbnail: null, footprint: true },
+      {
+        pick: PICTURED_SET.id,
+        sketch: null,
+        thumbnail: PICTURED_SET.thumbnail,
+        footprint: true,
+      },
+      { pick: IMPORTED.id, sketch: null, thumbnail: null, footprint: true },
+      { pick: TREE.id, sketch: null, thumbnail: null, footprint: true },
     ]);
   });
 
-  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, and a 120 × 88 imported model, whose slot draws its picture, leave a 32 × 32 plate's shape the size it is without them, and a set of the same size, which draws its shape, shrinks it to 32/120", () => {
+  it("scales the footprint shapes that stand in for pictures only against slots that can draw one, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 set or imported model shrinks it to 32/120", () => {
     const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
     const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
     const withLargeYard = hotbarWith(plateOnly, { item: LARGE_YARD.id, pick: LARGE_YARD.id });
     const withLargeSet = hotbarWith(plateOnly, { item: LARGE_SET.id, pick: LARGE_SET.id });
     const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
       views.find(({ item }) => item === PLATE.id)?.footprint;
-
-    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
-      plateShape(hotbarView(plateOnly, [PLATE])),
-    );
-    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual(
-      plateShape(hotbarView(plateOnly, [PLATE])),
-    );
-    expect(plateShape(hotbarView(withLargeSet, [PLATE, LARGE_SET]))).toEqual({
+    const shrunk = {
       studsWide: 32,
       studsDeep: 32,
       sizeLabel: "32×32",
       wideShare: 32 / 120,
       deepShare: 32 / 120,
-    });
+    };
+
+    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
+      plateShape(hotbarView(plateOnly, [PLATE])),
+    );
+    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual(shrunk);
+    expect(plateShape(hotbarView(withLargeSet, [PLATE, LARGE_SET]))).toEqual(shrunk);
   });
 });
