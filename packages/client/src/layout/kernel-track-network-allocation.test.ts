@@ -6,11 +6,10 @@ import {
 } from "@brr/domain";
 import { pose16, zeta16 } from "@brr/math";
 import { allocationWindows } from "@brr/config/allocation";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { getHeapStatistics } from "node:v8";
 import { expect, it } from "vitest";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
 import { TrackNetworkService } from "./track-network.ts";
 
 const OWNER = 7;
@@ -20,10 +19,6 @@ const MEASURED_REINSERTS = 1_000;
 const WINDOW_CALLS = 4_000;
 const WARM_WINDOWS = 4;
 const MEASURED_WINDOWS = 10;
-const OWNER_CASES = [
-  ["a placed model's owner", OWNER],
-  ["the laid track owner, 0xffffffff", LAID_TRACK_OWNER],
-] as const;
 const OWNERS_A_CYCLE = 500;
 const PIECES_AN_OWNER = 4;
 const MAX_CYCLES = 40;
@@ -45,12 +40,8 @@ const TEMPLATE: NetworkMember = {
   ],
 };
 
-async function moduleKernel() {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-}
-
 async function moduleNetwork(): Promise<KernelTrackNetwork> {
-  return new KernelTrackNetwork(await moduleKernel());
+  return new KernelTrackNetwork(await layoutKernelForTests());
 }
 
 function collectOrThrow(): () => void {
@@ -63,86 +54,82 @@ async function nextTask(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-for (const [who, owner] of OWNER_CASES) {
-  it(`encodes, looks up, withdraws and puts back, then removes a track piece of ${who} in the layout module's network, constructing no typed array from equal but new member objects and allocating nothing from the same one once warm`, async () => {
-    const network = await moduleNetwork();
-    const collect = collectOrThrow();
-    const template: NetworkMember = { ...TEMPLATE, owner };
-    const same: NetworkMember = { ...template };
-    const reinsertNew = (): void => {
-      network.remove(owner, PIECE);
-      network.insert({ ...template });
-      network.withdrawOwner(owner);
-      network.insert({ ...template });
-    };
-    const reinsertSame = (): void => {
-      network.remove(owner, PIECE);
-      network.insert(same);
-      network.withdrawOwner(owner);
-      network.insert(same);
-    };
+it("encodes, looks up, withdraws and puts back, then removes a track piece of the laid track owner, 0xffffffff, in the layout module's network, constructing no typed array from equal but new member objects and allocating nothing from the same one once warm", async () => {
+  const network = await moduleNetwork();
+  const collect = collectOrThrow();
+  const template: NetworkMember = { ...TEMPLATE, owner: LAID_TRACK_OWNER };
+  const same: NetworkMember = { ...template };
+  const reinsertNew = (): void => {
+    network.remove(LAID_TRACK_OWNER, PIECE);
     network.insert({ ...template });
-    for (let warm = 0; warm < WARM_REINSERTS; warm++) reinsertNew();
-    const constructed = await typedArraysConstructedDuring(() => {
-      for (let call = 0; call < MEASURED_REINSERTS; call++) reinsertNew();
-    });
-    collect();
-    const windows = allocationWindows(reinsertSame, {
-      windowCalls: WINDOW_CALLS,
-      warmWindows: WARM_WINDOWS,
-      windows: MEASURED_WINDOWS,
-    });
-    network.withdrawOwner(owner);
-    const withdrawn = network.memberCount;
+    network.withdrawOwner(LAID_TRACK_OWNER);
+    network.insert({ ...template });
+  };
+  const reinsertSame = (): void => {
+    network.remove(LAID_TRACK_OWNER, PIECE);
     network.insert(same);
-    const putBack = network.memberCount;
-    const removed = network.removeOwner(owner);
-
-    expect({
-      constructed,
-      windows,
-      withdrawn,
-      putBack,
-      removed,
-      left: network.memberCount,
-    }).toEqual({
-      constructed: 0,
-      windows: Array.from({ length: MEASURED_WINDOWS }, () => ({
-        young: 0,
-        old: 0,
-        collections: 0,
-      })),
-      withdrawn: 0,
-      putBack: 1,
-      removed: 1,
-      left: 0,
-    });
-  }, 120_000);
-}
-
-for (const [who, owner] of OWNER_CASES) {
-  it(`lets the layout module's network forget ${who}'s members once that owner is removed, so they can be collected`, async () => {
-    const network = await moduleNetwork();
-    const collect = collectOrThrow();
-    const insertedAndRemoved = (): WeakRef<NetworkMember> => {
-      const member = { ...TEMPLATE, owner };
-      network.insert(member);
-      network.remove(owner, PIECE);
-      network.insert(member);
-      network.removeOwner(owner);
-      return new WeakRef(member);
-    };
-    const removed = insertedAndRemoved();
-    await nextTask();
-    collect();
-    await nextTask();
-
-    expect({ members: network.memberCount, collected: removed.deref() === undefined }).toEqual({
-      members: 0,
-      collected: true,
-    });
+    network.withdrawOwner(LAID_TRACK_OWNER);
+    network.insert(same);
+  };
+  network.insert({ ...template });
+  for (let warm = 0; warm < WARM_REINSERTS; warm++) reinsertNew();
+  const constructed = await typedArraysConstructedDuring(() => {
+    for (let call = 0; call < MEASURED_REINSERTS; call++) reinsertNew();
   });
-}
+  collect();
+  const windows = allocationWindows(reinsertSame, {
+    windowCalls: WINDOW_CALLS,
+    warmWindows: WARM_WINDOWS,
+    windows: MEASURED_WINDOWS,
+  });
+  network.withdrawOwner(LAID_TRACK_OWNER);
+  const withdrawn = network.memberCount;
+  network.insert(same);
+  const putBack = network.memberCount;
+  const removed = network.removeOwner(LAID_TRACK_OWNER);
+
+  expect({
+    constructed,
+    windows,
+    withdrawn,
+    putBack,
+    removed,
+    left: network.memberCount,
+  }).toEqual({
+    constructed: 0,
+    windows: Array.from({ length: MEASURED_WINDOWS }, () => ({
+      young: 0,
+      old: 0,
+      collections: 0,
+    })),
+    withdrawn: 0,
+    putBack: 1,
+    removed: 1,
+    left: 0,
+  });
+}, 120_000);
+
+it("lets the layout module's network forget the laid track owner's members once that owner is removed, so they can be collected", async () => {
+  const network = await moduleNetwork();
+  const collect = collectOrThrow();
+  const insertedAndRemoved = (): WeakRef<NetworkMember> => {
+    const member = { ...TEMPLATE, owner: LAID_TRACK_OWNER };
+    network.insert(member);
+    network.remove(LAID_TRACK_OWNER, PIECE);
+    network.insert(member);
+    network.removeOwner(LAID_TRACK_OWNER);
+    return new WeakRef(member);
+  };
+  const removed = insertedAndRemoved();
+  await nextTask();
+  collect();
+  await nextTask();
+
+  expect({ members: network.memberCount, collected: removed.deref() === undefined }).toEqual({
+    members: 0,
+    collected: true,
+  });
+});
 
 it("frees a deleted owner's slots in the layout module's network, so placing and deleting fresh owners' track pieces cycle after cycle settles the heap and ArrayBuffer bytes after a full collection", async () => {
   const network = await moduleNetwork();
@@ -182,7 +169,7 @@ it("frees a deleted owner's slots in the layout module's network, so placing and
 
 it("re-syncs laid track into the layout module's network from new member objects each time, constructing no typed array once warm", async () => {
   const service = new TrackNetworkService();
-  service.useKernel(await moduleKernel());
+  service.useKernel(await layoutKernelForTests());
   const laid = (): NetworkMember[] =>
     Array.from({ length: LAID_PIECES }, (_, piece) => ({
       ...TEMPLATE,

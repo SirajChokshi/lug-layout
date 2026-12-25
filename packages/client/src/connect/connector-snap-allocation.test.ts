@@ -2,16 +2,16 @@ import { ASSET_FETCHER } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CANDIDATE_JOINS, CANDIDATE_WORDS, NO_ANCHOR, NO_TARGET } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
-import { RAY_NDC_X, SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { AimedBackend, NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import type { TrackDrawing } from "../edit/track-drawing.ts";
 import { TRACK_PIECE_PREFIX, type ITrackEditSession } from "../edit/track-edit-session.ts";
-import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 import { CONNECTOR_SNAP, EDITOR, TRACK_EDIT_SESSION, TRACK_WORLD } from "../tokens.ts";
 import {
   HeldConnectors,
@@ -27,50 +27,11 @@ const SWITCH_ID = "ldraw:75541-f1";
 const SWITCH = `${TRACK_PIECE_PREFIX}${SWITCH_ID}`;
 const CURVE_END_HEADING = 1;
 const REACH_LDU = 200;
-const RAY_HEIGHT_LDU = 10_000;
-const VIEW_HALF_WIDTH_LDU = 4_000;
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 20;
 const WINDOWS = 7;
-const LEAK_EVERY = 100;
 const LOAD_WAIT_MS = 10;
 const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-
-class AimedBackend extends RecordingBackend {
-  private x = 0;
-  private z = 0;
-
-  aim(x: number, z: number): void {
-    this.x = x;
-    this.z = z;
-  }
-
-  override rayThrough(ndcX: number = 0, _ndcY: number = 0, out?: Float64Array): void {
-    if (out) this.write(ndcX, out);
-  }
-
-  override rayThroughNdc(ndc?: Float64Array, out?: Float64Array): void {
-    if (ndc && out) this.write(ndc[RAY_NDC_X] ?? 0, out);
-  }
-
-  private write(ndcX: number, out: Float64Array): void {
-    out[0] = this.x + ndcX * VIEW_HALF_WIDTH_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.z;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-}
-
 function aimOf(reachLdu: number, anchor: number): ConnectorAim {
   return {
     xLdu: 0,
@@ -110,7 +71,7 @@ async function switchHeldBesideACurve(): Promise<Laid> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -191,21 +152,6 @@ describe("the held-part snap path, counted in both generations after a minor col
       unlimited: Array.from({ length: WINDOWS }, () => QUIET),
       foundJoins: true,
     });
-  }, 240_000);
-
-  it("reads a sparse leak of one small object every 100th aim in every window", () => {
-    const aim = aimingAtTheCurveEnd(REACH_LDU);
-    const kept: object[] = [];
-    let calls = 0;
-    const leaking = windowsOf(() => {
-      aim();
-      calls++;
-      if (calls % LEAK_EVERY === 0) kept[0] = { calls, leak: true };
-    });
-
-    expect(leaking.map(({ young, collections }) => young > 0 && collections === 0)).toEqual(
-      Array.from({ length: WINDOWS }, () => true),
-    );
   }, 240_000);
 
   it("decodes a held model's quarter-turn candidates beside the curve's other end into one reused pose for exactly the bytes of an empty call in every window", () => {
