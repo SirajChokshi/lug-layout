@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 37;
+pub const PROTOCOL: u32 = 38;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -797,8 +797,8 @@ pub(crate) mod tests {
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
     #[cfg(feature = "track")]
     use crate::track::{
-        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
-        NO_RUN, ODD_OUTLINE,
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, ENTRY_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT,
+        KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::REACH_SIXTEENTHS;
@@ -2177,7 +2177,7 @@ pub(crate) mod tests {
         state.words(lengths);
         state.words[..lengths].fill(0);
         state.words[0] = first_outline as u32;
-        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * (FRAME_FLOATS + ENTRY_FLOATS) + first_outline;
         state.floats(floats);
         state.floats[..floats].fill(0.0);
         floats
