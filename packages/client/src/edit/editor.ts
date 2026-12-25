@@ -1479,6 +1479,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   commitKeyboard(eventTimeMs: number): void;
   releaseKeyboard(): void;
   selectNext(step: 1 | -1): void;
+  holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
@@ -1490,6 +1491,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectedPlacements(): ReadonlyArray<PlacementKey>;
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
+  layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1583,6 +1585,11 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   removeUnloaded(id: string): void;
   dump(): EditorDump;
 }
+
+export type LayoutEditIntent = "none" | "now" | "drag";
+
+const GESTURE_SETTLE_POLL_MS = 50;
+const GESTURE_SETTLE_LIMIT_MS = 3000;
 
 const PART_ITEM_REF = /^(?<part>ldraw:[^@]+)@(?<color>\d+)$/u;
 const ASSIST_TOLERANCE_PX = 32;
@@ -4234,6 +4241,7 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private pointerPressed = false;
   private shownHeld: {
     held: HeldGroup;
     placement: GroupPlacement;
@@ -16899,6 +16907,21 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private grabsMovable(grabbed: ReturnType<Editor["pickAt"]>): boolean {
+    if (!grabbed || !this.selection.movable) return false;
+    const grabbedSet = grabbed.kind === "model" && this.selection.child?.model === grabbed.model;
+    return this.selection.has(grabbed) || grabbedSet;
+  }
+
+  layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent {
+    const { mode } = this.state;
+    if (mode === "track" || mode === "table" || noteToolOf(mode) !== null) return "now";
+    if (mode !== "select" || this.state.pendingItem !== null) return "none";
+    const grabbed = this.pickAt(ndcX, ndcY);
+    if (grabbed?.kind === "train" && this.trainChosenAlone(grabbed.train)) return "drag";
+    return this.grabsMovable(grabbed) && this.groundHit(ndcX, ndcY) ? "drag" : "none";
+  }
+
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
     if (
       this.keptAim &&
@@ -16912,11 +16935,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
-    const grabbedSet = grabbed?.kind === "model" && this.selection.child?.model === grabbed.model;
     if (
       grabbed &&
-      (this.selection.has(grabbed) || grabbedSet) &&
-      this.selection.movable &&
+      this.grabsMovable(grabbed) &&
       !this.state.readOnly &&
       this.groundHit(ndcX, ndcY)
     ) {
@@ -20664,6 +20685,38 @@ export class Editor implements IEditor, IEditedWorld {
 
   retrySave(): Promise<void> {
     return this.session.retrySave();
+  }
+
+  takeEditing(): Promise<boolean> {
+    return this.session.takeEditing();
+  }
+
+  giveBackEditing(): void {
+    this.session.giveBackEditing();
+  }
+
+  holdPointer(pressed: boolean): void {
+    this.pointerPressed = pressed;
+  }
+
+  async settleGesture(): Promise<boolean> {
+    const deadline = performance.now() + GESTURE_SETTLE_LIMIT_MS;
+    while (this.editPending()) {
+      if (performance.now() > deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, GESTURE_SETTLE_POLL_MS));
+    }
+    return true;
+  }
+
+  private editPending(): boolean {
+    return (
+      this.gesture !== null ||
+      this.pointerPressed ||
+      this.railDragging ||
+      this.tracks.dragging() ||
+      this.tracks.piering() ||
+      this.clickQueued()
+    );
   }
 
   keepStoredWorld(): Promise<void> {
