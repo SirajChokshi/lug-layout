@@ -76,7 +76,7 @@ Rebuild the Worker before every `plan`: the plan compares `content_sha256` of `a
 
 ## Deploy from GitHub Actions
 
-Pull requests need no secrets. The `check` job in `ci.yml` runs `pnpm check:infra` (formatting and `terraform validate` with the pinned provider), and nothing a pull request runs talks to Cloudflare. Pull requests from forks are therefore no different from any other.
+Pull requests need no secrets. `pnpm verify` runs `pnpm check:infra` (formatting and `terraform validate` with the pinned provider) for a change to anything but Markdown under `infra/`, as `ci.yml` does on `main`, and nothing a pull request runs talks to Cloudflare. Pull requests from forks are therefore no different from any other.
 
 Two workflows replace the manual steps above. Neither commits or prints a secret, and neither uses `backend.hcl`: `ci/configure.sh` writes it to the runner's temp directory from `backend.hcl.example` and the account id secret on every run.
 

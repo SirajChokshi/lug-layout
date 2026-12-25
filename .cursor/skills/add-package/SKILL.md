@@ -15,4 +15,4 @@ description: Add a new @brr/* workspace package in the correct layer with tsconf
 4. **Pure packages** (math, schema, domain, sim) use `tsconfig.lib.json` (no DOM, `types: []`) and have no `inversify` dependency.
 5. **Workers:** `src/entry.ts` builds the worker's own `Container` from modules and exposes its engine through `@brr/rpc`. `apps/web` loads it with `new Worker(new URL("@brr/<name>-worker/entry", import.meta.url), { type: "module" })`.
 6. **Tests:** no placeholder or smoke tests just to make `test` non-empty. Follow `.cursor/skills/test-audit`. A package without real tests omits the `test` script.
-7. **Verify:** `pnpm check` is green.
+7. **Verify:** `pnpm verify` passes.
