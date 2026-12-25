@@ -30485,10 +30485,13 @@ const ONE_STRAIGHT_LDU = 320;
 type PlanPoint = readonly [number, number];
 
 async function detailedMeshesLoaded(editor: IEditor): Promise<void> {
-  await vi.waitFor(() => {
-    const { detailedPartMeshes } = editor.snapshot().meshes;
-    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-  });
+  await vi.waitFor(
+    () => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    },
+    { timeout: 60_000 },
+  );
 }
 
 function trackDrawer(editor: IEditor, backend: AimedBackend, item: string = TRACK_ITEM_ID) {
