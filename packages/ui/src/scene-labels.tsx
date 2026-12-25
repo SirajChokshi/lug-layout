@@ -1,14 +1,13 @@
 import {
   NOTE_COVER_FLOATS,
   PROJECTED_IN_VIEW,
-  PROJECTED_NDC_X,
-  PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   type EditorSnapshot,
   type IEditor,
   type INoteEditSession,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { screenX, screenY, setVisible } from "./overlay-projection.ts";
 
 const LABEL_MOVE_PX = 0.25;
 const LABEL_RISE_PX = 16;
@@ -115,8 +114,8 @@ function placeLabels(
     const s = i * SCREEN_FLOATS_PER_LABEL;
     const p = i * PILL_FLOATS_PER_LABEL;
     const inView = points[o + PROJECTED_IN_VIEW] === 1;
-    const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
-    const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
+    const x = screenX(points, o, width);
+    const y = screenY(points, o, height);
     const minX = x + (pills[p] ?? 0);
     const minY = y + (pills[p + 1] ?? 0);
     const maxX = minX + (pills[p + 2] ?? 0);
@@ -130,9 +129,7 @@ function placeLabels(
           ? Number.NaN
           : 0;
     const visible = !Number.isNaN(lift);
-    if ((label.node.getAttribute("visibility") === "visible") !== visible) {
-      label.node.setAttribute("visibility", visible ? "visible" : "hidden");
-    }
+    setVisible(label.node, visible);
     if (!visible) continue;
     const t = takenCount * PILL_FLOATS_PER_LABEL;
     taken[t] = minX;

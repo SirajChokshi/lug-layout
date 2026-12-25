@@ -1,12 +1,11 @@
 import {
   PROJECTED_IN_VIEW,
-  PROJECTED_NDC_X,
-  PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   type ISwitchRoutes,
   type SwitchRoutesView,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { screenX, screenY, setVisible } from "./overlay-projection.ts";
 
 const MIN_LEG_PX = 28;
 const ARROW_PATH = "M 2 0 L -9 -6 L -9 6 Z";
@@ -35,19 +34,6 @@ function legNodes(node: Element | undefined): LegNodes | null {
   };
 }
 
-function setVisible(node: SVGGElement, visible: boolean): void {
-  if ((node.getAttribute("visibility") === "visible") === visible) return;
-  node.setAttribute("visibility", visible ? "visible" : "hidden");
-}
-
-function screenX(points: Float64Array, p: number, width: number): number {
-  return (((points[p * PROJECTION_FLOATS + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
-}
-
-function screenY(points: Float64Array, p: number, height: number): number {
-  return ((1 - (points[p * PROJECTION_FLOATS + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
-}
-
 function placeLegs(
   layer: SVGSVGElement,
   routes: ISwitchRoutes,
@@ -70,12 +56,12 @@ function placeLegs(
     let inView = true;
     let lengthPx = 0;
     for (let k = 0; k < leg.count; k++) {
-      const p = leg.first + k;
-      if (points[p * PROJECTION_FLOATS + PROJECTED_IN_VIEW] !== 1) inView = false;
+      const p = (leg.first + k) * PROJECTION_FLOATS;
+      if (points[p + PROJECTED_IN_VIEW] !== 1) inView = false;
       if (k > 0) {
         lengthPx += Math.hypot(
-          screenX(points, p, width) - screenX(points, p - 1, width),
-          screenY(points, p, height) - screenY(points, p - 1, height),
+          screenX(points, p, width) - screenX(points, p - PROJECTION_FLOATS, width),
+          screenY(points, p, height) - screenY(points, p - PROJECTION_FLOATS, height),
         );
       }
     }
@@ -85,8 +71,9 @@ function placeLegs(
     const halo = n.halo.points;
     const line = n.line.points;
     for (let k = 0; k < leg.count && k < line.numberOfItems; k++) {
-      const x = screenX(points, leg.first + k, width);
-      const y = screenY(points, leg.first + k, height);
+      const p = (leg.first + k) * PROJECTION_FLOATS;
+      const x = screenX(points, p, width);
+      const y = screenY(points, p, height);
       const onLine = line.getItem(k);
       onLine.x = x;
       onLine.y = y;
@@ -94,12 +81,12 @@ function placeLegs(
       onHalo.x = x;
       onHalo.y = y;
     }
-    const last = leg.first + leg.count - 1;
+    const last = (leg.first + leg.count - 1) * PROJECTION_FLOATS;
     const x = screenX(points, last, width);
     const y = screenY(points, last, height);
     const angle = Math.atan2(
-      y - screenY(points, last - 1, height),
-      x - screenX(points, last - 1, width),
+      y - screenY(points, last - PROJECTION_FLOATS, height),
+      x - screenX(points, last - PROJECTION_FLOATS, width),
     );
     n.translate.setTranslate(x, y);
     n.rotate.setRotate(angle * RADIANS_TO_DEGREES, 0, 0);

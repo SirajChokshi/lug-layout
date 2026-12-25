@@ -5,8 +5,6 @@ import {
   LEGEND_SWATCH_HEIGHT_EM,
   LEGEND_SWATCH_WIDTH_EM,
   PROJECTED_IN_VIEW,
-  PROJECTED_NDC_X,
-  PROJECTED_NDC_Y,
   TEXT_ALONG_OFFSET,
   TEXT_LINE_HEIGHT_EM,
   TEXT_PROJECTION_FLOATS,
@@ -16,17 +14,10 @@ import {
 } from "@brr/client";
 import type { LegendNoteV2 } from "@brr/schema/world";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { screenX, screenY, setVisible } from "./overlay-projection.ts";
 
 const FONT_UNITS = 100;
 const MIN_TEXT_PX = 3;
-
-function screenX(points: Float64Array, at: number, width: number): number {
-  return (((points[at + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
-}
-
-function screenY(points: Float64Array, at: number, height: number): number {
-  return ((1 - (points[at + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
-}
 
 function placeTexts(
   notes: INoteEditSession,
@@ -48,9 +39,7 @@ function placeTexts(
     const upX = screenX(points, at + TEXT_UP_OFFSET, width) - x;
     const upY = screenY(points, at + TEXT_UP_OFFSET, height) - y;
     const shown = points[at + PROJECTED_IN_VIEW] === 1 && Math.hypot(upX, upY) >= MIN_TEXT_PX;
-    if ((node.getAttribute("visibility") === "visible") !== shown) {
-      node.setAttribute("visibility", shown ? "visible" : "hidden");
-    }
+    setVisible(node, shown);
     if (!shown) continue;
     matrix.a = (screenX(points, at + TEXT_ALONG_OFFSET, width) - x) / FONT_UNITS;
     matrix.b = (screenY(points, at + TEXT_ALONG_OFFSET, height) - y) / FONT_UNITS;
