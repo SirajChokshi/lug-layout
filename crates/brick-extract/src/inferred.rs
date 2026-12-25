@@ -18,6 +18,7 @@ use brick_ldraw::round::{
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, Exact, ExactAffine};
 use brick_math::trig::{cos, sin};
+use brick_math::vec3::norm;
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::meta::{parse_metas, Meta};
@@ -25,7 +26,7 @@ use super::primitive::{InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Cells, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::{finished, Issue};
-use brick_connect::NO_PIECE;
+use brick_connect::{column, NO_PIECE};
 use brick_connect::{
     joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
     Source, Status,
@@ -474,18 +475,6 @@ impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
         self.0.parsed_exact(path)
     }
-}
-
-fn column(m: &Affine, c: usize) -> Vec3 {
-    [m.m[c], m.m[4 + c], m.m[8 + c]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(a: Vec3) -> f64 {
-    dot(a, a).sqrt()
 }
 
 fn key(value: f64) -> i64 {

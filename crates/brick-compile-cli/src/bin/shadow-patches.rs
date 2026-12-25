@@ -26,7 +26,7 @@ use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::ldraw_point_to_y_up;
+use brick_math::vec3::{cross, ldraw_point_to_y_up};
 use serde_json::{json, Value};
 
 const PATCH_FOLDERS: [&str; 2] = ["parts", "p"];
@@ -328,14 +328,6 @@ fn measure(
         faces,
         clears: inside.into_iter().filter(|p| patched.contains(p)).collect(),
     })
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn unit(v: Vec3) -> Vec3 {

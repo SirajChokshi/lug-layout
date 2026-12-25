@@ -3,12 +3,14 @@ use std::ops::Range;
 
 use serde_json::{json, Value};
 
+use brick_connect::column;
 use brick_geom::segment::segment_distance;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle, VisitedFile};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths, IDENTIFY_LDU};
 use brick_math::trig::{cos, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{norm, origin};
 
 pub const STEPS_PER_LDU: i32 = SIXTEENTHS_PER_LDU;
 const UNBOUNDED_STEPS: i32 = 1 << 20;
@@ -201,20 +203,8 @@ fn steps_down(r: f64) -> i32 {
     stepped(r, f64::floor)
 }
 
-fn column(m: &Affine, c: usize) -> Vec3 {
-    [m.m[c], m.m[4 + c], m.m[8 + c]]
-}
-
-fn origin(m: &Affine) -> Vec3 {
-    [m.m[3], m.m[7], m.m[11]]
-}
-
-fn length(v: Vec3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
 fn unit_axis(v: Vec3) -> Option<(usize, i32)> {
-    let l = length(v);
+    let l = norm(v);
     if l == 0.0 {
         return None;
     }
@@ -296,7 +286,7 @@ fn segments(path: &str) -> f64 {
 fn sagitta(span: &ReferenceSpan, triangles: &[Triangle]) -> f64 {
     let o = origin(&span.matrix);
     let y = column(&span.matrix, 1);
-    let l = length(y);
+    let l = norm(y);
     if l == 0.0 {
         return 0.0;
     }
@@ -310,7 +300,7 @@ fn sagitta(span: &ReferenceSpan, triangles: &[Triangle]) -> f64 {
             d[1] - along * y[1],
             d[2] - along * y[2],
         ];
-        reach = reach.max(length(off));
+        reach = reach.max(norm(off));
     }
     reach * (1.0 - cos(PI / segments(&span.path)))
 }
@@ -350,9 +340,9 @@ fn cylinder(span: &ReferenceSpan, triangles: &[Triangle], line: Line) -> Option<
     }
     let x = column(&span.matrix, 0);
     let z = column(&span.matrix, 2);
-    let radius = length(x);
+    let radius = norm(x);
     let round =
-        identifies(length(z) - radius) && identifies(x[line.axis]) && identifies(z[line.axis]);
+        identifies(norm(z) - radius) && identifies(x[line.axis]) && identifies(z[line.axis]);
     if !round || span.triangles.is_empty() {
         return None;
     }

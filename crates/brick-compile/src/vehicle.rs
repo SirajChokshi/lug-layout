@@ -21,7 +21,7 @@ use brick_ldraw::model::ModelInstance;
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
-use brick_math::identify::sixteenths;
+use brick_math::identify::{ldu, sixteenths};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{
@@ -33,6 +33,7 @@ use brick_solid::coaxial::{
     RollingSurface, Spindle,
 };
 use brick_solid::cover::PartSolid;
+use brick_solid::disjoint::DisjointSet;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
 };
@@ -680,7 +681,7 @@ impl AxleLine {
     fn onto(&self, point: Vec3) -> Vec3 {
         let mut projected = point;
         for (k, &axis) in across(self.axis).iter().enumerate() {
-            let at = f64::from(self.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            let at = ldu(self.at[k]);
             if projected[axis] != at {
                 projected[axis] = at;
             }
@@ -1318,7 +1319,7 @@ fn axle_heights<'l>(
     lines.iter().map(|line| {
         let mut point = [0.0; 3];
         for (k, &axis) in across(line.axis).iter().enumerate() {
-            point[axis] = f64::from(line.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            point[axis] = ldu(line.at[k]);
         }
         (placed.matrix.apply(point)[UP], line.reach)
     })
@@ -1574,13 +1575,7 @@ fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
             top
         }
     })?;
-    Some(
-        placed.matrix.apply(
-            top.face
-                .origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        ),
-    )
+    Some(placed.matrix.apply(top.face.origin.map(ldu)))
 }
 
 struct Framed {
@@ -1668,10 +1663,7 @@ impl SeenFace {
     }
 
     fn seen(pose: &Affine, face: &PartFace) -> Option<SeenFace> {
-        let origin = pose.apply(
-            face.origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        );
+        let origin = pose.apply(face.origin.map(ldu));
         Some(SeenFace {
             origin: [
                 sixteenths(origin[0])?,
@@ -1716,15 +1708,19 @@ pub fn parts_join(
         return false;
     };
     let pose = identified_pose(inverse_a.then(&b.matrix));
-    a_faces.iter().any(|x| {
-        let own = SeenFace::own(x);
-        b_faces.iter().any(|y| {
-            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
-                (Gender::Male, Gender::Female) => mates(x, own, y, other),
-                (Gender::Female, Gender::Male) => mates(y, other, x, own),
-                _ => false,
-            })
-        })
+    a_faces
+        .iter()
+        .any(|x| b_faces.iter().any(|y| faces_mate(&pose, x, y)))
+}
+
+fn faces_mate(pose: &Affine, own_face: &PartFace, other_face: &PartFace) -> bool {
+    SeenFace::seen(pose, other_face).is_some_and(|other| {
+        let own = SeenFace::own(own_face);
+        match (own_face.gender, other_face.gender) {
+            (Gender::Male, Gender::Female) => mates(own_face, own, other_face, other),
+            (Gender::Female, Gender::Male) => mates(other_face, other, own_face, own),
+            _ => false,
+        }
     })
 }
 
@@ -1737,7 +1733,6 @@ fn face_lines<'f>(
     part: usize,
     placed: &[PlacedFace<'f>],
 ) -> Vec<FaceLine<'f>> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let mut lines = Vec::new();
     for placed_face in placed {
         let Some(direction) = placed_face.direction else {
@@ -1746,7 +1741,7 @@ fn face_lines<'f>(
         let axis = usize::from(direction / 2);
         let face = placed_face.face;
         let origin = instances[part].matrix.apply(face.origin.map(ldu));
-        let length: f64 = face.sections.iter().map(|section| section.length).sum();
+        let length = face_reach(face);
         let outward = f64::from(direction_sign(direction)) * length;
         let end = origin[axis]
             + if face.gender == Gender::Male {
@@ -1768,15 +1763,7 @@ fn face_lines<'f>(
 }
 
 fn engages_seen(pose: Option<&Affine>, a: &FaceLine, b: &FaceLine) -> bool {
-    let Some(other) = pose.and_then(|pose| SeenFace::seen(pose, b.face)) else {
-        return false;
-    };
-    let own = SeenFace::own(a.face);
-    match (a.face.gender, b.face.gender) {
-        (Gender::Male, Gender::Female) => mates(a.face, own, b.face, other),
-        (Gender::Female, Gender::Male) => mates(b.face, other, a.face, own),
-        _ => false,
-    }
+    pose.is_some_and(|pose| faces_mate(pose, a.face, b.face))
 }
 
 fn engages(poses: &Poses, a: &FaceLine, b: &FaceLine) -> bool {
@@ -2439,7 +2426,6 @@ fn explained(
 }
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let own = (a.face.origin.map(ldu), a.face.direction);
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
@@ -2471,7 +2457,7 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
         .iter()
         .map(|section| section.size)
         .reduce(f64::max)?;
-    let reach: f64 = male.sections.iter().map(|section| section.length).sum();
+    let reach = face_reach(male);
     (across < bore && along < reach && across + along > 0.0).then_some((across, along))
 }
 
@@ -2880,14 +2866,6 @@ fn ride_trucks(
     (kept, trucks)
 }
 
-fn root(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        parent[at] = parent[parent[at]];
-        at = parent[at];
-    }
-    at
-}
-
 struct Layout {
     bodies: Vec<Vec<usize>>,
     trucks: Vec<Truck>,
@@ -2901,7 +2879,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
             .position(|body| body.binary_search(&part).is_ok())
             .ok_or(VehicleError::BodyOnBody)
     };
-    let mut parent: Vec<usize> = (0..bodies.len()).collect();
+    let mut sets = DisjointSet::new(bodies.len());
     let mut resting: Vec<Vec<(usize, Vec3)>> = Vec::with_capacity(trucks.len());
     for truck in &trucks {
         let mut joints = Vec::new();
@@ -2915,8 +2893,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
                 continue;
             };
             for &other in others {
-                let (a, b) = (root(&mut parent, first), root(&mut parent, other));
-                parent[b] = a;
+                sets.union(other, first);
             }
             joints.push((first, joint.pivot));
         }
@@ -2924,13 +2901,13 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
     }
     let mut merged: Vec<Vec<usize>> = vec![Vec::new(); bodies.len()];
     for (b, body) in bodies.into_iter().enumerate() {
-        merged[root(&mut parent, b)].extend(body);
+        merged[sets.find(b)].extend(body);
     }
     let mut kept: Vec<(Truck, Vec<(usize, Vec3)>)> = Vec::new();
     for (truck, joints) in trucks.into_iter().zip(resting) {
         let joints: Vec<(usize, Vec3)> = joints
             .into_iter()
-            .map(|(body, pivot)| (root(&mut parent, body), pivot))
+            .map(|(body, pivot)| (sets.find(body), pivot))
             .collect();
         let on: BTreeSet<usize> = joints.iter().map(|(body, _)| *body).collect();
         if on.len() < joints.len() {

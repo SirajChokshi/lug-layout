@@ -1,20 +1,13 @@
 use std::collections::HashMap;
 
 use brick_math::affine::Vec3;
+use brick_math::vec3::{dot, sub};
 
 pub type Face = [Vec3; 3];
 
 const GRID_CELL_LDU: f64 = 4.0;
 const MIN_REFINED_DIAMETER_LDU: f64 = 1e-4;
 const MAX_REFINEMENTS: usize = 4_000_000;
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
 
 fn along(origin: Vec3, direction: Vec3, t: f64) -> Vec3 {
     [

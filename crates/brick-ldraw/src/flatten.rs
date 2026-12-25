@@ -521,7 +521,7 @@ impl<'a, L: Library + ?Sized> Flattener<'a, L> {
     }
 }
 
-fn resolve_color(color: u32, inherited: u32) -> u32 {
+pub fn resolve_color(color: u32, inherited: u32) -> u32 {
     if color == INHERIT_COLOR {
         inherited
     } else {

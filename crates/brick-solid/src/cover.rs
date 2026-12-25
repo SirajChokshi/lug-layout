@@ -23,7 +23,7 @@ pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::pose::{self, world_bounds};
-use crate::ray::{dot, sub, unit, Bounds, Ray, HIT_EPSILON};
+use crate::ray::{Bounds, Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_ldraw::colors::is_translucent_file_colour;
@@ -33,6 +33,7 @@ use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
 use brick_math::units;
+use brick_math::vec3::{dot, origin, sub, unit};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const PLATE_LDU: f64 = units::PLATE_LDU as f64;
@@ -312,7 +313,7 @@ struct StudFrame {
 impl StudFrame {
     fn of(matrix: &Affine) -> Self {
         StudFrame {
-            base: translation(matrix),
+            base: origin(matrix),
             up: up_of(matrix),
             across: unit([matrix.m[0], matrix.m[4], matrix.m[8]]),
             along: unit([matrix.m[2], matrix.m[6], matrix.m[10]]),
@@ -465,10 +466,6 @@ impl ModelCover {
     }
 }
 
-fn translation(matrix: &Affine) -> Vec3 {
-    [matrix.m[3], matrix.m[7], matrix.m[11]]
-}
-
 fn rotation_bits(matrix: &Affine) -> [u64; 9] {
     [0, 1, 2, 4, 5, 6, 8, 9, 10].map(|k| matrix.m[k].to_bits())
 }
@@ -616,7 +613,7 @@ impl<'a> ModelSolids<'a> {
                 let inverse = inverse(instance.matrix)?;
                 let inherited_opaque = opacity.opaque(instance.color);
                 members.push((i, Bounds { min, max }.padded(WELD_EPSILON_LDU)));
-                let translation = translation(instance.matrix);
+                let translation = origin(instance.matrix);
                 anchors
                     .entry(translation.map(broad_cell))
                     .or_default()

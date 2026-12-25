@@ -11,6 +11,7 @@ use brick_math::affine::Vec3;
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{axis_unit, cross, dot, norm, sub};
 
 const AXES: [usize; 3] = [0, 1, 2];
 
@@ -22,6 +23,7 @@ pub struct Roundness {
 }
 
 use brick_solid::coaxial::{across, RollingSurface};
+use brick_solid::disjoint::DisjointSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreadEnds {
@@ -387,35 +389,9 @@ fn key(p: Vec3) -> Key {
     p.map(|v| (v + 0.0).to_bits())
 }
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn length(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
 fn unit(v: Vec3) -> Option<Vec3> {
-    let l = length(v);
+    let l = norm(v);
     (l > 0.0).then(|| v.map(|c| c / l))
-}
-
-fn axis_direction(axis: usize) -> Vec3 {
-    let mut direction = [0.0; 3];
-    direction[axis] = 1.0;
-    direction
 }
 
 fn centroid(points: &[Vec3; 3]) -> Vec3 {
@@ -479,33 +455,6 @@ fn fitted_centre(points: &[[f64; 2]]) -> Option<[f64; 2]> {
             mean[1] + (sv * suu - su * suv) / (2.0 * det),
         ]
     })
-}
-
-struct UnionFind {
-    parent: Vec<usize>,
-}
-
-impl UnionFind {
-    fn new(size: usize) -> Self {
-        UnionFind {
-            parent: (0..size).collect(),
-        }
-    }
-
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.root(a), self.root(b));
-        if ra != rb {
-            self.parent[ra.max(rb)] = ra.min(rb);
-        }
-    }
 }
 
 fn edge_key(a: u32, b: u32) -> u64 {
@@ -592,16 +541,16 @@ impl<'a> Mesh<'a> {
         member: &[bool],
         linked: impl Fn(usize, usize) -> bool,
     ) -> Vec<Vec<usize>> {
-        let mut sets = UnionFind::new(self.triangles.len());
+        let mut sets = DisjointSet::new(self.triangles.len());
         for &(a, b) in &self.neighbours {
             if member[a] && member[b] && linked(a, b) {
-                sets.join(a, b);
+                sets.union(a, b);
             }
         }
         let mut slot: HashMap<usize, usize> = HashMap::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for t in (0..self.triangles.len()).filter(|&t| member[t]) {
-            let root = sets.root(t);
+            let root = sets.find(t);
             let index = *slot.entry(root).or_insert(groups.len());
             if index == groups.len() {
                 groups.push(Vec::new());
@@ -874,7 +823,7 @@ impl<'a> Mesh<'a> {
         });
         let size = corners
             .iter()
-            .map(|p| length(sub(*p, middle)))
+            .map(|p| norm(sub(*p, middle)))
             .fold(0.0, f64::max);
         let mut points: Vec<(f64, [f64; 2])> = corners
             .iter()
@@ -938,16 +887,12 @@ impl Profile {
             }
             let ring = Ring::in_angular_order(level.to_vec());
             let circle = ring.circle()?;
-            let around = ring.around(circle.centre);
-            let goes_around = (0..around.len()).all(|i| {
-                let (a, b) = (around[i], around[(i + 1) % around.len()]);
-                a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
-            });
-            goes_around.then_some(FullRing {
-                along,
-                circle,
-                facets: level.len(),
-            })
+            ring.goes_around(circle.centre, roundness)
+                .then_some(FullRing {
+                    along,
+                    circle,
+                    facets: level.len(),
+                })
         };
         let last = levels.len() - 1;
         let mut rings = Vec::new();
@@ -1020,7 +965,7 @@ fn revolution_axis(normals: &[Vec3], turn_cosine: f64) -> Option<(Vec3, f64)> {
         .min_by(|a, b| dot(*a, first).total_cmp(&dot(*b, first)))?;
     let spread = sub(far, first);
     let third = normals.iter().copied().max_by(|a, b| {
-        length(cross(spread, sub(*a, first))).total_cmp(&length(cross(spread, sub(*b, first))))
+        norm(cross(spread, sub(*a, first))).total_cmp(&norm(cross(spread, sub(*b, first))))
     })?;
     let turned_apart = |a: Vec3, b: Vec3| dot(a, b) <= turn_cosine;
     if !(turned_apart(first, far) && turned_apart(first, third) && turned_apart(far, third)) {
@@ -1050,7 +995,7 @@ fn plane_basis(direction: Vec3) -> [Vec3; 2] {
         .iter()
         .copied()
         .min_by(|&a, &b| direction[a].abs().total_cmp(&direction[b].abs()))
-        .map(axis_direction)
+        .map(axis_unit)
         .unwrap_or([1.0, 0.0, 0.0]);
     let u = unit(cross(direction, seed)).unwrap_or([1.0, 0.0, 0.0]);
     [u, cross(direction, u)]
@@ -1200,12 +1145,12 @@ impl Ring {
     }
 
     fn is_one_chain(&self) -> bool {
-        let mut sets = UnionFind::new(self.points.len());
+        let mut sets = DisjointSet::new(self.points.len());
         for &(a, b) in &self.chords {
-            sets.join(a, b);
+            sets.union(a, b);
         }
-        let root = sets.root(0);
-        (0..self.points.len()).all(|i| sets.root(i) == root)
+        let root = sets.find(0);
+        (0..self.points.len()).all(|i| sets.find(i) == root)
     }
 
     fn extents(&self) -> ([f64; 2], f64) {
@@ -1244,10 +1189,13 @@ impl Ring {
         Circle::fitted(&self.points, &self.chords, fitted)
     }
 
-    fn around(&self, centre: [f64; 2]) -> Vec<[f64; 2]> {
+    fn goes_around(&self, centre: [f64; 2], roundness: Roundness) -> bool {
         let mut around: Vec<[f64; 2]> = self.points.iter().map(|p| offset(*p, centre)).collect();
         around.sort_by(|a, b| by_angle(*a, *b));
-        around
+        (0..around.len()).all(|i| {
+            let (a, b) = (around[i], around[(i + 1) % around.len()]);
+            a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
+        })
     }
 }
 
@@ -1569,44 +1517,30 @@ impl<'a> Strip<'a> {
         radii
     }
 
-    fn arcs(&self, roundness: Roundness) -> Option<UnreadRow> {
-        let (reference_ring, circle) = self.reference_circle()?;
-        if self.rings[reference_ring].points.len() < roundness.coarse_facets {
-            return None;
-        }
-        let radii = self.radii_about(reference_ring, &circle);
-        let candidate = self.candidate(circle.centre, vec![circle.centre], radii);
-        match candidate.orientation {
-            Orientation::Inward => None,
-            Orientation::Unknown => Some(candidate.row(UnreadBand::Facing(candidate.place()))),
-            Orientation::Outward => Some(candidate.row(UnreadBand::Arcs(candidate.place()))),
-        }
-    }
-
-    fn open_candidate(&self, roundness: Roundness) -> Option<BandCandidate> {
-        let (reference_ring, circle) = self.reference_circle()?;
-        let ring = &self.rings[reference_ring];
-        if ring.points.len() < roundness.coarse_facets {
-            return None;
-        }
-        let radii = self.radii_about(reference_ring, &circle);
-        let around = ring.around(circle.centre);
-        let goes_round = (0..around.len()).all(|i| {
-            let (a, b) = (around[i], around[(i + 1) % around.len()]);
-            a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
-        });
-        goes_round.then(|| self.candidate(circle.centre, vec![circle.centre], radii))
-    }
-
     fn reading(&self, roundness: Roundness) -> BandReading {
         if self.is_closed() {
             return self.closed_reading(roundness);
         }
-        match self.open_candidate(roundness) {
-            Some(candidate) => candidate.unread_when_outward(UnreadBand::Partial),
-            None => self
-                .arcs(roundness)
-                .map_or(BandReading::NotRound, BandReading::Noted),
+        let Some((reference_ring, circle)) = self.reference_circle() else {
+            return BandReading::NotRound;
+        };
+        let ring = &self.rings[reference_ring];
+        if ring.points.len() < roundness.coarse_facets {
+            return BandReading::NotRound;
+        }
+        let radii = self.radii_about(reference_ring, &circle);
+        let candidate = self.candidate(circle.centre, vec![circle.centre], radii);
+        if ring.goes_around(circle.centre, roundness) {
+            return candidate.unread_when_outward(UnreadBand::Partial);
+        }
+        match candidate.orientation {
+            Orientation::Inward => BandReading::NotRound,
+            Orientation::Unknown => {
+                BandReading::Noted(candidate.row(UnreadBand::Facing(candidate.place())))
+            }
+            Orientation::Outward => {
+                BandReading::Noted(candidate.row(UnreadBand::Arcs(candidate.place())))
+            }
         }
     }
 

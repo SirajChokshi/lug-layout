@@ -5,8 +5,7 @@ use brick_ldraw::model::{
     BakedModel, Carry, ModelError, ModelInstance,
 };
 use brick_math::affine::TRANSLATION_ENTRIES;
-use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::identify::{ldu, IDENTIFY_REPRESENTATION_GUARD_LDU};
 
 use crate::vehicle::{component, face_reach, parts_join, PartFace};
 
@@ -542,10 +541,7 @@ fn translation(instance: &ModelInstance) -> [f64; 3] {
 
 fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
     faces.iter().fold(None, |found, face| {
-        let origin = instance.matrix.apply(
-            face.origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        );
+        let origin = instance.matrix.apply(face.origin.map(ldu));
         let pad = face_reach(face) + IDENTIFIED_MOVE_MARGIN_LDU;
         let low = origin.map(|v| v - pad);
         let high = origin.map(|v| v + pad);
