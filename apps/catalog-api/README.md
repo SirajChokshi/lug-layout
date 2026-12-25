@@ -31,7 +31,7 @@ Rate limits are per client address and come from `wrangler.json`. They count onl
 - D1 queries: 100 a minute.
 - Release-file reads from R2: 1,200 a minute, about 50 cold queries a minute for a range-request SQLite client at 22–24 requests each.
 
-Either limit answers 429 with `Retry-After`. A full download of the release file goes into the edge cache, and later requests for it (ranged or not) are served from there. Responses from D1 report `Server-Timing: d1;dur=…` and `X-D1-Rows-Read`.
+Either limit answers 429 with `Retry-After`. A full download of the release file goes into the edge cache, and later requests for it (ranged or not, `GET` or `HEAD`) are served from there. A `HEAD` that misses the edge cache answers with the `GET`'s headers without downloading the file, so it caches nothing. Responses from D1 report `Server-Timing: d1;dur=…` and `X-D1-Rows-Read`.
 
 ## Local
 
