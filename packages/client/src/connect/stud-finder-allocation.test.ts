@@ -12,8 +12,10 @@ import { mainThreadModules } from "../client.module.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import {
   CONNECTOR_TABLES,
+  LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
@@ -64,6 +66,7 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
+  container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
   const loader = container.get(PART_BUNDLE_LOADER);
   const bundleRecords = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
   container
@@ -82,8 +85,8 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
   const search = container.get(PLACEMENT_SEARCH);
   const connectors = async (item: string): Promise<ModelConnectors> => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
-    const { tables } = await connectorTables.load(placeable);
-    return search.model(tables, placeable.partTransforms, []);
+    const { tables, table } = await connectorTables.load(placeable);
+    return search.model(tables, placeable.partTransforms, [], [], table);
   };
   const plate = await connectors(outcome.item.id);
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));

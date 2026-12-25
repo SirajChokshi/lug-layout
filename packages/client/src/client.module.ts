@@ -86,6 +86,7 @@ import {
 import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { ModelTables, inThreadModelTables } from "./layout/model-tables.ts";
 import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
@@ -148,6 +149,7 @@ import {
   CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
+  MODEL_TABLES,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -377,6 +379,17 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       return config.createImportWorker();
     });
     bind(IMPORT_BAKE_HELPERS).toConstantValue(config.importBakeHelpers ?? 0);
+    bind(MODEL_TABLES)
+      .toDynamicValue(
+        (context) =>
+          new ModelTables(
+            context.get(SNAP_SHAPES),
+            config.createImportWorker
+              ? context.get(IMPORT_WORKER_POOL)
+              : inThreadModelTables(context.get(LAYOUT_KERNEL_LOADER)),
+          ),
+      )
+      .inSingletonScope();
     bind(BUNDLE_MANIFEST_FILE).toConstantValue(
       config.bundleManifestFile ?? DEFAULT_BUNDLE_MANIFEST_FILE,
     );

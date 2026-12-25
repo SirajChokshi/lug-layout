@@ -347,6 +347,7 @@ import {
   laidFrom,
   type ChainStep,
 } from "../connect/track-instances.test-support.ts";
+import { SettlingConnectorTables } from "../connect/connector-tables.test-support.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
@@ -4152,6 +4153,7 @@ function startImportingEditor(
   models: ReadonlyArray<string> = [],
   mirror?: FetchFunction,
   outsideParts: ReadonlyArray<OutsidePart> = [],
+  tables?: (inner: IConnectorTables) => IConnectorTables,
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
@@ -4165,6 +4167,10 @@ function startImportingEditor(
       );
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
+    if (tables) {
+      const inner = bound.get(CONNECTOR_TABLES);
+      bound.rebind(CONNECTOR_TABLES).toConstantValue(tables(inner));
+    }
   });
 }
 
@@ -5014,7 +5020,15 @@ describe("groups", () => {
   }, 240_000);
 
   it("keeps the hover outline without building anything while the pointer stays on one member in Select: no Set and no typed array per move, and a move onto another member outlines that one", async () => {
-    const { editor, backend, container } = await startImportingEditor();
+    const { editor, backend, container } = await startImportingEditor(
+      undefined,
+      [],
+      undefined,
+      [],
+      (inner) => new SettlingConnectorTables(inner),
+    );
+    const tables = container.get(CONNECTOR_TABLES);
+    if (!(tables instanceof SettlingConnectorTables)) throw new Error("the tables don't settle");
     const input = container.get(INPUT_CONTROLLER);
     const baseplate = await importMyBaseplate(editor);
     const onBaseplate: Ground = [0, 1280];
@@ -5028,7 +5042,7 @@ describe("groups", () => {
     };
     hoverAt([0, 0]);
     const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
-    await Promise.resolve();
+    await tables.settled();
     const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
       for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
     });
@@ -42157,7 +42171,11 @@ async function clearanceEditor(
       .toConstantValue(
         layout ? { layout: { bytes: layout }, compiler: null, sim: null } : NO_ENGINE_MODULES,
       );
-    if (kernel) bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel });
+    if (kernel) {
+      bound
+        .rebind(LAYOUT_KERNEL_LOADER)
+        .toConstantValue({ load: async () => kernel, separate: layoutKernelForTests });
+    }
   });
   await vi.waitFor(
     () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
@@ -47542,7 +47560,9 @@ async function restFacesEditor() {
     const loader = bound.get(PART_BUNDLE_LOADER);
     const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => Promise.resolve(kernel) });
+    bound
+      .rebind(LAYOUT_KERNEL_LOADER)
+      .toConstantValue({ load: () => Promise.resolve(kernel), separate: layoutKernelForTests });
   });
 }
 

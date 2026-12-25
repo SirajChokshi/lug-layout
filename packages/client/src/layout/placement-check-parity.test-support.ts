@@ -352,13 +352,19 @@ async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Cont
 
 async function bodyOf(container: Container, placeable: Placeable): Promise<PlacementBody> {
   const catalog = container.get(PLACEABLE_CATALOG);
-  const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
+  const { tables, table } = await container.get(CONNECTOR_TABLES).load(placeable);
   const parts = catalog.parts();
   const boxes = partBoxes(placeable.partBoxes);
   const track = container.get(TRACK_WORLD).modelTrack(placeable);
   const model = container
     .get(PLACEMENT_SEARCH)
-    .model(tables, placeable.partTransforms, track?.openEnds ?? [], track?.modelPieces ?? []);
+    .model(
+      tables,
+      placeable.partTransforms,
+      track?.openEnds ?? [],
+      track?.modelPieces ?? [],
+      table,
+    );
   return {
     model,
     volumes: FrozenVolumes.ofPlaceable({

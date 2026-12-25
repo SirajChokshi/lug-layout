@@ -12,6 +12,7 @@ pub mod layout;
 pub mod mate_zones;
 pub mod mating;
 mod model_cache;
+pub mod model_connectors;
 pub mod orientation;
 pub mod placed;
 pub mod plugin;

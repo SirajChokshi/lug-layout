@@ -57,6 +57,7 @@ import {
   type PlacedImport,
   type PlacementListener,
 } from "./model-import.ts";
+import { LayoutModuleTables } from "./layout-module-tables.ts";
 import { PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
@@ -99,6 +100,9 @@ const shadowLibraryPin = new URL(
 );
 const SHADOW_LIBRARY_URL = "https://shadow-library.test/shadow-library";
 const omrRoot = new URL("../../../.cache/omr/", import.meta.url);
+const tableKernel = new LayoutModuleTables(
+  new WebAssembly.Module(await engineModuleBytes("layout")),
+);
 const fixturesRoot = new URL("../../test-fixtures/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const COLOR_NOT_IN_LDCONFIG = 99_999;
@@ -1218,7 +1222,7 @@ it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin fro
         matrices,
         submodels: result.submodels,
       },
-      mating,
+      { kernel: tableKernel, shapes: mating.shapes },
     );
     return [connectors.count, connectors.internalMates, connectors.offLattice];
   };
@@ -2163,7 +2167,7 @@ async function matesIn(result: ImportResult): Promise<number> {
       matrices: result.partTransforms,
       submodels: result.submodels,
     },
-    new SnapMating(shapes),
+    { kernel: tableKernel, shapes },
   ).internalMates;
 }
 

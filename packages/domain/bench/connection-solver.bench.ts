@@ -49,6 +49,7 @@ const BRICK_CAVITY = BRICK_PLATES * PLATE_LDU - STUD_REACH;
 const PLATE_CAVITY = PLATE_LDU - STUD_REACH;
 const shapes = new SnapShapes();
 const mating = new SnapMating(shapes);
+const tableKernel = freshLayoutKernel();
 const STUD = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [STUD_RADIUS], [STUD_REACH]);
 const PIN = shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [STUD_RADIUS], [8]);
 const PIN_HOLE = shapes.intern(0, false, [SECTION_ROUND], [STUD_RADIUS], [STUD_LDU]);
@@ -337,7 +338,7 @@ function trackPiece(): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel: tableKernel, shapes },
     ends,
   );
 }
@@ -346,7 +347,7 @@ function one(part: ConnectorTable): ModelConnectors {
   return ModelConnectors.fromParts(
     [part],
     { count: 1, partIndex: [0], matrices: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) },
-    mating,
+    { kernel: tableKernel, shapes },
   );
 }
 
@@ -657,7 +658,7 @@ for (let r = 0; r < LOAD_RUNS; r++) {
   loaded = ModelConnectors.fromParts(
     big.parts,
     { count: big.count, partIndex: new Uint16Array(big.count), matrices: big.matrices },
-    mating,
+    { kernel: tableKernel, shapes },
   );
   loadSamples[r] = performance.now() - start;
 }

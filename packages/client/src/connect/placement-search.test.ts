@@ -172,6 +172,8 @@ function freshLayoutKernel(): LayoutKernel {
   return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
 }
 
+const tableKernel = freshLayoutKernel();
+
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -202,7 +204,7 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
           partIndex: parts.map((_, i) => i),
           matrices: Float64Array.from(parts.flatMap(() => IDENTITY)),
         },
-        mating,
+        { kernel: tableKernel, shapes: mating.shapes },
         trackEnds,
       ),
     stud: shapes.intern(CAP_ROOT, false, [SECTION_ROUND], [6], [4]),
@@ -3771,7 +3773,10 @@ function studlessFor(mating: SnapMating): StudSolids {
       parts: [],
       tables: [],
       primitiveBoxes: [],
-      model: ModelConnectors.fromParts([], NO_INSTANCES, mating),
+      model: ModelConnectors.fromParts([], NO_INSTANCES, {
+        kernel: tableKernel,
+        shapes: mating.shapes,
+      }),
     });
     noStuds.set(mating, studs);
   }

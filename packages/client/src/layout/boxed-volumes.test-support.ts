@@ -4,6 +4,9 @@ import type { SearchBody } from "../connect/body-index.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 
@@ -20,7 +23,10 @@ export function bareBody(volumes: CellVolumes): SearchBody {
       parts: [],
       tables: [],
       primitiveBoxes: [],
-      model: ModelConnectors.fromParts([], NO_INSTANCES, BARE_MATING),
+      model: ModelConnectors.fromParts([], NO_INSTANCES, {
+        kernel: tableKernel,
+        shapes: BARE_MATING.shapes,
+      }),
     }),
   };
 }

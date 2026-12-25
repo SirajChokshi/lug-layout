@@ -7,6 +7,8 @@ import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import type { IEditorCamera } from "./editor-camera.ts";
 import { TwoFingerTouch, type PointerPosition } from "./two-finger-touch.ts";
 
+const heapSpaces = getHeapSpaceStatistics;
+const Profiler = GCProfiler;
 const NO_INLINING = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const YOUNG_SPACES = ["new_space", "new_large_object_space"];
 const OLD_SPACES = ["old_space", "large_object_space"];
@@ -67,7 +69,7 @@ function collectOrThrow(): NodeJS.GCFunction {
 
 function usedIn(names: ReadonlyArray<string>): number {
   let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
+  for (const space of heapSpaces()) {
     if (names.includes(space.space_name)) bytes += space.space_used_size;
   }
   return bytes;
@@ -75,7 +77,7 @@ function usedIn(names: ReadonlyArray<string>): number {
 
 function bracket(collect: NodeJS.GCFunction, run: () => void): Window {
   collect({ type: "minor" });
-  const profiler = new GCProfiler();
+  const profiler = new Profiler();
   profiler.start();
   const youngBefore = usedIn(YOUNG_SPACES);
   const oldBefore = usedIn(OLD_SPACES);

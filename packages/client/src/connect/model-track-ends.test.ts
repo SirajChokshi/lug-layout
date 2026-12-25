@@ -534,11 +534,16 @@ describe("modelTrackEnds", () => {
     const none = { count: 0, partIndex: [], matrices: new Float64Array(0) };
     const RUN = 1;
     solver.insert(
-      ModelConnectors.fromParts([], none, mating, run.openEnds),
+      ModelConnectors.fromParts([], none, { kernel, shapes: mating.shapes }, run.openEnds),
       { x: 0, z: 0, yPlates: 0, rot: 0 },
       RUN,
     );
-    const held = ModelConnectors.fromParts([], none, mating, next.openEnds);
+    const held = ModelConnectors.fromParts(
+      [],
+      none,
+      { kernel, shapes: mating.shapes },
+      next.openEnds,
+    );
     const report = new MateReport();
     solver.evaluate(held, { x: 0, z: 0, yPlates: 0, rot: 0 }, report);
     expect({
