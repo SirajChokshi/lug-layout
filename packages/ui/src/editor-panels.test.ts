@@ -182,6 +182,7 @@ const DRAGGING = {
   cause: null,
   opensJoins: 0,
   trackJoins: 0,
+  mixedRails: null,
   placement: null,
   leaves: [],
   plan: [],
@@ -250,7 +251,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
     panel(
       {
         ...grouped,
-        gesture: DRAGGING,
+        gesture: { ...DRAGGING, models: 2 },
       },
       "idle",
     ),

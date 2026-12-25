@@ -24,6 +24,11 @@ const DIVERGING = 1;
 const STRAIGHT = 0;
 const DIVERGING_PIECE = /-f2$/u;
 
+export interface SwitchChoice {
+  readonly control: number;
+  readonly choice: number;
+}
+
 export interface RailHead {
   readonly edge: number;
   readonly offsetLdu: number;
@@ -76,12 +81,14 @@ export class RailTrack {
   readonly graph: TrackGraph;
   readonly network: RailNetwork;
   readonly switchStates: Uint8Array;
+  private readonly authored: Uint8Array;
   readonly sites: ReadonlyArray<SwitchSite>;
   private readonly placements = new Map<string, number>();
   private readonly firstEdge: Int32Array;
   private readonly switchOfEnd: Int32Array;
   private readonly legRailReach: Float64Array;
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly railHeads: Float64Array;
   private readonly simTrack: SimTrack;
   private legs: SwitchLegs | null = null;
 
@@ -134,6 +141,14 @@ export class RailTrack {
       });
     }
     this.sites = sites;
+    this.authored = this.switchStates.slice();
+    this.railHeads = new Float64Array(graph.edgeCount).fill(Number.NaN);
+    for (let edge = 0; edge < graph.edgeCount; edge++) {
+      const placement = graph.edgePlacement[edge] ?? -1;
+      const piece = placement < 0 ? undefined : pieces[layout.piece(placement)];
+      if (piece?.railTopY === undefined || piece.undersideLdu === undefined) continue;
+      this.railHeads[edge] = piece.undersideLdu - Number(piece.railTopY);
+    }
     const { track } = simTrackFromGraph(
       graph,
       routeSegments(graph, layout, pieces),
@@ -189,6 +204,32 @@ export class RailTrack {
 
   get railTopY(): number {
     return this.play.railTopY;
+  }
+
+  railHeadOf(edge: number): number {
+    return this.railHeads[edge] ?? Number.NaN;
+  }
+
+  legChoice(edge: number, next: number): SwitchChoice | null {
+    const { successorStart, successors, switchOfEdge } = this.simTrack;
+    const start = successorStart[edge] ?? 0;
+    const count = (successorStart[edge + 1] ?? start) - start;
+    if (count < 2) return null;
+    const control = switchOfEdge[edge] ?? NO_SWITCH;
+    if (control < 0 || control >= this.switchStates.length) return null;
+    for (let choice = 0; choice < count; choice++) {
+      if (successors[start + choice] === next) return { control, choice };
+    }
+    return null;
+  }
+
+  switchPlacement(control: number): number {
+    const points = this.graph.switchEnd[control] ?? -1;
+    return points < 0 ? -1 : (this.graph.endPlacement[points] ?? -1);
+  }
+
+  authoredSwitches(): Uint8Array {
+    return this.authored;
   }
 
   preferSetLeg(x: number, z: number, spot: Float64Array): void {

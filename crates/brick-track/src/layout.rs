@@ -3,9 +3,8 @@ use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
 use brick_layout::{
     LayoutPlugin, MatingRule, PartKey, PluginRefusal, Pose, PoseLattice, RecordFace, Turns,
 };
-use brick_plugin::{Described, Descriptor, PluginId};
+use brick_plugin::{Described, Descriptor};
 
-pub const DESCRIPTOR: Descriptor = Descriptor::new(PluginId::new("track"), 1);
 pub const END: &str = "end";
 const KINDS: &[&str] = &[END];
 const FACING: Turns = Turns::only(HEADINGS / 2);
@@ -14,7 +13,7 @@ pub struct TrackLayout;
 
 impl Described for TrackLayout {
     fn descriptor(&self) -> Descriptor {
-        DESCRIPTOR
+        crate::DESCRIPTOR
     }
 }
 
