@@ -367,6 +367,12 @@ function placeEnd(placed: PlacedEnds, e: number, position: Zeta16): void {
 }
 
 function endSign(ends: PlacedEnds, e: number, axis: number, ldu: number): Sign {
+  const at = 2 * e + axis;
+  const exact = ends.exact[at] === 1;
+  const apart = (ends.coordinates[at] ?? Number.NaN) - ldu;
+  const error = exact ? 0 : 2 * ((ends.errors[at] ?? Number.NaN) + ROUNDING * Math.abs(ldu));
+  if (apart > error) return 1;
+  if (exact || apart < -error) return apart < 0 ? -1 : 0;
   const target = exactOfLdu(ldu);
   const position = ends.positions[e];
   if (!position) throw new RangeError(`track outline has no end ${e}`);
@@ -517,12 +523,6 @@ export class TrackOutline {
   ): boolean {
     const from = seams[seam + EDGE_FROM] ?? Number.NaN;
     const to = seams[seam + EDGE_TO] ?? Number.NaN;
-    const at = 2 * e + axis;
-    const value = ends.coordinates[at] ?? Number.NaN;
-    if (ends.exact[at] === 1) return from <= value && value <= to;
-    const error = (ends.errors[at] ?? Number.NaN) + ROUNDING * (Math.abs(from) + Math.abs(to));
-    if (value - error > from && value + error < to) return true;
-    if (value + error < from || value - error > to) return false;
     return endSign(ends, e, axis, from) >= 0 && endSign(ends, e, axis, to) <= 0;
   }
 

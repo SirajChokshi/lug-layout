@@ -5,6 +5,7 @@ import {
   ModelConnectors,
   SnapMating,
   type LatticePose,
+  type LayoutKernel,
   type SnapWindow,
 } from "@brr/domain";
 import { CHUNK_LDU } from "@brr/math";
@@ -54,9 +55,13 @@ const ACROSS_THE_WALK: SnapWindow = {
   turns: 4,
 };
 
+const ROUNDS_TO_COLLECT = 100;
+
 interface BesideAPlacedCopy {
   readonly holes: IHolePins;
   readonly model: ModelConnectors;
+  readonly kernel: LayoutKernel;
+  readonly builtAgain: () => ModelConnectors;
 }
 
 async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
@@ -76,22 +81,45 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
     PIN_HOLE_MODULE_TEXT,
   );
   const shapes = container.get(SNAP_SHAPES);
-  const model = ModelConnectors.fromParts(
-    imported.partIds.map((part, index) => {
-      const connectors = imported.connectors[index];
-      return connectors ? ConnectorTable.fromColumns(connectors, shapes, part) : null;
-    }),
-    {
-      count: imported.instanceCount,
-      partIndex: imported.partIndex,
-      matrices: imported.partTransforms,
-    },
-    new SnapMating(shapes),
-  );
+  const builtAgain = (): ModelConnectors =>
+    ModelConnectors.fromParts(
+      imported.partIds.map((part, index) => {
+        const connectors = imported.connectors[index];
+        return connectors ? ConnectorTable.fromColumns(connectors, shapes, part) : null;
+      }),
+      {
+        count: imported.instanceCount,
+        partIndex: imported.partIndex,
+        matrices: imported.partTransforms,
+      },
+      new SnapMating(shapes),
+    );
+  const model = builtAgain();
   const holes = container.get(HOLE_PINS);
   expect(await holes.start()).toBe(true);
   holes.insert(PLACED_COPY, model, AT_ORIGIN);
-  return { holes, model };
+  const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
+  if (kernel === null) throw new Error("the layout module didn't load");
+  return { holes, model, kernel, builtAgain };
+}
+
+function hoveredThenDropped({ holes, builtAgain }: BesideAPlacedCopy): {
+  readonly part: number;
+  readonly collected: () => boolean;
+} {
+  const model = new WeakRef(builtAgain());
+  const hovered = model.deref();
+  const pins = hovered ? holes.heldPins(hovered, BESIDE_ITS_COPY, null) : null;
+  if (pins === null) throw new Error("the module's holes aren't in the layout module");
+  return { part: pins.part, collected: () => model.deref() === undefined };
+}
+
+function pinsOffered({ holes, model }: BesideAPlacedCopy): number {
+  return holes.pairs(model, BESIDE_ITS_COPY).reduce((sum, pair) => sum + pair.choices.length, 0);
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 let besideItsCopy: BesideAPlacedCopy;
@@ -136,4 +164,22 @@ it("stages my own module's empty Technic holes across a walk's whole window besi
     constructed: 0,
     staged: true,
   });
+}, 120_000);
+
+it("unloads the holes of my own module once a later build replaces it, and still offers every pin that joins the build I hold", async () => {
+  const offered = pinsOffered(besideItsCopy);
+  const { part, collected } = hoveredThenDropped(besideItsCopy);
+  for (let round = 0; round < ROUNDS_TO_COLLECT && !collected(); round++) {
+    await nextTask();
+    globalThis.gc?.();
+  }
+  await nextTask();
+  await nextTask();
+
+  expect({
+    collected: collected(),
+    holes: besideItsCopy.kernel.partUnload(part),
+    pins: pinsOffered(besideItsCopy),
+  }).toEqual({ collected: true, holes: "unknown", pins: offered });
+  expect(offered).toBeGreaterThan(0);
 }, 120_000);
