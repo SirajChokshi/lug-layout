@@ -83,7 +83,7 @@ export {
 } from "./notes/note-state.ts";
 export { SavedNoteShards } from "./notes/saved-note-shards.ts";
 export { snapRulerEnd, type RulerSnap, type SnapModel } from "./notes/ruler-snap.ts";
-export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
+export { cornersInLine, studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
   LayerTable,
   type LayerAction,
