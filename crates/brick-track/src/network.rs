@@ -225,6 +225,11 @@ pub fn piece_end(
     }
 }
 
+fn turn_steps(steps: i64) -> i64 {
+    let steps = normalize_heading(steps);
+    steps.min(ORDER - steps)
+}
+
 fn heading_index(heading: i64) -> u8 {
     u8::try_from(normalize_heading(heading)).unwrap_or(0)
 }
@@ -369,6 +374,185 @@ impl TrackNetwork {
 
     fn slot_of(&self, member: Member, end: u32) -> Option<u32> {
         self.members.get(&member)?.get(end as usize).copied()
+    }
+
+    fn end_at(&self, member: Member, end: usize) -> Option<&Key> {
+        let slot = *self.members.get(&member)?.get(end)?;
+        self.slot_key.get(slot as usize)
+    }
+
+    fn end_count(&self, member: Member) -> usize {
+        self.members.get(&member).map_or(0, |slots| slots.len())
+    }
+
+    fn ahead(&self, member: Member, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (self.end_at(member, from), self.end_at(member, to)) else {
+            return false;
+        };
+        let delta = brick_math::zeta16::subtract(&to.position, &from.position);
+        let inward = brick_math::zeta16::rotate(&delta, -(i64::from(from.heading) + HALF_TURN));
+        let plane = brick_math::zeta16::to_studs(&inward.map(|c| c as i64));
+        plane.x > 0.0
+    }
+
+    fn continuing(&self, member: Member, from: usize) -> Option<usize> {
+        let entry = self.end_at(member, from)?;
+        let ahead = i64::from(entry.heading) + HALF_TURN;
+        let mut best: Option<(usize, i64)> = None;
+        for to in 0..self.end_count(member) {
+            if to == from || !self.ahead(member, from, to) {
+                continue;
+            }
+            let Some(end) = self.end_at(member, to) else {
+                continue;
+            };
+            let steps = turn_steps(i64::from(end.heading) - ahead);
+            if best.is_none_or(|(_, fewest)| steps < fewest) {
+                best = Some((to, steps));
+            }
+        }
+        best.map(|(to, _)| to)
+    }
+
+    fn diverging(&self, member: Member, end: usize) -> bool {
+        let count = self.end_count(member);
+        if count <= 2 {
+            return false;
+        }
+        let crossing = count.is_multiple_of(2)
+            && (0..count).all(|at| {
+                self.continuing(member, at)
+                    .is_some_and(|other| self.continuing(member, other) == Some(at))
+            });
+        if crossing {
+            return false;
+        }
+        (0..count).any(|points| {
+            if points == end || !self.ahead(member, points, end) {
+                return false;
+            }
+            let exits = (0..count)
+                .filter(|&other| other != points && self.ahead(member, points, other))
+                .count();
+            if exits < 2 || self.continuing(member, end) != Some(points) {
+                return false;
+            }
+            let Some(straight) = self.continuing(member, points) else {
+                return false;
+            };
+            if end != straight {
+                return true;
+            }
+            let ahead_heading = self
+                .end_at(member, points)
+                .map_or(0, |p| i64::from(p.heading) + HALF_TURN);
+            let turn = |at: usize| {
+                self.end_at(member, at)
+                    .map_or(ORDER, |e| turn_steps(i64::from(e.heading) - ahead_heading))
+            };
+            (0..count).any(|other| {
+                other != end
+                    && other != points
+                    && self.ahead(member, points, other)
+                    && self.continuing(member, other) == Some(points)
+                    && turn(other) == turn(end)
+            })
+        })
+    }
+
+    pub fn off_diverging_leg(&self, start: &Pose16) -> bool {
+        self.members.iter().any(|(&member, slots)| {
+            (0..slots.len()).any(|end| {
+                let Some(slot) = slots.get(end).copied() else {
+                    return false;
+                };
+                let key = &self.slot_key[slot as usize];
+                key.position == start.position.map(i128::from)
+                    && i64::from(key.heading) == normalize_heading(start.heading)
+                    && self.is_open(slot, None)
+                    && self.chain_off_diverging(member, end)
+            })
+        })
+    }
+
+    pub fn drag_off_diverging_leg(&self, start: &Pose16, origin: [f64; 2]) -> bool {
+        let mut nearest: Option<(EndRef, f64)> = None;
+        let mut start_laid = false;
+        for (&member, slots) in &self.members {
+            for (end, &slot) in slots.iter().enumerate() {
+                let key = &self.slot_key[slot as usize];
+                if !self.is_open(slot, None) {
+                    continue;
+                }
+                if key.position == start.position.map(i128::from)
+                    && i64::from(key.heading) == normalize_heading(start.heading)
+                {
+                    start_laid = true;
+                }
+                let at = brick_math::zeta16::to_studs(&key.position.map(|c| c as i64));
+                let stud = f64::from(STUD_LDU);
+                let distance = brick_math::trig::planar_length(
+                    at.x * stud - origin[0],
+                    at.z * stud - origin[1],
+                );
+                if nearest.is_none_or(|(_, best)| distance < best) {
+                    nearest = Some((
+                        EndRef {
+                            member,
+                            end: end as u32,
+                        },
+                        distance,
+                    ));
+                }
+            }
+        }
+        if start_laid {
+            return self.off_diverging_leg(start);
+        }
+        let Some((end, distance)) = nearest else {
+            return false;
+        };
+        distance <= f64::from(STUD_LDU) && self.chain_off_diverging(end.member, end.end as usize)
+    }
+
+    fn chain_off_diverging(&self, member: Member, end: usize) -> bool {
+        let mut seen: Vec<EndRef> = Vec::new();
+        let mut member = member;
+        let mut end = end;
+        loop {
+            let here = EndRef {
+                member,
+                end: end as u32,
+            };
+            if seen.contains(&here) {
+                return false;
+            }
+            seen.push(here);
+            if self.diverging(member, end) {
+                return true;
+            }
+            let count = self.end_count(member);
+            let exit = if count == 2 {
+                Some(1 - end)
+            } else if count > 2 {
+                self.through_exit(member, end)
+            } else {
+                None
+            };
+            let Some(exit) = exit else {
+                return false;
+            };
+            let Some(partner) = self.partner(member, exit as u32) else {
+                return false;
+            };
+            member = partner.member;
+            end = partner.end as usize;
+        }
+    }
+
+    fn through_exit(&self, member: Member, end: usize) -> Option<usize> {
+        let exit = self.continuing(member, end)?;
+        (self.continuing(member, exit) == Some(end)).then_some(exit)
     }
 
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
@@ -858,6 +1042,100 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
         )
+    }
+
+    const SWITCH: [PieceEnd; 3] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [32, 0, 0, 0, 0, 0, 0, 0],
+                heading: 0,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [48, 0, 0, 0, -24, 40, 0, 0],
+                heading: 1,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    const CROSSING: [PieceEnd; 4] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [16, 0, 0, 0, 0, 0, 0, 0],
+                heading: 0,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [8, 0, 0, 0, 8, 0, 0, 0],
+                heading: 4,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [8, 0, 0, 0, -8, 0, 0, 0],
+                heading: 12,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    fn facing(end: &EndPose) -> Pose16 {
+        narrow(&end.pose)
+    }
+
+    #[test]
+    fn only_the_chain_leaving_a_turnouts_diverging_leg_is_a_siding() {
+        let mut network = TrackNetwork::new();
+        let switch = laid(Pose16::IDENTITY, &SWITCH);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &switch)
+            .unwrap();
+        let on_branch = laid(
+            attach_pose16(&STRAIGHT[0].pose, &facing(&switch[2])),
+            &STRAIGHT,
+        );
+        network
+            .insert(Member { owner: 1, piece: 1 }, 0, &on_branch)
+            .unwrap();
+        let on_straight = laid(
+            attach_pose16(&STRAIGHT[0].pose, &facing(&switch[1])),
+            &STRAIGHT,
+        );
+        network
+            .insert(Member { owner: 1, piece: 2 }, 0, &on_straight)
+            .unwrap();
+        let crossing = laid(Pose16::new([0, 0, 0, 0, 64, 0, 0, 0], 0), &CROSSING);
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &crossing)
+            .unwrap();
+
+        assert!(network.off_diverging_leg(&facing(&on_branch[1])));
+        assert!(!network.off_diverging_leg(&facing(&on_straight[1])));
+        assert!(!network.off_diverging_leg(&facing(&switch[0])));
+        for end in &crossing {
+            assert!(!network.off_diverging_leg(&facing(end)));
+        }
+        assert!(!network.off_diverging_leg(&Pose16::new([200, 0, 0, 0, 200, 0, 0, 0], 0)));
     }
 
     #[test]
