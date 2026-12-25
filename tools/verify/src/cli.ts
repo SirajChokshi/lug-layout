@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 import { argv, env, exit, stderr, stdout } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
 import { creditProblems } from "./attribution.ts";
-import { landBatch, passingBatch, type Candidate, type LeftOut } from "./batch.ts";
+import { landBatch, names, passingBatch, type Candidate, type LeftOut } from "./batch.ts";
 import {
   changeBetween,
   commitsBetween,
@@ -124,8 +124,8 @@ function check(needsJson: string): void {
     .filter(([, result, expected]) => result !== expected)
     .map(([job, result, expected]) => `${job}'s result is ${result}, not ${expected}`);
   refuseUnless(wrong.length === 0, wrong.join("\n"));
-  const names = jobs.map(({ name }) => name).join(", ") || "none";
-  stdout.write(`every job this run needs passed: ${names}\n`);
+  const passed = jobs.map(({ name }) => name).join(", ") || "none";
+  stdout.write(`every job this run needs passed: ${passed}\n`);
   if (inGroup.length > 0) {
     const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
     stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
@@ -194,6 +194,7 @@ async function land(
   numbers: ReadonlyArray<number>,
   fixesMain: boolean,
   method: MergeMethod,
+  testOnly: boolean,
 ): Promise<void> {
   const leftOut: LeftOut[] = [];
   const flaky: Flake[] = [];
@@ -209,6 +210,12 @@ async function land(
       const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
       try {
         const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes);
+        if (testOnly) {
+          say(`passed together on ${mainTip}: ${names(group.landings)}`);
+          leftOut.push(...group.leftOut);
+          waiting = group.later.map(({ number }) => number);
+          continue;
+        }
         const refused = await ownFailures(group.landings, ready);
         leftOut.push(...group.leftOut, ...refused);
         waiting = group.later.map(({ number }) => number);
@@ -252,10 +259,11 @@ async function main(): Promise<void> {
   const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
   if (command === "land" && numbers.length > 0) {
     const method = args.includes("--keep-commits") ? "merge" : "squash";
-    return land([...new Set(numbers)], args.includes("--fixes-main"), method);
+    const testOnly = args.includes("--test-only");
+    return land([...new Set(numbers)], args.includes("--fixes-main"), method, testOnly);
   }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits]",
+    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits] [--test-only]",
   );
 }
 

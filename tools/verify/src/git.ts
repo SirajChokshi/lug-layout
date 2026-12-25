@@ -49,6 +49,12 @@ export function mergedTree(ours: string, theirs: string, repository = REPO_ROOT)
   throw new Error(`git merge-tree ${ours} ${theirs} failed: ${merge.stderr}`);
 }
 
+export function filesChanged(from: string, to: string): ReadonlyArray<string> {
+  return output("git", ["diff", "--name-only", "--no-renames", "-z", from, to])
+    .split("\0")
+    .filter((file) => file !== "");
+}
+
 export function commitOf(
   tree: string,
   parents: ReadonlyArray<string>,
@@ -126,8 +132,6 @@ export function inputHashes(commit: string): (step: Step) => string {
 }
 
 export function changeBetween(base: string, head: string): Change {
-  const files = output("git", ["diff", "--name-only", "--no-renames", "-z", base, head])
-    .split("\0")
-    .filter((file) => file !== "");
+  const files = filesChanged(base, head);
   return { base, files, scope: runScope(files, base), specs: specsAt(head) };
 }

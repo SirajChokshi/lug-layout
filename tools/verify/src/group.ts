@@ -1,7 +1,15 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
-import { commitOf, git } from "./git.ts";
-import { failedJobs, labelAgain, latestCheck, newestRun, stop, type RunEvent } from "./github.ts";
+import { commitOf, filesChanged, git, succeeds, treeOf } from "./git.ts";
+import {
+  failedJobs,
+  labelAgain,
+  latestCheck,
+  newestRun,
+  passedRunsOn,
+  stop,
+  type RunEvent,
+} from "./github.ts";
 
 export interface GroupRun {
   readonly passed: boolean;
@@ -50,6 +58,16 @@ async function finished(
   }
 }
 
+function passedBefore(base: string, tree: string): string | undefined {
+  const needed = filesChanged(base, tree);
+  return passedRunsOn(GROUP_BRANCH).find(({ head_sha: tested }) => {
+    if (!succeeds("git", ["cat-file", "-e", `${tested}^{commit}`])) return false;
+    if (treeOf(tested) !== tree) return false;
+    const covered = new Set(filesChanged(`${tested}^1`, tree));
+    return needed.every((file) => covered.has(file));
+  })?.html_url;
+}
+
 export function groupTester(
   base: string,
   flaky: (flake: Flake) => void,
@@ -66,6 +84,11 @@ export function groupTester(
     return finished(pushed, "push", 0);
   };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
+    const before = passedBefore(base, landings.at(-1)?.tree ?? "");
+    if (before !== undefined) {
+      said(`${names(landings)} together are files that already passed: ${before}`);
+      return true;
+    }
     said(`testing ${names(landings)} together on GitHub`);
     const first = await testedOnce(landings, 1);
     if (first.passed) return true;

@@ -21,6 +21,8 @@ export interface WorkflowRun {
   readonly status: string;
   readonly conclusion: string | null;
   readonly html_url: string;
+  readonly head_sha: string;
+  readonly head_branch: string | null;
 }
 
 interface Job {
@@ -109,6 +111,13 @@ export function newestRun(commit: string, event: RunEvent): WorkflowRun | undefi
     `actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&event=${event}&per_page=100`,
   );
   return runs.toSorted((a, b) => b.id - a.id)[0];
+}
+
+export function passedRunsOn(branch: string): ReadonlyArray<WorkflowRun> {
+  const { workflow_runs: runs } = read<{ readonly workflow_runs: ReadonlyArray<WorkflowRun> }>(
+    `actions/workflows/${WORKFLOW}/runs?event=push&status=success&branch=${encodeURIComponent(branch)}&per_page=50`,
+  );
+  return runs.filter((run) => run.head_branch === branch && run.conclusion === "success");
 }
 
 export function failedJobs(run: number): ReadonlyArray<string> {
