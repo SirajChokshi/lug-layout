@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LduRect, PlanRegion, PlanTable } from "./plan-region.ts";
+import type { LduRect, MmRect, PlanRegion, PlanTable } from "./plan-region.ts";
 import { checkPlan, type PlanIssue, type PlanPlacement } from "./plan-rules.ts";
 
 const CHUNK = 640;
@@ -27,6 +27,11 @@ function region(tables: PlanTable[], overrides: Partial<PlanRegion> = {}): PlanR
     maxReachMm: 100_000,
     ...overrides,
   };
+}
+
+function withRooms(plan: PlanRegion, rects: ReadonlyArray<MmRect>): PlanRegion {
+  const rooms = rects.map((rect, i) => ({ id: `room ${i}`, name: `room ${i}`, rect }));
+  return { ...plan, footprint: { ...plan.footprint, rooms } };
 }
 
 function boxAt(
@@ -90,12 +95,44 @@ describe("checkPlan on a 2400 × 1200 mm table at 1000, 504 mm in the room", () 
     expect(offTable(checkPlan(plan, [corner]).issues)).toEqual([[[0], 80, 0, 80 * 256 + 24 * 176]]);
   });
 
-  it("flags a placement that crosses the room edge and ignores one outside the room", () => {
+  it("flags a placement across the wall of a room rectangle, judges one across the bounds of a plan without any by its tables alone, and ignores one outside both", () => {
     const crossing = boxAt(plan, 0, -16, 10);
     const outside = boxAt(plan, 1, -200, 0);
-    const check = checkPlan(plan, [crossing, outside]);
-    expect(check.inside.map((k) => k.slot)).toEqual([0]);
-    expect(check.issues.map((i) => i.rule)).toEqual(["crossesRegion", "fit"]);
+    const walled = checkPlan(withRooms(plan, [{ x: 0, z: 0, width: 4000, depth: 3000 }]), [
+      crossing,
+      outside,
+    ]);
+    const open = checkPlan(plan, [crossing, outside]);
+    expect([walled, open].map((check) => check.inside.map((k) => k.slot))).toEqual([[0], [0]]);
+    expect([walled, open].map((check) => check.issues.map((i) => i.rule))).toEqual([
+      ["crossesRegion", "fit"],
+      ["fit"],
+    ]);
+  });
+});
+
+describe("checkPlan in an L-shaped room", () => {
+  const plan = withRooms(
+    region([table("back", 0, 0, 4000, 1600)], { originChunkX: 0, originChunkZ: 0 }),
+    [
+      { x: 0, z: 0, width: 4000, depth: 1600 },
+      { x: 0, z: 1600, width: 1600, depth: 1400 },
+    ],
+  );
+  const corner = { minX: 3600, minZ: 3600, maxX: 4400, maxZ: 4400 };
+  const crossesWall = (placement: PlanPlacement) =>
+    checkPlan(plan, [placement]).issues.some((issue) => issue.rule === "crossesRegion");
+
+  it("flags a model through the inner corner, and passes one that spans the two rectangles", () => {
+    expect(crossesWall(placed(corner))).toBe(true);
+    expect(crossesWall(placed({ minX: 3200, minZ: 3600, maxX: 4000, maxZ: 4400 }))).toBe(false);
+  });
+
+  it("passes an L-shaped model whose own cells turn the inner corner", () => {
+    const cells = Float64Array.of(3600, 3600, 4400, 4000, 3600, 4000, 4000, 4400);
+    expect(crossesWall({ ...placed(corner), shape: { footing: cells, occupancy: cells } })).toBe(
+      false,
+    );
   });
 });
 
@@ -269,6 +306,7 @@ describe("checkPlan with float model boxes", () => {
       ...region([table("t", 0, 0, 2400, 1200)], { originChunkX: 0, originChunkZ: 0 }),
       footprint: {
         ...region([]).footprint,
+        rooms: [{ id: "hall", name: "hall", rect: { x: 0, z: 0, width: 4000, depth: 3000 } }],
         tables: [table("t", 0, 0, 2400, 1200)],
         obstacles: [
           {
