@@ -14779,14 +14779,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
     importsInThread(bound);
   });
-  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
-  editor.setPlacementMode("precise");
-  await placer(editor, backend)(yard, 0, 0);
-  const west = editor
-    .dump()
-    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
-    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
-  if (!west) throw new Error("the user's yard has no open end facing west");
+  const west = await placeYard(editor, backend);
   editor.chooseItem(TRACK_ITEM_ID);
   const crossing = [
     [west.xLdu + 40 * STUD, west.zLdu - 24 * STUD],
