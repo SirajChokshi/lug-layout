@@ -413,7 +413,6 @@ pub struct RailHeads {
 
 #[derive(Clone, Debug)]
 pub struct RailSection {
-    pub rail_centres: [ExactRational; 2],
     pub rail_half_spacing: ExactRational,
     pub rail_centre_offset: ExactRational,
 }
@@ -480,7 +479,6 @@ pub fn rail_section(heads: &RailHeads, line: &ScanLine) -> Option<RailSection> {
             .add(&near_centre)
             .div(&two)
             .expect("two is not zero"),
-        rail_centres: [near_centre, far_centre],
     })
 }
 

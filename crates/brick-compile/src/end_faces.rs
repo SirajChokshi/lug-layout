@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
+use crate::end_rails::{absolute, midpoint, residual_limit, EndFaceLine};
 use crate::rail_scan::{
     crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, run_heads,
     running_rails, scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
@@ -117,14 +117,6 @@ enum Verdict {
 
 fn rational(value: i64) -> ExactRational {
     ExactRational::integer(value)
-}
-
-fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
 }
 
 fn float(value: &ExactRational) -> f64 {
@@ -470,14 +462,6 @@ fn nothing_rises_across(index: &FlatIndex, line: &ScanLine, lowest: &Exact) -> b
 
 fn overlaps(a: &Interval, b: &Interval) -> bool {
     a.from.compare(&b.to) == Ordering::Less && b.from.compare(&a.to) == Ordering::Less
-}
-
-fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
-    let two = rational(2);
-    PlanPoint {
-        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
-        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
-    }
 }
 
 fn scaled(point: &PlanPoint, factor: &ExactRational) -> PlanPoint {
@@ -1163,7 +1147,7 @@ fn end_of(
 impl FaceEnd {
     pub fn line(&self) -> EndFaceLine {
         EndFaceLine {
-            centre: midpoint_of(&self.face),
+            centre: midpoint(&self.face[0], &self.face[1]),
             outward: self.outward,
             extremes: self.span.clone(),
             rail_ends: self.rail_ends.clone(),

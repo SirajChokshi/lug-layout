@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 
 use brick_ldraw::exact_tree::compose_floats;
-use brick_ldraw::library::Library;
+use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_math::trig::{atan2, cos, sin};
 
 const LONG_EDGE_LDU: f64 = 8.0;
@@ -17,7 +17,6 @@ const REFINE_PASSES: usize = 8;
 const PLAN_FLAT_LDU: f64 = 1e-3;
 const RADIAL_FACE: f64 = 1e-3;
 const PARALLEL_FACE: f64 = 1e-4;
-const SEARCH_FOLDERS: [&str; 2] = ["parts", "p"];
 const FLOAT_IDENTITY: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,11 +158,7 @@ fn numbers(tokens: &[&str]) -> Vec<f64> {
 }
 
 fn source<'a, L: Library>(library: &'a L, reference: &str) -> Option<&'a str> {
-    SEARCH_FOLDERS
-        .iter()
-        .map(|folder| format!("{folder}/{reference}"))
-        .chain(std::iter::once(reference.to_string()))
-        .find_map(|path| library.source(&path))
+    library.source(&resolve_reference(library, Lod::Standard, reference)?)
 }
 
 fn walk<L: Library>(

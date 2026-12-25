@@ -49,11 +49,11 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, Lattice,
+    LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
-    colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
+    colour_table, GlyphInputs, InlinePair, KeptAuthored, Operation, Range, RationalInput,
     RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
@@ -602,7 +602,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
 
 struct CompileWork<'a> {
     references: &'a [String],
-    inline_checks: &'a [InlineCheck],
+    inline_checks: &'a [InlinePair],
     stud_needs: &'a [String],
     inference: &'a ConnectorInference<'a>,
     records: bool,
@@ -698,10 +698,7 @@ fn compile(
     for check in inline_checks {
         let result = compare_inline_part(library, model, &check.inline, &check.official);
         let requested = library.take_requested();
-        let pair = InlinePair {
-            inline: check.inline.clone(),
-            official: check.official.clone(),
-        };
+        let pair = check.clone();
         inline.push(match result {
             _ if !requested.is_empty() => InlineOutcome::Need {
                 pair,
@@ -721,8 +718,7 @@ fn compile(
     })
 }
 
-fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentification, String> {
-    let rows = input;
+fn recorded_rows(rows: &RecordedIdentificationInput) -> Result<RecordedIdentification, String> {
     let count = rows.line.len();
     if [
         rows.line_kind.len(),
@@ -759,8 +755,8 @@ fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentifi
         ));
     }
     Ok(
-        RecordedIdentification::new(&input.model, keyed, input.carried.groups()?)?
-            .published_without(UndrawnSections::new(&input.undrawn_sections)),
+        RecordedIdentification::new(&rows.model, keyed, rows.carried.groups()?)?
+            .published_without(UndrawnSections::new(&rows.undrawn_sections)),
     )
 }
 
@@ -1077,14 +1073,9 @@ fn bake_drawn(
             let around: Vec<LatticeInstance> = geometry
                 .iter()
                 .map(|instance| {
-                    let shape = &shapes[instance.part.as_str()].1;
-                    LatticeInstance {
-                        matrix: &instance.matrix,
-                        studs: &shape.studs,
-                        receptors: &[],
-                        bounds_min: shape.bounds[0],
-                        bounds_max: shape.bounds[1],
-                    }
+                    shapes[instance.part.as_str()]
+                        .1
+                        .placed(&instance.matrix, &[])
                 })
                 .collect();
             (
@@ -1141,9 +1132,7 @@ fn bake_drawn(
 
 fn index_range(indices: &[usize], out: &mut Vec<u32>) -> Result<Range, String> {
     let start = out.len();
-    for &index in indices {
-        out.push(u32::try_from(index).map_err(|e| e.to_string())?);
-    }
+    out.extend(u32_indices(indices)?);
     Ok((start, indices.len()))
 }
 
