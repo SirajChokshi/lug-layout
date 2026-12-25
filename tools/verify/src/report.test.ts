@@ -4,7 +4,7 @@ import type { Step } from "./steps.ts";
 
 const STEPS: ReadonlyArray<Step> = [
   { lane: "checks", id: "lint", command: "pnpm lint" },
-  { lane: "checks", id: "rust", command: "pnpm check:rust" },
+  { lane: "rust-crates", id: "rust", command: "pnpm check:rust:crates" },
 ];
 const REPORT: Report = {
   version: 2,

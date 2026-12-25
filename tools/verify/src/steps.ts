@@ -9,15 +9,39 @@ export interface Change {
 
 export type Check = "verifyRust" | "verifyPipeline" | "verifyCode" | "libraryBake" | "e2e";
 
-export type Lane =
-  | "checks"
-  | "packages"
-  | "client"
-  | "browser"
-  | "rust"
-  | "wasm"
-  | "pipeline"
-  | "library";
+interface LaneSetup {
+  readonly shards?: number;
+  readonly rust?: boolean;
+  readonly terraform?: boolean;
+  readonly bake?: boolean;
+}
+
+const LANES = {
+  checks: { terraform: true },
+  packages: {},
+  models: {},
+  client: { shards: 8 },
+  browser: { shards: 6, bake: true },
+  "rust-lints": { rust: true },
+  "rust-compiler": { rust: true },
+  "rust-crates": { rust: true },
+  "wasm-tests": { rust: true },
+  "wire-corpus": { rust: true },
+  "pins-parity": { rust: true },
+  pipeline: {},
+  "library-bake": { rust: true },
+} satisfies Readonly<Record<string, LaneSetup>>;
+
+export type Lane = keyof typeof LANES;
+
+export interface LaneJob {
+  readonly name: string;
+  readonly lane: Lane;
+  readonly shard: string;
+  readonly rust: boolean;
+  readonly terraform: boolean;
+  readonly bake: boolean;
+}
 
 export interface Step {
   readonly id: string;
@@ -144,10 +168,10 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: verify,
     beside: true,
   },
-  { id: "lint-rust", lane: "checks", command: "pnpm lint:rust", when: rust, beside: true },
+  { id: "lint-rust", lane: "rust-lints", command: "pnpm lint:rust", when: rust, beside: true },
   {
     id: "lint-rust-ratchet",
-    lane: "checks",
+    lane: "rust-lints",
     command: ({ base }) => `pnpm lint:rust-ratchet --base ${base}`,
     when: rust,
     beside: true,
@@ -161,21 +185,41 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   { id: "typecheck-build", lane: "checks", command: "pnpm turbo run typecheck build", when: any },
   {
     id: "wire-corpus",
-    lane: "wasm",
+    lane: "wire-corpus",
     command: "pnpm wire-corpus:check",
     when: rust,
     readBy: "verifyRust",
   },
   {
     id: "vehicle-schema",
-    lane: "rust",
+    lane: "rust-lints",
     command: "pnpm vehicle-schema:check",
     when: rust,
     readBy: "verifyRust",
   },
-  { id: "rust", lane: "rust", command: "pnpm check:rust", when: rust, readBy: "verifyRust" },
-  { id: "wasm", lane: "wasm", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
-  { id: "pins-parity", lane: "pipeline", command: "pnpm pins-parity", when: pipelineOrRust },
+  {
+    id: "rust-lints",
+    lane: "rust-lints",
+    command: "pnpm check:rust:lints",
+    when: rust,
+    readBy: "verifyRust",
+  },
+  {
+    id: "rust-compiler",
+    lane: "rust-compiler",
+    command: "pnpm check:rust:compiler",
+    when: rust,
+    readBy: "verifyRust",
+  },
+  {
+    id: "rust-crates",
+    lane: "rust-crates",
+    command: "pnpm check:rust:crates",
+    when: rust,
+    readBy: "verifyRust",
+  },
+  { id: "wasm", lane: "wasm-tests", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
+  { id: "pins-parity", lane: "pins-parity", command: "pnpm pins-parity", when: pipelineOrRust },
   {
     id: "verify-ldraw",
     lane: "pipeline",
@@ -219,7 +263,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   },
   {
     id: "part-faces-parity",
-    lane: "checks",
+    lane: "models",
     command: "pnpm --filter @brr/asset-pipeline part-faces-parity",
     when: any,
   },
@@ -239,19 +283,19 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   { id: "client-tests", lane: "client", command: clientTests, when: code, readBy: "verifyCode" },
   {
     id: "bundle-models",
-    lane: "packages",
+    lane: "models",
     command: "pnpm --filter @brr/import test:bundle-models",
     when: code,
   },
   {
     id: "plan-sync",
-    lane: "packages",
+    lane: "models",
     command: "pnpm --filter @brr/client bench:plan-sync probe",
     when: code,
   },
   {
     id: "library-bake",
-    lane: ({ scope }) => (scope.libraryBake ? "library" : null),
+    lane: ({ scope }) => (scope.libraryBake ? "library-bake" : null),
     command: "pnpm --filter @brr/asset-pipeline library-bake --check",
     when: browser,
     readBy: "libraryBake",
@@ -294,6 +338,17 @@ export function leftToMain(scope: Scope): ReadonlyArray<string> {
   return MAIN_ONLY.filter(({ when }) => when(scope)).map(({ name }) => name);
 }
 
-export function lanesOf(steps: ReadonlyArray<Step>): ReadonlyArray<Lane> {
-  return [...new Set(steps.flatMap(({ lane }) => lane ?? []))];
+export function laneJobs(steps: ReadonlyArray<Step>): ReadonlyArray<LaneJob> {
+  return [...new Set(steps.flatMap(({ lane }) => lane ?? []))].flatMap((lane) => {
+    const setup: LaneSetup = LANES[lane];
+    const { shards = 1 } = setup;
+    return Array.from({ length: shards }, (_, at) => ({
+      name: shards === 1 ? lane : `${lane} ${at + 1}/${shards}`,
+      lane,
+      shard: shards === 1 ? "" : `${at + 1}/${shards}`,
+      rust: setup.rust ?? false,
+      terraform: setup.terraform ?? false,
+      bake: setup.bake ?? false,
+    }));
+  });
 }

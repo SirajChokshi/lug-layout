@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
-      lanes: ${{ steps.plan.outputs.lanes }}
+      jobs: ${{ steps.plan.outputs.jobs }}
       turbo-key: ${{ steps.keys.outputs.turbo }}
     steps:
       - uses: actions/checkout@v4
@@ -31,167 +31,64 @@ jobs:
       - id: keys
         run: echo "turbo=turbo-outputs-v1-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
       - id: cache
-        if: ${{ steps.plan.outputs.lanes != '[]' }}
+        if: ${{ steps.plan.outputs.jobs != '[]' }}
         uses: actions/cache/restore@v4
         with:
           path: .turbo/cache
           key: ${{ steps.keys.outputs.turbo }}
           lookup-only: true
-      - if: ${{ steps.plan.outputs.lanes != '[]' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.plan.outputs.jobs != '[]' && steps.cache.outputs.cache-hit != 'true' }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
-      - if: ${{ steps.plan.outputs.lanes != '[]' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.plan.outputs.jobs != '[]' && steps.cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/part-bundle
         with:
           key: ${{ steps.bundle.outputs.key }}
-      - if: ${{ steps.plan.outputs.lanes != '[]' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.plan.outputs.jobs != '[]' && steps.cache.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/asset-pipeline-tools
-      - if: ${{ steps.plan.outputs.lanes != '[]' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.plan.outputs.jobs != '[]' && steps.cache.outputs.cache-hit != 'true' }}
         run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
-      - if: ${{ steps.plan.outputs.lanes != '[]' && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.plan.outputs.jobs != '[]' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .turbo/cache
           key: ${{ steps.keys.outputs.turbo }}
-      - if: ${{ contains(fromJSON(steps.plan.outputs.lanes), 'browser') }}
+      - if: ${{ contains(fromJSON(steps.plan.outputs.jobs).*.bake, true) }}
         uses: ./.github/actions/library-prebuild
 
-  checks:
+  lane:
+    name: ${{ matrix.name }}
     needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'checks') }}
+    if: ${{ needs.plan.outputs.jobs != '[]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      TEST_SHARD: ${{ matrix.shard }}
+      E2E_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - uses: hashicorp/setup-terraform@v3
+      - if: ${{ matrix.terraform }}
+        uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.2
           terraform_wrapper: false
-      - uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.rust }}
+        uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.bake }}
+        uses: ./.github/actions/library-bake
       - uses: ./.github/actions/test-lane
         with:
-          lane: checks
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  packages:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'packages') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: packages
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  client:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'client') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    env:
-      TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: client
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  browser:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'browser') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    env:
-      E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/library-bake
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: browser
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  rust:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'rust') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/rust-tools
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: rust
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  wasm:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'wasm') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/rust-tools
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: wasm
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  pipeline:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'pipeline') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/rust-tools
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: pipeline
-          turbo-key: ${{ needs.plan.outputs.turbo-key }}
-
-  library:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'library') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: ./.github/actions/rust-tools
-      - uses: ./.github/actions/test-lane
-        with:
-          lane: library
+          lane: ${{ matrix.lane }}
           turbo-key: ${{ needs.plan.outputs.turbo-key }}
 
   tests:
-    needs: [plan, checks, packages, client, browser, rust, wasm, pipeline, library]
+    needs: [plan, lane]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

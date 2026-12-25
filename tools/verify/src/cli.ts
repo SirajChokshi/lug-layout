@@ -21,7 +21,7 @@ import {
 } from "./github.ts";
 import { problems, readReport, withReport, type Report } from "./report.ts";
 import { runSteps } from "./run.ts";
-import { lanesOf, leftToMain, stepsFor } from "./steps.ts";
+import { laneJobs, leftToMain, stepsFor } from "./steps.ts";
 
 const MAIN = "main";
 const MAIN_COMMITS_READ = 30;
@@ -113,30 +113,27 @@ function mergeCommitSteps() {
 }
 
 function planLanes(outputFile: string): void {
-  const lanes = lanesOf(mergeCommitSteps());
-  appendFileSync(outputFile, `lanes=${JSON.stringify(lanes)}\n`);
-  stdout.write(`this change needs ${lanes.join(", ") || "no tests"}\n`);
+  const jobs = laneJobs(mergeCommitSteps());
+  appendFileSync(outputFile, `jobs=${JSON.stringify(jobs)}\n`);
+  stdout.write(`this change needs ${jobs.map(({ name }) => name).join(", ") || "no tests"}\n`);
 }
 
 async function runLane(lane: string | undefined): Promise<void> {
   const steps = mergeCommitSteps().filter((step) => step.lane === lane);
   refuseUnless(steps.length > 0, `this change needs no ${lane} steps, so the lane shouldn't run`);
   const head = git("rev-parse", "HEAD");
-  await runSteps(steps, head, inputHashes(head));
+  await runSteps(steps, head, inputHashes(head), true);
 }
 
 function checkLanes(needsJson: string): void {
-  const needs = JSON.parse(needsJson) as Readonly<Record<string, { readonly result: string }>>;
-  const wanted: ReadonlyArray<string> = lanesOf(mergeCommitSteps());
-  const { plan, ...lanes } = needs;
+  const { plan, lane } = JSON.parse(needsJson) as Readonly<
+    Record<string, { readonly result: string }>
+  >;
   refuseUnless(plan?.result === "success", `the plan job's result is ${plan?.result}`);
-  const missing = wanted.filter((lane) => lanes[lane] === undefined);
-  refuseUnless(missing.length === 0, `no job runs ${missing.join(", ")}`);
-  const wrong = Object.entries(lanes)
-    .filter(([lane, { result }]) => result !== (wanted.includes(lane) ? "success" : "skipped"))
-    .map(([lane, { result }]) => `${lane}: ${result}`);
-  refuseUnless(wrong.length === 0, wrong.join("\n"));
-  stdout.write(`every lane this change needs passed: ${wanted.join(", ") || "none"}\n`);
+  const names = laneJobs(mergeCommitSteps()).map(({ name }) => name);
+  const wanted = names.length > 0 ? "success" : "skipped";
+  refuseUnless(lane?.result === wanted, `the lanes' result is ${lane?.result}, not ${wanted}`);
+  stdout.write(`every lane this change needs passed: ${names.join(", ") || "none"}\n`);
 }
 
 function refuseOnRedMain(mainTip: string): void {

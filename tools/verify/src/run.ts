@@ -62,6 +62,7 @@ export async function runSteps(
   steps: ReadonlyArray<Step>,
   head: string,
   inputsOf: (step: Step) => string,
+  wholeLogs = false,
 ): Promise<ReadonlyArray<StepResult>> {
   const directory = join(REPO_ROOT, ".cache", "verify");
   mkdirSync(directory, { recursive: true });
@@ -84,8 +85,10 @@ export async function runSteps(
     passes.push(...results.filter(({ exitCode }) => exitCode === 0));
     writeFileSync(`${passesFile}.new`, JSON.stringify(passes));
     renameSync(`${passesFile}.new`, passesFile);
-    for (const { id, seconds } of results)
+    for (const { id, seconds } of results) {
+      if (wholeLogs) stdout.write(readFileSync(join(directory, `${id}.log`), "utf8"));
       stdout.write(`       ${id} took ${seconds.toFixed(0)} s\n`);
+    }
     for (const { id, exitCode } of failed) {
       const log = join(directory, `${id}.log`);
       const tail = readFileSync(log, "utf8").trimEnd().split("\n").slice(-TAIL_LINES).join("\n");

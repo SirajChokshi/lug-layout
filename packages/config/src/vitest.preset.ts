@@ -1,12 +1,16 @@
+import { globSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { configDefaults, defineConfig } from "vitest/config";
+import { defineConfig } from "vitest/config";
 import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allocation.ts";
-
-interface TestShard {
-  readonly index: number;
-  readonly count: number;
-}
+import { longestFirst } from "./longest-first.ts";
+import {
+  testUnits,
+  unitsInShard,
+  type TestShard,
+  type TestUnit,
+  type TestWeights,
+} from "./test-units.ts";
 
 declare module "vitest" {
   interface ProvidedContext {
@@ -14,7 +18,9 @@ declare module "vitest" {
   }
 }
 
-const ALLOCATION_TESTS = "src/**/*-allocation.test.ts";
+const TESTS = "src/**/*.test.ts";
+const ALLOCATION_TEST = /-allocation\.test\.ts$/u;
+const EVEN: TestWeights = { parts: {}, seconds: {} };
 const ALLOCATION_EXEC_ARGV = [
   "--expose-gc",
   "--no-turbo-inlining",
@@ -42,20 +48,6 @@ function testShardFrom(value: string | undefined): TestShard | null {
 
 const testShard = testShardFrom(process.env[TEST_SHARD_VARIABLE]);
 
-function shardedBy(shard: TestShard | null) {
-  return shard === null
-    ? { setupFiles: [], provide: {} }
-    : { setupFiles: [TEST_SHARD_SETUP], provide: { testShard: shard } };
-}
-
-function partsOf(shard: TestShard | null, parts: number): ReadonlyArray<TestShard> {
-  const { index, count } = shard ?? { index: 1, count: 1 };
-  return Array.from({ length: parts }, (_, part) => ({
-    index: part * count + index,
-    count: parts * count,
-  }));
-}
-
 export const GENERATED_INPUTS_CHECK = fileURLToPath(
   new URL("../../../tools/asset-pipeline/src/generated-inputs.ts", import.meta.url),
 );
@@ -63,7 +55,7 @@ export const GENERATED_INPUTS_CHECK = fileURLToPath(
 export const nodePreset = defineConfig({
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: [TESTS],
     restoreMocks: true,
   },
 });
@@ -75,61 +67,61 @@ export const checkedNodePreset = defineConfig({
 export const domPreset = defineConfig({
   test: {
     environment: "happy-dom",
-    include: ["src/**/*.test.ts"],
+    include: [TESTS],
     restoreMocks: true,
   },
 });
+
+function filesOf(units: ReadonlyArray<TestUnit>): string[] {
+  return units.map(({ file }) => file);
+}
 
 export function nodeProjectsWithAllocation(
   name: string,
   execArgv: ReadonlyArray<string> = [],
   globalSetup: ReadonlyArray<string> = [],
   setupFiles: ReadonlyArray<string> = [],
-  partsByFile: Readonly<Record<string, number>> = {},
+  weights: TestWeights = EVEN,
 ) {
-  const node = (shard: TestShard | null) => {
-    const sharded = shardedBy(shard);
-    return {
-      ...nodePreset.test,
-      execArgv: [...execArgv],
-      globalSetup: [...globalSetup],
-      setupFiles: [...sharded.setupFiles, ...setupFiles],
-      provide: sharded.provide,
-    };
+  const units = testUnits(globSync(TESTS).toSorted(), weights.parts);
+  const here = testShard === null ? units : unitsInShard(units, weights.seconds, testShard);
+  const whole = here.filter(({ part }) => part === null);
+  const node = {
+    ...nodePreset.test,
+    execArgv: [...execArgv],
+    globalSetup: [...globalSetup],
+    setupFiles: [...setupFiles],
   };
-  const sharded = shardedBy(testShard);
+  const allocation = {
+    ...nodePreset.test,
+    execArgv: ALLOCATION_EXEC_ARGV,
+    globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
+    setupFiles: [...setupFiles],
+  };
+  const projects = [
+    ...here.flatMap(({ file, part }) => {
+      if (part === null) return [];
+      const preset = ALLOCATION_TEST.test(file) ? allocation : node;
+      return {
+        ...preset,
+        name: `${name}-${basename(file, ".test.ts")}-${part.index}`,
+        include: [file],
+        setupFiles: [TEST_SHARD_SETUP, ...preset.setupFiles],
+        provide: { testShard: part },
+      };
+    }),
+    { ...node, name, include: filesOf(whole.filter(({ file }) => !ALLOCATION_TEST.test(file))) },
+    {
+      ...allocation,
+      name: `${name}-allocation`,
+      include: filesOf(whole.filter(({ file }) => ALLOCATION_TEST.test(file))),
+    },
+  ];
   return defineConfig({
     test: {
-      projects: [
-        ...Object.entries(partsByFile).flatMap(([file, parts]) =>
-          partsOf(testShard, parts).map((part, at) => ({
-            test: {
-              ...node(part),
-              name: `${name}-${basename(file, ".test.ts")}-${at + 1}`,
-              include: [file],
-            },
-          })),
-        ),
-        {
-          test: {
-            ...node(testShard),
-            name,
-            exclude: [...configDefaults.exclude, ALLOCATION_TESTS, ...Object.keys(partsByFile)],
-          },
-        },
-        {
-          test: {
-            ...nodePreset.test,
-            name: `${name}-allocation`,
-            include: [ALLOCATION_TESTS],
-            sequence: { groupOrder: 1 },
-            execArgv: ALLOCATION_EXEC_ARGV,
-            globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
-            setupFiles: [...sharded.setupFiles, ...setupFiles],
-            provide: sharded.provide,
-          },
-        },
-      ],
+      maxWorkers: "100%",
+      sequence: { sequencer: longestFirst(weights.seconds) },
+      projects: projects.filter(({ include }) => include.length > 0).map((test) => ({ test })),
     },
   });
 }

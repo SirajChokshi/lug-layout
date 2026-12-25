@@ -132,7 +132,11 @@ jobs:
         name: The vehicle schema is what Rust generates
         run: pnpm vehicle-schema:check
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
-        run: pnpm check:rust
+        run: pnpm check:rust:lints
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm check:rust:compiler
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm check:rust:crates
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm test:wasm
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
