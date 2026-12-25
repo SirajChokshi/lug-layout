@@ -4192,8 +4192,13 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
-  private shownHeld: (() => GestureView) | null = null;
-  private shownHeldOf: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private shownHeld: {
+    held: HeldGroup;
+    placement: GroupPlacement;
+    cursor: { readonly dx: number; readonly dz: number };
+    trackJoins: number;
+    gesture: BoxDrag | HeldGroup | HeldTrain | null;
+  } | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
@@ -5160,12 +5165,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private static runsJudged(editor: Editor): void {
     if (editor.active && editor.hovering) editor.update({ hover: editor.hoverView() });
-    if (
-      editor.shownHeld !== null &&
-      editor.gesture !== null &&
-      editor.gesture === editor.shownHeldOf
-    )
-      editor.update({ gesture: editor.shownHeld() });
+    const shown = editor.shownHeld;
+    if (shown !== null && editor.gesture === shown.gesture)
+      editor.update({
+        gesture: editor.heldGroupView(shown.held, shown.placement, shown.cursor, shown.trackJoins),
+      });
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
@@ -17134,10 +17138,25 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     const trackJoins = this.groupTrackJoins(held, shift, groupRise(held, placement));
-    const shown = this.gesture;
-    this.shownHeld = () => this.heldGroupView(held, placement, cursor, trackJoins);
-    this.shownHeldOf = shown;
-    this.update({ gesture: this.shownHeld() });
+    let carriesRuns = false;
+    for (let k = 0; k < held.models.length && !carriesRuns; k++) {
+      const model = held.models[k];
+      carriesRuns =
+        model !== undefined && (this.trackWorld.modelTrack(model.placeable)?.runs.length ?? 0) > 0;
+    }
+    if (carriesRuns) {
+      const shown = this.shownHeld;
+      if (shown === null) {
+        this.shownHeld = { held, placement, cursor, trackJoins, gesture: this.gesture };
+      } else {
+        shown.held = held;
+        shown.placement = placement;
+        shown.cursor = cursor;
+        shown.trackJoins = trackJoins;
+        shown.gesture = this.gesture;
+      }
+    } else this.shownHeld = null;
+    this.update({ gesture: this.heldGroupView(held, placement, cursor, trackJoins) });
   }
 
   private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
