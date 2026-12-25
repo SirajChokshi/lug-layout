@@ -1518,6 +1518,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   chooseItem(id: string | null): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
   keyboardPickNow(): boolean;
+  putDownTrack(): void;
+  heldMark(): number;
+  restoreHeld(id: string | null, mark: number): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -4423,6 +4426,7 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedClick: QueuedClick | null = null;
   private queuedGroup: QueuedGroupCommit | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
+  private trackPutDowns = 0;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly aimedSurface = new Float64Array(3);
@@ -8776,6 +8780,28 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.heldFromKeyboard = null;
     }
+  }
+
+  putDownTrack(): void {
+    this.trackPutDowns += 1;
+    this.putDownTrackInOrder();
+  }
+
+  heldMark(): number {
+    return this.trackPutDowns;
+  }
+
+  restoreHeld(id: string | null, mark: number): void {
+    this.chooseItem(id);
+    if (mark !== this.trackPutDowns) this.putDownTrackInOrder();
+  }
+
+  private putDownTrackInOrder(): void {
+    if (this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.putDownTrackInOrder());
+      return;
+    }
+    if (this.state.mode === "track") this.holdItem(null);
   }
 
   private retryUnreachedPins(): void {
