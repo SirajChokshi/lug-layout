@@ -2268,10 +2268,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
-    renderer.setPixelRatio(config.pixelRatio);
-    this.selectionStrokes.setPixelRatio(config.pixelRatio);
-    this.blockerStrokes.setPixelRatio(config.pixelRatio);
-    this.ghostStrokes.setPixelRatio(config.pixelRatio);
+    this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
@@ -4793,9 +4790,21 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.rebases;
   }
 
-  resize(width: number, height: number): void {
+  private setPixelRatio(renderer: WebGPURenderer, pixelRatio: number): void {
+    renderer.setPixelRatio(pixelRatio);
+    this.selectionStrokes.setPixelRatio(pixelRatio);
+    this.blockerStrokes.setPixelRatio(pixelRatio);
+    this.ghostStrokes.setPixelRatio(pixelRatio);
+    this.pipeline?.setPixelRatio(pixelRatio);
+  }
+
+  resize(width: number, height: number, pixelRatio?: number): void {
     this.changed = true;
-    this.renderer?.setSize(width, height, false);
+    const renderer = this.renderer;
+    if (renderer && pixelRatio !== undefined && pixelRatio !== renderer.getPixelRatio()) {
+      this.setPixelRatio(renderer, pixelRatio);
+    }
+    renderer?.setSize(width, height, false);
     this.aspect = width / Math.max(height, 1);
     this.viewHeightPx = Math.max(height, 1);
     this.perspective.aspect = this.aspect;
