@@ -338,19 +338,23 @@ describe("showcase view keys", () => {
   );
 });
 
-describe("the keys that lay on from a track end", () => {
-  const LAYING_ON: ReadonlyArray<CommandId> = [
-    "extend-straight",
-    "extend-right",
-    "extend-preview",
-    "extend-left",
-  ];
-  const drawing = (track: Partial<TrackView>): EditorSnapshot => ({
+const LAYING_ON: ReadonlyArray<CommandId> = [
+  "extend-straight",
+  "extend-right",
+  "extend-preview",
+  "extend-left",
+];
+
+function drawing(track: Partial<TrackView>): EditorSnapshot {
+  return {
     ...readyEditor(),
     mode: "track",
     track: { openEnds: 0, held: null, drag: null, extend: null, ...track } as TrackView,
-  });
-  const answers = (snapshot: EditorSnapshot): ReadonlyArray<string> => [
+  };
+}
+
+function answers(snapshot: EditorSnapshot): ReadonlyArray<string> {
+  return [
     ...new Set(
       LAYING_ON.map((id) => {
         const block = commandBlocker(id, snapshot);
@@ -358,7 +362,9 @@ describe("the keys that lay on from a track end", () => {
       }),
     ),
   ];
+}
 
+describe("the keys that lay on from a track end", () => {
   it("say what to do instead when there is no end to lay on from: start a line on a table with no open end, put a held piece down, finish a drag, and outside the track tool press T", () => {
     expect({
       noOpenEnd: answers(drawing({})),
