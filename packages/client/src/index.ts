@@ -134,6 +134,7 @@ export { replaceChoices } from "./edit/replace-choices.ts";
 export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
+  unusedVersionName,
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
