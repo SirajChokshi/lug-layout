@@ -1,9 +1,5 @@
-import { RuleTester } from "oxlint/plugins-dev";
-import { describe, it } from "vitest";
 import { noPartNumbers } from "./no-part-numbers.ts";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
+import { RuleTester } from "./rule-tester.test-support.ts";
 
 const valid = (code: string) => ({ code, filename: "a.ts" });
 const flagged = (code: string) => ({

@@ -1,12 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { RuleTester } from "oxlint/plugins-dev";
-import { afterAll, describe, it } from "vitest";
+import { afterAll } from "vitest";
 import { layoutKernelOffMainThread } from "./layout-kernel-off-main-thread.ts";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
+import { RuleTester } from "./rule-tester.test-support.ts";
 
 const WORKER_HOST = "packages/workers/layout-worker/package.json";
 const DOMAIN: Readonly<Record<string, string>> = {

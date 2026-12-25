@@ -1,6 +1,6 @@
 import type { ESTree, SourceCode } from "@oxlint/plugins";
 import { inTypePosition, propertyName, useOf } from "./binding-uses.ts";
-import { NameScopes } from "./name-scopes.ts";
+import { bindingOf } from "./name-scopes.ts";
 import { GLOBAL_OBJECTS, isDeclaration, isProbe } from "./runtime-code.ts";
 
 const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(["prototype", "__proto__", "constructor"]);
@@ -119,7 +119,6 @@ function environmentEscapes(env: ESTree.Node): boolean {
 
 export class SelfModification {
   private readonly sourceCode: SourceCode;
-  private readonly scopes: NameScopes;
   private readonly writes: Array<ESTree.Node> = [];
   private readonly reflectiveCalls: Array<ESTree.CallExpression> = [];
   private readonly assignedByName = new Map<string, Array<ESTree.AssignmentExpression>>();
@@ -127,7 +126,6 @@ export class SelfModification {
 
   constructor(sourceCode: SourceCode) {
     this.sourceCode = sourceCode;
-    this.scopes = new NameScopes(sourceCode);
   }
 
   recordWrite(node: ESTree.Node): void {
@@ -152,7 +150,7 @@ export class SelfModification {
   }
 
   private isGlobal(node: ESTree.Node): boolean {
-    return node.type === "Identifier" && this.scopes.binding(node) === null;
+    return node.type === "Identifier" && bindingOf(this.sourceCode, node) === null;
   }
 
   private isReflective(call: ESTree.Node, names: ReadonlySet<string>): boolean {
@@ -172,7 +170,8 @@ export class SelfModification {
     if (known !== undefined) return known;
     this.aliasMemo.set(binding, false);
     const assigned = (this.assignedByName.get(name) ?? []).flatMap((assignment) =>
-      assignment.left.type === "Identifier" && this.scopes.binding(assignment.left) === binding
+      assignment.left.type === "Identifier" &&
+      bindingOf(this.sourceCode, assignment.left) === binding
         ? [assignment.right]
         : [],
     );
@@ -192,7 +191,7 @@ export class SelfModification {
     if (current.type === "CallExpression") return this.isReflective(current, PROTOTYPE_GETTERS);
     if (current.type === "MetaProperty") return true;
     if (current.type !== "Identifier") return false;
-    const binding = this.scopes.binding(current);
+    const binding = bindingOf(this.sourceCode, current);
     return binding === null || this.bindingShared(binding, current.name);
   }
 

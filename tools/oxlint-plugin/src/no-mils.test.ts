@@ -1,9 +1,5 @@
-import { RuleTester } from "oxlint/plugins-dev";
-import { describe, it } from "vitest";
 import { noMils } from "./no-mils.ts";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
+import { RuleTester } from "./rule-tester.test-support.ts";
 
 const flagged = (count: number) =>
   Array.from({ length: count }, () => ({ messageId: "geometryOnly" }));

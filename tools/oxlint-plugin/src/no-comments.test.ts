@@ -1,9 +1,5 @@
-import { RuleTester } from "oxlint/plugins-dev";
-import { describe, it } from "vitest";
 import { noComments } from "./no-comments.ts";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
+import { RuleTester } from "./rule-tester.test-support.ts";
 
 const banned = [{ messageId: "banned" }];
 

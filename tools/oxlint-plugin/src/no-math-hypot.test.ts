@@ -1,9 +1,5 @@
-import { RuleTester } from "oxlint/plugins-dev";
-import { describe, it } from "vitest";
 import { noMathHypot } from "./no-math-hypot.ts";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
+import { RuleTester } from "./rule-tester.test-support.ts";
 
 const flagged = [{ messageId: "planeHypot" }];
 
