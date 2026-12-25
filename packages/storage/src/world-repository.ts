@@ -601,7 +601,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       );
     }
     const manifest = await this.withWorldCopy(id, expected, async (db) => {
-      const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE], "readwrite");
+      const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE], "readwrite", {
+        durability: changesContent(change) || expected === "fresh" ? "strict" : "relaxed",
+      });
       const done = transactionDone(transaction);
       const manifests = transaction.objectStore(MANIFEST_STORE);
       const manifestText = await requestResult(manifests.get(MANIFEST_KEY));
@@ -874,7 +876,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     if (files.length === 0) return;
     await this.withImports(async (db) => {
       for (const batch of transactionBatches(files)) {
-        const transaction = db.transaction(IMPORT_STORE, "readwrite");
+        const transaction = db.transaction(IMPORT_STORE, "readwrite", { durability: "strict" });
         const store = transaction.objectStore(IMPORT_STORE);
         for (const { sha256, name, bytes, number } of batch) {
           store.put({ sha256, name, bytes: bytes.slice(), number });

@@ -1546,6 +1546,7 @@ function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean
 const ORIGIN_INTS = 3;
 const OFFSET_INTS = 2;
 const NO_OFFSETS = new Int32Array(0);
+const NOTHING_TO_LEAVE = async (): Promise<void> => undefined;
 
 function latticeOffsetsWithin(reachLdu: number): Int32Array {
   const studs = Math.floor(reachLdu / STUD_LDU);
@@ -17395,8 +17396,12 @@ export class Editor implements IEditor, IEditedWorld {
     return members;
   }
 
-  async load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>> {
-    const issues = await this.loadContents(stored, "opened");
+  async load(
+    stored: StoredContents,
+    worldName: string,
+    leaveOpenWorld: () => Promise<void>,
+  ): Promise<ReadonlyArray<Issue>> {
+    const issues = await this.loadContents(stored, "opened", leaveOpenWorld);
     if (issues.length === 0) this.reportOpened(worldName);
     return issues;
   }
@@ -17430,9 +17435,11 @@ export class Editor implements IEditor, IEditedWorld {
   private async loadContents(
     stored: StoredContents,
     opening: "opened" | "reloaded",
+    leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     await this.ensureStoredPlaceables(stored);
+    await leaveOpenWorld();
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
