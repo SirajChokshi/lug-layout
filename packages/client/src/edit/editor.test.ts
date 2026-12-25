@@ -4097,6 +4097,36 @@ describe("note tools", () => {
     });
   }, 240_000);
 
+  it("drop a refusal once its cause is gone: the locked-layers one when a notes layer is unlocked, and a refused edit's when its note is deleted", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const layers = container.get(LAYER_SERVICE);
+    const notes = container.get(NOTE_EDIT_SESSION);
+    const refusal = () => editor.snapshot().noteTool?.refusal;
+    editor.setNoteTool("zone");
+
+    layers.setLocked(NOTES_LAYER.id, true);
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const locked = refusal();
+    layers.setLocked(NOTES_LAYER.id, false);
+    const unlocked = refusal();
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const drawn = editor.snapshot().noteTool?.selected;
+    if (drawn?.note.kind !== "zone") throw new Error("no zone was drawn");
+    const { index: _index, ...body } = drawn.note;
+    notes.updateSelected({ ...body, name: "" });
+    const unnamed = refusal();
+    editor.deleteSelection(0);
+    const deleted = refusal();
+
+    expect({ locked, unlocked, unnamed, deleted }).toEqual({
+      locked: "Notes layers hidden or locked",
+      unlocked: null,
+      unnamed: "A zone needs a name",
+      deleted: null,
+    });
+  }, 240_000);
+
   it("reserves only the part of a label or legend in front of a low 3D camera when the note runs on behind the camera", async () => {
     const { backend, annotations, notes } = await noteToolEditor();
     backend.projectToNdc = (x, y, z, out, offset) => {
