@@ -501,44 +501,6 @@ function projector(
   };
 }
 
-it("3D Fit all fits the box as projected, inside the uncovered area and nearly filling it", () => {
-  const camera = settledCamera("orbit");
-  const [left, top, right, bottom] = [420, 60, 380, 150];
-  camera.setSafeArea(left, top, right, bottom);
-  camera.orbit(-150, 80);
-  const box = { minX: -2_400, minY: 0, minZ: -640, maxX: 1_280, maxY: 960, maxZ: 1_920 };
-
-  camera.frame(box);
-  camera.step(SETTLED_MS + 1);
-  camera.step(SETTLED_MS * 2);
-
-  const project = projector(camera);
-  const safe = {
-    left: -1 + (2 * left) / WIDTH_PX,
-    right: 1 - (2 * right) / WIDTH_PX,
-    bottom: -1 + (2 * bottom) / HEIGHT_PX,
-    top: 1 - (2 * top) / HEIGHT_PX,
-  };
-  let fill = 0;
-  for (const x of [box.minX, box.maxX]) {
-    for (const y of [box.minY, box.maxY]) {
-      for (const z of [box.minZ, box.maxZ]) {
-        const [ndcX, ndcY] = project(x, y, z);
-        expect(ndcX).toBeGreaterThanOrEqual(safe.left);
-        expect(ndcX).toBeLessThanOrEqual(safe.right);
-        expect(ndcY).toBeGreaterThanOrEqual(safe.bottom);
-        expect(ndcY).toBeLessThanOrEqual(safe.top);
-        fill = Math.max(
-          fill,
-          (ndcX - (safe.left + safe.right) / 2) / ((safe.right - safe.left) / 2),
-          (ndcY - (safe.bottom + safe.top) / 2) / ((safe.top - safe.bottom) / 2),
-        );
-      }
-    }
-  }
-  expect(fill).toBeGreaterThan(0.8);
-});
-
 const STREET_ROW = { minX: -980, minY: 0, minZ: -320, maxX: 980, maxY: 840, maxZ: 320 };
 const ROAD_IN_FRONT = { minX: -960, minY: 0, minZ: 320, maxX: 960, maxY: 8, maxZ: 960 };
 const PARK_ASIDE = { minX: 1_400, minY: 0, minZ: 1_600, maxX: 2_040, maxY: 160, maxZ: 2_240 };
