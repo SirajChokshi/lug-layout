@@ -386,7 +386,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   async putSheetSets(id: string, sets: unknown): Promise<void> {
     if (!(await this.listed(id))) return;
     await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
+      const transaction = db.transaction(SHEET_SET_STORE, "readwrite", { durability: "strict" });
       transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
       await transactionDone(transaction);
     });

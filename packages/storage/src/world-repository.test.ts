@@ -18,7 +18,7 @@ import {
 import v1Manifest from "../../test-fixtures/world-schema/v1/manifest.json" with { type: "json" };
 import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" with { type: "json" };
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
-import { IDBFactory } from "fake-indexeddb";
+import { IDBDatabase, IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
@@ -757,6 +757,23 @@ it("keeps a world's sheet sets beside it, deletes them with the world, and write
   expect(kept).toEqual(sets);
   expect(afterRemove).toBeUndefined();
   expect(databases).not.toContain(worldDatabaseName(id));
+});
+
+it("writes a world's sheet sets in a strict-durability transaction, so sheet sets it reported stored survive a power cut", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const { id } = await worlds.create(HEADER, [], []);
+  const opened = vi.spyOn(IDBDatabase.prototype, "transaction");
+
+  await worlds.putSheetSets(id, { version: 1, plans: {} });
+  const written = opened.mock.results.flatMap((result) =>
+    result.type === "return" &&
+    result.value.mode === "readwrite" &&
+    result.value.objectStoreNames.contains("sheet-sets")
+      ? [result.value.durability]
+      : [],
+  );
+
+  expect(written).toEqual(["strict"]);
 });
 
 it("writes no sheet sets, and creates no database, for a listed world whose database is gone", async () => {
