@@ -1,8 +1,8 @@
 use crate::ldraw::PrintedDecimal;
-use brick_math::identify::{decimal_sixteenths, sixteenths};
+use brick_math::identify::{decimal_sixteenths, identifies, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-pub const AUTHORED_RULE_VERSION: u32 = 6;
+pub const AUTHORED_RULE_VERSION: u32 = 7;
 
 const DUST_RESIDUAL_TENTHS: i128 = 3;
 const TENTHS_PER_LDU: i128 = 10;
@@ -237,7 +237,16 @@ fn exact_float(value: f64) -> Option<Rational> {
     })
 }
 
-pub fn is_signed_permutation(rotation: [f64; 9]) -> bool {
+pub fn identified_quarter_turn(rotation: [f64; 9]) -> Option<[f64; 9]> {
+    let nearest = rotation.map(|entry| entry.round() + 0.0);
+    let identified = rotation
+        .iter()
+        .zip(nearest)
+        .all(|(entry, unit)| identifies(entry - unit));
+    (identified && is_signed_permutation(nearest)).then_some(nearest)
+}
+
+fn is_signed_permutation(rotation: [f64; 9]) -> bool {
     let mut columns = [false; 3];
     for row in rotation.as_chunks::<3>().0 {
         let mut found = None;

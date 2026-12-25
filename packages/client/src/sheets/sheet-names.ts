@@ -1,4 +1,4 @@
-import type { ISheetTypeface } from "./sheet-typeface.ts";
+import { characters, type ISheetTypeface } from "./sheet-typeface.ts";
 
 const NAME_BREAKS = /(?<=[-_./])/u;
 
@@ -14,7 +14,7 @@ function namePieces(word: string): ReadonlyArray<string> {
 export function longestNamePiece(line: string): number {
   return Math.max(
     0,
-    ...line.split(" ").flatMap((word) => namePieces(word).map((piece) => [...piece].length)),
+    ...line.split(" ").flatMap((word) => namePieces(word).map((piece) => characters(piece).length)),
   );
 }
 

@@ -1,3 +1,4 @@
+import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
@@ -106,6 +107,7 @@ import {
 } from "./track-support.ts";
 
 const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
+const RUN_INPUTS_PER_MODEL = 256;
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -192,6 +194,11 @@ interface CrossingInputs {
   readonly pieces: ReadonlyArray<PlacedTrackPiece>;
 }
 
+export interface TrackOwners {
+  readonly laid: ReadonlySet<number>;
+  readonly carriers: ReadonlySet<number>;
+}
+
 export interface ITrackWorld extends PlanTrackSource {
   start(bundle: TrackBundle, placed: PlacedModels): void;
   setRoads(roads: ReadonlyArray<RoadPlacement>): void;
@@ -248,6 +255,7 @@ export interface ITrackWorld extends PlanTrackSource {
   unsupportedAmong(pieces: ReadonlySet<number>): TrackUnsupportedView | null;
   measureClearance(): LowClearanceRows | null;
   raisedTrack(): RaisedTrackRows;
+  trackOverRoad(): TrackOwners;
   lowClearanceCount(): number | null;
   lowClearanceAmong(pieces: ReadonlySet<number>): TrackLowClearanceView | null;
   refreshCrossings(): void;
@@ -312,6 +320,10 @@ export class TrackWorld implements ITrackWorld {
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
+  private readonly runInputs = new WeakMap<
+    ModelTrackEnds,
+    Map<string, ReturnType<typeof carriedRunInput>>
+  >();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
   private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
@@ -696,12 +708,12 @@ export class TrackWorld implements ITrackWorld {
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
     const carried = this.modelTrack(placeable);
-    if (!this.track || !carried || carried.pieces.length === 0) return null;
+    if (!this.track || !carried || carried.pieces.length + carried.runs.length === 0) return null;
     const known = this.exactTrackParts.get(placeable.id);
     if (known) return known;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const instances = new Set<number>();
-    for (const piece of carried.pieces) {
+    for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
     }
     if (instances.size === 0) return null;
@@ -720,9 +732,32 @@ export class TrackWorld implements ITrackWorld {
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
+    let runs: ReturnType<typeof carriedRunInput> | undefined = null;
+    if (carried.runs.length > 0) {
+      let known = this.runInputs.get(carried);
+      if (known === undefined) {
+        known = new Map();
+        this.runInputs.set(carried, known);
+      }
+      const key = `${frame.position.join(",")}:${frame.heading}`;
+      runs = known.get(key);
+      if (runs === undefined && known.size >= RUN_INPUTS_PER_MODEL) {
+        const oldest = known.keys().next().value;
+        if (oldest !== undefined) known.delete(oldest);
+      }
+      if (runs === undefined) {
+        runs = attachRunJudge(
+          carriedRunInput(frame, carried.runs, (catalogIndex) =>
+            catalogIndex < catalogSize ? drawing.runPieceSource(catalogIndex) : null,
+          ),
+        );
+        known.set(key, runs);
+      }
+    }
     return {
       instances,
       outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
+      runs,
     };
   }
 
@@ -843,10 +878,7 @@ export class TrackWorld implements ITrackWorld {
     };
   }
 
-  private splitByOwner(pieces: ReadonlyArray<number>): {
-    readonly laid: ReadonlySet<number>;
-    readonly carriers: ReadonlySet<number>;
-  } {
+  private splitByOwner(pieces: ReadonlyArray<number>): TrackOwners {
     const laidCount = this.track?.pieceCount ?? 0;
     const laid = new Set<number>();
     const carriers = new Set<number>();
@@ -894,6 +926,10 @@ export class TrackWorld implements ITrackWorld {
       if (carrier && (!known || known.needPlates < needPlates)) carriers.set(carrier.id, heights);
     }
     return { laid, carriers };
+  }
+
+  trackOverRoad(): TrackOwners {
+    return this.splitByOwner(this.suggested.flatMap((crossing) => crossing.trackPlacements));
   }
 
   raisedTrack(): RaisedTrackRows {

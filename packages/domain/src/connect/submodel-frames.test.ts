@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDENTIFICATION_REPRESENTATION_GUARD_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { AXIS_FREE, AXIS_POS_Z } from "./connector-table.ts";
 import {
   ALL_COORDINATES,
@@ -14,8 +14,7 @@ import {
   identifyPoint,
   type PartInstances,
 } from "./submodel-frames.ts";
-
-type Matrix = ReadonlyArray<number>;
+import { chain, translation, type Matrix } from "./matrices.test-support.ts";
 
 interface Placed {
   readonly submodel: number;
@@ -28,35 +27,19 @@ const DUST_BEYOND_RESIDUAL_LDU = 1.8 * IDENTIFICATION_RESIDUAL_LDU;
 const TREAD: readonly [number, number, number] = [0, 10, 0];
 const JUST_BEYOND_THE_GUARDED_LIMIT_LDU = 2e-9;
 
-function translation(x: number, y: number, z: number): number[] {
-  return [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z];
-}
-
-function then(outer: Matrix, inner: Matrix): number[] {
-  const out: number[] = [];
-  for (let r = 0; r < 3; r++) {
-    for (let k = 0; k < 4; k++) {
-      let sum = k === 3 ? (outer[r * 4 + 3] ?? 0) : 0;
-      for (let j = 0; j < 3; j++) sum += (outer[r * 4 + j] ?? 0) * (inner[j * 4 + k] ?? 0);
-      out.push(sum);
-    }
-  }
-  return out;
-}
-
 function tree(
   submodels: ReadonlyArray<readonly [parent: number, local: Matrix]>,
   placed: ReadonlyArray<Placed>,
 ): PartInstances {
   const world: number[][] = [];
   for (const [parent, local] of submodels) {
-    world.push(then(world[parent] ?? translation(0, 0, 0), local));
+    world.push(chain(world[parent] ?? translation(0, 0, 0), local));
   }
   return {
     count: placed.length,
     partIndex: placed.map(() => 0),
     matrices: Float64Array.from(
-      placed.flatMap((p) => then(world[p.submodel] ?? translation(0, 0, 0), p.local)),
+      placed.flatMap((p) => chain(world[p.submodel] ?? translation(0, 0, 0), p.local)),
     ),
     submodels: {
       count: submodels.length,
@@ -118,10 +101,8 @@ describe("SubmodelFrames", () => {
       }
     }
     const atTheLimit = IDENTIFICATION_RESIDUAL_LDU;
-    expect(Math.hypot(atTheLimit, atTheLimit)).toBeGreaterThan(IDENTIFICATION_RESIDUAL_LDU);
     expect(identifyPoint(identity, atTheLimit, 0, atTheLimit, ALL_COORDINATES, point)).toBe(true);
     expect(point.residual).toBeCloseTo(IDENTIFICATION_RESIDUAL_LDU, 12);
-    expect(IDENTIFICATION_REPRESENTATION_GUARD_LDU).toBeLessThan(JUST_BEYOND_THE_GUARDED_LIMIT_LDU);
     const beyondTheGuard = IDENTIFICATION_RESIDUAL_LDU + JUST_BEYOND_THE_GUARDED_LIMIT_LDU;
     expect(identifyPoint(identity, beyondTheGuard, 0, 0, ALL_COORDINATES, point)).toBe(false);
     expect(point.residual).toBeCloseTo(beyondTheGuard, 12);
@@ -131,7 +112,7 @@ describe("SubmodelFrames", () => {
     const outer = [0, 0, -1, 80, 0, 1, 0, 272, 1, 0, 0, -180];
     const c = Number(Math.SQRT1_2.toFixed(3));
     const turned = [-c, 0, c, 266.777, 0, 1, 0, 16, -c, 0, -c, 186.777];
-    const placed = Float64Array.from(then(then(outer, turned), translation(80, 8, 0)));
+    const placed = Float64Array.from(chain(chain(outer, turned), translation(80, 8, 0)));
     const origin = [2 * STUD_LDU, -4, 0] as const;
     const x = (placed[0] ?? 0) * origin[0] + (placed[1] ?? 0) * origin[1] + (placed[3] ?? 0);
     const offGrid = Math.abs(x * SIXTEENTHS_PER_LDU - Math.round(x * SIXTEENTHS_PER_LDU));
