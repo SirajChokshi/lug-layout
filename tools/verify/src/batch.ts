@@ -107,8 +107,10 @@ function stack(
     }
     const tree = mergedTree(tip, head, repository);
     if (tree === null) {
-      const first = landings.find(({ commit }) => mergedTree(commit, head, repository) === null);
-      drop(`conflicts with #${first?.number}; merge main into it once that has landed, and push`);
+      const clashes = (commit: string): boolean => mergedTree(commit, head, repository) === null;
+      const first = clashes(base) ? undefined : landings.find(({ commit }) => clashes(commit));
+      if (first === undefined) drop("conflicts with main; merge main into it and push");
+      else drop(`conflicts with #${first.number}; merge main into it once that is in, and push`);
       continue;
     }
     if (tree === treeOf(tip, repository)) {

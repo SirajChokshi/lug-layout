@@ -157,7 +157,7 @@ describe("a group of pull requests", { timeout: 60_000 }, () => {
     expect(new Map(leftOut.map(({ number, why }) => [number, why]))).toEqual(
       new Map([
         [2, "fails its tests on top of main, #1"],
-        [4, "conflicts with #3; merge main into it once that has landed, and push"],
+        [4, "conflicts with #3; merge main into it once that is in, and push"],
         [5, "fails its tests on top of main, #3"],
         [7, "changes nothing on top of main, #6"],
       ]),
