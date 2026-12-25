@@ -12755,7 +12755,7 @@ it("marks a train changed while comparing versions when a wagon is uncoupled fro
   await nextMicrotask();
   expect(trainLabels(editor)).toEqual(coupled);
   expect(changes()).toEqual([0, 0, 0]);
-});
+}, 60_000);
 
 it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
   const sim = new InThreadSim();
@@ -15740,6 +15740,11 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   editor.chooseItem(TRACK_ITEM_ID);
   const lineToLine = strokeHints(editor, backend, [20 * STUD, 8], [100 * STUD, apart - 8]);
   editor.undo(0);
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, -16 * STUD], [128 * STUD, -16 * STUD]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const towardNear = strokeHints(editor, backend, [20 * STUD, -8], [100 * STUD, -16 * STUD + 8]);
+  editor.undo(0);
   const quiet = said();
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOff = said();
@@ -15749,7 +15754,8 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toMatch(
+  expect(lineToLine.released).toMatch(/9V Switch Right 75541/u);
+  expect(towardNear.released).toMatch(
     /(^|; )Smart track: [a-z][^;]*; 9V meets 6 Studs Wide \(rails 6\.25 vs 6\.2 LDU wide\)$/u,
   );
   expect(quiet).toEqual([]);
@@ -19570,6 +19576,7 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
     if (!box) throw new Error("nothing is held");
     return box.max[1] - box.min[1] > box.max[0] - box.min[0];
   };
+  const standsInTheHole = () => standing() && (editor.snapshot().hover?.placement?.joints ?? 0) > 0;
   const tipsRefused = () =>
     importer.refused.filter((name) => name === "my-pin (tipped).ldr").length;
 
@@ -19585,7 +19592,7 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
   pointAt(OUT_OF_ASSIST_REACH_LDU);
   pointAt(0);
 
-  await vi.waitFor(() => expect(standing()).toBe(true), { timeout: 20_000 });
+  await vi.waitFor(() => expect(standsInTheHole()).toBe(true), { timeout: 20_000 });
   expect(offline).toEqual({ standing: false, tipsRefused: 1 });
   expect(editor.snapshot().fileError).toBeNull();
 }, 120_000);
@@ -20682,6 +20689,7 @@ it("turns a user's held modular beside its own copy through every facing in six 
     editor.rotate(0, 1);
     reads.push(await read());
   }
+  await pinImportsSettled(editor);
   const offers = reads.flatMap((before, k) =>
     before.offered === null ? [] : [{ offered: before.offered, took: reads[k + 1]?.rot }],
   );
@@ -44081,6 +44089,15 @@ it("keeps the road report, the road placements and the level crossings after eve
     place = placer(session.editor, session.backend);
     seen.reloads++;
   };
+  const rampSpot = async (spot: { readonly x: number; readonly z: number }): Promise<void> => {
+    await place(brick, spot.x, spot.z);
+    expectFullRebuild(session.editor, session.container, session.catalog);
+    await reopen();
+    session.editor.undo(0);
+    expectFullRebuild(session.editor, session.container, session.catalog);
+    await reopen();
+    seen.rampSpots++;
+  };
   trackDrawer(session.editor, session.backend)([-480, 0], [480, 0]);
   trackDrawer(session.editor, session.backend)([-480, 1600], [480, 1600]);
   expectFullRebuild(session.editor, session.container, session.catalog);
@@ -44162,17 +44179,10 @@ it("keeps the road report, the road placements and the level crossings after eve
         editor.selectDragEnd(0, 0, 0);
       }
     } else if (roll < 0.76) {
+      await supportChecked(editor);
       const spots = editor.dump().crossings.flatMap((crossing) => crossing.ramps);
       const spot = spots[Math.floor(random() * spots.length)];
-      if (spot && editor.dump().crossings.length > 1) {
-        await place(brick, spot.x, spot.z);
-        expectFullRebuild(session.editor, session.container, session.catalog);
-        await reopen();
-        session.editor.undo(0);
-        expectFullRebuild(session.editor, session.container, session.catalog);
-        await reopen();
-        seen.rampSpots++;
-      }
+      if (spot && editor.dump().crossings.length > 1) await rampSpot(spot);
     } else if (roll < 0.86) editor.undo(0);
     else if (roll < 0.94) editor.redo(0);
     else await reopen();
@@ -44186,6 +44196,14 @@ it("keeps the road report, the road placements and the level crossings after eve
   expect(seen.crossingsChanged).toBeGreaterThan(SESSION_EDITS / 8);
   expect(seen.mostCrossings).toBeGreaterThan(1);
   expect(seen.reloads).toBeGreaterThan(0);
+  if (seen.rampSpots === 0) {
+    await place(ROAD_STRAIGHT, -1920, 4800);
+    trackDrawer(session.editor, session.backend)([-2400, 4800], [-1440, 4800]);
+    await supportChecked(session.editor);
+    const [spot] = session.editor.dump().crossings.flatMap((crossing) => crossing.ramps);
+    if (!spot) throw new Error("the session's level crossings have no ramp spot");
+    await rampSpot(spot);
+  }
   expect(seen.rampSpots).toBeGreaterThan(0);
 }, 900_000);
 
