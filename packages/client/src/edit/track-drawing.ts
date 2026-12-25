@@ -301,6 +301,7 @@ import {
   type NoFit,
   type Replacements,
   type SmartFit,
+  type PlanPoint as StrokePoint,
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
@@ -3476,7 +3477,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+        pieceBeside: (near, x, z) => this.pieceBeside(near, x, z),
+        nearestOn: (placement, x, z) => this.nearestOn(placement, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
+        pieceAt: (x, z) => this.pieceAt(x, z),
         endAhead: (placement, x, z) => this.endAhead(placement, x, z),
         curved: (placement) => this.curved(placement),
         atDragHeight: (placement) => this.atDragHeight(placement),
@@ -3496,6 +3500,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (outlineContains(this.smartOutline(placement), x, z)) return placement;
     }
     return null;
+  }
+
+  private pieceBeside(near: number, x: number, z: number): number {
+    const boxes = this.pieceBoxes;
+    let nearest = near;
+    let nearestLdu = Number.POSITIVE_INFINITY;
+    for (const placement of this.runNeighbours(near)) {
+      const at = placement * PIECE_BOX_FLOATS;
+      const dx = Math.max((boxes[at] ?? 0) - x, 0, x - (boxes[at + 3] ?? 0));
+      const dz = Math.max((boxes[at + 2] ?? 0) - z, 0, z - (boxes[at + 5] ?? 0));
+      const distance = planeHypot(dx, dz);
+      if (distance >= nearestLdu) continue;
+      nearest = placement;
+      nearestLdu = distance;
+    }
+    return nearest;
+  }
+
+  private nearestOn(placement: number, x: number, z: number): StrokePoint {
+    const { part, placement: pose } = this.placedAt(placement);
+    let nearest: StrokePoint = poseLdu(pose);
+    let nearestLdu = Number.POSITIVE_INFINITY;
+    for (const { from, to } of this.pieces[part.catalogIndex]?.routes ?? []) {
+      const start = poseLdu(this.connectorPose(part.catalogIndex, pose, from));
+      const end = poseLdu(this.connectorPose(part.catalogIndex, pose, to));
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const lengthSquared = dx * dx + dz * dz;
+      if (lengthSquared === 0) continue;
+      const along = ((x - start.x) * dx + (z - start.z) * dz) / lengthSquared;
+      const at = Math.min(1, Math.max(0, along));
+      const on = { x: start.x + at * dx, z: start.z + at * dz };
+      const distance = planeHypot(x - on.x, z - on.z);
+      if (distance >= nearestLdu) continue;
+      nearest = on;
+      nearestLdu = distance;
+    }
+    return nearest;
   }
 
   private endAhead(placement: number, x: number, z: number): Pose16 | null {
@@ -3570,6 +3612,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private onLaidTrack(x: number, z: number): boolean {
+    return this.pieceAt(x, z) !== null;
+  }
+
+  private pieceAt(x: number, z: number): number | null {
     const boxes = this.pieceBoxes;
     const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
     const topLdu = this.bands.bandTopLdu(this.dragPlates);
@@ -3578,9 +3624,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const at = p * PIECE_BOX_FLOATS;
       if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
       if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
-      if (outlineContains(this.smartOutline(p), x, z)) return true;
+      if (outlineContains(this.smartOutline(p), x, z)) return p;
     }
-    return false;
+    return null;
   }
 
   private smartOutline(placement: number): Float64Array {
