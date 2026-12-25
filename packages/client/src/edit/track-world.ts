@@ -182,6 +182,7 @@ export interface CrossingView {
 export interface PlayRails {
   readonly track: PlayTrack | null;
   readonly carriers: ReadonlyArray<RailCarrier>;
+  readonly layers: Uint16Array;
 }
 
 export interface UnsupportedTrack {
@@ -319,6 +320,7 @@ function crossingFrame(
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
+const NO_LAYERS = new Uint16Array(0);
 const NO_CARRIED_JOINS: ModelTrackJoins = { ends: 0, joins: 0, carriers: [], laidTrack: false };
 
 export interface ModelTrackJoins {
@@ -959,7 +961,11 @@ export class TrackWorld implements ITrackWorld {
       return [{ pose, first: laid + range[0], count: range[1] - range[0] }];
     });
     const railHeads = this.bundle?.compiler?.vehicles?.railHeads ?? [];
-    return { track: track ? { ...track.playTrack(), railHeads } : null, carriers };
+    return {
+      track: track ? { ...track.playTrack(), railHeads } : null,
+      carriers,
+      layers: track?.layersOfPlacements() ?? NO_LAYERS,
+    };
   }
 
   invalidateObstacles(): void {

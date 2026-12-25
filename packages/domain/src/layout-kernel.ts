@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 49;
+export const LAYOUT_PROTOCOL = 50;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -698,6 +698,7 @@ export interface LayoutExports {
   readonly brr_layout_envelope_check: Call;
   readonly brr_layout_envelope_resume: Call;
   readonly brr_layout_envelope_outline: Call;
+  readonly brr_layout_envelope_outline_routes: Call;
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_solver_new: Call;
   readonly brr_layout_solver_reach: Call;
@@ -870,6 +871,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_check",
   "brr_layout_envelope_resume",
   "brr_layout_envelope_outline",
+  "brr_layout_envelope_outline_routes",
   "brr_layout_envelope_drop",
   "brr_layout_solver_new",
   "brr_layout_solver_reach",
@@ -1066,6 +1068,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_envelope_check: take("brr_layout_envelope_check"),
     brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
+    brr_layout_envelope_outline_routes: take("brr_layout_envelope_outline_routes"),
     brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
     brr_layout_volumes_new: take("brr_layout_volumes_new"),
     brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
@@ -3501,6 +3504,14 @@ export class LayoutKernel {
       this.exports.memory.buffer,
       this.exports.brr_layout_out_floats() >>> 0,
       segments * ENVELOPE_SEGMENT_FLOATS,
+    ).slice();
+  }
+
+  envelopeOutlineRoutes(count: number): Uint32Array {
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_envelope_outline_routes() >>> 0,
+      count,
     ).slice();
   }
 
