@@ -476,6 +476,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
                 from,
                 to,
                 radius,
+                whole_parts: false,
             }),
             _ => return None,
         };
