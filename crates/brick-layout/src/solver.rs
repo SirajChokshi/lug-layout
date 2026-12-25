@@ -720,8 +720,13 @@ impl ConnectionSolver {
     pub fn insert(&mut self, placed: Placed) -> Result<(), SolverError> {
         self.restore()?;
         self.revision = self.revision.wrapping_add(1);
-        for family in &mut self.families {
-            family.place(placed, true)?;
+        for index in 0..self.families.len() {
+            if let Err(refused) = self.families[index].place(placed, true) {
+                for family in &mut self.families[..index] {
+                    family.place(placed, false)?;
+                }
+                return Err(refused);
+            }
         }
         self.placed.insert(placed.owner, (placed.part, placed.pose));
         self.boxes.insert(placed);
