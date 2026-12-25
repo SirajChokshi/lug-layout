@@ -68,7 +68,17 @@ const RecordTags = {
 };
 
 export const PlacementRecordV2 = v.strictObject(
-  { ...PlacementRecordV1.entries, ...RecordTags, name: v.exactOptional(Label) },
+  {
+    ...PlacementRecordV1.entries,
+    ...RecordTags,
+    name: v.exactOptional(Label),
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
+  },
   strictMessage,
 );
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;

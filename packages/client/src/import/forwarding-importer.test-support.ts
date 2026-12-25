@@ -4,6 +4,9 @@ import type {
   BlueBrickPartTarget,
   ImportProgressListener,
   ImportResult,
+  LayoutFileInput,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   ModelPiece,
   PlacementListener,
@@ -55,6 +58,14 @@ export class ForwardingImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return this.inner.layoutFrames(pieces);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
