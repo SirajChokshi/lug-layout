@@ -429,6 +429,7 @@ export class ViewCamera {
     this.glideY = anchor[1] ?? 0;
     this.glideZ = anchor[2] ?? 0;
     this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
   }
 
   zoomAtTargetRequest(request: Float64Array): void {
@@ -459,6 +460,7 @@ export class ViewCamera {
     this.glideY = pose.targetY;
     this.glideZ = pose.targetZ;
     this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
   }
 
   limitZoomOut(layout: Float64Array): void {
@@ -501,6 +503,10 @@ export class ViewCamera {
       this.glideZ = this.pose.targetZ;
     }
     this.glideLog += this.zoom[ZOOM_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
+  }
+
+  private tellGlideStarted(): void {
     if (this.glideLog !== 0) this.glideStarted?.();
   }
 
