@@ -2,7 +2,7 @@ import { LayerTable } from "@brr/domain";
 import type { BlueBrickNotes } from "@brr/import";
 import type { LayerRecordV2 } from "@brr/schema/world";
 import { expect, it } from "vitest";
-import { blueBrickLayers } from "./bluebrick-import.ts";
+import { blueBrickLayers, blueBrickReport } from "./bluebrick-import.ts";
 
 function mapLayers(count: number): Pick<BlueBrickNotes, "layers" | "layerIds"> {
   const layers = Array.from({ length: count }, (_, id): LayerRecordV2 => ({
@@ -47,4 +47,26 @@ it("a map's layers land after the world's own in one pass, each with its name, v
     ok: false,
     issues: [{ path: "layers", message: "already use every layer id 0-65535" }],
   });
+});
+
+it("the report gives the widest gap of 200,000 track loops that don't close", () => {
+  const trackIssues = Array.from({ length: 200_000 }, (_, brick) => ({
+    kind: "notClosing" as const,
+    from: { layer: 0, brick, connection: 0 },
+    to: { layer: 0, brick: brick + 1, connection: 1 },
+    gapStuds: (brick % 7) / 4,
+  }));
+
+  expect(
+    blueBrickReport(
+      {
+        mapping: [],
+        trackIssues,
+        notes: { layers: [], layerIds: [], notes: [], event: null, issues: [] },
+      },
+      [],
+      [],
+      0,
+    ),
+  ).toBe("200,000 track loops don't close exactly, by up to 1.5 studs.");
 });

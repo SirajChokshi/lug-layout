@@ -166,6 +166,7 @@ function leftOutText(
 function trackText(issues: ReadonlyArray<BlueBrickRelayIssue>): ReadonlyArray<string> {
   const unpaired = issues.filter(({ kind }) => kind === "unpaired" || kind === "ambiguous").length;
   const gaps = issues.flatMap((issue) => (issue.kind === "notClosing" ? [issue.gapStuds] : []));
+  const widest = gaps.reduce((most, gap) => Math.max(most, gap), Number.NEGATIVE_INFINITY);
   const raised = issues.filter(({ kind }) => kind === "altitude").length;
   return [
     ...(unpaired > 0
@@ -173,7 +174,7 @@ function trackText(issues: ReadonlyArray<BlueBrickRelayIssue>): ReadonlyArray<st
       : []),
     ...(gaps.length > 0
       ? [
-          `${plural(gaps.length, "track loop doesn't", "track loops don't")} close exactly, by up to ${studs.format(Math.max(...gaps))} studs.`,
+          `${plural(gaps.length, "track loop doesn't", "track loops don't")} close exactly, by up to ${studs.format(widest)} studs.`,
         ]
       : []),
     ...(raised > 0 ? [`${plural(raised, "raised piece", "raised pieces")} laid flat.`] : []),
