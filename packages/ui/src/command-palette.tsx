@@ -322,6 +322,9 @@ export function CommandPalette({
         <input
           ref={inputRef}
           type="search"
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-autocomplete="list"
           className="cmdk-input"
           placeholder="Find a part or command"
           aria-label="Find a part or command"
@@ -340,6 +343,8 @@ export function CommandPalette({
           id="cmdk-results"
           className="cmdk-results"
           role="listbox"
+          aria-label="Matches"
+          hidden={results.length === 0}
           data-results={results.length}
         >
           {results.map((result, index) => (
@@ -358,8 +363,10 @@ export function CommandPalette({
               <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
             </li>
           ))}
-          {results.length === 0 && <li className="cmdk-empty">Nothing matches “{query}”.</li>}
         </ul>
+        <p className="cmdk-empty" role="status">
+          {results.length === 0 && `Nothing matches “${query}”.`}
+        </p>
         <div className="cmdk-footer">
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> move
