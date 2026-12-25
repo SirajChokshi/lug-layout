@@ -47773,6 +47773,13 @@ const FREE_SPOTS: ReadonlyArray<PlanPoint> = [
   [4480, 1600],
 ];
 
+function bySpot(
+  a: { readonly x: number; readonly z: number },
+  b: { readonly x: number; readonly z: number },
+): number {
+  return a.x - b.x || a.z - b.z;
+}
+
 function seededSession(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -47990,10 +47997,10 @@ it("keeps the road report, the road placements and the level crossings after eve
   await place(BASEPLATE_32, 640, 0);
   await place(street, 320, 1600);
   await supportChecked(session.editor);
-  const random = seededSession(0x5e55);
+  const random = seededSession(14);
   const free = [...FREE_SPOTS];
   const roadAt = (): PlanPoint | null => {
-    const roads = session.editor.dump().roadPlacements;
+    const roads = session.editor.dump().roadPlacements.toSorted(bySpot);
     const road = roads[Math.floor(random() * roads.length)];
     return road ? [road.x, road.z] : null;
   };
@@ -48106,7 +48113,10 @@ it("keeps the road report, the road placements and the level crossings after eve
       }
     } else if (roll < 0.76) {
       await supportChecked(editor);
-      const spots = editor.dump().crossings.flatMap((crossing) => crossing.ramps);
+      const spots = editor
+        .dump()
+        .crossings.flatMap((crossing) => crossing.ramps)
+        .toSorted(bySpot);
       const spot = spots[Math.floor(random() * spots.length)];
       if (spot && editor.dump().crossings.length > 1) await rampSpot(spot);
     } else if (roll < 0.86) editor.undo(0);
@@ -48126,7 +48136,10 @@ it("keeps the road report, the road placements and the level crossings after eve
     await place(ROAD_STRAIGHT, -1920, 4800);
     trackDrawer(session.editor, session.backend)([-2400, 4800], [-1440, 4800]);
     await supportChecked(session.editor);
-    const [spot] = session.editor.dump().crossings.flatMap((crossing) => crossing.ramps);
+    const [spot] = session.editor
+      .dump()
+      .crossings.flatMap((crossing) => crossing.ramps)
+      .toSorted(bySpot);
     if (!spot) throw new Error("the session's level crossings have no ramp spot");
     await rampSpot(spot);
   }
