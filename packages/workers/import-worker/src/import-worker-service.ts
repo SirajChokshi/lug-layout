@@ -16,20 +16,18 @@ import {
   studioSource,
   type BlueBrickLayout,
   type BlueBrickLayoutRequest,
-  type BrickCompiler,
   type FetchFunction,
-  type IBakeHelper,
   type ImportProgressListener,
   type ImportResult,
   type PlacementListener,
   type ImportWorkerRequest,
   type IPartRecords,
   type IShadowLibrary,
-  type LdrawMirror,
+  LdrawMirror,
   type LibraryFilesSource,
   type LibraryBakeSource,
   type MirrorSource,
-  type ModelImportEngine,
+  ModelImportEngine,
   type PartConnectorSource,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
@@ -46,9 +44,9 @@ import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
   COMPILER_LOADER,
+  IMPORT_CLOCK,
   IMPORT_FETCH,
-  LDRAW_MIRROR_FACTORY,
-  MODEL_IMPORT_ENGINE_FACTORY,
+  PART_LIBRARY_FETCH,
 } from "./tokens.ts";
 
 export interface IImportWorkerService {
@@ -61,23 +59,6 @@ export interface IImportWorkerService {
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
   blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout>;
 }
-
-export type LdrawMirrorFactory = (
-  source: MirrorSource,
-  baseUrl: string | undefined,
-  listing: LibraryListing | null,
-) => LdrawMirror;
-
-export type ModelImportEngineFactory = (
-  compiler: BrickCompiler,
-  mirror: LdrawMirror,
-  connectors: PartConnectorSource,
-  records: IPartRecords | null,
-  helpers: ReadonlyArray<IBakeHelper>,
-  shadowLibrary: IShadowLibrary | null,
-  glyphs: PlanGlyphCache,
-  bakes: BakeCache,
-) => ModelImportEngine;
 
 @injectable()
 export class ImportWorkerService implements IImportWorkerService {
@@ -95,8 +76,8 @@ export class ImportWorkerService implements IImportWorkerService {
   constructor(
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
-    @inject(LDRAW_MIRROR_FACTORY) private readonly createMirror: LdrawMirrorFactory,
-    @inject(MODEL_IMPORT_ENGINE_FACTORY) private readonly createEngine: ModelImportEngineFactory,
+    @inject(PART_LIBRARY_FETCH) private readonly fetchPart: FetchFunction,
+    @inject(IMPORT_CLOCK) private readonly now: () => number,
     @inject(IMPORT_FETCH) private readonly fetchUrl: FetchFunction,
     @inject(ASSET_CACHE) private readonly assetCache: IAssetCache,
     @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
@@ -172,6 +153,14 @@ export class ImportWorkerService implements IImportWorkerService {
     return listing;
   }
 
+  private mirror(
+    source: MirrorSource,
+    request: Pick<ImportWorkerRequest, "ldrawLibraryUrl" | "libraryFiles">,
+  ): LdrawMirror {
+    const listing = this.libraryListing(request.libraryFiles);
+    return new LdrawMirror(source, this.fetchPart, request.ldrawLibraryUrl, listing);
+  }
+
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {
     const records = this.partRecords(request.libraryBake);
     if (records === null) return {};
@@ -180,21 +169,13 @@ export class ImportWorkerService implements IImportWorkerService {
 
   async studioSource(request: StudioSourceRequest): Promise<StudioSource> {
     const { compiler } = await this.compilers.load();
-    const mirror = this.createMirror(
-      request.input.job.source,
-      request.ldrawLibraryUrl,
-      this.libraryListing(request.libraryFiles),
-    );
+    const mirror = this.mirror(request.input.job.source, request);
     return studioSource(compiler, mirror, request.input);
   }
 
   async blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout> {
     const { compiler } = await this.compilers.load();
-    const mirror = this.createMirror(
-      request.bundle.source,
-      request.ldrawLibraryUrl,
-      this.libraryListing(request.libraryFiles),
-    );
+    const mirror = this.mirror(request.bundle.source, request);
     return blueBrickLayout(compiler, mirror, request.bytes, request.bundle);
   }
 
@@ -208,17 +189,14 @@ export class ImportWorkerService implements IImportWorkerService {
     const connectors = this.partConnectors(request);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
-    const mirror = this.createMirror(
-      input.job.source,
-      request.ldrawLibraryUrl,
-      this.libraryListing(request.libraryFiles),
-    );
+    const mirror = this.mirror(input.job.source, request);
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const engine = this.createEngine(
+    const engine = new ModelImportEngine(
       compiler,
       mirror,
       connectors,
       records,
+      this.now,
       helpers,
       shadow,
       new PlanGlyphCache(key, this.assetCache),
