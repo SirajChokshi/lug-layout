@@ -20,7 +20,7 @@ import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" w
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
@@ -456,6 +456,81 @@ it("refuses to update the model file database while a tab of an older version ha
 
   expect(await imports.importedFile(file.sha256)).toEqual({ ...file, number: 1 });
   expect(await deletion(factory, IMPORT_DATABASE)).toBe("deleted");
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it("gives up on a database the browser doesn't answer for within 30 seconds, as it doesn't while the update before it waits on a tab of an older version, rather than waiting forever, and leaves no connection behind when the answer comes after all", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const factory = new IDBFactory();
+  const olderTab = await openDatabase(factory, IMPORT_DATABASE, [
+    { name: "files", keyPath: "sha256" },
+  ]);
+  const imports = repositoryOn(factory);
+  const file = await modelFile("my-station.ldr", "0 Station");
+  await imports.importedFile(file.sha256).catch(() => undefined);
+
+  const unanswered = imports.importedFile(file.sha256).then(
+    () => "answered",
+    (error: unknown) => (error instanceof Error ? error.message : error),
+  );
+  await vi.advanceTimersByTimeAsync(29_999);
+  const early = await Promise.race([unanswered, "still waiting"]);
+  await vi.advanceTimersByTimeAsync(1);
+  const late = await Promise.race([unanswered, "still waiting"]);
+  olderTab.close();
+
+  expect({ early, late, left: await deletion(factory, IMPORT_DATABASE) }).toEqual({
+    early: "still waiting",
+    late: "this browser's storage for the site didn't answer",
+    left: "deleted",
+  });
+});
+
+function updatingFor(factory: IDBFactory, name: string, updateMs: number) {
+  const begun = Promise.withResolvers<void>();
+  const slow: IDBFactory = {
+    open: (opened: string, version?: number) => {
+      const request = version === undefined ? factory.open(opened) : factory.open(opened, version);
+      if (opened === name) {
+        request.addEventListener("upgradeneeded", () => {
+          let updated = false;
+          setTimeout(() => {
+            updated = true;
+          }, updateMs);
+          const work = (): void => {
+            if (updated) return;
+            request.transaction?.objectStore("files").count().addEventListener("success", work);
+          };
+          work();
+          begun.resolve();
+        });
+      }
+      return request;
+    },
+    deleteDatabase: (deleted: string) => factory.deleteDatabase(deleted),
+    cmp: (first: unknown, second: unknown) => factory.cmp(first, second),
+    databases: () => factory.databases(),
+  };
+  return { slow, updating: begun.promise };
+}
+
+it("keeps waiting for a database the browser takes longer than 30 seconds to update, and reads it once the update is done", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const factory = new IDBFactory();
+  const file = await modelFile("my-station.ldr", "0 Station");
+  await seedUnnumberedImport(factory, file);
+  const { slow, updating } = updatingFor(factory, IMPORT_DATABASE, 40_000);
+
+  const read = repositoryOn(slow)
+    .importedFile(file.sha256)
+    .catch((error: unknown) => (error instanceof Error ? error.message : error));
+  await updating;
+  await vi.advanceTimersByTimeAsync(40_000);
+
+  expect(await read).toEqual(file);
 });
 
 async function seedV1World(factory: IDBFactory, id: string): Promise<void> {
