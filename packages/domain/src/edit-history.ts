@@ -204,6 +204,7 @@ class Ref implements PlacementRef {
 
 class TrainRef implements ConsistRef {
   handle: ConsistHandle | null = null;
+  stoodAt: number | undefined;
 
   constructor(readonly history: EditHistory) {}
 }
@@ -774,7 +775,7 @@ export class EditHistory {
   private applyConsists(edit: Edit, step: HistoryStep): AppliedConsistChange[] {
     const backwards = step === "undo";
     const applied: AppliedConsistChange[] = [];
-    for (const change of edit.consists) {
+    for (const change of backwards ? edit.consists.toReversed() : edit.consists) {
       const from = backwards ? change.after : change.before;
       const to = backwards ? change.before : change.after;
       const kept = change.ref.handle;
@@ -793,10 +794,10 @@ export class EditHistory {
       const removed = from === null ? null : change.ref.handle;
       if (from !== null) {
         if (removed === null) throw new Error("edit history is out of step with the layout");
-        this.trains.remove(removed);
+        change.ref.stoodAt = this.trains.remove(removed);
         change.ref.handle = null;
       }
-      const added = to === null ? null : this.trains.add(to);
+      const added = to === null ? null : this.trains.add(to, change.ref.stoodAt);
       if (added) change.ref.handle = added;
       applied.push({
         consist: change.ref,
@@ -807,6 +808,6 @@ export class EditHistory {
         ridesAlong: change.ridesAlong,
       });
     }
-    return applied;
+    return backwards ? applied.toReversed() : applied;
   }
 }
