@@ -125,7 +125,7 @@ async function decide(
   crosswalk: BricklinkToLdraw,
   exists: LdrawPartExists,
 ): Promise<StudioPartOutcome> {
-  if (archive.customParts.includes(reference)) return { kind: "custom" };
+  if (archive.customFiles.some((file) => file.name === reference)) return { kind: "custom" };
   const name = stem(reference);
   const candidates = [...new Set(crosswalk.ldrawCandidates(bricklinkId).map(stem))].toSorted();
   if (candidates.length === 0) return { kind: "kept" };
