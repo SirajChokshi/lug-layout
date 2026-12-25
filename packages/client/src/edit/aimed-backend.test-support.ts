@@ -5,6 +5,9 @@ import {
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
+  type ChunkTier,
+  type FrameStats,
+  type GroundSettings,
   type ISceneBackend,
   type LookSettings,
   type PartPalette,
@@ -24,8 +27,8 @@ export const NO_LOOK: LookSettings = {
 };
 
 export class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
+  protected aimX = 0;
+  protected aimZ = 0;
   private readonly ndc = new Float64Array(2);
   async init(): Promise<BackendInfo> {
     return {
@@ -55,7 +58,7 @@ export class AimedBackend implements ISceneBackend {
   setMarkers(): void {}
   setTrackEnds(): void {}
   setShadows(): void {}
-  setGround(): void {}
+  setGround(_ground: GroundSettings | null): void {}
   setVehicle(_vehicle: number, _model: ChunkInstances): void {}
   setVehiclePose(
     _vehicle: number,
@@ -89,9 +92,9 @@ export class AimedBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
+  setView(_view: Float64Array): void {}
+  resize(_width: number, _height: number): void {}
+  renderFrame(_out: FrameStats): void {}
   needsFrame(): boolean {
     return true;
   }
@@ -102,6 +105,20 @@ export class AimedBackend implements ISceneBackend {
   bufferMemory(): BufferMemory {
     return { vertexIndexBytes: 0, otherBytes: 0 };
   }
-  forceTier(): void {}
+  forceTier(_tier: ChunkTier | null): void {}
   setFarModel(): void {}
+}
+
+export class StraightDownBackend extends AimedBackend {
+  override rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
+    out[0] = this.aimX;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
+  }
+  override rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
 }

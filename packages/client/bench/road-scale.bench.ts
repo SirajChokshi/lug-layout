@@ -1,14 +1,7 @@
 import { ASSET_FETCHER } from "@brr/catalog";
 import { allocationWindows, MIN_WARM_CALLS, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { Session } from "node:inspector/promises";
 import { cpus } from "node:os";
@@ -22,8 +15,8 @@ import type { IEditor } from "../src/edit/editor.ts";
 import { placementChoice, type PlacementChoice } from "../src/connect/placement-search.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { NO_LOOK, StraightDownBackend } from "../src/edit/aimed-backend.test-support.ts";
 
-const RAY_HEIGHT_LDU = 10_000;
 const SETTLE_MS = 50;
 const ITEM = "ldraw:44336p04@72";
 const FIELD = Number(process.env["FIELD"] ?? 16);
@@ -68,87 +61,7 @@ const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
 const WARMUP = 40;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const YOUNG: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
-
-class Backend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_x: number, _y: number, out: Float64Array): void {
-    out[0] = this.aimX;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
 
 let collections = 0;
 const observer = new PerformanceObserver((list) => {
@@ -221,7 +134,7 @@ async function time(
   });
 }
 
-const backend = new Backend();
+const backend = new StraightDownBackend();
 Object.assign(globalThis, {
   requestAnimationFrame: (callback: FrameRequestCallback) => {
     scheduled = callback;

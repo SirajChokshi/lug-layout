@@ -1,14 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
-import {
-  RAY_NDC_X,
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { RAY_NDC_X, SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
@@ -37,6 +29,7 @@ import {
 import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
 import { pose16, zeta16 } from "@brr/math";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { AimedBackend, NO_LOOK } from "../src/edit/aimed-backend.test-support.ts";
 
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
 const FIXTURE_STARTER = "train-loop";
@@ -137,14 +130,6 @@ const TYPED_ARRAYS = [
   Uint8Array,
   Uint8ClampedArray,
 ];
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 class DirectoryStarterFiles implements IStarterFiles {
   private readonly files = readdirSync(fileURLToPath(startersRoot), {
@@ -171,52 +156,9 @@ class DirectoryStarterFiles implements IStarterFiles {
   }
 }
 
-class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
+class WideBackend extends AimedBackend {
   viewHalfWidthLdu = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(ndcX: number, _ndcY: number, out: Float64Array): void {
+  override rayThrough(ndcX: number, _ndcY: number, out: Float64Array): void {
     out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
     out[1] = RAY_HEIGHT_LDU;
     out[2] = this.aimZ;
@@ -224,7 +166,7 @@ class AimedBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+  override rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
     out[0] = this.aimX + (ndc[RAY_NDC_X] ?? 0) * this.viewHalfWidthLdu;
     out[1] = RAY_HEIGHT_LDU;
     out[2] = this.aimZ;
@@ -232,21 +174,6 @@ class AimedBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
 
 function flag(name: string): string | null {
@@ -304,7 +231,7 @@ if (mode === USER_ROAD_MODE || mode === USER_TRACK_MODE) {
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
 }
-const backend = new AimedBackend();
+const backend = new WideBackend();
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 const canvas = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;

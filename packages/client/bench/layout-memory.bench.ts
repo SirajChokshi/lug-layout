@@ -16,7 +16,6 @@ import {
   type GhostVerdict,
   type ISceneBackend,
   type LdrawColor,
-  type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
   type PaletteColors,
@@ -46,6 +45,7 @@ import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { NO_LOOK } from "../src/edit/aimed-backend.test-support.ts";
 import {
   HALF_TILE_LDU,
   SETS,
@@ -92,14 +92,6 @@ const SCALES: Readonly<Record<string, Layout>> = {
   dense: { kind: "dense", across: 64, deep: 128, layers: 15 },
 };
 const DEFAULT_SCALES: ReadonlyArray<string> = ["small", "medium", "large"];
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 const PLACED = "client: PlacedChunks";
 const WORLD = "domain: World";

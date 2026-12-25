@@ -1,25 +1,17 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER } from "@brr/catalog";
 import { STUD_LDU } from "@brr/math";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "../src/edit/fixture-model.test-support.ts";
+import { NO_LOOK, StraightDownBackend } from "../src/edit/aimed-backend.test-support.ts";
 import { settle, youngGenerationBytes } from "./heap-probe.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const RAY_HEIGHT_LDU = 10_000;
 const PREVIEW_WARMUP = 20;
 const PREVIEW_MOVES = 200;
 const COMMITS = 5;
@@ -29,97 +21,6 @@ const HELD = [
   { item: "ldraw:3811@2", label: "32 × 32 baseplate, 32-stud grid", gridPresses: 2 },
   { item: "ldraw:44336p04@72", label: "32 × 32 road straight, 32-stud grid", gridPresses: 2 },
 ] as const;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-class HeadlessBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
 
 interface Row {
   readonly held: string;
@@ -143,8 +44,8 @@ function median(values: ReadonlyArray<number>): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
-async function startEditor(): Promise<{ editor: IEditor; backend: HeadlessBackend }> {
-  const backend = new HeadlessBackend();
+async function startEditor(): Promise<{ editor: IEditor; backend: StraightDownBackend }> {
+  const backend = new StraightDownBackend();
   Object.assign(globalThis, { requestAnimationFrame: () => 0 });
   const container = new Container();
   container.load(
@@ -154,7 +55,7 @@ async function startEditor(): Promise<{ editor: IEditor; backend: HeadlessBacken
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -174,13 +75,13 @@ async function hold(editor: IEditor, item: string): Promise<void> {
   if (editor.snapshot().activeItem !== item) throw new Error(`could not hold ${item}`);
 }
 
-function press(editor: IEditor, backend: HeadlessBackend, x: number, z: number): void {
+function press(editor: IEditor, backend: StraightDownBackend, x: number, z: number): void {
   backend.aim(x, z);
   editor.pointerMove(0, 0);
   editor.dragStart(0, 0);
 }
 
-function moveTo(editor: IEditor, backend: HeadlessBackend, x: number, z: number): void {
+function moveTo(editor: IEditor, backend: StraightDownBackend, x: number, z: number): void {
   backend.aim(x, z);
   editor.pointerMove(0, 0);
   editor.dragMove(0, 0);
@@ -188,7 +89,7 @@ function moveTo(editor: IEditor, backend: HeadlessBackend, x: number, z: number)
 
 async function measure(
   editor: IEditor,
-  backend: HeadlessBackend,
+  backend: StraightDownBackend,
   held: string,
   side: number,
 ): Promise<Row> {

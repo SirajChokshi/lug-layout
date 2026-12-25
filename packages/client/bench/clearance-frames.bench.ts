@@ -1,15 +1,7 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { STUD_LDU, ZETA16_ORDER } from "@brr/math";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
@@ -18,15 +10,15 @@ import { InThreadModelImporter } from "../src/import/in-thread-importer.test-sup
 import { trackToolId } from "../src/edit/track-edit-session.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { builtBundleFetcher } from "../src/edit/fixture-model.test-support.ts";
+import { NO_LOOK, StraightDownBackend } from "../src/edit/aimed-backend.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const TRACK_ITEM = trackToolId("ldraw:74746");
 const CABOOSE = "omr:10014-1";
 const POST_FILE = "my-post.ldr";
 const POST_BRICKS = 8;
 const POST_X_LDU = 860;
 const POST_Z_LDU = 340;
-const RAY_HEIGHT_LDU = 10_000;
 const HALF_STRAIGHT_LDU = 400;
 const DRAG_STEPS = 8;
 const BRICK_LDU = 24;
@@ -54,14 +46,6 @@ const MUST_RUN: ReadonlyArray<string> = [
   "envelopeCheckStart",
   "envelopeCheckResume",
 ];
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 const MEASURING_FLAGS: ReadonlyArray<string> = [
   "--expose-gc",
@@ -75,88 +59,6 @@ if (missingFlags.length > 0) {
   throw new Error(
     `the clearance bench needs ${missingFlags.join(" and ")}; run it with pnpm bench:clearance`,
   );
-}
-
-class Fetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-class Backend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-      shadows: false,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  setShadows(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_x: number, _y: number, out: Float64Array): void {
-    out[0] = this.aimX;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
 
 interface ProfileNode {
@@ -213,7 +115,7 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 }
 
-const backend = new Backend();
+const backend = new StraightDownBackend();
 const container = new Container();
 container.load(
   ...mainThreadModules({
@@ -222,7 +124,7 @@ container.load(
     engine: await layoutEngine(),
   }),
 );
-container.rebind(ASSET_FETCHER).toConstantValue(new Fetcher());
+container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 container
   .rebind(MODEL_IMPORTER)

@@ -1,12 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -22,6 +15,7 @@ import { chosen } from "../src/edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { NO_LOOK, StraightDownBackend } from "../src/edit/aimed-backend.test-support.ts";
 import {
   HALF_TILE_LDU,
   SETS,
@@ -44,7 +38,6 @@ const TRACK_ROWS = 3;
 const SPARE_ROW = TRACK_ROW + TRACK_ROWS + 1;
 const TRACK_RUNS = 5;
 const TRACK_RUN_TILES = 2;
-const RAY_HEIGHT_LDU = 10_000;
 const GC_SETTLE_MS = 50;
 const LOAD_WAIT_MS = 10;
 const HOVER_CALLS = 2_000;
@@ -66,86 +59,6 @@ const ROAD_PLATE = "ldraw:44336p01@2";
 const TRACK_CARRIER = "omr:7936-1";
 const TRACK_PIECE = "track-piece:ldraw:74746";
 const SET_ON_BASEPLATES = "omr:2150-1";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-
-class HeadlessBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
 
 let scheduledFrame: FrameRequestCallback | null = null;
 let collections = 0;
@@ -251,10 +164,10 @@ function farTierAndMeshesSettled(editor: IEditor): Promise<void> {
 
 async function startEditor(): Promise<{
   editor: IEditor;
-  backend: HeadlessBackend;
+  backend: StraightDownBackend;
   catalog: IPlaceableCatalog;
 }> {
-  const backend = new HeadlessBackend();
+  const backend = new StraightDownBackend();
   Object.assign(globalThis, {
     requestAnimationFrame: (frame: FrameRequestCallback) => {
       scheduledFrame = frame;
@@ -308,7 +221,7 @@ async function settleHover(editor: IEditor, label: string): Promise<void> {
   }
 }
 
-function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
+function placer(editor: IEditor, backend: StraightDownBackend, clickMs: number[]) {
   return async (item: string, x: number, z: number): Promise<void> => {
     await chosen(editor, item);
     backend.aim(x, z);
