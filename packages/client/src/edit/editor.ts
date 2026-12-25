@@ -3209,7 +3209,7 @@ const MOVE_TABLE_AND_LAYOUT: OutcomeAction = {
 };
 const TABLE_ALONE = 'untick "Dragging a table moves what stands on it" to move the table alone';
 const STANDING_UNKNOWN =
-  "this plan's models are still being measured, so what stands on the table isn't known yet";
+  "what stands on the table isn't known until every model in this plan has been measured";
 const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 const DOESNT_FIT = "it doesn't fit there";
