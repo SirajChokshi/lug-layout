@@ -11440,11 +11440,11 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
   const trainRefusal = editor.snapshot().selectionRefusal;
 
   expect(pieceRefusal).toContain(
-    `${MY_WAGONS_LABEL} stands on this track piece, so moving it would leave the train off the rails. Select ${MY_WAGONS_LABEL} too to move them together, or move it along the rails first.`,
+    `${MY_WAGONS_FILE} stands on this track piece, so moving it would leave the train off the rails. Select ${MY_WAGONS_FILE} too to move them together, or move it along the rails first.`,
   );
   expect(withTrain).toContain(wagons);
   expect(trainRefusal).toContain(
-    `${MY_WAGONS_LABEL} stands on track that isn't selected, so moving it with the selection would leave it off the rails.`,
+    `${MY_WAGONS_FILE} stands on track that isn't selected, so moving it with the selection would leave it off the rails.`,
   );
   expect(editor.snapshot().track?.pieces).toBe(laid);
   expect(trainsOf(editor)).toEqual([[wagons, true]]);
@@ -11452,6 +11452,7 @@ it("refuses to nudge a track piece a builder's own train stands on, naming the t
 
 const LONG_STRAIGHT_HALF_LDU = 2400;
 const SECOND_STRAIGHT_Z = 800;
+const CABOOSE_FILE = "my-blue-caboose.mpd";
 
 async function placeTurned(editor: IEditor, backend: AimedBackend, item: string, x: number) {
   await chosen(editor, item);
@@ -11522,7 +11523,6 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
     undo: editor.snapshot().history.undoLabel,
   };
 
-  const cabooseLabel = "my-blue-caboose.mpd";
   expect(coupled).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
   expect(picked).toMatchObject({ kind: "vehicle", position: 1, count: 3, reversed: false });
   expect(turned).toMatchObject({ kind: "vehicle", position: 1, reversed: true });
@@ -11533,12 +11533,12 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
     reversed: true,
     label: `${LOCOMOTIVE_NAME} (2004)`,
   });
-  expect(reordered).toEqual([`${cabooseLabel} + 2`]);
-  expect(rear).toMatchObject({ kind: "vehicle", position: 3, label: MY_WAGONS_LABEL });
-  expect(takenOut).toEqual([`${cabooseLabel} + 1`]);
+  expect(reordered).toEqual([`${CABOOSE_FILE} + 2`]);
+  expect(rear).toMatchObject({ kind: "vehicle", position: 3, label: MY_WAGONS_FILE });
+  expect(takenOut).toEqual([`${CABOOSE_FILE} + 1`]);
   expect(undone).toEqual(coupled);
   expect(wholeTurned).toEqual({
-    labels: [`${MY_WAGONS_LABEL} + 2`],
+    labels: [`${MY_WAGONS_FILE} + 2`],
     onRails: [true],
     undo: "rotate",
   });
@@ -11589,7 +11589,6 @@ it("keeps a builder's name for a train of their own models in the selection, the
 
 it("keeps a builder's train name when vehicles are reordered, gives it to the front part on a split, and on coupling keeps the standing train's name or else takes the coupled train's", async () => {
   const { editor, backend } = await coupledTrainEditor();
-  const caboose = "my-blue-caboose.mpd";
   const names = () =>
     editor.snapshot().trains.map((train) => (train.named ? train.label : `(${train.label})`));
   const nameAt = (index: number, name: string) => editor.renameTrain(index, name, 0);
@@ -11613,7 +11612,7 @@ it("keeps a builder's train name when vehicles are reordered, gives it to the fr
   pickVehicle(editor, backend, () => 1);
   editor.uncoupleSelectedVehicle("rear", 0);
 
-  const rear = indexOf(`${caboose} + 1`);
+  const rear = indexOf(`${CABOOSE_FILE} + 1`);
   nameAt(rear, "Ore Runner");
   const bothNamed = names().toSorted();
   dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
@@ -11625,7 +11624,7 @@ it("keeps a builder's train name when vehicles are reordered, gives it to the fr
   const coupledUnnamedStanding = names();
 
   expect(reordered).toEqual(["Night Mail"]);
-  expect(split).toEqual([`(${caboose} + 1)`, "Night Mail"]);
+  expect(split).toEqual([`(${CABOOSE_FILE} + 1)`, "Night Mail"]);
   expect(splitUndone).toEqual(["Night Mail"]);
   expect(frontOff).toEqual([`(${LOCOMOTIVE_NAME})`, "Night Mail"]);
   expect(bothNamed).toEqual(["Night Mail", "Ore Runner"]);
@@ -11712,7 +11711,7 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   trackDrawer(editor, backend)([-LONG_STRAIGHT_HALF_LDU, 0], [LONG_STRAIGHT_HALF_LDU, 0]);
   await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
-  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await myWagons());
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
   await placer(editor, backend)(caboose, 0, 0);
   await placeTurned(editor, backend, wagons, -500);
   editor.chooseItem(null);
@@ -11725,7 +11724,7 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   expect(coupled).toEqual(["my-blue-caboose.mpd + 1"]);
   expect(after.readOnly).toBe(true);
   expect(after.fileError).toBeNull();
-  expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_LABEL });
+  expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_FILE });
   expect(after.selection?.primary).toEqual(picked);
   expect(trainLabels(editor)).toEqual(coupled);
 }, 240_000);
@@ -11849,7 +11848,6 @@ it("uncouples a train with a builder's own models in it where it stands, so both
   const backAgainst = play.snapshot();
   play.stop();
 
-  const caboose = "my-blue-caboose.mpd";
   const dragged = dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
   const recoupled = { labels: trainLabels(editor), undo: editor.snapshot().history.undoLabel };
   pickVehicle(editor, backend, () => 2);
@@ -11857,28 +11855,27 @@ it("uncouples a train with a builder's own models in it where it stands, so both
   const middleOut = trainLabels(editor).toSorted();
 
   expect(uncoupled).toEqual({
-    labels: [LOCOMOTIVE_NAME, `${caboose} + 1`],
+    labels: [LOCOMOTIVE_NAME, `${CABOOSE_FILE} + 1`],
     undo: "move",
   });
   expect(standsWithin(coupled, split, 1)).toBe(true);
   expect(rejoined).toEqual([`${LOCOMOTIVE_NAME} + 2`]);
-  expect(playing.toSorted()).toEqual([LOCOMOTIVE_NAME, `${caboose} + 1`]);
+  expect(playing.toSorted()).toEqual([LOCOMOTIVE_NAME, `${CABOOSE_FILE} + 1`]);
   expect(away - stood).toBeGreaterThan(STUD);
   expect({ speed: backAgainst.speedLduPerS, heldBy: backAgainst.heldBy }).toEqual({
     speed: 0,
-    heldBy: `${caboose} + 1`,
+    heldBy: `${CABOOSE_FILE} + 1`,
   });
   expect(Math.abs((backAgainst.trains[locomotive]?.xLdu ?? Number.NaN) - stood)).toBeLessThan(1);
   expect(dragged.held).toMatchObject({
     kind: "train",
     refusal: null,
-    couples: { end: "front", train: `${caboose} + 1` },
+    couples: { end: "front", train: `${CABOOSE_FILE} + 1` },
   });
   expect(recoupled).toEqual({ labels: [`${LOCOMOTIVE_NAME} + 2`], undo: "move" });
-  expect(middleOut).toEqual([LOCOMOTIVE_NAME, MY_WAGONS_LABEL]);
+  expect(middleOut).toEqual([LOCOMOTIVE_NAME, MY_WAGONS_FILE]);
 }, 240_000);
 
-const CABOOSE_FILE = "my-blue-caboose.mpd";
 const CABOOSE_HALF_LDU = 195;
 const ONE_LDU_INTO = 1;
 const MY_RUN_WEST_END_X = -640;
@@ -12079,18 +12076,17 @@ it.each([
 ] as const)(
   "counts each drawn track piece once in the $scope parts list, beside a user's model, by its part origin",
   async ({ regionStraights, straights, brick }) => {
-    const userModel = "brick-2x4";
     const { editor, backend, container, catalog, manifest } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
-      [userModel],
+      [USER_BRICK],
     );
-    const straight = manifest.catalogParts.find((part) => part.id === TRACK_STRAIGHT);
-    const exit = manifest.trackCatalog.pieces.find((piece) => piece.part === TRACK_STRAIGHT)
+    const straight = manifest.catalogParts.find((part) => part.id === TRACK_SYSTEM);
+    const exit = manifest.trackCatalog.pieces.find((piece) => piece.part === TRACK_SYSTEM)
       ?.connectors[1]?.pose.position;
     const straightLdu = (exit ? zeta16ToStuds(exit).x : 0) * STUD_LDU;
-    await loadCatalogItem(catalog, `omr:${userModel}`);
-    expect((await placer(editor, backend)(`omr:${userModel}`, 1600, 1600)).placements).toBe(1);
+    await loadCatalogItem(catalog, HELD_BRICK);
+    expect((await placer(editor, backend)(HELD_BRICK, 1600, 1600)).placements).toBe(1);
     editor.chooseItem(TRACK_ITEM_ID);
     backend.aim(0, 0);
     editor.pointerMove(0, 0);
@@ -12119,7 +12115,7 @@ it.each([
       parts: straights + brick,
       ldraw: [
         ...(brick > 0 ? [{ part: "ldraw:3001", ldrawColor: 16, quantity: brick }] : []),
-        { part: TRACK_STRAIGHT, ldrawColor: straight?.displayColor?.ldraw, quantity: straights },
+        { part: TRACK_SYSTEM, ldrawColor: straight?.displayColor?.ldraw, quantity: straights },
       ],
     });
   },
@@ -12907,7 +12903,7 @@ it("snaps a road plate flush onto another on studded baseplates, from a stud sho
     [320, 960],
     [960, 960],
   ] as const) {
-    await place(BASEPLATE_32, x, z);
+    await place(BASEPLATE, x, z);
   }
   await place(RECESSED_ROAD_PLATE, 640, 640);
   await chosen(editor, RECESSED_ROAD_PLATE);
@@ -12937,7 +12933,7 @@ it("snaps a road plate flush onto another on studded baseplates, from a stud sho
 
 async function settledBesideAnOverhang(onBaseplate: boolean) {
   const { editor, backend, frame } = await startEditor([]);
-  if (onBaseplate) await placer(editor, backend)(BASEPLATE_32, 320, 320);
+  if (onBaseplate) await placer(editor, backend)(BASEPLATE, 320, 320);
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 720, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
   editor.setSnapRoads(false);
