@@ -105,7 +105,7 @@ pub fn parse_hex_rgb(token: &str) -> Option<[u8; 3]> {
     if hex.len() != 6 {
         return None;
     }
-    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
     Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
@@ -325,5 +325,16 @@ impl ColourTable {
             .filter(|(_, value)| value.translucent())
             .map(|(&code, _)| code)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex_rgb;
+
+    #[test]
+    fn a_colour_value_that_is_not_ascii_is_no_colour() {
+        assert_eq!(parse_hex_rgb("#€€"), None);
+        assert_eq!(parse_hex_rgb("#C91A09"), Some([0xC9, 0x1A, 0x09]));
     }
 }
