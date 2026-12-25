@@ -464,6 +464,15 @@ const USER_BRICK = "brick-2x4";
 const HELD_BRICK = `omr:${USER_BRICK}`;
 const DUAL_CARRIAGEWAY = "ldraw:30225b@72";
 
+class UnpackedMeshFetcher extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const { meshPacks: _packs, ...manifest } = JSON.parse(text);
+    return JSON.stringify(manifest);
+  }
+}
+
 class UnseatedSetFetcher extends BundleDirectoryFetcher {
   constructor(private readonly setName: string) {
     super();
@@ -881,7 +890,7 @@ it("starts from the index and the catalog pack, fetching no part shape file, no 
 }, 300_000);
 
 it("loads a set's record only once it is picked, places a click made while it loads once it has loaded, and fetches its meshes once placed", async () => {
-  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
+  const fetcher = new InFlightFetcher(new UnpackedMeshFetcher());
   const { editor, backend, manifest } = await startEditor([PLACEABLE_SET], fetcher);
   const set = `omr:${PLACEABLE_SET}`;
   const record = `standard/${manifest.models.find((model) => model.name === PLACEABLE_SET)?.file}`;
@@ -985,6 +994,37 @@ it("says the editor couldn't start when the renderer fails while the part librar
     process.off("unhandledRejection", recordUnhandled);
   }
 }, 120_000);
+
+it.each([
+  ["the catalog pack", /^standard\/catalog-pack\./u],
+  ["a stud", /^standard\/stud[^/]*\.glb$/u],
+])(
+  "says the part library can't be reached when %s doesn't arrive at the start, and starts once Try again gets it",
+  async (_, withheld) => {
+    let refused = 0;
+    const fetcher = new InFlightFetcher(
+      new BundleDirectoryFetcher(),
+      (path) => withheld.test(path) && refused++ === 0,
+    );
+    const seen = new Set<string>();
+    const { editor } = await startEditor([PLACEABLE_SET], fetcher, [], (bound) => {
+      const starting = bound.get(EDITOR);
+      starting.subscribe(() => {
+        const { status, startNotice } = starting.snapshot();
+        seen.add(`${status} ${startNotice ?? "none"}`);
+        if (startNotice === "unreachable") queueMicrotask(() => starting.retryStart());
+      });
+    });
+
+    expect({
+      refused: refused > 0,
+      saidUnreachable: seen.has("error unreachable"),
+      status: editor.snapshot().status,
+      startNotice: editor.snapshot().startNotice,
+    }).toEqual({ refused: true, saidUnreachable: true, status: "ready", startNotice: null });
+  },
+  120_000,
+);
 
 it("starts without the far tier when its files cannot be fetched", async () => {
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), (path) =>
@@ -5261,6 +5301,8 @@ class HeldImporter implements IModelImporter {
   ) {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   async importText(
     fileName: string,
@@ -16524,6 +16566,8 @@ class RefusingModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
 
   async importText(fileName: string): Promise<ImportResult> {
@@ -16988,7 +17032,7 @@ const PLATE_MESH = /^standard\/3020\.[0-9a-f]+\.glb$/u;
 const PLATE_UNSENT = "the part bundle didn't send the mesh of 3020 Plate 2 x 4. Try again";
 const DETAILED_MESH = /^standard\/[^/]+\.glb$/u;
 
-class PlateMeshFetcher extends BundleDirectoryFetcher {
+class PlateMeshFetcher extends UnpackedMeshFetcher {
   refusing = true;
   held: PromiseWithResolvers<void> | null = null;
   plateFetches = 0;
@@ -18141,6 +18185,8 @@ class FailsLaterStudCheckImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   release(): void {
     this.gate.resolve();
   }
@@ -18205,6 +18251,8 @@ class FailingStudCheckImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   async importText(
     fileName: string,
@@ -18759,6 +18807,8 @@ class CrashingImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   hang(): void {
     this.hung = true;
   }
@@ -19174,6 +19224,8 @@ class GatedModelImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   private result: ImportResult | null = null;
   private passing: {
@@ -20876,6 +20928,8 @@ class BakedRecordImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   constructor(private readonly record: ModelRecord) {}
 
   private imported(fileName: string): ImportResult {
@@ -20960,7 +21014,7 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
   container
     .rebind(ASSET_FETCHER)
     .toConstantValue(
-      new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === baseplateMesh),
+      new InFlightFetcher(new UnpackedMeshFetcher(), (path) => path === baseplateMesh),
     );
   const realLoader = container.get(PART_BUNDLE_LOADER);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
@@ -27278,7 +27332,7 @@ it("restarts an unsettled assist search when an import's studs land under it, an
 }, 240_000);
 
 it("constructs no typed array once warm while hovers slice, settle and publish, refusals named included, once the meshes still on their way after warm-up have landed", async () => {
-  const meshes = new PathGate(new BundleDirectoryFetcher(), new Set());
+  const meshes = new PathGate(new UnpackedMeshFetcher(), new Set());
   const { editor, backend, frame } = await setTwoStudsIntoSet(meshes);
   const sweep = async () => {
     for (let x = 0; x <= 1_400; x += 20) {
@@ -29003,7 +29057,7 @@ const ONE_MESH_FETCH_AT_A_TIME = { slots: 2, reservedStructuralSlots: 1 };
 
 it("fetches the meshes Play needs ahead of meshes the view queued before it, so entering Play while a world's meshes still stream doesn't wait behind them", async () => {
   const detailedPaths = await partMeshPaths("standard");
-  const gate = new PathGate(new BundleDirectoryFetcher(), new Set(detailedPaths.values()));
+  const gate = new PathGate(new UnpackedMeshFetcher(), new Set(detailedPaths.values()));
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -29380,7 +29434,7 @@ async function storedWorld(models: ReadonlyArray<string>, item: string) {
 
 const STREAM_WAIT = { timeout: 60_000 };
 const RELEASE_PAUSE_MS = 5;
-const MIN_HELD_STALL_MS = 1_000;
+const MIN_HELD_STALL_MS = 200;
 
 function meshesOf(editor: IEditor) {
   return editor.snapshot().meshes;
@@ -29424,7 +29478,7 @@ async function placeWithOneHeldMeshGated() {
   const detailedPaths = await partMeshPaths("standard");
   const farPaths = await partMeshPaths("far");
   const meshPaths = new Set([...detailedPaths.values(), ...farPaths.values()]);
-  const gate = new PathGate(new BundleDirectoryFetcher(), meshPaths);
+  const gate = new PathGate(new UnpackedMeshFetcher(), meshPaths);
   const { editor, backend, catalog } = await streamingEditor({
     models: [STREAMED_SET],
     tier: "mid",
@@ -29460,7 +29514,7 @@ async function waitForHeldMeshPublishes(
 describe("part mesh streaming", () => {
   it("keeps mesh progress unsettled until far-level part meshes and far model meshes have arrived", async () => {
     const farParts = new Set((await partMeshPaths("far")).values());
-    const gate = new PathGate(new BundleDirectoryFetcher(), new Set());
+    const gate = new PathGate(new UnpackedMeshFetcher(), new Set());
     gate.close((path) => farParts.has(path) || isFarModelMesh(path));
     const { editor, backend, catalog } = await streamingEditor({
       models: [PLACEABLE_SET],
@@ -29503,7 +29557,7 @@ describe("part mesh streaming", () => {
     const { editor, backend, catalog } = await streamingEditor({
       models,
       tier: "near",
-      fetcher: new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === roadPlateFar),
+      fetcher: new InFlightFetcher(new UnpackedMeshFetcher(), (path) => path === roadPlateFar),
       loader: (real) =>
         new FarIndexGapLoader(real, models, BASEPLATE.split("@")[0] ?? "", PLACEABLE_SET),
     });
@@ -29558,7 +29612,7 @@ describe("part mesh streaming", () => {
       const detailedPaths = await partMeshPaths("standard");
       const farPaths = await partMeshPaths("far");
       const meshPaths = new Set([...detailedPaths.values(), ...farPaths.values()]);
-      const gate = new PathGate(new BundleDirectoryFetcher(), meshPaths);
+      const gate = new PathGate(new UnpackedMeshFetcher(), meshPaths);
       const { editor, backend, catalog } = await streamingEditor({
         models,
         tier,
@@ -29585,7 +29639,7 @@ describe("part mesh streaming", () => {
     const detailedPaths = await partMeshPaths("standard");
     const farPaths = await partMeshPaths("far");
     const meshPaths = new Set([...detailedPaths.values(), ...farPaths.values()]);
-    const gate = new PathGate(new BundleDirectoryFetcher(), meshPaths);
+    const gate = new PathGate(new UnpackedMeshFetcher(), meshPaths);
     gate.close((path) => meshPaths.has(path));
     const { editor, backend } = await startStreamingEditor({
       models,
@@ -30149,6 +30203,8 @@ class ImporterBringing implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   constructor(
     private readonly partIds: ReadonlyArray<string>,
@@ -31246,7 +31302,7 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
   const { editor, backend, frame, file } = await sidingBesideRun(
     ARCH_SIDING,
     archSidingFile(),
-    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => lost && path === straight),
+    new InFlightFetcher(new UnpackedMeshFetcher(), (path) => lost && path === straight),
     () => {
       lost = true;
     },
@@ -35830,6 +35886,9 @@ it("constructs no Set or typed array once warm while a double oval just laid on 
   };
   sweep();
   await supportChecked(editor);
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+    timeout: 60_000,
+  });
   seen.length = 0;
 
   const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
@@ -41030,6 +41089,8 @@ class StudsLandLaterImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   private gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
@@ -41853,7 +41914,7 @@ const INTO_THE_BODY_BOX_PLATES = 1;
 
 it("tints a train held by a user's own platform, and so draws its footprint, once the part shapes its check waited on land, with the pointer still", async () => {
   const meshes = new Set((await partMeshPaths("standard")).values());
-  const gate = new PathGate(new BundleDirectoryFetcher(), meshes);
+  const gate = new PathGate(new UnpackedMeshFetcher(), meshes);
   const { editor, backend, frame, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
     gate,
