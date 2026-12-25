@@ -722,7 +722,22 @@ class ModelSubsetLoader implements IPartBundleLoader {
   }
 }
 
+const startedEditors: IEditor[] = [];
+
+function startedEditor(container: Container): IEditor {
+  const editor = container.get(EDITOR);
+  startedEditors.push(editor);
+  return editor;
+}
+
+function disposeStarted(editor: IEditor): void {
+  const index = startedEditors.indexOf(editor);
+  if (index !== -1) startedEditors.splice(index, 1);
+  editor.dispose();
+}
+
 afterEach(() => {
+  for (const editor of startedEditors.splice(0)) editor.dispose();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -782,7 +797,7 @@ async function startEditor(
   };
   container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
   rebind(container);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -10326,16 +10341,24 @@ function unbuiltYardSpreadsheetRow(name: string, reason: string): string {
   return `${name},,1,,,,,,"not counted (my-unbuilt-yard.mpd): ${UNBUILT_YARD_NOT_COUNTED}: ${reason}"`;
 }
 
-async function leftOutGaps({
-  editor,
-  container,
-}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+async function leftOutGaps(
+  {
+    editor,
+    container,
+  }: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">,
+  savedPlanId?: string,
+) {
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({
-    minX: OPEN_TABLE_X - 640,
-    minZ: -640,
-    maxX: OPEN_TABLE_X + 640,
-    maxZ: 640,
+  const planId =
+    savedPlanId ??
+    plans.drawTable({
+      minX: OPEN_TABLE_X - 640,
+      minZ: -640,
+      maxX: OPEN_TABLE_X + 640,
+      maxZ: 640,
+    }).planId;
+  await vi.waitFor(() => expect(plans.plans().map(({ id }) => id)).toContain(planId), {
+    timeout: 60_000,
   });
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   return {
@@ -10353,16 +10376,18 @@ async function leftOutGaps({
   };
 }
 
-function startServedEditor(storage: IDBFactory) {
+function startServedEditor(storage: IDBFactory, locks?: IWorldLocks) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     importsInThread(bound);
     bound.rebind(INDEXED_DB).toConstantValue(storage);
+    if (locks) bound.rebind(WORLD_LOCKS).toConstantValue(locks);
   });
 }
 
 it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
   const storage = new IDBFactory();
-  const saving = await startServedEditor(storage);
+  const locks = new SharedWorldLocks();
+  const saving = await startServedEditor(storage, locks);
   const repository = saving.container.get(WORLD_REPOSITORY);
   const storedLeftOut = async () => {
     const [stored] = await repository.list();
@@ -10387,11 +10412,12 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     timeout: 60_000,
   });
   const records = await storedLeftOut();
-  const reopened = await startServedEditor(storage);
+  const reopened = await startServedEditor(storage, locks);
   const opened = shownNotice(reopened.editor);
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
   const gaps = await leftOutGaps(saving);
-  const reopenedGaps = await leftOutGaps(reopened);
+  const [savedPlan] = saving.container.get(PLAN_SERVICE).plans();
+  const reopenedGaps = await leftOutGaps(reopened, savedPlan?.id);
   await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
@@ -15962,7 +15988,7 @@ it("offers none of the world's editing commands in a world another tab holds, an
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   const locks = new HeldElsewhereLocks();
   container.rebind(WORLD_LOCKS).toConstantValue(locks);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -17640,7 +17666,7 @@ it("saves the world without a track run once it is undone, and with it again onc
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -17831,7 +17857,7 @@ it.each([
     container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
     const record = await realLoader.loadModelRecord("standard", PLACEABLE_SET);
     container.rebind(MODEL_IMPORTER).toConstantValue(new RefusingModelImporter(refused(record)));
-    const editor = container.get(EDITOR);
+    const editor = startedEditor(container);
     const canvas = {
       clientWidth: 640,
       clientHeight: 480,
@@ -22333,7 +22359,7 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
   container.rebind(MODEL_IMPORTER).toConstantValue(new BakedRecordImporter(record));
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -22459,7 +22485,7 @@ it("shows only the world that is open: no studs or far models after New World, t
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -31085,7 +31111,7 @@ async function startStreamingEditor({
   const backend = new StreamingBackend(three);
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -31405,7 +31431,7 @@ it("loads and applies a placed set's far model once, however often the set is pl
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
   const backend = new FarModelRecordingBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -45396,10 +45422,19 @@ async function freshlyComputed(
 ) {
   await savedIn(editor);
   const fresh = await sessionEditor(repository);
-  await vi.waitFor(() =>
-    expect(fresh.editor.snapshot().placements).toBe(editor.snapshot().placements),
-  );
-  return supportObserved(fresh.editor, fresh.backend, fresh.container.get(PLAN_SERVICE), samples);
+  try {
+    await vi.waitFor(() =>
+      expect(fresh.editor.snapshot().placements).toBe(editor.snapshot().placements),
+    );
+    return await supportObserved(
+      fresh.editor,
+      fresh.backend,
+      fresh.container.get(PLAN_SERVICE),
+      samples,
+    );
+  } finally {
+    disposeStarted(fresh.editor);
+  }
 }
 
 it("keeps track support, clearance, blocking and the trains after every edit of a seeded session exactly as a fresh editor computes them from the saved world, through an official baseplate, a user's platform, brick and off-lattice run, a standing train, raised and ground strokes, switch lays and throws, model moves and removals, undo, redo and reloads", async () => {
@@ -45612,6 +45647,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       }
       case "a fresh editor continues":
         await savedIn(editor);
+        disposeStarted(session.editor);
         session = await sessionEditor(repository);
         seen.freshEditors++;
         break;
@@ -52285,6 +52321,57 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
     ],
   });
 }, 240_000);
+
+class CountingBroadcastChannel extends EventTarget {
+  static opened = 0;
+  static closed = 0;
+  private isClosed = false;
+
+  constructor(readonly name: string) {
+    super();
+    CountingBroadcastChannel.opened += 1;
+  }
+
+  postMessage(): void {}
+
+  close(): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    CountingBroadcastChannel.closed += 1;
+  }
+}
+
+it("closes every broadcast channel and stored-copy watcher an editor opened once the editor is disposed", async () => {
+  CountingBroadcastChannel.opened = 0;
+  CountingBroadcastChannel.closed = 0;
+  vi.stubGlobal("BroadcastChannel", CountingBroadcastChannel);
+  const watchers = { opened: 0, live: 0 };
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    const repository = bound.get(WORLD_REPOSITORY);
+    const watch = repository.watchStored.bind(repository);
+    vi.spyOn(repository, "watchStored").mockImplementation((id, lost) => {
+      const stop = watch(id, lost);
+      let watching = true;
+      watchers.opened += 1;
+      watchers.live += 1;
+      return () => {
+        if (watching) watchers.live -= 1;
+        watching = false;
+        stop();
+      };
+    });
+  });
+  const opened = CountingBroadcastChannel.opened;
+  const watched = watchers.opened;
+  editor.dispose();
+  expect({
+    opened: opened > 0,
+    closed: CountingBroadcastChannel.closed,
+    watched: watched > 0,
+    watchers: watchers.live,
+  }).toEqual({ opened: true, closed: opened, watched: true, watchers: 0 });
+});
 
 it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
