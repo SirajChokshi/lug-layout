@@ -352,6 +352,13 @@ function revealFocused(event: FocusEvent<HTMLElement>): void {
 }
 
 export function EditorApp(props: EditorAppProps) {
+  const shownEditor = useRef(props.editor);
+  useEffect(() => {
+    const previous = shownEditor.current;
+    if (previous === props.editor) return;
+    shownEditor.current = props.editor;
+    previous.dispose();
+  }, [props.editor]);
   const [printRequests, setPrintRequests] = useState(0);
   const requestPrint = useCallback(() => setPrintRequests((count) => count + 1), []);
   const printRequest = useMemo(
