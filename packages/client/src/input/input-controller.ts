@@ -35,7 +35,7 @@ import type { IEditor } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
-import type { ITrainPlay } from "../play/train-play.ts";
+import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
@@ -264,6 +264,10 @@ export class InputController implements IInputController {
     return this.play.snapshot().status === "running";
   }
 
+  private inPlay(): boolean {
+    return inPlay(this.play.snapshot().status);
+  }
+
   private viewing(): boolean {
     return this.showcase.snapshot().on;
   }
@@ -396,7 +400,7 @@ export class InputController implements IInputController {
   }
 
   private holdAlt(held: boolean): void {
-    holdPlacementModeOverride(this.editor, held && !this.playing());
+    holdPlacementModeOverride(this.editor, held && !this.inPlay());
   }
 
   private holdSpace(held: boolean): void {
@@ -472,7 +476,7 @@ export class InputController implements IInputController {
     const pending = pointer.touch;
     const toolDrag =
       kind === "click" &&
-      !this.playing() &&
+      !this.inPlay() &&
       !this.viewing() &&
       !pending &&
       this.editor.dragStart(ndcX, ndcY);
@@ -541,7 +545,7 @@ export class InputController implements IInputController {
 
   private settleTouch(active: Drag): void {
     active.pending = false;
-    if (active.kind !== "click" || this.playing() || this.viewing()) return;
+    if (active.kind !== "click" || this.inPlay() || this.viewing()) return;
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
@@ -579,7 +583,7 @@ export class InputController implements IInputController {
       this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
       return;
     }
-    if (this.playing()) return;
+    if (this.inPlay()) return;
     const selectDrag = this.editor.selectDragStart(
       active.startNdcX,
       active.startNdcY,
@@ -655,7 +659,7 @@ export class InputController implements IInputController {
       return;
     }
     if ((finished.kind !== "click" && finished.kind !== "extend") || finished.moved) return;
-    if (this.playing()) {
+    if (this.inPlay()) {
       this.play.click(ndcX, ndcY);
       return;
     }
@@ -688,7 +692,7 @@ export class InputController implements IInputController {
   }
 
   doubleClick(pointer: PointerInput): void {
-    if (this.playing() || this.viewing()) return;
+    if (this.inPlay() || this.viewing()) return;
     this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
   }
 }
