@@ -40,6 +40,7 @@ import { HeadlessBackend, NO_LOOK } from "./headless-editor.test-support.ts";
 import { trackToolId } from "./track-edit-session.ts";
 import {
   heldPieces,
+  heldRuns,
   latticeFrame,
   modelTrackEnds,
   type FramedTrackPiece,
@@ -838,7 +839,7 @@ it(
 );
 
 it(
-  "with Smart track on, names the model whose own track stops a stroke across or pressed on it, for a user's yard and a user's 6 Studs Wide siding each placed as a model, lifts none of it, says nothing with Smart track off, and crosses the same pieces once they are laid track",
+  "with Smart track on, a stroke across or pressed on a model's own track joins it exactly and lifts nothing, for a user's yard and a user's 6 Studs Wide siding each placed as a model, says nothing with Smart track off, and crosses the same pieces once they are laid track",
   async () => {
     const files: ReadonlyArray<{
       readonly name: string;
@@ -883,14 +884,33 @@ it(
         const drawn = async (smart: boolean, lay: typeof placedAsModel) => {
           const layout = drawing(smart);
           await lay(layout, file.name, file.text);
-          return stroke(layout, polyline(points));
+          return { layout, ...stroke(layout, polyline(points)) };
         };
         const placed = await drawn(true, placedAsModel);
         const off = await drawn(false, placedAsModel);
         const laid = await drawn(true, laidAsTrack);
+        const { graph, layout: combined } = placed.layout.playTrack();
+        const laidCount = placed.layout.pieceCount;
+        const endPose = (end: number) =>
+          combined.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
+        const modelEnds = Array.from(
+          {
+            length: (graph.endStart[graph.placementCount] ?? 0) - (graph.endStart[laidCount] ?? 0),
+          },
+          (_v, k) => endPose((graph.endStart[laidCount] ?? 0) + k),
+        );
+        let modelJoins = 0;
+        for (let end = 0; end < (graph.endStart[laidCount] ?? 0); end++) {
+          if (modelEnds.some((model) => posesJoin16(endPose(end), model))) modelJoins++;
+        }
         observed.push({
           stroke: `${kind} ${file.name}`,
-          blocked: placed.view?.blocked,
+          joinsModel: modelJoins > 0,
+          part: kind === "across" ? placed.laid.some(isCrossing) : placed.laid.some(isTurnout),
+          exact: endsJoinedOrOpen(
+            placed.layout,
+            Array.from({ length: laidCount }, (_v, p) => p),
+          ),
           shown: placed.view?.smartSkip,
           released: placed.outcome.smartSkip,
           lifted: placed.outcome.change.lift.length,
@@ -904,14 +924,121 @@ it(
       files.flatMap((file) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} ${file.name}`,
-          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-          shown: { kind: "model", label: file.name },
-          released: { kind: "model", label: file.name },
+          joinsModel: true,
+          part: true,
+          exact: [],
+          shown: null,
+          released: null,
           lifted: 0,
           off: null,
           laid: { skip: null, lifts: true },
         })),
       ),
+    );
+  },
+  TIMEOUT_MS,
+);
+
+function restoredIn(
+  records: ReturnType<TrackDrawing["records"]>,
+  pieces: ReadonlyArray<FramedTrackPiece>,
+  frame: { readonly id: number },
+): boolean {
+  const layout = drawing(true);
+  const restored = layout.restore(records);
+  if (!restored.ok) return false;
+  const carrier = carrierAtOrigin(pieces.length);
+  layout.syncHeld(pieces, [carrier]);
+  return Array.from({ length: layout.pieceCount }, (_v, p) => layout.laidPiece(p)).every(
+    (at) => at.frame?.id === frame.id,
+  );
+}
+
+const USERS_OFF_GRID_FILE = "my-off-grid-siding.ldr";
+const USERS_OFF_GRID = new URL(`../../../import/test-data/${USERS_OFF_GRID_FILE}`, import.meta.url);
+
+it(
+  "with Smart track on, a stroke pressed on or across a user's off-grid siding placed as a model lays a switch or crossing in that siding's own run frame, joined exactly to it",
+  async () => {
+    const text = await readFile(USERS_OFF_GRID, "utf8");
+    const track = modelTrackEnds(
+      kernel,
+      await importedInstances(USERS_OFF_GRID_FILE, text),
+      bundle.parts,
+      bundle.trackCatalog,
+    );
+    const origin = latticeFrame(0, 0, 0);
+    if (!origin) throw new Error("the origin is a lattice frame");
+    const pieces = [...heldPieces(track, origin, 0), ...heldRuns(track, origin, 0, 1)];
+    const frame = pieces[0]?.frame;
+    if (!frame || frame.id === 0) throw new Error("the siding sits in its own run frame");
+    expect(pieces.every((piece) => piece.frame.id === frame.id)).toBe(true);
+    const observed = [];
+    for (const [kind, points] of [
+      [
+        "pressed on",
+        [
+          [2, -0.8],
+          [10, 16],
+          [20, 36],
+        ],
+      ],
+      [
+        "across",
+        [
+          [40.5, 24.5],
+          [41.1, -7.5],
+          [40.5, -55.5],
+        ],
+      ],
+    ] as const) {
+      const layout = drawing(true);
+      const carrier = carrierAtOrigin(pieces.length);
+      layout.syncHeld(pieces, [
+        { ...carrier, model: { ...carrier.model, placeable: { label: USERS_OFF_GRID_FILE } } },
+      ]);
+      const drawn = stroke(layout, polyline(points));
+      const { graph, layout: combined } = layout.playTrack();
+      const laidCount = layout.pieceCount;
+      const endPose = (end: number) =>
+        combined.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
+      const firstModel = graph.endStart[laidCount] ?? 0;
+      const modelEnds = Array.from(
+        { length: (graph.endStart[graph.placementCount] ?? 0) - firstModel },
+        (_v, k) => firstModel + k,
+      );
+      let joins = 0;
+      for (let end = 0; end < firstModel; end++) {
+        if (
+          modelEnds.some(
+            (model) =>
+              graph.endFrame[model] === graph.endFrame[end] &&
+              posesJoin16(endPose(end), endPose(model)),
+          )
+        ) {
+          joins++;
+        }
+      }
+      observed.push({
+        kind,
+        joinsModel: joins > 0,
+        part: kind === "across" ? drawn.laid.some(isCrossing) : drawn.laid.some(isTurnout),
+        inFrame: drawn.outcome.change.lay.every((at) => at.frame?.id === frame.id),
+        lifted: drawn.outcome.change.lift.length,
+        saved: layout.records().every((record) => record.runFrame !== undefined),
+        restored: restoredIn(layout.records(), pieces, frame),
+      });
+    }
+    expect(observed).toEqual(
+      ["pressed on", "across"].map((kind) => ({
+        kind,
+        joinsModel: true,
+        part: true,
+        inFrame: true,
+        lifted: 0,
+        saved: true,
+        restored: true,
+      })),
     );
   },
   TIMEOUT_MS,
