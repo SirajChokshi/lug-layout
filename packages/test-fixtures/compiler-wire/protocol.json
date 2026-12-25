@@ -1220,6 +1220,7 @@
     "trackGeometry import-pieces geometry reply.result[].gate[].riders: array",
     "trackGeometry import-pieces geometry reply.result[].gate[].riders[]: number",
     "trackGeometry import-pieces geometry reply.result[].gate[]: object",
+    "trackGeometry import-pieces geometry reply.result[].looseRail: boolean",
     "trackGeometry import-pieces geometry reply.result[].measuredEnds: number",
     "trackGeometry import-pieces geometry reply.result[].part: string",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors: array",
@@ -1294,6 +1295,18 @@
     "trackGeometry import-pieces request.library.key: string",
     "trackGeometry import-pieces request.library: object",
     "trackGeometry import-pieces request.request.op: string",
+    "trackGeometry import-pieces request.request.query.catalogCarriers: array",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].kind: string",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].part: string",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].radiusStuds: null",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].radiusStuds: number",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].railColors: array",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].railColors[]: number",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].railJoint: boolean",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].straightStuds: null",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].straightStuds: number",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[].turnSteps: number",
+    "trackGeometry import-pieces request.request.query.catalogCarriers[]: object",
     "trackGeometry import-pieces request.request.query.catalogParts: array",
     "trackGeometry import-pieces request.request.query.catalogParts[]: string",
     "trackGeometry import-pieces request.request.query.contactColors: array",
@@ -1697,5 +1710,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 30
+  "protocol": 31
 }

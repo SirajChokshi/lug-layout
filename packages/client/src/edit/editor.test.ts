@@ -1386,6 +1386,7 @@ const TWELVE_VOLT_SYSTEM = "ldraw:3240bc01";
 const TWELVE_VOLT_TRACK = trackToolId(TWELVE_VOLT_SYSTEM);
 const TWELVE_VOLT_BRUSH = "rebrickable-theme:234";
 const FOUR_AND_A_HALF_VOLT_SYSTEM = "ldraw:3228bc01";
+const FOUR_AND_A_HALF_VOLT_TRACK = trackToolId(FOUR_AND_A_HALF_VOLT_SYSTEM);
 const FOUR_AND_A_HALF_VOLT_BRUSH = "rebrickable-theme:235";
 const DARK_GREY = 8;
 const DARK_GREY_9V_BRUSH = `${NINE_VOLT_BRUSH}@${DARK_GREY}`;
@@ -1734,13 +1735,14 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     [DARK_GREY_9V_TRACK, "Track: 9V · Dark Grey straights and R40 curves"],
     [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
     [TWELVE_VOLT_TRACK, "Track: 12V straights and R40 curves"],
+    [FOUR_AND_A_HALF_VOLT_TRACK, "Track: 4.5V straights and R40 curves"],
   ]);
   expect(brushes).toEqual([
     { label: "9V · Dark Bluish Grey", tool: TRACK_ITEM_ID, pieces: 7 },
     { label: "9V · Dark Grey", tool: DARK_GREY_9V_TRACK, pieces: 6 },
     { label: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
     { label: "12V", tool: TWELVE_VOLT_TRACK, pieces: 2 },
-    { label: "4.5V", tool: null, pieces: 1 },
+    { label: "4.5V", tool: FOUR_AND_A_HALF_VOLT_TRACK, pieces: 2 },
     { label: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
@@ -1755,6 +1757,7 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     { item: DARK_GREY_9V_TRACK, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "certified", active: true },
     { item: TWELVE_VOLT_TRACK, status: "unverified", active: false },
+    { item: FOUR_AND_A_HALF_VOLT_TRACK, status: "unverified", active: false },
   ]);
   expect(curves).toBeGreaterThan(0);
   expect(warnings).toEqual([]);
@@ -1793,7 +1796,7 @@ it("draws a closed oval of 12V track with the 12V brush, from its straight and i
   );
 }, 120_000);
 
-it("lists the 4.5V straight under the 4.5V brush, which has no curve to draw with, and lays a run of it piece by piece at its open end, every piece joined to the next", async () => {
+it("lists the 4.5V straight under the 4.5V brush's own tool and lays a run of it piece by piece at its open end, every piece joined to the next", async () => {
   const { editor, backend } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   const brush = editor
@@ -1813,7 +1816,10 @@ it("lists the 4.5V straight under the 4.5V brush, which has no curve to draw wit
   const laid = editor.dump().laidTrack;
   const counts = editor.snapshot().track;
 
-  expect({ pieces: brush?.pieces, tool: brush?.tool }).toEqual({ pieces: 1, tool: null });
+  expect({ pieces: brush?.pieces, tool: brush?.tool }).toEqual({
+    pieces: 2,
+    tool: FOUR_AND_A_HALF_VOLT_TRACK,
+  });
   expect(laid.map((piece) => piece.ref)).toEqual(Array.from({ length: 4 }, () => "ldraw:3228bc01"));
   expect({ openEnds: counts?.openEnds, joins: counts?.joins }).toEqual({ openEnds: 2, joins: 3 });
 }, 120_000);

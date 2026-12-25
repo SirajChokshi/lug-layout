@@ -1245,3 +1245,16 @@ fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file
         seating.lattice
     );
 }
+
+#[test]
+fn a_model_whose_train_wheels_dip_below_its_track_rests_on_its_lowest_point() {
+    let track = "0 main\n1 7 0 -24 800 1 0 0 0 1 0 0 0 1 3241ac04.dat\n1 7 -800 -24 0 0 0 -1 0 1 0 1 0 0 3241ac04.dat\n1 7 0 -24 -800 -1 0 0 0 1 0 0 0 -1 3241ac04.dat\n1 7 800 -24 0 0 0 1 0 1 0 -1 0 0 3241ac04.dat\n";
+    let wheeled = format!("{track}1 0 0 -36 0 1 0 0 0 1 0 0 0 1 4180c02.dat\n");
+    let bench = Bench::new().with_library_parts(&["3241ac04.dat", "4180c02.dat"]);
+    let ring = bench.standing_cells(&wheeled);
+    let wheel_only = bench.standing_cells(
+        "0 wheel\n1 0 0 -36 800 1 0 0 0 1 0 0 0 1 4180c02.dat\n1 4 0 -60 800 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    );
+    assert_eq!(ring.cells.bottom_y, -2.0);
+    assert_eq!(wheel_only.cells.bottom_y, -2.0);
+}
