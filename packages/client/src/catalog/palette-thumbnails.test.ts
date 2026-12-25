@@ -71,26 +71,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws the rest of the palette when a thumbnail is cancelled with an import, draws the cancelled one when it's asked for again, and leaves no rejection unhandled", async () => {
+it("draws every thumbnail of the palette, the one cancelled with an import included, though each is asked for once, and leaves no rejection unhandled", async () => {
   const { thumbnails } = paletteOf([WALL, GATE, SHED], (_item, drawing) =>
     drawing === 1 ? new ImportCancelled() : null,
   );
   for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
-  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(2));
-  const afterCancel = Object.fromEntries(thumbnails.snapshot().urls);
-
-  thumbnails.request(WALL);
   await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(3));
   await settled();
 
   expect({
-    afterCancel,
-    asked: Object.fromEntries(thumbnails.snapshot().urls),
+    drawn: Object.fromEntries(thumbnails.snapshot().urls),
     failed: [...thumbnails.snapshot().failed],
     unhandled,
   }).toEqual({
-    afterCancel: { [GATE]: `thumbnail of ${GATE}`, [SHED]: `thumbnail of ${SHED}` },
-    asked: {
+    drawn: {
       [WALL]: `thumbnail of ${WALL}`,
       [GATE]: `thumbnail of ${GATE}`,
       [SHED]: `thumbnail of ${SHED}`,
