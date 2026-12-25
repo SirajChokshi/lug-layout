@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
@@ -219,6 +219,10 @@ impl BodyWorld {
     pub fn withhold(&mut self, owners: impl IntoIterator<Item = i32>) {
         self.exemptions.withheld.clear();
         self.exemptions.withheld.extend(owners);
+    }
+
+    pub fn withheld(&self) -> &FxHashSet<i32> {
+        &self.exemptions.withheld
     }
 
     fn body(&self, key: u64) -> Result<Rc<Body>, BodyError> {
