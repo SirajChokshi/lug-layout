@@ -102,7 +102,7 @@ export class StrokeRouter {
     this.startReachLdu = outlines.maxLengthLdu / 2;
   }
 
-  private kitHandle(engine: TrackDrag): number {
+  kitHandle(engine: TrackDrag): number {
     const { outlines } = this;
     this.entryBuffer = engine.kitEntries(outlines, () =>
       outlines.frames.flatMap((frame) => {
