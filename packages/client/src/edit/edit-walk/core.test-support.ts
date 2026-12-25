@@ -25,6 +25,8 @@ const SETTLE_TIMEOUT_MS = 60_000;
 const MANIFEST_FILE = "manifest.json";
 const IMPORTS_FOLDER = "imports/";
 const VIEW_FIELD = "view";
+const NAME_FIELD = "name";
+const MODELS_FIELD = "models";
 const MATRIX_DIGITS = 3;
 
 export type Ground = readonly [number, number];
@@ -45,6 +47,11 @@ export interface WalkSession {
   readonly items: Map<string, string>;
 }
 
+export interface StepNature {
+  readonly opensWorld: "same" | "changed" | null;
+  readonly changesLibrary: boolean;
+}
+
 export interface WalkFamily {
   readonly name: string;
   readonly weight: number;
@@ -52,6 +59,8 @@ export interface WalkFamily {
   next(session: WalkSession, random: () => number): WalkStep | null;
   apply(session: WalkSession, step: WalkStep): Promise<boolean>;
   live(session: WalkSession): unknown;
+  outsideHistory?(session: WalkSession): unknown;
+  nature?(step: WalkStep): StepNature | null;
 }
 
 export interface WalkFailure {
@@ -185,14 +194,24 @@ export function sortedJson(value: unknown): string {
   });
 }
 
-async function savedLayout(editor: IEditor): Promise<Record<string, string>> {
+interface SavedWorld {
+  readonly layout: Record<string, string>;
+  readonly outsideHistory: Record<string, unknown>;
+}
+
+async function savedWorld(editor: IEditor): Promise<SavedWorld> {
   const exported = await editor.exportWorld();
   const files = await readZip(exported.bytes);
   if (!files.ok) throw new Error("the exported world isn't a readable archive");
   const texts: Record<string, string> = {};
+  const imports: string[] = [];
+  const outsideHistory: Record<string, unknown> = {};
   const decoder = new TextDecoder();
   for (const [path, bytes] of files.value) {
-    if (path.startsWith(IMPORTS_FOLDER)) continue;
+    if (path.startsWith(IMPORTS_FOLDER)) {
+      imports.push(path);
+      continue;
+    }
     const text = decoder.decode(bytes);
     if (path !== MANIFEST_FILE) {
       texts[path] = text;
@@ -200,9 +219,14 @@ async function savedLayout(editor: IEditor): Promise<Record<string, string>> {
     }
     const manifest = JSON.parse(text) as Record<string, unknown>;
     delete manifest[VIEW_FIELD];
+    outsideHistory[NAME_FIELD] = manifest[NAME_FIELD];
+    outsideHistory[MODELS_FIELD] = manifest[MODELS_FIELD];
+    delete manifest[NAME_FIELD];
+    delete manifest[MODELS_FIELD];
     texts[path] = sortedJson(manifest);
   }
-  return texts;
+  outsideHistory["imports"] = imports.toSorted();
+  return { layout: texts, outsideHistory };
 }
 
 function drawn(backend: HeadlessBackend): ReadonlyArray<string> {
@@ -298,12 +322,22 @@ function liveLayout(session: WalkSession, families: ReadonlyArray<WalkFamily>) {
   };
 }
 
-async function layoutOf(
-  session: WalkSession,
-  families: ReadonlyArray<WalkFamily>,
-): Promise<string> {
-  const saved = await savedLayout(session.editor);
-  return sortedJson({ saved, live: liveLayout(session, families) });
+interface Seen {
+  readonly layout: string;
+  readonly outsideHistory: string;
+}
+
+async function seenIn(session: WalkSession, families: ReadonlyArray<WalkFamily>): Promise<Seen> {
+  const saved = await savedWorld(session.editor);
+  return {
+    layout: sortedJson({ saved: saved.layout, live: liveLayout(session, families) }),
+    outsideHistory: sortedJson({
+      saved: saved.outsideHistory,
+      families: Object.fromEntries(
+        families.map((family) => [family.name, family.outsideHistory?.(session) ?? null]),
+      ),
+    }),
+  };
 }
 
 export function seededRandom(seed: number): () => number {
@@ -338,6 +372,9 @@ function depths(editor: IEditor): readonly [number, number] {
 }
 
 const THROWS_RULE = "an action never throws";
+const REOPEN_RULE = "saving and reopening changes nothing";
+const OUTSIDE_RULE = "only a library or file action changes what undo doesn't hold";
+const EDIT_NATURE: StepNature = { opensWorld: null, changesLibrary: false };
 
 function isCoreStep(step: WalkStep): step is CoreStep {
   return step.op === "undo" || step.op === "redo" || step.op === "reopen";
@@ -345,6 +382,7 @@ function isCoreStep(step: WalkStep): step is CoreStep {
 
 class Walk {
   private layouts: string[] = [];
+  private outsideHistory = "";
   private undoDepth = 0;
   recorded = 0;
   readonly edits: Record<string, number> = {};
@@ -365,7 +403,9 @@ class Walk {
     session.editor.chooseItem(null);
     await settled(session.editor);
     const walk = new Walk(factory, session, families);
-    walk.layouts = [await layoutOf(session, families)];
+    const seen = await seenIn(session, families);
+    walk.layouts = [seen.layout];
+    walk.outsideHistory = seen.outsideHistory;
     return walk;
   }
 
@@ -393,13 +433,21 @@ class Walk {
     throw new Error(`no family takes the step ${JSON.stringify(step)}`);
   }
 
-  private async reopen(): Promise<string> {
+  private async reopen(): Promise<Seen> {
     const reopened = await startSession(this.factory);
     for (const [name, item] of this.session.items) reopened.items.set(name, item);
     await settled(reopened.editor);
     this.session = reopened;
     this.reopened += 1;
-    return layoutOf(reopened, this.families);
+    return seenIn(reopened, this.families);
+  }
+
+  private natureOf(step: WalkStep): StepNature {
+    for (const family of this.families) {
+      const nature = family.nature?.(step) ?? null;
+      if (nature !== null) return nature;
+    }
+    return EDIT_NATURE;
   }
 
   async take(step: WalkStep, index: number): Promise<WalkFailure | null> {
@@ -412,11 +460,16 @@ class Walk {
     });
     const before = this.layouts[this.undoDepth];
     if (before === undefined) throw new Error("the walk lost its place in the history");
+    const outsideBefore = this.outsideHistory;
     if (step.op === "reopen") {
-      const after = await this.reopen();
-      this.layouts = [after];
+      const reopened = await this.reopen();
+      this.layouts = [reopened.layout];
+      this.outsideHistory = reopened.outsideHistory;
       this.undoDepth = 0;
-      return after === before ? null : fail("saving and reopening changes nothing", before, after);
+      if (reopened.layout !== before) return fail(REOPEN_RULE, before, reopened.layout);
+      return reopened.outsideHistory === outsideBefore
+        ? null
+        : fail(REOPEN_RULE, outsideBefore, reopened.outsideHistory);
     }
     const [undoBefore, redoBefore] = depths(this.session.editor);
     try {
@@ -426,7 +479,27 @@ class Walk {
       return fail(THROWS_RULE, "no error", error instanceof Error ? error.message : String(error));
     }
     const [undoAfter, redoAfter] = depths(this.session.editor);
-    const after = await layoutOf(this.session, this.families);
+    const seen = await seenIn(this.session, this.families);
+    const after = seen.layout;
+    const nature = isCoreStep(step) ? EDIT_NATURE : this.natureOf(step);
+    this.outsideHistory = seen.outsideHistory;
+    if (!nature.changesLibrary && seen.outsideHistory !== outsideBefore) {
+      return fail(OUTSIDE_RULE, outsideBefore, seen.outsideHistory);
+    }
+    if (nature.opensWorld !== null) {
+      this.layouts = [after];
+      this.undoDepth = 0;
+      if (undoAfter !== 0 || redoAfter !== 0) {
+        return fail(
+          "opening a world empties undo and redo",
+          "0 undo, 0 redo",
+          `${undoAfter} undo, ${redoAfter} redo`,
+        );
+      }
+      return nature.opensWorld === "changed" || after === before
+        ? null
+        : fail("opening a world loses nothing", before, after);
+    }
     if (step.op === "undo" && undoAfter === undoBefore - 1 && redoAfter === redoBefore + 1) {
       this.undoDepth -= 1;
       this.undone += 1;

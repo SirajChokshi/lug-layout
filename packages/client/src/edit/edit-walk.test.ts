@@ -5,6 +5,7 @@ import {
   randomWalk,
   shrunkWalk,
   type WalkFamily,
+  type WalkStep,
 } from "./edit-walk/core.test-support.ts";
 import { LAYER_WALK } from "./edit-walk/layers.test-support.ts";
 import { LIBRARY_WALK } from "./edit-walk/library.test-support.ts";
@@ -33,6 +34,12 @@ const SEEDS = (process.env["EDIT_WALK_SEEDS"] ?? "1")
 const STEPS = Number.parseInt(process.env["EDIT_WALK_STEPS"] ?? "60", 10);
 const REPORT = process.env["EDIT_WALK_REPORT"];
 
+function stepsByOp(steps: ReadonlyArray<WalkStep>): Readonly<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const { op } of steps) counts[op] = (counts[op] ?? 0) + 1;
+  return counts;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -55,6 +62,7 @@ it.each(SEEDS)(
           redone: walk.redone,
           reopened: walk.reopened,
           edits: walk.edits,
+          stepped: stepsByOp(walk.steps),
           broke: failure?.rule ?? null,
         })}\n`,
       );
