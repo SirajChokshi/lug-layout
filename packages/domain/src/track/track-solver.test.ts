@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   HALF_TURN_16,
@@ -983,28 +984,55 @@ function curveCandidateBudget(curveCandidates: number): SearchBudget {
   return { tablePairs: Number.POSITIVE_INFINITY, curveCandidates };
 }
 
-const RECORDED_COMPLETE_CASES: ReadonlyArray<{ start: Pose16; goal: Pose16 }> = [
+const RECORDED_COMPLETE_CASES: ReadonlyArray<{ start: Pose16; goal: Pose16; run: string }> = [
   {
     start: pose16(zeta16([-80n, 0n, 0n, 0n, 256n, 0n, 0n, 0n]), 0),
     goal: pose16(zeta16([16n, 0n, 0n, 0n, 320n, 0n, 0n, 0n]), 8),
+    run: "26: 6S 4L 4S 12L",
   },
   {
     start: pose16(zeta16([80n, 0n, 0n, 0n, 320n, 0n, 0n, 0n]), 0),
     goal: pose16(zeta16([144n, 0n, 0n, 0n, 384n, 0n, 0n, 0n]), 8),
+    run: "24: 4S 4L 4S 12L",
   },
   {
     start: pose16(zeta16([80n, 0n, 0n, 0n, 320n, 0n, 0n, 0n]), 0),
     goal: pose16(zeta16([128n, 0n, 0n, 0n, 368n, 0n, 0n, 0n]), 8),
+    run: "22: 3S 4L 3S 12L",
   },
-  { start: POSE16_IDENTITY, goal: pose16(zeta16([112n, 16n, 0n, 0n, 72n, 0n, 0n, -56n]), 3) },
+  {
+    start: POSE16_IDENTITY,
+    goal: pose16(zeta16([112n, 16n, 0n, 0n, 72n, 0n, 0n, -56n]), 3),
+    run: "19: 2S 1L 1S 3L 2S 5R 1S 4R",
+  },
   {
     start: pose16(ZETA16_ZERO, 2),
     goal: pose16(zeta16([0n, -64n, 16n, 16n, -24n, 0n, 40n, -80n]), 8),
+    run: "26: 1S 1R 1S 2L 1S 1L 1S 6L 1R 4L 2R 5L",
   },
   {
     start: pose16(ZETA16_ZERO, 10),
     goal: pose16(zeta16([16n, -48n, 16n, -80n, 88n, 80n, -120n, 16n]), 0),
+    run: "30: 1R 3S 3L 2S 4L 1S 2L 1S 1R 1L 1R 6L 1S 1L 1R 1L",
   },
+];
+
+const GENERATED_AND_RECORDED_RUNS = "9e273fe3f5ac03ec";
+const RUNS_AT_EVERY_STEPPED_BUDGET = "195c0a91f3334ad0";
+const EXACT_LIMIT_START = pose16(zeta16([16n, 0n, 0n, -16n, -40n, 0n, 0n, -40n]), 13);
+const EXACT_LIMIT_GOAL = pose16(zeta16([16n, 8n, -96n, -56n, -40n, -80n, 64n, -40n]), 15);
+const FIRST_RUN_BY_TABLE_PAIRS = "28: 4L 6R 5S 1R 1S 1R 2S 3R 4S 1L";
+const FIRST_RUN_BY_CANDIDATES = "36: 1R 5S 2L 1S 3L 1R 5L 1R 5L 2S 1L 6S 3R";
+const SHORTEST_RUN = "14: 1L 1S 4R 1S 1R 2S 1L 3R";
+const RUNS_AT_EXACT_LIMITS: ReadonlyArray<readonly [SearchBudget, string]> = [
+  [tablePairBudget(424), "limit"],
+  [tablePairBudget(425), FIRST_RUN_BY_TABLE_PAIRS],
+  [tablePairBudget(849), FIRST_RUN_BY_TABLE_PAIRS],
+  [tablePairBudget(850), SHORTEST_RUN],
+  [curveCandidateBudget(6), "limit"],
+  [curveCandidateBudget(7), FIRST_RUN_BY_CANDIDATES],
+  [curveCandidateBudget(268), FIRST_RUN_BY_TABLE_PAIRS],
+  [curveCandidateBudget(269), SHORTEST_RUN],
 ];
 
 interface RecordedFarCase {
@@ -1078,6 +1106,18 @@ function limitWitness(
   return undefined;
 }
 
+function written(result: ClosureResult): string {
+  if (result.kind !== "exact") return result.kind;
+  const segments = result.run.segments.map((s) =>
+    s.kind === "straight" ? `${s.count}S` : `${s.curves}${s.sign > 0 ? "L" : "R"}`,
+  );
+  return `${result.run.pieces}: ${segments.join(" ")}`;
+}
+
+function digestOf(lines: ReadonlyArray<string>): string {
+  return createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16);
+}
+
 describe("completeClosure", () => {
   it(
     "closes every generated and recorded gap with exactly the run today's search finds, from complete-only joins to impossible ones and searches of three or more box sizes",
@@ -1133,6 +1173,35 @@ describe("completeClosure", () => {
       const { start, goal, atLimit, belowLimit, referenceAt, referenceBelow } = witness;
       expect(solveClosure(kit, start, goal, atLimit)).toEqual(referenceAt);
       expect(solveClosure(kit, start, goal, belowLimit)).toEqual(referenceBelow);
+    }
+  });
+
+  it("closes every generated and recorded gap with the run recorded for it, from joins only the complete search finds to impossible ones", () => {
+    const runs = completeCases(0xc0de, COMPLETE_TRIALS).map(({ start, goal }) => {
+      const result = solveClosure(kit, start, goal);
+      expect(result.kind === "impossible" || closedBy(start, goal, result)).toBe(true);
+      return written(result);
+    });
+    for (const { start, goal, run } of RECORDED_COMPLETE_CASES) {
+      expect(written(solveClosure(kit, start, goal))).toBe(run);
+    }
+    expect(digestOf(runs)).toBe(GENERATED_AND_RECORDED_RUNS);
+  });
+
+  it("cuts the complete search at each stepped table pair and curve candidate budget with the best run recorded for it", () => {
+    const budgets = [
+      ...TABLE_PAIR_LIMITS.map(tablePairBudget),
+      ...STEP_LIMITS.map(curveCandidateBudget),
+    ];
+    const runs = steppedCases().flatMap(({ start, goal }) =>
+      budgets.map((budget) => written(solveClosure(kit, start, goal, budget))),
+    );
+    expect(digestOf(runs)).toBe(RUNS_AT_EVERY_STEPPED_BUDGET);
+  });
+
+  it("stops at the outer step or curve candidate that takes its count over the limit, and not one sooner, on its first run and on its shortest", () => {
+    for (const [budget, run] of RUNS_AT_EXACT_LIMITS) {
+      expect(written(solveClosure(kit, EXACT_LIMIT_START, EXACT_LIMIT_GOAL, budget))).toBe(run);
     }
   });
 
