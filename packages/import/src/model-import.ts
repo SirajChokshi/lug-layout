@@ -293,6 +293,10 @@ export type PlacementListener = (placed: PlacedImport) => void;
 
 export const IGNORE_PLACEMENT: PlacementListener = () => undefined;
 
+export type BundlePartsListener = (partIds: ReadonlyArray<string>) => void;
+
+export const IGNORE_BUNDLE_PARTS: BundlePartsListener = () => undefined;
+
 export interface IBakeHelper {
   bake(
     request: BakeRequest,
@@ -565,7 +569,13 @@ function pieceBake(
 
 type InstanceArrays = Pick<
   ImportResult,
-  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+  | "instanceCount"
+  | "partIndex"
+  | "instanceReference"
+  | "ldrawColor"
+  | "matrices"
+  | "partTransforms"
+  | "submodels"
 >;
 
 function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
@@ -587,6 +597,10 @@ function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null)
     ...result,
     instanceCount: kept.length,
     partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    instanceReference: Uint32Array.from(
+      kept,
+      (instance) => result.instanceReference[instance] ?? 0,
+    ),
     ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
     matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
     partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
@@ -788,6 +802,7 @@ export class ModelImportEngine {
     job: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
+    onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
@@ -807,7 +822,10 @@ export class ModelImportEngine {
     const bundleIds = new Set(job.bundlePartIds);
     const officialOf = new Map(listed.inlineParts.map((part) => [part.inline, part.official]));
     const officials = new Set(listed.parts.map((key) => officialOf.get(key) ?? key));
+    const officialIds = [...officials].map(bundlePartId);
+    for (const id of officialIds) this.connectors.read(id).catch(() => undefined);
     const pinned = await spent.during("recordFetchMs", () => this.pinnedParts(job, officials));
+    for (const { record } of pinned.values()) this.records?.bytes(record).catch(() => undefined);
     const outside = [...officials].filter((reference) => !bundleIds.has(bundlePartId(reference)));
     const outcomes = await this.resolveOutside(
       job,
@@ -854,6 +872,7 @@ export class ModelImportEngine {
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
     );
+    onBundleParts(assembled.result.partIds.filter((id) => bundleIds.has(id)));
     const keptPositions = <
       Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">,
     >(
@@ -1061,6 +1080,15 @@ export class ModelImportEngine {
       for (const [path, text] of probe.found) library.files.set(path, text);
       for (const path of probe.absent) library.absent.add(path);
     }
+  }
+
+  private async settleNestedPaths(library: ImportLibrary): Promise<void> {
+    const nested = [...library.files.keys()]
+      .filter((path) => !isShadowLibraryPath(path))
+      .flatMap((path) => RESOLVER_DIRECTORIES.map((directory) => `${directory}${path}`))
+      .filter((path) => !library.files.has(path) && !library.absent.has(path));
+    const unlisted = await this.mirror.unlisted(nested).catch(() => []);
+    for (const path of unlisted) library.absent.add(path);
   }
 
   private requireShadowLibrary(): IShadowLibrary {
@@ -1315,6 +1343,7 @@ export class ModelImportEngine {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
       }
+      await this.settleNestedPaths(library);
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
         faces,
@@ -1324,10 +1353,16 @@ export class ModelImportEngine {
       const primaryStarted = this.now();
       const placement = await this.bake(placementRequest, library, records);
       const placed = placement.outcome;
+      if (placed.status === "need") {
+        await this.fetchNeeded(library, new Set(placed.paths), spent);
+        continue;
+      }
       const seat = placed.status === "baked" ? placementCarry(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
-        return { request: seated, outcome: helper.bake(seated, library, records) };
+        const outcome = helper.bake(seated, library, records);
+        outcome.catch(() => undefined);
+        return { request: seated, outcome };
       });
       if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
@@ -1473,29 +1508,45 @@ export class ModelImportEngine {
     spent: TimeSpent,
   ): Promise<Outcomes> {
     const parts = new Map<string, Exclude<PartOutcome, { status: "need" }>>();
-    const recorded = await spent.during("recordFetchMs", () =>
-      this.fromRecords(job, outside, pinned),
-    );
+    const recordable = this.records !== null && job.lod === RECORDED_LOD;
+    const compiles = (references: ReadonlyArray<string>, inlineChecks: ReadonlyArray<InlinePart>) =>
+      this.compileClosure(
+        job,
+        library,
+        {
+          parts: references,
+          inlineChecks,
+          unofficialAllowlist: job.unofficialAllowlist,
+          infer: NOTHING_INFERRED,
+          shadowPatchManifest: null,
+        },
+        spent,
+      );
+    const [recorded, unrecorded] = await Promise.all([
+      spent.during("recordFetchMs", () => this.fromRecords(job, outside, pinned)),
+      compiles(
+        outside.filter((reference) => !recordable || !pinned.has(reference)),
+        inlineParts,
+      ),
+    ]);
     const fromLibraryBake = new Set<string>();
     for (const outcome of recorded) {
       parts.set(outcome.reference, outcome);
       fromLibraryBake.add(outcome.reference);
     }
-    const closure = await this.compileClosure(
-      job,
-      library,
-      {
-        parts: outside.filter((reference) => !parts.has(reference)),
-        inlineChecks: inlineParts,
-        unofficialAllowlist: job.unofficialAllowlist,
-        infer: NOTHING_INFERRED,
-        shadowPatchManifest: null,
-      },
-      spent,
+    for (const [reference, outcome] of unrecorded.parts) parts.set(reference, outcome);
+    const unread = await compiles(
+      outside.filter((reference) => !parts.has(reference)),
+      [],
     );
-    for (const [reference, outcome] of closure.parts) parts.set(reference, outcome);
-    const { inline, rounds, weldEpsilonLdu } = closure;
-    return { parts, inline, rounds, weldEpsilonLdu, fromLibraryBake };
+    for (const [reference, outcome] of unread.parts) parts.set(reference, outcome);
+    return {
+      parts,
+      inline: unrecorded.inline,
+      rounds: unrecorded.rounds + unread.rounds,
+      weldEpsilonLdu: Math.max(unrecorded.weldEpsilonLdu, unread.weldEpsilonLdu),
+      fromLibraryBake,
+    };
   }
 
   private async compileClosure(

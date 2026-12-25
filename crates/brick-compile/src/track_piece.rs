@@ -14,8 +14,8 @@ use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePo
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
-    conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
-    to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
+    conjugate, direction, js_round, normalize_heading, scale, step_radians, subtract, to_studs,
+    unit, Zeta16, HALF_TURN, ORDER, ZERO,
 };
 
 const HALF_STEPS_PER_TURN: f64 = 32.0;
@@ -193,10 +193,6 @@ fn residual_ldu(position: &Zeta16, end: &RelativeEnd) -> f64 {
         .abs()
         .max((exact.z - end.z_studs).abs())
         * LDU_PER_STUD
-}
-
-pub fn unit(steps: i64) -> Zeta16 {
-    rotate(&ONE, steps)
 }
 
 pub fn signed_turn(heading: i64) -> i64 {

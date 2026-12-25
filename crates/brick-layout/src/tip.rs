@@ -94,15 +94,23 @@ impl World {
     pub fn built_studs_up(&self, part: PartKey) -> Result<bool, WorldError> {
         let faces = self.part_faces(part)?;
         let shapes = self.shapes();
-        let fixed_stud_up = faces.iter().any(|face| {
-            face.gender == Gender::Male
-                && face.axis == Axis::PosY
-                && shapes.get(face.shape).is_some_and(|shape| !shape.slides())
-        });
+        let lowest_stud_up = faces
+            .iter()
+            .filter(|face| {
+                face.gender == Gender::Male
+                    && face.axis == Axis::PosY
+                    && shapes.get(face.shape).is_some_and(|shape| !shape.slides())
+            })
+            .map(|face| face.origin[1])
+            .min();
+        let Some(lowest_stud_up) = lowest_stud_up else {
+            return Ok(false);
+        };
         let socket_down = faces
             .iter()
             .any(|face| face.gender == Gender::Female && face.axis == Axis::NegY);
-        Ok(fixed_stud_up && socket_down)
+        let nothing_under_its_studs = faces.iter().all(|face| face.origin[1] >= lowest_stud_up);
+        Ok(socket_down || nothing_under_its_studs)
     }
 
     pub fn tip_held(
@@ -540,6 +548,51 @@ mod tests {
         let stud_up = face(0, Gender::Male, Axis::PosY, [0, 0, 0], round(CAP_ROOT, 4.0));
         let tower = built(mast(), vec![stud_up]);
         assert_eq!(held(&tower), (true, Some((3, false))));
+    }
+
+    fn edge_hole(n: u32, axis: Axis, z: i32) -> RecordFace {
+        face(
+            n,
+            Gender::Female,
+            axis,
+            [310 * LDU, 14 * LDU, z],
+            round(0, 8.0),
+        )
+    }
+
+    #[test]
+    fn a_module_on_a_baseplate_whose_lowest_connectors_are_its_studs_is_built_studs_up() {
+        let studs = (0..4_i32).flat_map(|row| {
+            (0..4_i32).map(move |column| {
+                face(
+                    0,
+                    Gender::Male,
+                    Axis::PosY,
+                    [column * 20 * LDU, 0, row * 20 * LDU],
+                    round(CAP_ROOT, 4.0),
+                )
+            })
+        });
+        let holes = [-40 * LDU, 40 * LDU]
+            .into_iter()
+            .flat_map(|z| [edge_hole(0, Axis::PosX, z), edge_hole(0, Axis::NegX, z)]);
+        let module = built(studs.collect(), holes.collect());
+        let (studs_up, _) = held(&module);
+        assert!(studs_up);
+    }
+
+    #[test]
+    fn a_part_lying_under_a_stud_that_faces_up_is_not_built_studs_up() {
+        let stud_on_top = face(
+            0,
+            Gender::Male,
+            Axis::PosY,
+            [0, 20 * LDU, 0],
+            round(CAP_ROOT, 4.0),
+        );
+        let lying = [edge_hole(0, Axis::PosX, 0), edge_hole(0, Axis::NegX, 0)];
+        let (studs_up, _) = held(&built(lying.to_vec(), vec![stud_on_top]));
+        assert!(!studs_up);
     }
 
     #[test]
