@@ -20,16 +20,21 @@ const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 const ADDS_PINS = new RegExp(`Adds 6 × (.+) to join ${MODULE_FILE.replaceAll(".", "\\.")}`, "u");
 const HINT_TIMEOUT_MS = 60_000;
 const FINDING_PINS = `Finding pins to join ${MODULE_FILE}`;
-const PIN_RECORDS = "**/library-bake/records/**";
+const PIN_LOADS: ReadonlyArray<string> = [
+  "**/library-bake/records/**",
+  "https://raw.githubusercontent.com/**",
+];
 const LAYOUT_MODULE = "**/brick-layout*.wasm";
 const LAYOUT_MODULE_FILE = /\/brick-layout[^/]*\.wasm$/u;
 
-async function heldRequests(page: Page, url: string): Promise<() => void> {
+async function heldRequests(page: Page, urls: string | ReadonlyArray<string>): Promise<() => void> {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  await page.context().route(url, async (route) => {
-    await released;
-    await route.fallback();
-  });
+  for (const url of typeof urls === "string" ? [urls] : urls) {
+    await page.context().route(url, async (route) => {
+      await released;
+      await route.fallback();
+    });
+  }
   return release;
 }
 
@@ -179,7 +184,7 @@ test("while the pins that fit a held module's lined-up empty holes are still loa
   page,
 }) => {
   const { editor, module } = await placedFirstCopy(page);
-  const release = await heldRequests(page, PIN_RECORDS);
+  const release = await heldRequests(page, PIN_LOADS);
   await editor.choose(module);
   const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
   await page.mouse.move(aim.sx, aim.sy);
