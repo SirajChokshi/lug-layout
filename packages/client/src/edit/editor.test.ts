@@ -17474,6 +17474,28 @@ it.each([
   120_000,
 );
 
+const goneFile = (name: string) => ({
+  name,
+  read: () => Promise.reject(new Error("the file could not be found")),
+});
+
+it("says a layout or BlueBrick map couldn't be read when its file is gone from the disk by the time it's opened, and leaves the open world as it was", async () => {
+  const { editor, container } = await startImportingEditor();
+  const outcomes = container.get(OUTCOMES);
+  const world = editor.snapshot().world?.id;
+  const landed = await editor.importLayoutFile(goneFile("my-hut-layout.ldr"));
+  const layout = { landed, said: saidLast(outcomes) };
+  const opened = await editor.openBlueBrickFile(goneFile("club-square.bbm"));
+  const map = { opened, said: saidLast(outcomes) };
+
+  const detail = expect.stringContaining("couldn't be read: the file could not be found");
+  expect({ layout, map, world: editor.snapshot().world?.id }).toEqual({
+    layout: { landed: false, said: expect.objectContaining({ status: "refused", detail }) },
+    map: { opened: false, said: expect.objectContaining({ status: "refused", detail }) },
+    world,
+  });
+}, 120_000);
+
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
   let serving = false;
   const mirror: FetchFunction = async (url) => {

@@ -41,11 +41,12 @@ export function blueBrickFile(files: Iterable<File>): File | null {
   return [...files].find((file) => BLUEBRICK_MAP_FILE.test(file.name)) ?? null;
 }
 
-export async function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
-  return editor.openBlueBrickFile({
-    name: file.name,
-    bytes: new Uint8Array(await file.arrayBuffer()),
-  });
+export function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
+  return editor.openBlueBrickFile(chosenFile(file, false));
+}
+
+export function importLayoutFile(editor: IEditor, file: File): Promise<boolean> {
+  return editor.importLayoutFile(chosenFile(file, false));
 }
 
 export function carriesFiles(event: globalThis.DragEvent): boolean {

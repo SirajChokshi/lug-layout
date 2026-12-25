@@ -1328,8 +1328,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
-  importLayoutFile(file: ModelFileInput): Promise<boolean>;
-  openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
+  importLayoutFile(file: ModelFileInput | ChosenFile): Promise<boolean>;
+  openBlueBrickFile(file: ModelFileInput | ChosenFile): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -2626,6 +2626,13 @@ async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
   } catch (error) {
     return { unread: `the file couldn't be read: ${errorText(error)}` };
   }
+}
+
+async function bytesOf(file: ModelFileInput | ChosenFile): Promise<Uint8Array> {
+  if ("bytes" in file) return file.bytes;
+  const bytes = await readChosen(file);
+  if (bytes instanceof Uint8Array) return bytes;
+  throw new Error(bytes.unread);
 }
 
 function stopIfCancelled(batch: ImportBatch): void {
@@ -6599,7 +6606,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.state.readOnly) this.catalog.warmImports();
   }
 
-  async importLayoutFile(file: ModelFileInput): Promise<boolean> {
+  async importLayoutFile(file: ModelFileInput | ChosenFile): Promise<boolean> {
     const action = layoutAction(file.name);
     if (this.state.readOnly) {
       reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)), "document");
@@ -6652,12 +6659,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async layOutFile(
-    file: ModelFileInput,
+    file: ModelFileInput | ChosenFile,
     layout: Omit<ModelImportView, "status" | "reason">,
     batch: ImportBatch,
   ): Promise<boolean> {
     const action = layoutAction(file.name);
-    const read = await this.catalog.layoutParts(file.name, file.bytes).then(
+    const layoutParts = bytesOf(file).then((bytes) => this.catalog.layoutParts(file.name, bytes));
+    const read = await layoutParts.then(
       (parts) => ({ parts, refused: null }),
       (error: unknown) => ({
         parts: [],
@@ -6742,7 +6750,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
+  async openBlueBrickFile(file: ModelFileInput | ChosenFile): Promise<boolean> {
     const shown = {
       file: file.name,
       item: null,
@@ -6784,9 +6792,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async openedBlueBrick(
-    file: ModelFileInput,
+    chosen: ModelFileInput | ChosenFile,
     batch: FileBatch,
   ): Promise<{ readonly reason: string | null }> {
+    const file: ModelFileInput = { name: chosen.name, bytes: await bytesOf(chosen) };
     const layout = await Promise.race([this.catalog.blueBrickLayout(file.bytes), batch.stopped]);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
     const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");

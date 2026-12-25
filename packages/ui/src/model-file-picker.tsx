@@ -2,6 +2,7 @@ import type { IEditor } from "@brr/client";
 import { useMemo, useRef, type ChangeEvent, type ReactNode } from "react";
 import {
   BLUEBRICK_FILE_ACCEPT,
+  importLayoutFile,
   importModelFiles,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
@@ -41,12 +42,9 @@ export function useModelFilePicker(editor: IEditor): {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void importLayoutFile(editor, file).finally(() => {
+      input.value = "";
+    });
   };
 
   const onImportBlueBrick = (event: ChangeEvent<HTMLInputElement>): void => {
