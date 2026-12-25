@@ -998,7 +998,7 @@ function outlineCrossesSeam(seams: Float64Array, seam: number, outline: TrackOut
   const acrossMin = alongX ? outline.minZ : outline.minX;
   const acrossMax = alongX ? outline.maxZ : outline.maxX;
   if (!(from < to && acrossMin < line && line < acrossMax)) return false;
-  if (outline.jointOnSeam(seams, seam)) return false;
+  if (outline.endFacingOff(seams, seam) !== 0) return false;
   const near = alongX ? 1 : 0;
   const far = 1 - near;
   seamSides[far] = from;
@@ -1531,12 +1531,13 @@ function nearestMoves(
   axis: number,
   body: MovingBody,
   candidates: ReadonlyArray<number>,
+  everyJoin: boolean,
   clears: (move: number) => boolean,
 ): NearestMoves {
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
-  let disconnects = false;
+  const breaks = new Set<number>();
   let now: TablesNow | null = null;
   const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
   for (const move of ordered) {
@@ -1544,21 +1545,17 @@ function nearestMoves(
       move < 0
         ? towardLow === Number.NEGATIVE_INFINITY
         : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
-    if (!open || !clears(move)) continue;
+    if (!open || breaks.has(Math.sign(move)) || !clears(move)) continue;
     now ??= offTablesNow(ctx.coverage, body);
     if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
       offTables = true;
-      continue;
-    }
-    if (!keepsConnectionsMoved(body, axis, move)) {
-      disconnects = true;
-      continue;
-    }
-    if (move < 0) towardLow = move;
+    } else if (!keepsConnectionsMoved(body, axis, move)) {
+      breaks.add(everyJoin ? 0 : Math.sign(move));
+    } else if (move < 0) towardLow = move;
     else towardHigh = move;
     if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
   }
-  return { towardLow, towardHigh, offTables, disconnects };
+  return { towardLow, towardHigh, offTables, disconnects: breaks.size > 0 };
 }
 
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
@@ -1590,6 +1587,7 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
       axis,
       body,
       candidates,
+      true,
       (move) =>
         clearedByMove(edges, axis, outlines, move) && footingClearedByMove(edges, axis, body, move),
     ),
@@ -1614,41 +1612,30 @@ function footingClearedByMove(
 }
 
 function footingClearances(
-  edges: Float64Array,
+  coverage: CoverageContext,
   axis: number,
   footing: Float64Array,
 ): ReadonlyArray<number> {
-  const count = footing.length / RECT_FLOATS;
-  const alongX = axis === ALONG_X;
-  const moves: number[] = [];
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (edges[seam + EDGE_AXIS] !== axis || !crossesSeam(edges, seam, footing, count)) continue;
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    const from = edges[seam + EDGE_FROM] ?? Number.NaN;
-    const to = edges[seam + EDGE_TO] ?? Number.NaN;
-    let acrossMin = Number.POSITIVE_INFINITY;
-    let acrossMax = Number.NEGATIVE_INFINITY;
-    for (let r = 0; r < count; r++) {
-      const at = r * RECT_FLOATS;
-      const alongMin = (alongX ? footing[at] : footing[at + 1]) ?? Number.NaN;
-      const alongMax = (alongX ? footing[at + 2] : footing[at + 3]) ?? Number.NaN;
-      if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-      acrossMin = Math.min(acrossMin, (alongX ? footing[at + 1] : footing[at]) ?? Number.NaN);
-      acrossMax = Math.max(acrossMax, (alongX ? footing[at + 3] : footing[at + 2]) ?? Number.NaN);
+  const near = axis === ALONG_X ? 1 : 0;
+  const { surfaceEdges, reachLdu } = coverage;
+  const lows = new Set(footing.filter((_, i) => i % RECT_FLOATS === near));
+  const highs = new Set(footing.filter((_, i) => i % RECT_FLOATS === near + 2));
+  const moves = new Set<number>();
+  for (let t = near; t < surfaceEdges.length; t += 2) {
+    const line = surfaceEdges[t] ?? Number.NaN;
+    for (const edge of [line - reachLdu, line, line + reachLdu]) {
+      for (const high of highs) moves.add(Math.floor((edge - high) / STUD_LDU) * STUD_LDU);
+      for (const low of lows) moves.add(Math.ceil((edge - low) / STUD_LDU) * STUD_LDU);
     }
-    moves.push(
-      -Math.ceil((acrossMax - line) / STUD_LDU) * STUD_LDU,
-      Math.ceil((line - acrossMin) / STUD_LDU) * STUD_LDU,
-    );
   }
-  return moves;
+  return [...moves];
 }
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
   const edges = ctx.seams.edges;
-  const candidates = footingClearances(edges, axis, body.footing ?? new Float64Array(0));
+  const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
   const clears = (move: number): boolean => footingClearedByMove(edges, axis, body, move);
-  return nearestMoves(ctx, axis, body, candidates, clears);
+  return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
 const knownMoves = new WeakMap<
@@ -1679,7 +1666,7 @@ function noMoveText({ lines, offTables, disconnects }: AxisMoves): string {
     return "no move of the model alone keeps its connections and track on the tables";
   }
   if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps track on the tables";
+  if (offTables) return "no move that lands a joint on the seam keeps track on the tables";
   return lines > 1
     ? "no single move lands joints on every seam"
     : "no move lands a joint on the seam";
@@ -1704,13 +1691,10 @@ function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
   return `no single move puts joints on ${seams} ${apartStuds} studs apart, and its joints are every ${pitchStuds}`;
 }
 
-function modelNoMoveText({ offTables, disconnects }: NearestMoves): string {
-  if (disconnects && offTables) {
-    return "no move of the model alone off this seam keeps its connections and keeps it on the tables";
-  }
-  if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move just off this seam keeps it on the tables";
-  return "no single move clears every seam";
+function modelNoMoveText({ disconnects }: NearestMoves): string {
+  return disconnects
+    ? "moving it just clear of the seam breaks its connections"
+    : "no move keeps it on the tables";
 }
 
 function modelMoveClause(
