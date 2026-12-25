@@ -12,9 +12,11 @@ import {
   TRACK_ITEM,
   chooseFromFileMenu,
   chooseShellMode,
+  newWorldFromFileMenu,
   serveLdrawLibrary,
 } from "./editor-page.ts";
 
+const PHONE = { width: 390, height: 844 } as const;
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
 const SELECTION_TOLERANCE = 10;
@@ -287,6 +289,24 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test("in a phone-wide window the showcase bar keeps the saved picture's whole name and both its buttons on screen", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await EditorPage.open(page);
+  await newWorldFromFileMenu(page, "Greater Pacific Northwest Winter Exposition");
+  await page.locator('.welcome [data-action="start-empty"]').click();
+  await page.keyboard.press("h");
+  const bar = page.getByRole("toolbar", { name: "Showcase view" });
+  const save = bar.getByRole("button", { name: "Save picture" });
+  await save.click();
+  const status = bar.locator('[data-picture="saved"]');
+  await expect(status).toBeVisible();
+  for (const shown of [status, save, bar.getByRole("button", { name: "Leave" })]) {
+    await expect(shown).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test("Save picture leaves out of the 3D view a selection the editor drew in the same animation frame as the click, at either size", async ({
