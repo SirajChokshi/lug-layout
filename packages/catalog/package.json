@@ -11,6 +11,7 @@
     "./crosswalk": "./src/crosswalk.ts",
     "./glb": "./src/glb.ts",
     "./import-track-context": "./src/import-track-context.ts",
+    "./ldraw-file-text": "./src/ldraw-file-text.ts",
     "./link-progress": "./src/link-progress/index.ts",
     "./link-silence-limit": "./src/link-progress/silence-limit.ts",
     "./model-part-cells": "./src/model-part-cells.ts",

@@ -7,7 +7,13 @@ import {
   type Page,
 } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, chooseFromFileMenu, chooseShellMode } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseFromFileMenu,
+  chooseShellMode,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
@@ -98,6 +104,7 @@ interface PictureLook {
 }
 
 async function openTrainLoop(page: Page): Promise<void> {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
