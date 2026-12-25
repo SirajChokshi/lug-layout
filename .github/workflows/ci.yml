@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci-trial/**"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
