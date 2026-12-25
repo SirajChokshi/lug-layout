@@ -8,7 +8,7 @@ import {
   STUD_LDU,
   ZETA16_ORDER,
 } from "@brr/math";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-su
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -32,14 +33,6 @@ const MAX_WINDOWS = 400;
 const MEASURING_BUDGET_MS = 120_000;
 const FAR_STUDS = 200;
 const RESTING_Y_PLATES = 0;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NOTHING_SKIPPED = { moving: NO_PLACEMENTS, owners: NO_PLACEMENTS };
 

@@ -1,17 +1,10 @@
 import { LINK_PROGRESS_SHARE } from "@brr/catalog";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ChunkTier,
-  type FrameStats,
-  type ISceneBackend,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND, type BackendInfo, type ChunkTier, type FrameStats } from "@brr/render";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_FRAME_LOOP } from "../tokens.ts";
+import { AimedBackend } from "./aimed-backend.test-support.ts";
 import type {
   EditorStats,
   FrameLoopView,
@@ -27,7 +20,7 @@ const START_HEIGHT_PX = 480;
 const WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 
-class RecordingBackend implements ISceneBackend {
+class RecordingBackend extends AimedBackend {
   needed = false;
   renders = 0;
   failure: Error | null = null;
@@ -38,52 +31,24 @@ class RecordingBackend implements ISceneBackend {
   private gpuWaits = 0;
   private readonly heldGpu: Array<() => void> = [];
 
-  async init(): Promise<BackendInfo> {
+  override async init(): Promise<BackendInfo> {
     throw new Error("not used");
   }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  rayThroughNdc(): void {}
-  setView(): void {}
-  resize(width: number, height: number): void {
+  override rayThrough(): void {}
+  override rayThroughNdc(): void {}
+  override resize(width: number, height: number): void {
     this.resizes.push([width, height]);
   }
-  renderFrame(out: FrameStats): void {
+  override renderFrame(out: FrameStats): void {
     if (this.failure) throw this.failure;
     this.renders++;
     out.drawCalls = DRAW_CALLS;
     vi.advanceTimersByTime(RENDER_MS);
   }
-  needsFrame(): boolean {
+  override needsFrame(): boolean {
     return this.needed;
   }
-  waitForGpu(): Promise<void> {
+  override waitForGpu(): Promise<void> {
     vi.advanceTimersByTime(this.gpuMs(this.gpuWaits++));
     if (!this.holdGpu) return Promise.resolve();
     return new Promise((resolve) => this.heldGpu.push(resolve));
@@ -91,16 +56,9 @@ class RecordingBackend implements ISceneBackend {
   releaseGpu(): void {
     for (const resolve of this.heldGpu.splice(0)) resolve();
   }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(tier: ChunkTier | null): void {
+  override forceTier(tier: ChunkTier | null): void {
     this.forcedTiers.push(tier);
   }
-  setFarModel(): void {}
 }
 
 interface Canvas {

@@ -1,64 +1,19 @@
-import {
-  PERSPECTIVE_VIEW,
-  VIEW_PLAN_HALF_HEIGHT,
-  type BackendInfo,
-  type BufferMemory,
-  type GroundSettings,
-  type ISceneBackend,
-  type RebaseEvent,
-} from "@brr/render";
+import { PERSPECTIVE_VIEW, VIEW_PLAN_HALF_HEIGHT, type BackendInfo } from "@brr/render";
+import { AimedBackend } from "../edit/aimed-backend.test-support.ts";
 
-export class ViewRecordingBackend implements ISceneBackend {
+export class ViewRecordingBackend extends AimedBackend {
   orthoHalfHeightLdu: number | undefined;
 
-  async init(): Promise<BackendInfo> {
+  override async init(): Promise<BackendInfo> {
     throw new Error("not used");
   }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(_ground: GroundSettings | null): void {}
-  setPlanOverlays(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  rayThroughNdc(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setView(view: Float64Array): void {
+  override rayThrough(): void {}
+  override rayThroughNdc(): void {}
+  override setView(view: Float64Array): void {
     const planHalfHeight = view[VIEW_PLAN_HALF_HEIGHT];
     this.orthoHalfHeightLdu = planHalfHeight === PERSPECTIVE_VIEW ? undefined : planHalfHeight;
   }
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
+  override needsFrame(): boolean {
     return false;
   }
-  async waitForGpu(): Promise<void> {}
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
