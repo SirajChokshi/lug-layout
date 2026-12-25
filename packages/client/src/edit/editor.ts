@@ -4938,12 +4938,18 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private requestFarModel(placeable: Placeable): void {
-    void this.catalog.claimFarModel(placeable).then(
-      (farModel) => {
-        if (farModel !== null) this.placed.useFarModel(placeable, farModel);
-      },
-      (error: unknown) => this.update({ farTierError: errorText(error) }),
-    );
+    this.catalog.claimFarModel(placeable, ({ farModel, loaded }) => {
+      this.placed.useFarModel(placeable, farModel);
+      void loaded.then(
+        (drawn) => {
+          if (!drawn) this.placed.dropFarModel(farModel);
+        },
+        (error: unknown) => {
+          this.placed.dropFarModel(farModel);
+          this.update({ farTierError: errorText(error) });
+        },
+      );
+    });
   }
 
   private async countCreditedFiles(): Promise<void> {
@@ -17492,6 +17498,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
+    const placeables = this.catalog.placeables();
+    for (const refId of new Set(restored.value.handles.map((handle) => handle.refId))) {
+      const placeable = placeables[refId];
+      if (placeable) this.requestFarModel(placeable);
+    }
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
@@ -17524,7 +17535,6 @@ export class Editor implements IEditor, IEditedWorld {
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
-      this.requestFarModel(placeable);
     }
     if (this.trackWorld.pieceCount > 0) this.trackWorld.requestPieceMeshes();
     this.refreshRoads();
