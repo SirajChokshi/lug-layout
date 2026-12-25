@@ -1,6 +1,8 @@
 mod changes;
 mod check;
 mod cover;
+#[cfg(feature = "track")]
+mod drag;
 mod edits;
 #[cfg(feature = "rolling")]
 mod envelope;

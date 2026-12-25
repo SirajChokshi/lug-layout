@@ -1,14 +1,5 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import {
-  AXIS_FREE,
-  AXIS_NEG_X,
-  AXIS_NEG_Y,
-  AXIS_NEG_Z,
-  AXIS_POS_X,
-  AXIS_POS_Y,
-  AXIS_POS_Z,
-  GENDER_MALE,
-} from "./connector-table.ts";
+import { AXIS_FREE, GENDER_FEMALE, GENDER_MALE } from "./connector-table.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -21,6 +12,7 @@ import {
   type SnapShapes,
 } from "./snap-shapes.ts";
 
+const AXIS_SIGN = 1;
 const MISFIT = 0;
 const LOOSE = 1;
 const TOUCHING = 2;
@@ -73,19 +65,7 @@ function locksRotation(maleCode: number, femaleCode: number): boolean {
 }
 
 function axisLine(axis: number): number {
-  switch (axis) {
-    case AXIS_POS_X:
-    case AXIS_NEG_X:
-      return AXIS_POS_X;
-    case AXIS_POS_Y:
-    case AXIS_NEG_Y:
-      return AXIS_POS_Y;
-    case AXIS_POS_Z:
-    case AXIS_NEG_Z:
-      return AXIS_POS_Z;
-    default:
-      return AXIS_FREE;
-  }
+  return axis === AXIS_FREE ? AXIS_FREE : axis & ~AXIS_SIGN;
 }
 
 export const SPAN_FROM = 0;
@@ -139,12 +119,15 @@ export class SnapMating {
     out: Float64Array,
   ): void {
     const shapes = this.shapes;
-    const maleSixteenths = shapes.length(maleShape) * SIXTEENTHS_PER_LDU;
-    const femaleSixteenths = shapes.length(femaleShape) * SIXTEENTHS_PER_LDU;
-    out[SPAN_FROM] = Math.max(0, offsetSixteenths);
-    out[SPAN_TO] = Math.min(maleSixteenths, offsetSixteenths + femaleSixteenths);
-    out[SPAN_WIDEST] =
-      Math.max(this.widestMale(maleShape), this.widestFemale(femaleShape)) * SIXTEENTHS_PER_LDU;
+    const widest =
+      Math.max(this.widest(maleShape, GENDER_MALE), this.widest(femaleShape, GENDER_FEMALE)) *
+      SIXTEENTHS_PER_LDU;
+    const lead = shapes.spanLead(maleShape);
+    out[SPAN_FROM] = Math.max(0, offsetSixteenths) - lead;
+    out[SPAN_TO] =
+      Math.min(shapes.spanReach(maleShape), offsetSixteenths + shapes.spanReach(femaleShape)) -
+      lead;
+    out[SPAN_WIDEST] = widest;
   }
 
   freedom(
@@ -172,32 +155,17 @@ export class SnapMating {
   }
 
   widest(shape: number, gender: number): number {
-    return gender === GENDER_MALE ? this.widestMale(shape) : this.widestFemale(shape);
-  }
-
-  private widestMale(shape: number): number {
     const shapes = this.shapes;
     const first = shapes.firstSection(shape);
     let widest = 0;
-    for (let s = first; s < first + shapes.sectionCount(shape); s++) {
-      widest = Math.max(widest, shapes.maleSize(s));
-    }
-    return widest;
-  }
-
-  private widestFemale(shape: number): number {
-    const shapes = this.shapes;
-    const first = shapes.firstSection(shape);
-    let widest = 0;
-    for (let s = first; s < first + shapes.sectionCount(shape); s++) {
-      widest = Math.max(widest, shapes.femaleSize(s));
-    }
+    for (let s = first; s < first + shapes.sectionCount(shape); s++)
+      widest = Math.max(widest, gender === GENDER_MALE ? shapes.maleSize(s) : shapes.femaleSize(s));
     return widest;
   }
 
   private engagedRanges(male: number, female: number): Int32Array {
     const shapes = this.shapes;
-    if (shapes.group(male) !== shapes.group(female)) return NO_OFFSETS;
+    if (shapes.mateGroup(male) !== shapes.mateGroup(female)) return NO_OFFSETS;
     const maleLength = shapes.length(male);
     const femaleLength = shapes.length(female);
     const travel = (maleLength - femaleLength) * SIXTEENTHS_PER_LDU;

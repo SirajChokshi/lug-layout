@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-extract",
+ "brick-geom",
  "brick-ldraw",
  "brick-math",
  "brick-outcome",

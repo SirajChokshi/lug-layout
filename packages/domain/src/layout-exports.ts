@@ -68,7 +68,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest", 3),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new", 2),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop", 1),
-    brr_layout_track_placement: take("brr_layout_track_placement", 3),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss", 4),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss", 3),
     brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings", 2),

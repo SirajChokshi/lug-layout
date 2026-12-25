@@ -189,6 +189,7 @@ import {
   attachOmrSets,
   attachRealSetInputs,
   attachRollingDiagnostics,
+  attachFlexibleDonors,
   attachSectionVocabulary,
   MANIFEST_FILE,
   publishBundle,
@@ -1469,6 +1470,7 @@ async function buildLod(
     libraryProducedColors(shared.libraryParts.file.parts, shared.crosswalk),
   );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
+  await attachFlexibleDonors(out, join(repoRoot, BUNDLE_DATA_FILES.flexibleDonors));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await attachMovedFrom(
     join(out, MANIFEST_FILE),
