@@ -619,18 +619,18 @@ export class InputController implements IInputController {
     if (!finished || finished.pointerId !== pointer.pointerId) return;
     this.drag = null;
     this.publish({ drag: null, marquee: null });
-    if (finished.pending) {
-      if (cancelled) return;
-      this.settleTouch(finished);
+    if (cancelled) {
+      this.abandonDrag(finished.kind);
+      return;
     }
+    if (finished.pending) this.settleTouch(finished);
     const { ndcX, ndcY, timeStampMs } = pointer;
     if (finished.kind === "tool") {
       this.editor.dragEnd(ndcX, ndcY, timeStampMs);
       return;
     }
     if (finished.kind === "box" || finished.kind === "move") {
-      if (cancelled) this.editor.cancelGesture();
-      else this.editor.selectDragEnd(ndcX, ndcY, timeStampMs);
+      this.editor.selectDragEnd(ndcX, ndcY, timeStampMs);
       return;
     }
     if ((finished.kind !== "click" && finished.kind !== "extend") || finished.moved) return;
@@ -641,6 +641,11 @@ export class InputController implements IInputController {
     if (this.viewing()) return;
     if (finished.kind === "extend") this.editor.toggleSelected(ndcX, ndcY);
     else this.editor.click(ndcX, ndcY, timeStampMs);
+  }
+
+  private abandonDrag(kind: DragKind): void {
+    if (kind === "tool") this.editor.dragCancel();
+    else if (kind === "box" || kind === "move") this.editor.cancelGesture();
   }
 
   pointerLeave(): void {

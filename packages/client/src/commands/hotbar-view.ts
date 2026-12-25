@@ -54,7 +54,7 @@ export function hotbarView(
     0,
     ...slots.map(({ view }) => (view.planSketch ? 0 : longestSide(view))),
   );
-  const pinsLeft = canPin(hotbar);
+  const pinsLeft = canPin(kept);
   return slots.map(({ item, pick, pinned, view }) => {
     const caption = itemCaption(view);
     return {

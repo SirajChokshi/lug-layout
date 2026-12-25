@@ -170,7 +170,7 @@ const SHEET = planSheet(REGION, {
       ],
     }),
   ],
-  partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
+  partsList: { placements: 1, vehicles: 0, parts: 13, lines: 3, uncounted: 0 },
 });
 
 describe("PdfSheetWriter", () => {

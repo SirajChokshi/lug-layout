@@ -228,6 +228,27 @@ function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   );
 }
 
+function notesInRoom(sheet: PlanSheet): PlanSheet["notes"] {
+  const rooms = sheet.rooms.filter(isFiniteRect);
+  const floors = rooms.length > 0 ? rooms : [sheet.room].filter(isFiniteRect);
+  if (floors.length === 0) return sheet.notes;
+  const inside = new Set(floors.flatMap((floor) => notesOver(sheet, floor)));
+  return sheet.notes.filter((note) => inside.has(note));
+}
+
+function venueOver(
+  sheet: PlanSheet,
+  crop: LduRect | null,
+): Pick<PlanSheet, "obstacles" | "aisles" | "roadway" | "ramps"> {
+  const over = (rect: LduRect): boolean => crop === null || overlapArea(rect, crop) > 0;
+  return {
+    obstacles: sheet.obstacles.filter(({ rect }) => over(rect)),
+    aisles: sheet.aisles.filter(({ rect }) => over(rect)),
+    roadway: sheet.roadway.filter(over),
+    ramps: sheet.ramps.filter((ramp) => over(ringsBounds(ramp))),
+  };
+}
+
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
@@ -236,6 +257,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
   return {
     sheet: {
       ...sheet,
+      ...venueOver(sheet, crop),
       placements,
       notes: notesOnTable(sheet, table, tables),
       verdict: {
@@ -256,12 +278,16 @@ function tablesView(sheet: PlanSheet): AreaView {
     ...sheet.tables.map((table) => table.surface),
     ...(placed ? [placed] : []),
   ]);
-  return { sheet: { ...sheet, notes: notesOver(sheet, crop) }, crop, table: null };
+  return {
+    sheet: { ...sheet, ...venueOver(sheet, crop), notes: notesOver(sheet, crop) },
+    crop,
+    table: null,
+  };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
   const tables = sheet.tables.filter((table) => isFiniteRect(table.surface));
-  const inRoom = notesOver(sheet, isFiniteRect(sheet.room) ? sheet.room : null);
+  const inRoom = notesInRoom(sheet);
   const whole: AreaView = { sheet: { ...sheet, notes: inRoom }, crop: null, table: null };
   switch (area.kind) {
     case "room":
