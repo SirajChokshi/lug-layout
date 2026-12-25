@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, undrawnPart, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, undrawnPart } from "@brr/catalog";
 import {
   INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
@@ -11,7 +11,6 @@ import {
   type PartMeshUpdate,
 } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
@@ -19,8 +18,8 @@ import { MergedParts } from "../src/edit/merged-parts.ts";
 import { meshesSettled, NO_MESHES } from "../src/edit/mesh-progress.ts";
 import { PartMeshStream, type PartMeshProgress } from "../src/edit/part-mesh-stream.ts";
 import { ColorTable, ldrawColors } from "../src/scene/viewer-scene.ts";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const LOD = "standard";
 const CHUNKS = 401;
 const CHUNK_ROW = 20;
@@ -46,17 +45,6 @@ const GC_SETTLE_MS = 50;
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const TIERS: ReadonlyArray<ChunkTier> = ["near", "mid", "far"];
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class CountingListener implements NeededMeshListener {
   calls = 0;
