@@ -18,6 +18,7 @@ import {
   type EditorCheck,
   type Pose,
 } from "./editor-pairs.ts";
+import { countFromEnvironment } from "./environment.ts";
 import {
   blockPools,
   cornerJoinedModule,
@@ -72,12 +73,7 @@ function baseSeed(): number {
 }
 
 function pairCount(): number {
-  const given = process.env["HELD_OUT_EDITOR_PAIRS"];
-  if (given === undefined || given === "") return DEFAULT_PAIRS;
-  const count = Number(given);
-  if (!Number.isInteger(count) || count < 1)
-    throw new Error(`HELD_OUT_EDITOR_PAIRS ${given} is not a count`);
-  return count;
+  return countFromEnvironment("HELD_OUT_EDITOR_PAIRS", DEFAULT_PAIRS);
 }
 
 function generatedPairs(pools: BlockPools, seed: number, count: number): ModulePair[] {

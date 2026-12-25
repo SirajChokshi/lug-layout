@@ -9,6 +9,7 @@ import { collisions } from "./assembly.ts";
 import { openBundle } from "./bundle.ts";
 import { checkInput, type ConnectorMemo, type InputChecks } from "./checks.ts";
 import { fetchPinned, formatOf, readCorpus } from "./corpus.ts";
+import { countFromEnvironment } from "./environment.ts";
 import {
   blockPools,
   generateBuilds,
@@ -82,7 +83,7 @@ function detailJson(details: ReadonlyArray<Detail>): string {
       importSeconds,
       outcomes: Object.fromEntries(checks.outcomes),
       skippedAndReported: checks.skippedAndReported,
-      connectorSources: Object.fromEntries(checks.connectorSources),
+      connectorRecords: Object.fromEntries(checks.connectorRecords),
       drawnInstances: checks.drawnInstances,
     })),
     null,
@@ -95,6 +96,7 @@ it(
   async () => {
     const started = performance.now();
     const seed = seedFrom(process.env["HELD_OUT_SEED"]);
+    const buildsPerKind = countFromEnvironment("HELD_OUT_BUILDS_PER_KIND", DEFAULT_BUILDS_PER_KIND);
     process.stdout.write(`held-out generator seed ${seed} (HELD_OUT_SEED=${seed} reproduces it)\n`);
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const ldrawCache = join(CACHE_ROOT, "ldraw");
@@ -114,7 +116,7 @@ it(
     const details: Detail[] = [];
     const run = async (set: InputSet, label: string, input: HeldOutInput): Promise<void> => {
       const { outcome, seconds } = await imports.run(input);
-      const checks = await checkInput(outcome, bundle, memo);
+      const checks = checkInput(outcome, bundle, memo);
       checked.push({
         set,
         checks,
@@ -142,7 +144,6 @@ it(
       });
     }
 
-    const perKind = Number(process.env["HELD_OUT_BUILDS_PER_KIND"] ?? DEFAULT_BUILDS_PER_KIND);
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
       bundle.colors,
@@ -151,7 +152,7 @@ it(
     const encoder = new TextEncoder();
     const builds = join(CACHE_ROOT, "results", `seed-${seed}`);
     await mkdir(builds, { recursive: true });
-    for (const build of generateBuilds(pools, seed, perKind)) {
+    for (const build of generateBuilds(pools, seed, buildsPerKind)) {
       await writeFile(join(builds, build.name), build.text);
       await run(SET_OF_KIND[build.kind], build.name, {
         name: build.name,

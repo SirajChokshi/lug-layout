@@ -1,7 +1,12 @@
 import type { ImportResult, PartResolution } from "@brr/import";
-import { bundlePartGlb, type Bundle } from "./bundle.ts";
+import type { Bundle } from "./bundle.ts";
 import type { LimitedOutcome } from "./import-limit.ts";
-import { partConnectors, type PartConnectors } from "./part-connectors.ts";
+import {
+  drawnPartConnectors,
+  partExtras,
+  type DrawnPartConnectors,
+  type RecordState,
+} from "./part-connectors.ts";
 
 export const CHECKS = ["import", "connectors"] as const;
 export type CheckId = (typeof CHECKS)[number];
@@ -20,7 +25,7 @@ type CheckOutcome =
 export interface InputChecks {
   readonly outcomes: ReadonlyMap<CheckId, CheckOutcome>;
   readonly skippedAndReported: ReadonlyArray<Finding>;
-  readonly connectorSources: ReadonlyMap<PartConnectors["source"], number>;
+  readonly connectorRecords: ReadonlyMap<RecordState, number>;
   readonly drawnInstances: number;
 }
 
@@ -151,63 +156,63 @@ function skippedAndReported(result: ImportResult): Finding[] {
   return grouped(entries);
 }
 
-export type ConnectorMemo = Map<string, PartConnectors>;
+export type ConnectorMemo = Map<string, DrawnPartConnectors>;
 
-async function connectorsOf(
-  bundle: Bundle,
-  memo: ConnectorMemo,
-  partId: string,
-  compiled: ReadonlyMap<string, Uint8Array>,
-): Promise<PartConnectors> {
-  const known = memo.get(partId);
-  if (known) return known;
-  const manifestPart = bundle.parts.get(partId);
-  const glb = manifestPart ? await bundlePartGlb(bundle, manifestPart) : compiled.get(partId);
-  if (!glb) throw new Error(`${partId} is drawn but neither bundled nor compiled`);
-  const connectors = partConnectors(glb, partId);
-  memo.set(partId, connectors);
-  return connectors;
+function titleOf(result: ImportResult, bundle: Bundle, partId: string): string {
+  const bundled = bundle.parts.get(partId);
+  if (bundled) return bundled.title;
+  const compiled = result.compiled.find((part) => part.partId === partId);
+  if (!compiled) throw new Error(`${partId} is drawn but neither bundled nor compiled`);
+  return partExtras(compiled.glb, partId).ldraw.title;
 }
 
-async function connectorOutcome(
+function connectorProblem({ title, state, total, refusal }: DrawnPartConnectors): string | null {
+  if (refusal !== null) return `connector records refused: ${normalized(refusal)}`;
+  return total === 0 ? `no connectors (${state}): ${partFamily(title)}` : null;
+}
+
+function connectorOutcome(
   result: ImportResult,
   bundle: Bundle,
   memo: ConnectorMemo,
-  sources: Map<PartConnectors["source"], number>,
-): Promise<CheckOutcome> {
-  const compiled = new Map(result.compiled.map((part) => [part.partId, part.glb]));
+  records: Map<RecordState, number>,
+): CheckOutcome {
+  const refusals = new Map(
+    result.report.refusedConnectorRecords.map(({ partId, reason }) => [partId, reason]),
+  );
   const missing: Array<readonly [string, string]> = [];
-  for (const partId of result.partIds) {
-    const connectors = await connectorsOf(bundle, memo, partId, compiled);
-    sources.set(connectors.source, (sources.get(connectors.source) ?? 0) + 1);
-    if (connectors.problem !== null) {
-      missing.push([`connector table unreadable: ${normalized(connectors.problem)}`, partId]);
-    } else if (connectors.total === 0) {
-      missing.push([
-        `no connectors (${connectors.source}): ${partFamily(connectors.title)}`,
-        partId,
-      ]);
-    }
+  for (const [index, partId] of result.partIds.entries()) {
+    const connectors =
+      memo.get(partId) ??
+      drawnPartConnectors(
+        titleOf(result, bundle, partId),
+        result.connectors[index] ?? null,
+        refusals.get(partId) ?? null,
+      );
+    memo.set(partId, connectors);
+    records.set(connectors.state, (records.get(connectors.state) ?? 0) + 1);
+    const problem = connectorProblem(connectors);
+    if (problem !== null) missing.push([problem, partId]);
   }
   return missing.length === 0 ? { kind: "pass" } : { kind: "fail", findings: grouped(missing) };
 }
 
-export async function checkInput(
+export function checkInput(
   outcome: LimitedOutcome,
   bundle: Bundle,
   memo: ConnectorMemo,
-): Promise<InputChecks> {
+): InputChecks {
   const outcomes = new Map<CheckId, CheckOutcome>([["import", importOutcome(outcome)]]);
-  const sources = new Map<PartConnectors["source"], number>();
+  const records = new Map<RecordState, number>();
   if (outcome.kind !== "imported") {
     for (const check of CHECKS) if (check !== "import") outcomes.set(check, { kind: "skipped" });
-    return { outcomes, skippedAndReported: [], connectorSources: sources, drawnInstances: 0 };
+    return { outcomes, skippedAndReported: [], connectorRecords: records, drawnInstances: 0 };
   }
-  outcomes.set("connectors", await connectorOutcome(outcome.result, bundle, memo, sources));
+  outcomes.set("connectors", connectorOutcome(outcome.result, bundle, memo, records));
   return {
     outcomes,
     skippedAndReported: skippedAndReported(outcome.result),
-    connectorSources: sources,
+    connectorRecords: records,
     drawnInstances: outcome.result.instanceCount,
   };
 }

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle } from "../bundle.ts";
+import { countFromEnvironment } from "../environment.ts";
 import { seedFrom } from "../run-seed.ts";
 import { runTrains, trainsMarkdown } from "./train-harness.ts";
 
@@ -19,6 +20,7 @@ it(
   "generates trains from pools read off the pinned library and imports each in custom-train mode",
   async () => {
     const seed = seedFrom(process.env["HELD_OUT_SEED"]);
+    const trainsPerKind = countFromEnvironment("HELD_OUT_TRAINS_PER_KIND", DEFAULT_TRAINS_PER_KIND);
     process.stdout.write(
       `held-out trains seed ${seed} (HELD_OUT_SEED=${seed} HELD_OUT_PART=trains reproduces it)\n`,
     );
@@ -26,14 +28,7 @@ it(
     const results = join(CACHE_ROOT, "results");
     const builds = join(results, `seed-${seed}`);
     await mkdir(builds, { recursive: true });
-    const trains = await runTrains(
-      bundle,
-      REPO_ROOT,
-      CACHE_ROOT,
-      builds,
-      seed,
-      Number(process.env["HELD_OUT_TRAINS_PER_KIND"] ?? DEFAULT_TRAINS_PER_KIND),
-    );
+    const trains = await runTrains(bundle, REPO_ROOT, CACHE_ROOT, builds, seed, trainsPerKind);
     const report = trainsMarkdown(trains, seed);
     await writeFile(join(results, `trains-seed-${seed}.md`), report);
     const summary = process.env["GITHUB_STEP_SUMMARY"];

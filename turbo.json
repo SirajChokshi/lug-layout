@@ -227,6 +227,9 @@
       ],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"]
     },
+    "@brr/e2e#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+    },
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,

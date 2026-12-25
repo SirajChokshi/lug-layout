@@ -1,6 +1,6 @@
 import type { BakePhases, ImportTimings } from "@brr/import";
 import { CHECKS, type CheckId, type Finding, type InputChecks } from "./checks.ts";
-import type { ConnectorFamily, PartConnectors } from "./part-connectors.ts";
+import type { DrawnPartConnectors, RecordState } from "./part-connectors.ts";
 
 const INPUT_SETS = [
   "corpus, LDraw",
@@ -25,25 +25,25 @@ export interface CheckedInput {
 export interface PartCoverage {
   readonly distinct: number;
   readonly withConnectors: number;
-  readonly bySource: ReadonlyMap<PartConnectors["source"], number>;
-  readonly byFamily: ReadonlyMap<ConnectorFamily, number>;
+  readonly byState: ReadonlyMap<RecordState, number>;
+  readonly byKind: ReadonlyMap<string, number>;
   readonly byTier: ReadonlyMap<string, number>;
 }
 
-export function partCoverage(parts: Iterable<PartConnectors>): PartCoverage {
+export function partCoverage(parts: Iterable<DrawnPartConnectors>): PartCoverage {
   let distinct = 0;
   let withConnectors = 0;
-  const bySource = new Map<PartConnectors["source"], number>();
-  const byFamily = new Map<ConnectorFamily, number>();
+  const byState = new Map<RecordState, number>();
+  const byKind = new Map<string, number>();
   const byTier = new Map<string, number>();
   for (const part of parts) {
-    for (const tier of part.tiers.keys()) byTier.set(tier, (byTier.get(tier) ?? 0) + 1);
+    for (const tier of part.tiers) byTier.set(tier, (byTier.get(tier) ?? 0) + 1);
     distinct++;
     if (part.total > 0) withConnectors++;
-    bySource.set(part.source, (bySource.get(part.source) ?? 0) + 1);
-    for (const family of part.counts.keys()) byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
+    byState.set(part.state, (byState.get(part.state) ?? 0) + 1);
+    for (const kind of part.kinds) byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
   }
-  return { distinct, withConnectors, bySource, byFamily, byTier };
+  return { distinct, withConnectors, byState, byKind, byTier };
 }
 
 export interface RunContext {
@@ -175,17 +175,11 @@ function listed(counts: ReadonlyMap<string, number>): string {
   return [...counts].map(([name, count]) => `${count} with ${name}`).join(", ") || "none";
 }
 
-function coverageLine({
-  distinct,
-  withConnectors,
-  bySource,
-  byFamily,
-  byTier,
-}: PartCoverage): string {
-  const sources = [...bySource].map(([source, count]) => `${count} from ${source}`).join(", ");
+function coverageLine({ distinct, withConnectors, byState, byKind, byTier }: PartCoverage): string {
+  const states = [...byState].map(([state, count]) => `${count} with ${state}`).join(", ");
   const tiers =
     byTier.size > 0 ? ` Parts with connectors from each source tier: ${listed(byTier)}.` : "";
-  return `Distinct drawn parts: ${distinct}, of which ${withConnectors} yield at least one connector. Connector data: ${sources || "none"}. Parts carrying each connector kind: ${listed(byFamily)}.${tiers}`;
+  return `Distinct drawn parts: ${distinct}, of which ${withConnectors} yield at least one connector. Connector data: ${states || "none"}. Parts carrying each connector kind: ${listed(byKind)}.${tiers}`;
 }
 
 function seconds(value: number): string {
@@ -224,7 +218,7 @@ function importTimeTable(
   return [
     "#### Import time",
     "",
-    `Each input imports on its own thread. One that hasn't finished after ${limitSeconds} s is stopped and fails the import check. E0b's budget is ≤ 1 s per ${BUDGET_INSTANCES.toLocaleString("en-US")} instances.`,
+    `The inputs import one at a time on a shared thread. One that hasn't finished after ${limitSeconds} s is stopped and fails the import check, and the next input gets a new thread, as it does after a crash. E0b's budget is ≤ 1 s per ${BUDGET_INSTANCES.toLocaleString("en-US")} instances.`,
     "",
     `| Inputs | Files | Import time | Per ${BUDGET_INSTANCES.toLocaleString("en-US")} drawn instances | Slowest input | Unfinished after ${limitSeconds} s |`,
     "|---|---|---|---|---|---|",

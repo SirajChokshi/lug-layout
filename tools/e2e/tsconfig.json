@@ -8,8 +8,10 @@
     "src",
     "tests",
     "library-bake-tests",
+    "starter-pictures",
     "playwright.config.ts",
     "playwright.library-bake.config.ts",
+    "playwright.starter-pictures.config.ts",
     "held-out.config.ts",
     "vitest.config.ts"
   ]
