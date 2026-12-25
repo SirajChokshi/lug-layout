@@ -213,7 +213,18 @@ impl BodyWorld {
             )));
         }
         self.studs_as = None;
-        self.reach.load(key, body.studs.reach_cells())?;
+        let mut reach = body.studs.reach_cells();
+        if let Some(volumes) = self.volumes.volumes(body.volumes) {
+            reach.parts = Rc::new(crate::volume::CellParts {
+                start: reach.parts.start.clone(),
+                instance: reach.parts.instance.clone(),
+                cell_box: reach.parts.cell_box.clone(),
+                height_box: reach.parts.height_box.clone(),
+                surfaces: Rc::clone(&volumes.parts.surfaces),
+                owners: Rc::from(body.studs.instance.as_slice()),
+            });
+        }
+        self.reach.load(key, reach)?;
         self.bodies.insert(key, Rc::new(body));
         Ok(())
     }
