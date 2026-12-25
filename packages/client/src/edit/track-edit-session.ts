@@ -9,6 +9,7 @@ import {
   CANDIDATE_WORDS,
   NO_TARGET,
   arrangementSpan,
+  type AppliedEdit,
   type InsertionEnds,
   type LayerTable,
   type TrackArrangement,
@@ -342,7 +343,7 @@ export interface ITrackEditSession {
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
-  edited(redone: TrackChange | null): void;
+  edited(edit: Pick<AppliedEdit, "step" | "track">): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
@@ -541,6 +542,14 @@ interface SnapPreference {
   readonly held: number;
 }
 
+interface LayOutcome {
+  readonly commit: TrackCommitResult | null;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
+  readonly overhangs: number;
+  readonly unsupported: TrackUnsupportedView | null;
+  readonly lowClearance: TrackLowClearanceView | null;
+}
+
 interface HeldPiece {
   readonly source: HeldSource;
   readonly arrangement: TrackArrangement;
@@ -695,7 +704,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackLastPiers = 0;
   private lastOverhangs = 0;
   private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
-  private layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
+  private layOutcomes = new WeakMap<TrackChange, LayOutcome>();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -1465,9 +1474,19 @@ export class TrackEditSession implements ITrackEditSession {
     return this.trackWorld.drawing()?.extension.drop() ?? false;
   }
 
-  edited(redone: TrackChange | null): void {
-    this.lastMismatched =
-      redone === null ? NO_MISMATCHES : (this.layMismatches.get(redone) ?? NO_MISMATCHES);
+  edited({ step, track }: Pick<AppliedEdit, "step" | "track">): void {
+    if (step === "do") {
+      this.lastMismatched = NO_MISMATCHES;
+      return;
+    }
+    this.clearLayOutcome();
+    const redone = step === "redo" ? this.layOutcomes.get(track) : undefined;
+    if (!redone) return;
+    this.lastCommit = redone.commit;
+    this.lastMismatched = redone.mismatched;
+    this.lastOverhangs = redone.overhangs;
+    this.lastUnsupported = redone.unsupported;
+    this.lastLow = redone.lowClearance;
   }
 
   scanLoops(deadlineMs: number): TrackEditView | null {
@@ -1647,7 +1666,6 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track) return;
     const { origin } = lay;
     this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
-    if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
     const laid = new Set(lay.change.lay.map((at) => at.index));
@@ -1657,18 +1675,18 @@ export class TrackEditSession implements ITrackEditSession {
         track.extension.continueFrom(origin.end);
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
-        return;
+        break;
       case "extension":
         this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
-        return;
+        break;
       case "loop":
         this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
-        return;
+        break;
       case "held":
         this.lastCommit = track.joinedPairs() > origin.joinsBefore ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
@@ -1676,12 +1694,19 @@ export class TrackEditSession implements ITrackEditSession {
         this.laidPieces = laid;
         this.laidVersion = track.version;
         this.laidVerdicts = new WeakMap();
-        return;
+        break;
       default: {
         const unhandled: never = origin;
         throw new Error(`unhandled lay origin ${String(unhandled)}`);
       }
     }
+    this.layOutcomes.set(change, {
+      commit: this.lastCommit,
+      mismatched: this.lastMismatched,
+      overhangs: this.lastOverhangs,
+      unsupported: this.lastUnsupported,
+      lowClearance: this.lastLow,
+    });
   }
 
   settleLay(lay: TrackLayRequest): void {
@@ -1780,7 +1805,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   resetWorld(): void {
     this.clearLayOutcome();
-    this.layMismatches = new WeakMap();
+    this.layOutcomes = new WeakMap();
     this.clearEnds();
   }
 
