@@ -182,6 +182,9 @@ pub enum Issue {
         shadow_closes: bool,
         mesh: EntranceClosure,
     },
+    UndrawnPlug {
+        plug: MatingFace,
+    },
     CoveredInference {
         inferred: MatingFace,
         cover: MatingFace,
@@ -548,6 +551,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
 
     pub fn extract(&mut self, path: &str) -> Extraction {
         let mut extraction = self.shadow.snaps(path);
+        self.withhold_undrawn_plugs(path, &mut extraction);
         let (primitive, issues) = self.primitives.connectors(path);
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);
@@ -643,6 +647,21 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             _ => true,
         });
         extraction
+    }
+
+    fn withhold_undrawn_plugs(&mut self, path: &str, extraction: &mut Extraction) {
+        for (index, connector) in extraction.connectors.iter().enumerate() {
+            let plugs = mating_faces(connector).unwrap_or_default();
+            for (face, plug) in plugs.into_iter().enumerate() {
+                if plug.gender == Gender::Male && self.inferred.undrawn_plug(path, &plug) {
+                    extraction.withheld.push(WithheldFace {
+                        connector: index,
+                        face,
+                    });
+                    extraction.issues.push(Issue::UndrawnPlug { plug });
+                }
+            }
+        }
     }
 
     pub fn missing_drawn_receptors(
