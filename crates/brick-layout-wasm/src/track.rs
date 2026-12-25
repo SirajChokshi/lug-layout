@@ -9,9 +9,10 @@ use lug_engine::track::plan_track::{
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_fit, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
-    Clearance, ClosureEnds, EndAt, EndRail, Entry, Exchange, Frame, KitFrames, LaidAt, ModelAt,
-    Outcome, PieceMove, Placed, Step, SupportQuery, Turnout, WidePose, HEADINGS,
+    descent_count, end_fit, fit_miss, plan_descent, rail_meetings, rests_on_studded_top,
+    yard_ladder, Algebraic, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart,
+    EndAt, EndRail, Entry, Exchange, Frame, KitFrames, LaidAt, ModelAt, Outcome, PieceMove, Placed,
+    Step, SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -673,6 +674,43 @@ impl State {
         laid.len() as i32
     }
 
+    pub fn track_descent(&mut self, kit: u32, start: DescentStart, words: usize) -> i32 {
+        let Some(kit) = get(&self.tracks.kits, kit) else {
+            return UNKNOWN_KIT;
+        };
+        let count = descent_count(start.plates, start.rise_per_piece);
+        let staged = self.words.get(..words).unwrap_or(&[]);
+        let obstacles: Option<Vec<bool>> = match staged.len() {
+            0 => None,
+            n if n == DESCENT_CANDIDATES * count => Some(staged.iter().map(|&w| w != 0).collect()),
+            _ => return BAD_TRACK_STAGING,
+        };
+        let plan = match plan_descent(kit, start, obstacles.as_deref()) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
+                self.out.clear();
+                self.out.push(0);
+                return 0;
+            }
+            Err(DescentError::KitIncomplete | DescentError::BadObstacles) => {
+                return BAD_TRACK_STAGING;
+            }
+            Err(DescentError::Clearance(_)) => return CELL_OUT_OF_RANGE,
+        };
+        self.out.clear();
+        self.out.push(count as u32);
+        self.out.push(plan.chosen as u32);
+        for candidate in &plan.candidates {
+            self.out
+                .push(candidate.loops_at.map_or(NO_RUN, |at| at as u32));
+        }
+        for (&y, &rise) in plan.y_plates.iter().zip(&plan.rises) {
+            self.out.push(y as u32);
+            self.out.push(rise as u32);
+        }
+        count as i32
+    }
+
     pub fn track_end_fit(&mut self, local: [i32; 2], open: [i32; 2], model: [i32; 4]) -> i32 {
         let (Some(local_at), Some(open_at)) = (
             self.words.get(..POSITION_WORDS).and_then(position_of),
@@ -1084,6 +1122,25 @@ pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_swap(words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_swap(words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_descent(
+    kit: u32,
+    plates: i32,
+    rise_per_piece: i32,
+    heading: u32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        let start = DescentStart {
+            plates,
+            rise_per_piece,
+            heading: heading as usize % HEADINGS,
+        };
+        state.track_descent(kit, start, words)
+    })
 }
 
 #[allow(unsafe_code)]
