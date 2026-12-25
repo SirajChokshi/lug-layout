@@ -33,9 +33,7 @@ const FAMILIES =
     return named;
   }) ?? EVERY_FAMILY;
 const CHOSEN_SEEDS = process.env["EDIT_WALK_SEEDS"];
-const SEEDS = (CHOSEN_SEEDS ?? "10")
-  .split(",")
-  .map((seed) => Number.parseInt(seed, 10));
+const SEEDS = (CHOSEN_SEEDS ?? "10").split(",").map((seed) => Number.parseInt(seed, 10));
 const STEPS = Number.parseInt(process.env["EDIT_WALK_STEPS"] ?? "90", 10);
 const SHRINKS = process.env["EDIT_WALK_SHRINK"] === "1";
 const REPORT = process.env["EDIT_WALK_REPORT"];
