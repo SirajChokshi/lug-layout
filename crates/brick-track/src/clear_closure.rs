@@ -158,7 +158,7 @@ impl Site<'_> {
         let mut skipped = self.skipped.borrow_mut();
         skipped.clear();
         loop {
-            let blocker = self.clearance.blocker_except(placed, joined, &skipped)?;
+            let blocker = self.clearance.blocker_except(placed, &joined, &skipped)?;
             if blocker == NO_OBSTACLE {
                 return Ok(NO_OBSTACLE);
             }
