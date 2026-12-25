@@ -17823,46 +17823,20 @@ const FAILED_STUD_CHECK = "the stud cover bake stopped";
 const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
 const MY_FAILS_LATER_FILE = "my-fails-later-brick.ldr";
 
-class FailsLaterStudCheckImporter implements IModelImporter {
+class WrappedImporterMethods {
+  constructor(protected readonly inner: IModelImporter) {}
+
   cancelImports(): void {}
-
-  private readonly gate = Promise.withResolvers<void>();
-
-  constructor(
-    private readonly inner: IModelImporter,
-    private readonly failFile: string,
-  ) {}
 
   async warmCompiler(): Promise<void> {}
 
-  release(): void {
-    this.gate.resolve();
-  }
-
-  async importText(
+  importPiece(
     fileName: string,
-    text: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
     lod?: BundleLod,
-    onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
-    if (fileName !== this.failFile) return result;
-    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
-    const { bake, report, studio: _studio, ...shape } = result;
-    const { studCover: _studCover, ...placement } = bake;
-    onPlaced?.({
-      ...shape,
-      sections: report.sections,
-      fileInstanceCount: report.instanceCount,
-      refusedConnectorRecords: report.refusedConnectorRecords,
-      bake: placement,
-    });
-    await this.gate.promise;
-    throw new Error(FAILED_STUD_CHECK);
-  }
-
-  importPiece(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+    return this.inner.importPiece(fileName, bytes, piece, lod);
   }
 
   importStudio(fileName: string): Promise<ImportResult> {
@@ -17893,13 +17867,44 @@ class FailsLaterStudCheckImporter implements IModelImporter {
   }
 }
 
-class FailingStudCheckImporter implements IModelImporter {
-  constructor(private readonly inner: IModelImporter) {}
+class FailsLaterStudCheckImporter extends WrappedImporterMethods implements IModelImporter {
+  private readonly gate = Promise.withResolvers<void>();
 
-  cancelImports(): void {}
+  constructor(
+    inner: IModelImporter,
+    private readonly failFile: string,
+  ) {
+    super(inner);
+  }
 
-  async warmCompiler(): Promise<void> {}
+  release(): void {
+    this.gate.resolve();
+  }
 
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (fileName !== this.failFile) return result;
+    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
+    const { bake, report, studio: _studio, ...shape } = result;
+    const { studCover: _studCover, ...placement } = bake;
+    onPlaced?.({
+      ...shape,
+      sections: report.sections,
+      fileInstanceCount: report.instanceCount,
+      refusedConnectorRecords: report.refusedConnectorRecords,
+      bake: placement,
+    });
+    await this.gate.promise;
+    throw new Error(FAILED_STUD_CHECK);
+  }
+}
+
+class FailingStudCheckImporter extends WrappedImporterMethods implements IModelImporter {
   async importText(
     fileName: string,
     text: string,
@@ -17926,34 +17931,6 @@ class FailingStudCheckImporter implements IModelImporter {
         bakeIssue: { code: "lug:failed", subjects: [], detail: FAILED_STUD_CHECK },
       },
     };
-  }
-
-  importStudio(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
-  }
-
-  importPiece(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics([], "standard");
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(): Promise<never> {
-    return Promise.reject(new Error("this test opens no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<never> {
-    return Promise.reject(new Error("this test opens no BlueBrick maps"));
   }
 }
 
@@ -18408,16 +18385,10 @@ function placementOf(result: ImportResult): PlacedImport {
   };
 }
 
-class CrashingImporter implements IModelImporter {
-  cancelImports(): void {}
-
+class CrashingImporter extends WrappedImporterMethods implements IModelImporter {
   private hung = false;
   private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
-
-  constructor(private readonly inner: IModelImporter) {}
-
-  async warmCompiler(): Promise<void> {}
 
   hang(): void {
     this.hung = true;
@@ -18447,42 +18418,6 @@ class CrashingImporter implements IModelImporter {
     this.crashedOn.push(fileName);
     this.threw.resolve();
     throw new Error(WORKER_CRASH);
-  }
-
-  importPiece(
-    fileName: string,
-    bytes: Uint8Array,
-    piece: ModelPiece,
-    lod?: BundleLod,
-  ): Promise<ImportResult> {
-    return this.inner.importPiece(fileName, bytes, piece, lod);
-  }
-
-  importStudio(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics([], "standard");
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
-    return this.inner.blueBrickLayout(bytes);
-  }
-
-  blueBrickParts(
-    bytes: Uint8Array,
-    targets: ReadonlyArray<BlueBrickPartTarget>,
-  ): Promise<BlueBrickPartPlacements> {
-    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 
