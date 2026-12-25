@@ -14,13 +14,14 @@ import {
   planTally,
   lduFromMm,
   loopKey,
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
   placementKeyText,
   planCoverage,
-  planPointText,
+  studPointText,
   planVerdict,
   planVerdictReason,
   planVerdictText,
@@ -32,6 +33,7 @@ import {
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
+  type IContributorRoster,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
@@ -60,7 +62,9 @@ import {
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
 import {
+  createContext,
   memo,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -70,6 +74,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { OwnerField } from "./builders.tsx";
 import { downloadBlob } from "./download.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
@@ -430,7 +435,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: lowestFreePlanName(plans.plans()),
+            name: lowestFreeName(PLAN_NOUN, plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -490,12 +495,14 @@ const TableRow = memo(function TableRow({
   type,
   studs,
   plans,
+  roster,
 }: {
   readonly planId: string;
   readonly table: PlanTable;
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
 }) {
   const headId = useId();
   return (
@@ -528,6 +535,13 @@ const TableRow = memo(function TableRow({
         typed={type !== undefined}
         onChange={(patch) => plans.updateTable(planId, table.id, patch)}
       />
+      <OwnerField
+        roster={roster}
+        owner={table.owner ?? null}
+        mixed={false}
+        disabled={false}
+        onChange={(owner) => plans.setTableOwner(planId, table.id, owner)}
+      />
       <p className="plan-meta" data-table-studs={table.id}>
         {studs}
       </p>
@@ -553,6 +567,7 @@ function TablesEditor({
   plan,
   tops,
   plans,
+  roster,
 }: {
   readonly editor: IEditor;
   readonly drawing: boolean;
@@ -561,6 +576,7 @@ function TablesEditor({
   readonly plan: PlanRegion;
   readonly tops: ReadonlyArray<TableTop>;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
 }) {
   const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
   const tables = plan.footprint.tables.length;
@@ -594,6 +610,7 @@ function TablesEditor({
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
             plans={plans}
+            roster={roster}
           />
         ))}
       </PlanItems>
@@ -697,7 +714,7 @@ function TableLibrary({
   const region = plans.plans().find((plan) => plan.id === planId);
   const counts = region ? placedTableCounts(region) : null;
   return (
-    <section className="plan-section" aria-label="Table library">
+    <section className="plan-section" aria-label="Table library" onChange={() => setProblem(null)}>
       <h3>Table library</h3>
       {plans.tableTypes().map((type) => {
         const placed = counts ? (counts.get(type.id) ?? 0) : null;
@@ -724,15 +741,14 @@ function TableLibrary({
                   event.target.value !== type.color && update({ color: event.target.value })
                 }
               />
-              <input
-                key={type.name}
+              <CommitInput
+                type="text"
                 className="table-type-name"
                 name={field("name")}
-                aria-label="Table type name"
-                defaultValue={type.name}
-                onBlur={(event) =>
-                  event.target.value !== type.name && update({ name: event.target.value })
-                }
+                ariaLabel="Table type name"
+                value={type.name}
+                parse={namedText}
+                onCommit={(name) => update({ name })}
               />
               <button
                 type="button"
@@ -932,9 +948,7 @@ function VenueSection<L extends VenueList, T extends string>({
           <button
             type="button"
             data-action={`add-${list}`}
-            onClick={() =>
-              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
-            }
+            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
           >
             Add {noun.toLowerCase()}
           </button>
@@ -965,7 +979,17 @@ function VenueEditors({
         title="Rooms"
         noun="Room"
         nouns="rooms"
-        newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
+        newItem={(name) => ({
+          name,
+          rect:
+            rooms.length === 0
+              ? { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm }
+              : {
+                  ...DEFAULT_ROOM_MM,
+                  x: Math.max(...rooms.map(({ rect }) => rect.x + rect.width)),
+                  z: 0,
+                },
+        })}
       />
       <VenueSection
         plan={plan}
@@ -1121,6 +1145,24 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
   return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
 }
 
+const MarksLocked = createContext(false);
+
+function MarkButton({
+  action,
+  onMark,
+  children,
+}: {
+  readonly action: string;
+  readonly onMark: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button type="button" data-action={action} disabled={useContext(MarksLocked)} onClick={onMark}>
+      {children}
+    </button>
+  );
+}
+
 function LoopActions({
   issue,
   onMarkLoop,
@@ -1132,13 +1174,12 @@ function LoopActions({
   return (
     <span className="plan-end-actions">
       {isolated && <span className="plan-note">Marked as isolated</span>}
-      <button
-        type="button"
-        data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
-        onClick={() => onMarkLoop(issue, !isolated)}
+      <MarkButton
+        action={isolated ? "unmark-loop" : "mark-loop-isolated"}
+        onMark={() => onMarkLoop(issue, !isolated)}
       >
         {isolated ? "Unmark" : MARK_LOOP_ISOLATED}
-      </button>
+      </MarkButton>
     </span>
   );
 }
@@ -1192,14 +1233,13 @@ function IssueRow({
       {issue.end && onMarkEnd && (
         <span className="plan-end-actions">
           {END_MARK_ACTIONS.map(([kind, label]) => (
-            <button
+            <MarkButton
               key={kind}
-              type="button"
-              data-action={`mark-end-${kind}`}
-              onClick={() => onMarkEnd(issue, kind)}
+              action={`mark-end-${kind}`}
+              onMark={() => onMarkEnd(issue, kind)}
             >
               {label}
-            </button>
+            </MarkButton>
           ))}
         </span>
       )}
@@ -1359,13 +1399,12 @@ function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans
             no reversing loop is made of those placements now, so the mark doesn&apos;t apply
           </span>
           <span className="plan-end-actions">
-            <button
-              type="button"
-              data-action="unmark-loop"
-              onClick={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
+            <MarkButton
+              action="unmark-loop"
+              onMark={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
             >
               Unmark
-            </button>
+            </MarkButton>
           </span>
         </li>
       ))}
@@ -1406,24 +1445,16 @@ function MarkedEndRow({
   return (
     <li data-marked-end={mark.kind} data-stale={mark.stale}>
       <span>
-        {what} at {planPointText(plan, mark.x, mark.z)}
-        {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
+        {what} at {studPointText(mark.x, mark.z)}
+        {mark.stale ? ": no open track end is there now, so the mark doesn't apply" : ""}
       </span>
       <span className="plan-end-actions">
-        <button
-          type="button"
-          data-action={`mark-end-${other}`}
-          onClick={() => plans.markEnd(plan.id, mark, other)}
-        >
+        <MarkButton action={`mark-end-${other}`} onMark={() => plans.markEnd(plan.id, mark, other)}>
           {endMarkAction(other)}
-        </button>
-        <button
-          type="button"
-          data-action="unmark-end"
-          onClick={() => plans.markEnd(plan.id, mark, null)}
-        >
+        </MarkButton>
+        <MarkButton action="unmark-end" onMark={() => plans.markEnd(plan.id, mark, null)}>
           Unmark
-        </button>
+        </MarkButton>
       </span>
     </li>
   );
@@ -1692,8 +1723,8 @@ function PlanChecks({
   const show: ShowPlacements = (placements) => {
     hold();
     editor.selectPlacements(placements);
-    const selection = editor.snapshot().selection;
-    if (selection) camera.focus(boxInContext(selection.box));
+    const box = editor.placementsBox(placements);
+    if (box) camera.focus(boxInContext(box));
   };
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);
@@ -1783,6 +1814,7 @@ function ActivePlan({
   held,
   fillGridStuds,
   plans,
+  roster,
   sheets,
   sheetSets,
   plan,
@@ -1797,6 +1829,7 @@ function ActivePlan({
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly plan: PlanRegion;
@@ -1882,7 +1915,9 @@ function ActivePlan({
           </span>
         )}
       </p>
-      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      <MarksLocked value={readOnly}>
+        <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
+      </MarksLocked>
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
@@ -1893,6 +1928,7 @@ function ActivePlan({
           plan={plan}
           tops={plans.regionView(plan.id).tables}
           plans={plans}
+          roster={roster}
         />
         <VenueEditors plan={plan} plans={plans} editor={editor} drawingAisles={drawingAisles} />
       </PlanEdits>
@@ -1977,6 +2013,7 @@ export function PlanPanel({
   held,
   fillGridStuds,
   plans,
+  roster,
   sheets,
   sheetSets,
   underlay,
@@ -1992,6 +2029,7 @@ export function PlanPanel({
   readonly held: HeldItemView | null;
   readonly fillGridStuds: number;
   readonly plans: IPlanService;
+  readonly roster: IContributorRoster;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly underlay: IUnderlayService;
@@ -2072,6 +2110,7 @@ export function PlanPanel({
           held={held}
           fillGridStuds={fillGridStuds}
           plans={plans}
+          roster={roster}
           sheets={sheets}
           sheetSets={sheetSets}
           plan={active}

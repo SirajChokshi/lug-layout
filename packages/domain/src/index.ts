@@ -282,7 +282,8 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
-  lowestFreePlanName,
+  lowestFreeName,
+  PLAN_NOUN,
   lowestFreeTableNumber,
   numberedByName,
   placedTableCounts,
@@ -416,7 +417,7 @@ export {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
-  planPointText,
+  studPointText,
 } from "./plan/track-issue-rows.ts";
 export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {
