@@ -211,6 +211,49 @@ fn a_solid_inside_anothers_hollow_is_clear_until_it_reaches_into_the_wall() {
     assert_eq!(verdicts, [false, false, true]);
 }
 
+fn turned_inside_out(mut triangles: Vec<Triangle>) -> Vec<Triangle> {
+    for triangle in &mut triangles {
+        let [ax, ay, az, bx, by, bz, cx, cy, cz] = *triangle;
+        *triangle = [ax, ay, az, cx, cy, cz, bx, by, bz];
+    }
+    triangles
+}
+
+fn cup_with_no_rim() -> PartSolid {
+    let mut triangles = shell([-20.0, 20.0, -20.0], [20.0, -20.0, 20.0], true);
+    triangles.extend(turned_inside_out(shell(
+        [-16.0, 20.0, -16.0],
+        [16.0, -16.0, 16.0],
+        true,
+    )));
+    PartSolid {
+        bounds: bounds([-20.0, -20.0, -20.0], [20.0, 20.0, 20.0]),
+        body_triangles: triangles.len(),
+        triangles,
+        stud_frames: Vec::new(),
+        stud_primitive: Vec::new(),
+    }
+}
+
+#[test]
+fn a_solid_in_the_hollow_of_a_part_whose_surface_has_gaps_is_clear_though_a_probe_ray_leaves_through_a_gap(
+) {
+    const MID_RIM: Point = [18.0, 20.0, 0.0];
+    let along_the_ray = |far: f64| {
+        let mut at = MID_RIM;
+        for (axis, value) in at.iter_mut().enumerate() {
+            *value -= far * PROBE_RAYS[axis];
+        }
+        at
+    };
+    let tiny = solid([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5], None);
+    let mut table = table_of(vec![cup_with_no_rim(), tiny]);
+    let at = frame(&IDENTITY, [0.0, 0.0, 0.0]);
+    let verdicts = [along_the_ray(10.0), [18.0, 0.0, 0.0]]
+        .map(|place| cross(&mut table, 0, &at, 1, &frame(&IDENTITY, place)));
+    assert_eq!(verdicts, [false, true]);
+}
+
 #[test]
 fn what_sits_in_a_stud_or_in_the_plate_under_it_crosses_and_what_rests_on_its_top_or_beside_it_is_clear(
 ) {
