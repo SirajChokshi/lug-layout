@@ -7,7 +7,19 @@ impl State {
         let Some(staged) = self.words.get(..holders) else {
             return BAD_STAGING;
         };
-        self.support.set(node, anchored != 0, staged);
+        let mut all = staged.to_vec();
+        if anchored == 0 {
+            let shapes = self.shapes.all();
+            for world in self.volumes.worlds.iter().flatten() {
+                for owner in world.slanted_holders(node as i32, shapes) {
+                    let owner = owner as u32;
+                    if !all.contains(&owner) {
+                        all.push(owner);
+                    }
+                }
+            }
+        }
+        self.support.set(node, anchored != 0, &all);
         0
     }
 
