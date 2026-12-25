@@ -74,7 +74,6 @@ struct Host {
     ints: Vec<i32>,
     floats: Vec<f64>,
     railway: Option<Railway>,
-    held: Vec<HeldEdge>,
 }
 
 impl Host {
@@ -229,7 +228,7 @@ impl Host {
     }
 
     fn advance(&mut self, train: usize) {
-        let mut held = std::mem::take(&mut self.held);
+        let mut held = std::mem::take(&mut self.railway().drive_chain.held);
         let mut c = self.cursor();
         let keeper = c.int() == 1;
         let runs_off = c.int() == 1;
@@ -243,13 +242,9 @@ impl Host {
             });
         }
         let clear = c.float();
-        self.held = held;
-        let railway = self
-            .railway
-            .as_mut()
-            .expect("the sim module has no railway");
-        std::mem::swap(&mut railway.drive_chain.held, &mut self.held);
+        let railway = self.railway();
         let drive = &mut railway.drive_chain;
+        drive.held = held;
         drive.keeper = keeper;
         drive.runs_off_held_end = runs_off;
         drive.clear = clear;
