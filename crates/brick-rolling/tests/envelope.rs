@@ -1,6 +1,6 @@
 use brick_rolling::{
     Bogie, Element, Envelope, Guide, GuideEdge, Guideway, LocalBox, Outcome, Path, Point, Progress,
-    RailBand, Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
+    RailBand, Real, Rigid, Section, Sweep, Train, Verdict, Window, WorldBox,
 };
 
 const R40: f64 = 800.0;
@@ -9,6 +9,7 @@ const HALF_AXLES: f64 = 15.0;
 const HALF_WIDTH: f64 = 60.0;
 const HALF_LENGTH: f64 = 350.0;
 const BUDGET: u32 = 100_000;
+const SMALL_BUDGET: u32 = 1_000;
 
 fn car_body(half_length: f64) -> Rigid {
     Rigid::new(vec![LocalBox {
@@ -97,6 +98,32 @@ fn straight_curve_straight() -> Window {
     level(Path::new(vec![first, curve, last]))
 }
 
+fn onto_a_loosely_placed_joint() -> Window {
+    let loose = |value: f64| Real::between(value - 1e-7, value + 1e-7);
+    let first = Element::line(Point::exact(0.0, 0.0), Point::exact(1000.0, 0.0));
+    let curve = Element::arc(
+        Point::exact(1000.0, 0.0),
+        Point::exact(1.0, 0.0),
+        Point {
+            x: loose(1000.0 + R40),
+            z: loose(R40),
+        },
+    )
+    .unwrap();
+    level(Path::new(vec![first, curve]))
+}
+
+fn uphill() -> Window {
+    Window {
+        rail: RailBand {
+            low: Real::exact(0.0),
+            high: Real::exact(200.0),
+            slope: 0.05,
+        },
+        ..straight()
+    }
+}
+
 fn plan_box(x0: f64, x1: f64, z0: f64, z1: f64, y0: f64, y1: f64) -> WorldBox {
     WorldBox {
         min: [x0, y0, z0],
@@ -157,6 +184,30 @@ fn a_post_inside_the_curve_that_a_straight_would_clear_is_hit_by_the_car_middle(
         check(&window, &section, post_at(inner - 10.0)),
         Outcome::Clear
     );
+}
+
+#[test]
+fn a_post_the_car_reaches_on_a_curve_ending_at_a_loosely_placed_joint_is_in_the_way_within_a_small_budget(
+) {
+    let window = onto_a_loosely_placed_joint();
+    let section = coach();
+    let pivot_radius = (R40 * R40 - HALF_AXLES * HALF_AXLES).sqrt();
+    let chord_distance = (pivot_radius * pivot_radius - PIVOT * PIVOT).sqrt();
+    let inner = chord_distance - HALF_WIDTH;
+    let mut budget = SMALL_BUDGET;
+    let outcome = Sweep::new(&window, &section).check(&[post_at(inner + 5.0)], &mut budget);
+    assert!(conflicts(outcome), "{outcome:?} with {budget} left");
+}
+
+#[test]
+fn a_box_only_reached_if_the_car_leans_on_a_slope_stays_unsure_without_spending_the_budget() {
+    let window = uphill();
+    let section = coach();
+    let mut budget = BUDGET;
+    let beside = plan_box(-100.0, 100.0, HALF_WIDTH + 2.0, 140.0, 80.0, 240.0);
+    let outcome = Sweep::new(&window, &section).check(&[beside], &mut budget);
+    assert_eq!(outcome, Outcome::Unsure);
+    assert!(BUDGET - budget < SMALL_BUDGET, "used {}", BUDGET - budget);
 }
 
 #[test]
