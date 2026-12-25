@@ -4,8 +4,10 @@ import {
   Matrix4,
   Mesh,
   Points,
+  StandardDrawingPipeline,
   Vector4,
   type Camera,
+  type Material,
   type Object3D,
 } from "three/webgpu";
 import { opaqueSort, transparentSort } from "./tie-order.ts";
@@ -45,4 +47,37 @@ export function drawOrder(scene: Object3D, camera: Camera): ReadonlyArray<Object
   return [...opaque.toSorted(opaqueSort), ...transparent.toSorted(transparentSort)].map(
     (drawn) => drawn.object,
   );
+}
+
+interface RenderItem extends Drawn {
+  readonly material: Material;
+}
+
+export function threesRenderList(scene: Object3D, camera: Camera): ReadonlyArray<RenderItem> {
+  const items: RenderItem[] = [];
+  const list = {
+    push: (
+      object: Object3D,
+      _geometry: unknown,
+      material: Material,
+      groupOrder: number,
+      z: number,
+    ) => items.push({ object, material, groupOrder, renderOrder: object.renderOrder, z }),
+  };
+  const pipeline = new StandardDrawingPipeline();
+  Object.assign(pipeline, { renderer: { sortObjects: true } });
+  const project = pipeline.project.bind(pipeline) as unknown as (
+    object: Object3D,
+    camera: Camera,
+    groupOrder: number,
+    renderList: typeof list,
+    clippingContext: null,
+  ) => void;
+  const begin = pipeline.begin.bind(pipeline) as unknown as (
+    camera: Camera,
+    renderContext: object,
+  ) => void;
+  begin(camera, {});
+  project(scene, camera, 0, list, null);
+  return items;
 }

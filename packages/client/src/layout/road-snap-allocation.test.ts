@@ -1,16 +1,9 @@
 import { allocationWindows } from "@brr/config/allocation";
-import {
-  KernelRoadWorld,
-  NO_STUD,
-  RoadSnaps,
-  type RoadHeight,
-  type RoadPlacement,
-  type RoadSurface,
-} from "@brr/domain";
+import { KernelRoadWorld, RoadSnaps, type RoadHeight, type RoadPlacement } from "@brr/domain";
 import { expect, it } from "vitest";
-import measured from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
 import { ANY_TURN, HELD_TURN, PlacedRoads } from "./kernel-roads.ts";
 import { layoutKernelForTests } from "./layout-module.test-support.ts";
+import { roadBaseplate } from "./road-surfaces.test-support.ts";
 
 const STUD = 20;
 const PLATE_SPAN = 640;
@@ -20,33 +13,6 @@ const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 4;
 const WINDOWS = 5;
 const QUARTER_TURNS = 4;
-
-function roadBaseplate(part: string): RoadSurface {
-  const zones = measured.roadStudZones.find((entry) => entry.part === part);
-  if (!zones) throw new Error(`${part} is not measured`);
-  const rows = zones.map.length;
-  const columns = zones.map[0]?.length ?? 0;
-  const top = new Int32Array(rows * columns);
-  const stud = new Int32Array(rows * columns).fill(NO_STUD);
-  const road = new Uint8Array(rows * columns).fill(1);
-  zones.map.forEach((line, row) => {
-    for (let column = 0; column < columns; column++) {
-      if (line[column] !== "o") continue;
-      stud[row * columns + column] = 0;
-      road[row * columns + column] = 0;
-    }
-  });
-  return {
-    minX: (-columns * STUD) / 2,
-    minZ: (-rows * STUD) / 2,
-    columns,
-    rows,
-    topSixteenths: top,
-    studSixteenths: stud,
-    road,
-    occupied: new Uint8Array(top.length).fill(1),
-  };
-}
 
 it("searches road snaps for a held road plate at a new stud every call, at the resting height and at a group's fixed height, allocating nothing through the layout module once warm", async () => {
   const world = new KernelRoadWorld(await layoutKernelForTests());
