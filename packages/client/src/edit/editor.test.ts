@@ -24900,6 +24900,26 @@ it("clears the rulers when another world opens", async () => {
   });
 }, 120_000);
 
+function tableDragger(editor: IEditor, backend: AimedBackend) {
+  return (from: Ground, to: Ground): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+}
+
+function tableStamper(editor: IEditor, backend: AimedBackend) {
+  return (x: number, z: number): void => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+}
+
 it("draws and resizes a table on the 8-stud grid, checks a user's model against it, and undo and redo walk table, plan-field and placement edits in one order", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
@@ -24911,14 +24931,7 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   const brick = `omr:${userModel}`;
   await loadCatalogItem(catalog, brick);
   const place = placer(editor, backend);
-  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
-    backend.aim(...from);
-    editor.pointerMove(0, 0);
-    editor.dragStart(0, 0);
-    backend.aim(...to);
-    editor.dragMove(0, 0);
-    editor.dragEnd(0, 0, 0);
-  };
+  const drag = tableDragger(editor, backend);
   const state = () => {
     const planId = plans.activePlanId();
     const view = planId === null ? null : plans.regionView(planId);
@@ -25125,12 +25138,7 @@ it("places library tables a quarter turn at a time with their corner on the 8-st
   const brick = `omr:${userModel}`;
   await loadCatalogItem(catalog, brick);
   const place = placer(editor, backend);
-  const stamp = (x: number, z: number): void => {
-    backend.aim(x, z);
-    editor.pointerMove(0, 0);
-    editor.dragStart(0, 0);
-    editor.dragEnd(0, 0, 0);
-  };
+  const stamp = tableStamper(editor, backend);
   const tables = () =>
     plans
       .regionView(plans.activePlanId() ?? "")
@@ -25247,14 +25255,7 @@ it("lays club tables whose size is off the 8-stud grid flush against the tables 
   const plans = container.get(PLAN_SERVICE);
   const brick = `omr:${userModel}`;
   await loadCatalogItem(catalog, brick);
-  const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
-    backend.aim(...from);
-    editor.pointerMove(0, 0);
-    editor.dragStart(0, 0);
-    backend.aim(...to);
-    editor.dragMove(0, 0);
-    editor.dragEnd(0, 0, 0);
-  };
+  const drag = tableDragger(editor, backend);
   const tables = () =>
     plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
   const added = plans.addTableType({
@@ -25327,20 +25328,8 @@ it.each([
   async ({ name, widthMm, depthMm, turned }) => {
     const { editor, backend, container } = await startEditor([]);
     const plans = container.get(PLAN_SERVICE);
-    const stamp = (x: number, z: number): void => {
-      backend.aim(x, z);
-      editor.pointerMove(0, 0);
-      editor.dragStart(0, 0);
-      editor.dragEnd(0, 0, 0);
-    };
-    const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
-      backend.aim(...from);
-      editor.pointerMove(0, 0);
-      editor.dragStart(0, 0);
-      backend.aim(...to);
-      editor.dragMove(0, 0);
-      editor.dragEnd(0, 0, 0);
-    };
+    const stamp = tableStamper(editor, backend);
+    const drag = tableDragger(editor, backend);
     const tables = () =>
       (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
         ({ rect, typeId }) => ({ ...rect, typeId }),
