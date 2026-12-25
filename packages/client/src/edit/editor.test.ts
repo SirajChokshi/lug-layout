@@ -33743,7 +33743,7 @@ it("still refuses the user's wagons held in front of the user's caboose where th
   });
 }, 120_000);
 
-it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the layout module", async () => {
+it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train would run past the end of the track, with the layout module", async () => {
   const westEnd = -MY_LONG_RUN_EAST_END_X;
   const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
     westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
@@ -33759,7 +33759,7 @@ it("still refuses the user's wagons held behind the user's caboose where the use
   expect(editor.snapshot().engine.layout.state).toBe("loaded");
   expect({ ...held, trains: trainLabels(editor) }).toEqual({
     couples: null,
-    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
+    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 would run past the end of the track.`,
     trains: [MY_BLUE_CABOOSE_FILE],
   });
 }, 120_000);
