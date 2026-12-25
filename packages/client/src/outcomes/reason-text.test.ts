@@ -271,6 +271,26 @@ it.each<[Reason, string]>([
   },
 );
 
+function leftOffTables(names: ReadonlyArray<string>): Reason {
+  return {
+    code: REASON.leftOffTables,
+    subjects: names.map((name, at) => ({ kind: SUBJECT.placement, id: `${at}`, name })),
+  };
+}
+
+it("counts copies of one item once by name when many placements no longer stand on a table, and the placements it leaves unnamed", () => {
+  const plates = Array.from({ length: 16 }, () => "Baseplate 32 x 32, Green");
+
+  expect(reasonText(leftOffTables(plates))).toBe(
+    "Baseplate 32 x 32, Green ×16 no longer stand on a table",
+  );
+  expect(
+    reasonText(leftOffTables([...plates, "my-shed.ldr", "my-crane.ldr", "my-crane.ldr", "a", "a"])),
+  ).toBe(
+    "Baseplate 32 x 32, Green ×16, my-shed.ldr, my-crane.ldr ×2 and 2 more no longer stand on a table",
+  );
+});
+
 it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");

@@ -95,10 +95,25 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
 
 const LISTED_NAMES = 3;
 
+type NameCount = readonly [name: string, count: number];
+
+function countsOf(names: ReadonlyArray<string>): ReadonlyArray<NameCount> {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts];
+}
+
+function timesText([name, count]: NameCount): string {
+  return count === 1 ? name : `${name} ×${count}`;
+}
+
 function namesOf(subjects: ReadonlyArray<Subject>): string {
-  const names = subjects.map((subject) => subject.name ?? subject.id);
-  const shown = names.slice(0, LISTED_NAMES);
-  const more = names.length - shown.length;
+  const listed = countsOf(subjects.map((subject) => subject.name ?? subject.id)).slice(
+    0,
+    LISTED_NAMES,
+  );
+  const shown = listed.map(timesText);
+  const more = listed.reduce((left, [, count]) => left - count, subjects.length);
   if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
   if (shown.length <= 1) return shown[0] ?? "";
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
@@ -126,15 +141,7 @@ function byCodePoint(a: string, b: string): number {
 }
 
 function tallied(entries: ReadonlyArray<string>): string {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return [...counts.keys()]
-    .toSorted(byCodePoint)
-    .map((entry) => {
-      const count = counts.get(entry) ?? 1;
-      return count === 1 ? entry : `${entry} ×${count}`;
-    })
-    .join(", ");
+  return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
 function unloadedSentence(
