@@ -44,7 +44,15 @@ import {
   type Change,
   type LaneJob,
 } from "./steps.ts";
-import { GROUP_PREFIX, mainRunDecision, outputsOf, summaryOf, type MainRun } from "./tested.ts";
+import {
+  GROUP_PREFIX,
+  mainRunDecision,
+  outputsOf,
+  summaryOf,
+  waitsForGreenMain,
+  type MainRun,
+  type Reads,
+} from "./tested.ts";
 
 interface JobResult {
   readonly result: string;
@@ -168,6 +176,20 @@ function check(needsJson: string): void {
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
 }
 
+const GITHUB: Omit<Reads, "treeOf"> = {
+  leftToMain: leftByAGroupRun,
+  pushRunsOfGroups: newestPushRuns,
+  mainBefore: commitsBefore,
+  passedOnMain: mainsRunPassedOn,
+  changedSince: (base, commit) => {
+    fetchCommit(base);
+    return filesChanged(base, commit);
+  },
+  tip: () => tipOf(MAIN),
+  mainRunsOf,
+  pause: (milliseconds) => wait(milliseconds),
+};
+
 async function tested(outputFile: string, summaryFile: string): Promise<void> {
   const thisRun: MainRun = {
     event: env["GITHUB_EVENT_NAME"] ?? "",
@@ -175,21 +197,11 @@ async function tested(outputFile: string, summaryFile: string): Promise<void> {
     commit: env["GITHUB_SHA"] ?? "",
   };
   const decision = await mainRunDecision(thisRun, {
+    ...GITHUB,
     treeOf: (commit) => {
       refuseUnless(git("rev-parse", "HEAD") === commit, `the checkout isn't at ${commit}`);
       return treeOf(commit);
     },
-    leftToMain: leftByAGroupRun,
-    pushRunsOfGroups: newestPushRuns,
-    mainBefore: commitsBefore,
-    passedOnMain: mainsRunPassedOn,
-    changedSince: (base, commit) => {
-      fetchCommit(base);
-      return filesChanged(base, commit);
-    },
-    tip: () => tipOf(MAIN),
-    mainRunsOf,
-    pause: (milliseconds) => wait(milliseconds),
   });
   const summary = summaryOf(thisRun, decision);
   stdout.write(summary);
@@ -236,7 +248,18 @@ function say(line: string): void {
   stdout.write(`${new Date().toISOString().slice(11, 19)} ${line}\n`);
 }
 
-async function greenMain(mainTip: string): Promise<void> {
+async function greenMain(mainTip: string, landing: string): Promise<void> {
+  const why = waitsForGreenMain(landing, {
+    ...GITHUB,
+    treeOf,
+    mainBefore: () => [mainTip, ...commitsBefore(mainTip)],
+  });
+  if (why === undefined) {
+    say(
+      "a group's run passed the whole suite on exactly these files, so main's check turns green as they land, and they don't wait for it",
+    );
+    return;
+  }
   for (let waited = 0; ; waited += MAIN_POLL_MS) {
     const commits = git("rev-list", "--first-parent", "-n", String(MAIN_COMMITS_READ), mainTip);
     const health = newestFinishedMainCheck(commits.split("\n"));
@@ -244,7 +267,9 @@ async function greenMain(mainTip: string): Promise<void> {
     const refusal = `main's newest finished check is ${health}. Fix main first; a PR that fixes it lands with --fixes-main`;
     refuseUnless(waited < MAIN_WAIT_LIMIT_MS, refusal);
     if (waited === 0)
-      say(`main's newest finished check is ${health}; the group lands once it is green`);
+      say(
+        `main's newest finished check is ${health}; the group lands once it is green, because ${why}`,
+      );
     await wait(MAIN_POLL_MS);
     refuseUnless(fetched(MAIN) === mainTip, "main moved while the tested group waited for it");
   }
@@ -300,7 +325,8 @@ async function land(
           waiting = [...group.landings.map(({ number }) => number), ...waiting];
           continue;
         }
-        if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
+        const last = group.landings.at(-1);
+        if (!fixesMain && last !== undefined) await greenMain(mainTip, last.commit);
         const branch: MainBranch = {
           tip: () => fetched(MAIN),
           mergedTree: ({ number, head }, tip) => mergeGitHubWouldMake(number, head, tip),
