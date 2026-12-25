@@ -192,6 +192,7 @@ import {
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import {
   MAIN_PLAN_LAYERS,
@@ -2726,6 +2727,10 @@ it("credits every imported file a world archive or plan file carries, with the l
   });
 }, 480_000);
 
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
+}
+
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -2769,7 +2774,7 @@ it("names the trains a kit or a plan file leaves behind where they stand, in its
   await editor.exportPlan(yard);
   const planNote = editor.snapshot().fileNote;
   const planSaid = saidLast(outcomes)?.detail;
-  const added = await editor.addKitFile((await editor.exportWorld()).bytes);
+  const added = await editor.addKitFiles(oneKitFile((await editor.exportWorld()).bytes));
   const refusalSaid = saidLast(outcomes)?.detail;
 
   expect(editor.snapshot().trains).toHaveLength(2);
@@ -2843,7 +2848,7 @@ it("names a train of a builder's own wagons by its file's name when a world file
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -2885,7 +2890,7 @@ it("names the trains a world file holds when it's refused as a kit, though the l
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -8265,7 +8270,7 @@ describe("kits", () => {
     if (!kit) throw new Error("the kit wasn't listed");
     const kitFile = await editor.exportKit(kit.id);
     const member = await storingEditor(new IDBFactory());
-    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+    if (!kitFile || !(await member.editor.addKitFiles(oneKitFile(kitFile.bytes)))) {
       throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
     }
     const [clubKit] = member.editor.snapshot().kits;
@@ -8569,7 +8574,7 @@ describe("adding a member's file to this world", () => {
 
     const cutShort = await editor.addToWorld({ name: exported.fileName, bytes: halfDownloaded });
     const cutShortSaid = saidLast(outcomes);
-    const notJson = await editor.addKitFile(manifestNotJson);
+    const notJson = await editor.addKitFiles(oneKitFile(manifestNotJson));
     const notJsonSaid = saidLast(outcomes);
 
     expect({
