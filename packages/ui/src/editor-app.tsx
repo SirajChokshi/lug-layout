@@ -675,6 +675,7 @@ function EditorShell({
           <ViewControls
             editor={editor}
             camera={camera}
+            trackHeights={trackHeights}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}

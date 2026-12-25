@@ -53,6 +53,10 @@ const ZOOMED_IN_PX = 40;
 const STUD_TOP_LDU = 4;
 const STUD_RADIUS_LDU = 6;
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+function raisedTo(y: number): ReadonlyArray<number> {
+  return [...UPRIGHT.slice(0, 7), y, ...UPRIGHT.slice(8)];
+}
+
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
 const REBUILDS = 5;
@@ -991,6 +995,34 @@ describe("the plan scene", () => {
       missingOne: { drawsHeld: false, visible: false },
       allDrawn: { drawsHeld: true, visible: true },
     });
+  });
+
+  it("draws the faded track of a level below the chosen one under the chosen level, and the faded track of a level above it over the chosen level", () => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette(palette());
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, []),
+      count: 3,
+      partIndex: Uint16Array.of(0, 0, 0),
+      colorIndex: Uint16Array.of(0, 0, 0),
+      matrices: Float32Array.from([...raisedTo(0), ...raisedTo(72), ...raisedTo(144)]),
+    });
+    backend.plan.setLevelBand(72, 144);
+    backend.plan.prepare(planScale(1, 1));
+    const orders = new Map<number, number>();
+    for (const draw of meshesOf(backend)) {
+      if (!(draw instanceof LineSegments)) continue;
+      const ys = draw.geometry.getAttribute("position").array.filter((_, i) => i % 3 === 1);
+      const level = Math.min(...ys);
+      orders.set(level, Math.min(orders.get(level) ?? Number.POSITIVE_INFINITY, draw.renderOrder));
+    }
+    const lower = orders.get(TRACK_TOP_LDU) ?? Number.NaN;
+    const chosen = orders.get(72 + TRACK_TOP_LDU) ?? Number.NaN;
+    const upper = orders.get(144 + TRACK_TOP_LDU) ?? Number.NaN;
+
+    expect(lower).toBeLessThan(chosen);
+    expect(chosen).toBeLessThan(upper);
   });
 
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
