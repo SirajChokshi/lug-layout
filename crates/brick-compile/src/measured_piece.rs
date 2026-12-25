@@ -9,7 +9,7 @@ use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use crate::track_piece::{
     entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
-    signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
+    signed_turn, to_part_frame, EntryFrame, PartFrame,
 };
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::exact::ExactRational;
@@ -17,7 +17,7 @@ use brick_math::identify::{sixteenths, IDENTIFY_ACCEPTED_LDU};
 use brick_math::trig::{atan2, cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::zeta16::{
-    js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN, ORDER, ZERO,
+    js_round, scale, step_radians, subtract, to_studs, unit, Zeta16, HALF_TURN, ORDER, ZERO,
 };
 
 #[derive(Clone, Debug)]
