@@ -299,8 +299,26 @@ function answered(reply: Uint8Array): Response {
 }
 
 function bakeHeader(request: BakeRequest): CompilerRequest {
-  const { drawn: _drawn, source: _source, faces: _faces, piece: _piece, ...rest } = request;
-  return { op: "bake", ...rest };
+  const { drawn: _drawn, source: _source, faces, piece: _piece, ...rest } = request;
+  const freeConnectors = faces?.freeConnectors ?? [];
+  return {
+    op: "bake",
+    ...rest,
+    ...(freeConnectors.length > 0
+      ? {
+          freeConnectors: freeConnectors.map((connector) => ({
+            part: connector.part,
+            male: connector.male,
+            origin: [...connector.origin],
+            axis: [...connector.axis],
+            caps: connector.caps,
+            slide: connector.slide,
+            ...(connector.group === "" ? {} : { group: connector.group }),
+            sections: connector.sections.map((section) => ({ ...section })),
+          })),
+        }
+      : {}),
+  };
 }
 
 function bakeSegments(request: BakeRequest): Segments {
@@ -451,6 +469,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
               new Int32Array(bytesOf(body, blobs, BLOB.partAims)),
             ),
             fieldStuds: cells.fieldStuds,
+            ...(header.unseatable === undefined ? {} : { unseatable: header.unseatable }),
           },
     vehicles: bakedVehicles(header, body),
     vehicleIssue: header.vehicleIssue ?? null,

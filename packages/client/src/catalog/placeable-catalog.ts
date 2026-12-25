@@ -1823,12 +1823,20 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (refId < 0 || credit === null) {
       throw new Error(`${pending.label} left the catalog before its studs were checked`);
     }
-    const covered = withGlyph({ ...model, studCover: bake.studCover }, bake);
+    const unseatable = bake.cells?.unseatable;
+    const covered = withGlyph(
+      {
+        ...model,
+        studCover: bake.studCover,
+        cells: model.cells && unseatable ? { ...model.cells, unseatable } : model.cells,
+      },
+      bake,
+    );
     const checked = this.importedPlaceable(pending.id, pending.label, covered, credit);
     this.importedTracks.set(checked, result.track);
     this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.placeablesByRefId[refId] = checked;
-    this.bakes.set(checked.id, withGlyph(model, bake));
+    this.bakes.set(checked.id, withGlyph({ ...model, cells: covered.cells }, bake));
     return { ...reports, kind: "checked", placeable: checked };
   }
 

@@ -96,6 +96,7 @@ export interface PlacementHost<Group> {
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
+  unseatableRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
@@ -641,8 +642,15 @@ export class PlacementQuery<Group> {
       ...(track.trackJoins > 0 ? this.host.mixedRails(placeable, pose) : null),
     };
     this.shown = shown;
+    const unseated =
+      joining || lifting || choice.accepted || joints > 0
+        ? null
+        : (this.host.unseatableRefusal(placeable, pose) ??
+          this.host.unseatableRefusal(placeable, this.pick));
     this.shownReason =
-      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+      joining || lifting
+        ? null
+        : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
     return shown.magnetised ? shown : null;
   }
 

@@ -131,6 +131,7 @@ export const REASON = {
   importsNotStored: "lug:imports-not-stored",
   belowTable: "lug:below-table",
   tipsOff: "lug:tips-off",
+  cannotSeatExactly: "lug:cannot-seat-exactly",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
