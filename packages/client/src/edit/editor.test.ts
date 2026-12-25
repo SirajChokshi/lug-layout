@@ -24351,62 +24351,50 @@ it("takes the table mate a stud behind a user's brick-on-a-plate stack its aim i
 
 const MY_STEP = "my-brick-and-plate-step.ldr";
 const MY_STEPS_PLATE_AT = MY_PLATE_AT + STUD_LDU;
-
-it("stacks a user's held plate one plate up on the plate end of a user's brick-and-plate step its aim is refused against: the stud tops of the step's second part, not its first, set the level, and the stack is nearer than a table mate", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const step = await importUsersBricks(editor, MY_STEP, [
-    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
-    "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
-  ]);
-  const plate = await importUsersBricks(editor, MY_PLATE, [
-    "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
-  ]);
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(step, MY_PLATE_AT, 0);
-  await chosen(editor, plate);
-
-  expect(
-    await aimedHover(
-      editor,
-      backend,
-      frame,
-      "assist",
-      MY_STEPS_PLATE_AT,
-      JUST_PAST_THE_FRONT_EDGE_LDU,
-    ),
-  ).toEqual({
-    pose: { x: MY_STEPS_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
-    accepted: true,
-    joints: 2,
-    hits: false,
-  });
-}, 240_000);
-
 const MY_PLACED_BRICK = "my-placed-brick.ldr";
 
-it("takes the table mate a stud behind a user's single brick its aim is refused against rather than stacking 3 plates up on it", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const placedBrick = await importUsersBricks(editor, MY_PLACED_BRICK, [
-    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
-  ]);
-  const held = await importUsersBricks(editor, MY_BRICK, [
-    "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
-  ]);
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(placedBrick, MY_PLATE_AT, 0);
-  await chosen(editor, held);
+it.each([
+  [
+    "stacks a user's held plate one plate up on the plate end of a user's brick-and-plate step its aim is refused against: the stud tops of the step's second part, not its first, set the level, and the stack is nearer than a table mate",
+    {
+      placed: {
+        file: MY_STEP,
+        bricks: [
+          "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat",
+          "1 15 40 -8 0 1 0 0 0 1 0 0 0 1 3023.dat",
+        ],
+      },
+      held: { file: MY_PLATE, bricks: ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"] },
+      aimX: MY_STEPS_PLATE_AT,
+      pose: { x: MY_STEPS_PLATE_AT, z: 0, yPlates: 1, rot: 0 },
+    },
+  ],
+  [
+    "takes the table mate a stud behind a user's single brick its aim is refused against rather than stacking 3 plates up on it",
+    {
+      placed: { file: MY_PLACED_BRICK, bricks: ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"] },
+      held: { file: MY_BRICK, bricks: ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"] },
+      aimX: MY_PLATE_AT,
+      pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
+    },
+  ],
+] as const)(
+  "%s",
+  async (_title, { placed, held, aimX, pose }) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const standing = await importUsersBricks(editor, placed.file, placed.bricks);
+    const inHand = await importUsersBricks(editor, held.file, held.bricks);
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(standing, MY_PLATE_AT, 0);
+    await chosen(editor, inHand);
 
-  expect(
-    await aimedHover(editor, backend, frame, "assist", MY_PLATE_AT, JUST_PAST_THE_FRONT_EDGE_LDU),
-  ).toEqual({
-    pose: { x: MY_PLATE_AT, z: -STUD_LDU, yPlates: 0, rot: 0 },
-    accepted: true,
-    joints: 2,
-    hits: false,
-  });
-}, 240_000);
+    expect(
+      await aimedHover(editor, backend, frame, "assist", aimX, JUST_PAST_THE_FRONT_EDGE_LDU),
+    ).toEqual({ pose, accepted: true, joints: 2, hits: false });
+  },
+  240_000,
+);
 
 const MY_LEDGE = "my-tile-and-plate-ledge.ldr";
 const MY_LEDGE_AT = 80;
