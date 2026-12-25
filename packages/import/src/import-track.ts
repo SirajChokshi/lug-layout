@@ -18,10 +18,16 @@ export interface PlacedTrackPart {
   readonly matrix: Float64Array;
 }
 
+export interface PairedRails {
+  readonly catalogPart: string;
+  readonly matrix: Float64Array;
+}
+
 export interface ImportedTrack {
   readonly parts: ReadonlyArray<ImportedTrackRow>;
   readonly pieces: ReadonlyArray<TrackPiece>;
   readonly placed: ReadonlyArray<PlacedTrackPart>;
+  readonly paired?: ReadonlyArray<PairedRails>;
 }
 
 export const NO_IMPORTED_TRACK: ImportedTrack = { parts: [], pieces: [], placed: [] };
@@ -121,7 +127,9 @@ export function importedTrack(
     for (const sub of row.placed ?? []) {
       placed.push({
         partId: row.partId,
-        catalogPart: `${LDRAW_NAMESPACE}${sub.part}`,
+        catalogPart:
+          candidates.get(sub.part) ??
+          (sub.part.startsWith(LDRAW_NAMESPACE) ? sub.part : `${LDRAW_NAMESPACE}${sub.part}`),
         matrix: Float64Array.from(sub.matrix, Number),
       });
     }
@@ -158,6 +166,7 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
     .filter(
       (row) =>
         row.unreadable !== undefined ||
+        row.refusal !== undefined ||
         (row.faceEnds ?? 0) > 0 ||
         (row.measuredEnds ?? 0) > 0 ||
         (row.placed ?? []).length > 0,
@@ -175,4 +184,19 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
         gate: (row.gate ?? []).map((end) => end.reason),
       };
     });
+}
+
+export function pairedRailsOf(
+  result: unknown,
+  model: string,
+  [seatX, seatZ]: readonly [number, number],
+): ReadonlyArray<PairedRails> {
+  const rows = decodedOrThrow(decode(TrackGeometryResults["import-pieces"], result), "loose rails");
+  const placed = rows.find((entry) => entry.part === model)?.placed ?? [];
+  return placed.map((sub) => {
+    const matrix = Float64Array.from(sub.matrix, Number);
+    matrix[3] = (matrix[3] ?? 0) + seatX;
+    matrix[11] = (matrix[11] ?? 0) + seatZ;
+    return { catalogPart: `${LDRAW_NAMESPACE}${sub.part}`, matrix };
+  });
 }
