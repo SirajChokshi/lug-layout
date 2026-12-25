@@ -505,6 +505,9 @@ class InProcessImportPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {}
+  compilerIdentity(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
 
   async prefetchRecords(): Promise<void> {}
 }

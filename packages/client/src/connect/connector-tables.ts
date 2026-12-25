@@ -27,7 +27,7 @@ export type ConnectorRecordSource = Pick<IPlaceableCatalog, "partConnectorRecord
 };
 
 export interface IConnectorTables {
-  load(placeable: ConnectedPlaceable): Promise<PlaceableConnectorTables>;
+  load(placeable: ConnectedPlaceable, fresh?: boolean): Promise<PlaceableConnectorTables>;
   loaded(placeable: ConnectedPlaceable): PlaceableConnectorTables | null;
 }
 
@@ -55,8 +55,8 @@ export class ConnectorTables implements IConnectorTables {
     @inject(MODEL_TABLES) private readonly modelTables: IModelTables,
   ) {}
 
-  load(placeable: ConnectedPlaceable): Promise<PlaceableConnectorTables> {
-    const ready = this.ready.get(placeable.id);
+  load(placeable: ConnectedPlaceable, fresh = false): Promise<PlaceableConnectorTables> {
+    const ready = fresh ? undefined : this.ready.get(placeable.id);
     if (ready) return Promise.resolve(ready);
     let loading = this.loading.get(placeable.id);
     if (!loading) {
