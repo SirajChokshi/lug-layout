@@ -4,6 +4,7 @@ pub mod bridge;
 pub mod changes;
 pub mod check;
 pub mod connector;
+pub mod edit_checks;
 pub mod exact_pose;
 pub mod face;
 pub mod ids;

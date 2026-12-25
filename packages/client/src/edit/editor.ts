@@ -16811,7 +16811,7 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.carriedLaid.get(edit.pieces);
     if (known && known.exempt === edit.exempt && known.sets === this.syncedLaidSets) return known;
     const partners = new Set<number>();
-    for (const id of moving) this.search.matedPartners(id, partners);
+    this.search.matedPartnersOf(moving, partners);
     const carried = {
       exempt: edit.exempt,
       sets: this.syncedLaidSets,
