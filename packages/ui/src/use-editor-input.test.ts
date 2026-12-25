@@ -235,6 +235,25 @@ describe("editor keys and focused controls", () => {
     });
   });
 
+  it("closes an open menu on Escape when none of its items can be picked", async () => {
+    const user = userEvent.setup();
+    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
+      ),
+    );
+    await user.click(byRole("button", "Edit"));
+    const opened = screen.queryByRole("menu") !== null;
+    await user.keyboard("{Escape}");
+    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
+      opened: true,
+      open: false,
+    });
+  });
+
   it("gives Space and Enter back to the layout after a menu item is picked with the mouse, though focus returns to the menu's button", async () => {
     const user = userEvent.setup();
     const made = services();
@@ -318,25 +337,6 @@ describe("editor keys and focused controls", () => {
       fromBody: true,
       fromClickedButton: true,
       fromField: false,
-    });
-  });
-
-  it("closes an open menu on Escape when none of its items can be picked", async () => {
-    const user = userEvent.setup();
-    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
-    render(
-      createElement(
-        Layout,
-        null,
-        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
-      ),
-    );
-    await user.click(byRole("button", "Edit"));
-    const opened = screen.queryByRole("menu") !== null;
-    await user.keyboard("{Escape}");
-    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
-      opened: true,
-      open: false,
     });
   });
 
