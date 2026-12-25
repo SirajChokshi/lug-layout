@@ -1,0 +1,57 @@
+name: Rust release trial
+
+on:
+  push:
+    branches: ["siraj/project-thread-7nheb3-trial-rust"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rust-release-trial
+  cancel-in-progress: true
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-tools
+      - uses: ./.github/actions/rust-release
+        with:
+          build: "true"
+      - run: du -sh target/release; ls target/release
+
+  one:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-tools
+      - run: time cargo build --release -p brick-compile-cli --bin library-connectors
+        shell: bash
+      - run: time cargo build --release -p brick-compile-cli --bins
+        shell: bash
+
+  restore:
+    needs: save
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-tools
+      - uses: ./.github/actions/rust-release
+      - run: time cargo build --release -v -p brick-compile-cli --bins 2>&1 | tee build.txt; ! grep -E "Compiling|Dirty|Running" build.txt
+        shell: bash
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/ldraw-inputs
+      - run: time pnpm --filter @brr/asset-pipeline verify-ldraw
+        shell: bash
+      - run: time pnpm --filter @brr/asset-pipeline facts --check
+        shell: bash
+      - run: time pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
+        shell: bash
+      - run: echo "// changed" >> crates/brick-ldraw/src/lib.rs && cargo build --release -v -p brick-compile-cli --bin road-cells 2>&1 | grep -E "Dirty|Compiling" | head
+        shell: bash
