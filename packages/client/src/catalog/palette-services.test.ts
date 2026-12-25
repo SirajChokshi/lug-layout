@@ -1166,6 +1166,7 @@ describe("find palette", () => {
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
     const findWorker = container.get(COMMAND_CATALOG_SEARCH);
+    expect(await container.get(LIBRARY_PART_INDEX_SOURCE).index()).not.toBeNull();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
@@ -2471,6 +2472,26 @@ describe("one search for the library and Find", () => {
       points: [switches, switches],
     });
     expect([...byNumber.library, ...byNumber.find]).not.toContain("part:74746");
+  }, 120_000);
+
+  it("finds a baseplate the palette offers by a keyword only the parts library holds, once, as the palette's own row", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const query = "zebra crossing";
+    library.setQuery(query);
+    find.search(query);
+    await vi.waitFor(() => expect(library.snapshot().library?.status).toBe("ready"), FINISHED);
+    const listed = {
+      library: library.snapshot().ranked.map((row) => row.key),
+      find: foundKeys(find, query),
+    };
+
+    expect([listed.library[0], listed.find[0]]).toEqual([
+      "item:ldraw:71772p01",
+      "item:ldraw:71772p01@72",
+    ]);
+    expect([...listed.library, ...listed.find]).not.toContain("part:71772p01");
   }, 120_000);
 
   it("finds a user's own placed model by the name given to that copy", async () => {

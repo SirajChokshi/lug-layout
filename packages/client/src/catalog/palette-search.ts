@@ -390,7 +390,7 @@ export class PaletteSearch implements IPaletteSearch {
     const filter = paletteFilter(tab);
     const libraryView = this.library.view();
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view(), {
-      entryOfPart: catalog.laidParts,
+      entryOfPart: catalog.rowOfPart,
       hits: libraryView.query === parsed.text ? libraryView.offered : [],
     });
     const searching = !parsed.isEmpty;

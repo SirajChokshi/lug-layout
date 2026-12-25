@@ -121,7 +121,7 @@ interface LibraryMatches {
 
 const NO_PARTS: LibraryMatches = { query: "", hits: [], offered: [] };
 const NO_SETS = {
-  laidParts: new Map<string, string>(),
+  rowOfPart: new Map<string, string>(),
   assemblies: new AssemblyIndex([]),
   sets: { query: "", hits: [] },
 };
@@ -160,7 +160,7 @@ function search(
   remote: CatalogSearchView = SERVER_OFF,
   library: LibraryMatches = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
-  sets: Pick<PaletteSources, "laidParts" | "assemblies" | "sets"> = NO_SETS,
+  sets: Pick<PaletteSources, "rowOfPart" | "assemblies" | "sets"> = NO_SETS,
 ) {
   return searchPalette(query, {
     catalog,
@@ -371,7 +371,7 @@ describe("palette search", () => {
     const mentioned = [modelledSet("48-1", "Bridge", "exact")];
     const found = (query: string) =>
       search(query, [], SERVER_OFF, NO_PARTS, placed, {
-        laidParts: new Map(),
+        rowOfPart: new Map(),
         assemblies,
         sets: { query, hits: mentioned },
       }).map(name);
@@ -445,7 +445,7 @@ describe("palette search", () => {
     ]);
     const found = (query: string) =>
       search(query, [], SERVER_OFF, { query, hits: [mentions], offered: [] }, [], {
-        laidParts: new Map(),
+        rowOfPart: new Map(),
         assemblies,
         sets: { query, hits: [modelledSet("10194-1", "Emerald Night", "named")] },
       }).map(name);
