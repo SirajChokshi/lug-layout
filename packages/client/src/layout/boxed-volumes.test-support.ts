@@ -19,6 +19,7 @@ export const BARE_MATING = new SnapMating(new SnapShapes());
 
 export function studless(model: ModelConnectors): StudSolids {
   return StudSolids.of({
+    kernel: tableKernel,
     instances: NO_INSTANCES,
     parts: [],
     tables: [],
@@ -31,11 +32,11 @@ export async function catalogBody(container: Container, item: string): Promise<P
   const catalog = container.get(PLACEABLE_CATALOG);
   const placeable = await loadCatalogItem(catalog, item);
   const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
-  const boxes = partBoxes(placeable.partBoxes);
+  const boxes = partBoxes(placeable.partBoxes, tableKernel);
   const model = container.get(PLACEMENT_SEARCH).model(tables, placeable.partTransforms, []);
   return {
     model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
+    volumes: FrozenVolumes.ofPlaceable(placeable, tableKernel),
     boxes,
     technic: FrozenTechnic.ofParts(
       catalog.parts().map((part) => part.technic),
@@ -47,7 +48,7 @@ export async function catalogBody(container: Container, item: string): Promise<P
 }
 
 export function bareBody(volumes: CellVolumes): SearchBody {
-  const boxes = partBoxes([]);
+  const boxes = partBoxes([], tableKernel);
   return {
     volumes,
     boxes,

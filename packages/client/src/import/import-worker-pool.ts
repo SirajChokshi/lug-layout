@@ -475,6 +475,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   async modelTable(staged: StagedModelTable): Promise<Uint32Array> {
     const { endpoint, lost } = await this.startedTableWorker();
     const transfer = [staged.words.buffer, staged.floats.buffer];
+    for (const job of staged.jobs ?? []) transfer.push(job.words.buffer, job.floats.buffer);
     const response = await Promise.race([
       endpoint.request({ kind: "modelTable", staged }, transfer),
       lost,
