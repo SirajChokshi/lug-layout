@@ -622,6 +622,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock
+        editor={editor}
         snapshot={snapshot}
         hotbar={hotbar}
         outcomes={outcomes}

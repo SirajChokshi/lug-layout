@@ -1,0 +1,72 @@
+{
+  "reply": {
+    "layout": {
+      "anchor": 0,
+      "members": [
+        {"kind":"plain","offGrid":[0.0,0.0],"pose":[0,0,0]},
+        {
+          "kind": "frame",
+          "offGrid": [0.5,0.0],
+          "offset": [0.0,0.0,0.0],
+          "pose": [0,0,0],
+          "text": "0 FILE brr-frame-e5f181adc1d68a88-0_0_0.ldr\n0 shed.ldr, 0 0 0 LDU from its own origin\n0 Name: brr-frame-e5f181adc1d68a88-0_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr\n0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        },
+        {
+          "kind": "frame",
+          "offGrid": [0.0,0.0],
+          "offset": [0.0,0.0,0.0],
+          "pose": null,
+          "text": "0 FILE brr-frame-e5f181adc1d68a88-0_0_0.ldr\n0 post.ldr, 0 0 0 LDU from its own origin\n0 Name: brr-frame-e5f181adc1d68a88-0_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr\n0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        },
+        {"kind":"plain","offGrid":[0.25,0.0],"pose":[0,0,0]},
+        {"kind":"out"}
+      ],
+      "originFrames": [null,null,null,{"offset":[0.25,0.0,0.0],"wrapper":true},null]
+    },
+    "status": "framed"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "layoutFrames",
+      "pieces": [
+        {
+          "framed": null,
+          "name": "base.ldr",
+          "plain": {"parts":3,"shift":[0.0,8.0,0.0]},
+          "plainOffLattice": false,
+          "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n"
+        },
+        {
+          "framed": {"frame":{"parts":1,"shift":[0.0,8.0,0.0]},"offset":[0.0,0.0,0.0]},
+          "name": "shed.ldr",
+          "plain": {"parts":1,"shift":[-0.5,8.0,0.0]},
+          "plainOffLattice": false,
+          "text": "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        },
+        {
+          "framed": null,
+          "name": "post.ldr",
+          "plain": null,
+          "plainOffLattice": true,
+          "text": "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        },
+        {
+          "framed": null,
+          "name": "lamp.ldr",
+          "plain": {"parts":1,"shift":[0.0,8.0,0.0]},
+          "plainOffLattice": false,
+          "text": "0 FILE brr-frame-1a-4_0_0.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-1a-4_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+        },
+        {
+          "framed": null,
+          "name": "sign.ldr",
+          "plain": null,
+          "plainOffLattice": false,
+          "text": "0 FILE sign.ldr\n"
+        }
+      ]
+    },
+    "segments": {}
+  }
+}

@@ -16,12 +16,15 @@ import {
   type PlanIssue,
   type IPlanService,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
+
+const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
 
 afterEach(cleanup);
 
@@ -30,6 +33,8 @@ function field(label: string): HTMLInputElement {
   if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
   return input;
 }
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function clientContainer(): Container {
   const container = new Container();
@@ -40,6 +45,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 
@@ -298,7 +304,7 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
     summary: notMade.querySelector(":scope > summary")?.textContent,
     applying: notMade.querySelectorAll('li[data-applies="true"]').length,
   }).toEqual({
-    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    summary: CHECKS_NOT_MADE,
     applying: 0,
   });
 });

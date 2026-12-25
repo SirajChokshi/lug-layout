@@ -684,6 +684,7 @@ export function BomPanel({
                     >
                       {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
                       {integer.format(line.segmentsNotCounted)} segments not counted
+                      {line.unverified ? " · unverified shape" : ""}
                     </li>
                   ))}
                 </ul>
