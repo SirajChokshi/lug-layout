@@ -115,7 +115,7 @@ import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-d
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
 import type { IPlanSheetService, IPlanSheetSource } from "../plan/plan-sheet-service.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
-import { fileImportAction, type ImportSkips } from "../outcomes/import-outcome.ts";
+import { fileImportAction, namedFile, type ImportSkips } from "../outcomes/import-outcome.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import {
@@ -145,7 +145,8 @@ import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { planSubject } from "../outcomes/reason-subjects.ts";
-import type { OutcomeAction } from "../outcomes/outcome-text.ts";
+import { subjectsText, type OutcomeAction } from "../outcomes/outcome-text.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import type {
   ISheetSets,
   SheetSetStore,
@@ -543,7 +544,7 @@ export interface IWorldFiles {
   addToWorld(file: ModelFileInput): Promise<boolean>;
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null>;
   placeKit(id: string): Promise<boolean>;
-  addKitFile(bytes: Uint8Array): Promise<boolean>;
+  addKitFiles(files: ReadonlyArray<ChosenFile>): Promise<boolean>;
   exportKit(id: string): Promise<ExportedWorld | null>;
   removeKit(id: string): Promise<boolean>;
 }
@@ -738,6 +739,7 @@ interface OpenedReport {
 const SAVE: OutcomeAction = { name: "Save", done: "Saved" };
 const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
 const EXPORT_LDRAW: OutcomeAction = { name: "Export as LDraw", done: "Exported" };
+const ADD_KIT_FILES: OutcomeAction = { name: "Add the kit files", done: "Added" };
 
 function issuesError(issues: ReadonlyArray<Issue>): Error {
   const text = issueText(issues);
@@ -1079,6 +1081,11 @@ function extrasText(trains: ReadonlyArray<string>, notes: boolean): string {
   const held = trainsNamed(trains);
   return notes ? `notes and ${held}` : held;
 }
+
+const KIT_SHELVES: Readonly<Record<KitLibrary, string>> = {
+  personal: "Personal kits",
+  club: "Club kits",
+};
 
 function trainsSkipped(trains: ReadonlyArray<string>): Change[] {
   if (trains.length === 0) return [];
@@ -3730,30 +3737,32 @@ export class WorldSession implements IWorldSession {
           credits,
           imports,
         });
-        await this.storeKit(manifest, library, bytes, await this.editedWorld().partsIn(shards));
-        const fileName = exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION);
+        const parts = await this.editedWorld().partsIn(shards);
+        const listed = await this.storeKit(manifest, library, bytes, parts);
+        const fileName = exportFileName(listed, [], WORLD_ARCHIVE_EXTENSION);
         saved = { fileName, bytes };
         this.update({ fileNote: trainsLeftNote(trainsLeft, KIT_LEAVES) });
-        const shelf = library === "club" ? `Club kits as ${fileName}` : "Personal kits";
+        const shelf =
+          library === "club" ? `${KIT_SHELVES.club} as ${fileName}` : KIT_SHELVES[library];
         this.reportDone(
           FILE_ACTIONS["saving the kit"],
-          `${quotedName(manifest.name)} to ${shelf}`,
+          `${quotedName(listed)} to ${shelf}`,
           [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
+            { kind: "added", subject: { kind: SUBJECT.kit, id: listed, name: listed } },
             ...trainsSkipped(trainsLeft),
           ],
-          trainsLeft.length === 0
-            ? []
-            : [
-                {
-                  code: REASON.kitLeavesOut,
-                  subjects: [],
-                  detail: `it leaves out ${trainsNamed(trainsLeft)}`,
-                },
-              ],
+          [
+            ...this.kitNumbered(manifest.name, listed, library),
+            ...(trainsLeft.length === 0
+              ? []
+              : [
+                  {
+                    code: REASON.kitLeavesOut,
+                    subjects: [],
+                    detail: `it leaves out ${trainsNamed(trainsLeft)}`,
+                  },
+                ]),
+          ],
         );
       },
       true,
@@ -3765,53 +3774,77 @@ export class WorldSession implements IWorldSession {
     return this.fileAction(
       "placing the kit",
       async () => {
-        const archive = await this.repository.readArchive((await this.storedKit(id)).bytes);
+        const { kit, bytes } = await this.storedKit(id);
+        const archive = await this.repository.readArchive(bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         const placed = referencedImports(shards, []);
         const models = imports.filter((file) => placed.has(file.sha256));
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(kit.name, shards),
         );
       },
       true,
     );
   }
 
-  addKitFile(bytes: Uint8Array): Promise<boolean> {
-    return this.fileAction(
+  async addKitFiles(files: ReadonlyArray<ChosenFile>): Promise<boolean> {
+    const kits = new Map<string, Subject>();
+    const finished = await this.fileAction(
       "adding the kit",
       async () => {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
-        const archive = await this.repository.readArchive(bytes);
-        if (!archive.ok) throw issuesError(archive.issues);
-        const { manifest, notes, shards, imports } = archive.value;
-        const consists = manifest.consists ?? [];
-        if (manifest.placements + manifest.track === 0) {
-          throw new Error("the file holds no parts or track");
+        const skipped: Change[] = [];
+        const reasons: Reason[] = [];
+        for (const file of files) {
+          const scoped = files.length === 1 ? [] : [namedFile(file.name)];
+          try {
+            const { name, listed } = await this.shelveKitFile(file);
+            kits.set(listed, { kind: SUBJECT.kit, id: listed, name: listed });
+            reasons.push(...this.kitNumbered(name, listed, "club", scoped));
+          } catch (error) {
+            if (files.length === 1) throw error;
+            const why = failureReason(error, errorText(error));
+            const reason = reasons.push({ ...why, subjects: [...scoped, ...why.subjects] }) - 1;
+            skipped.push({ kind: "skipped", subject: namedFile(file.name), count: 1, reason });
+          }
         }
-        if (consists.length > 0 || notes.length > 0) {
-          const trains = this.editedWorld().trainLabels(consists, imports);
-          throw new Error(
-            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
-          );
-        }
-        const carried = this.carriedFiles(imports);
-        await this.ensureImports({ shards, consists: [] }, carried, null);
-        await this.storeKit(manifest, "club", bytes, await this.editedWorld().partsIn(shards));
+        const added = [...kits.values()];
+        const [only] = added;
+        const single = added.length === 1 && only !== undefined;
         this.reportDone(
-          FILE_ACTIONS["adding the kit"],
-          `${quotedName(manifest.name)} to Club kits`,
-          [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
-          ],
+          single ? FILE_ACTIONS["adding the kit"] : ADD_KIT_FILES,
+          `${single ? quotedName(only.id) : subjectsText(added)} to ${KIT_SHELVES.club}`,
+          [...added.map((subject): Change => ({ kind: "added", subject })), ...skipped],
+          reasons,
         );
       },
       true,
     );
+    return finished && kits.size > 0;
+  }
+
+  private async shelveKitFile(
+    file: ChosenFile,
+  ): Promise<{ readonly name: string; readonly listed: string }> {
+    const bytes = await file.read();
+    const archive = await this.repository.readArchive(bytes);
+    if (!archive.ok) throw issuesError(archive.issues);
+    const { manifest, notes, shards, imports } = archive.value;
+    const consists = manifest.consists ?? [];
+    if (manifest.placements + manifest.track === 0) {
+      throw new Error("the file holds no parts or track");
+    }
+    if (consists.length > 0 || notes.length > 0) {
+      const trains = this.editedWorld().trainLabels(consists, imports);
+      throw new Error(
+        `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
+      );
+    }
+    const carried = this.carriedFiles(imports);
+    await this.ensureImports({ shards, consists: [] }, carried, null);
+    const parts = await this.editedWorld().partsIn(shards);
+    return { name: manifest.name, listed: await this.storeKit(manifest, "club", bytes, parts) };
   }
 
   async exportKit(id: string): Promise<ExportedWorld | null> {
@@ -3853,14 +3886,31 @@ export class WorldSession implements IWorldSession {
     library: KitLibrary,
     bytes: Uint8Array,
     parts: number | null,
-  ): Promise<void> {
-    const { name, placements, track } = manifest;
+  ): Promise<string> {
+    const { placements, track } = manifest;
     const id = await contentSha256(bytes);
+    const shelved = (await this.repository.kits()).filter((kit) => kit.library === library);
+    const name =
+      shelved.find((kit) => kit.id === id)?.name ?? unusedWorldName(manifest.name, shelved);
     const counted = parts === null ? {} : { parts };
     await this.withRoomToStore(() =>
       this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes),
     );
     this.update({ kits: await this.repository.kits(), fileError: null });
+    return name;
+  }
+
+  private kitNumbered(
+    name: string,
+    listed: string,
+    library: KitLibrary,
+    files: ReadonlyArray<Subject> = [],
+  ): Reason[] {
+    const namesake = this.state.kits.some((kit) => kit.library === library && kit.name === name);
+    if (listed === name || !namesake) return [];
+    const why = `${KIT_SHELVES[library]} already has a different kit named ${quotedName(name)}`;
+    const detail = files.length === 0 ? why : `listed as ${quotedName(listed)}, because ${why}`;
+    return [{ code: REASON.kitNumbered, subjects: [...files], detail }];
   }
 
   private async storedKit(id: string): Promise<{ kit: KitIndexEntry; bytes: Uint8Array }> {
