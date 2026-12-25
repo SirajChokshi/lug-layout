@@ -101,10 +101,12 @@ function expand(
   line: BomLine,
   expandedFrom: string | null,
   crosswalk: Crosswalk,
+  system: CatalogSystem,
   depth: number,
   out: ResolvedLine[],
 ): void {
-  const components = crosswalk.parts.get(line.part)?.components;
+  const entry = crosswalk.parts.get(line.part);
+  const components = entry?.[system] == null ? entry?.components : undefined;
   if (!components || components.length === 0 || depth >= MAX_COMPONENT_DEPTH) {
     out.push({ ...line, expandedFrom });
     return;
@@ -115,6 +117,7 @@ function expand(
       { part: component.part, ldrawColor, quantity: line.quantity },
       expandedFrom ?? line.part,
       crosswalk,
+      system,
       depth + 1,
       out,
     );
@@ -128,9 +131,10 @@ function resolvedKey({ part, ldrawColor, expandedFrom }: ResolvedLine): string {
 export function resolveLines(
   lines: ReadonlyArray<BomLine>,
   crosswalk: Crosswalk,
+  system: CatalogSystem = "rebrickable",
 ): ReadonlyArray<ResolvedLine> {
   const expanded: ResolvedLine[] = [];
-  for (const line of lines) expand(line, null, crosswalk, 0, expanded);
+  for (const line of lines) expand(line, null, crosswalk, system, 0, expanded);
   const merged = new Map<string, ResolvedLine>();
   for (const line of expanded) {
     const key = resolvedKey(line);
@@ -145,7 +149,7 @@ export function toCatalog(
   crosswalk: Crosswalk,
   system: CatalogSystem,
 ): CatalogBom {
-  return catalogOf(resolveLines(lines, crosswalk), crosswalk, system);
+  return catalogOf(resolveLines(lines, crosswalk, system), crosswalk, system);
 }
 
 export function catalogOf(

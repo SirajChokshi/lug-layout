@@ -24,12 +24,14 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
     run: unused,
     rollingDiagnostics: unused,
     layoutParts: unused,
+    layoutFrames: unused,
     studioSource: unused,
     blueBrickLayout: (request) => {
       asked.push(request);
       return Promise.reject(new LayoutRequests("recorded"));
     },
     blueBrickParts: unused,
+    writeLayout: unused,
     thumbnail: unused,
     warmCompiler: unused,
     prefetchRecords: unused,

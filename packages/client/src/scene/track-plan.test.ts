@@ -56,6 +56,16 @@ beforeAll(async () => {
   trackParts = bundle.parts;
 });
 
+function successorsOf(graph: TrackGraph, edge: number): Int32Array {
+  return graph.successors.subarray(graph.successorStart[edge], graph.successorStart[edge + 1]);
+}
+
+function edgesReachableFrom(graph: TrackGraph, from: number): number {
+  const reached = new Set([from]);
+  for (const edge of reached) for (const next of successorsOf(graph, edge)) reached.add(next);
+  return reached.size;
+}
+
 describe("track graph from catalog pieces", () => {
   it("closes a circle of R40 curves only after sixteen, and leaves a short loop open", () => {
     const circle = TrackGraph.of(buildTrackPlan("ldraw:74747*16", catalog).layout, kernel);
@@ -73,7 +83,7 @@ describe("track graph from catalog pieces", () => {
     const graph = TrackGraph.of(buildTrackPlan(DOGBONE, catalog).layout, kernel);
     expect([graph.openEnds.length, graph.issues.length, graph.switchCount]).toEqual([0, 0, 4]);
     for (let edge = 0; edge < graph.edgeCount; edge++) {
-      expect(graph.reachableEdgeCount(edge)).toBe(graph.edgeCount);
+      expect(edgesReachableFrom(graph, edge)).toBe(graph.edgeCount);
     }
   });
 
@@ -92,7 +102,7 @@ describe("track graph from catalog pieces", () => {
 
     const trailing = graph.reverse(graph.successor(straight, states));
     expect(graph.edgeSwitch[trailing]).toBe(NO_SWITCH);
-    expect(graph.successorCount(trailing)).toBe(1);
+    expect(successorsOf(graph, trailing)).toHaveLength(1);
     expect(graph.successor(trailing, states)).toBe(graph.reverse(straight));
   });
 
