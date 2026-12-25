@@ -1398,7 +1398,7 @@ pub fn model_part_uses(source: &str) -> Result<Vec<PartUse>, ModelError> {
     )?;
     let mut uses = out.uses;
     for found in &mut uses {
-        found.lines.sort_unstable();
+        brick_math::sort(&mut found.lines);
     }
     Ok(uses)
 }

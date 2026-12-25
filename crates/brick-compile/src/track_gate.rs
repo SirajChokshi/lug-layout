@@ -91,7 +91,7 @@ impl Band {
 
 fn runs(bands: &[Band]) -> Vec<[i128; 2]> {
     let mut spans: Vec<[i128; 2]> = bands.iter().map(|band| [band.from, band.to]).collect();
-    spans.sort_unstable();
+    brick_math::sort(&mut spans);
     let mut merged: Vec<[i128; 2]> = Vec::new();
     for [from, to] in spans {
         match merged.last_mut() {
@@ -109,7 +109,7 @@ fn breakpoints(bands: &[Band], lo: i128, hi: i128) -> Vec<i128> {
         .filter(|&at| lo < at && at < hi)
         .chain([lo, hi])
         .collect();
-    points.sort_unstable();
+    brick_math::sort(&mut points);
     points.dedup();
     points
 }

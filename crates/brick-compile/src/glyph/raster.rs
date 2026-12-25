@@ -470,7 +470,7 @@ impl Pixels {
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     let colours = plan.colours;
     let mut triangles = plan.triangles;
-    triangles.sort_by_key(|triangle| triangle.key);
+    brick_math::sort_by_key(&mut triangles, |triangle| triangle.key);
     if triangles.is_empty() {
         return Ok(Glyph::empty());
     }

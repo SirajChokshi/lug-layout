@@ -221,7 +221,7 @@ pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32
         .filter(|polygon| polygon.y.compare(top) == Ordering::Equal)
         .map(|polygon| polygon.color)
         .collect();
-    colors.sort_unstable();
+    brick_math::sort(&mut colors);
     colors.dedup();
     if let [Some(only)] = colors.as_slice() {
         return FaceColor::Read(*only);
@@ -245,7 +245,7 @@ pub fn closed_under_half_turn(bands: &[Interval]) -> Vec<Interval> {
         to: band.from.neg(),
     });
     let mut all: Vec<Interval> = bands.iter().cloned().chain(images).collect();
-    all.sort_by(|a, b| a.from.compare(&b.from));
+    brick_math::sort_by(&mut all, |a, b| a.from.compare(&b.from));
     let mut closed: Vec<Interval> = Vec::new();
     for band in all {
         match closed.last_mut() {
@@ -340,7 +340,7 @@ pub fn identify_end_rail(
         };
     }
     let mut sorted: Vec<&(&MeasuredRail, ExactRational)> = deviations.iter().collect();
-    sorted.sort_by(|a, b| a.1.compare(&b.1));
+    brick_math::sort_by(&mut sorted, |a, b| a.1.compare(&b.1));
     let nearest = sorted
         .first()
         .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));

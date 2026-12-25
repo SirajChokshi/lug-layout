@@ -377,7 +377,7 @@ impl FlatIndex {
                 }
             }
         }
-        found.sort_unstable();
+        brick_math::sort(&mut found);
         found.dedup();
         found
             .into_iter()
@@ -754,7 +754,7 @@ fn outermost_per_side(planes: &[Plane], candidates: Vec<Candidate>) -> Vec<Candi
     let mut kept_all = Vec::new();
     for key in order {
         let mut side = sides.remove(&key).unwrap_or_default();
-        side.sort_by(|a, b| b.along.compare(&a.along));
+        brick_math::sort_by(&mut side, |a, b| b.along.compare(&a.along));
         let mut kept: Vec<Candidate> = Vec::new();
         for candidate in side {
             let span = span_of(&candidate.face);
@@ -1221,7 +1221,7 @@ pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
         .iter()
         .map(|candidate| end_of(&index, tree, &planes, candidate))
         .collect();
-    ends.sort_by(|p, q| {
+    brick_math::sort_by(&mut ends, |p, q| {
         let dx = p.x - q.x;
         if dx != 0.0 {
             dx.partial_cmp(&0.0).unwrap_or(Ordering::Equal)

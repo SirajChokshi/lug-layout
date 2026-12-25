@@ -247,7 +247,7 @@ fn section(
             (heights.len() >= 2 && low != high).then_some((low, high))
         })
         .collect();
-    spans.sort_by(|a, b| a.0.compare(&b.0));
+    brick_math::sort_by(&mut spans, |a, b| a.0.compare(&b.0));
     let mut merged: Vec<(ExactRational, ExactRational)> = Vec::new();
     for (low, high) in spans {
         match merged.last_mut() {
@@ -277,7 +277,7 @@ fn differing_length(
         .chain(second)
         .flat_map(|(low, high)| [low.clone(), high.clone()])
         .collect();
-    breaks.sort_by(|a, b| a.compare(b));
+    brick_math::sort_by(&mut breaks, |a, b| a.compare(b));
     breaks.dedup();
     let inside = |spans: &[(ExactRational, ExactRational)], at: &ExactRational| {
         spans.iter().any(|(low, high)| {
@@ -313,7 +313,7 @@ fn slab_breaks(first: &[FaceTriangle], second: &[FaceTriangle]) -> Vec<ExactRati
                 .filter_map(|other| crossing(edge, other)),
         );
     }
-    breaks.sort_by(|a, b| a.compare(b));
+    brick_math::sort_by(&mut breaks, |a, b| a.compare(b));
     breaks.dedup();
     breaks
 }

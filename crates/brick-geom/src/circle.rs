@@ -282,7 +282,7 @@ pub fn covers_circle(arcs: &[ArcSpan]) -> bool {
             pieces.push((Position::At(arc.0.clone()), Position::At(arc.1.clone())));
         }
     }
-    pieces.sort_by(|a, b| position_order(&a.0, &b.0));
+    brick_math::sort_by(&mut pieces, |a, b| position_order(&a.0, &b.0));
     let mut reached = Position::Start;
     for (low, high) in pieces {
         if position_order(&low, &reached) == Ordering::Greater {
@@ -338,7 +338,7 @@ pub type ApproximateSpan = (Approximate, Approximate);
 
 pub fn approximate_span(ends: Vec<Approximate>) -> Option<ApproximateSpan> {
     let mut sorted = ends;
-    sorted.sort_by(|a, b| a.nominal().total_cmp(&b.nominal()));
+    brick_math::sort_by(&mut sorted, |a, b| a.nominal().total_cmp(&b.nominal()));
     let count = sorted.len();
     let whole = f64::from(TURNS);
     let gap = |k: usize| {
@@ -374,7 +374,7 @@ fn float_covers(arcs: &[ApproximateSpan], optimistic: bool) -> Option<bool> {
             pieces.push((from, to));
         }
     }
-    pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+    brick_math::sort_by(&mut pieces, |a, b| a.0.total_cmp(&b.0));
     let mut reached = -half;
     for (from, to) in pieces {
         if from > reached {
@@ -468,7 +468,7 @@ fn uncertain_raw_ends<K>(junctions: &[Junction<K>]) -> Vec<bool> {
     let mut order: Vec<usize> = (0..junctions.len()).collect();
     let low = |k: usize| junctions[k].approximate.nominal() - junctions[k].approximate.error();
     let high = |k: usize| junctions[k].approximate.nominal() + junctions[k].approximate.error();
-    order.sort_by(|&a, &b| low(a).total_cmp(&low(b)));
+    brick_math::sort_by(&mut order, |&a, &b| low(a).total_cmp(&low(b)));
     let mut start = 0;
     while start < order.len() {
         let mut end = start + 1;
@@ -523,7 +523,7 @@ pub fn covers_circle_filtered<K: Copy>(
             pieces.push((ranked(low), ranked(high)));
         }
     }
-    pieces.sort_by(|p, q| filtered.order(p.0, q.0));
+    brick_math::sort_by(&mut pieces, |p, q| filtered.order(p.0, q.0));
     let mut reached = (Placed::Start, 0);
     for (low, high) in pieces {
         if filtered.order(low, reached) == Ordering::Greater {

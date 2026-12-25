@@ -11,6 +11,7 @@ The exact arithmetic the brick engine is built on. It has no I/O and no LEGO rul
 | `zeta16` | The ring ℤ[ζ₁₆]: plan positions as 8 integer coefficients, rotated exactly by sixteenth turns, and identified from decimals within the same 0.0005 LDU limit. |
 | `affine` | 3×4 `f64` matrices for LDraw placements, including the one −Y-up to +Y-up conversion. Floats live only at the import boundary; joins compare identified integers. |
 | `trig` | Every transcendental the engine calls, from the pure-Rust `libm` crate, because the platform libms differ between native and `wasm32`. Clippy's `disallowed-methods` (in `clippy.toml`) refuses the `std` ones. |
+| `sorting` | The sort the engine's WASM modules share: `sort`, `sort_by` and `sort_by_key`, also exported from the crate root. Each orders a slice exactly as the standard stable sort does, but through one routine that sorts row numbers and calls the comparison indirectly, so a module carries one copy of the sorting code where the standard methods compile a copy for each call. Up to 32 items sort without allocating. A sort that runs many times a second keeps the standard method. |
 
 ```rust
 use brick_math::identify::{decimal_sixteenths, sixteenths};

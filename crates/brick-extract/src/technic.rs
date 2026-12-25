@@ -319,7 +319,9 @@ fn slacks(triangles: &[Triangle], spans: &[ReferenceSpan], line: Line) -> Vec<f6
         .iter()
         .filter(|span| is_circular_primitive(&span.reference))
         .collect();
-    circular.sort_by_key(|span| std::cmp::Reverse(span.triangles.len()));
+    brick_math::sort_by_key(&mut circular, |span| {
+        std::cmp::Reverse(span.triangles.len())
+    });
     let mut out = vec![0.0; triangles.len()];
     for span in circular {
         let slack = if on_line(&span.matrix, line) {

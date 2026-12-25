@@ -263,7 +263,9 @@ impl Pins {
     }
 
     fn lined_up(holes: &mut [Hole], with: Option<&HeldView<'_>>) -> Vec<(Hole, Hole)> {
-        holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
+        brick_math::sort_by_key(holes, |hole| {
+            (hole.face.origin, hole.face.placement, hole.face.connector)
+        });
         let mut pairs = Vec::new();
         let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
         for (k, first) in holes.iter().enumerate() {

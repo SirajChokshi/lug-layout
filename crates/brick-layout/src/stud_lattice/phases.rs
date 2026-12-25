@@ -93,7 +93,9 @@ impl StudPhases {
                 });
             }
         }
-        entries.sort_unstable_by_key(|e| (e.turn, e.key, e.class, e.axis_sign, e.y, e.connector));
+        brick_math::sort_by_key(&mut entries, |e| {
+            (e.turn, e.key, e.class, e.axis_sign, e.y, e.connector)
+        });
         let mut phases = StudPhases {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
             connectors: connectors.len(),

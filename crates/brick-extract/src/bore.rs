@@ -168,7 +168,7 @@ pub fn bore_sections(
         .filter(|&t| t > axis.from + IDENTIFY_LDU && t < axis.to - IDENTIFY_LDU)
         .chain([axis.from, axis.to])
         .collect();
-    depths.sort_by(f64::total_cmp);
+    brick_math::sort_by(&mut depths, f64::total_cmp);
     depths.dedup_by(|a, b| identifies(*a - *b));
     let mut sections: Vec<BoreSection> = Vec::new();
     for pair in depths.windows(2) {

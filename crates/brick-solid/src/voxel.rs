@@ -194,7 +194,7 @@ pub fn voxelize(
             (linear as u32, dominant_color(colors, translucent))
         })
         .collect();
-    cells.sort_unstable();
+    brick_math::sort(&mut cells);
     Ok(VoxelGrid {
         origin: [0, 1, 2].map(|axis| phase[axis] + min[axis] * CELL_LDU[axis]),
         dims,

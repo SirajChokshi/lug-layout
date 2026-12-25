@@ -229,7 +229,7 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
             used[other] = true;
             members.push(member);
         }
-        members.sort_by_key(|member| (member.from, member.instance));
+        brick_math::sort_by_key(&mut members, |member| (member.from, member.instance));
         let mut chain: Vec<Member> = Vec::new();
         let mut reach = i32::MIN;
         for member in members {
@@ -335,7 +335,7 @@ pub fn joined_assemblies(
             }
             !shares
         });
-        merged.sort_unstable();
+        brick_math::sort(&mut merged);
         joined.push(merged);
     }
     joined
