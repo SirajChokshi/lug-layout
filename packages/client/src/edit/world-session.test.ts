@@ -5842,4 +5842,33 @@ describe("saving", () => {
 
     expect(await session.saveVersion("Before the show")).toBe(true);
   });
+
+  it("counts a world of only laid track as unsaved when this browser can't store it", async () => {
+    class LaidYard extends BaseplateWorld {
+      override contents(): WorldContents {
+        return {
+          ...super.contents(),
+          track: [
+            {
+              index: 0,
+              ref: "ldraw:74746",
+              heading: 0,
+              position: Array.from({ length: 8 }, () => "0"),
+              yPlates: 0,
+            },
+          ],
+        };
+      }
+    }
+    const source = await sessionOnIndexedDb();
+    const { bytes } = await source.session.exportWorld();
+    const { session } = await sessionOnIndexedDb({
+      edited: new LaidYard(),
+      storage: (stored) =>
+        Object.assign(stored, { list: () => Promise.reject(new Error("storage is off")) }),
+    });
+
+    expect(await session.importWorld(bytes)).toBe(true);
+    expect(session.view()).toMatchObject({ storageError: "storage is off", unsavedEdits: true });
+  });
 });
