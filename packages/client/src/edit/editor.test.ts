@@ -17344,6 +17344,100 @@ it("cancels an import still waiting on a part mesh from the part bundle once its
   });
 }, 120_000);
 
+it("leaves in a builder's hand what they picked up while their file was still importing, a baseplate when the import is then refused and the ruler when it finishes, and lists the file in Your models", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor } = await startPlateHutEditor(fetcher);
+  const hand = () => {
+    const { mode, activeItem } = editor.snapshot();
+    return { mode, activeItem };
+  };
+
+  const refusing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  editor.chooseItem(BASEPLATE);
+  fetcher.held.resolve();
+  const refused = await refusing;
+  await refused.reported;
+  const afterRefusal = { offered: refused.offered, hand: hand() };
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const finishing = editor.retryImport();
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(2));
+  editor.setMeasuring(true);
+  fetcher.held.resolve();
+  const finished = await finishing;
+  await finished.reported;
+
+  expect({
+    afterRefusal,
+    afterImport: {
+      offered: finished.offered,
+      held: finished.held,
+      hand: hand(),
+      inYourModels: editor
+        .snapshot()
+        .catalog.filter((item) => item.id.startsWith("import:"))
+        .map((item) => item.label),
+    },
+  }).toEqual({
+    afterRefusal: { offered: 0, hand: { mode: "place", activeItem: BASEPLATE } },
+    afterImport: {
+      offered: 1,
+      held: null,
+      hand: { mode: "measure", activeItem: null },
+      inYourModels: ["my-plate-hut.ldr"],
+    },
+  });
+}, 120_000);
+
+it("leaves in a builder's hand what they picked up while a library part, or a piece of their own file, that they picked first was still loading: a baseplate, then the copy of it they carry, with the part and the piece both listed", async () => {
+  const { editor, backend } = await startImportingEditor(undefined, [], pinnedMirror);
+  const depot = await importUserFile(
+    editor,
+    "my-depot.mpd",
+    new TextEncoder().encode(
+      [
+        "0 FILE my-depot.mpd",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+        "0 FILE my-cart.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 FILE my-wall.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+
+  const brick = editor.pickLibraryModel({
+    name: "3004 Brick 1 x 2 in Red.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  });
+  editor.chooseItem(BASEPLATE);
+  const part = await brick;
+  const afterPart = { picked: part.kind, held: editor.snapshot().activeItem };
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  editor.copySelection();
+  const cart = editor.pickSetPiece(depot, "my-cart.ldr");
+  editor.pasteClipboard();
+  const piece = await cart;
+  const { gesture, activeItem, catalog } = editor.snapshot();
+
+  expect({
+    afterPart,
+    afterPiece: { picked: piece.kind, carried: gesture?.kind, held: activeItem },
+    listed: [part, piece].map(
+      (outcome) => outcome.kind === "added" && catalog.some((item) => item.id === outcome.item),
+    ),
+  }).toEqual({
+    afterPart: { picked: "added", held: BASEPLATE },
+    afterPiece: { picked: "added", carried: "paste", held: null },
+    listed: [true, true],
+  });
+}, 120_000);
+
 it("imports the file again on Try again after a Cancel that stopped its import before it finished, while a part mesh it was placed with first was still loading, and the stud check of the fresh import passes", async () => {
   const fetcher = new PlateMeshFetcher();
   fetcher.refusing = false;

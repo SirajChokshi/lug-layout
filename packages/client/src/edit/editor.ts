@@ -2595,6 +2595,19 @@ const FOLDER_DROPPED =
 interface ImportBatch {
   cancelled: boolean;
   readonly fromKeyboard: boolean;
+  readonly claim: number;
+}
+
+interface Hand {
+  readonly mode: EditorMode;
+  readonly activeItem: string | null;
+  readonly gesturing: boolean;
+}
+
+const EMPTY_HAND: Hand = { mode: "select", activeItem: null, gesturing: false };
+
+function sameHand(a: Hand, b: Hand): boolean {
+  return a.mode === b.mode && a.activeItem === b.activeItem && a.gesturing === b.gesturing;
 }
 
 interface PendingCheck {
@@ -4100,6 +4113,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
   private readonly importBatches = new Set<ImportBatch>();
+  private handSeen = EMPTY_HAND;
+  private handClaims = 0;
+  private handOwner = 0;
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
@@ -6378,7 +6394,7 @@ export class Editor implements IEditor, IEditedWorld {
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard = this.keyboardPickNow(),
   ): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, fromKeyboard };
+    const batch: ImportBatch = { cancelled: false, fromKeyboard, claim: this.claimHand() };
     this.importBatches.add(batch);
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
@@ -6395,12 +6411,12 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(
-        batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch.fromKeyboard),
-      );
+      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly) {
+      this.handOver(batch.claim, null, batch.fromKeyboard);
+    }
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
@@ -6454,7 +6470,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
     if (file.folder === true) {
       const result = {
         kind: "refused",
@@ -6498,7 +6514,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
+    if (chosen !== null) this.handOver(batch.claim, chosen, batch.fromKeyboard);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -6527,14 +6543,17 @@ export class Editor implements IEditor, IEditedWorld {
 
   async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
+    const claim = this.claimHand();
     const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly)
-      this.chooseItemFrom(added.item, fromKeyboard);
+    if (added.kind === "added" && !this.state.readOnly) {
+      this.handOver(claim, added.item, fromKeyboard);
+    }
     return added;
   }
 
   async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
+    const claim = this.claimHand();
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -6552,7 +6571,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly) this.chooseItemFrom(piece.placeable.id, fromKeyboard);
+    if (!this.state.readOnly) this.handOver(claim, piece.placeable.id, fromKeyboard);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -7489,6 +7508,34 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.holePins.retryUnreached()) return;
     this.pinOffersMemo.clear();
     this.groupPinMemo = null;
+  }
+
+  private handNow(): Hand {
+    const { mode, activeItem } = this.state;
+    return { mode, activeItem, gesturing: this.gesture !== null };
+  }
+
+  private countBuilderClaim(): void {
+    const hand = this.handNow();
+    if (sameHand(hand, this.handSeen)) return;
+    this.handSeen = hand;
+    this.handClaims += 1;
+    this.handOwner = this.handClaims;
+  }
+
+  private claimHand(): number {
+    this.countBuilderClaim();
+    this.handClaims += 1;
+    return this.handClaims;
+  }
+
+  private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
+    this.countBuilderClaim();
+    if (this.handOwner > claim) return;
+    if (id === null) this.chooseItem(null);
+    else this.chooseItemFrom(id, fromKeyboard);
+    this.handSeen = this.handNow();
+    this.handOwner = claim;
   }
 
   private holdItem(id: string | null): void {
