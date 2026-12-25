@@ -3965,6 +3965,28 @@ describe("note tools", () => {
     expect(annotations.notes()).toEqual([]);
   }, 240_000);
 
+  it("names a new zone with the lowest number no other zone uses", async () => {
+    const { editor, backend, annotations } = await noteToolEditor();
+    editor.setNoteTool("zone");
+    const drawZone = (x: number): void => {
+      noteDrag(editor, backend, [x, 1000], [x + 200, 1200]);
+      editor.cancelGesture();
+    };
+    for (const x of [1000, 1400, 1800]) drawZone(x);
+
+    noteClick(editor, backend, [1100, 1100]);
+    editor.deleteSelection(0);
+    drawZone(2200);
+    drawZone(2600);
+
+    expect(zones(annotations).map((zone) => zone.name)).toEqual([
+      "Zone 2",
+      "Zone 3",
+      "Zone 1",
+      "Zone 4",
+    ]);
+  }, 240_000);
+
   it("keep a zone's corner where it is on a click near it, and move it by the whole studs dragged", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     editor.setNoteTool("zone");
