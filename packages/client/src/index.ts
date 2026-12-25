@@ -398,6 +398,7 @@ export {
   MODEL_IMPORTER,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   SIM_CLIENT,
   TRAIN_PLAY,
   SWITCH_ROUTES,
@@ -792,3 +793,5 @@ export type { SetAssemblyHit, SetAssemblyView } from "./catalog/set-assemblies.t
 export type { IPaletteThumbnails, PaletteThumbnailsView } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";
+export { TOOL_TIP_TEXTS, toolTipId } from "./commands/tool-tips.ts";
+export type { IToolTips, ToolTipId } from "./commands/tool-tips.ts";

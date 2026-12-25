@@ -37,6 +37,7 @@ import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
 import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import type { IToolTips, IToolTipStore } from "./commands/tool-tips.ts";
 import type { ISmartTrackStore } from "./edit/smart-track-store.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
@@ -287,6 +288,9 @@ export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.cli
 export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
   "brr.client.ViewPreferencesStore",
 );
+export const TOOL_TIP_STORE: ServiceIdentifier<IToolTipStore> =
+  Symbol.for("brr.client.ToolTipStore");
+export const TOOL_TIPS: ServiceIdentifier<IToolTips> = Symbol.for("brr.client.ToolTips");
 export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
   "brr.client.SmartTrackStore",
 );
