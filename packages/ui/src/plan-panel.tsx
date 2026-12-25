@@ -1,5 +1,7 @@
 import {
   fillGridText,
+  OWN_SIZE_FILL_STUDS,
+  type TableFillPlate,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -451,12 +453,28 @@ function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
   return `${top.studs.studsWide} × ${top.studs.studsDeep} studs`;
 }
 
-const HOLD_TO_FILL = "Hold a baseplate";
-
-function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
-  if (held === null) return "Fill tables";
+function fillTablesText(
+  held: HeldItemView | null,
+  plate: TableFillPlate | null,
+  fillGridStuds: number,
+): string {
+  if (held === null) {
+    if (plate === null) return "Fill tables";
+    const grid = fillGridStuds === OWN_SIZE_FILL_STUDS ? "" : ` (${fillGridText(fillGridStuds)})`;
+    return `Fill tables with ${plate.label}${grid}`;
+  }
   if (held.tables === "loading") return "Loading…";
   return `Fill tables (${fillGridText(fillGridStuds)})`;
+}
+
+function fillTablesTitle(
+  held: HeldItemView | null,
+  plate: TableFillPlate | null,
+): string | undefined {
+  if (held !== null || plate === null) return undefined;
+  return plate.onTable
+    ? `Uses ${plate.label}, the baseplate these tables already use`
+    : `Uses ${plate.label}`;
 }
 
 function FillTablesButton({
@@ -470,16 +488,17 @@ function FillTablesButton({
   readonly fillGridStuds: number;
   readonly tables: number;
 }) {
-  const ready = held?.tables === "ready";
+  const plate = held === null ? editor.tableFillPlate() : null;
+  const ready = held === null ? plate !== null : held.tables === "ready";
   return (
     <button
       type="button"
       data-action="fill-tables"
       disabled={!ready || tables === 0}
-      title={held === null ? HOLD_TO_FILL : undefined}
+      title={fillTablesTitle(held, plate)}
       onClick={(event) => editor.fillTables(event.timeStamp)}
     >
-      {fillTablesText(held, fillGridStuds)}
+      {fillTablesText(held, plate, fillGridStuds)}
     </button>
   );
 }

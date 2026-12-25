@@ -280,7 +280,7 @@ it("counts no check not made yet as applying while the plan's rules haven't run,
   });
 });
 
-it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+it("greys out Fill tables with no tooltip when nothing is held and no baseplate is available, and enables it once one is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -289,7 +289,7 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
   renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
 
   expect({ empty, holding: fillTables() }).toEqual({
-    empty: { disabled: true, tooltip: "Hold a baseplate" },
+    empty: { disabled: true, tooltip: "" },
     holding: { disabled: false, tooltip: "" },
   });
 });

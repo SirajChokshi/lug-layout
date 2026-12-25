@@ -946,6 +946,85 @@ export interface RefusedClick {
   readonly overlapped?: PlacedModelView;
 }
 
+export interface TableFillPlate {
+  readonly item: string;
+  readonly label: string;
+  readonly onTable: boolean;
+}
+
+interface LibraryBaseplate {
+  readonly refId: number;
+  readonly ref: string;
+  readonly wide: number;
+  readonly deep: number;
+  readonly color: number | null;
+}
+
+type TableRect = {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+};
+
+const FILL_TURNS: ReadonlyArray<0 | 1> = [0, 1];
+
+function coveredStuds(
+  plate: LibraryBaseplate,
+  tables: ReadonlyArray<TableRect>,
+  rot: 0 | 1,
+): number {
+  const pitchWide = rot === 0 ? plate.wide : plate.deep;
+  const pitchDeep = rot === 0 ? plate.deep : plate.wide;
+  let covered = 0;
+  for (const table of tables) {
+    const wide = Math.floor((table.maxX - table.minX) / STUD_LDU);
+    const deep = Math.floor((table.maxZ - table.minZ) / STUD_LDU);
+    covered +=
+      Math.floor(wide / pitchWide) * Math.floor(deep / pitchDeep) * plate.wide * plate.deep;
+  }
+  return covered;
+}
+
+function bestLibraryBaseplate(
+  plates: ReadonlyArray<LibraryBaseplate>,
+  tables: ReadonlyArray<TableRect>,
+): TableFillChoice | null {
+  const offered = new Map<number, number>();
+  for (const plate of plates) {
+    if (plate.color !== null) offered.set(plate.color, (offered.get(plate.color) ?? 0) + 1);
+  }
+  let common: number | null = null;
+  for (const [color, count] of offered) {
+    if (common === null || count > (offered.get(common) ?? 0)) common = color;
+  }
+  let best: LibraryBaseplate | null = null;
+  let bestTurn: 0 | 1 = 0;
+  let bestCover = -1;
+  for (const plate of plates) {
+    if (plate.wide <= 0 || plate.deep <= 0) continue;
+    for (const turn of FILL_TURNS) {
+      const cover = coveredStuds(plate, tables, turn);
+      const larger = best !== null && plate.wide * plate.deep > best.wide * best.deep;
+      if (cover > bestCover || (cover === bestCover && larger)) {
+        best = plate;
+        bestTurn = turn;
+        bestCover = cover;
+      }
+    }
+  }
+  if (best === null) return null;
+  const chosen = best;
+  const inCommon = plates.find((plate) => plate.ref === chosen.ref && plate.color === common);
+  return { refId: (inCommon ?? chosen).refId, rot: bestTurn, onTable: false };
+}
+
+interface TableFillChoice {
+  readonly refId: number;
+  readonly rot: number;
+  readonly onTable: boolean;
+}
+
 export interface FillResult {
   readonly item: string;
   readonly placed: number;
@@ -1238,6 +1317,7 @@ export interface EditorSnapshot
   readonly tableStoppedAt: number | null;
   readonly armedTable: ArmedTableView | null;
   readonly fillGridStuds: number;
+  readonly fillPlateLoads: number;
   readonly fillDraft: FillView | null;
   readonly lastFill: FillResult | null;
   readonly labels: ReadonlyArray<LabelView>;
@@ -1438,6 +1518,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   finishNote(): void;
   cycleFillGrid(): void;
   fillTables(eventTimeMs: number): void;
+  tableFillPlate(): TableFillPlate | null;
   clearRulers(): void;
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
@@ -3972,6 +4053,7 @@ export class Editor implements IEditor, IEditedWorld {
     armedTable: null,
     noteTool: null,
     fillGridStuds: DEFAULT_FILL_GRID_STUDS,
+    fillPlateLoads: 0,
     fillDraft: null,
     lastFill: null,
     labels: [],
@@ -4126,6 +4208,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly refillTiles = new RefillTiles();
   private readonly refillPlateCache = new WeakMap<Placeable, RefillPlates>();
   private readonly refillLoads = new WeakMap<Placeable, "loading" | "settled">();
+  private tableFillLoading = false;
+  private borrowingFillPlate = false;
   private refillPending = false;
   private refillAwaited = false;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
@@ -13369,10 +13453,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   fillTables(eventTimeMs: number): void {
+    if (this.nothingHeld()) {
+      this.fillTablesUnheld(eventTimeMs);
+      return;
+    }
     const fill = this.fillTool;
     const placeable = this.active;
     const planId = this.plans.activePlanId();
-    if (!fill || !placeable || this.state.readOnly || this.state.mode !== "place") return;
+    if (!fill || !placeable || this.state.readOnly) return;
+    if (this.state.mode !== "place" && !this.borrowingFillPlate) return;
     if (planId === null || fill.drafting) return;
     const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
     const plates = this.tablePlates(placeable);
@@ -13406,6 +13495,177 @@ export class Editor implements IEditor, IEditedWorld {
       add(refId, placeable, importedSha256(placeable.id) === null ? 4 : 2);
     }
     return plates;
+  }
+
+  private nothingHeld(): boolean {
+    return (
+      this.active === null &&
+      (this.state.activeItem === null || this.state.mode === "track") &&
+      this.gesture === null &&
+      !this.playView
+    );
+  }
+
+  tableFillPlate(): TableFillPlate | null {
+    if (!this.nothingHeld()) return null;
+    const choice = this.tableFillChoice();
+    if (choice === null) return null;
+    const id = this.catalog.itemIds()[choice.refId];
+    if (id === undefined) return null;
+    const placeable = this.catalog.placeables()[choice.refId] ?? null;
+    const view = this.catalog.itemView(id);
+    return {
+      item: id,
+      label: placeable?.label ?? view?.label ?? id,
+      onTable: choice.onTable,
+    };
+  }
+
+  private fillTablesUnheld(eventTimeMs: number): void {
+    const fill = this.fillTool;
+    const planId = this.plans.activePlanId();
+    const choice = this.tableFillChoice();
+    if (!fill || choice === null || planId === null || this.state.readOnly || fill.drafting) return;
+    const placeable = this.catalog.placeables()[choice.refId] ?? null;
+    if (placeable === null || !this.connectorTables.loaded(placeable)) {
+      this.loadTableFillPlate(choice.refId, eventTimeMs);
+      return;
+    }
+    const heldRot = this.ghostRot;
+    this.active = placeable;
+    this.activeRefId = choice.refId;
+    this.ghostRot = choice.rot;
+    this.borrowingFillPlate = true;
+    try {
+      this.fillTables(eventTimeMs);
+    } finally {
+      this.borrowingFillPlate = false;
+      this.active = null;
+      this.activeRefId = -1;
+      this.ghostRot = heldRot;
+    }
+  }
+
+  private loadTableFillPlate(refId: number, eventTimeMs: number): void {
+    if (this.tableFillLoading) return;
+    this.tableFillLoading = true;
+    const history = this.history;
+    const planId = this.plans.activePlanId();
+    this.update({ fillPlateLoads: this.state.fillPlateLoads + 1 });
+    void this.catalog
+      .load(refId)
+      .then((placeable) => this.connectorTables.load(placeable))
+      .then(
+        () => {
+          this.tableFillLoading = false;
+          this.update({ fillPlateLoads: this.state.fillPlateLoads + 1 });
+          if (
+            this.history === history &&
+            this.plans.activePlanId() === planId &&
+            this.nothingHeld()
+          ) {
+            this.fillTablesUnheld(eventTimeMs);
+          }
+        },
+        (error: unknown) => {
+          this.tableFillLoading = false;
+          const id = this.catalog.itemIds()[refId] ?? "";
+          this.update({
+            fillPlateLoads: this.state.fillPlateLoads + 1,
+            catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
+          });
+        },
+      );
+  }
+
+  private tableFillChoice(): TableFillChoice | null {
+    const planId = this.plans.activePlanId();
+    const tables = planId === null ? [] : this.plans.regionView(planId).tables;
+    const library = this.libraryBaseplates();
+    const onTables = this.commonGroundPlate(
+      library,
+      tables.map((top) => top.surface),
+    );
+    if (onTables) return onTables;
+    const inWorld = this.commonGroundPlate(library, null);
+    if (inWorld) return inWorld;
+    return bestLibraryBaseplate(
+      library.plates,
+      tables.map((top) => top.surface),
+    );
+  }
+
+  private libraryBaseplates(): {
+    readonly plates: ReadonlyArray<LibraryBaseplate>;
+    readonly smallest: number;
+    readonly roads: ReadonlySet<string>;
+  } {
+    const plates: LibraryBaseplate[] = [];
+    const roads = new Set<string>();
+    let smallest = Number.POSITIVE_INFINITY;
+    const ids = this.catalog.itemIds();
+    const refs = this.catalog.refs();
+    for (let refId = 0; refId < ids.length; refId++) {
+      const view = this.catalog.itemView(ids[refId] ?? "");
+      if (view?.kind === "road-plate") roads.add(refs[refId] ?? "");
+      if (view?.kind !== "baseplate") continue;
+      smallest = Math.min(smallest, view.studsWide, view.studsDeep);
+      plates.push({
+        refId,
+        ref: refs[refId] ?? "",
+        wide: view.studsWide,
+        deep: view.studsDeep,
+        color: view.color?.code ?? null,
+      });
+    }
+    return { plates, smallest, roads };
+  }
+
+  private isRoadPlate(placeable: Placeable, roads: ReadonlySet<string>): boolean {
+    if (placeable.kind === "road-plate") return true;
+    const part = this.catalog.parts()[placeable.partTransforms.partIndex[0] ?? -1];
+    return part !== undefined && roads.has(part.id);
+  }
+
+  private commonGroundPlate(
+    library: { readonly smallest: number; readonly roads: ReadonlySet<string> },
+    tables: ReadonlyArray<TableRect> | null,
+  ): TableFillChoice | null {
+    const counts = new Map<number, { count: number; area: number; rot: number }>();
+    for (const model of this.placed.models()) {
+      const { placeable, handle, box } = model;
+      const { cells } = placeable;
+      if (
+        handle.yPlates !== RESTS_ON_TABLE_Y_PLATES ||
+        placeable.parts.count !== 1 ||
+        this.isRoadPlate(placeable, library.roads) ||
+        cells.heightPlates > THINNEST_PLATES ||
+        cells.footprintCells === 0 ||
+        cells.flatCells !== cells.footprintCells ||
+        Math.min(cells.width, cells.depth) < library.smallest
+      ) {
+        continue;
+      }
+      if (tables !== null) {
+        const x = (box.minX + box.maxX) / 2;
+        const z = (box.minZ + box.maxZ) / 2;
+        if (!tables.some((t) => x >= t.minX && x < t.maxX && z >= t.minZ && z < t.maxZ)) continue;
+      }
+      const seen = counts.get(handle.refId);
+      if (seen) seen.count++;
+      else counts.set(handle.refId, { count: 1, area: cells.footprintCells, rot: handle.rot });
+    }
+    let best: TableFillChoice | null = null;
+    let bestCount = 0;
+    let bestArea = 0;
+    for (const [refId, seen] of counts) {
+      if (seen.count > bestCount || (seen.count === bestCount && seen.area > bestArea)) {
+        best = { refId, rot: seen.rot, onTable: tables !== null };
+        bestCount = seen.count;
+        bestArea = seen.area;
+      }
+    }
+    return best;
   }
 
   private fillDragStart(ndcX: number, ndcY: number): boolean {
@@ -13720,7 +13980,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.dropping = true;
     try {
       const edit = this.history.commit("fill", requests);
-      this.show(edit, eventTimeMs, undefined, undefined, extra);
+      const used = this.borrowingFillPlate ? (this.active?.id ?? null) : this.state.activeItem;
+      this.show(edit, eventTimeMs, undefined, used, extra);
     } finally {
       this.dropping = false;
     }
