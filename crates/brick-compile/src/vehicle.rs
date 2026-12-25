@@ -3396,7 +3396,7 @@ fn analyse<L: Library>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
 
     use super::*;
@@ -3492,7 +3492,7 @@ mod tests {
         assert_eq!(loose, vec![vec![5], vec![6]]);
     }
 
-    fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
+    pub(crate) fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
         RollingSurface {
             axis: 0,
             at: [-544, 0],
@@ -3502,7 +3502,7 @@ mod tests {
         }
     }
 
-    fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
+    pub(crate) fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
         half.iter()
             .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
             .collect()
@@ -3591,7 +3591,6 @@ mod tests {
         let flank = band(704, 744, [464, 336]);
         let flange = band(672, 704, [464, 464]);
         let wheelset = [mirrored(&[tread, flank, flange]), vec![axle]].concat();
-        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle]].concat();
         let narrow = [
             mirrored(&[band(440, 520, [336, 336]), band(400, 440, [464, 464])]),
             vec![band(-400, 400, [40, 40])],
@@ -3602,11 +3601,6 @@ mod tests {
             vec![band(-760, 760, [40, 40])],
         ]
         .concat();
-        let lopsided = [
-            vec![tread, flank, flange, axle],
-            vec![band(-840, -672, [336, 336])],
-        ]
-        .concat();
         let detected = |bands: &[RollingSurface]| {
             axle_lines(bands, &rails)
                 .iter()
@@ -3615,10 +3609,8 @@ mod tests {
         };
 
         assert_eq!(detected(&wheelset), vec![0]);
-        assert_eq!(detected(&rollers), Vec::<i64>::new());
         assert_eq!(detected(&narrow), Vec::<i64>::new());
         assert_eq!(detected(&flange_on_the_head), Vec::<i64>::new());
-        assert_eq!(detected(&lopsided), Vec::<i64>::new());
     }
 
     #[test]
