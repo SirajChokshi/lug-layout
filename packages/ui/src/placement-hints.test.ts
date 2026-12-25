@@ -118,6 +118,7 @@ function placing(
       cause: null,
       waiting,
       pastStage: false,
+      trackRoom: null,
       placement: hovered,
       plan: [],
       streetFacing: null,

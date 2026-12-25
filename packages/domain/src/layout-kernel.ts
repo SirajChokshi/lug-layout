@@ -19,7 +19,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 54;
+export const LAYOUT_PROTOCOL = 55;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -689,6 +689,18 @@ export interface KernelPlanOutline {
 export const PLAN_ASK_FINDINGS = 0;
 export const PLAN_ASK_SEAMS = 1;
 export const PLAN_ASK_REACH = 2;
+export const PLAN_ASK_ONE_TABLE = 3;
+export const PLAN_ROOM_UNPLANNED = 0;
+export const PLAN_ROOM_FITS = 1;
+export const PLAN_ROOM_OFF_HERE = 2;
+export const PLAN_ROOM_TURNED = 3;
+export const PLAN_ROOM_TOO_BIG = 4;
+export const PLAN_ROOM_WIDE = 0;
+export const PLAN_ROOM_DEEP = 1;
+export const PLAN_ROOM_TABLE_WIDE = 2;
+export const PLAN_ROOM_TABLE_DEEP = 3;
+export const PLAN_ROOM_FLOATS = 4;
+export const PLAN_ROOM_BRANCHING = 2 + PLAN_ROOM_FLOATS * 2;
 export const PLAN_ASK_PLACE = 4;
 export const PLAN_PLACE_ON_TABLE = 1;
 export const PLAN_PLACE_OVER_OBSTACLE = 2;
@@ -810,6 +822,7 @@ export interface LayoutExports {
   readonly brr_layout_track_descent: Call;
   readonly brr_layout_track_cut_in: Call;
   readonly brr_layout_track_beside: Call;
+  readonly brr_layout_track_room: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -986,6 +999,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_descent",
   "brr_layout_track_cut_in",
   "brr_layout_track_beside",
+  "brr_layout_track_room",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1186,6 +1200,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_descent: take("brr_layout_track_descent"),
     brr_layout_track_cut_in: take("brr_layout_track_cut_in"),
     brr_layout_track_beside: take("brr_layout_track_beside"),
+    brr_layout_track_room: take("brr_layout_track_room"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -2253,6 +2268,8 @@ export class LayoutKernel {
   private readonly planCursor = new Int32Array(4);
   private planFound = new Int32Array(8);
   trackPlanWords: Uint32Array = new Uint32Array(0);
+  private readonly planRoomBits = new Uint32Array(2);
+  private readonly planRoomValue = new Float64Array(this.planRoomBits.buffer);
   trackPlanFloats: Float64Array = new Float64Array(0);
   trackPlanPieceWord = 0;
   trackPlanPieceFloat = 0;
@@ -3018,6 +3035,32 @@ export class LayoutKernel {
       });
     }
     return sites;
+  }
+
+  trackRoomRun(turnable: boolean): Int32Array {
+    const cursor = this.planCursor;
+    const count = this.exports.brr_layout_track_room(
+      cursor[2] ?? 0,
+      cursor[3] ?? 0,
+      turnable ? 1 : 0,
+    );
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    if (this.planFound.length < count) this.planFound = new Int32Array(count * 2);
+    const ints = this.memoryInts();
+    for (let k = 0; k < count; k++) this.planFound[k] = ints[out + k] ?? 0;
+    return this.planFound;
+  }
+
+  trackPlanRoom(pieces: number, sizes: Float64Array): void {
+    const words = this.planFound;
+    const bits = this.planRoomBits;
+    for (let k = 0; k < PLAN_ROOM_FLOATS; k++) {
+      const at = pieces + 2 + k * 2;
+      bits[0] = (words[at] ?? 0) >>> 0;
+      bits[1] = (words[at + 1] ?? 0) >>> 0;
+      sizes[k] = this.planRoomValue[0] ?? Number.NaN;
+    }
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {

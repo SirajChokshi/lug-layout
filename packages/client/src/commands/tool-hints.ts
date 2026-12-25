@@ -13,6 +13,8 @@ import type {
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
+import type { TrackRoom } from "../edit/track-drawing.ts";
+import { trackRoomText, trackRoomWarns } from "../edit/track-room-text.ts";
 import {
   replacedKindsOf,
   type TrackPieceView,
@@ -405,15 +407,24 @@ function cautioned(shown: Omit<HintView, "hints">, warning: string): Omit<HintVi
   };
 }
 
-type TableFitCounts = Pick<TrackView, "overhangs" | "seams">;
+type TableFitCounts = Pick<TrackView, "overhangs" | "seams" | "room">;
+
+function withRoom(shown: Omit<HintView, "hints">, room: TrackRoom | null): Omit<HintView, "hints"> {
+  if (room === null) return shown;
+  const text = trackRoomText(room);
+  if (text === null) return shown;
+  return trackRoomWarns(room) ? cautioned(shown, text) : noted(shown, text);
+}
 
 function withTableFit(
   shown: Omit<HintView, "hints">,
-  { overhangs, seams }: TableFitCounts,
+  { overhangs, seams, room }: TableFitCounts,
 ): Omit<HintView, "hints"> {
   const overhanging =
     overhangs === 0 ? shown : cautioned(shown, `${pieces(overhangs)} would overhang the tables`);
-  return seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  const seamed =
+    seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  return withRoom(seamed, room);
 }
 
 function withHangs(shown: Omit<HintView, "hints">, hangs: number): Omit<HintView, "hints"> {
@@ -800,7 +811,7 @@ function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
         title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
         detail: notes.length > 0 ? notes.join("; ") : null,
       },
-      track,
+      held.onLaid ? { overhangs: track.overhangs, seams: track.seams, room: null } : track,
     ),
     blocked || held.onLaid ? 0 : held.hangs,
   );
