@@ -714,7 +714,7 @@ function TableLibrary({
   const region = plans.plans().find((plan) => plan.id === planId);
   const counts = region ? placedTableCounts(region) : null;
   return (
-    <section className="plan-section" aria-label="Table library">
+    <section className="plan-section" aria-label="Table library" onChange={() => setProblem(null)}>
       <h3>Table library</h3>
       {plans.tableTypes().map((type) => {
         const placed = counts ? (counts.get(type.id) ?? 0) : null;
@@ -741,15 +741,14 @@ function TableLibrary({
                   event.target.value !== type.color && update({ color: event.target.value })
                 }
               />
-              <input
-                key={type.name}
+              <CommitInput
+                type="text"
                 className="table-type-name"
                 name={field("name")}
-                aria-label="Table type name"
-                defaultValue={type.name}
-                onBlur={(event) =>
-                  event.target.value !== type.name && update({ name: event.target.value })
-                }
+                ariaLabel="Table type name"
+                value={type.name}
+                parse={namedText}
+                onCommit={(name) => update({ name })}
               />
               <button
                 type="button"
@@ -980,7 +979,17 @@ function VenueEditors({
         title="Rooms"
         noun="Room"
         nouns="rooms"
-        newItem={(name) => ({ name, rect: { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm } })}
+        newItem={(name) => ({
+          name,
+          rect:
+            rooms.length === 0
+              ? { x: 0, z: 0, width: roomWidthMm, depth: roomDepthMm }
+              : {
+                  ...DEFAULT_ROOM_MM,
+                  x: Math.max(...rooms.map(({ rect }) => rect.x + rect.width)),
+                  z: 0,
+                },
+        })}
       />
       <VenueSection
         plan={plan}
@@ -1437,7 +1446,7 @@ function MarkedEndRow({
     <li data-marked-end={mark.kind} data-stale={mark.stale}>
       <span>
         {what} at {studPointText(mark.x, mark.z)}
-        {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
+        {mark.stale ? ": no open track end is there now, so the mark doesn't apply" : ""}
       </span>
       <span className="plan-end-actions">
         <MarkButton action={`mark-end-${other}`} onMark={() => plans.markEnd(plan.id, mark, other)}>
@@ -1714,8 +1723,8 @@ function PlanChecks({
   const show: ShowPlacements = (placements) => {
     hold();
     editor.selectPlacements(placements);
-    const selection = editor.snapshot().selection;
-    if (selection) camera.focus(boxInContext(selection.box));
+    const box = editor.placementsBox(placements);
+    if (box) camera.focus(boxInContext(box));
   };
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);

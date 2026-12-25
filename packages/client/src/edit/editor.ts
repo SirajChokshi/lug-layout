@@ -10915,7 +10915,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdItem(null);
     const members = this.placementMembers(keys);
     this.select(members);
-    this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
+    this.reportLeftOut(
+      members.filter((member) => this.onShownLockedLayer(member)).length,
+      members,
+      members.filter((member) => this.onHiddenLayer(member)).length,
+    );
   }
 
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null {
@@ -11006,6 +11010,11 @@ export class Editor implements IEditor, IEditedWorld {
     return copies;
   }
 
+  private onHiddenLayer(member: SelectionMember): boolean {
+    const layer = this.memberLayer(member);
+    return layer !== null && this.layers.table().isHidden(layer);
+  }
+
   private onShownLockedLayer(member: SelectionMember): boolean {
     const layer = this.memberLayer(member);
     if (layer === null) return false;
@@ -11013,11 +11022,12 @@ export class Editor implements IEditor, IEditedWorld {
     return layers.isLocked(layer) && !layers.isHidden(layer);
   }
 
-  private reportLeftOut(locked: number, chosen: ReadonlyArray<SelectionMember>): void {
+  private reportLeftOut(locked: number, chosen: ReadonlyArray<SelectionMember>, hidden = 0): void {
     const inBlockedGroups = chosen.filter(
       (member) => this.selectable(member) && !this.selection.has(member),
     ).length;
     const leftOut = [
+      ...(hidden > 0 ? [`${counted(hidden, "part", "parts")} on hidden layers left out.`] : []),
       ...(locked > 0 ? [`${counted(locked, "part", "parts")} on locked layers left out.`] : []),
       ...(inBlockedGroups > 0
         ? [
@@ -14026,6 +14036,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.copied = {
       models: this.modelMembers(this.selection.models).map((member) => ({
         ...member,
+        pose: this.poseWithBuilder(member.pose),
         model: null,
       })),
       pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
@@ -14231,7 +14242,17 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: GROUPING_REFUSED[action] });
       return;
     }
+    const unowned = change.value.groups.flatMap((id) => {
+      const group = this.groupTable.group(id);
+      const builder = group?.owner === undefined ? undefined : this.roster.contributor(group.owner);
+      return group && builder ? [`${group.name} was ${builder.name}'s`] : [];
+    });
     this.show(this.history.regroup(change.value), eventTimeMs);
+    if (action === "ungroup" && unowned.length > 0) {
+      this.update({
+        selectionNote: `${unowned.join(", ")}. Set the owner again if the models still are.`,
+      });
+    }
   }
 
   labelSelection(patch: SelectionLabelPatch, eventTimeMs: number): void {
@@ -15877,6 +15898,11 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return null;
+  }
+
+  private poseWithBuilder(pose: TaggedPose): TaggedPose {
+    const owner = builderOf(pose.owner, pose.group, this.groupTable);
+    return owner === null ? pose : { ...pose, owner };
   }
 
   private modelMembers(chosen: ReadonlyArray<PlacedModel>): ReadonlyArray<ModelMember> {

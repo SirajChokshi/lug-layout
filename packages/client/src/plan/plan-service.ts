@@ -1127,19 +1127,23 @@ export class PlanService implements IPlanService {
   updatePlan(planId: string, patch: PlanPatch): void {
     this.editRegion(
       planId,
-      (plan) => ({
-        ...plan,
-        name: patch.name ?? plan.name,
-        originChunkX: patch.originChunkX ?? plan.originChunkX,
-        originChunkZ: patch.originChunkZ ?? plan.originChunkZ,
-        maxOverhangMm: patch.maxOverhangMm ?? plan.maxOverhangMm,
-        maxReachMm: patch.maxReachMm ?? plan.maxReachMm,
-        footprint: {
-          ...plan.footprint,
-          roomWidthMm: patch.roomWidthMm ?? plan.footprint.roomWidthMm,
-          roomDepthMm: patch.roomDepthMm ?? plan.footprint.roomDepthMm,
-        },
-      }),
+      (plan) =>
+        regionAroundEach(
+          {
+            ...plan,
+            name: patch.name ?? plan.name,
+            originChunkX: patch.originChunkX ?? plan.originChunkX,
+            originChunkZ: patch.originChunkZ ?? plan.originChunkZ,
+            maxOverhangMm: patch.maxOverhangMm ?? plan.maxOverhangMm,
+            maxReachMm: patch.maxReachMm ?? plan.maxReachMm,
+            footprint: {
+              ...plan.footprint,
+              roomWidthMm: patch.roomWidthMm ?? plan.footprint.roomWidthMm,
+              roomDepthMm: patch.roomDepthMm ?? plan.footprint.roomDepthMm,
+            },
+          },
+          "rooms",
+        ),
       !onlyName(patch),
     );
   }

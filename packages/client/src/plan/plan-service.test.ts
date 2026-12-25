@@ -505,6 +505,44 @@ it("adds each new table the size of the last, beside it in the room and clear of
   });
 });
 
+it("keeps a plan as large as its rooms when a smaller width is typed, and adds a table clear of an aisle", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Two rooms",
+    roomWidthMm: 6400,
+    roomDepthMm: 1600,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["Hall", 0],
+    ["Annex", 3200],
+  ] as const) {
+    plans.addVenueItem(planId, "rooms", { name, rect: { x, z: 0, width: 3200, depth: 1600 } });
+  }
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1600, depth: 800 },
+    heightMm: 800,
+  });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Aisle 1",
+    rect: { x: 1600, z: 0, width: 800, depth: 1600 },
+    side: "crew",
+  });
+  plans.updatePlan(planId, { roomWidthMm: 3200, roomDepthMm: 800 });
+  plans.addNextTable(planId);
+  const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
+
+  expect({
+    size: [footprint?.roomWidthMm, footprint?.roomDepthMm],
+    added: footprint?.tables.at(-1)?.rect,
+  }).toEqual({
+    size: [6400, 1600],
+    added: { x: 0, z: 800, width: 1600, depth: 800 },
+  });
+});
+
 it("adds no table when every free spot on a plan's room rectangles is taken, rather than one outside their walls", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
