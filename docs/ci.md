@@ -42,13 +42,13 @@ Every part restores the Rust cache `v0-rust-verify-…` and none saves it, becau
 
 ## What waits for `main`
 
-Nothing waits for `main` once a landing group's run has passed. Whatever files the group changes, a push to `land-group/…` runs every command the `verify`, `client-tests`, `e2e`, `held-out`, `library-connectors`, `library-bake`, `compile-parity` and `track-geometry-parity` jobs of `ci.yml` run on a push to `main`, with every scope flag on as that push has them (`changeBetween` in `git.ts` asks `tools/asset-pipeline/src/run-scope` with no file list, as `ci.yml` does), and `leftToMain` in `steps.ts` is empty for it whatever the change. `steps.test.ts` reads `ci.yml` and fails when a command of one of those jobs is in no lane, when a shard is missing or dealt twice, or when a scope leaves a check to `main`.
+Nothing waits for `main` once a landing group's run has passed. Whatever files the group changes, a push to `land-group/…` runs every command the `verify`, `client-tests`, `e2e`, `held-out`, `library-connectors`, `library-bake`, `compile-parity` and `track-geometry-parity` jobs of `ci.yml` run on a push to `main`, with every scope flag on as that push has them (`changeBetween` in `git.ts` asks `tools/asset-pipeline/src/run-scope` with no file list, as `ci.yml` does), and `leftToMain` in `steps.ts` is empty for it whatever the change. The two builds in `BUILT_BY_INPUTS`, the engine modules and the `library-connectors` binary, are the exception: the `inputs` job makes them from the same sources, and every lane that waits for it restores them. `steps.test.ts` reads `ci.yml` and fails when any other command of one of those jobs is in no lane, when a shard is missing or dealt twice, or when a scope leaves a check to `main`.
 
 | Lane | Runs | `ci.yml` job |
 | --- | --- | --- |
 | `lint`, `rust-lints`, `rust-compiler`, `rust-crates`, `prove`, `pipeline`, `build` | as for any change, with `check:infra`, `starter-inputs verify` and `shadow-library:check` always | `verify` |
 | `wire-corpus` | the wire corpus and `pnpm test:wasm` | `verify` (`wasm`) |
-| `parity` | `part-faces-parity`, `pnpm pins-parity` | `verify` |
+| `parity` | `part-faces-parity`, `pnpm pins-parity`, the wheelset rides parity | `verify`, `library-bake` |
 | `models` | `test:bundle-models`, `bench:plan-sync probe` | `verify` (`code`) |
 | `all-packages` | every package's tests but the client's | `verify` (`tests`) |
 | `all-client` 1 to 12 | the whole client suite, by `TEST_SHARD` | `client-tests` |
@@ -56,10 +56,10 @@ Nothing waits for `main` once a landing group's run has passed. Whatever files t
 | `bake-drive` | `pnpm turbo run e2e:library-bake` | `e2e` (shard 2) |
 | `held-out-builds`, `held-out-trains` | `HELD_OUT_PART` of the held-out run | `held-out` |
 | `connector-records`, `connector-end-faces`, `connector-seats` | `library-connectors --check --only` its phases, the shadow patches, `pnpm glyph-parity` | `library-connectors` |
-| `library-bake` | `library-bake --check` and the wheelset rides parity | `library-bake` |
+| `library-bake` | `library-bake --check` | `library-bake` |
 | `compile-parity` 1 to 6, `track-parity` 1 to 6 | the sweeps, by `--shard "$LANE_SHARD"` | `compile-parity`, `track-geometry-parity` |
 
-A lane's matrix flags give it what the job sets up: `rust` the toolchain and `main`'s Rust cache, `bake` the pinned library bake, `vulkan` lavapipe, `catalog` the `.cache/catalog` entry `main` saved under that key prefix, `records` the checked connector records and `heldOut` the held-out corpus. The last three are restores of caches only `main` saves, and the commands download or compute what a miss leaves out. A group's run never reuses `main`'s recorded pass of a WASM parity sweep; it runs the sweep.
+A lane's matrix flags give it what its commands need: `rust` the toolchain and `main`'s Rust cache, only where a command runs cargo, `bake` the pinned library bake, `vulkan` lavapipe, `catalog` the `.cache/catalog` entry `main` saved under that key prefix, `records` the checked connector records and `heldOut` the held-out corpus. The last three are restores of caches only `main` saves, and the commands download or compute what a miss leaves out. A group's run never reuses `main`'s recorded pass of a WASM parity sweep; it runs the sweep.
 
 A pull request's own `check` is unchanged: it runs the `lint` lane and the commit rules, and its log lists what it left to the group's run and, as a narrow plan would, to `main`. `pnpm verify` on your own machine plans narrowly too: the client tests the files reach, the tests of the packages they reach, and the core browser tests with any spec they edit.
 

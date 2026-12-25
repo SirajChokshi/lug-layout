@@ -53,18 +53,18 @@ const LANES = {
   prove: { early: true, rust: true, kani: true },
   pipeline: {},
   "all-packages": { rust: true },
-  "all-client": { shards: 12, rust: true },
-  "all-browser": { shards: 24, rust: true, bake: true, vulkan: true },
-  "bake-drive": { rust: true, bake: true, vulkan: true },
-  parity: { rust: true },
-  models: { rust: true },
-  "held-out-builds": { rust: true, bake: true, heldOut: true },
-  "held-out-trains": { rust: true, bake: true, heldOut: true },
+  "all-client": { shards: 12 },
+  "all-browser": { shards: 24, bake: true, vulkan: true },
+  "bake-drive": { bake: true, vulkan: true },
+  parity: { rust: true, bake: true },
+  models: {},
+  "held-out-builds": { bake: true, heldOut: true },
+  "held-out-trains": { bake: true, heldOut: true },
   "connector-records": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
   "connector-end-faces": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
   "connector-seats": { early: true, rust: true, catalog: CONNECTOR_CATALOG, records: true },
   "library-bake": { early: true, rust: true, catalog: BAKE_CATALOG },
-  "compile-parity": { shards: 6, rust: true, bake: true, catalog: BAKE_CATALOG },
+  "compile-parity": { shards: 6, bake: true, catalog: BAKE_CATALOG },
   "track-parity": { shards: 6, rust: true, bake: true, catalog: BAKE_CATALOG },
 } satisfies Readonly<Record<string, LaneSetup>>;
 
@@ -168,11 +168,15 @@ const whole =
   (when: (scope: Scope) => boolean) =>
   (change: Change): boolean =>
     change.whole && when(change.scope);
-const ENGINE_MODULES = "pnpm --filter @brr/engine-wasm build";
 const LDRAW_LIBRARY = "pnpm --filter @brr/asset-pipeline ldraw-library check";
 const CONNECTOR_SURVEY = "pnpm --filter @brr/asset-pipeline library-connectors --check --only";
 const HELD_OUT = "HELD_OUT_SEED= HELD_OUT_SWEEP= pnpm --filter @brr/e2e held-out";
 const LANE_SHARD = '--shard "$LANE_SHARD"';
+
+export const BUILT_BY_INPUTS: ReadonlyArray<string> = [
+  "pnpm --filter @brr/engine-wasm build",
+  "cargo build --release -p brick-compile-cli --bin library-connectors",
+];
 
 export function e2eSpecs(
   files: ReadonlyArray<string>,
@@ -368,12 +372,6 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: narrow(code),
   },
   {
-    id: "connector-extractor",
-    lane: "all-packages",
-    command: "cargo build --release -p brick-compile-cli --bin library-connectors",
-    when: whole((scope) => scope.code),
-  },
-  {
     id: "every-package-test",
     lane: "all-packages",
     command: "pnpm turbo run test --concurrency=1 --filter=!@brr/client",
@@ -453,13 +451,13 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   {
     id: "held-out-builds",
     lane: "held-out-builds",
-    command: `${ENGINE_MODULES} && HELD_OUT_PART=builds ${HELD_OUT}`,
+    command: `HELD_OUT_PART=builds ${HELD_OUT}`,
     when: whole((scope) => scope.e2e),
   },
   {
     id: "held-out-trains",
     lane: "held-out-trains",
-    command: `${ENGINE_MODULES} && HELD_OUT_PART=trains ${HELD_OUT}`,
+    command: `HELD_OUT_PART=trains ${HELD_OUT}`,
     when: whole((scope) => scope.e2e),
   },
   {
@@ -500,20 +498,21 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   },
   {
     id: "wheelset-rides-parity",
-    lane: "library-bake",
-    command: `${ENGINE_MODULES} && cargo build --release -p brick-compile-cli --bin wheelset-rides && pnpm --filter @brr/e2e wheelset-rides-parity`,
+    lane: "parity",
+    command:
+      "cargo build --release -p brick-compile-cli --bin wheelset-rides && pnpm --filter @brr/e2e wheelset-rides-parity",
     when: whole((scope) => scope.libraryBake),
   },
   {
     id: "compile-parity",
     lane: "compile-parity",
-    command: `${LDRAW_LIBRARY} && ${ENGINE_MODULES} && pnpm --filter @brr/e2e library-bake-parity ${LANE_SHARD}`,
+    command: `${LDRAW_LIBRARY} && pnpm --filter @brr/e2e library-bake-parity ${LANE_SHARD}`,
     when: whole((scope) => scope.libraryBake),
   },
   {
     id: "track-geometry-parity",
     lane: "track-parity",
-    command: `${LDRAW_LIBRARY} && pnpm --filter @brr/asset-pipeline third-party-track restore && ${ENGINE_MODULES} && cargo build --release -p brick-compile-cli --bin track-geometry && pnpm --filter @brr/e2e track-geometry-parity ${LANE_SHARD}`,
+    command: `${LDRAW_LIBRARY} && pnpm --filter @brr/asset-pipeline third-party-track restore && cargo build --release -p brick-compile-cli --bin track-geometry && pnpm --filter @brr/e2e track-geometry-parity ${LANE_SHARD}`,
     when: whole((scope) => scope.libraryBake),
   },
 ];
@@ -527,7 +526,7 @@ const MAIN_ONLY: ReadonlyArray<MainOnlyCheck> = [
   {
     name: "tests of packages the change doesn't reach",
     when: (scope) => scope.code,
-    inGroup: ["connector-extractor", "every-package-test"],
+    inGroup: ["every-package-test"],
   },
   {
     name: "the other browser tests and the drive against the whole library bake",

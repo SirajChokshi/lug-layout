@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "./git.ts";
 import { parseScope, type Scope } from "./scope.ts";
 import {
+  BUILT_BY_INPUTS,
   e2eSpecs,
   everyScope,
   laneJobs,
@@ -38,6 +39,8 @@ const MAIN_JOBS = [
   "track-geometry-parity",
 ];
 const WORKFLOW = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+const TEST_LANE = readFileSync(join(REPO_ROOT, ".github/actions/test-lane/action.yml"), "utf8");
+const LANE_INPUTS = readFileSync(join(REPO_ROOT, ".github/actions/lane-inputs/action.yml"), "utf8");
 const CACHE_BOOKKEEPING = /^(?:echo "key=|cat \.cache\/wasm-parity-pass\/)/;
 
 function group(scope: Scope, files: ReadonlyArray<string> = []): Change {
@@ -182,8 +185,8 @@ describe("the steps a change needs", () => {
     expect(leftBy(checks, EVERYTHING, new Set(["one"]))).toEqual(["covered", "uncovered"]);
   });
 
-  it("run, in a landing group's run, every command each of main's jobs runs", () => {
-    const planned = groupCommands(EVERYTHING);
+  it("run, in a landing group's run, every command each of main's jobs runs, but the builds its inputs job already made", () => {
+    const planned = [...groupCommands(EVERYTHING), ...BUILT_BY_INPUTS];
     for (const job of MAIN_JOBS) {
       const commands = mainCommands(job);
       expect(commands.length).toBeGreaterThan(0);
@@ -191,6 +194,22 @@ describe("the steps a change needs", () => {
     }
     expect(mainCommands("verify")).toHaveLength(29);
     expect(mainCommands("library-connectors")).toHaveLength(5);
+  });
+
+  it("rebuild nothing the inputs job made, and restore it in every lane that waits for that job", () => {
+    const built = new Set(
+      laneJobs(group(EVERYTHING)).flatMap(({ early, lane }) => (early ? [] : [lane])),
+    );
+    const commands = stepsFor(group(EVERYTHING))
+      .filter(({ lane }) => lane !== null && built.has(lane))
+      .flatMap(({ command }) => command.split(" && "));
+    expect(commands.filter((command) => BUILT_BY_INPUTS.includes(command))).toEqual([]);
+    expect(TEST_LANE).toContain(
+      "run: pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
+    );
+    expect(LANE_INPUTS).toContain(
+      "tasks=(build shadow-library:check library-connectors:records library-connectors:extractor)",
+    );
   });
 
   it("deal every step of a landing group's run to a job, and the narrow tests to none", () => {
@@ -234,7 +253,7 @@ describe("the steps a change needs", () => {
     for (const lane of ["all-browser", "bake-drive"]) {
       expect(setup(lane)).toMatchObject({
         early: false,
-        rust: true,
+        rust: false,
         bake: true,
         vulkan: true,
       });
@@ -242,18 +261,16 @@ describe("the steps a change needs", () => {
     for (const lane of ["held-out-builds", "held-out-trains"]) {
       expect(setup(lane)).toMatchObject({
         early: false,
-        rust: true,
+        rust: false,
         bake: true,
         heldOut: true,
       });
     }
     for (const lane of ["compile-parity", "track-parity"]) {
-      expect(setup(lane)).toMatchObject({
-        rust: true,
-        bake: true,
-        catalog: "library-bake-inputs",
-      });
+      expect(setup(lane)).toMatchObject({ bake: true, catalog: "library-bake-inputs" });
     }
+    expect(setup("track-parity")).toMatchObject({ rust: true });
+    expect(setup("parity")).toMatchObject({ rust: true, bake: true });
     expect(setup("library-bake")).toMatchObject({ rust: true, catalog: "library-bake-inputs" });
     expect(setup("connector-seats")).toMatchObject({
       rust: true,
