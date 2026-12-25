@@ -13,7 +13,6 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
-  type PlanIssue,
   type IPlanService,
   type PlanIssue,
 } from "@brr/client";
