@@ -363,7 +363,7 @@ export class PlanSheetService implements IPlanSheetService {
     if (!region) throw new Error(`no plan ${planId}`);
     const view = plans.regionView(planId);
     const shapes = source.planSheetShapes();
-    const issues = plans.issues(planId);
+    const issues = this.issuesToPrint(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
     const marked = placementIssues(issues, placementKeyText);
     const rows = plans.placements();
@@ -444,7 +444,7 @@ export class PlanSheetService implements IPlanSheetService {
       placements,
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
-      verdict: this.verdictOf(planId, unchecked, [
+      verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
         ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
         ...shortfallProblems(shortfalls),
       ]),
@@ -453,15 +453,24 @@ export class PlanSheetService implements IPlanSheetService {
     };
   }
 
+  private issuesToPrint(planId: string): ReadonlyArray<PlanIssue> {
+    const issues = this.plans.issues(planId);
+    return this.plans.contents(planId)?.trainsBeingChecked === true
+      ? issues.filter((issue) => issue.rule !== "trainClearance" || issue.placements.length > 0)
+      : issues;
+  }
+
   private verdictOf(
     planId: string,
     unchecked: string | null,
+    statusLines: number,
     problems: ReadonlyArray<SheetProblem>,
   ): SheetVerdict {
     const plans = this.plans;
+    const tally = planTally(plans, planId);
     return {
       buildable: buildableAsPlanned(plans, planId),
-      issues: planTally(plans, planId),
+      issues: { ...tally, warnings: tally.warnings - statusLines },
       unmeasured: plans.unmeasuredCount(planId),
       waitingChecks: waitingChecks(plans.contents(planId)),
       notChecked: notMadeRows(plans.contents(planId)).map(notMadeText),
