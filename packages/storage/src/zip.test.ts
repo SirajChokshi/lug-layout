@@ -29,6 +29,18 @@ describe("zip", () => {
     expect(writeStoredZip(entries)).toEqual(archive);
   });
 
+  it("marks every name as UTF-8 in both of its headers, so other tools show accented letters", () => {
+    const name = "imports/駅.ldr";
+    const bytes = utf8.encode("0 Station\n");
+    const archive = writeStoredZip([{ name, bytes }]);
+    const view = new DataView(archive.buffer, archive.byteOffset);
+    const directory = 30 + utf8.encode(name).length + bytes.length;
+
+    expect([view.getUint16(6, true), view.getUint16(directory + 8, true)]).toEqual([
+      0x0800, 0x0800,
+    ]);
+  });
+
   it("reads an archive packed again by a tool that writes accented names in its own code page, and refuses one that calls such a name UTF-8", async () => {
     const name = "imports/H_userzeile.ldr";
     const bytes = utf8.encode("0 Row of houses\n");
