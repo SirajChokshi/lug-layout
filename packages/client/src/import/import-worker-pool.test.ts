@@ -1,6 +1,7 @@
 import type {
   FlushBakesRequest,
   ImportResult,
+  ImportWorkerBundleParts,
   ImportWorkerPlaced,
   ImportWorkerProgress,
   ImportWorkerRequest,
@@ -68,14 +69,15 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced | ImportWorkerProgress): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress> = {
-      protocol: IMPORT_PROTOCOL.name,
-      version: IMPORT_PROTOCOL.version,
-      id: 2_000,
-      replyTo: 0,
-      body,
-    };
+  notify(body: ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts): void {
+    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts> =
+      {
+        protocol: IMPORT_PROTOCOL.name,
+        version: IMPORT_PROTOCOL.version,
+        id: 2_000,
+        replyTo: 0,
+        body,
+      };
     this.dispatchEvent(new MessageEvent("message", { data: notice }));
   }
 
@@ -390,6 +392,23 @@ it("hands each import only the progress its own worker request posted, and none 
   primary().notify({ kind: "progress", ticket, resolved: 57, total: 57 });
 
   expect(heard).toEqual(["3 of 40", "12 of 57"]);
+});
+
+it("hands each import only the bundle parts its own worker request named, and none after its result", async () => {
+  const { pool, primary } = poolOfFakes();
+  const heard: Array<ReadonlyArray<string>> = [];
+  const running = pool.run(run, [], undefined, undefined, (partIds) => heard.push(partIds));
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const [request] = primary().imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  const { ticket } = request.body;
+  primary().notify({ kind: "bundleParts", ticket: ticket + 1, partIds: ["stale"] });
+  primary().notify({ kind: "bundleParts", ticket, partIds: ["a", "b"] });
+  primary().answer(request, imported(0));
+  await running;
+  primary().notify({ kind: "bundleParts", ticket, partIds: ["late"] });
+
+  expect(heard).toEqual([["a", "b"]]);
 });
 
 const thumbnailScene = { scene: {}, colors: [] } as unknown as Omit<ThumbnailRequest, "kind">;

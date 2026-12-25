@@ -48,7 +48,7 @@ export class SolveSamples {
   }
 
   quantileMs(quantile: number): number {
-    return this.at(quantile);
+    return this.sorted[Math.min(this.count - 1, Math.floor(quantile * this.count))] ?? 0;
   }
 
   longestMs(): number {
@@ -64,10 +64,6 @@ export class SolveSamples {
       sorted.copyWithin(evictedAt, evictedAt + 1, into);
       sorted[into - 1] = ms;
     }
-  }
-
-  private at(quantile: number): number {
-    return this.sorted[Math.min(this.count - 1, Math.floor(quantile * this.count))] ?? 0;
   }
 }
 
