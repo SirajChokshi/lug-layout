@@ -572,6 +572,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 occurrences: loose.occurrences,
             })
             .collect(),
+        damaged_lines: model.damaged_lines,
         file_colors: model
             .file_colours
             .into_iter()
