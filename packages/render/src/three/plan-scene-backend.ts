@@ -759,7 +759,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       const ghost = sprites[s];
       if (ghost) this.addSpriteMember(ghost.sprite, ghost.x, ghost.z, ghost.rot);
     }
-    if (model && parts) this.addPartMembers(model, parts);
+    if (model && parts)
+      this.addPartMembers(model, parts, this.heldGlyphs?.partColors ?? model.colorIndex);
     const count = this.memberCount;
     this.heldComplete = this.membersComplete && count > 0;
     if (!this.heldComplete) {
@@ -794,14 +795,19 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.memberCount = count + 1;
   }
 
-  private addPartMembers(model: ChunkInstances, parts: Uint8Array): void {
+  private addPartMembers(
+    model: ChunkInstances,
+    parts: Uint8Array,
+    colors: ArrayLike<number>,
+  ): void {
     const { matrices } = model;
     const affines = this.memberAffines;
     for (let i = 0; i < model.count; i++) {
       const mark = parts[i] ?? GHOST_PART_HIDDEN;
       if (mark === GHOST_PART_HIDDEN) continue;
       const part = model.partIndex[i] ?? 0;
-      const slot = this.partSlots[part];
+      const plain = mark === GHOST_PART_PLAIN ? this.laidGlyphSlot(part, colors[i] ?? 0) : null;
+      const slot = plain ?? this.partSlots[part];
       const outline = this.partOutlines[part];
       if (!slot || !outline) {
         this.membersComplete = false;
