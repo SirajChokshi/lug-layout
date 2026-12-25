@@ -39,7 +39,10 @@ function* gridSpots(floors: ReadonlyArray<LduRect>, size: TableSize): Generator<
   }
 }
 
-export function nextTableRect(region: PlanRegion): LduRect | null {
+export function nextTableRect(
+  region: PlanRegion,
+  first: Pick<MmRect, "width" | "depth"> = FIRST_TABLE_MM,
+): LduRect | null {
   const { tables, obstacles, aisles, rooms } = region.footprint;
   const tops = tables.map((table) => mmRectInWorld(region, table.rect));
   const blocked = [
@@ -56,7 +59,7 @@ export function nextTableRect(region: PlanRegion): LduRect | null {
   const last = tops.at(-1);
   const size: TableSize = last
     ? { width: last.maxX - last.minX, depth: last.maxZ - last.minZ }
-    : { width: lduFromMm(FIRST_TABLE_MM.width), depth: lduFromMm(FIRST_TABLE_MM.depth) };
+    : { width: lduFromMm(first.width), depth: lduFromMm(first.depth) };
   const beside = last
     ? [
         sized(last.maxX, last.minZ, size),

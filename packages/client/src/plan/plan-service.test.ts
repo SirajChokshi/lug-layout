@@ -675,6 +675,34 @@ it("starts a plan's first table clear of a pillar at the room's corner when the 
   expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
 });
 
+it("adds a plan's first table as the club's own table type, at that type's size and height, and the next one beside it", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 4,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addNextTable(planId);
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect, heightMm, typeId }) => ({ ...rect, heightMm, typeId }))).toEqual([
+    { x: 0, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+    { x: 1829, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+  ]);
+});
+
 function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
