@@ -12341,9 +12341,9 @@ class MoreSetsLoader extends ModelSubsetLoader {
   }
 }
 
-function moreSetsEditor(served: string, fileBytes: number) {
+function moreSetsEditor(served: string, fileBytes: number, Loader = MoreSetsLoader) {
   return startEditor([served], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = new MoreSetsLoader(bound.get(PART_BUNDLE_LOADER), served, fileBytes);
+    const loader = new Loader(bound.get(PART_BUNDLE_LOADER), served, fileBytes);
     bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
   });
@@ -12495,19 +12495,10 @@ class UnreadableRealSetsLoader extends MoreSetsLoader {
 it("says so when an official set's import can't read the real-set inputs, naming the set and why it has no Real set match, and that the next official set imported tries again", async () => {
   const official = await pinnedOmrModel(`${PLACEABLE_SET}.mpd`);
   const bytes = new TextEncoder().encode(official);
-  const { editor, catalog, container } = await startEditor(
-    [PLACEABLE_SET],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) => {
-      const loader = new UnreadableRealSetsLoader(
-        bound.get(PART_BUNDLE_LOADER),
-        PLACEABLE_SET,
-        bytes.length,
-      );
-      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
-    },
+  const { editor, catalog, container } = await moreSetsEditor(
+    PLACEABLE_SET,
+    bytes.length,
+    UnreadableRealSetsLoader,
   );
   const notices = container.get(NOTICES);
   const item = await importUserFile(editor, "official-7936.mpd", bytes);
