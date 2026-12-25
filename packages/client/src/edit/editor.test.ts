@@ -29611,6 +29611,12 @@ it("constructs no typed array once warm while hovers slice, settle and publish, 
   await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
     timeout: 60_000,
   });
+  const landed = slowClock();
+  try {
+    await sweep();
+  } finally {
+    landed.mockRestore();
+  }
   const refusals = () => (editor.snapshot().hover?.refusal ? 1 : 0);
   let refused = 0;
   const sliced = slowClock();
