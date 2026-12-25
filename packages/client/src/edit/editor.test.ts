@@ -13097,11 +13097,20 @@ it("keeps a road-snapped plate where it snapped while the cursor jitters within 
 }, 120_000);
 
 it.each([
-  ["the placement mode", (editor: IEditor) => editor.setPlacementMode("precise")],
-  ["the held precise override", (editor: IEditor) => editor.setPlacementModeOverride(true)],
+  [
+    "switching to precise through the placement mode",
+    (editor: IEditor) => editor.setPlacementMode("precise"),
+    "free",
+  ],
+  [
+    "switching to precise through the held precise override",
+    (editor: IEditor) => editor.setPlacementModeOverride(true),
+    "free",
+  ],
+  ["turning road snap off", (editor: IEditor) => editor.setSnapRoads(false), null],
 ] as const)(
-  "switching to precise through %s after a road snap shows the cursor's pose, and the click takes it",
-  async (_, toPrecise) => {
+  "%s after a road snap shows the cursor's pose, and the click takes it",
+  async (_, leaveTheSnap, snap) => {
     const { editor, backend, frame } = await startEditor([]);
     await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
     await chosen(editor, RECESSED_ROAD_PLATE);
@@ -13109,15 +13118,15 @@ it.each([
       pose: [640, 320],
       snap: "snapped",
     });
-    toPrecise(editor);
+    leaveTheSnap(editor);
     const hover = await settledHover(editor, frame);
     const pose = hover?.placement?.pose;
     editor.click(0, 0, 0);
     expect({
       shown: pose && [pose.x, pose.z],
-      snap: editor.snapshot().snap?.state,
+      snap: editor.snapshot().snap?.state ?? null,
       placed: placedXs(editor),
-    }).toEqual({ shown: [660, 320], snap: "free", placed: [320, 660] });
+    }).toEqual({ shown: [660, 320], snap, placed: [320, 660] });
   },
   120_000,
 );
@@ -13139,23 +13148,6 @@ it("a road-snapped plate whose pointer leaves the canvas and comes back to the s
   expect({ placed: placedXs(editor), refused: editor.refusedClicks }).toEqual({
     placed: [320, 640],
     refused: 0,
-  });
-}, 120_000);
-
-it("turning road snap off after a snap shows the cursor's pose, and the click takes it", async () => {
-  const { editor, backend, frame } = await startEditor([]);
-  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
-  await chosen(editor, RECESSED_ROAD_PLATE);
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
-    pose: [640, 320],
-    snap: "snapped",
-  });
-  editor.setSnapRoads(false);
-  const pose = (await settledHover(editor, frame))?.placement?.pose;
-  editor.click(0, 0, 0);
-  expect({ shown: pose && [pose.x, pose.z], placed: placedXs(editor) }).toEqual({
-    shown: [660, 320],
-    placed: [320, 660],
   });
 }, 120_000);
 
