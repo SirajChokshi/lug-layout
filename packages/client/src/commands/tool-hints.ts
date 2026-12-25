@@ -1331,6 +1331,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${selectionJoinsText(snapshot)}`,
           hints: [
             gesture("Drag", "move"),
+            ...(primary.kind === "model" && primary.assembly && selection.groups.length === 0
+              ? [gesture("Click it again", "pick one piece")]
+              : []),
             gesture("Shift-click", "add more"),
             key("nudge-forward", "nudge"),
             key("rotate", "rotate"),
