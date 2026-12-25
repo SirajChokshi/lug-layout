@@ -1190,7 +1190,7 @@ describe("unsaved edits after a failed save", () => {
 function worldWritesOnFullDisk(
   stored: IWorldRepository,
   disk: { readonly full: boolean },
-  writes: ReadonlyArray<"save" | "restore">,
+  writes: ReadonlyArray<"save" | "restore" | "putImportedFiles">,
 ): IWorldRepository {
   const failing = new Set<PropertyKey>(writes);
   return new Proxy(stored, {
@@ -5208,6 +5208,161 @@ async function shedArchive(repository: IWorldRepository, kept: ReadonlyArray<str
   });
   return { shed, bytes };
 }
+
+class OfferYard extends ModelYard {
+  override async addImportedModel(file?: LibraryImport): Promise<ModelFileOutcome> {
+    return { kind: "added", item: importRef(file?.sha256 ?? "") };
+  }
+}
+
+describe("files of a user's own models", () => {
+  it("stores a layout piece's own file when the piece is kept after a framed copy stood in for it", async () => {
+    const edited = new OfferYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const crate = await customModel("crate.ldr", 1);
+    const framed = await customModel("crate.ldr", 2);
+    const plain = importRef(crate.sha256);
+    await session.addModelFile(crate, "offer");
+    await session.addModelFile({ ...framed, standsInFor: plain }, "offer");
+
+    session.keepModelFile(plain);
+    edited.inUse.push(crate.sha256);
+    session.placementsEdited(edited.place(0));
+    const saved = await session.saveWorld();
+
+    expect({ saved, file: (await repository.importedFile(crate.sha256))?.name }).toEqual({
+      saved: true,
+      file: "crate.ldr",
+    });
+  });
+
+  it("stores the models a world keeps but doesn't place when a save finds the world cleared and stores it again", async () => {
+    const origin = new IDBFactory();
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({
+      origin,
+      edited,
+      storage: watchingNothing,
+    });
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await clearSiteData(origin);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().fileError).toContain("saved again from this tab"));
+
+    const stored = await repository.read(session.view().world?.id ?? "");
+    expect({
+      listed: stored.ok && stored.value.manifest.models,
+      file: (await repository.importedFile(hut))?.name,
+    }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
+  });
+
+  it.each(["a save", "a check"] as const)(
+    "stores a model another world brought into the tab when the open world uses it after %s found the browser had cleared everything",
+    async (found) => {
+      const origin = new IDBFactory();
+      const edited = new ModelYard();
+      const { session, repository } = await sessionOnIndexedDb({
+        origin,
+        edited,
+        storage: watchingNothing,
+      });
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+      await vi.waitFor(async () => expect(await repository.importedFile(hut)).toBeDefined());
+      expect(await session.newWorld("Next show")).toBe(true);
+      await clearSiteData(origin);
+      session.placementsEdited(edited.place(0));
+      if (found === "a check") await session.keepStoredWorld();
+      await vi.waitFor(() =>
+        expect(session.view().fileError).toContain("saved again from this tab"),
+      );
+
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+      const stored = await repository.read(session.view().world?.id ?? "");
+      expect({
+        listed: stored.ok && stored.value.manifest.models,
+        file: (await repository.importedFile(hut))?.name,
+      }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
+    },
+  );
+
+  it("doesn't list a model in the open world when the tab holds no file for it", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb();
+
+    session.keepModelFile(importRef("5".repeat(64)));
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveWorld()).toBe(true);
+
+    const stored = await repository.read(session.view().world?.id ?? "");
+    expect(stored.ok && stored.value.manifest.models).toBeUndefined();
+  });
+
+  it("keeps the models of a world that only lives in the tab when a world file can't be opened", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({
+      edited,
+      storage: (stored) =>
+        Object.assign(stored, { list: () => Promise.reject(new Error("storage is off")) }),
+    });
+    const exportedModels = async () => {
+      const archive = await repository.readArchive((await session.exportWorld()).bytes);
+      return archive.ok ? archive.value.imports.map(({ name }) => name) : archive.issues;
+    };
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    session.placementsEdited(edited.place(0));
+    const before = await exportedModels();
+    const { bytes } = await shedArchive(repository);
+    edited.addImportedModel = () => Promise.reject(new Error("the part library can't be reached"));
+
+    const opened = await session.importWorld(bytes);
+
+    expect({ before, opened, after: await exportedModels() }).toEqual({
+      before: [MY_SIGNAL_HUT.name],
+      opened: false,
+      after: [MY_SIGNAL_HUT.name],
+    });
+  });
+
+  it.each(["the last world warned about", "a refused world file brought"] as const)(
+    "warns that a model %s isn't stored once the open world places it on a full disk",
+    async (source) => {
+      const edited = new ModelYard();
+      const { session, repository } = await sessionOnIndexedDb({
+        edited,
+        storage: (stored) => worldWritesOnFullDisk(stored, { full: true }, ["putImportedFiles"]),
+      });
+      const { shed, bytes } = await shedArchive(repository);
+      const left =
+        source === "a refused world file brought"
+          ? !(await session.importWorld(bytes))
+          : await session.addModelFile(shed, "quiet").then(async () => {
+              await vi.waitUntil(() => session.view().storageWarnings.length === 1);
+              (await session.exportWorld()).delivered();
+              return session.newWorld("Next show");
+            });
+      expect(left).toBe(true);
+      expect(session.view().storageWarnings).toEqual([]);
+
+      edited.inUse.push(shed.sha256);
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+      expect({
+        stored: await repository.importedFile(shed.sha256),
+        storageWarnings: session.view().storageWarnings,
+      }).toEqual({
+        stored: undefined,
+        storageWarnings: [expect.stringContaining("couldn't be stored on this device")],
+      });
+    },
+  );
+});
 
 describe("worlds and models left unreachable", () => {
   it("opens a complete world whose list entry is gone from a list read earlier, rather than deleting it", async () => {

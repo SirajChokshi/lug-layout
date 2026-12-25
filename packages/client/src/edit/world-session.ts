@@ -1267,6 +1267,7 @@ export class WorldSession implements IWorldSession {
   private savesDuringAction: Promise<void> | null = null;
   private readonly foundFileNames = new Map<string, string>();
   private readonly unstoredOffers = new Set<string>();
+  private readonly releasedOffers = new Map<string, LibraryImport>();
   private keptModels = new Set<string>();
   private comparedVersion: number | null = null;
   private readonly deletedWorlds = new Set<string>();
@@ -1696,13 +1697,12 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private expectNoStoredFiles(): void {
+    for (const sha256 of this.importedFiles.keys()) this.unstoredFiles.add(sha256);
+  }
+
   private async storeModelFiles(files: ReadonlyArray<StoredImport>): Promise<void> {
-    try {
-      await this.withRoomToStore(() => this.repository.putImportedFiles(files));
-    } catch (error) {
-      for (const { sha256 } of files) this.refusedStorage.add(sha256);
-      throw error;
-    }
+    await this.withRoomToStore(() => this.repository.putImportedFiles(files));
     for (const { sha256 } of files) {
       this.unstoredFiles.delete(sha256);
       this.refusedStorage.delete(sha256);
@@ -1723,6 +1723,7 @@ export class WorldSession implements IWorldSession {
       if (unreported.length === 0) return;
       const names = unreported.map(({ name }) => name).join(", ");
       this.warnWhileOpen(importedFileStoreFailure(names, error));
+      for (const { sha256 } of files) this.refusedStorage.add(sha256);
     }
   }
 
@@ -2009,6 +2010,7 @@ export class WorldSession implements IWorldSession {
         return null;
       }
       failureText = cleared ? unrestoredWorldText : unstoredModelsText;
+      this.expectNoStoredFiles();
       this.copyLost = true;
       this.syncUnsaved();
       this.setWorldView(current, { save: "saving" });
@@ -2447,6 +2449,7 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.saveFailed = false;
     this.lastSaveError = null;
+    this.refusedStorage.clear();
     this.newestSheetSets = null;
     this.unstoredSheetSets = null;
     this.savePending = false;
@@ -2944,10 +2947,11 @@ export class WorldSession implements IWorldSession {
       this.unlistWorld(id);
       throw this.deletedWorldError(id, current.name);
     }
+    this.expectNoStoredFiles();
     const whole = this.wholeWorld();
     const header = this.header(current);
     await this.storeModelFiles(
-      [...referencedImports(whole.shards, whole.consists)].flatMap(
+      [...referencedImports(whole.shards, whole.consists, [...this.keptModels])].flatMap(
         (sha256) => this.heldFile(sha256) ?? [],
       ),
     );
@@ -3812,6 +3816,7 @@ export class WorldSession implements IWorldSession {
       const fileError = `${opened}, but ${reasonText(unstored)}`;
       this.update({ fileError });
       this.warnWhileOpen(fileError);
+      for (const { sha256 } of imports) this.refusedStorage.add(sha256);
       reportRefused(this.outcomes, SAVE, unstored, "document");
     }
   }
@@ -4045,12 +4050,12 @@ export class WorldSession implements IWorldSession {
     const carried = this.carriedFiles(imports);
     const underlay = await underlayOf(manifest, carried);
     const refused = new Map<string, string>();
-    if (this.state.storageError !== null) this.keptModels = new Set();
+    const keptHere = new Set<string>();
     await this.savingMeanwhile(() =>
       this.ensureImports(
         stored,
         carried,
-        this.state.storageError !== null ? this.keptModels : null,
+        this.state.storageError !== null ? keptHere : null,
         (sha256, refusal) => {
           if (refusal === null) return;
           if (!this.refusedFiles.has(sha256)) throw new Error(refusal);
@@ -4073,6 +4078,7 @@ export class WorldSession implements IWorldSession {
     if (issues.length > 0) throw new Error(issueText(issues));
     if (this.state.storageError !== null) {
       await this.loadShards(null, archive.value, stored, started, "opened", null, underlay);
+      this.keptModels = keptHere;
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
       this.warnOfLostGroups(archive.value);
@@ -4256,14 +4262,22 @@ export class WorldSession implements IWorldSession {
     if (sha256 === null || !this.unstoredOffers.delete(sha256)) return undefined;
     const replaced = this.importedFiles.get(sha256);
     this.importedFiles.delete(sha256);
+    if (replaced) this.releasedOffers.set(sha256, replaced);
     return replaced?.number;
   }
 
   keepModelFile(item: string): void {
     if (!item.startsWith(IMPORT_REF_PREFIX)) return;
     const sha256 = item.slice(IMPORT_REF_PREFIX.length);
+    const released = this.releasedOffers.get(sha256);
+    if (released && !this.importedFiles.has(sha256)) {
+      this.importedFiles.set(sha256, released);
+      this.unstoredOffers.add(sha256);
+    }
+    this.releasedOffers.delete(sha256);
     const file = this.importedFiles.get(sha256);
-    if (file && this.unstoredOffers.delete(sha256)) this.storeImportedFile(file, file.name);
+    if (!file) return;
+    if (this.unstoredOffers.delete(sha256)) this.storeImportedFile(file, file.name);
     this.keepModel(sha256);
   }
 
@@ -4281,6 +4295,7 @@ export class WorldSession implements IWorldSession {
           await this.storeModelFiles([file]);
         } catch (error) {
           this.warnWhileOpen(importedFileStoreFailure(name, error));
+          this.refusedStorage.add(file.sha256);
           throw error;
         }
       },
