@@ -35,6 +35,7 @@ export interface FillView {
   readonly wanted: number;
   readonly refused: number;
   readonly alreadyThere: number;
+  readonly replaces: number;
   readonly overLimit: boolean;
 }
 
@@ -151,6 +152,7 @@ export class FillTool {
   private laidTiles = 0;
   private refusedTiles = 0;
   private alreadyThereTiles = 0;
+  private replacedModels = 0;
   private pressX = 0;
   private pressZ = 0;
   private endX = 0;
@@ -239,6 +241,18 @@ export class FillTool {
     return this.tileZ[tile] ?? 0;
   }
 
+  yAt(tile: number): number {
+    return this.tileY[tile] ?? 0;
+  }
+
+  places(tile: number): boolean {
+    return (this.stateAt[tile] ?? FREE_TILE) === FREE_TILE;
+  }
+
+  stateCodeAt(tile: number): number {
+    return this.stateAt[tile] ?? FREE_TILE;
+  }
+
   begin(
     footprint: FillFootprint,
     rot: number,
@@ -319,6 +333,10 @@ export class FillTool {
     this.grids = grids;
   }
 
+  replacing(models: number): void {
+    this.replacedModels = models;
+  }
+
   settle(tile: number, yPlates: number, state: FillTileState): void {
     this.tileY[tile] = yPlates;
     const was = this.stateAt[tile] ?? FREE_TILE;
@@ -356,6 +374,7 @@ export class FillTool {
       wanted: this.wantedTiles,
       refused: this.refusedTiles,
       alreadyThere: this.alreadyThereTiles,
+      replaces: this.replacedModels,
       overLimit: this.overLimit,
     };
   }
@@ -418,8 +437,12 @@ export class FillTool {
   private countsText(): string {
     const placing = this.laidTiles - this.refusedTiles - this.alreadyThereTiles;
     const there = this.alreadyThereTiles > 0 ? `, ${this.alreadyThereTiles} already there` : "";
+    const replaces =
+      this.replacedModels > 0
+        ? `, replaces ${this.replacedModels} ${this.replacedModels === 1 ? "plate" : "plates"}`
+        : "";
     const refused = this.refusedTiles > 0 ? `, ${this.refusedTiles} refused` : "";
-    return `${placing} to place${there}${refused}`;
+    return `${placing} to place${there}${replaces}${refused}`;
   }
 
   private relayout(): boolean {
@@ -451,6 +474,7 @@ export class FillTool {
     this.laidTiles = 0;
     this.refusedTiles = 0;
     this.alreadyThereTiles = 0;
+    this.replacedModels = 0;
   }
 
   private lay(frame: TileFrame, grid: TileGrid): void {
