@@ -16,6 +16,7 @@ export const BUNDLE_DATA_FILES = {
   primitiveConnectors: `${PIPELINE_DIRECTORY}/primitive-connectors.json`,
   inferredConnectors: `${PIPELINE_DIRECTORY}/inferred-connectors.json`,
   sectionVocabulary: `${PIPELINE_DIRECTORY}/section-vocabulary.json`,
+  flexibleDonors: "crates/brick-compile-cli/flexible-donors.json",
   lock: `${PIPELINE_DIRECTORY}/ldraw.lock.json`,
   libraryBakePin: `${PIPELINE_DIRECTORY}/library-bake.json`,
   libraryConnectorsPin: `${PIPELINE_DIRECTORY}/library-connectors.json`,

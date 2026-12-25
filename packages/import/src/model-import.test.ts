@@ -7,13 +7,19 @@ import {
   BundleIndex,
   CONNECTOR_SOURCE,
   CONNECTOR_STATUS,
+  LIBRARY_BAKE_BUCKETS,
+  LIBRARY_BAKE_FORMAT,
+  LIBRARY_BAKE_INDEX_FILE,
   ModelFile as ModelFileSchema,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   ShadowLibraryPin,
+  contentAddressedFile,
   decodePlanGlyph,
   isCustomPartId,
+  libraryBakeBucket,
   type CompilerVehicles,
   type LibraryBakePart,
   type UnreadBandDiagnostic,
@@ -43,7 +49,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BakeCache } from "./bake-cache.ts";
 import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
-import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
+import {
+  LibraryBakeStore,
+  type IPartRecords,
+  type RecordOptions,
+  type RecordStats,
+} from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
 import type { ILibraryListing } from "./library-listing.ts";
 import {
@@ -67,6 +78,8 @@ const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const hoseYardFile = new URL("../test-data/my-hose-yard.mpd", import.meta.url);
+const cableYardFile = new URL("../test-data/my-cable-yard.mpd", import.meta.url);
 const myWagonInACraneYardFile = new URL(
   "../test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
@@ -131,6 +144,7 @@ interface Manifest {
     readonly vehicles?: CompilerVehicles;
     readonly primitives?: CompileRequest["connectors"]["primitives"];
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
+    readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
@@ -206,6 +220,16 @@ async function bundleVocabulary(manifest: Manifest): Promise<SectionVocabulary> 
   return { sizes: vocabulary.sizes, lengths: vocabulary.lengths };
 }
 
+async function bundleDonors(manifest: Manifest): Promise<CompilerFlexibleDonors | null> {
+  const pin = manifest.compiler.flexibleDonors;
+  if (pin === undefined) return null;
+  const donorsFile = new URL(pin.file, bundleRoot);
+  return decodedOrThrow(
+    decode(CompilerFlexibleDonors, JSON.parse(await readFile(donorsFile, "utf8"))),
+    donorsFile.pathname,
+  );
+}
+
 function bundleConnectors(manifest: Manifest): ConnectorRecords {
   return new ConnectorRecords(
     async (path) => JSON.parse(await readFile(new URL(path, bundleRoot), "utf8")),
@@ -265,6 +289,7 @@ interface ImportOptions {
   readonly track?: boolean;
   readonly piece?: ModelPiece;
   readonly connectors?: PartConnectorSource;
+  readonly records?: IPartRecords;
 }
 
 async function importWith(
@@ -284,6 +309,7 @@ async function importWith(
     track = false,
     piece,
     connectors,
+    records,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -291,11 +317,12 @@ async function importWith(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
   const sectionVocabulary = await bundleVocabulary(manifest);
+  const flexibleDonors = await bundleDonors(manifest);
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
     connectors ?? bundleConnectors(manifest),
-    null,
+    records ?? null,
     () => 0,
     helpers,
     shadowLibrary ?? null,
@@ -311,6 +338,7 @@ async function importWith(
     unofficialAllowlist,
     primitives: withoutPrimitiveTable ? null : (manifest.compiler.primitives ?? null),
     sectionVocabulary,
+    flexibleDonors,
     cavityProbe: manifest.compiler.cavityProbe,
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
@@ -1561,6 +1589,56 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(other?.partId).not.toBe(one?.partId);
 });
 
+const PRINTED_PART = [
+  ...customHeader("printed.dat", CC_BY_4),
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
+];
+const PRINTED_SUBPART = [...customHeader("s/printed-s01.dat", CC_BY_4), TRIANGLE];
+const HOUSE = ["0 FILE house.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat"];
+const PRINTED_SECTIONS = [
+  "0 FILE printed.dat",
+  ...PRINTED_PART,
+  "0 FILE s/printed-s01.dat",
+  ...PRINTED_SUBPART,
+];
+const SHED = ["0 FILE shed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"];
+const PRINTED_PART_WRITTEN = {
+  "last in a file that ends with a line break": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\n"),
+  "last in a file that ends without one": [...HOUSE, ...PRINTED_SECTIONS].join("\n"),
+  "before another model": [...HOUSE, ...PRINTED_SECTIONS, ...SHED, ""].join("\n"),
+  "after another model": [...HOUSE, ...SHED, ...PRINTED_SECTIONS, "", ""].join("\n"),
+  "ended by NOFILE": [
+    ...HOUSE,
+    "0 FILE printed.dat",
+    ...PRINTED_PART,
+    "0 NOFILE",
+    "0 FILE s/printed-s01.dat",
+    ...PRINTED_SUBPART,
+    "0 NOFILE",
+    "",
+  ].join("\n"),
+  "with Windows line endings": [...HOUSE, ...PRINTED_SECTIONS, ""].join("\r\n"),
+};
+
+it("gives a custom part one id wherever its section sits in a file, however the file ends its lines and sections, and as a Studio CustomParts file", async () => {
+  const written = await Promise.all(
+    Object.values(PRINTED_PART_WRITTEN).map((text) => importWith(pinnedMirror, "house.mpd", text)),
+  );
+  const studio = await importWith(pinnedMirror, "house.io", HOUSE.slice(1).join("\n"), {
+    customFiles: [
+      { name: "printed.dat", text: `${PRINTED_PART.join("\r\n")}\r\n` },
+      { name: "s/printed-s01.dat", text: PRINTED_SUBPART.join("\n") },
+    ],
+  });
+
+  const ids = [...written, studio].map((result) =>
+    drawnCustomParts(result).map((part) => part.partId),
+  );
+  const [first] = ids;
+  expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
+  expect(ids).toEqual(ids.map(() => first));
+});
+
 function studioPart(
   name: string,
   license: string | null,
@@ -2469,6 +2547,75 @@ it.each([0, 2])(
 );
 
 it(
+  "imports a user's LDCad hose, cable and band as one element each, drawn along their paths",
+  async () => {
+    const text = await readFile(hoseYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-hose-yard.mpd", text);
+
+    expect(imported.instanceCount).toBe(8);
+    expect(imported.partIds.filter((id) => id.startsWith("custom:"))).toHaveLength(3);
+    expect(imported.partIds).not.toEqual(expect.arrayContaining(["ldraw:box4o8a"]));
+    expect(
+      imported.lsynth.map((line) => [line.label, line.count, line.unverified ?? false]),
+    ).toEqual([
+      ["Curved LDCad hose saved without fallback geometry", 1, true],
+      ["Curved LDCad cable whose fallback is a mesh", 1, false],
+      ["Looped LDCad rubber band saved without fallback geometry", 1, true],
+    ]);
+    expect(imported.report.flexiblePaths.map((path) => path.unverified)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(imported.report.looseGeometry).toEqual([]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "lists a path's end cap once as its own part beside one hose element",
+  async () => {
+    const text = await readFile(cableYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-cable-yard.mpd", text);
+    const caps = Array.from(imported.partIndex).filter(
+      (part) => imported.partIds[part] === "ldraw:3005",
+    );
+
+    expect(caps).toHaveLength(1);
+    expect(imported.lsynth.map((line) => [line.label, line.count])).toEqual([
+      ["Twisted yard cable", 1],
+    ]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "reports a flexible path's colour that neither the file nor LDConfig defines and draws it under no other code",
+  async () => {
+    const text = [
+      "0 FILE yard.ldr",
+      "0 Yard",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 -40 0 1 0 0 0 1 0 0 0 1 my-hose.ldr",
+      "0 FILE my-hose.ldr",
+      "0 My hose",
+      "0 !LDCAD CONTENT [type=path] [looped=false]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      `0 !LDCAD PATH_SKIN [donCol=${COLOR_NOT_IN_LDCONFIG}] [donPart=ldcRigid3mmHoseSeg.dat] [donPlace=deform]`,
+      "",
+    ].join("\n");
+    const imported = await importWith(pinnedMirror, "yard.ldr", text);
+
+    expect(imported.report.unknownColors).toEqual([{ code: COLOR_NOT_IN_LDCONFIG, instances: 1 }]);
+    expect(imported.partIds).toEqual(["ldraw:3001"]);
+    expect(imported.instanceCount).toBe(1);
+    expect(imported.lsynth).toEqual([]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
   "bakes a custom file the same when helpers crash, never answer or ask for files the primary holds, with the primary baking their slices",
   async () => {
     const text = await readFile(customPileFile, "utf8");
@@ -2912,6 +3059,109 @@ it(
       ],
       freightLoadingStation: [["4557 - ls60.dat", "4557 - LS60.dat"]],
     });
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const SERVED_BAKE_URL = "https://records.test/library-bake/";
+
+async function servedBake(ids: ReadonlyArray<string>): Promise<LibraryBakeStore> {
+  const manifest = await bundleManifest();
+  const options: RecordOptions = {
+    source: manifest.source,
+    studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
+    unofficialAllowlist: [],
+    primitives: manifest.compiler.primitives ?? null,
+  };
+  const compiled = new CompiledRecords(
+    await bundleCompiler(),
+    await bundleVocabulary(manifest),
+    manifest.compiler.cavityProbe,
+  );
+  const files = new Map<string, Uint8Array>();
+  const add = (file: string, bytes: Uint8Array): string => {
+    const name = contentAddressedFile(file, createHash("sha256").update(bytes).digest("hex"));
+    files.set(name, bytes);
+    return name;
+  };
+  const buckets: Array<Record<string, LibraryBakePart>> = Array.from(
+    { length: LIBRARY_BAKE_BUCKETS },
+    () => ({}),
+  );
+  for (const [id, part] of await compiled.lookup(ids, options)) {
+    const bucket = buckets[libraryBakeBucket(id)];
+    if (bucket === undefined) continue;
+    bucket[id] = {
+      record: add(part.record, await compiled.bytes(part.record)),
+      glb: add(part.glb, await compiled.bytes(part.glb)),
+    };
+  }
+  const index = new TextEncoder().encode(
+    JSON.stringify({
+      format: LIBRARY_BAKE_FORMAT,
+      source: { kind: "github-mirror", ...manifest.source },
+      options: {
+        studPrimitives: options.studPrimitives,
+        unofficialAllowlist: [],
+        primitives: options.primitives,
+      },
+      licenses: [],
+      buckets: buckets.map((parts, bucket) =>
+        add(
+          `buckets/${String(bucket).padStart(3, "0")}.json`,
+          new TextEncoder().encode(JSON.stringify({ bucket, parts })),
+        ),
+      ),
+      failed: {},
+    }),
+  );
+  add(LIBRARY_BAKE_INDEX_FILE, index);
+  return new LibraryBakeStore(
+    SERVED_BAKE_URL,
+    { file: LIBRARY_BAKE_INDEX_FILE, sha256: createHash("sha256").update(index).digest("hex") },
+    async (url) => {
+      const bytes = files.get(url.slice(SERVED_BAKE_URL.length));
+      return bytes === undefined
+        ? new Response(null, { status: HTTP_NOT_FOUND })
+        : new Response(bytes.slice());
+    },
+    NO_BYTE_CACHE,
+  );
+}
+
+it(
+  "bakes bundled parts from library-bake records it hasn't loaded yet, reading none of their LDraw files, into the model their LDraw files compile to",
+  async () => {
+    const text = [
+      "0 A model of bundled parts only",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 -10 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "1 14 0 24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 15 30 -8 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+      "",
+    ].join("\n");
+    const ids = ["ldraw:3001", "ldraw:3003", "ldraw:3020", "ldraw:3068b"];
+    const fromLdraw = await importWith(pinnedMirror, "bundled-only.ldr", text);
+    const read: string[] = [];
+    const fromRecords = await importWith(
+      async (url) => {
+        read.push(url);
+        return pinnedMirror(url);
+      },
+      "bundled-only.ldr",
+      text,
+      { records: await servedBake(ids) },
+    );
+
+    const stems = ids.map((id) => id.slice("ldraw:".length));
+    const ownFile = (url: string): boolean =>
+      stems.some((stem) => url.endsWith(`/parts/${stem}.dat`) || url.includes(`/parts/s/${stem}s`));
+
+    expect({
+      bakedFromRecords: fromRecords.report.records?.bakedFromRecords,
+      bundledPartFilesRead: read.filter(ownFile),
+    }).toEqual({ bakedFromRecords: ids.length, bundledPartFilesRead: [] });
+    expect(comparable(fromRecords)).toEqual(comparable(fromLdraw));
   },
   BAKE_TIMEOUT_MS,
 );

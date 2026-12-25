@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-extract",
+ "brick-geom",
  "brick-ldraw",
  "brick-math",
  "brick-outcome",
@@ -100,6 +101,8 @@ name = "brick-geom"
 version = "0.1.0"
 dependencies = [
  "brick-math",
+ "num-bigint",
+ "num-traits",
  "serde_json",
 ]
 
@@ -119,6 +122,7 @@ name = "brick-layout-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-connect",
+ "brick-geom",
  "brick-layout",
  "brick-math",
  "brick-plugin",
@@ -234,11 +238,13 @@ dependencies = [
 name = "brick-track"
 version = "0.1.0"
 dependencies = [
+ "brick-geom",
  "brick-layout",
  "brick-math",
  "brick-plugin",
  "brick-rolling",
  "libm",
+ "num-bigint",
  "rustc-hash",
  "serde_json",
 ]
