@@ -26017,20 +26017,7 @@ it("draws the held model's ghost exactly where a click commits it, seated on the
 }, 120_000);
 
 it("assist moves a held set that would cut two studs into a placed set to a mated pose; precise, chosen or held, refuses it at the cursor naming the set", async () => {
-  const { editor, backend, catalog, frame } = await startEditor([
-    PLAIN_MODULE_MODEL,
-    PLACEABLE_SET,
-  ]);
-  await loadCatalogItem(catalog, PLAIN_MODULE);
-  await loadCatalogItem(catalog, SET);
-  const place = settledPlacer(editor, backend);
-  await place(PLAIN_MODULE, 320, 320);
-  await place(PLAIN_MODULE, 960, 320);
-  await place(SET, 320, 320);
-  const wide = studsReachedAcross(editor, SET);
-  const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
-  await chosen(editor, SET);
-  backend.aim(twoStudsIn, 320);
+  const { editor, frame, twoStudsIn } = await setTwoStudsIntoSet();
   const hover = async () => {
     editor.pointerMove(0, 0);
     const placement = (await settledHover(editor, frame))?.placement;
@@ -26090,11 +26077,9 @@ function verdictOf(placement: PlacementHover | null | undefined, refusal: string
 
 const SET_AWAY_X = 2560;
 
-it("a set placed from the library, dragged or pasted to the same cursor on a user's own module gets one verdict: two studs into another set, assist moves each to the same mated pose and the drop lands there, and precise refuses each at the cursor in the same words", async () => {
-  const { editor, backend, catalog, frame } = await startEditor([
-    PLAIN_MODULE_MODEL,
-    PLACEABLE_SET,
-  ]);
+async function setAndSpareSetOnModules() {
+  const started = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
+  const { editor, backend, catalog } = started;
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
   const place = settledPlacer(editor, backend);
@@ -26104,7 +26089,11 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   await place(SET, 320, 320);
   await place(SET, SET_AWAY_X, 320);
   const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
-  const twoStudsIn = 320 + wide * STUD_LDU - 2 * STUD_LDU;
+  return { ...started, twoStudsIn: 320 + wide * STUD_LDU - 2 * STUD_LDU };
+}
+
+it("a set placed from the library, dragged or pasted to the same cursor on a user's own module gets one verdict: two studs into another set, assist moves each to the same mated pose and the drop lands there, and precise refuses each at the cursor in the same words", async () => {
+  const { editor, backend, frame, twoStudsIn } = await setAndSpareSetOnModules();
   const picked = async () => {
     await chosen(editor, SET);
     backend.aim(twoStudsIn, 320);
@@ -26176,20 +26165,7 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
 }, 120_000);
 
 async function pasteTwoStudsIntoSet(sliced: boolean) {
-  const { editor, backend, catalog, frame } = await startEditor([
-    PLAIN_MODULE_MODEL,
-    PLACEABLE_SET,
-  ]);
-  await loadCatalogItem(catalog, PLAIN_MODULE);
-  await loadCatalogItem(catalog, SET);
-  const place = settledPlacer(editor, backend);
-  await place(PLAIN_MODULE, 320, 320);
-  await place(PLAIN_MODULE, 960, 320);
-  await place(PLAIN_MODULE, SET_AWAY_X, 320);
-  await place(SET, 320, 320);
-  await place(SET, SET_AWAY_X, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
-  const twoStudsIn = 320 + wide * STUD_LDU - 2 * STUD_LDU;
+  const { editor, backend, frame, twoStudsIn } = await setAndSpareSetOnModules();
   selectAt(editor, backend, SET_AWAY_X, 320);
   editor.copySelection();
   editor.pasteClipboard();
