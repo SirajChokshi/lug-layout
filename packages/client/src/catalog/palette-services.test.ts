@@ -44,6 +44,8 @@ import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
   COMMAND_CATALOG_SEARCH,
+  COMMAND_LIBRARY_PART_SEARCH,
+  COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -2402,6 +2404,21 @@ describe("one search for the library and Find", () => {
       noModel: { library: "set:10219-1", find: "set:10219-1" },
       assembly: "assembly:2150 - station with platform",
     });
+  }, 120_000);
+
+  it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {
+    const { container } = await startEditor();
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const sets = container.get(COMMAND_OMR_SET_SEARCH);
+    find.open();
+    await vi.waitFor(() => {
+      expect(sets.view().sets).toBeGreaterThan(0);
+      expect(container.get(COMMAND_LIBRARY_PART_SEARCH).view().parts).toBeGreaterThan(0);
+    }, FINISHED);
+
+    find.search("creator");
+    await vi.waitFor(() => expect(sets.view().status).toBe("ready"), FINISHED);
+    expect(foundKeys(find, "creator")[0]).toMatch(/^part:/u);
   }, 120_000);
 
   it("lists each track piece once, as track, by its own number, its BrickLink number or the word points", async () => {

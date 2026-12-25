@@ -306,7 +306,7 @@ export function CommandPalette({
   onShellCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -317,7 +317,16 @@ export function CommandPalette({
     () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
     [find, query, snapshot, playSnapshot, showcaseOn],
   );
-  const active = Math.min(cursor, Math.max(results.length - 1, 0));
+  const active = Math.max(
+    results.findIndex((result) => resultKey(result) === picked),
+    0,
+  );
+  const moveTo = (index: number): void => {
+    const result = results[index];
+    setPicked(result === undefined ? null : resultKey(result));
+  };
+
+  useEffect(() => search.open(), [search]);
 
   useEffect(() => {
     listRef.current
@@ -398,10 +407,10 @@ export function CommandPalette({
     const count = results.length;
     switch (event.key) {
       case "ArrowDown":
-        setCursor(count === 0 ? 0 : (active + 1) % count);
+        moveTo((active + 1) % count);
         break;
       case "ArrowUp":
-        setCursor(count === 0 ? 0 : (active - 1 + count) % count);
+        moveTo((active - 1 + count) % count);
         break;
       case "Enter":
         run(results[active], event.timeStamp);
@@ -440,7 +449,7 @@ export function CommandPalette({
           onChange={(event) => {
             setQuery(event.target.value);
             search.search(event.target.value);
-            setCursor(0);
+            setPicked(null);
           }}
           onKeyDown={onKeyDown}
         />
@@ -464,7 +473,7 @@ export function CommandPalette({
                 (result.kind === "set" && result.set.models.length === 0)
               }
               className="cmdk-result"
-              onPointerMove={() => index !== active && setCursor(index)}
+              onPointerMove={() => index !== active && moveTo(index)}
               onClick={(event) => run(result, event.timeStamp)}
             >
               <ResultRow

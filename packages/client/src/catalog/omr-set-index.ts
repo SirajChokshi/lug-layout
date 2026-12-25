@@ -93,6 +93,7 @@ const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER 
 const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const NAMED_AND_FILED = 3;
+const DIGIT = /\d/u;
 
 function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
   return term.kind === "word" && own > 0 && filed >= TAG.exact
@@ -276,7 +277,7 @@ export class OmrSetIndex {
     const typed = terms.filter((term) => !term.negated).flatMap(termWords);
     const number = this.numberText[index] ?? "";
     return (
-      typed.some((word) => number.startsWith(spaced([word]))) ||
+      typed.some((word) => DIGIT.test(word) && number.startsWith(spaced([word]))) ||
       (typed.length > 1 && typed.length === this.nameWords[index])
     );
   }
