@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
-import { libraryPaths, printMismatches, runShard, sameBytes } from "./parity-harness.ts";
+import { libraryPaths, printMismatches, runWorker, sameBytes } from "./parity-harness.ts";
 import { decodedFile } from "./decoded-file.ts";
 
 const LISTING_FILE = "glyphs.json";
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   const listing = await decodedFile(NativeGlyphs, join(values.native, LISTING_FILE));
   const results = await Promise.all(
     Array.from({ length: workers }, (_, worker) =>
-      runShard<ShardResult>(import.meta.url, {
+      runWorker<ShardResult>(import.meta.url, {
         native: values.native,
         root: values.root,
         wasm: values.wasm,

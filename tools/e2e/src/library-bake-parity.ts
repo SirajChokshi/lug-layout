@@ -15,13 +15,14 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as v from "valibot";
-import { libraryPaths, printMismatches, runShard, sameBytes } from "./parity-harness.ts";
+import { libraryPaths, printMismatches, runWorker, sameBytes } from "./parity-harness.ts";
 import { decodedFile } from "./decoded-file.ts";
 import {
   LIBRARY_BAKE_INDEX_FILE,
   libraryBakeBucket as libraryBakeBucketFile,
   libraryBakeIndex,
 } from "./library-bake-rolling.ts";
+import { dealtTo, shardName, sweepShard } from "./sweep-shard.ts";
 
 const PART_ID_PREFIX = "ldraw:";
 const PART_EXTENSION = ".dat";
@@ -190,11 +191,18 @@ async function main(): Promise<void> {
       },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       workers: { type: "string", default: String(availableParallelism()) },
+      shard: { type: "string" },
     },
   });
   const workers = Number(values.workers);
+  const runShard = sweepShard(values.shard);
   const started = performance.now();
-  const { options, expected } = await expectedParts(values.records);
+  const { options, expected: pinned } = await expectedParts(values.records);
+  const expected = dealtTo(runShard, pinned, (part) => part.id, "pinned parts");
+  const share =
+    runShard === null
+      ? ""
+      : ` shard ${shardName(runShard)} (${expected.length} of ${pinned.length} pinned parts)`;
   const { colors } = options;
   if (colors === undefined) throw new Error(`${LIBRARY_BAKE_INDEX_FILE} records no colours`);
   const inference = await inferenceInputs(values.vocabulary, values.inferred);
@@ -202,7 +210,7 @@ async function main(): Promise<void> {
   for (const [i, part] of expected.entries()) shards[i % workers]?.push(part);
   const results = await Promise.all(
     shards.map((shard) =>
-      runShard<ShardResult>(import.meta.url, {
+      runWorker<ShardResult>(import.meta.url, {
         records: values.records,
         wasm: values.wasm,
         ldraw: values.ldraw,
@@ -218,7 +226,7 @@ async function main(): Promise<void> {
   const mismatches = results.flatMap((result) => result.mismatches).toSorted();
   const seconds = ((performance.now() - started) / 1000).toFixed(0);
   process.stdout.write(
-    `library bake parity: ${identical} of ${expected.length} parts identical between the native pipeline and the shipped WASM compiler (records, standard GLBs, plan glyphs and failures), ${glyphs} glyphs decoded by @brr/schema, in ${seconds} s on ${workers} workers\n`,
+    `library bake parity${share}: ${identical} of ${expected.length} parts identical between the native pipeline and the shipped WASM compiler (records, standard GLBs, plan glyphs and failures), ${glyphs} glyphs decoded by @brr/schema, in ${seconds} s on ${workers} workers\n`,
   );
   printMismatches(mismatches);
   if (identical !== expected.length) process.exitCode = 1;

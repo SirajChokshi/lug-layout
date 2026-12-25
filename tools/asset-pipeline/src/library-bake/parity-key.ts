@@ -38,6 +38,7 @@ export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   "tools/e2e/src/library-bake-parity.ts",
   "tools/e2e/src/library-bake-rolling.ts",
   "tools/e2e/src/parity-harness.ts",
+  "tools/e2e/src/sweep-shard.ts",
   "tools/e2e/src/track-geometry-parity.ts",
   "tools/e2e/src/wheelset-rides-parity.ts",
 ];
