@@ -158,6 +158,7 @@ import {
   type TrackNetworkIndex,
   type KernelEndMiss,
   type FootprintColumns,
+  SCREEN_FLOATS,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
 import {
@@ -621,6 +622,21 @@ interface CrossingShape {
   readonly planOutline: ReadonlyArray<OutlineRing>;
   readonly bedLdu: number;
   readonly system: string;
+}
+
+export interface LaidTrackPose {
+  readonly partId: string;
+  readonly color: number;
+  readonly layer: number;
+  readonly pose: Pose16;
+  readonly frame: readonly [number, number];
+  readonly frameHalfSteps: number;
+  readonly y: number;
+  readonly shear: {
+    readonly low: Pose16;
+    readonly high: Pose16;
+    readonly risePlates: number;
+  } | null;
 }
 
 export interface PlacedTrackPiece {
@@ -1923,6 +1939,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndOfSlot = new Int32Array(0);
   private openList: TrackEnd[] = [];
   endReachLdu = END_PICK_FLOOR_LDU;
+  readonly snapScreen = new Float64Array(SCREEN_FLOATS);
   private support: TrackSupport | null = null;
   private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
   private seatList: SeatList | null = null;
@@ -2130,6 +2147,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     null;
   private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
+  serveClearances(...clearances: TrackClearance[]): void {
+    for (const clearance of clearances)
+      clearance.mirror.serveFrom(() => this.clearanceEngineOf(clearance));
+  }
+
+  private clearanceEngineOf(clearance: TrackClearance): KernelClearClosure["engine"] {
+    clearance.bind(this.clearanceSupply().engine);
+    return this.clearanceSupply().engine;
+  }
+
+  private readonly clearanceSupply = (): KernelClearClosure => this.kernelClosures();
+
   private kernelClosures(): KernelClearClosure {
     const kernel = this.kernel();
     if (this.closures?.kernel !== kernel) {
@@ -2245,7 +2274,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           : Number.NaN,
       raised: (p) => this.framedSurfaces[p]?.raisedHull ?? null,
     };
-    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn);
+    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn, (field) =>
+      this.serveClearances(field.clearance, field.flatTops, field.support.studlessTops),
+    );
     this.bands.clearing = (field, yPlates) => this.clearedBlock(field, yPlates);
     this.extension = new TrackExtension(this);
     this.closer = new LoopCloser(this);
@@ -3370,19 +3401,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates,
         skips,
       );
-    field.support.place = (frame, originX, originZ, coefficients, heading) => {
-      const outlines = this.outlinesOfFrame.get(frame);
-      if (!outlines) throw new RangeError(`${frame.move.piece.id} is in no track kit`);
-      const engine = this.kernelClosures();
-      return engine.kernel.trackPlacement(
-        engine.kitHandle(outlines),
-        outlines.frames.indexOf(frame),
-        heading,
-        originX,
-        originZ,
-        coefficients,
-      );
-    };
   }
 
   private clearsModel(
@@ -4769,10 +4787,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           const group = `${bottomLdu}:${topLdu}`;
           let layer = groups.get(group);
           if (!layer) {
+            const clearance = new TrackClearance();
+            this.serveClearances(clearance);
             layer = {
               bottomLdu,
               topLdu,
-              clearance: new TrackClearance(),
+              clearance,
               placement: [],
               x16: [],
               z16: [],
@@ -8515,6 +8535,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     return false;
+  }
+
+  laidPoses(): LaidTrackPose[] {
+    const laid: LaidTrackPose[] = [];
+    for (let index = 0; index < this.layout.count; index++) {
+      const placed = this.placedAt(index);
+      const { part } = placed;
+      const [low, high] = part.def.connectors;
+      laid.push({
+        partId: part.piece.part,
+        color: this.layout.color(index) ?? this.colors.codeAt(part.color),
+        layer: this.layout.layer(index),
+        pose: placed.placement,
+        frame: [part.piece.partFrame.xLdu, part.piece.partFrame.zLdu],
+        frameHalfSteps: part.piece.partFrame.headingHalfSteps,
+        y: part.yLdu + placed.yPlates * PLATE_LDU,
+        shear: placed.rise === 0 || !low || !high ? null : { low, high, risePlates: placed.rise },
+      });
+    }
+    return laid;
   }
 
   records(): TrackRecordV2[] {
