@@ -15155,6 +15155,40 @@ it("selects a laid track piece by clicking it and deletes it as one step that un
   expect(layoutState(editor)).toEqual(deleted);
 });
 
+function trackGestures(editor: IEditor, backend: AimedBackend) {
+  const lays: ReadonlyArray<() => void> = [
+    () => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    },
+    () => {
+      editor.dropTrackEnd();
+      editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
+      backend.aim(16 * STUD, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    },
+    () => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
+    },
+    () => dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]),
+    () => dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]),
+    () => {
+      editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+      backend.aim(0, 200 * STUD);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    },
+  ];
+  const throwSwitch = (): void => {
+    const lever = editor.snapshot().track?.switches[0];
+    if (!lever) throw new Error("the laid switch has no lever");
+    throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  };
+  return { lays, throwSwitch };
+}
+
 it("undoes and redoes model and track edits in the order they happened, each track gesture one step named by what it laid", async () => {
   const { editor, backend } = await startEditor([]);
   const place = placer(editor, backend);
@@ -15167,40 +15201,25 @@ it("undoes and redoes model and track edits in the order they happened, each tra
 
   await place(BASEPLATE, 0, 0);
   record();
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  record();
-  editor.dropTrackEnd();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
-  backend.aim(16 * STUD, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  const heldCommit = editor.snapshot().track?.lastCommit;
-  record();
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
-  record();
-  dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]);
-  record();
-  dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]);
-  const closureCommit = editor.snapshot().track?.lastCommit;
-  record();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-  backend.aim(0, 200 * STUD);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  record();
-  const lever = editor.snapshot().track?.switches[0];
-  if (!lever) throw new Error("the laid switch has no lever");
+  const { lays, throwSwitch } = trackGestures(editor, backend);
+  const commits = lays.map((lay) => {
+    lay();
+    const commit = editor.snapshot().track?.lastCommit;
+    record();
+    return commit;
+  });
   const drawnBeforeThrow = drawnChunks(backend);
-  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitch();
   const drawnAfterThrow = drawnChunks(backend);
   record();
   await place(BASEPLATE, 64 * STUD, 0);
   record();
   let drawnAfterUndoingThrow = "";
 
-  expect({ heldCommit, closureCommit }).toEqual({ heldCommit: "joined", closureCommit: "joined" });
+  expect({ heldCommit: commits[1], closureCommit: commits[4] }).toEqual({
+    heldCommit: "joined",
+    closureCommit: "joined",
+  });
   expect(labels).toEqual([
     "place",
     "lay 2 pieces",
@@ -15301,36 +15320,8 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
   let drawnFirstLay = "";
   let drawnFirstLayUndone = "";
   let drawnFirstLayRedone = "";
-  const gestures: Array<() => void> = [
-    () => {
-      editor.chooseItem(TRACK_ITEM_ID);
-      dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-    },
-    () => {
-      editor.dropTrackEnd();
-      editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
-      backend.aim(16 * STUD, 0);
-      editor.pointerMove(0, 0);
-      editor.click(0, 0, 0);
-    },
-    () => {
-      editor.chooseItem(TRACK_ITEM_ID);
-      dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
-    },
-    () => dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]),
-    () => dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]),
-    () => {
-      editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-      backend.aim(0, 200 * STUD);
-      editor.pointerMove(0, 0);
-      editor.click(0, 0, 0);
-    },
-    () => {
-      const lever = editor.snapshot().track?.switches[0];
-      if (!lever) throw new Error("the laid switch has no lever");
-      throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
-    },
-  ];
+  const { lays, throwSwitch } = trackGestures(editor, backend);
+  const gestures = [...lays, throwSwitch];
   const committed = gestures.map((gesture, i) => {
     const seen = step(gesture);
     if (i === 0) drawnFirstLay = drawnChunks(backend);
