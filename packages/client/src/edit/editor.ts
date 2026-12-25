@@ -7941,6 +7941,7 @@ export class Editor implements IEditor, IEditedWorld {
   private placeGhost(): void {
     const placeable = this.active;
     this.frameCopyBuilding = false;
+    this.frameVariants.startAim();
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       if (this.queried === null) this.query.cancel();
       this.releaseHeldJoins();
@@ -11557,7 +11558,7 @@ export class Editor implements IEditor, IEditedWorld {
       offset,
       piece.copyOf,
     );
-    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    if (variant.kind === "refused") return variant;
     const files = await this.pieceAndVariantWholes(source, piece, variant.item);
     if (typeof files === "string") return { kind: "refused", reason: files };
     const [whole, shifted] = files;

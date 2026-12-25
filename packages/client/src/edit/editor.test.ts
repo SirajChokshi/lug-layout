@@ -28,6 +28,7 @@ import {
   type ConnectorLoad,
   type PartConnectors,
 } from "@brr/catalog";
+import { PartLibraryUnanswered } from "@brr/catalog/part-library-failures";
 import type {
   BundleIndex,
   BundleLod,
@@ -18874,6 +18875,94 @@ class CrashingImporter implements IModelImporter {
     return this.inner.blueBrickParts(bytes, targets);
   }
 }
+
+class SilentLibraryImporter extends InThreadModelImporter {
+  silent = false;
+  readonly unanswered: Array<string> = [];
+
+  override importText(
+    ...file: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    if (!this.silent) return super.importText(...file);
+    this.unanswered.push(file[0]);
+    return Promise.reject(new PartLibraryUnanswered(file[0]));
+  }
+}
+
+it.each([
+  { held: "a builder's own pin", fromKit: false },
+  { held: "a pin picked on its own seat from a builder's kit", fromKit: true },
+])(
+  "seats $held in their own post's hole when the pin comes back to the hole once the part library answers, having warned to try again and asked for its copy once while it stayed over the hole",
+  async ({ fromKit }) => {
+    const { editor, backend, container, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new SilentLibraryImporter(loader, servedConnectors(loader)));
+      },
+    );
+    const importer = container.get(MODEL_IMPORTER);
+    if (!(importer instanceof SilentLibraryImporter)) {
+      throw new Error("the silent library importer isn't bound");
+    }
+    const encoder = new TextEncoder();
+    const imported = (name: string, text: string) =>
+      importUserFile(editor, name, encoder.encode(text));
+    const post = await imported("my-technic-post.ldr", MY_TECHNIC_POST);
+    const pin = fromKit
+      ? await pieceItem(catalog, await imported(MY_PIN_KIT_FILE, MY_PIN_KIT), "Pin", "own")
+      : await imported("my-pin.ldr", MY_PIN);
+    await placer(editor, backend)(post, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    const box = selectedBox(editor);
+    const holeZ = (box.minZ + box.maxZ) / 2;
+    const pointAt = (x: number) => {
+      backend.aim(x, holeZ);
+      editor.pointerMove(0, 0);
+      return editor.snapshot().frameRefusal;
+    };
+    await chosen(editor, pin);
+    importer.silent = true;
+    pointAt(box.maxX);
+    await vi.waitFor(() => expect(editor.snapshot().frameRefusal).not.toBeNull(), {
+      timeout: 20_000,
+    });
+    for (let move = 0; move < 3; move++) {
+      pointAt(box.maxX);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const unanswered = { warning: pointAt(box.maxX), asked: importer.unanswered.length };
+    importer.silent = false;
+    const offTheHole = pointAt(box.maxX + OUT_OF_ASSIST_REACH_LDU);
+    pointAt(box.maxX);
+    await vi.waitFor(
+      () =>
+        expect(
+          editor.snapshot().activeItem !== pin || editor.snapshot().frameRefusal !== null,
+        ).toBe(true),
+      { timeout: 20_000 },
+    );
+    await settledChoice(editor);
+
+    expect(unanswered).toEqual({
+      warning: expect.stringMatching(
+        /can't seat where its connectors meet that partner: .*didn't answer.*Try again/u,
+      ),
+      asked: 1,
+    });
+    expect({
+      offTheHole,
+      backOverTheHole: editor.snapshot().frameRefusal,
+      holdsItsCopy: editor.snapshot().activeItem !== pin,
+    }).toEqual({ offTheHole: null, backOverTheHole: null, holdsItsCopy: true });
+  },
+  180_000,
+);
 
 it("warns that a builder's own pin can't be copied to seat in their own post's hole only while the pin is held over that hole: not for a pin let go before its copy failed, not once the pointer leaves the hole, again back over it, and not once the pin is let go", async () => {
   const { editor, backend, container } = await startEditor(
