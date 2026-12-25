@@ -177,6 +177,16 @@ describe("editor keys and focused controls", () => {
     expect(press(summary, " ")).toBe(false);
   });
 
+  it("keeps Ctrl+S from the browser's own save dialog in a text field and on the layout, even while the editor can't save", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    expect({
+      field: press(field, "s", { ctrlKey: true }),
+      layout: press(document.body, "s", { ctrlKey: true }),
+    }).toEqual({ field: true, layout: true });
+  });
+
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
     render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));
@@ -232,6 +242,25 @@ describe("editor keys and focused controls", () => {
       radioSpace: 0,
       checkboxEnter: 0,
       checkboxSpace: 0,
+    });
+  });
+
+  it("closes an open menu on Escape when none of its items can be picked", async () => {
+    const user = userEvent.setup();
+    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
+      ),
+    );
+    await user.click(byRole("button", "Edit"));
+    const opened = screen.queryByRole("menu") !== null;
+    await user.keyboard("{Escape}");
+    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
+      opened: true,
+      open: false,
     });
   });
 
@@ -318,35 +347,6 @@ describe("editor keys and focused controls", () => {
       fromBody: true,
       fromClickedButton: true,
       fromField: false,
-    });
-  });
-
-  it("keeps Ctrl+S from the browser's own save dialog in a text field and on the layout, even while the editor can't save", () => {
-    render(createElement(Layout, null, CONTROLS));
-    const field = byRole("textbox", "X studs");
-    field.focus();
-    expect({
-      field: press(field, "s", { ctrlKey: true }),
-      layout: press(document.body, "s", { ctrlKey: true }),
-    }).toEqual({ field: true, layout: true });
-  });
-
-  it("closes an open menu on Escape when none of its items can be picked", async () => {
-    const user = userEvent.setup();
-    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
-    render(
-      createElement(
-        Layout,
-        null,
-        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
-      ),
-    );
-    await user.click(byRole("button", "Edit"));
-    const opened = screen.queryByRole("menu") !== null;
-    await user.keyboard("{Escape}");
-    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
-      opened: true,
-      open: false,
     });
   });
 
