@@ -390,13 +390,35 @@ import {
   type LinedConnectors,
   type SeatSight,
 } from "../connect/frame-snap.ts";
-import { FrameVariants, type FrameRefusal, type FrameVariantLookup } from "./frame-variants.ts";
+import {
+  FrameVariants,
+  type FrameRefusal,
+  type FrameVariantLookup,
+  type FrameVariantOutcome,
+} from "./frame-variants.ts";
+import { TurnedFrames } from "./turned-frames.ts";
+import {
+  SEAT_POSE,
+  SEAT_SHIFT,
+  SEAT_WRAPPER_SHIFT,
+  SEAT_WRAPPED,
+  SETTLE_FOLDED,
+  SETTLE_MOVED,
+  SETTLE_POSE,
+  SLANTED_JOINT_FLOATS,
+  SLANTED_PART_FLOATS,
+  SEAT_TURN,
+  SlantedSeatQuery,
+  rawHasSlanted,
+  rawSlanted,
+} from "../layout/kernel-slanted.ts";
 import { HeldSides } from "./held-sides.ts";
 import { withStreetMarks } from "./held-streets.ts";
 import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
+import type { FrameTurn } from "./turned-frame-file.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
@@ -421,6 +443,7 @@ import {
   hitReason,
   liftStrandsReason,
   mateCounts,
+  withSlantedMates,
   type SeatModels,
   type Unsupported,
 } from "./placement-hover-view.ts";
@@ -3069,6 +3092,8 @@ interface LayoutMembers {
   readonly leftOut: ReadonlyArray<LeftOutMember>;
 }
 
+const NO_SETTLE_POSE = [0, 0, 0, 0] as const;
+
 function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, number, number] {
   return [
     frameShift[0] + seatOffset[0],
@@ -4716,8 +4741,46 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
   private readonly tipAt = new Float64Array(3);
+  private readonly turnedFrames = new TurnedFrames({
+    build: (source, turned) => this.turnedFrameVariantOf(source, turned),
+    fileShiftOf: (item) => {
+      const refId = this.catalog.itemRefId(item);
+      const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
+      return placeable ? fileShift(placeable) : null;
+    },
+    foldedOf: (variantShift, folded) => {
+      const kernel = this.layoutKernel.kernel;
+      if (kernel === null) return null;
+      const settled = this.slantedQuery.settle(kernel, NO_SETTLE_POSE, variantShift, folded);
+      return {
+        folded: [
+          settled[SETTLE_FOLDED] ?? 0,
+          settled[SETTLE_FOLDED + 1] ?? 0,
+          settled[SETTLE_FOLDED + 2] ?? 0,
+        ],
+        moved: settled[SETTLE_MOVED] !== 0,
+      };
+    },
+    built: (variant, held) => {
+      if (this.active?.id !== held) return;
+      const queued = this.queuedClick?.item === held ? this.queuedClick : null;
+      if (queued === null && !this.hovering) return;
+      this.holdTurned(variant, 0);
+      if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
+      else this.rehover();
+    },
+  });
+  private readonly slantedSources = new WeakMap<object, Float64Array>();
+  private slantedSourcesPending = 0;
+  private slantedPartsCount = 0;
+  private readonly slantedParts = new WeakMap<object, Placeable>();
+  private readonly slantedIds = new Set<string>();
+  private readonly slantedModels = new WeakSet<object>();
+  private slantedPartsStaged = -1;
+  private readonly slantedQuery = new SlantedSeatQuery();
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
+  private normalSeatFound = false;
   private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
   private readonly restOffset = new Int32Array(FRAME_OFFSET_INTS);
@@ -5372,6 +5435,8 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.kernelRoads.useKernel(kernel, this.placed.models());
     this.refreshTrains();
+    kernel.mirror(this.mating.shapes);
+    this.flushSlanted(kernel);
     return true;
   }
 
@@ -6155,6 +6220,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.cancelGesture();
     }
     let swapped = false;
+    const previous = this.connected.get(checked.id);
+    if (previous !== undefined) {
+      this.layoutKernel.kernel?.releaseSlanted(previous.studs.model);
+      this.slantedSources.delete(previous.studs.model);
+      this.slantedParts.delete(previous.studs.model);
+      this.slantedModels.delete(previous.studs.model);
+      this.slantedIds.delete(checked.id);
+    }
     this.connected.delete(checked.id);
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
@@ -8759,20 +8832,30 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
-    if (this.followTip(placeable, connected.model, mode)) return;
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
-    const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
+    this.normalSeatFound = false;
+    const turned = this.turnedFrames.familyOf(placeable.id) !== null;
     const trackSeated = this.trackSeatVariants.has(placeable.id);
     if (this.followTrackSeat(placeable, mode)) return;
-    const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
-    const refusal = trackSeated
-      ? null
-      : framed
-        ? this.followFrame(placeable, connected.model, mode === "assist")
-        : seatsByConnector
-          ? this.followConnectorSeat(placeable, connected.model)
-          : null;
+    let refusal: FrameRefusal | null = null;
+    if (!turned) {
+      const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
+      const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
+      refusal = trackSeated
+        ? null
+        : framed
+          ? this.followFrame(placeable, connected.model, mode === "assist")
+          : seatsByConnector
+            ? this.followConnectorSeat(placeable, connected.model)
+            : null;
+      if (this.active !== placeable) return;
+    }
+    if (!this.normalSeatFound && !this.frameCopyBuilding && this.followSlanted(placeable)) {
+      if (this.active !== placeable) return;
+      refusal = null;
+    } else if (this.active !== placeable) return;
+    else if (this.followTip(placeable, connected.model, mode)) return;
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
@@ -8914,6 +8997,203 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private holdTurned(item: string, rot: number): void {
+    this.heldTurns.set(item, rot);
+    this.holdItem(item);
+    this.ghostRot = rot;
+    this.placeRot = rot;
+    this.update({ ghostRot: rot });
+  }
+
+  private slantedHeld(held: { readonly studs: { readonly model: object } }): boolean {
+    if (this.slantedIds.size === 0) return false;
+    if (this.slantedModels.has(held.studs.model)) return true;
+    const models = this.placed.models();
+    const reach = this.pick.radiusLdu;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (model === undefined || !model.handle.live) continue;
+      if (!this.slantedIds.has(model.placeable.id)) continue;
+      if (rayNearBox(this.ray, model.box, reach)) return true;
+    }
+    return false;
+  }
+
+  private placedSlantedNear(): boolean {
+    if (this.slantedIds.size === 0) return false;
+    const models = this.placed.models();
+    const reach = this.pick.radiusLdu;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (model === undefined || !model.handle.live) continue;
+      if (!this.slantedIds.has(model.placeable.id)) continue;
+      if (rayNearBox(this.ray, model.box, reach)) return true;
+    }
+    return false;
+  }
+
+  private followSlanted(placeable: Placeable): boolean {
+    const family = this.turnedFrames.familyOf(placeable.id);
+    if (family === null && !this.placedSlantedNear()) return false;
+    const sourceId = family?.source ?? placeable.id;
+    const heldRot = isRot90(this.placeRot) ? this.placeRot : 0;
+    const sourceRot = ((family?.sourceRot ?? 0) + heldRot) & 3;
+    const sourceRef = family === null ? null : this.catalog.itemRefId(sourceId);
+    const source =
+      family === null
+        ? placeable
+        : sourceRef === null
+          ? undefined
+          : this.catalog.placeables()[sourceRef];
+    const kernel = this.layoutKernel.kernel;
+    if (!source || kernel === null) return false;
+    kernel.mirror(this.mating.shapes);
+    this.flushSlanted(kernel);
+    const heldModel = this.connectedOf(source).studs.model;
+    const heldBody = kernel.slantedBodyOf(heldModel);
+    const held = kernel.holdSlantedOpen(heldModel);
+    if (held === null || held.length === 0 || heldBody === undefined)
+      return this.leaveSlanted(family, sourceId, sourceRot);
+    const reach = this.pick.radiusLdu;
+    const query = this.slantedQuery;
+    query.begin(held, heldBody, sourceRot, this.ray, reach);
+    const models = this.placed.models();
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (model === undefined) continue;
+      const handle = model.handle;
+      if (!handle.live || !isRot90(handle.rot) || !rayNearBox(this.ray, model.box, reach)) continue;
+      if (!this.slantedIds.has(model.placeable.id)) continue;
+      const placedModel = this.connected.get(model.placeable.id)?.studs.model;
+      const placedBody = placedModel === undefined ? undefined : kernel.slantedBodyOf(placedModel);
+      if (placedBody === undefined || placedBody[0] !== heldBody[0]) continue;
+      if (placedModel === undefined || kernel.slantedOpenCount(placedModel) === 0) continue;
+      query.place(model.id, placedBody, handle.x, handle.yPlates * PLATE_LDU, handle.z, handle.rot);
+    }
+    const seat = query.seat(kernel, source.frameShift, source.seatOffset);
+    if (seat === null) return this.leaveSlanted(family, sourceId, sourceRot);
+    if (this.slantedPartsStaged !== this.slantedPartsCount) {
+      this.stageSlantedParts(kernel);
+      this.slantedPartsStaged = this.slantedPartsCount;
+    }
+    if (seat[SEAT_WRAPPED] === 0) {
+      const rot = seat[SEAT_POSE + 3] ?? 0;
+      if (family !== null) {
+        this.holdTurned(sourceId, rot);
+        return true;
+      }
+      this.pinSlanted(
+        seat[SEAT_POSE] ?? 0,
+        seat[SEAT_POSE + 1] ?? 0,
+        seat[SEAT_POSE + 2] ?? 0,
+        rot,
+      );
+      return true;
+    }
+    const turn = Array.from(seat.subarray(SEAT_TURN, SEAT_SHIFT));
+    const shift = Array.from(seat.subarray(SEAT_WRAPPER_SHIFT, SEAT_WRAPPER_SHIFT + 3));
+    const lookup = this.turnedFrames.variantFor(placeable.id, sourceId, sourceRot, { turn, shift });
+    switch (lookup.kind) {
+      case "variant": {
+        if (lookup.item !== placeable.id) {
+          this.holdTurned(lookup.item, 0);
+          return true;
+        }
+        const folded = this.turnedFrames.familyOf(placeable.id)?.compensation ?? [0, 0, 0];
+        const settled = query.settle(
+          kernel,
+          seat.subarray(SEAT_POSE, SEAT_POSE + 4),
+          fileShift(placeable),
+          folded,
+        );
+        this.pinSlanted(
+          settled[SETTLE_POSE] ?? 0,
+          settled[SETTLE_POSE + 1] ?? 0,
+          settled[SETTLE_POSE + 2] ?? 0,
+          settled[SETTLE_POSE + 3] ?? 0,
+        );
+        return true;
+      }
+      case "building":
+        this.frameCopyBuilding = true;
+        return true;
+      case "refused":
+        return this.leaveSlanted(family, sourceId, sourceRot);
+      default: {
+        const unhandled: never = lookup;
+        throw new Error(`unhandled turned frame lookup ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private pinSlanted(x: number, z: number, yPlates: number, rot: number): void {
+    this.pick.x = x;
+    this.pick.z = z;
+    this.pick.yPlates = yPlates;
+    this.pick.rot = rot;
+    this.pick.radiusLdu = 0;
+    this.pick.cells = cellsWithin(0);
+    this.pick.plates = platesWithin(0);
+  }
+
+  private flushSlanted(kernel: NonNullable<ILayoutKernelInstaller["kernel"]>): void {
+    if (this.slantedSourcesPending === 0) return;
+    for (const connected of this.connected.values()) {
+      const model = connected.studs.model;
+      const raw = this.slantedSources.get(model);
+      if (raw === undefined) continue;
+      kernel.holdSlanted(model, raw, rawHasSlanted(raw));
+      this.slantedSources.delete(model);
+    }
+    this.slantedSourcesPending = 0;
+  }
+
+  private stageSlantedParts(kernel: NonNullable<ILayoutKernelInstaller["kernel"]>): void {
+    let solids: ReturnType<typeof this.catalog.partSolids>;
+    try {
+      solids = this.catalog.partSolids();
+    } catch {
+      return;
+    }
+    const waiting = new Set<number>();
+    for (const connected of this.connected.values()) {
+      const model = connected.studs.model;
+      const placeable = this.slantedParts.get(model);
+      if (placeable === undefined || kernel.slantedOpenCount(model) === 0) continue;
+      const { count, partIndex, matrices } = placeable.partTransforms;
+      const parts = new Float64Array(1 + count * SLANTED_PART_FLOATS);
+      parts[0] = count;
+      for (let i = 0; i < count; i++) {
+        const part = partIndex[i] ?? 0;
+        const at = 1 + i * SLANTED_PART_FLOATS;
+        parts[at] = part;
+        parts.set(matrices.subarray(i * 12, i * 12 + 12), at + 1);
+        const ready = solids.readiness(part);
+        if (ready === "ready") kernel.ensureSolid(part, solids.solid(part));
+        else if (ready === "loading") waiting.add(part);
+      }
+      kernel.holdSlantedParts(model, parts);
+    }
+    if (waiting.size > 0) {
+      void this.catalog.loadPartSolids(waiting).then(() => {
+        const later = this.layoutKernel.kernel;
+        if (later !== null) {
+          this.stageSlantedParts(later);
+          this.slantedPartsStaged = this.slantedPartsCount;
+        }
+      });
+    }
+  }
+
+  private leaveSlanted(
+    family: { readonly source: string } | null,
+    sourceId: string,
+    sourceRot: number,
+  ): boolean {
+    if (family !== null) this.holdTurned(sourceId, sourceRot);
+    return false;
+  }
+
   private followFrame(
     placeable: Placeable,
     held: ModelConnectors,
@@ -8921,6 +9201,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
     const seated = seeksConnectors && this.seatOnConnector(held, this.carriesStud(held));
+    this.normalSeatFound = seated;
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
       this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
@@ -8936,6 +9217,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
     if (!this.seatOnConnector(held, true)) return null;
+    this.normalSeatFound = true;
     const { frameShift, seatOffset } = placeable;
     for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
       this.fileShiftSixteenths[d] = Math.round(
@@ -9128,8 +9410,33 @@ export class Editor implements IEditor, IEditedWorld {
     const placedView = (owner: number) => this.placedViewOf(owner);
     const seats: SeatModels = { placed: (owner) => this.placedConnectorsOf(owner) };
     return {
-      mateCounts: (report, held) =>
-        mateCounts(report, this.shapes, this.studShapes, placedView, held, seats),
+      slantedJoints: (held, pose) => {
+        const kernel = this.layoutKernel.kernel;
+        if (kernel === null || !this.slantedHeld(held)) return 0;
+        kernel.slantedJoints(held.studs.model, pose);
+        const joints = kernel.slantedJointLength() / SLANTED_JOINT_FLOATS;
+        if (joints > 0 && this.slantedPartsStaged !== this.slantedPartsCount) {
+          this.stageSlantedParts(kernel);
+          this.slantedPartsStaged = this.slantedPartsCount;
+        }
+        return joints;
+      },
+      mateCounts: (report, held, connected, pose) => {
+        const counts = mateCounts(report, this.shapes, this.studShapes, placedView, held, seats);
+        if (connected === undefined || pose === undefined || !this.slantedHeld(connected))
+          return counts;
+        const kernel = this.layoutKernel.kernel;
+        if (kernel === null) return counts;
+        const slanted = kernel.slantedJoints(connected.studs.model, pose);
+        return withSlantedMates(
+          counts,
+          slanted,
+          kernel.slantedJointLength(),
+          this.shapes,
+          this.studShapes,
+          placedView,
+        );
+      },
       bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
       refusalHit: (overlap) => this.refusalHit(overlap),
       liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
@@ -12632,6 +12939,46 @@ export class Editor implements IEditor, IEditedWorld {
     if (typeof bytes === "string") return source;
     const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
     return added.kind === "refused" ? source : added.item;
+  }
+
+  private async turnedFrameVariantOf(
+    source: string,
+    turned: FrameTurn,
+  ): Promise<FrameVariantOutcome> {
+    const piece = pieceOfRef(source);
+    if (piece === null) return this.session.addTurnedFrameVariant(source, turned, null);
+    const label = this.labelOf(source);
+    if (piece.seat !== "own") {
+      return { kind: "refused", reason: `${label} sits in its set's frame` };
+    }
+    const variant = await this.session.addTurnedFrameVariant(
+      importRef(piece.sha256),
+      turned,
+      piece.copyOf,
+    );
+    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    const files = await this.pieceAndVariantWholes(source, piece, variant.item);
+    if (typeof files === "string") return { kind: "refused", reason: files };
+    const [whole, shifted] = files;
+    const spec = pieceInVariant(
+      this.catalog.assembly(whole),
+      this.catalog.assembly(shifted),
+      piece,
+    );
+    if (spec === null) return { kind: "refused", reason: `${label} isn't in its file's copy` };
+    const cut = await this.catalog.piece(shifted, spec);
+    switch (cut.kind) {
+      case "piece":
+        return { kind: "added", item: cut.placeable.id };
+      case "refused":
+        return { kind: "refused", reason: cut.reason };
+      case "empty":
+        return { kind: "refused", reason: `${label}'s copy draws nothing` };
+      default: {
+        const unhandled: never = cut;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
   }
 
   private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
@@ -18991,6 +19338,19 @@ export class Editor implements IEditor, IEditedWorld {
         }),
       };
       this.connected.set(placeable.id, connected);
+      const raw = rawSlanted(tables.tables, placeable.partTransforms);
+      const slanted = rawHasSlanted(raw);
+      if (slanted) {
+        this.slantedIds.add(placeable.id);
+        this.slantedModels.add(connected.studs.model);
+      }
+      const kernel = this.layoutKernel.kernel;
+      if (kernel === null) {
+        this.slantedSources.set(connected.studs.model, raw);
+        this.slantedSourcesPending++;
+      } else kernel.holdSlanted(connected.studs.model, raw, slanted);
+      this.slantedParts.set(connected.studs.model, placeable);
+      this.slantedPartsCount++;
       this.noteStudShapes(placeable, connected.model);
     }
     return connected;
