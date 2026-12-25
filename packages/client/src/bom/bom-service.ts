@@ -546,7 +546,8 @@ export class BomService implements IBomService {
 
   async ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport> {
     const { crosswalk, disclaimer } = await this.crosswalkOf(bom.lod);
-    const equivalents = await this.equivalentsOf(bom.lod, crosswalk).catch(() => EXACT_PARTS_ONLY);
+    const read = await this.equivalentsOf(bom.lod, crosswalk).catch(() => null);
+    const equivalents = read ?? EXACT_PARTS_ONLY;
     const comparedFor = (system: CatalogSystem) =>
       ownVsBuy(resolveLines(bom.ldraw, crosswalk, system), crosswalk, owned, equivalents);
     const compared = comparedFor("rebrickable");
@@ -577,7 +578,7 @@ export class BomService implements IBomService {
       unmatched: compared.unmatched,
       custom: compared.custom,
       unknown: compared.unknown,
-      equivalentsRead: equivalents !== EXACT_PARTS_ONLY,
+      equivalentsRead: read !== null,
       shortfall: shortfall.files,
     };
   }
