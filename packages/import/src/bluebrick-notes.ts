@@ -39,6 +39,7 @@ import webColors from "./dotnet-web-colors.json" with { type: "json" };
 type BlueBrickNoteAnchor = "center" | "from" | "to";
 
 export type BlueBrickNoteIssue =
+  | { readonly kind: "skippedLayer"; readonly position: number; readonly layerType: string }
   | { readonly kind: "gridLayer"; readonly layer: number }
   | { readonly kind: "renamedLayer"; readonly layer: number; readonly name: string }
   | { readonly kind: "ungrouped"; readonly layer: number; readonly groups: number }
@@ -257,10 +258,9 @@ function simpleOutlines(cells: ReadonlyArray<GridPoint>): GridPoint[][] {
       if (only) outlines.push(corners(only));
       continue;
     }
-    pending.push(
-      ...components(piece.filter(([x]) => x < cut)),
-      ...components(piece.filter(([x]) => x >= cut)),
-    );
+    for (const side of [piece.filter(([x]) => x < cut), piece.filter(([x]) => x >= cut)]) {
+      for (const part of components(side)) pending.push(part);
+    }
   }
   return outlines;
 }
@@ -362,6 +362,14 @@ function eventOf(
   return kept.length === 0 ? null : kept.reduce((event, field) => ({ ...event, ...field }));
 }
 
+function skippedLayers(map: BlueBrickMap): BlueBrickNoteIssue[] {
+  return map.issues.flatMap((issue) =>
+    issue.kind === "skippedLayer"
+      ? [{ kind: "skippedLayer", position: issue.position, layerType: issue.layerType }]
+      : [],
+  );
+}
+
 function layerTable(
   map: BlueBrickMap,
   issues: BlueBrickNoteIssue[],
@@ -406,7 +414,7 @@ function moved(
 }
 
 export function blueBrickNotes(map: BlueBrickMap): BlueBrickNotes {
-  const issues: BlueBrickNoteIssue[] = [];
+  const issues: BlueBrickNoteIssue[] = skippedLayers(map);
   const notes: NoteRecordV2[] = [];
   const { layers, layerIds } = layerTable(map, issues);
   const add = (layer: number, item: number, note: NoteRecordV2): boolean => {

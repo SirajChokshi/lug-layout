@@ -330,20 +330,33 @@ function membersOf(layer: BlueBrickLayer): ReadonlyArray<{ readonly group: numbe
   }
 }
 
+const UNWALKED = 0;
+const ON_THIS_WALK = 1;
+const ROOTED = 2;
+
+function parentsEndAtRoots(groups: ReadonlyArray<BlueBrickGroup>): boolean {
+  const walked = new Uint8Array(groups.length);
+  for (let start = 0; start < groups.length; start += 1) {
+    const walk: number[] = [];
+    let current: number | null = start;
+    while (current !== null && walked[current] === UNWALKED) {
+      walked[current] = ON_THIS_WALK;
+      walk.push(current);
+      current = groups[current]?.parent ?? null;
+    }
+    if (current !== null && walked[current] === ON_THIS_WALK) return false;
+    for (const group of walk) walked[group] = ROOTED;
+  }
+  return true;
+}
+
 function groupsAreTrees(layers: Layers): boolean {
   return layers.every((layer) => {
     const groups = groupsOf(layer);
     const inRange = (group: number | null): boolean => group === null || group < groups.length;
     if (!membersOf(layer).every((member) => inRange(member.group))) return false;
     if (!groups.every((group) => inRange(group.parent))) return false;
-    return groups.every((_, start) => {
-      let current: number | null = start;
-      for (let steps = 0; current !== null; steps += 1) {
-        if (steps > groups.length) return false;
-        current = groups[current]?.parent ?? null;
-      }
-      return true;
-    });
+    return parentsEndAtRoots(groups);
   });
 }
 

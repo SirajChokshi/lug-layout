@@ -3,6 +3,7 @@ import {
   bundleTrackBrushes,
   deriveTrackBrushes,
   shortcutComponents,
+  shortcutProducedColors,
   type BrushPiece,
 } from "./track-brushes.ts";
 
@@ -314,6 +315,20 @@ it("reads a shortcut's components through the library's moves, so a renumbered s
     { ldraw: "r1", color: 16 },
     { ldraw: "z1", color: 8 },
   ]);
+});
+
+it("counts for each of a shortcut's colours only the sets that hold every main-colour part in it", () => {
+  const inventoryPartsCsv = [
+    "inventory_id,part_num,color_id,quantity,is_spare,img_url",
+    ...["1,r1,7", "1,i1,7", "2,r1,7", "2,i1,71"].map((row) => `${row},1,False,`),
+  ].join("\n");
+  const colors = shortcutProducedColors(
+    shortcut("s300", [RAIL, INSERT]),
+    { ...shortcutInputs({ a: INSERT_SET, b: INSERT_SET }), inventoryPartsCsv },
+    [],
+  );
+
+  expect(colors).toEqual([{ ldraw: 7, sets: 1, parts: ["r1", "i1"] }]);
 });
 
 const CATALOG = [

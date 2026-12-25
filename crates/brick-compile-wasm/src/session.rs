@@ -77,6 +77,7 @@ pub struct Session {
 
 struct KeptBake {
     library: String,
+    records: String,
     offered: Vec<String>,
     parts: KeptParts,
 }
@@ -85,6 +86,7 @@ impl KeptBake {
     fn resumable(
         self,
         library: &str,
+        records: &str,
         offered: &[String],
         inputs: &BakeInputs,
     ) -> Option<KeptParts> {
@@ -94,7 +96,8 @@ impl KeptBake {
             &inputs.colours,
             inputs.table_depth,
         );
-        (self.library == library && self.offered == offered && serves).then_some(self.parts)
+        (self.library == library && self.records == records && self.offered == offered && serves)
+            .then_some(self.parts)
     }
 }
 
@@ -520,10 +523,9 @@ impl Session {
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
-                let kept = self
-                    .kept
-                    .take()
-                    .and_then(|kept| kept.resumable(self.library.key(), &offered, &inputs));
+                let kept = self.kept.take().and_then(|kept| {
+                    kept.resumable(self.library.key(), &self.records_key, &offered, &inputs)
+                });
                 let (mut reply, parts) = bake(
                     &self.library,
                     self.offered(),
@@ -552,6 +554,7 @@ impl Session {
                 if *keep_parts {
                     self.kept = parts.map(|parts| KeptBake {
                         library: self.library.key().to_string(),
+                        records: self.records_key.clone(),
                         offered,
                         parts,
                     });

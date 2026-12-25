@@ -39,7 +39,7 @@ function part(id: string, spec: PartSpec, role: "ground" | "road" = "ground"): P
     producedColor: undefined,
     producedColors: undefined,
     studPrimitiveIndex: new Uint8Array(studs.length),
-    studColors: new Uint16Array(studs.length),
+    studColors: new Uint32Array(studs.length),
     studMatrices,
     technic: null,
     rolling: null,

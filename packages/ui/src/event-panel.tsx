@@ -42,6 +42,7 @@ const UNIT_LABELS: Readonly<Record<SizeUnit, string>> = {
 };
 
 interface Editing {
+  readonly world: number;
   readonly base: EventRecordV2 | null;
   readonly draft: EventDraft;
 }
@@ -113,23 +114,26 @@ function EventInput({
 
 function EventForm({
   events,
+  world,
   editable,
 }: {
   readonly events: IEventDetails;
+  readonly world: number;
   readonly editable: boolean;
 }) {
   const stored = useStoredEvent(events);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [refused, setRefused] = useState(false);
   const storedDraft = eventDraft(stored);
-  const draft = editing !== null && editing.base === stored ? editing.draft : storedDraft;
+  const current = editing !== null && editing.world === world && editing.base === stored;
+  const draft = current ? editing.draft : storedDraft;
   const changed = !sameDraft(draft, storedDraft);
   const issues = changed ? events.issues(draft) : [];
   const issueOf = (field: EventField) => issues.find((issue) => issue.field === field);
 
   const onChange = (field: EventField, value: string): void => {
     setRefused(false);
-    setEditing({ base: stored, draft: { ...draft, [field]: value } });
+    setEditing({ world, base: stored, draft: { ...draft, [field]: value } });
   };
   const onApply = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -228,10 +232,12 @@ function LayoutSizeTable({ meter }: { readonly meter: ILayoutSize }) {
 export function EventPanel({
   events,
   size,
+  world,
   editable,
 }: {
   readonly events: IEventDetails;
   readonly size: ILayoutSize;
+  readonly world: number;
   readonly editable: boolean;
 }) {
   const stored = useStoredEvent(events);
@@ -247,9 +253,9 @@ export function EventPanel({
         <h2>Event</h2>
         <span className="event-glance">{glance(stored)}</span>
       </summary>
+      <EventForm events={events} world={world} editable={editable} />
       {open && (
         <>
-          <EventForm events={events} editable={editable} />
           <h3>Size</h3>
           <LayoutSizeTable meter={size} />
         </>

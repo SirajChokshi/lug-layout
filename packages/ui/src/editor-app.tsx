@@ -97,6 +97,7 @@ import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
+import { useReducedMotion } from "./use-reduced-motion.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
   useEditorSnapshot,
@@ -216,6 +217,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
       data-measuring={snapshot.measuring ? "1" : "0"}
       data-held-item={held?.item}
       data-held-tables={held?.tables}
+      data-held-queued={held?.queued ? "1" : "0"}
     />
   );
 }
@@ -442,10 +444,11 @@ function EditorShell({
   }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
-      enterShellMode(next, editor, camera, play);
+      if (next === chosenMode && play.snapshot().status !== "idle") play.stop();
+      else enterShellMode(next, editor, camera, play);
       if (next !== "play") setChosenMode(next);
     },
-    [editor, camera, play],
+    [editor, camera, play, chosenMode],
   );
   const showPlan = useCallback(
     (planId: string) => {
@@ -538,6 +541,7 @@ function EditorShell({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useReducedMotion(camera);
   usePointerAttributes(editor, root);
   useToastReach(root);
   useStatusbarReach(root);
@@ -769,6 +773,7 @@ function EditorShell({
               <deferred.panels.EventPanel
                 events={events}
                 size={layoutSize}
+                world={editor.bomWorld()}
                 editable={snapshot.status === "ready" && !snapshot.readOnly}
               />
               <deferred.panels.PlanPanel
@@ -853,6 +858,7 @@ function EditorShell({
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              camera={camera}
               onTryAgain={() => editor.retryStart()}
             />
           )}

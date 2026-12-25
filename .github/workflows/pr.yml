@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: ["land-group/**", "land-retry/**"]
+    branches: ["land-group/**"]
 
 permissions:
   contents: read
@@ -47,8 +47,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/lane-inputs
-      - if: ${{ contains(fromJSON(needs.plan.outputs.built).*.bake, true) }}
-        uses: ./.github/actions/library-prebuild
+
+  library:
+    needs: plan
+    if: ${{ needs.plan.outputs.ready != 'true' && contains(fromJSON(needs.plan.outputs.built).*.bake, true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/library-prebuild
 
   early:
     name: ${{ matrix.name }}
@@ -76,10 +83,12 @@ jobs:
       - uses: ./.github/actions/test-lane
         with:
           lane: ${{ matrix.lane }}
+          catalog: ${{ matrix.catalog }}
+          records: ${{ matrix.records }}
 
   built:
     name: ${{ matrix.name }}
-    needs: [plan, inputs]
+    needs: [plan, inputs, library]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.built != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -90,6 +99,7 @@ jobs:
     env:
       TEST_SHARD: ${{ matrix.shard }}
       E2E_SHARD: ${{ matrix.shard }}
+      LANE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,10 +114,13 @@ jobs:
         with:
           lane: ${{ matrix.lane }}
           turbo-key: ${{ needs.plan.outputs.turbo-key }}
+          catalog: ${{ matrix.catalog }}
+          records: ${{ matrix.records }}
+          held-out: ${{ matrix.heldOut }}
 
   check:
-    needs: [plan, inputs, early, built]
-    if: ${{ always() }}
+    needs: [plan, inputs, library, early, built]
+    if: ${{ (github.event_name == 'pull_request' && always()) || !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

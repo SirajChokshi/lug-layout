@@ -1,13 +1,19 @@
-use brick_connect::{axial_offset, FacePose, Mate};
-use rustc_hash::FxHashMap;
+mod fits;
+mod matching;
+mod runs;
 
 use crate::axis::Axis;
-use crate::face::{Face, Gender};
+use crate::face::Face;
 use crate::ids::{PartKey, PlacementId};
 use crate::orientation::Orientation;
 use crate::placed::{PlacedFace, Region};
 use crate::shapes::ShapeSet;
 use crate::world::{World, WorldError};
+use fits::Fits;
+use matching::Matching;
+use runs::{gcd, most_on_a_line, reach, spacing, Runs, Side, Socket, DIMENSIONS};
+
+const SIDES: usize = 2 * Axis::ALL.len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tip {
@@ -15,48 +21,117 @@ pub struct Tip {
     pub joins: u32,
 }
 
-fn tipped(orientation: Orientation, face: &Face, origin: [i32; 3]) -> ([i32; 3], Axis) {
-    let (x, y, z) = orientation.apply((face.origin[0], face.origin[1], face.origin[2]));
-    (
-        [origin[0] + x, origin[1] + y, origin[2] + z],
-        orientation.axis(face.axis),
-    )
+fn per_side(sockets: &[Socket]) -> [usize; SIDES] {
+    let mut counts = [0; SIDES];
+    for socket in sockets {
+        counts[socket.side.index()] += 1;
+    }
+    counts
 }
 
-fn mates(shapes: &ShapeSet, held: (Gender, [i32; 3], Axis, &Face), placed: &PlacedFace) -> bool {
-    let (gender, at, axis, face) = held;
-    if gender == placed.gender || axis != placed.axis.opposite() {
-        return false;
+fn turned(orientation: Orientation, sockets: &[Socket]) -> Vec<Socket> {
+    let mut turned: Vec<Socket> = sockets
+        .iter()
+        .map(|socket| {
+            let [x, y, z] = socket.at;
+            Socket {
+                side: socket.side.turned(orientation),
+                at: orientation.apply((x, y, z)).into(),
+                shape: socket.shape,
+            }
+        })
+        .collect();
+    let corner: [i32; DIMENSIONS] = std::array::from_fn(|dimension| reach(&turned, dimension)[0]);
+    for socket in &mut turned {
+        socket.at = std::array::from_fn(|dimension| socket.at[dimension] - corner[dimension]);
     }
-    let (Some(held_shape), Some(placed_shape)) = (shapes.get(face.shape), shapes.get(placed.shape))
-    else {
-        return false;
-    };
-    let held_pose = FacePose {
-        sixteenths: at,
-        direction: axis.code(),
-    };
-    let placed_pose = FacePose {
-        sixteenths: placed.origin,
-        direction: placed.axis.code(),
-    };
-    let (male, female, male_pose, female_pose) = match gender {
-        Gender::Male => (held_shape, placed_shape, held_pose, placed_pose),
-        Gender::Female => (placed_shape, held_shape, placed_pose, held_pose),
-    };
-    axial_offset(male_pose, female_pose)
-        .and_then(|offset| i32::try_from(offset).ok())
-        .is_some_and(|offset| Mate::new(male, female).offsets().contains(offset))
+    turned
 }
 
-type Line = (u8, i32, i32);
+fn upright_first() -> impl Iterator<Item = Orientation> {
+    let (upright, tipped): (Vec<_>, Vec<_>) = Orientation::ALL
+        .into_iter()
+        .partition(|orientation| orientation.quarter_turn().is_some());
+    upright.into_iter().chain(tipped)
+}
 
-fn line_of(at: [i32; 3], axis: Axis) -> Line {
-    match axis.unit() {
-        (0, 0, _) => (2, at[0], at[1]),
-        (0, _, _) => (1, at[0], at[2]),
-        _ => (0, at[1], at[2]),
+fn ceiling(
+    orientation: Orientation,
+    held: &[usize; SIDES],
+    placed: &[usize; SIDES],
+    stacked: usize,
+) -> u32 {
+    let joins: usize = Side::all()
+        .map(|side| {
+            let facing = side.turned(orientation).facing();
+            held[side.index()].min(placed[facing.index()] * stacked)
+        })
+        .sum();
+    joins as u32
+}
+
+fn best_tip(shapes: &ShapeSet, held: &[Face], placed: &[PlacedFace]) -> Option<Tip> {
+    let fits = Fits::new(shapes, held, placed);
+    let held: Vec<Socket> = held
+        .iter()
+        .map(|face| Socket {
+            side: Side::of(face.gender, face.axis),
+            at: face.origin,
+            shape: fits.held(face.gender, face.shape),
+        })
+        .collect();
+    let placed: Vec<Socket> = placed
+        .iter()
+        .map(|face| Socket {
+            side: Side::of(face.gender, face.axis),
+            at: face.origin,
+            shape: fits.placed(face.gender, face.shape),
+        })
+        .collect();
+
+    let (held_sides, placed_sides) = (per_side(&held), per_side(&placed));
+    let stacked = most_on_a_line(&held);
+    let rows: [usize; DIMENSIONS] =
+        std::array::from_fn(|along| Runs::of(&held, along, |at| at).runs.len());
+    let held_spacing = (0..DIMENSIONS).fold(0, |all, along| gcd(all, spacing(&held, along)));
+    let mut placed_runs: [Option<(i32, Runs)>; DIMENSIONS] = [None, None, None];
+    let mut tried: Vec<Runs> = Vec::new();
+    let mut best: Option<Tip> = None;
+    for orientation in upright_first() {
+        let most = best.map_or(0, |tip| tip.joins);
+        if ceiling(orientation, &held_sides, &placed_sides, stacked) <= most {
+            continue;
+        }
+        let world = |along: usize| orientation.axis(Axis::ALL[2 * along]).dimension();
+        let dimension = (0..DIMENSIONS)
+            .map(|along| (rows[along], world(along)))
+            .min()
+            .map_or(0, |(_, dimension)| dimension);
+        let [low, high] = reach(&placed, dimension);
+        let (pitch, placed) = &*placed_runs[dimension].get_or_insert_with(|| {
+            let pitch = gcd(held_spacing, spacing(&placed, dimension)).max(1);
+            let runs = Runs::of(&placed, dimension, |at| (at - low) / pitch);
+            (pitch, runs)
+        });
+        let turned = turned(orientation, &held);
+        let [_, last] = reach(&turned, dimension);
+        let held = Runs::of(&turned, dimension, |at| (last - at) / pitch);
+        if tried.contains(&held) {
+            continue;
+        }
+        let matching = Matching {
+            fits: &fits,
+            held: &held,
+            placed,
+            pitch: *pitch,
+        };
+        let cells = ((high - low + last) / pitch) as usize + 1;
+        if let Some(joins) = matching.most_joins(most, cells) {
+            best = Some(Tip { orientation, joins });
+        }
+        tried.push(held);
     }
+    best
 }
 
 impl World {
@@ -70,66 +145,19 @@ impl World {
         let faces = self.part_faces(part)?;
         self.connectors().in_region(&near, placed);
         placed.retain(|face| face.placement == onto);
-        let shapes = self.shapes();
-        let mut lines: FxHashMap<Line, Vec<usize>> = FxHashMap::default();
-        for (index, face) in placed.iter().enumerate() {
-            lines
-                .entry(line_of(face.origin, face.axis))
-                .or_default()
-                .push(index);
-        }
-        let mut origins: Vec<[i32; 3]> = Vec::new();
-        let mut best: Option<Tip> = None;
-        for orientation in Orientation::ALL {
-            origins.clear();
-            for anchor in faces {
-                let (turned, axis) = tipped(orientation, anchor, [0; 3]);
-                for target in placed.iter() {
-                    if anchor.gender != target.gender && axis == target.axis.opposite() {
-                        origins.push([0, 1, 2].map(|k| target.origin[k] - turned[k]));
-                    }
-                }
-            }
-            origins.sort_unstable();
-            origins.dedup();
-            let upright = orientation.axis(Axis::PosY) == Axis::PosY;
-            for &origin in &origins {
-                let joins = faces
-                    .iter()
-                    .filter(|face| {
-                        let (at, axis) = tipped(orientation, face, origin);
-                        lines.get(&line_of(at, axis)).is_some_and(|on_line| {
-                            on_line.iter().any(|&index| {
-                                mates(shapes, (face.gender, at, axis, face), &placed[index])
-                            })
-                        })
-                    })
-                    .count();
-                let joins = u32::try_from(joins).unwrap_or(u32::MAX);
-                let beats = best.map_or(joins > 0, |tip| {
-                    joins > tip.joins
-                        || (joins == tip.joins
-                            && upright
-                            && tip.orientation.axis(Axis::PosY) != Axis::PosY)
-                });
-                if beats {
-                    best = Some(Tip { orientation, joins });
-                }
-            }
-        }
-        Ok(best)
+        Ok(best_tip(self.shapes(), faces, placed))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::face::RecordFace;
+    use crate::face::{Gender, RecordFace};
     use crate::ids::ConnectorId;
     use crate::pose::LatticePose;
     use crate::turn::QuarterTurn;
     use crate::units::SIXTEENTHS_PER_LDU;
-    use brick_connect::{FaceSection, SnapShape, CAP_ROOT, ROUND};
+    use brick_connect::{axial_offset, FacePose, FaceSection, Mate, SnapShape, CAP_ROOT, ROUND};
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
     const MAST: PartKey = PartKey(1);
@@ -418,5 +446,138 @@ mod tests {
                 .expect("the narrow hole is loaded"),
             None
         );
+    }
+
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self, below: u32) -> i32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % u64::from(below)) as i32
+        }
+
+        fn faces(&mut self, most: u32) -> Vec<RecordFace> {
+            let shapes = [
+                round(0, 4.0),
+                round(0, 8.0),
+                round(CAP_ROOT, 4.0),
+                round(CAP_ROOT, 6.0),
+            ];
+            let main = self.next(6);
+            (0..1 + self.next(most) as u32)
+                .map(|connector| {
+                    let axis = if self.next(3) == 0 {
+                        self.next(6)
+                    } else {
+                        main
+                    };
+                    face(
+                        connector,
+                        [Gender::Male, Gender::Female][self.next(2) as usize],
+                        Axis::ALL[axis as usize],
+                        [0; 3].map(|_| 2 * self.next(5)),
+                        shapes[self.next(4) as usize].clone(),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    fn joins_at(
+        shapes: &ShapeSet,
+        faces: &[Face],
+        orientation: Orientation,
+        origin: [i32; 3],
+        placed: &[PlacedFace],
+    ) -> usize {
+        let mates = |face: &Face, other: &PlacedFace| {
+            let (x, y, z) = orientation.apply(face.origin.into());
+            let ours = FacePose {
+                sixteenths: [origin[0] + x, origin[1] + y, origin[2] + z],
+                direction: orientation.axis(face.axis).code(),
+            };
+            let theirs = FacePose {
+                sixteenths: other.origin,
+                direction: other.axis.code(),
+            };
+            let (male, female, shape, hole) = match (face.gender, other.gender) {
+                (Gender::Male, Gender::Female) => (ours, theirs, face.shape, other.shape),
+                (Gender::Female, Gender::Male) => (theirs, ours, other.shape, face.shape),
+                _ => return false,
+            };
+            let mate = Mate::new(
+                shapes.get(shape).expect("a loaded shape"),
+                shapes.get(hole).expect("a loaded shape"),
+            );
+            axial_offset(male, female).is_some_and(|at| mate.offsets().contains(at as i32))
+        };
+        faces
+            .iter()
+            .filter(|face| placed.iter().any(|other| mates(face, other)))
+            .count()
+    }
+
+    #[test]
+    fn answers_as_trying_every_way_two_opposed_connectors_can_meet_would() {
+        let mut random = Seeded(9);
+        let mut tipped = 0;
+        for case in 0..300 {
+            let mut world = World::default();
+            let held = random.faces(8);
+            let onto = random.faces(16);
+            world.load_part(MAST, &held).expect("the held part loads");
+            world.load_part(STAND, &onto).expect("the model loads");
+            world
+                .place(
+                    STAND_PLACED,
+                    STAND,
+                    LatticePose::new(0, 0, 0, QuarterTurn::R90),
+                )
+                .expect("the model is placed");
+            let mut placed = Vec::new();
+            let found = world
+                .tip_held(MAST, STAND_PLACED, around_stand(), &mut placed)
+                .expect("the held part is loaded");
+            let faces = world.faces(MAST).expect("the held part is loaded");
+            let mut best: Option<Tip> = None;
+            for orientation in Orientation::ALL {
+                for (face, other) in faces
+                    .iter()
+                    .flat_map(|face| placed.iter().map(move |other| (face, other)))
+                {
+                    if face.gender == other.gender
+                        || orientation.axis(face.axis) != other.axis.opposite()
+                    {
+                        continue;
+                    }
+                    let (x, y, z) = orientation.apply(face.origin.into());
+                    let origin = [
+                        other.origin[0] - x,
+                        other.origin[1] - y,
+                        other.origin[2] - z,
+                    ];
+                    let joins = joins_at(world.shapes(), faces, orientation, origin, &placed);
+                    let upright = |tip: Orientation| tip.axis(Axis::PosY) == Axis::PosY;
+                    let better = best.map_or(joins > 0, |tip| {
+                        joins > tip.joins as usize
+                            || (joins == tip.joins as usize
+                                && upright(orientation)
+                                && !upright(tip.orientation))
+                    });
+                    if better {
+                        best = Some(Tip {
+                            orientation,
+                            joins: joins as u32,
+                        });
+                    }
+                }
+            }
+            tipped += u32::from(best.is_some_and(|tip| tip.orientation.quarter_turn().is_none()));
+            assert_eq!(found, best, "case {case}");
+        }
+        assert!(tipped > 0);
     }
 }

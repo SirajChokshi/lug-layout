@@ -448,6 +448,22 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
   });
 });
 
+it("runs trains on the same rails whichever kit is picked up when two kits are laid equally", async () => {
+  const bundle = await trackBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const kits = [NINE_VOLT_STRAIGHT, PLASTIC_STRAIGHT];
+  for (const [index, kit] of kits.entries()) {
+    layPiece(layout, placeableIndex(layout, kit), studPose(0, 32 * index, 0));
+  }
+  const rails = [...kits, ...kits].map((kit) => {
+    expect(layout.useSystem(kit)).toBe(true);
+    const { railPart, railTopY, halfWidthLdu } = layout.playTrack();
+    return { railPart, railTopY, halfWidthLdu };
+  });
+
+  expect(new Set(rails.map((rail) => JSON.stringify(rail))).size).toBe(1);
+});
+
 it("ties each stud of laid track to the track part that carries it", () => {
   const owners = new Set<number>();
   const parts = new Set<number>();
@@ -4225,6 +4241,38 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });
 
+it.each([
+  { apart: HALF_TURN_CURVES * 10, pieces: HALF_TURN_CURVES },
+  { apart: HALF_TURN_CURVES * 10 + STRAIGHT_STUDS, pieces: HALF_TURN_CURVES + 1 },
+  { apart: HALF_TURN_CURVES * 10 - STRAIGHT_STUDS, pieces: null },
+  { apart: 2 * STRAIGHT_STUDS, pieces: null },
+])(
+  "offers the turn back between two flush ends side by side $apart studs apart as $pieces pieces, in the gap closer and as the end's join",
+  async ({ apart, pieces }) => {
+    const bundle = await trackAndRoadBundle();
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const run: Run = [{ kind: "straight", count: 2 }];
+    const reach = 2 * STRAIGHT_STUDS;
+    layRun(layout, studPose(0, 0, EAST), run);
+    layRun(layout, studPose(0, apart, EAST), run);
+    layout.closer.advance(Number.POSITIVE_INFINITY);
+    const offer = offerBetween(layout, endAt(layout, reach, 0), endAt(layout, reach, apart));
+    focusEnd(layout, endAt(layout, reach, 0));
+    const joins = layout.extension.view()?.choices.filter((choice) => choice.kind === "join");
+
+    expect(offer?.pieces ?? null).toBe(pieces);
+    expect(joins?.map((choice) => choice.straights + choice.curves)).toEqual(
+      pieces === null ? [] : [pieces],
+    );
+    if (!offer) return;
+    expect(layOffer(layout, offer.key)).toEqual({
+      joinsGoal: true,
+      endsClosed: 2,
+      joinsAdded: offer.pieces + 1,
+      laid: pieces,
+    });
+  },
+);
 const PLASTIC_CURVE = "ldraw:53400";
 const SWAP_OFF_GRID = pose16(zeta16([3n, 1n, 0n, -2n, 5n, 0n, 1n, 0n]), 3);
 const SWAP_RAISED_PLATES = 2;

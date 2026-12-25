@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
+import { nativeFailure } from "../native-failure.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const ERRATA_BINARY = "omr-errata";
@@ -94,9 +95,7 @@ export async function correctedModels(inputs: ErrataInputs): Promise<ReadonlyMap
     ],
     { encoding: "utf8" },
   );
-  if (result.status !== 0) {
-    throw new Error(result.stderr.trim().replace(`${ERRATA_BINARY}: `, ""));
-  }
+  if (result.status !== 0) throw nativeFailure(ERRATA_BINARY, result);
   const listingPath = join(inputs.out, ERRATA_LISTING);
   const listing = decodedOrThrow(
     decode(ErrataListing, JSON.parse(await readFile(listingPath, "utf8"))),
@@ -114,9 +113,7 @@ function partUses<TSchema extends v.GenericSchema>(
     encoding: "utf8",
     maxBuffer: OUTPUT_LIMIT,
   });
-  if (result.status !== 0) {
-    throw new Error(result.stderr.trim().replace(`${PART_USES_BINARY}: `, ""));
-  }
+  if (result.status !== 0) throw nativeFailure(PART_USES_BINARY, result);
   return decodedOrThrow(decode(schema, JSON.parse(result.stdout)), PART_USES_BINARY);
 }
 

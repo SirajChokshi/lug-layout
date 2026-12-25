@@ -1,5 +1,6 @@
 import { ZETA16_ORDER } from "@brr/math";
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import { Label } from "./document.ts";
 import {
   CREDITS_FILE,
@@ -16,8 +17,6 @@ import {
   WorldName,
   YPlates,
   ascendingSuperChunks,
-  byIndex,
-  groupBySuperChunk,
   placementsInside,
   schemaVersionField,
   strictMessage,
@@ -194,21 +193,21 @@ const WorldManifestFieldsV1 = v.strictObject(
 
 export const WorldManifestV1 = v.pipe(
   WorldManifestFieldsV1,
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["placements"], ["shards"]],
       (manifest) => manifest.placements === shardTotals(manifest.shards).placements,
       "must equal the sum of the shards' placements",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["track"], ["shards"]],
       (manifest) => manifest.track === shardTotals(manifest.shards).track,
       "must equal the sum of the shards' track pieces",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldManifestV1 = v.InferOutput<typeof WorldManifestV1>;
@@ -228,73 +227,21 @@ export const WorldShardV1 = v.pipe(
     (shard) => shard.placements.length + shard.track.length > 0,
     "must hold a placement or a track piece",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["placements"]],
       (shard) => placementsInside(shard.superChunk, shard.placements),
       "must all lie inside the shard's super-chunk",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["track"]],
       (shard) => trackInside(shard.superChunk, shard.track),
       "must all lie inside the shard's super-chunk",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldShardV1 = v.InferOutput<typeof WorldShardV1>;
-
-function comparePlacementsV1(a: PlacementRecordV1, b: PlacementRecordV1): number {
-  if (a.ref !== b.ref) return a.ref < b.ref ? -1 : 1;
-  return a.color - b.color || a.x - b.x || a.z - b.z || a.yPlates - b.yPlates || a.rot - b.rot;
-}
-
-function untaggedPlacement(placement: PlacementRecordV1): PlacementRecordV1 {
-  return {
-    ref: placement.ref,
-    color: placement.color,
-    x: placement.x,
-    z: placement.z,
-    yPlates: placement.yPlates,
-    rot: placement.rot,
-  };
-}
-
-function untaggedPiece(piece: TrackRecordV1): TrackRecordV1 {
-  return {
-    index: piece.index,
-    ref: piece.ref,
-    heading: piece.heading,
-    position: piece.position,
-    yPlates: piece.yPlates,
-    ...(piece.rise === undefined ? {} : { rise: piece.rise }),
-  };
-}
-
-function worldShardV1(
-  superChunk: SuperChunk,
-  placements: ReadonlyArray<PlacementRecordV1>,
-  track: ReadonlyArray<TrackRecordV1>,
-): WorldShardV1 {
-  const sortedPlacements = placements.map(untaggedPlacement);
-  sortedPlacements.sort(comparePlacementsV1);
-  return {
-    format: SHARD_FORMAT,
-    schemaVersion: 1,
-    superChunk,
-    placements: sortedPlacements,
-    track: byIndex(track).map(untaggedPiece),
-  };
-}
-
-export function worldShardsV1(
-  placements: ReadonlyArray<PlacementRecordV1>,
-  track: ReadonlyArray<TrackRecordV1>,
-): WorldShardV1[] {
-  return groupBySuperChunk(placements, track).map((group) =>
-    worldShardV1(group.superChunk, group.placements, group.track),
-  );
-}

@@ -19,7 +19,7 @@ export function part(id: string, size: number): PartAsset {
     producedColors: undefined,
     mesh: triangle(size),
     studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
+    studColors: new Uint32Array(0),
     studMatrices: new Float32Array(0),
     technic: null,
     rolling: null,

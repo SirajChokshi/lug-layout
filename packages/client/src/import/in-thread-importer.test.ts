@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { beforeAll, expect, it, onTestFinished } from "vitest";
+import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
@@ -230,16 +230,35 @@ it("fails the running test on a declared part when the pinned LDraw library arch
   ]);
 });
 
-it("fails the running test naming an import it started and never awaited", async () => {
+it("waits at the end of a test for an import it never awaited, and fails that test on what the import finds", async () => {
   const failures: string[] = [];
   const importer = new InThreadModelImporter(loader).recordingFailures((issues) =>
     failures.push(...issues),
   );
   onTestFinished(() => {
-    expect(failures).toEqual(["my-forgotten-pin.ldr was still importing when its test ended"]);
+    expect(failures).toEqual([
+      "my-forgotten-panel.ldr uses ldraw:30007, which the app's library serves but the pinned test library leaves out",
+    ]);
   });
 
-  void importer.importText("my-forgotten-pin.ldr", usersFile("my-forgotten-pin.ldr", "2780"));
+  void importer
+    .importText("my-forgotten-panel.ldr", usersFile("my-forgotten-panel.ldr", "30007"))
+    .catch(() => {});
+});
+
+it("fails the running test naming an import that never finishes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] }).setTimerTickMode("nextTimerAsync");
+  const failures: string[] = [];
+  const importer = new InThreadModelImporter(loader)
+    .readingLibraryArchive(() => new Promise(() => {}))
+    .recordingFailures((issues) => failures.push(...issues));
+  onTestFinished(() => {
+    vi.useRealTimers();
+    expect(failures).toEqual(["my-panel.ldr was still importing 30 s after its test ended"]);
+  });
+
+  const file = declareOutsideParts("my-panel.ldr", ["ldraw:30007"]);
+  void importer.importText(file, usersFile(file, "30007"));
 });
 
 async function libraryArchive(directory: string, root: string): Promise<string> {

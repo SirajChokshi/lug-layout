@@ -11,7 +11,9 @@ import {
   type AppliedGroupChange,
   type PlacementRef,
   type PlacementTarget,
+  type TrackPieceAt,
 } from "@brr/domain";
+import { pose16 } from "@brr/math";
 import {
   SCENE_BACKEND,
   type BufferMemory,
@@ -21,12 +23,13 @@ import {
 } from "@brr/render";
 import { POSE16_IDENTITY } from "@brr/math";
 import type { Decoded, Issue } from "@brr/schema/decode";
-import { planManifest, type PlanArchive } from "@brr/schema/plan";
+import { planManifest, planShards, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
+  decodeTrackPosition,
   importRef,
   noteShardEntry,
   noteShards,
@@ -34,13 +37,14 @@ import {
   shardName,
   worldManifest,
   worldShards,
-  worldShardsV1,
+  worldTrack,
   type ConsistRecordV1,
   type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
   type PlacementRecordV2,
   type SavedViewV1,
+  type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
   type WorldIndexEntry,
@@ -90,6 +94,7 @@ import {
 } from "../tokens.ts";
 import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -109,6 +114,7 @@ import type {
   StoredContents,
   WorldContents,
   WorldLoadReport,
+  WorldSessionView,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -321,7 +327,8 @@ class BaseplateWorld implements IEditedWorld {
 
   selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [], imported: [], trainsLeft: [] } };
+    const kit = { placements, track: [], placed: [], imported: [], trainsLeft: [] };
+    return { ok: true, value: { ...kit, laysThirdParty: false } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
@@ -662,6 +669,10 @@ async function sessionWithFullStorage(
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
   return { session, repository, assets, edited, outcomes: container.get(OUTCOMES), bakes };
+}
+
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
 }
 
 function latestSaid(outcomes: IOutcomes) {
@@ -1235,7 +1246,7 @@ describe("unsaved edits after a failed save", () => {
 function worldWritesOnFullDisk(
   stored: IWorldRepository,
   disk: { readonly full: boolean },
-  writes: ReadonlyArray<"save" | "restore">,
+  writes: ReadonlyArray<"save" | "restore" | "putImportedFiles">,
 ): IWorldRepository {
   const failing = new Set<PropertyKey>(writes);
   return new Proxy(stored, {
@@ -3290,6 +3301,273 @@ function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
   });
 }
 
+class TrackedWorld extends BaseplateWorld {
+  track: ReadonlyArray<TrackRecordV2> = [];
+  private readonly undone: Array<ReadonlyArray<TrackRecordV2>> = [];
+
+  override contents(): WorldContents {
+    return {
+      ...super.contents(),
+      track: this.track.map((piece, index) => ({ ...piece, index })),
+    };
+  }
+
+  override async load(
+    ...opening: Parameters<BaseplateWorld["load"]>
+  ): Promise<ReadonlyArray<Issue>> {
+    const issues = await super.load(...opening);
+    this.track = worldTrack(opening[0].shards);
+    this.undone.length = 0;
+    return issues;
+  }
+
+  relay(track: ReadonlyArray<TrackRecordV2>): ReadonlyArray<TrackPieceAt> {
+    const kept = new Set(track);
+    const lifted = this.track.filter((piece) => !kept.has(piece));
+    this.undone.push(this.track);
+    this.track = track;
+    return lifted.map((piece, index) => ({
+      index,
+      piece: 0,
+      pose: pose16(decodeTrackPosition(piece.position), piece.heading),
+      yPlates: piece.yPlates,
+      rise: 0,
+      layer: 0,
+      group: null,
+      color: null,
+    }));
+  }
+
+  before(): ReadonlyArray<TrackRecordV2> {
+    return this.undone.at(-1) ?? this.track;
+  }
+}
+
+function laidAt(x: number, z: number): TrackRecordV2 {
+  return {
+    index: 0,
+    ref: "ldraw:74746",
+    heading: 0,
+    position: [String(x), "0", "0", "0", String(z), "0", "0", "0"],
+    yPlates: 0,
+  };
+}
+
+type SaveFault = "refused" | "landed" | "full" | "slow";
+
+class FaultySaves {
+  readonly saved: WorldChange[] = [];
+  private readonly faults: SaveFault[] = [];
+
+  next(...faults: ReadonlyArray<SaveFault>): void {
+    this.faults.push(...faults);
+  }
+
+  over(stored: IWorldRepository): IWorldRepository {
+    const faulty =
+      <Args extends ReadonlyArray<unknown>>(
+        store: (...args: Args) => Promise<WorldIndexEntry>,
+      ): ((...args: Args) => Promise<WorldIndexEntry>) =>
+      async (...args) => {
+        const fault = this.faults.shift();
+        if (fault === "refused") throw new Error("the disk failed");
+        if (fault === "full") throw new DOMException("", "QuotaExceededError");
+        const summary = await store(...args);
+        if (fault === "landed") throw new Error("the world list couldn't be written");
+        if (fault === "slow") await new Promise((resolve) => setTimeout(resolve, 2));
+        return summary;
+      };
+    const save = faulty((id: string, change: WorldChange) => {
+      this.saved.push(change);
+      return stored.save(id, change);
+    });
+    const restore = faulty(stored.restore.bind(stored));
+    return new Proxy(stored, {
+      get: (target, key, receiver) =>
+        key === "save" ? save : key === "restore" ? restore : Reflect.get(target, key, receiver),
+    });
+  }
+}
+
+function storedShardTexts(origin: IDBFactory, id: string): Promise<ReadonlyMap<string, string>> {
+  return new Promise((resolve, reject) => {
+    const opening = origin.open(worldDatabaseName(id));
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const store = db.transaction("shards").objectStore("shards");
+      const names = store.getAllKeys();
+      const texts = store.getAll();
+      texts.addEventListener("success", () => {
+        db.close();
+        resolve(new Map(names.result.map((name, i) => [String(name), String(texts.result[i])])));
+      });
+    });
+  });
+}
+
+async function wholeSaveTexts(edited: IEditedWorld): Promise<ReadonlyMap<string, string>> {
+  const origin = new IDBFactory();
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(INDEXED_DB).toConstantValue(origin);
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
+  const { world, refs, track } = edited.contents();
+  const whole = worldShards(worldPlacements(world, refs), track);
+  const { id } = await container.get(WORLD_REPOSITORY).create(SHOW, whole, []);
+  return storedShardTexts(origin, id);
+}
+
+function randomBelow(seed: number): (below: number) => number {
+  let state = seed;
+  return (below) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+async function trackedTab(origin = new IDBFactory()) {
+  const faults = new FaultySaves();
+  const edited = new TrackedWorld();
+  const tab = await sessionOnIndexedDb({
+    origin,
+    edited,
+    storage: (stored) => faults.over(stored),
+  });
+  return { ...tab, edited, faults, origin };
+}
+
+type TrackedTab = Awaited<ReturnType<typeof trackedTab>>;
+
+async function savedWorld({ session }: TrackedTab): Promise<string> {
+  await vi.waitFor(
+    async () => {
+      const { unsavedEdits, world } = session.view();
+      if (unsavedEdits || world?.save === "failed") await session.retrySave();
+      expect(session.view().unsavedEdits).toBe(false);
+      expect(session.view().world?.save).not.toBe("saving");
+    },
+    { interval: 1, timeout: 5000 },
+  );
+  return session.view().world?.id ?? "";
+}
+
+function relay({ session, edited }: TrackedTab, track: ReadonlyArray<TrackRecordV2>): void {
+  session.trackEdited(edited.relay(track));
+}
+
+describe("saving after track edits", () => {
+  const SHARD_APART_STUDS = 300;
+  const FAULTS: ReadonlyArray<ReadonlyArray<SaveFault>> = [
+    ["refused"],
+    ["landed"],
+    ["full"],
+    ["full", "full"],
+    ["slow"],
+    ["slow", "landed"],
+    ["refused", "landed"],
+  ];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("writes only the shards an edit changes once this tab has stored the rest", async () => {
+    const tab = await trackedTab();
+    const near = laidAt(0, 0);
+    const far = laidAt(SHARD_APART_STUDS, 0);
+    relay(tab, [near, far]);
+    await savedWorld(tab);
+    tab.faults.saved.length = 0;
+
+    relay(tab, [near, far, laidAt(SHARD_APART_STUDS, 16)]);
+    await savedWorld(tab);
+    relay(tab, [near]);
+    await savedWorld(tab);
+
+    expect(tab.faults.saved.map(({ put, drop }) => [put.length, drop.length])).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+  });
+
+  it("writes every shard with track again when the world's document changes too, so each is checked against its layers and groups", async () => {
+    const tab = await trackedTab();
+    const laid = [laidAt(0, 0), laidAt(SHARD_APART_STUDS, 0)];
+    relay(tab, laid);
+    await savedWorld(tab);
+
+    relay(tab, laid);
+    tab.session.documentEdited();
+    await savedWorld(tab);
+
+    expect(tab.faults.saved.at(-1)?.put).toHaveLength(laid.length);
+  });
+
+  it("leaves the same bytes stored as saving the whole world would, through random edits, failed and retried saves, cleared storage and switched worlds, and a second tab opens the same world", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const random = randomBelow(20_261_225);
+    const tab = await trackedTab();
+    const { session, edited, faults, origin } = tab;
+    const anywhere = (): TrackRecordV2 =>
+      laidAt(random(2) * SHARD_APART_STUDS, random(2) * SHARD_APART_STUDS);
+    const other = await tab.repository.create({ ...SHOW, name: "Other" }, [], []);
+    const own = session.view().world?.id ?? "";
+    const edits: ReadonlyArray<() => void | Promise<unknown>> = [
+      () => relay(tab, [...edited.track, anywhere()]),
+      () => relay(tab, [...edited.track, ...Array.from({ length: 4 }, anywhere)]),
+      () => relay(tab, edited.track.toSpliced(random(edited.track.length), 1)),
+      () => relay(tab, edited.track.toSpliced(random(edited.track.length), 4)),
+      () => relay(tab, edited.before()),
+      () => relay(tab, edited.before()),
+      () => relay(tab, [...edited.track]),
+      () => relay(tab, []),
+      () => {
+        const at = random(edited.track.length);
+        relay(
+          tab,
+          edited.track.map((piece, i) => (i === at ? { ...piece, color: random(2) } : piece)),
+        );
+      },
+      () => session.placementsEdited(edited.place(edited.placements)),
+      () => session.documentEdited(),
+      () => faults.next(...(FAULTS[random(FAULTS.length)] ?? [])),
+      () => faults.next(...(FAULTS[random(FAULTS.length)] ?? [])),
+      () => savedWorld(tab),
+      async () => deletedDatabase(origin, worldDatabaseName(await savedWorld(tab))),
+      async () => {
+        const id = await savedWorld(tab);
+        if (random(2) === 0) await deletedDatabase(origin, worldDatabaseName(id));
+        else faults.next("slow");
+        relay(tab, [...edited.track, anywhere()]);
+        await new Promise((resolve) => setTimeout(resolve, random(4)));
+        relay(tab, edited.before());
+      },
+      async () => session.openWorld((await savedWorld(tab)) === own ? other.id : own),
+      async () => {
+        await savedWorld(tab);
+        await session.discardUnsavedEdits();
+      },
+    ];
+
+    for (let step = 0; step < 600; step++) {
+      await edits[random(edits.length)]?.();
+      if (random(3) > 0) continue;
+      await savedWorld(tab);
+      await session.keepStoredWorld();
+      const id = await savedWorld(tab);
+      expect(await storedShardTexts(origin, id), `after step ${step}`).toEqual(
+        await wholeSaveTexts(edited),
+      );
+    }
+    const id = await savedWorld(tab);
+    const follower = await trackedTab(origin);
+    await follower.session.openWorld(id);
+
+    expect(follower.edited.contents().track).toEqual(edited.contents().track);
+  }, 60_000);
+});
+
 describe("camera saving", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -3688,7 +3966,7 @@ async function customModel(name: string, bricks: number): Promise<ImportedFile> 
 }
 
 function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
-  const shards = worldShardsV1(
+  const shards = planShards(
     files.map((file, i) => ({
       ref: importRef(file.sha256),
       color: 0,
@@ -4662,6 +4940,29 @@ function placementXs(shards: ReadonlyArray<WorldShardV2>): ReadonlyArray<number>
 }
 
 describe("kits", () => {
+  it("lists the kits another tab saved and drops the ones it removed once the builder is back on this tab", async () => {
+    const origin = new IDBFactory();
+    const here = await sessionOnIndexedDb({ origin });
+    const elsewhere = await sessionOnIndexedDb({ origin });
+    elsewhere.edited.place(0);
+    const kitNames = () => here.session.view().kits.map(({ name }) => name);
+
+    await elsewhere.session.saveKit("Yard corner", "personal");
+    await here.session.keepStoredWorld();
+    const afterSave = kitNames();
+    const [kit] = here.session.view().kits;
+    if (!kit) throw new Error("the other tab's kit isn't listed");
+    const held = await here.session.placeKit(kit.id);
+    await elsewhere.session.removeKit(kit.id);
+    await here.session.keepStoredWorld();
+
+    expect({ afterSave, held, afterRemove: kitNames() }).toEqual({
+      afterSave: ["Yard corner"],
+      held: true,
+      afterRemove: [],
+    });
+  });
+
   it("saves the selected parts as a world archive in the personal or club library, places a kit from its stored archive, takes a kit file into the club library and drops a removed kit", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb();
     edited.place(0);
@@ -4685,9 +4986,9 @@ describe("kits", () => {
       credits: "credits",
       imports: [],
     });
-    const withNotes = await session.addKitFile(showArchive(repository, [PLATE]));
+    const withNotes = await session.addKitFiles(oneKitFile(showArchive(repository, [PLATE])));
     const notesError = session.view().fileError;
-    expect(await session.addKitFile(plain)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(plain))).toBe(true);
     const added = session.view().kits;
     expect(await session.removeKit(rowKit.id)).toBe(true);
 
@@ -4724,6 +5025,183 @@ describe("kits", () => {
     expect((await repository.kits()).map(({ name }) => name)).toEqual(["Show", "Two plates"]);
   });
 
+  it("lists members' different kits of one name under that name with a number, says so, places and downloads each by its listed name, and keeps a kit's listed name when its file is added again", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const kitFile = (plates: ReadonlyArray<typeof PLATE>) => {
+      const shards = worldShards(plates, []);
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas = kitFile([PLATE]);
+    const bobs = kitFile([PLATE, { ...PLATE, x: PLATE.x + BASEPLATE_LDU }]);
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => [library, name])
+        .toSorted();
+
+    await session.addKitFiles(oneKitFile(adas));
+    const first = latestSaid(outcomes);
+    await session.addKitFiles(oneKitFile(bobs));
+    const second = latestSaid(outcomes);
+    const club = listed();
+    const bobsKit = session.view().kits.find((kit) => kit.placements === 2);
+    const adasKit = session.view().kits.find((kit) => kit.placements === 1);
+    if (!bobsKit || !adasKit) throw new Error("the kits weren't added");
+    await session.placeKit(bobsKit.id);
+    const downloaded = await session.exportKit(bobsKit.id);
+    await session.removeKit(adasKit.id);
+    await session.addKitFiles(oneKitFile(bobs));
+    const again = { said: latestSaid(outcomes), listed: listed() };
+    edited.place(0);
+    const own = await session.saveKit("World 1 (2)", "personal");
+
+    expect({ first, second, club }).toEqual({
+      first: {
+        status: "applied",
+        headline: 'Added kit "World 1" to Club kits',
+        detail: null,
+      },
+      second: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: 'Club kits already has a different kit named "World 1"',
+      },
+      club: [
+        ["club", "World 1"],
+        ["club", "World 1 (2)"],
+      ],
+    });
+    expect(edited.heldKits.map(({ name }) => name)).toEqual(["World 1 (2)"]);
+    expect(downloaded).toEqual({ fileName: "World-1-2.brr.zip", bytes: bobs });
+    expect(again).toEqual({
+      said: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: null,
+      },
+      listed: [["club", "World 1 (2)"]],
+    });
+    expect({ file: own?.fileName, listed: listed() }).toEqual({
+      file: "World-1-2.brr.zip",
+      listed: [
+        ["club", "World 1 (2)"],
+        ["personal", "World 1 (2)"],
+      ],
+    });
+  });
+
+  it("adds the kit files members sent in one go, naming each file it can't add with its reason and each kit it had to number, and says which file is wrong when none can be added", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const worldOf = (plates: number) => {
+      const shards = worldShards(
+        Array.from({ length: plates }, (_, at) => ({ ...PLATE, x: at * BASEPLATE_LDU })),
+        [],
+      );
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas: ChosenFile = { name: "ada.brr.zip", read: async () => worldOf(1) };
+    const bobs: ChosenFile = { name: "bob.brr.zip", read: async () => worldOf(2) };
+    const withNotes: ChosenFile = {
+      name: "cleo.brr.zip",
+      read: async () => showArchive(repository, [PLATE]),
+    };
+    const moved: ChosenFile = {
+      name: "dev.brr.zip",
+      read: () => Promise.reject(new Error("the file was moved")),
+    };
+
+    const added = await session.addKitFiles([adas, withNotes, bobs, moved]);
+    const said = latestSaid(outcomes);
+    const shelved = session.view().kits.map(({ name, placements }) => [name, placements]);
+    const noneAdded = await session.addKitFiles([withNotes, moved]);
+
+    expect({ added, said, shelved }).toEqual({
+      added: true,
+      said: {
+        status: "partly-applied",
+        headline: "Added 2 kits to Club kits, skipped 2 files",
+        detail: [
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes",
+          'bob.brr.zip: listed as "World 1 (2)", because Club kits already has a different kit named "World 1"',
+          "dev.brr.zip: the file was moved",
+        ].join("; "),
+      },
+      shelved: [
+        ["World 1", 1],
+        ["World 1 (2)", 2],
+      ],
+    });
+    expect({ noneAdded, said: latestSaid(outcomes) }).toEqual({
+      noneAdded: false,
+      said: {
+        status: "refused",
+        headline: "Add the kit files",
+        detail:
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes; dev.brr.zip: the file was moved",
+      },
+    });
+  });
+
+  it("keeps a personal kit when the same selection is saved, or its file is added, to the club shelf as well, lists it once on each shelf however often that's done, and leaves each copy placeable after the other is removed", async () => {
+    const { session, edited } = await sessionOnIndexedDb();
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => `${library} ${name}`)
+        .toSorted();
+    const kitOn = (library: string) => {
+      const kit = session.view().kits.find((entry) => entry.library === library);
+      if (!kit) throw new Error(`no kit is listed on the ${library} shelf`);
+      return kit.id;
+    };
+    edited.place(0);
+
+    const personal = await session.saveKit("Yard", "personal");
+    const club = await session.saveKit("Yard", "club");
+    if (!personal || !club) throw new Error("the kit wasn't saved");
+    const saved = listed();
+    await session.saveKit("Yard", "club");
+    await session.saveKit("Yard", "personal");
+    const savedAgain = listed();
+    const downloads = [
+      await session.exportKit(kitOn("club")),
+      await session.exportKit(kitOn("personal")),
+    ];
+    await session.removeKit(kitOn("club"));
+    const withoutClub = { listed: listed(), places: await session.placeKit(kitOn("personal")) };
+    await session.addKitFiles(oneKitFile(personal.bytes));
+    await session.addKitFiles(oneKitFile(personal.bytes));
+    const added = listed();
+    await session.removeKit(kitOn("personal"));
+    const withoutPersonal = { listed: listed(), places: await session.placeKit(kitOn("club")) };
+
+    expect({ sameFile: club.bytes, saved, savedAgain, added }).toEqual({
+      sameFile: personal.bytes,
+      saved: ["club Yard", "personal Yard"],
+      savedAgain: ["club Yard", "personal Yard"],
+      added: ["club Yard", "personal Yard"],
+    });
+    expect(downloads.map((file) => file?.bytes)).toEqual([personal.bytes, personal.bytes]);
+    expect({ withoutClub, withoutPersonal }).toEqual({
+      withoutClub: { listed: ["personal Yard"], places: true },
+      withoutPersonal: { listed: ["club Yard"], places: true },
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);
@@ -4748,7 +5226,7 @@ describe("kits", () => {
 
     await afterSavingTheYard("placing a kit", () => session.placeKit(kit.id));
     await afterSavingTheYard("downloading a kit", () => session.exportKit(kit.id));
-    await afterSavingTheYard("adding a kit file", () => session.addKitFile(plainKit));
+    await afterSavingTheYard("adding a kit file", () => session.addKitFiles(oneKitFile(plainKit)));
     await afterSavingTheYard("importing a model", () =>
       session.addModelFile(MY_SIGNAL_HUT, "announce"),
     );
@@ -4801,7 +5279,7 @@ describe("kits", () => {
       imports: [station, wall],
     });
 
-    const added = await session.addKitFile(membersWorld);
+    const added = await session.addKitFiles(oneKitFile(membersWorld));
     const [kit] = session.view().kits;
     const placed = kit ? await session.placeKit(kit.id) : false;
 
@@ -5102,6 +5580,25 @@ describe("floor-plan underlay", () => {
     });
   });
 
+  it("keeps the old first point where it lies in the world when the plan is rescaled from other points", async () => {
+    const { underlay, backend } = await sessionOnIndexedDb();
+    const worldAt = ([px, py]: readonly [number, number]) => {
+      const drawn = backend.ground?.underlay;
+      if (!drawn) throw new Error("no underlay is drawn");
+      return [drawn.cornerX + px * drawn.lduPerPixel, drawn.cornerZ + py * drawn.lduPerPixel];
+    };
+    expect(await underlay.edit(SCALED, HALL)).toEqual([]);
+    expect(worldAt(SCALED.from)).toEqual([640, 0]);
+
+    expect(await underlay.edit({ from: [300, 200], to: [300, 700], distanceMm: 4000 })).toEqual([]);
+    expect({ corner: worldAt([0, 0]), wall: worldAt(SCALED.from) }).toEqual({
+      corner: [-1360, -1000],
+      wall: [640, 0],
+    });
+    expect(await underlay.edit({ from: [500, 50], to: [600, 50], distanceMm: 1600 })).toEqual([]);
+    expect(worldAt([300, 200])).toEqual([4640, 3000]);
+  });
+
   it("places a kit file that also carries a floor-plan underlay, leaving the open world's underlay alone", async () => {
     const { session, repository, underlay } = await sessionOnIndexedDb();
     const shards = worldShards([PLATE], []);
@@ -5115,7 +5612,7 @@ describe("floor-plan underlay", () => {
       credits: "credits",
       imports: [{ ...HALL, sha256: HALL_SHA256 }],
     });
-    expect(await session.addKitFile(kit)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(kit))).toBe(true);
     const [added] = session.view().kits;
     if (!added) throw new Error("the kit wasn't added");
     expect(await session.placeKit(added.id)).toBe(true);
@@ -5232,7 +5729,7 @@ describe("an underlay image the browser can't decode", () => {
 class ModelYard extends BaseplateWorld {
   readonly inUse: string[] = [];
   outcome: ModelFileOutcome = { kind: "added", item: "import:my-model" };
-  importing: Promise<void> = Promise.resolve();
+  reached: (step: "import" | "hold") => Promise<void> = () => Promise.resolve();
 
   override placedImports(): ReadonlyArray<string> {
     return this.inUse;
@@ -5243,8 +5740,16 @@ class ModelYard extends BaseplateWorld {
   }
 
   override async addImportedModel(): Promise<ModelFileOutcome> {
-    await this.importing;
+    await this.reached("import");
     return this.outcome;
+  }
+
+  override async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+  ): Promise<ReadonlyArray<Issue>> {
+    await this.reached("hold");
+    return super.holdKit(name, shards);
   }
 
   override async load(
@@ -5273,6 +5778,161 @@ async function shedArchive(repository: IWorldRepository, kept: ReadonlyArray<str
   });
   return { shed, bytes };
 }
+
+class OfferYard extends ModelYard {
+  override async addImportedModel(file?: LibraryImport): Promise<ModelFileOutcome> {
+    return { kind: "added", item: importRef(file?.sha256 ?? "") };
+  }
+}
+
+describe("files of a user's own models", () => {
+  it("stores a layout piece's own file when the piece is kept after a framed copy stood in for it", async () => {
+    const edited = new OfferYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const crate = await customModel("crate.ldr", 1);
+    const framed = await customModel("crate.ldr", 2);
+    const plain = importRef(crate.sha256);
+    await session.addModelFile(crate, "offer");
+    await session.addModelFile({ ...framed, standsInFor: plain }, "offer");
+
+    session.keepModelFile(plain);
+    edited.inUse.push(crate.sha256);
+    session.placementsEdited(edited.place(0));
+    const saved = await session.saveWorld();
+
+    expect({ saved, file: (await repository.importedFile(crate.sha256))?.name }).toEqual({
+      saved: true,
+      file: "crate.ldr",
+    });
+  });
+
+  it("stores the models a world keeps but doesn't place when a save finds the world cleared and stores it again", async () => {
+    const origin = new IDBFactory();
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({
+      origin,
+      edited,
+      storage: watchingNothing,
+    });
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    await clearSiteData(origin);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().fileError).toContain("saved again from this tab"));
+
+    const stored = await repository.read(session.view().world?.id ?? "");
+    expect({
+      listed: stored.ok && stored.value.manifest.models,
+      file: (await repository.importedFile(hut))?.name,
+    }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
+  });
+
+  it.each(["a save", "a check"] as const)(
+    "stores a model another world brought into the tab when the open world uses it after %s found the browser had cleared everything",
+    async (found) => {
+      const origin = new IDBFactory();
+      const edited = new ModelYard();
+      const { session, repository } = await sessionOnIndexedDb({
+        origin,
+        edited,
+        storage: watchingNothing,
+      });
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+      await vi.waitFor(async () => expect(await repository.importedFile(hut)).toBeDefined());
+      expect(await session.newWorld("Next show")).toBe(true);
+      await clearSiteData(origin);
+      session.placementsEdited(edited.place(0));
+      if (found === "a check") await session.keepStoredWorld();
+      await vi.waitFor(() =>
+        expect(session.view().fileError).toContain("saved again from this tab"),
+      );
+
+      await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+      const stored = await repository.read(session.view().world?.id ?? "");
+      expect({
+        listed: stored.ok && stored.value.manifest.models,
+        file: (await repository.importedFile(hut))?.name,
+      }).toEqual({ listed: [hut], file: MY_SIGNAL_HUT.name });
+    },
+  );
+
+  it("doesn't list a model in the open world when the tab holds no file for it", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb();
+
+    session.keepModelFile(importRef("5".repeat(64)));
+    session.placementsEdited(edited.place(0));
+    expect(await session.saveWorld()).toBe(true);
+
+    const stored = await repository.read(session.view().world?.id ?? "");
+    expect(stored.ok && stored.value.manifest.models).toBeUndefined();
+  });
+
+  it("keeps the models of a world that only lives in the tab when a world file can't be opened", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({
+      edited,
+      storage: (stored) =>
+        Object.assign(stored, { list: () => Promise.reject(new Error("storage is off")) }),
+    });
+    const exportedModels = async () => {
+      const archive = await repository.readArchive((await session.exportWorld()).bytes);
+      return archive.ok ? archive.value.imports.map(({ name }) => name) : archive.issues;
+    };
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    session.placementsEdited(edited.place(0));
+    const before = await exportedModels();
+    const { bytes } = await shedArchive(repository);
+    edited.addImportedModel = () => Promise.reject(new Error("the part library can't be reached"));
+
+    const opened = await session.importWorld(bytes);
+
+    expect({ before, opened, after: await exportedModels() }).toEqual({
+      before: [MY_SIGNAL_HUT.name],
+      opened: false,
+      after: [MY_SIGNAL_HUT.name],
+    });
+  });
+
+  it.each(["the last world warned about", "a refused world file brought"] as const)(
+    "warns that a model %s isn't stored once the open world places it on a full disk",
+    async (source) => {
+      const edited = new ModelYard();
+      const { session, repository } = await sessionOnIndexedDb({
+        edited,
+        storage: (stored) => worldWritesOnFullDisk(stored, { full: true }, ["putImportedFiles"]),
+      });
+      const { shed, bytes } = await shedArchive(repository);
+      const left =
+        source === "a refused world file brought"
+          ? !(await session.importWorld(bytes))
+          : await session.addModelFile(shed, "quiet").then(async () => {
+              await vi.waitUntil(() => session.view().storageWarnings.length === 1);
+              (await session.exportWorld()).delivered();
+              return session.newWorld("Next show");
+            });
+      expect(left).toBe(true);
+      expect(session.view().storageWarnings).toEqual([]);
+
+      edited.inUse.push(shed.sha256);
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+      expect({
+        stored: await repository.importedFile(shed.sha256),
+        storageWarnings: session.view().storageWarnings,
+      }).toEqual({
+        stored: undefined,
+        storageWarnings: [expect.stringContaining("couldn't be stored on this device")],
+      });
+    },
+  );
+});
 
 describe("worlds and models left unreachable", () => {
   it("opens a complete world whose list entry is gone from a list read earlier, rather than deleting it", async () => {
@@ -5317,7 +5977,7 @@ describe("worlds and models left unreachable", () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
     const { shed, bytes } = await shedArchive(repository);
-    expect(await session.addKitFile(bytes)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(bytes))).toBe(true);
     const beforePlacing = await repository.importedFile(shed.sha256);
 
     edited.inUse.push(shed.sha256);
@@ -5358,12 +6018,42 @@ describe("worlds and models left unreachable", () => {
     expect(stored.ok && stored.value.manifest.models).toEqual([kept.sha256]);
   });
 
-  it("saves edits made while a model is still importing, without waiting for it", async () => {
+  it.each<
+    [string, "import" | "hold", (files: IWorldSession, bytes: Uint8Array) => Promise<unknown>]
+  >([
+    [
+      "a model is still importing",
+      "import",
+      async (files) => (await files.addModelFile(MY_SIGNAL_HUT, "quiet")).kind === "added",
+    ],
+    [
+      "a member's file is still being read",
+      "import",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a member's layout is still being held",
+      "hold",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a club kit file is still being read",
+      "import",
+      (files, bytes) => files.addKitFiles(oneKitFile(bytes)),
+    ],
+  ])("saves edits made while %s, without waiting for it", async (_wait, slow, start) => {
     const edited = new ModelYard();
     const landing = Promise.withResolvers<void>();
-    edited.importing = landing.promise;
+    const waiting = Promise.withResolvers<void>();
+    edited.reached = async (step) => {
+      if (step !== slow) return;
+      waiting.resolve();
+      await landing.promise;
+    };
     const { session, repository } = await sessionOnIndexedDb({ edited });
-    const importing = session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const { bytes } = await shedArchive(repository);
+    const running = start(session, bytes);
+    await waiting.promise;
     const id = session.view().world?.id ?? "";
     const storedPlacements = async () => {
       const stored = await repository.read(id);
@@ -5371,13 +6061,47 @@ describe("worlds and models left unreachable", () => {
     };
 
     session.placementsEdited(edited.place(0));
-    const whileImporting = await vi
+    const whileWaiting = await vi
       .waitFor(async () => expect(await storedPlacements()).toBe(1))
       .then(storedPlacements, storedPlacements);
     landing.resolve();
 
-    expect(await importing).toMatchObject({ kind: "added" });
-    expect(whileImporting).toBe(1);
+    expect(await running).toBe(true);
+    expect(whileWaiting).toBe(1);
+  });
+
+  it("names a member's file, each club kit file and a plan file only while that one is read, with the model being read, and no file once it's held, added or refused", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+    const { shed, bytes } = await shedArchive(repository);
+    const named: Array<WorldSessionView["openingFile"]> = [];
+    session.subscribe(() => {
+      const { openingFile } = session.view();
+      if (openingFile !== (named.at(-1) ?? null)) named.push(openingFile);
+    });
+
+    const done = await Promise.all([
+      session.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+      session.addKitFiles(
+        ["bobs-kit.brr.zip", "cleos-kit.brr.zip"].map((name) => ({
+          name,
+          read: () => Promise.resolve(bytes),
+        })),
+      ),
+      session.openPlan({
+        name: "show-floor.brrplan.zip",
+        bytes: repository.packPlanArchive(planCarrying([shed])),
+      }),
+    ]);
+
+    expect(done).toEqual([true, true, false]);
+    expect(named).toEqual(
+      [
+        "adas-shed.brr.zip",
+        "bobs-kit.brr.zip",
+        "cleos-kit.brr.zip",
+        "show-floor.brrplan.zip",
+      ].flatMap((file) => [{ file, model: null }, { file, model: "my-shed.ldr" }, null]),
+    );
   });
 
   it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {

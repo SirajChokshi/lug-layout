@@ -95,10 +95,25 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
 
 const LISTED_NAMES = 3;
 
+type NameCount = readonly [name: string, count: number];
+
+function countsOf(names: ReadonlyArray<string>): ReadonlyArray<NameCount> {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts];
+}
+
+function timesText([name, count]: NameCount): string {
+  return count === 1 ? name : `${name} ×${count}`;
+}
+
 function namesOf(subjects: ReadonlyArray<Subject>): string {
-  const names = subjects.map((subject) => subject.name ?? subject.id);
-  const shown = names.slice(0, LISTED_NAMES);
-  const more = names.length - shown.length;
+  const listed = countsOf(subjects.map((subject) => subject.name ?? subject.id)).slice(
+    0,
+    LISTED_NAMES,
+  );
+  const shown = listed.map(timesText);
+  const more = listed.reduce((left, [, count]) => left - count, subjects.length);
   if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
   if (shown.length <= 1) return shown[0] ?? "";
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
@@ -125,16 +140,8 @@ function byCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function tallied(entries: ReadonlyArray<string>): string {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return [...counts.keys()]
-    .toSorted(byCodePoint)
-    .map((entry) => {
-      const count = counts.get(entry) ?? 1;
-      return count === 1 ? entry : `${entry} ×${count}`;
-    })
-    .join(", ");
+export function tallied(entries: ReadonlyArray<string>): string {
+  return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
 function unloadedSentence(
@@ -212,7 +219,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
-    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+    subjects.length === 1
+      ? `${namesOf(subjects)} no longer stands on a table`
+      : `${counted(subjects.length, "model", "models")} no longer stand on a table: ${namesOf(subjects)}`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
@@ -225,8 +234,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.planFileOverlaps]: ({ detail }) => detail ?? "it overlaps what's in this world",
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
+  [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
@@ -259,6 +270,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noTrackToExtend]:
+    "there's no open track end: drag across the table to lay track, or pick a track piece from the library",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -286,6 +299,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
+  [REASON.planFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a plan file: open it with Open plan file in the Plan panel, or add it with File > Add a world or plan file to this world…`,
   [REASON.importRunning]: "an import is still running",
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
@@ -407,6 +422,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
   [WORLD_FILE_REASON.empty]: "the file is empty",
@@ -476,6 +492,9 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
+  [REMEDY.openInNewWorld]: () => "open the file in a new world",
+  [REMEDY.addToThisWorld]: () =>
+    "use File > Add a world or plan file to this world to place it elsewhere",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
@@ -530,6 +549,7 @@ const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
   REASON.numberedName,
   REASON.notAModelFile,
   REASON.worldFile,
+  REASON.planFile,
   REASON.importCancelled,
 ]);
 
@@ -561,8 +581,21 @@ function textOf(reason: Reason, context: ReasonContext): string {
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
+const NAMED_AS_TYPED: ReadonlySet<string> = new Set([
+  SUBJECT.placement,
+  SUBJECT.held,
+  SUBJECT.file,
+]);
+
+function opensWithItsName(text: string, subjects: ReadonlyArray<Subject>): boolean {
+  return subjects.some((subject) => {
+    const name = subject.name ?? subject.id;
+    return name !== "" && NAMED_AS_TYPED.has(subject.kind) && text.startsWith(name);
+  });
+}
+
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
-  if (reason.subjects.some(isLead)) return text;
+  if (reason.subjects.some(isLead) || opensWithItsName(text, reason.subjects)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }

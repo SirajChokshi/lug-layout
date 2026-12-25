@@ -5,6 +5,7 @@ import {
   type IAssetFetcher,
 } from "@brr/catalog";
 import { ASSET_CACHE, INDEXED_DB } from "@brr/storage";
+import { ZETA16_ORDER } from "@brr/math";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -20,12 +21,41 @@ function addressed(stem: string, extension: string, body: string): readonly [str
 }
 
 const [GLB, GLB_BODY] = addressed("standard/3001", "glb", "glTF part bytes");
-const [MANIFEST, MANIFEST_BODY] = addressed("standard/manifest", "json", '{"manifest":"x"}');
+const [PART_TABLE, PART_TABLE_BODY] = addressed("standard/parts", "json", '{"parts":[]}');
 const FILES: ReadonlyArray<readonly [string, string]> = [
   [GLB, GLB_BODY],
-  [MANIFEST, MANIFEST_BODY],
+  [PART_TABLE, PART_TABLE_BODY],
 ];
 const PINNED_MANIFEST = "manifest.0000000000000000.json";
+const PINNED_PATH = `standard/${PINNED_MANIFEST}`;
+const MIRROR = { kind: "github-mirror", repo: "ldraw/mirror", commit: "abc", root: "" };
+const UNHASHED = "0".repeat(64);
+const INDEX_BODY = JSON.stringify({
+  bundleVersion: "0123456789abcdef",
+  unit: "LDU",
+  upAxis: "+Y",
+  lod: "standard",
+  source: MIRROR,
+  studPrimitives: [],
+  colors: [],
+  models: [],
+  catalogParts: [],
+  modified: "",
+  disclaimer: "",
+  inputs: { ldraw: MIRROR, omr: MIRROR, lockSha256: UNHASHED, paletteSha256: UNHASHED },
+  trackCatalog: { n: ZETA16_ORDER, pieces: [] },
+  trackShapes: [],
+  tablePlane: { depthBelowTopLdu: 8 },
+  levelCrossing: { systems: [], ramps: [] },
+  pierCourses: { courses: [], stacks: [], caps: [], capStacks: [] },
+  compiler: null,
+  connectors: { file: "connectors.json" },
+  connectivity: { file: "connectivity.json" },
+  crosswalk: { file: "crosswalk.json" },
+  partTable: { file: "parts.json" },
+  creditTable: { file: "credits.json" },
+  thumbnails: [],
+});
 
 class FakeNetwork implements IAssetFetcher {
   readonly requests: string[] = [];
@@ -91,14 +121,14 @@ describe("caching asset fetcher", () => {
     const { fetcher } = session(network, indexedDb);
     for (let visit = 0; visit < 2; visit++) {
       expect(decoded(await fetcher.bytes(GLB))).toBe(GLB_BODY);
-      expect(await fetcher.text(MANIFEST)).toBe(MANIFEST_BODY);
+      expect(await fetcher.text(PART_TABLE)).toBe(PART_TABLE_BODY);
     }
-    expect(network.requests).toEqual([GLB, MANIFEST]);
+    expect(network.requests).toEqual([GLB, PART_TABLE]);
 
     const offline = new FakeNetwork(FILES, false);
     const later = session(offline, indexedDb).fetcher;
     expect(decoded(await later.bytes(GLB))).toBe(GLB_BODY);
-    expect(await later.text(MANIFEST)).toBe(MANIFEST_BODY);
+    expect(await later.text(PART_TABLE)).toBe(PART_TABLE_BODY);
     expect(offline.requests).toEqual([]);
   });
 
@@ -106,20 +136,68 @@ describe("caching asset fetcher", () => {
     const indexedDb = new IDBFactory();
     const network = new FakeNetwork([[GLB, "a proxy's error page"]]);
     const first = session(network, indexedDb);
-    await expect(first.fetcher.bytes(MANIFEST)).rejects.toThrow(`${HTTP_NOT_FOUND}`);
+    await expect(first.fetcher.bytes(PART_TABLE)).rejects.toThrow(`${HTTP_NOT_FOUND}`);
     expect(decoded(await first.fetcher.bytes(GLB))).toBe("a proxy's error page");
     expect(await first.cache.get(GLB)).toBeUndefined();
-    await first.cache.put(MANIFEST, utf8.encode("bytes written behind the cache's back"));
+    await first.cache.put(PART_TABLE, utf8.encode("bytes written behind the cache's back"));
 
     browserOffline();
     const offline = session(new FakeNetwork([], false), indexedDb).fetcher;
     await expect(offline.bytes(GLB)).rejects.toThrow("Failed to fetch");
-    await expect(offline.bytes(MANIFEST)).rejects.toThrow("Failed to fetch");
+    await expect(offline.bytes(PART_TABLE)).rejects.toThrow("Failed to fetch");
 
     const repaired = new FakeNetwork(FILES);
     const later = session(repaired, indexedDb);
-    expect(await later.fetcher.text(MANIFEST)).toBe(MANIFEST_BODY);
-    expect(repaired.requests).toEqual([MANIFEST]);
+    expect(await later.fetcher.text(PART_TABLE)).toBe(PART_TABLE_BODY);
+    expect(repaired.requests).toEqual([PART_TABLE]);
+  });
+
+  it("opens with the manifest the build pins from this device on a later visit, also with the part library unreachable", async () => {
+    const indexedDb = new IDBFactory();
+    const network = new FakeNetwork([[PINNED_PATH, INDEX_BODY]]);
+    const first = session(network, indexedDb);
+    expect(await first.fetcher.text(PINNED_PATH)).toBe(INDEX_BODY);
+    await vi.waitFor(async () => expect(await first.cache.get(PINNED_PATH)).toBeDefined());
+
+    browserOffline();
+    const unreachable = new FakeNetwork([], false);
+    const later = session(unreachable, indexedDb).fetcher;
+    expect(await later.text(PINNED_PATH)).toBe(INDEX_BODY);
+    expect(unreachable.requests).toEqual([]);
+  });
+
+  it("never keeps an answer at the pinned manifest's name that isn't a bundle index", async () => {
+    const indexedDb = new IDBFactory();
+    const portal = new FakeNetwork([[PINNED_PATH, "<html>Sign in to this network</html>"]]);
+    const first = session(portal, indexedDb);
+    expect(await first.fetcher.text(PINNED_PATH)).toBe("<html>Sign in to this network</html>");
+    await first.cache.put(GLB, utf8.encode(GLB_BODY));
+    expect(await first.cache.get(PINNED_PATH)).toBeUndefined();
+
+    const network = new FakeNetwork([[PINNED_PATH, INDEX_BODY]]);
+    const later = session(network, indexedDb).fetcher;
+    expect(await later.text(PINNED_PATH)).toBe(INDEX_BODY);
+    expect(network.requests).toEqual([PINNED_PATH]);
+  });
+
+  it("downloads the pinned manifest again when a page asks for it a second time, and keeps that download in place of the copy it had", async () => {
+    const indexedDb = new IDBFactory();
+    const network = new FakeNetwork([[PINNED_PATH, INDEX_BODY]]);
+    const page = session(network, indexedDb);
+    await page.cache.put(PINNED_PATH, utf8.encode("a copy the loader can't read"));
+    expect(await page.fetcher.text(PINNED_PATH)).toBe("a copy the loader can't read");
+    expect(network.requests).toEqual([]);
+    expect(await page.fetcher.text(PINNED_PATH)).toBe(INDEX_BODY);
+    expect(network.requests).toEqual([PINNED_PATH]);
+    await vi.waitFor(async () =>
+      expect(decoded((await page.cache.get(PINNED_PATH))?.buffer ?? new ArrayBuffer(0))).toBe(
+        INDEX_BODY,
+      ),
+    );
+
+    const unreachable = new FakeNetwork([], false);
+    expect(await session(unreachable, indexedDb).fetcher.text(PINNED_PATH)).toBe(INDEX_BODY);
+    expect(unreachable.requests).toEqual([]);
   });
 
   const refusingIndexedDb = {

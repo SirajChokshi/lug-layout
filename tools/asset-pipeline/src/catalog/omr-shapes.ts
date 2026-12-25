@@ -11,6 +11,7 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 import { byCodePoints } from "../code-point-order.ts";
+import { nativeFailure } from "../native-failure.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SHAPES_BINARY = "model-shapes";
@@ -84,9 +85,7 @@ export function deriveOmrShapes(
     encoding: "utf8",
     maxBuffer: OUTPUT_LIMIT,
   });
-  if (result.status !== 0) {
-    throw new Error(result.stderr.trim().replace(`${SHAPES_BINARY}: `, ""));
-  }
+  if (result.status !== 0) throw nativeFailure(SHAPES_BINARY, result);
   const output = decodedOrThrow(decode(ShapesOutput, JSON.parse(result.stdout)), SHAPES_BINARY);
   const models: Record<string, { sha256: string; shape: string | null }> = {};
   for (const { name, shape } of output.models) {

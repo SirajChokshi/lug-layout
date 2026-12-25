@@ -7,7 +7,7 @@ import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { readOnlyReason } from "../edit/world-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { LatticeCell } from "../input/keyboard-aim.ts";
-import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
+import { inPlay, playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
@@ -1092,7 +1092,8 @@ function worldBlocker(
     case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
-      return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      return snapshot.openingFile === null ? null : refused(REASON.importRunning);
     case "import-bluebrick":
       return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
     case "show-starters":
@@ -1295,6 +1296,14 @@ function armsAnEnd(snapshot: EditorSnapshot): boolean {
   );
 }
 
+function nothingToExtend(snapshot: EditorSnapshot): CommandBlock {
+  const track = snapshot.track;
+  if (snapshot.mode !== "track" || !track) return refused(REASON.noOpenEnd);
+  if (track.held !== null) return refused(REASON.holdingPiece);
+  if (track.drag !== null) return refused(REASON.dragging);
+  return refused(track.openEnds > 0 ? REASON.dragToLay : REASON.noTrackToExtend);
+}
+
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -1399,8 +1408,8 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
-function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const cancellable =
+function cancelsInHand(snapshot: EditorSnapshot): boolean {
+  return (
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
     (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
@@ -1408,9 +1417,23 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.armedTable !== null ||
     snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
-    snapshot.noteTool?.selected != null ||
-    snapshot.modelImport?.status === "importing";
-  return cancellable ? null : nothingToDo(REASON.nothingToCancel);
+    snapshot.noteTool?.selected != null
+  );
+}
+
+function cancelsImport(snapshot: EditorSnapshot): boolean {
+  return (
+    snapshot.modelImport?.status === "importing" &&
+    snapshot.mode === "select" &&
+    snapshot.selection === null &&
+    !cancelsInHand(snapshot)
+  );
+}
+
+function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  return cancelsInHand(snapshot) || cancelsImport(snapshot)
+    ? null
+    : nothingToDo(REASON.nothingToCancel);
 }
 
 function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
@@ -1485,7 +1508,7 @@ export function commandBlocker(
   }
   if (snapshot.status !== "ready") return refused(REASON.editorLoading);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
-  if (play !== undefined && playing(play.status) && !runsDuringPlay(id))
+  if (play !== undefined && inPlay(play.status) && !runsDuringPlay(id))
     return refused(REASON.playing);
   switch (id) {
     case "cancel":
@@ -1503,14 +1526,14 @@ export function commandBlocker(
         : refused(REASON.noHeldTrack);
     case "extend-left":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null ? null : nothingToExtend(snapshot);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.track?.extend != null || armsAnEnd(snapshot)
         ? null
-        : refused(REASON.noOpenEnd);
+        : nothingToExtend(snapshot);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);
@@ -1681,7 +1704,7 @@ function cursorStart(editor: IEditor, camera: IEditorCamera): LatticeCell {
 }
 
 function follow(camera: IEditorCamera, x: number, z: number): void {
-  if (!camera.showsGround(x, z)) camera.lookAt(x, z, true);
+  if (!camera.showsGround(x, z)) camera.follow(x, z);
 }
 
 function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): void {
@@ -1729,7 +1752,8 @@ export function runEditorAction(
       const snapshot = editor.snapshot();
       const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
       if (stroking) editor.dropTrackEnd();
-      else if (!editor.cancelImport()) editor.cancelGesture();
+      else if (cancelsImport(snapshot)) editor.cancelImport();
+      else editor.cancelGesture();
       return;
     }
     case "select-tool": {

@@ -24,6 +24,7 @@ export interface TableSeams {
   readonly edges: Float64Array;
   readonly pairs: ReadonlyArray<string>;
   readonly sides: ReadonlyArray<SeamSides>;
+  readonly slackLdu: number;
 }
 
 type Interval = readonly [number, number];
@@ -168,6 +169,7 @@ export function butts(a: LduRect, b: LduRect): boolean {
 export function tableSeams(
   tables: ReadonlyArray<NamedSurface>,
   topOf: ArrayLike<number> | null = null,
+  slackLdu = 0,
 ): TableSeams {
   const edges: number[] = [];
   const pairs: string[] = [];
@@ -184,5 +186,5 @@ export function tableSeams(
       }
     });
   });
-  return { edges: Float64Array.from(edges), pairs, sides };
+  return { edges: Float64Array.from(edges), pairs, sides, slackLdu: slackLdu > 0 ? slackLdu : 0 };
 }

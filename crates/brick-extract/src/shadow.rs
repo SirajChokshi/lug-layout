@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::ldraw::Line;
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
-use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
+use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline, TriangleCounts};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
@@ -37,6 +37,15 @@ struct Gathered {
     issues: Vec<Issue>,
     children: Vec<String>,
     curated: bool,
+    too_deep: Option<String>,
+}
+
+impl Gathered {
+    fn reached_through(&mut self, inner: &Gathered) {
+        if self.too_deep.is_none() {
+            self.too_deep.clone_from(&inner.too_deep);
+        }
+    }
 }
 
 pub fn patch_path(part: &str) -> String {
@@ -77,6 +86,7 @@ pub struct ShadowSnaps<'a, L: Library + ?Sized, S: Library + ?Sized> {
     gathered: HashMap<String, Rc<Gathered>>,
     executed_clears: HashMap<String, Rc<Vec<Option<String>>>>,
     numbering: PieceNumbering<'a, L>,
+    triangle_counts: TriangleCounts,
 }
 
 fn shifted(offset: Vec3) -> Affine {
@@ -92,6 +102,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             gathered: HashMap::new(),
             executed_clears: HashMap::new(),
             numbering: PieceNumbering::new(library),
+            triangle_counts: TriangleCounts::default(),
         }
     }
 
@@ -113,6 +124,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         let mut issues = Vec::new();
         let mut seen = HashSet::new();
         self.closure_issues(path, &mut seen, &mut issues);
+        issues.extend(
+            gathered
+                .too_deep
+                .iter()
+                .map(|file| Issue::TooDeep { file: file.clone() }),
+        );
         let mut malformed = Vec::new();
         let mut placeable: Vec<Traced> = Vec::with_capacity(gathered.connectors.len());
         for traced in &gathered.connectors {
@@ -261,18 +278,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         let mut out = Gathered::default();
         if depth > MAX_DEPTH {
-            out.issues.push(Issue::TooDeep {
-                file: path.to_string(),
-            });
+            out.too_deep = Some(path.to_string());
             return Rc::new(out);
         }
-        if let Some(source) = self.library.source(path) {
-            let parsed = ldraw::parse(source);
+        if let Some(parsed) = self.library.parsed(path) {
             if !parsed.unparsed.is_empty() {
                 report(&mut out, path, Malformation::Unparsed);
             }
             let mut next_ordinal: u32 = 0;
-            for line in parsed.lines {
+            for line in &parsed.lines {
                 let Line::Subfile {
                     matrix, reference, ..
                 } = line
@@ -285,22 +299,23 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     report(&mut out, path, Malformation::NonFinite);
                     continue;
                 }
-                let Some(child) = resolve_reference(self.library, Lod::Standard, &reference) else {
+                let Some(child) = resolve_reference(self.library, Lod::Standard, reference) else {
                     continue;
                 };
                 let inherited = self.gather(&child, depth + 1);
+                out.reached_through(&inherited);
                 out.curated |= inherited.curated && child.starts_with(PART_FOLDER);
                 out.connectors.extend(
                     inherited
                         .connectors
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.suppressed.extend(
                     inherited
                         .suppressed
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.children.push(child);
             }
@@ -360,6 +375,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         let copies = patches.copies;
         let files = patches.files;
+        let drawn = self.triangle_counts.count(self.library, path);
+        if drawn.is_some_and(|drawn| !copies.iter().any(|copy| copy.may_draw(drawn))) {
+            return;
+        }
         let Some(outline) = Outline::of(self.library, path) else {
             return;
         };
@@ -416,6 +435,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                 continue;
             }
             out.issues.extend(read.issues.iter().cloned());
+            out.reached_through(&read);
             for connector in chosen {
                 if !out
                     .connectors
@@ -483,6 +503,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     }
                 }
                 let included = self.gather(&target, depth + 1);
+                out.reached_through(&included);
                 let offsets = grid.map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets());
                 for offset in offsets {
                     let at = placement.then(&shifted(offset));

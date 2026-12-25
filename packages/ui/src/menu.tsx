@@ -59,8 +59,21 @@ export function Menu({
       if (event.target instanceof Node && root.current?.contains(event.target)) return;
       setOpen(false);
     };
+    const closeOnEscape = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      const focused = document.activeElement;
+      if (focused !== document.body && !root.current?.contains(focused)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener("pointerdown", closeOutside, true);
-    return () => document.removeEventListener("pointerdown", closeOutside, true);
+    document.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("keydown", closeOnEscape, true);
+    };
   }, [open]);
 
   const close = (): void => {
@@ -81,9 +94,6 @@ export function Menu({
         break;
       case "End":
         enabledItems(list.current).at(-1)?.focus();
-        break;
-      case "Escape":
-        close();
         break;
       case "Tab":
         setOpen(false);

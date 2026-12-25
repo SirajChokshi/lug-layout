@@ -428,6 +428,26 @@ mod tests {
     }
 
     #[test]
+    fn two_blocks_clash_only_where_a_turn_swings_one_onto_the_other() {
+        let block = block();
+        let posed = |pose: VolumePose| PosedItem::new(&block, 0, pose);
+        let beside = 30;
+        let clashes =
+            |rot: u8, z: i32| items_overlap(&posed(at(0, 0, 0, rot)), &posed(at(0, z, 0, 0)), &[]);
+        assert_eq!(
+            [0, 1, 2, 3].map(|rot| (clashes(rot, beside), clashes(rot, -beside))),
+            [(false, false), (false, true), (false, false), (true, false)]
+        );
+        for rot in 0..4 {
+            let pose = at(40 * i32::from(rot) - 20, -340, i32::from(rot), rot);
+            assert_eq!(
+                posed(pose).posed_box(),
+                crate::mate_zones::posed_box(block.boxes[0], pose)
+            );
+        }
+    }
+
+    #[test]
     fn turning_a_shaft_by_a_half_turn_reverses_its_radius_profile_along_its_line() {
         let block = block();
         let mut stepped = rod(-40, 80, BORE);

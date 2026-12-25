@@ -22,14 +22,14 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
-import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import { bundleInputKey, compilerSourcesOutsideTheKey, remoteManifestFile } from "./bundle-key.ts";
 import {
   MILS_FIXTURES,
   renderCommittedFixtureAttribution,
@@ -1222,10 +1222,26 @@ async function trackBrushesCommand(
 }
 
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+const COMPILER_DEP_INFO = join(
+  process.env["CARGO_TARGET_DIR"] ?? join(repoRoot, "target"),
+  "release",
+  "brick-compile.d",
+);
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
+}
+
+function runCargoBesideOthers(args: ReadonlyArray<string>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`cargo ${args.join(" ")} exited with ${code}`));
+    });
+  });
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1454,6 +1470,7 @@ interface LodBuild {
   readonly palette: string;
   readonly out: string;
   readonly lod: BundleLod;
+  readonly fixture: boolean;
   readonly offersSearchFiles: boolean;
 }
 
@@ -1473,6 +1490,12 @@ interface SharedBuild {
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
+const COVER_LOD: BundleLod = "standard";
+const FIXTURE_COVERS = "fixture";
+
+function writesTheCoversOthersRead({ lod, fixture }: LodBuild): boolean {
+  return lod === COVER_LOD && !fixture;
+}
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
   const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
@@ -1487,7 +1510,7 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
-  runCargo([
+  await runCargoBesideOthers([
     "run",
     "--release",
     "--quiet",
@@ -1607,6 +1630,7 @@ async function bundleCommand(): Promise<void> {
     palette: fixture ? fixturePalette : palettePath,
     out,
     lod,
+    fixture,
     offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
   }));
   const outputs = builds.map((build) => build.out);
@@ -1641,6 +1665,15 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
+  const unhashed = compilerSourcesOutsideTheKey(
+    repoRoot,
+    await readFile(COMPILER_DEP_INFO, "utf8"),
+  );
+  if (unhashed.length > 0) {
+    throw new Error(
+      `the bundle's key leaves out files its compiler is built from, so editing them wouldn't rebuild the bundle:\n${unhashed.join("\n")}\nlist them in the inputs of @brr/asset-pipeline#build in turbo.json`,
+    );
+  }
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1735,8 +1768,14 @@ async function bundleCommand(): Promise<void> {
     realSetInputs: importSets,
     outlines,
   };
-  await withRunDirectory(coverCachePrefix, async (coverCache) => {
-    for (const build of builds) await compileLod(build, { ...shared, coverCache });
+  await withRunDirectory(coverCachePrefix, async (covers) => {
+    const compile = (build: LodBuild) =>
+      compileLod(build, {
+        ...shared,
+        coverCache: build.fixture ? join(covers, FIXTURE_COVERS) : covers,
+      });
+    for (const build of builds.filter(writesTheCoversOthersRead)) await compile(build);
+    await Promise.all(builds.filter((build) => !writesTheCoversOthersRead(build)).map(compile));
   });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
@@ -1928,7 +1967,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts [--check]|section-vocabulary [--check]|inventory-errata [--check]|assembly-compositions [--check]|colors <dir> [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

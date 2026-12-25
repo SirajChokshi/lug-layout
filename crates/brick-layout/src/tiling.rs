@@ -60,7 +60,7 @@ pub fn tile_exactly(
     if cells.width == 0 {
         return true;
     }
-    runs_fit(cells, sizes) && fill_from(cells, 0, sizes, placed, budget)
+    runs_fit(cells, sizes) && fill_from(cells, sizes, placed, budget)
 }
 
 fn sums_of(sides: impl Iterator<Item = usize> + Clone, longest: usize) -> Vec<bool> {
@@ -98,33 +98,32 @@ fn runs_fit(cells: &OpenCells, sizes: &[TileSize]) -> bool {
 
 fn fill_from(
     cells: &mut OpenCells,
-    from: usize,
     sizes: &[TileSize],
     placed: &mut Vec<PlacedTile>,
     budget: &mut usize,
 ) -> bool {
-    let Some(first) = cells.open[from..].iter().position(|&open| open) else {
-        return true;
-    };
-    let first = from + first;
-    let (x, z) = (first % cells.width, first / cells.width);
-    for (index, &size) in sizes.iter().enumerate() {
-        if *budget == 0 {
-            return false;
-        }
-        if !cells.admits(x, z, index, size) {
+    let (mut from, mut next) = (0, 0);
+    loop {
+        let Some(open) = cells.open[from..].iter().position(|&open| open) else {
+            return true;
+        };
+        from += open;
+        let (x, z) = (from % cells.width, from / cells.width);
+        let found = (next..sizes.len()).find(|&size| cells.admits(x, z, size, sizes[size]));
+        if let Some(size) = found.filter(|_| *budget > 0) {
+            *budget -= 1;
+            cells.set(x, z, sizes[size], false);
+            placed.push(PlacedTile { x, z, size });
+            next = 0;
             continue;
         }
-        *budget -= 1;
-        cells.set(x, z, size, false);
-        placed.push(PlacedTile { x, z, size: index });
-        if fill_from(cells, first, sizes, placed, budget) {
-            return true;
-        }
-        placed.pop();
-        cells.set(x, z, size, true);
+        let Some(last) = placed.pop() else {
+            return false;
+        };
+        cells.set(last.x, last.z, sizes[last.size], true);
+        from = last.z * cells.width + last.x;
+        next = last.size + 1;
     }
-    false
 }
 
 pub const COVER_BUDGET: usize = 200_000;
@@ -238,7 +237,8 @@ impl TilingCover {
                     self.excluded[(r as usize * width + c as usize) * kinds + kind] = true;
                 }
             }
-            self.cover_components(index, width, &mut budget);
+            let share = budget / (regions.len() - index);
+            budget -= share - self.cover_components(index, width, share);
             for tile in &self.tiles[first_tile..] {
                 let size = plates[tile.plate].size;
                 let min_x = ((x0 + tile.x as i64) * i64::from(CELL_LDU)) as i32;
@@ -283,11 +283,12 @@ impl TilingCover {
         self.kinds = kinds;
     }
 
-    fn cover_components(&mut self, region: usize, width: usize, budget: &mut usize) {
+    fn cover_components(&mut self, region: usize, width: usize, mut budget: usize) -> usize {
         let depth = self.open.len() / width;
         seal_uncoverable(&mut self.open, width, &self.sizes, &mut self.bare);
         let mut seen = vec![0usize; self.open.len()];
         let mut stack = Vec::new();
+        let mut areas = Vec::new();
         for start in 0..self.open.len() {
             if !self.open[start] || seen[start] != 0 {
                 continue;
@@ -322,6 +323,9 @@ impl TilingCover {
                     push(cell + width);
                 }
             }
+            areas.push((component, c0, c1, r0, r1));
+        }
+        for (index, &(component, c0, c1, r0, r1)) in areas.iter().enumerate() {
             let w = c1 - c0 + 1;
             let h = r1 - r0 + 1;
             let mut cells = vec![false; w * h];
@@ -336,22 +340,30 @@ impl TilingCover {
                 }
             }
             let cells_open = cells.iter().filter(|&&o| o).count();
+            let mut trimmed = cells.clone();
             let mut open = OpenCells {
                 open: &mut cells,
                 width: w,
                 excluded: &banned,
             };
-            if !tile_exactly(&mut open, &self.sizes, &mut self.placed, budget) {
-                trim_unsummable(&mut cells, w, &self.sizes);
-                let mut open = OpenCells {
-                    open: &mut cells,
+            let mut share = budget / (areas.len() - index);
+            budget -= share;
+            if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut share) {
+                trim_unsummable(&mut trimmed, w, &self.sizes);
+                let mut kept = OpenCells {
+                    open: &mut trimmed,
                     width: w,
                     excluded: &banned,
                 };
-                if !tile_exactly(&mut open, &self.sizes, &mut self.placed, budget) {
-                    tile_greedily(&mut open, &self.sizes, &mut self.placed);
+                if !tile_exactly(&mut kept, &self.sizes, &mut self.placed, &mut share) {
+                    tile_greedily(&mut kept, &self.sizes, &mut self.placed);
                 }
+                for tile in &self.placed {
+                    open.set(tile.x, tile.z, self.sizes[tile.size], false);
+                }
+                tile_greedily(&mut open, &self.sizes, &mut self.placed);
             }
+            budget += share;
             let whole = cells_open;
             let mut covered = 0;
             for tile in &self.placed {
@@ -366,6 +378,7 @@ impl TilingCover {
             }
             self.bare += whole - covered;
         }
+        budget
     }
 }
 
@@ -485,7 +498,6 @@ fn trim_unsummable(open: &mut [bool], width: usize, sizes: &[TileSize]) {
 }
 
 fn tile_greedily(cells: &mut OpenCells, sizes: &[TileSize], placed: &mut Vec<PlacedTile>) {
-    placed.clear();
     for cell in 0..cells.open.len() {
         if !cells.open[cell] {
             continue;
@@ -808,6 +820,31 @@ mod tests {
     }
 
     #[test]
+    fn lays_eleven_thousand_small_plates_or_takes_them_all_back_without_running_out_of_stack() {
+        const SMALL: TileSize = TileSize { width: 2, depth: 2 };
+        let open = vec![true; 304 * 152];
+        let mut last_banned = vec![false; open.len()];
+        last_banned[150 * 304 + 302] = true;
+        let fill = |excluded: &[bool]| {
+            let mut left = open.clone();
+            let mut placed = Vec::new();
+            let mut region = OpenCells {
+                open: &mut left,
+                width: 304,
+                excluded,
+            };
+            let mut budget = super::COVER_BUDGET;
+            let covered = tile_exactly(&mut region, &[SMALL], &mut placed, &mut budget);
+            (covered, placed, left)
+        };
+        let (covered, placed, _) = fill(&[]);
+        assert!(covered);
+        assert_eq!(placed.len(), 152 * 76);
+        covers_exactly(&open, 304, &[SMALL], &placed);
+        assert_eq!(fill(&last_banned), (false, vec![], open.clone()));
+    }
+
+    #[test]
     fn refuses_a_ring_no_size_fits_and_an_odd_cell_left_over() {
         let ring = plate_without(32, (8, 8, 24, 24));
         assert_eq!(tiles(&mut ring.clone(), 32, &[SIXTEEN, LONG, DEEP]), None);
@@ -876,6 +913,67 @@ mod tests {
                 .sum();
             assert_eq!(area, (wide * deep) as usize);
         }
+    }
+
+    fn table(x: i32, z: i32, wide: i32, deep: i32) -> super::BoxLdu {
+        super::BoxLdu {
+            min_x: x * 20,
+            min_z: z * 20,
+            max_x: (x + wide) * 20,
+            max_z: (z + deep) * 20,
+        }
+    }
+
+    fn covered_around(tables: &[super::BoxLdu], blocked: &[super::BoxLdu]) -> super::TilingCover {
+        let held = TileSize {
+            width: 32,
+            depth: 32,
+        };
+        let mut cover = super::TilingCover::default();
+        cover.cover(tables, blocked, &green_plates(), held, &[], 1024);
+        cover
+    }
+
+    #[test]
+    fn leaves_no_gap_beside_a_brick_that_a_plate_still_fits() {
+        let plates = green_plates();
+        for (x, z) in [(20, 10), (3, 3), (31, 15), (50, 27), (0, 0)] {
+            let brick = table(x, z, 2, 4);
+            let cover = covered_around(&[table(0, 0, 64, 32)], &[brick]);
+            let mut open: Vec<bool> = (0..64 * 32)
+                .map(|cell| {
+                    let (c, r) = (cell % 64, cell / 64);
+                    !(x..x + 2).contains(&c) || !(z..z + 4).contains(&r)
+                })
+                .collect();
+            let mut cells = OpenCells {
+                open: &mut open,
+                width: 64,
+                excluded: &[],
+            };
+            for tile in &cover.tiles {
+                let size = plates[tile.plate].size;
+                assert!(cells.fits(tile.x, tile.z, size), "brick at {x}, {z}");
+                cells.set(tile.x, tile.z, size, false);
+            }
+            assert_eq!(cells.open.iter().filter(|&&open| open).count(), cover.bare);
+            for (cell, plate) in (0..64 * 32).flat_map(|cell| plates.iter().map(move |p| (cell, p)))
+            {
+                let (c, r) = (cell % 64, cell / 64);
+                assert!(!cells.fits(c, r, plate.size), "brick at {x}, {z}: {c}, {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn fills_a_table_the_same_after_a_harder_one_as_before_it() {
+        let hard = table(0, 0, 64, 32);
+        let easy = table(100, 0, 40, 40);
+        let brick = [table(35, 15, 2, 4)];
+        assert_eq!(covered_around(&[hard], &brick).bare, 184);
+        assert_eq!(covered_around(&[easy], &brick).bare, 0);
+        assert_eq!(covered_around(&[hard, easy], &brick).bare, 184);
+        assert_eq!(covered_around(&[easy, hard], &brick).bare, 184);
     }
 
     #[test]

@@ -67,6 +67,7 @@ export interface IEditorCamera {
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
   setScroll(scroll: ScrollChoice): void;
+  setReducedMotion(reduced: boolean): void;
   focus(box: WorldBox): void;
   frameFollowed(box: WorldBox): void;
   fitAll(): void;
@@ -444,6 +445,10 @@ export class EditorCamera implements IEditorCamera {
     this.update({ scroll });
   }
 
+  setReducedMotion(reduced: boolean): void {
+    this.view.reduceMotion(reduced);
+  }
+
   focus(box: WorldBox): void {
     this.view.frame(box);
     this.framed();
@@ -504,7 +509,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   follow(x: number, z: number): void {
-    this.view.follow(x, z);
+    this.view.glideAfter(x, z);
   }
 
   viewPlan(planId: string): void {

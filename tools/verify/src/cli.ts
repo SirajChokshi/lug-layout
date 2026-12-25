@@ -1,30 +1,69 @@
 import { appendFileSync } from "node:fs";
 import { argv, env, stderr, stdout } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
-import { creditProblems } from "./attribution.ts";
+import { creditProblems, ownerProblems } from "./attribution.ts";
 import {
   landBatch,
   names,
   passingBatch,
   type Candidate,
-  type Keeps,
   type LeftOut,
   type MainBranch,
 } from "./batch.ts";
 import {
   changeBetween,
   commitsBetween,
+  fetchCommit,
+  filesChanged,
   git,
   inputHashes,
   isAncestor,
   mergedTree,
   REPO_ROOT,
+  treeOf,
 } from "./git.ts";
-import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
-import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
-import { jobsToRunAgain } from "./retry.ts";
+import {
+  commitsBefore,
+  mainRunsOf,
+  mainsRunPassedOn,
+  merge,
+  newestFinishedMainCheck,
+  jobsOf,
+  latestCheck,
+  newestPushRuns,
+  openPullRequestOf,
+  pullRequests,
+  sideBySide,
+  tipOf,
+  type PullRequest,
+} from "./github.ts";
+import {
+  groupTester,
+  known,
+  mergeGitHubWouldMake,
+  notMarkedMerged,
+  openedForAll,
+  ownCheck,
+  type Flake,
+} from "./group.ts";
 import { runSteps } from "./run.ts";
-import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
+import {
+  laneJobs,
+  leftByAGroupRun,
+  leftToMain,
+  stepsFor,
+  type Change,
+  type LaneJob,
+} from "./steps.ts";
+import {
+  GROUP_PREFIX,
+  mainRunDecision,
+  outputsOf,
+  summaryOf,
+  waitsForGreenMain,
+  type MainRun,
+  type Reads,
+} from "./tested.ts";
 
 interface JobResult {
   readonly result: string;
@@ -34,6 +73,7 @@ interface JobResult {
 const MAIN = "main";
 const KEEP_COMMITS = "--keep-commits";
 const MAIN_COMMITS_READ = 30;
+const REUSED_STEP = "Reuse the recorded pass";
 const OWN_CHECK_LANES: ReadonlyArray<string> = ["lint"];
 const MAIN_POLL_MS = 60_000;
 const MAIN_WAIT_LIMIT_MS = 120 * 60_000;
@@ -78,8 +118,14 @@ async function run(): Promise<void> {
   stdout.write(`${head} passed ${results.length} steps\n`);
 }
 
+function groupRun(): boolean {
+  return (
+    env["GITHUB_EVENT_NAME"] === "push" && (env["GITHUB_REF_NAME"] ?? "").startsWith(GROUP_PREFIX)
+  );
+}
+
 function mergeCommit(): Change {
-  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"));
+  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"), groupRun());
 }
 
 function inOwnCheck(job: LaneJob): boolean {
@@ -94,8 +140,7 @@ function lanesOf(change: Change): {
   if (env["GITHUB_EVENT_NAME"] === "pull_request") {
     return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
   }
-  const message = git("log", "-1", "--format=%B", "HEAD");
-  return { here: jobsToRunAgain(env["GITHUB_REF_NAME"] ?? "", message, jobs), inGroup: [] };
+  return { here: jobs, inGroup: [] };
 }
 
 function planLanes(outputFile: string): void {
@@ -120,9 +165,11 @@ function check(needsJson: string): void {
   const { here: jobs, inGroup } = lanesOf(change);
   const early = jobs.some((job) => job.early);
   const built = jobs.some((job) => !job.early);
+  const ready = needs["plan"]?.outputs?.["ready"] === "true";
   const wanted = Object.entries({
     plan: true,
-    inputs: built && needs["plan"]?.outputs?.["ready"] !== "true",
+    inputs: built && !ready,
+    library: jobs.some((job) => !job.early && job.bake) && !ready,
     early,
     built,
   });
@@ -137,8 +184,47 @@ function check(needsJson: string): void {
     const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
     stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
   }
-  const later = leftToMain(change.scope);
+  const later = leftToMain(change.scope, change.whole);
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
+}
+
+const GITHUB: Omit<Reads, "treeOf"> = {
+  leftToMain: leftByAGroupRun,
+  pushRunsOfGroups: newestPushRuns,
+  mainBefore: commitsBefore,
+  passedOnMain: mainsRunPassedOn,
+  changedSince: (base, commit) => {
+    fetchCommit(base);
+    return filesChanged(base, commit);
+  },
+  tip: () => tipOf(MAIN),
+  mainRunsOf,
+  reusedIn: ({ id }) =>
+    jobsOf(id)
+      .filter(({ steps = [] }) =>
+        steps.some(({ name, conclusion }) => name === REUSED_STEP && conclusion === "success"),
+      )
+      .map(({ name }) => name),
+  pause: (milliseconds) => wait(milliseconds),
+};
+
+async function tested(outputFile: string, summaryFile: string): Promise<void> {
+  const thisRun: MainRun = {
+    event: env["GITHUB_EVENT_NAME"] ?? "",
+    ref: env["GITHUB_REF"] ?? "",
+    commit: env["GITHUB_SHA"] ?? "",
+  };
+  const decision = await mainRunDecision(thisRun, {
+    ...GITHUB,
+    treeOf: (commit) => {
+      refuseUnless(git("rev-parse", "HEAD") === commit, `the checkout isn't at ${commit}`);
+      return treeOf(commit);
+    },
+  });
+  const summary = summaryOf(thisRun, decision);
+  stdout.write(summary);
+  appendFileSync(summaryFile, summary);
+  appendFileSync(outputFile, outputsOf(decision));
 }
 
 interface Asked extends Candidate {
@@ -148,12 +234,13 @@ interface Asked extends Candidate {
 const NO_CHECK = Promise.resolve("refused before its check was read");
 
 function asked(
-  number: number,
+  pull: PullRequest,
+  already: string,
   mainTip: string,
   stopped: AbortSignal,
   failedCheck: string | undefined,
 ): Asked | LeftOut {
-  const pull = pullRequest(number);
+  const { number } = pull;
   if (pull.merged) return { number, why: "is merged already" };
   const head = pull.head.sha;
   refuseUnless(known(head), `the repository doesn't hold ${head}, the head of #${number}`);
@@ -169,26 +256,51 @@ function asked(
   const branchPoint = git("merge-base", mainTip, head);
   const credit = claudeCredit(branchPoint, head);
   if (credit !== undefined) return refusal(credit);
-  const message = commitsBetween(branchPoint, head)
+  const commits = commitsBetween(branchPoint, head);
+  const strangers = ownerProblems(commits);
+  if (strangers.length > 0) return refusal(strangers.join("; "));
+  const message = commits
     .toReversed()
     .map((commit) => commit.message)
     .join("\n\n");
-  return { number, head, title: pull.title, message, ownCheck: ownCheck(number, head, stopped) };
+  return {
+    number,
+    head,
+    title: pull.title,
+    message,
+    ownCheck: ownCheck(number, head, already, stopped),
+  };
 }
 
 function say(line: string): void {
   stdout.write(`${new Date().toISOString().slice(11, 19)} ${line}\n`);
 }
 
-async function greenMain(mainTip: string): Promise<void> {
+async function greenMain(mainTip: string, landing: string): Promise<void> {
+  const why = waitsForGreenMain(landing, {
+    ...GITHUB,
+    treeOf,
+    *mainBefore() {
+      yield mainTip;
+      yield* commitsBefore(mainTip);
+    },
+  });
+  if (why === undefined) {
+    say(
+      "a group's run passed the whole suite on exactly these files, so main's check turns green as they land, and they don't wait for it",
+    );
+    return;
+  }
   for (let waited = 0; ; waited += MAIN_POLL_MS) {
     const commits = git("rev-list", "--first-parent", "-n", String(MAIN_COMMITS_READ), mainTip);
-    const health = newestFinishedMainCheck(commits.split("\n"));
+    const health = await newestFinishedMainCheck(commits.split("\n"));
     if (health === "success") return;
     const refusal = `main's newest finished check is ${health}. Fix main first; a PR that fixes it lands with --fixes-main`;
     refuseUnless(waited < MAIN_WAIT_LIMIT_MS, refusal);
     if (waited === 0)
-      say(`main's newest finished check is ${health}; the group lands once it is green`);
+      say(
+        `main's newest finished check is ${health}; the group lands once it is green, because ${why}`,
+      );
     await wait(MAIN_POLL_MS);
     refuseUnless(fetched(MAIN) === mainTip, "main moved while the tested group waited for it");
   }
@@ -211,7 +323,7 @@ async function ownFailures(
 async function land(
   numbers: ReadonlyArray<number>,
   fixesMain: boolean,
-  keeps: Keeps,
+  keepCommits: boolean,
   testOnly: boolean,
 ): Promise<void> {
   const leftOut: LeftOut[] = [];
@@ -224,19 +336,27 @@ async function land(
     while (waiting.length > 0) {
       const mainTip = fetched(MAIN);
       git("fetch", "--quiet", "origin", ...waiting.map((number) => `refs/pull/${number}/head`));
-      const answers = waiting.map((number) =>
-        asked(number, mainTip, stopped.signal, failedChecks.get(number)),
+      const pulls = await pullRequests(waiting);
+      const checks = await sideBySide(pulls, ({ head }) => latestCheck(head.sha));
+      const answers = pulls.map((pull, at) =>
+        asked(
+          pull,
+          checks[at] ?? "missing",
+          mainTip,
+          stopped.signal,
+          failedChecks.get(pull.number),
+        ),
       );
       const ready = answers.filter((one): one is Asked => "ownCheck" in one);
       leftOut.push(...answers.filter((one): one is LeftOut => "why" in one));
       const tester = groupTester(mainTip, (flake) => flaky.push(flake), say);
       try {
-        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes, keeps);
+        const group = await passingBatch(REPO_ROOT, mainTip, ready, tester.passes, keepCommits);
         leftOut.push(...group.leftOut);
         waiting = group.later.map(({ number }) => number);
         if (testOnly) {
           say(`passed together on ${mainTip}: ${names(group.landings)}`);
-          continue;
+          break;
         }
         const refused = await ownFailures(group.landings, ready);
         if (refused.length > 0) {
@@ -244,17 +364,25 @@ async function land(
           waiting = [...group.landings.map(({ number }) => number), ...waiting];
           continue;
         }
-        if (!fixesMain && group.landings.length > 0) await greenMain(mainTip);
+        const last = group.landings.at(-1);
+        if (!fixesMain && last !== undefined) await greenMain(mainTip, last.commit);
         const branch: MainBranch = {
           tip: () => fetched(MAIN),
+          openedForAll: (landings) => openedForAll(landings, MAIN),
           mergedTree: ({ number, head }, tip) => mergeGitHubWouldMake(number, head, tip),
           merge: ({ number, head, title, message, method }) =>
             merge(number, head, method, title, message),
         };
-        await landBatch(REPO_ROOT, mainTip, group.landings, branch, ({ number }, commit) => {
-          landed += 1;
-          say(`landed #${number} as ${commit}`);
-        });
+        const commit = await landBatch(REPO_ROOT, mainTip, group.landings, branch);
+        if (commit === undefined) continue;
+        landed += group.landings.length;
+        say(`landed ${names(group.landings)} as ${commit}`);
+        const unmarked = await notMarkedMerged(group.landings);
+        if (unmarked.length > 0) {
+          say(
+            `GitHub hasn't marked these as merged, though main holds them: ${unmarked.join(", ")}`,
+          );
+        }
       } finally {
         tester.done();
       }
@@ -262,20 +390,12 @@ async function land(
   } finally {
     stopped.abort();
   }
-  for (const { jobs, url } of flaky) {
-    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}`);
+  for (const { jobs, tests, url } of flaky) {
+    const named = tests.length === 0 ? "" : `; failing tests: ${tests.join("; ")}`;
+    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}${named}`);
   }
   for (const { number, why } of leftOut) say(`left out #${number}: ${why}`);
   refuseUnless(leftOut.length === 0, `landed ${landed} of ${numbers.length}`);
-}
-
-function keepsCommits(args: ReadonlyArray<string>): Keeps {
-  if (args.includes(KEEP_COMMITS)) return () => true;
-  const named = args
-    .filter((arg) => arg.startsWith(`${KEEP_COMMITS}=`))
-    .flatMap((arg) => arg.slice(KEEP_COMMITS.length + 1).split(","))
-    .map(Number);
-  return (number) => named.includes(number);
 }
 
 async function main(): Promise<void> {
@@ -284,13 +404,21 @@ async function main(): Promise<void> {
   if (command === "plan") return planLanes(env["GITHUB_OUTPUT"] ?? "/dev/null");
   if (command === "lane") return runLane(args[0]);
   if (command === "check") return check(env["NEEDS"] ?? "{}");
+  if (command === "tested") {
+    return tested(env["GITHUB_OUTPUT"] ?? "/dev/null", env["GITHUB_STEP_SUMMARY"] ?? "/dev/null");
+  }
   const numbers = args.filter((arg) => /^[1-9]\d*$/.test(arg)).map(Number);
   if (command === "land" && numbers.length > 0) {
     const testOnly = args.includes("--test-only");
-    return land([...new Set(numbers)], args.includes("--fixes-main"), keepsCommits(args), testOnly);
+    return land(
+      [...new Set(numbers)],
+      args.includes("--fixes-main"),
+      args.includes(KEEP_COMMITS),
+      testOnly,
+    );
   }
   throw new Error(
-    "usage: cli.ts run | plan | lane <lane> | check | land <pull request>... [--fixes-main] [--keep-commits[=<pull request>,...]] [--test-only]",
+    "usage: cli.ts run | plan | lane <lane> | check | tested | land <pull request>... [--fixes-main] [--keep-commits] [--test-only]",
   );
 }
 

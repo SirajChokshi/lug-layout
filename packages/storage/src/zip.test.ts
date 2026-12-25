@@ -29,6 +29,33 @@ describe("zip", () => {
     expect(writeStoredZip(entries)).toEqual(archive);
   });
 
+  it("marks every name as UTF-8 in both of its headers, so other tools show accented letters", () => {
+    const name = "imports/駅.ldr";
+    const bytes = utf8.encode("0 Station\n");
+    const archive = writeStoredZip([{ name, bytes }]);
+    const view = new DataView(archive.buffer, archive.byteOffset);
+    const directory = 30 + utf8.encode(name).length + bytes.length;
+
+    expect([view.getUint16(6, true), view.getUint16(directory + 8, true)]).toEqual([
+      0x0800, 0x0800,
+    ]);
+  });
+
+  it("reads an archive packed again by a tool that writes accented names in its own code page, and refuses one that calls such a name UTF-8", async () => {
+    const name = "imports/H_userzeile.ldr";
+    const bytes = utf8.encode("0 Row of houses\n");
+    const archive = writeStoredZip([{ name, bytes }]);
+    const directory = 30 + name.length + bytes.length;
+    archive[directory + 46 + name.indexOf("_")] = 0x84;
+    const undeclared = archive.slice();
+    new DataView(undeclared.buffer).setUint16(directory + 8, 0, true);
+
+    const read = await readZip(undeclared);
+
+    expect(read.ok && [...read.value]).toEqual([["imports/H\ufffduserzeile.ldr", bytes]]);
+    expect((await readZip(archive)).ok).toBe(false);
+  });
+
   it("refuses a damaged entry instead of returning its bytes", async () => {
     const archive = writeStoredZip([{ name: "a.json", bytes: utf8.encode("[1,2,3]") }]);
     const firstDataByte = 30 + "a.json".length;
@@ -63,6 +90,35 @@ describe("zip", () => {
       [WORLD_FILE_REASON.incomplete],
       [WORLD_FILE_REASON.notSaved],
       [WORLD_FILE_REASON.damaged],
+    ]);
+  });
+
+  it("refuses an archive whose directory lists one megabyte of data a thousand times over", async () => {
+    const megabyte = new Uint8Array(2 ** 20).fill(0x20);
+    const copies = 1100;
+    const named = Array.from({ length: copies }, (_, i) => ({
+      name: `shards/${String(i).padStart(4, "0")}_0.json`,
+      bytes: i === 0 ? megabyte : new Uint8Array(),
+    }));
+    const archive = writeStoredZip(named);
+    const view = new DataView(archive.buffer);
+    const directory = view.getUint32(archive.length - 6, true);
+    const entryBytes = 46 + "shards/0000_0.json".length;
+    for (let i = 1; i < copies; i++) {
+      const at = directory + i * entryBytes;
+      view.setUint32(at + 16, view.getUint32(directory + 16, true), true);
+      view.setUint32(at + 20, megabyte.length, true);
+      view.setUint32(at + 24, megabyte.length, true);
+      view.setUint32(at + 42, 0, true);
+    }
+
+    const read = await readZip(archive);
+
+    expect(read.ok ? [] : read.issues).toEqual([
+      {
+        path: "archive",
+        message: "unpacks to 1100 MB, more than the 1024 MB this app unpacks from one file",
+      },
     ]);
   });
 });

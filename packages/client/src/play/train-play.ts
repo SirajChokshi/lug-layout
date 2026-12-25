@@ -210,6 +210,10 @@ export function playing(status: PlayStatus): boolean {
   return status === "loading" || status === "running";
 }
 
+export function inPlay(status: PlayStatus): boolean {
+  return status !== "idle";
+}
+
 const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
   track: REASON.noTrack,
   train: REASON.noTrain,
@@ -401,6 +405,7 @@ export class TrainPlay implements ITrainPlay {
       if (this.state.status === "running") this.poseVehicles();
     });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.editor.onWorldClosed(() => this.stop());
   }
 
   subscribe(listener: () => void): () => void {
@@ -498,7 +503,7 @@ export class TrainPlay implements ITrainPlay {
       const halfWidths: number[] = [];
       const heights: number[] = [];
       for (const { model, reversed, only } of train.members) {
-        const gear = this.runningGear.effectiveVehicles(model.name);
+        const gear = this.runningGear.effectiveVehicles(model.gear);
         const memberVehicles = membersVehicles(
           model.model,
           model.name,

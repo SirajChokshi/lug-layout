@@ -48,6 +48,12 @@
         "third-party-track.json",
         "bluebrick-aliases.json",
         "$TURBO_ROOT$/crates/**",
+        "!$TURBO_ROOT$/crates/*/tests/**",
+        "!$TURBO_ROOT$/crates/*/benches/**",
+        "!$TURBO_ROOT$/crates/*/examples/**",
+        "!$TURBO_ROOT$/crates/brick-compile-wasm/src/**",
+        "!$TURBO_ROOT$/crates/brick-sim-wasm/src/**",
+        "!$TURBO_ROOT$/crates/brick-studio/src/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
         "$TURBO_ROOT$/rust-toolchain.toml",
@@ -220,6 +226,9 @@
         "@brr/asset-pipeline#library-connectors:extractor"
       ],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"]
+    },
+    "@brr/e2e#test": {
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],

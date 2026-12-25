@@ -45,7 +45,8 @@ function useComparison(
       current = false;
     };
   }, [service, bom, owned]);
-  return comparison?.bom === bom && comparison.owned === owned ? comparison : null;
+  const sameScope = bom !== null && comparison?.bom.scope === bom.scope;
+  return sameScope && comparison.owned === owned ? comparison : null;
 }
 
 function missingText(row: UnknownOwnedPart): string {
@@ -395,8 +396,13 @@ export function OwnVsBuy({
       {view.owned && <OwnedSummary owned={view.owned} ownedParts={ownedParts} />}
       {view.problem && <p className="error">{view.problem}</p>}
       {comparison?.error && <p className="error">{comparison.error}</p>}
-      {report && bom && (
-        <Report report={report} tables={bom.tables} stem={stem} names={bom.names} />
+      {comparison && report && (
+        <Report
+          report={report}
+          tables={comparison.bom.tables}
+          stem={stem}
+          names={comparison.bom.names}
+        />
       )}
     </div>
   );

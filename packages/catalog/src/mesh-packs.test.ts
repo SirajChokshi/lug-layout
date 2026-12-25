@@ -1,5 +1,5 @@
 import type { CatalogPackFiles, MeshPackRef } from "@brr/schema/bundle";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { MeshPacks, type MeshPackSource } from "./mesh-packs.ts";
 
 const encoder = new TextEncoder();
@@ -7,6 +7,7 @@ const encoder = new TextEncoder();
 class PackBucket implements MeshPackSource {
   readonly fetched: string[] = [];
   readonly hurried: string[] = [];
+  arrival: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly refs: ReadonlyArray<MeshPackRef>,
@@ -15,6 +16,7 @@ class PackBucket implements MeshPackSource {
 
   async fetch(file: string, priority: string): Promise<CatalogPackFiles> {
     this.fetched.push(`${file} ${priority}`);
+    await this.arrival;
     if (this.broken.has(file)) throw new Error(`GET ${file} failed with 404`);
     const meshes = this.refs.find((ref) => ref.file === file)?.meshes ?? [];
     return new Map(meshes.map((mesh) => [mesh, encoder.encode(`${mesh} of ${file}`)]));
@@ -34,6 +36,21 @@ const TOWN: MeshPackRef = {
   file: "town.bin",
   meshes: ["door", "roof", ...Array.from({ length: 10 }, (_, i) => `town-${i}`)],
 };
+
+async function hurriedOnceOpen(
+  bucket: PackBucket,
+  opened: ReadonlyArray<string>,
+  reading: Promise<unknown>,
+  hurry: () => void,
+): Promise<ReadonlyArray<string>> {
+  const arrival = Promise.withResolvers<void>();
+  bucket.arrival = arrival.promise;
+  await vi.waitFor(() => expect(bucket.fetched).toEqual(opened));
+  hurry();
+  arrival.resolve();
+  await reading;
+  return bucket.hurried;
+}
 
 function packsOver(refs: ReadonlyArray<MeshPackRef>, broken?: ReadonlySet<string>) {
   const bucket = new PackBucket(refs, broken);
@@ -79,20 +96,60 @@ it("opens the start pack before any mesh is asked for and reads a lone mesh from
 it("hurries an open pack when one of its meshes is wanted sooner", async () => {
   const { packs, bucket } = packsOver([HOUSE]);
   const reading = read(packs, ["door", "roof"]);
-  await Promise.resolve();
-  packs.setPriority("door", "high");
-  await reading;
+  const hurry = () => packs.setPriority("door", "high");
 
-  expect(bucket.hurried).toEqual(["house.bin high"]);
+  expect(await hurriedOnceOpen(bucket, ["house.bin low"], reading, hurry)).toEqual([
+    "house.bin high",
+  ]);
 });
 
 it("opens a pack at the priority its meshes have by the time it is chosen", async () => {
   const { packs, bucket } = packsOver([HOUSE]);
   const reading = read(packs, ["door", "roof"]);
   packs.setPriority("door", "high");
+  packs.setPriority("roof", "high");
   await reading;
 
   expect(bucket.fetched).toEqual(["house.bin high"]);
+});
+
+it("reads the meshes that can wait from the pack the ones wanted soonest open", async () => {
+  const { packs, bucket } = packsOver([TOWN]);
+  const reading = read(packs, ["town-0", "town-1", "town-2", "town-3"]);
+  for (const mesh of ["town-0", "town-1", "town-2"]) packs.setPriority(mesh, "high");
+
+  expect(await reading).toEqual([
+    "town-0 of town.bin",
+    "town-1 of town.bin",
+    "town-2 of town.bin",
+    "town-3 of town.bin",
+  ]);
+  expect(bucket.fetched).toEqual(["town.bin high"]);
+});
+
+it("reads a mesh wanted soonest from its own file, not behind a pack opened for meshes that can wait", async () => {
+  const { packs, bucket } = packsOver([TOWN]);
+  const reading = read(packs, ["town-0", "town-1", "town-2", "town-3"]);
+  packs.setPriority("town-0", "high");
+
+  expect(await reading).toEqual([
+    null,
+    "town-1 of town.bin",
+    "town-2 of town.bin",
+    "town-3 of town.bin",
+  ]);
+  expect(bucket.fetched).toEqual(["town.bin low"]);
+  expect(bucket.hurried).toEqual([]);
+});
+
+it("hurries the pack a mesh is being read from, not another open pack that also holds it", async () => {
+  const { packs, bucket } = packsOver([HOUSE, TOWN]);
+  const reading = read(packs, ["door", "roof", "wall", "window", "town-0", "town-1", "town-2"]);
+  const hurry = () => packs.setPriority("door", "high");
+
+  expect(await hurriedOnceOpen(bucket, ["town.bin low", "house.bin low"], reading, hurry)).toEqual([
+    "town.bin high",
+  ]);
 });
 
 it("leaves the meshes of a pack that fails to load to their own files, and asks for the pack again next time", async () => {
@@ -100,6 +157,16 @@ it("leaves the meshes of a pack that fails to load to their own files, and asks 
 
   expect(await read(packs, ["door", "roof"])).toEqual([null, null]);
   await read(packs, ["wall", "window"]);
+  expect(bucket.fetched).toEqual(["house.bin low", "house.bin low"]);
+});
+
+it("lets a pack's contents go once the rest of it has been read, when one of its meshes was left to its own file", async () => {
+  const { packs, bucket } = packsOver([HOUSE]);
+  const reading = read(packs, ["door", "plate", "roof", "wall", "window"]);
+  packs.setPriority("door", "high");
+  expect((await reading)[0]).toBeNull();
+  await read(packs, ["door", "roof"]);
+
   expect(bucket.fetched).toEqual(["house.bin low", "house.bin low"]);
 });
 

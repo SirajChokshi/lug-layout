@@ -133,6 +133,7 @@ export class ViewCamera {
   private navs = 0;
   private orthographic = false;
   private tweening = false;
+  private motionReduced = false;
   private framing: Float64Array | null = null;
   private tweenStartMs = Number.NaN;
   private landingYaw = Number.NaN;
@@ -674,6 +675,11 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
+  glideAfter(x: number, z: number): void {
+    if (this.tweening) this.follow(x, z);
+    else this.centreOn(x, z);
+  }
+
   centreOn(x: number, z: number): void {
     requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
@@ -780,11 +786,9 @@ export class ViewCamera {
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;
-    if (this.mode === "plan") {
-      this.pose.yaw = this.to.yaw;
-      this.pose.pitch = this.to.pitch;
-      this.orthographic = true;
-    }
+    this.pose.yaw = this.to.yaw;
+    this.pose.pitch = this.to.pitch;
+    if (this.mode === "plan") this.orthographic = true;
   }
 
   step(nowMs: number): void {
@@ -798,13 +802,17 @@ export class ViewCamera {
     return !this.tweening && this.glideLog === 0;
   }
 
+  reduceMotion(reduced: boolean): void {
+    this.motionReduced = reduced;
+  }
+
   onGlideStart(listener: (() => void) | null): void {
     this.glideStarted = listener;
   }
 
   private stepTween(nowMs: number): void {
     if (Number.isNaN(this.tweenStartMs)) this.tweenStartMs = nowMs;
-    const t = clamp((nowMs - this.tweenStartMs) / TWEEN_MS, 0, 1);
+    const t = this.motionReduced ? 1 : clamp((nowMs - this.tweenStartMs) / TWEEN_MS, 0, 1);
     const k = easeInOutCubic(t);
     const { from, to, pose } = this;
     pose.targetX = from.targetX + (to.targetX - from.targetX) * k;

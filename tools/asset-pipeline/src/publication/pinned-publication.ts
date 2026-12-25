@@ -446,27 +446,45 @@ async function verifyServedCommand<TPin>(
   );
 }
 
+export function commandFlags(
+  argv: ReadonlyArray<string>,
+  allowed: ReadonlyArray<string>,
+): Set<string> {
+  const given = argv.slice(1);
+  const unknown = given.filter((flag) => !allowed.includes(flag));
+  if (unknown.length > 0) {
+    const accepted = allowed.length === 0 ? "no flags" : allowed.join(", ");
+    throw new Error(`${argv[0]} takes ${accepted}; it does not take ${unknown.join(", ")}`);
+  }
+  return new Set(given);
+}
+
 export async function runPublicationCommand<TPin>(
   commands: PublicationCommands<TPin>,
   argv: ReadonlyArray<string>,
 ): Promise<boolean> {
   switch (argv[0]) {
     case "published":
+      commandFlags(argv, []);
       await publishedCommand(commands);
       return true;
     case "upload":
+      commandFlags(argv, []);
       await uploadCommand(commands);
       return true;
     case "served":
+      commandFlags(argv, []);
       await servedCommand(commands);
       return true;
-    case "verify-served":
+    case "verify-served": {
+      const flags = commandFlags(argv, ["--all", "--wait"]);
       await verifyServedCommand(
         commands,
-        argv.includes("--all") ? "all" : "indexes",
-        argv.includes("--wait"),
+        flags.has("--all") ? "all" : "indexes",
+        flags.has("--wait"),
       );
       return true;
+    }
     default:
       return false;
   }
@@ -810,31 +828,21 @@ async function pruneCommand<TPin, TManifest>(
   );
 }
 
-function pointerFlags(argv: ReadonlyArray<string>, allowed: ReadonlyArray<string>): Set<string> {
-  const given = argv.slice(1);
-  const unknown = given.filter((flag) => !allowed.includes(flag));
-  if (unknown.length > 0) {
-    const accepted = allowed.length === 0 ? "no flags" : allowed.join(", ");
-    throw new Error(`${argv[0]} takes ${accepted}; it does not take ${unknown.join(", ")}`);
-  }
-  return new Set(given);
-}
-
 export async function runPointerCommand<TPin, TManifest>(
   commands: PointerCommands<TPin, TManifest>,
   argv: ReadonlyArray<string>,
 ): Promise<boolean> {
   switch (argv[0]) {
     case "point":
-      pointerFlags(argv, []);
+      commandFlags(argv, []);
       await pointCommand(commands);
       return true;
     case "current":
-      pointerFlags(argv, []);
+      commandFlags(argv, []);
       await currentCommand(commands);
       return true;
     case "verify-pointer": {
-      const flags = pointerFlags(argv, ["--all", "--wait"]);
+      const flags = commandFlags(argv, ["--all", "--wait"]);
       await verifyPointerCommand(
         commands,
         flags.has("--all") ? "all" : "indexes",
@@ -843,7 +851,7 @@ export async function runPointerCommand<TPin, TManifest>(
       return true;
     }
     case "prune":
-      await pruneCommand(commands, pointerFlags(argv, ["--dry-run"]).has("--dry-run"));
+      await pruneCommand(commands, commandFlags(argv, ["--dry-run"]).has("--dry-run"));
       return true;
     default:
       return false;

@@ -56,7 +56,6 @@ export {
   WorldManifestV1,
   WorldShardV1,
   rollingStockCount,
-  worldShardsV1,
 } from "./v1.ts";
 export {
   PlanFootprintV1,
@@ -158,7 +157,6 @@ export {
   WorldManifestV2,
   WorldShardV2,
   migrateManifestV1,
-  migrateShardV1,
   migrateWorldV1,
   noteShardReferenceIssues,
   shardEntry,

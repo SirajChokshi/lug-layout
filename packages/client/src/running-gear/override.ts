@@ -68,6 +68,18 @@ export function detectedBogies(vehicle: PartVehicle): BogieOverride[] {
   }));
 }
 
+function detectedBogieOf(vehicle: PartVehicle, bogie: BogieOverride): number {
+  const held = new Set(bogie.instances);
+  const wheelsets = vehicle.wheelsets.map((w) => w.instance);
+  return vehicle.bogies.findIndex((detected) => {
+    if (detected.instances.length > 0) {
+      const own = wheelsets.filter((instance) => detected.instances.includes(instance));
+      return own.length > 0 && own.every((instance) => held.has(instance));
+    }
+    return held.size === 0 && detected.pivot.every((value, axis) => value === bogie.pivot[axis]);
+  });
+}
+
 export function inVehicleFrame(
   override: RunningGearOverride,
   vehicles: ReadonlyArray<PartVehicle>,
@@ -129,10 +141,10 @@ function chooseGuides(
           : { front: b, rear: a };
     }
   });
-  return (
-    farthest ??
-    `running gear needs two guides apart along the vehicle, bogie pivots or fixed axles; it has ${pivots.length} bogies and ${fixed.length} fixed axles`
-  );
+  if (farthest !== null) return farthest;
+  const bogies = `${pivots.length} ${pivots.length === 1 ? "bogie" : "bogies"}`;
+  const axles = `${fixed.length} fixed ${fixed.length === 1 ? "axle" : "axles"}`;
+  return `running gear needs two guides apart along the vehicle, bogie pivots or fixed axles; it has ${bogies} and ${axles}`;
 }
 
 export function effectiveVehicle(
@@ -158,10 +170,10 @@ export function effectiveVehicle(
     instance: w.instance,
     centre: toModelFrame(baked, w.centre),
   }));
+  const detectedAs = bogies.map((bogie) => detectedBogieOf(baked, bogie));
   const sharedAxles = (b: number): Vec3[] | null => {
-    const detectedBogie = baked.bogies[b];
-    if (override.bogies !== undefined || !detectedBogie || detectedBogie.instances.length > 0)
-      return null;
+    const detectedBogie = baked.bogies[detectedAs[b] ?? -1];
+    if (!detectedBogie || detectedBogie.instances.length > 0) return null;
     return detectedBogie.axles.map((axle) => toModelFrame(baked, axle));
   };
   const own = wheelsets.filter((w) => members.has(w.instance));
@@ -190,9 +202,9 @@ export function effectiveVehicle(
   const articulated = (choice: GuideChoice, end: 0 | 1): boolean => {
     const detectedGuide = baked.guides[end];
     return (
-      override.bogies === undefined &&
       detectedGuide.articulated &&
-      detectedGuide.bogie === choice.bogie
+      choice.bogie !== null &&
+      detectedGuide.bogie === detectedAs[choice.bogie]
     );
   };
   const guide = (choice: GuideChoice, end: 0 | 1): ModelGuide => ({

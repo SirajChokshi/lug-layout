@@ -85,6 +85,11 @@ describe("catalog pack", () => {
       "two files of one name",
     ],
     ["a non-ASCII name", [["shapé.json", new Uint8Array(1)]], "must be ASCII"],
+    [
+      "a name whose letter's code ends in an ASCII byte",
+      [["\u0141.json", new Uint8Array(1)]],
+      "must be ASCII",
+    ],
   ] as const)("won't pack %s", (_, files, refusal) => {
     expect(() => encodeCatalogPack(files)).toThrow(refusal);
   });

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { decode, type Decoded, type Issue } from "../decode/index.ts";
+import { decode, forwardedTo, type Decoded, type Issue } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   Count,
@@ -20,17 +20,20 @@ import {
   unexpectedFiles,
   type ArchiveText,
   type ImportedFile,
+  type ShardDecoder,
   type SheetSetRecordV2,
   type ShardEntryV1,
-  type WorldShardV1,
 } from "../world/index.ts";
+import { decodePlanShard, type PlanShardV1 } from "./shard.ts";
 
 export { PlanRecordV2 } from "../world/index.ts";
+export { planShards, worldShardOfPlan, type PlanShardV1, type PlanTrackRecordV1 } from "./shard.ts";
 
 const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 4;
-const PLAN_SCHEMA_VERSIONS = [1, 2, 3, PLAN_SCHEMA_VERSION] as const;
+export const PLAN_SCHEMA_VERSION = 5;
+const PLAN_SCHEMA_VERSIONS = [1, 2, 3, 4, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
+const TRACK_COLOR_SCHEMA = 5;
 const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
@@ -103,46 +106,46 @@ function writtenSince(
 
 export const PlanManifestV3 = v.pipe(
   PlanManifestFields,
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["schemaVersion"], ["event"]],
       (manifest) => writtenSince(manifest, manifest.event, EVENT_AND_SHEETS_SCHEMA),
       NEW_IN_EVENT_AND_SHEETS_SCHEMA,
     ),
-    ["event"],
+    "event",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["schemaVersion"], ["sheets"]],
       (manifest) => writtenSince(manifest, manifest.sheets, EVENT_AND_SHEETS_SCHEMA),
       NEW_IN_EVENT_AND_SHEETS_SCHEMA,
     ),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["sheets"], ["plan"]],
       (manifest) => tableAreasListed(manifest.sheets ?? [], manifest.plan.footprint.tables),
       SHEETS_OF_UNLISTED_TABLES,
     ),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["placements"], ["shards"]],
       (manifest) =>
         manifest.placements === manifest.shards.reduce((sum, entry) => sum + entry.placements, 0),
       "must equal the sum of the shards' placements",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["track"], ["shards"]],
       (manifest) => manifest.track === manifest.shards.reduce((sum, entry) => sum + entry.track, 0),
       "must equal the sum of the shards' track pieces",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type PlanManifestV3 = v.InferOutput<typeof PlanManifestV3>;
@@ -162,7 +165,7 @@ export interface PlanHeader {
 
 export interface PlanFiles {
   readonly manifest: PlanManifestV3;
-  readonly shards: ReadonlyArray<WorldShardV1>;
+  readonly shards: ReadonlyArray<PlanShardV1>;
   readonly credits: string;
   readonly outputs: PlanOutputs;
 }
@@ -229,7 +232,9 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
   if (!decoded.ok) return decoded;
   const manifest = migratePlanManifest(decoded.value);
-  const read = readShardFiles(files, manifest.shards, decodeShardV1);
+  const decodeShard: ShardDecoder<PlanShardV1> =
+    decoded.value.schemaVersion >= TRACK_COLOR_SCHEMA ? decodePlanShard : decodeShardV1;
+  const read = readShardFiles(files, manifest.shards, decodeShard);
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [
     ...read.issues,
