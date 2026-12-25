@@ -931,6 +931,7 @@ mod tests {
             start_owner: NONE,
             goal_owner: NONE,
             words: world.state.words.len(),
+            arc_left_ldu: f64::INFINITY,
         };
         world.state.closure_begin(begin)
     }

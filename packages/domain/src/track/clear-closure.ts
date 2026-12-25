@@ -1,5 +1,5 @@
 import type { Pose16 } from "@brr/math";
-import type { ClearsModel } from "../layout-kernel.ts";
+import type { ClearsModel, KernelClosureBegin } from "../layout-kernel.ts";
 import type { ResumableClearClosure, ResumableJob } from "./closure.ts";
 import type { KitOutlines, MoveFrame } from "./kit-outlines.ts";
 import type { ObstacleSkips, TrackClearance } from "./track-clearance.ts";
@@ -24,9 +24,8 @@ export type ClearClosureResult =
   | { readonly kind: "blocked"; readonly blocker: number }
   | { readonly kind: "limit" };
 
-export interface AlgebraicClosure {
+export interface AlgebraicClosure extends Pick<KernelClosureBegin, "fewestPieces" | "arcLeftLdu"> {
   readonly run: TrackRun | null;
-  readonly fewestPieces: number;
   readonly withinTurns: ReadonlyArray<TrackRun>;
 }
 
