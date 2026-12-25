@@ -32,6 +32,7 @@ interface SheetAisle {
 
 export interface SheetPartsList {
   readonly placements: number;
+  readonly vehicles: number;
   readonly parts: number;
   readonly lines: number;
   readonly uncounted: number;
