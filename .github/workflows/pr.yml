@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: ["land-group/**", "land-retry/**"]
+    branches: ["land-group/**"]
 
 permissions:
   contents: read

@@ -31,7 +31,6 @@ import {
   tipOf,
 } from "./github.ts";
 import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
-import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
 import type { Scope } from "./scope.ts";
 import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
@@ -105,8 +104,7 @@ function lanesOf(change: Change): {
   if (env["GITHUB_EVENT_NAME"] === "pull_request") {
     return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
   }
-  const message = git("log", "-1", "--format=%B", "HEAD");
-  return { here: jobsToRunAgain(env["GITHUB_REF_NAME"] ?? "", message, jobs), inGroup: [] };
+  return { here: jobs, inGroup: [] };
 }
 
 function planLanes(outputFile: string): void {
@@ -306,8 +304,9 @@ async function land(
   } finally {
     stopped.abort();
   }
-  for (const { jobs, url } of flaky) {
-    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}`);
+  for (const { jobs, tests, url } of flaky) {
+    const named = tests.length === 0 ? "" : `; failing tests: ${tests.join("; ")}`;
+    say(`flaky: ${jobs.join(", ")} failed once and passed on the same files: ${url}${named}`);
   }
   for (const { number, why } of leftOut) say(`left out #${number}: ${why}`);
   refuseUnless(leftOut.length === 0, `landed ${landed} of ${numbers.length}`);

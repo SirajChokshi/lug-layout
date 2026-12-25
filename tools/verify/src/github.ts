@@ -34,6 +34,7 @@ export interface WorkflowRun {
 }
 
 export interface Job {
+  readonly id: number;
   readonly name: string;
   readonly conclusion: string | null;
 }
@@ -154,6 +155,10 @@ export function jobsOf(run: number): ReadonlyArray<Job> {
     `actions/runs/${run}/jobs?filter=latest&per_page=100`,
   );
   return jobs;
+}
+
+export function jobLog(job: number): string {
+  return output("gh", ["api", `repos/${slug()}/actions/jobs/${job}/logs`]);
 }
 
 export function stop(run: number): void {
