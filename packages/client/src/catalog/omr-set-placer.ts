@@ -37,8 +37,10 @@ export interface IOmrSetPlacer {
 
 async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownloaded> {
   let response: Response;
+  let bytes: Uint8Array;
   try {
     response = await fetch(model.url);
+    bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : new Uint8Array();
   } catch (error) {
     return {
       reason: `its LDraw model couldn't be downloaded: ${errorText(error)}`,
@@ -51,7 +53,6 @@ async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownload
       transient: transientStatus(response.status),
     };
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
   const pinned = bytes.length === model.bytes && (await contentSha256(bytes)) === model.sha256;
   if (pinned) return bytes;
   return {

@@ -6,7 +6,9 @@ import {
   uncheckedPlanRules,
   issueTally,
   modelScope,
+  modelsTrainsPass,
   planVerdict,
+  raisedTrackScope,
   scopeOf,
   trackScope,
   type CoverageScope,
@@ -40,6 +42,7 @@ export interface NotMadeRow {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  readonly blocks: boolean;
   readonly scope: CoverageScope | null;
 }
 
@@ -68,13 +71,13 @@ function placementScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.placements, "placement", "placements");
 }
 
-function modelsTrainsPass(contents: PlanContents): CoverageScope {
-  return contents.trains > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
-}
-
 function roomScope({ tables }: PlanContents): CoverageScope {
   if (tables === 0) return { count: 1, text: "the room" };
   return { count: tables + 1, text: `the room and ${scopeOf(tables, "table", "tables").text}` };
+}
+
+function insideRoomsScope(contents: PlanContents): CoverageScope {
+  return contents.rooms > 0 ? placementScope(contents) : NOTHING_IN_SCOPE;
 }
 
 function acrossSeams(scope: (contents: PlanContents) => CoverageScope) {
@@ -120,10 +123,6 @@ function supportGap(contents: PlanContents): Gap {
   };
 }
 
-function raisedTrackScope({ raisedTrack }: PlanContents): CoverageScope {
-  return scopeOf(raisedTrack, "raised track piece", "raised track pieces");
-}
-
 function noTrainMeasured(contents: PlanContents): Gap {
   return contents.clearanceMeasured
     ? NO_GAP
@@ -149,7 +148,7 @@ const CHECKED_RULES = {
   crossesRegion: {
     label: "Inside the plan",
     failing: "Across the plan's edge",
-    scope: placementScope,
+    scope: insideRoomsScope,
   },
   fit: { label: "On the tables", failing: "Not on the tables", scope: placementScope },
   unsupported: {
@@ -305,14 +304,20 @@ function applies(row: NotMadeRow): boolean {
   return notMadeReach(row) === "applies";
 }
 
+function notMadeRank(row: NotMadeRow): number {
+  if (!applies(row)) return 2;
+  return row.blocks ? 0 : 1;
+}
+
 export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMadeRow> {
-  const rows = uncheckedPlanRules(contents).map(({ id, label, detail, scope }) => ({
+  const rows = uncheckedPlanRules(contents).map(({ id, label, detail, blocks, scope }) => ({
     id,
     label,
     detail,
+    blocks,
     scope: contents === null ? null : scope(contents),
   }));
-  return rows.toSorted((a, b) => Number(applies(b)) - Number(applies(a)));
+  return rows.toSorted((a, b) => notMadeRank(a) - notMadeRank(b));
 }
 
 export function notMadeSummary(rows: ReadonlyArray<NotMadeRow>): string {

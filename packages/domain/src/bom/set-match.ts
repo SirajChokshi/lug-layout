@@ -1,5 +1,5 @@
 import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
-import { resolveLines, type Crosswalk } from "./catalog-ids.ts";
+import { ONE_SHEET, catalogColor, resolveLines, type Crosswalk } from "./catalog-ids.ts";
 
 export interface SetInventoryCount {
   readonly quantity: number;
@@ -68,13 +68,15 @@ function modelCounts(inputs: SetMatchInputs): { counts: Counts; unmapped: Unmapp
       unmapped.push({ ...base, reason: "third-party" });
       continue;
     }
-    const part = inputs.crosswalk.parts.get(line.part)?.rebrickable ?? null;
-    const color = inputs.crosswalk.colors.get(line.ldrawColor)?.rebrickable ?? null;
+    const entry = inputs.crosswalk.parts.get(line.part);
+    const part = entry?.rebrickable ?? null;
+    const color = catalogColor(inputs.crosswalk, entry, line.ldrawColor, "rebrickable");
     if (part === null || color === null) {
       unmapped.push({ ...base, reason: unmappedReason(part, color) });
       continue;
     }
-    add(counts, key(part, color), line.quantity);
+    if (entry?.stickerSheet === true) counts.set(key(part, color), ONE_SHEET);
+    else add(counts, key(part, color), line.quantity);
   }
   return { counts, unmapped };
 }
