@@ -161,24 +161,24 @@ export class LabelPlacer {
   }
 
   place(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
-    return this.placeFirstFree(spots, false);
+    return this.placeFirstFree(spots, false) ?? [];
   }
 
   placeOverYielding(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
-    return this.placeFirstFree(spots, true);
+    return this.placeFirstFree(spots, true) ?? [];
   }
 
   private placeFirstFree(
     spots: Iterable<LabelSpot>,
     overYielding: boolean,
-  ): ReadonlyArray<DrawItem> {
+  ): ReadonlyArray<DrawItem> | null {
     for (const spot of spots) {
       const claims = this.claims(spot, overYielding);
       if (claims === null) continue;
       for (const claim of claims) this.taken.add(claim);
       return spot.items;
     }
-    return [];
+    return null;
   }
 
   apart(circle: Box | null): boolean {
@@ -192,12 +192,8 @@ export class LabelPlacer {
     apart: ReadonlyArray<ApartSpots>,
     fallback: LabelSpot,
   ): ReadonlyArray<DrawItem> {
-    for (const spot of spots) {
-      const claims = this.claims(spot, false);
-      if (claims === null) continue;
-      for (const claim of claims) this.taken.add(claim);
-      return spot.items;
-    }
+    const free = this.placeFirstFree(spots, false);
+    if (free !== null) return free;
     for (const { spots: candidates, leaders } of apart) {
       for (const spot of candidates) {
         const claims = this.claimsOf(spot.items);

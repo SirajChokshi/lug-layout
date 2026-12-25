@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   CoverageScratch,
   emptyFacts,
@@ -24,7 +24,6 @@ import { CHUNK_LDU, STUD_LDU, addZeta16, chunkKey, lduFromMm, pose16, zeta16 } f
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { SCENE_BACKEND, type ISceneBackend, type WorldBox } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
@@ -47,11 +46,11 @@ import { RecordingBackend } from "../src/plan/plan-sync.test-support.ts";
 import { buildTrackPlan } from "../src/scene/track-plan.ts";
 import { ColorTable } from "../src/scene/viewer-scene.ts";
 import { layoutKernelForTests } from "../src/layout/layout-module.test-support.ts";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const ROWS = 122_880;
 const SIZES: ReadonlyArray<number> = [38, 135, 423, 1920, 15_360, ROWS];
 const FLAGGED_SIZES: ReadonlyArray<number> = [1, 1000, ROWS];
@@ -148,17 +147,6 @@ interface Built {
   readonly planId: string | null;
   readonly delta: PlanDelta;
   readonly models: BenchModel[];
-}
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
 }
 
 class Ids {
@@ -734,6 +722,17 @@ interface TrackDeltas {
   readonly throwBack: PlanDelta;
 }
 
+function layThenLift(drawing: TrackDrawing, change: TrackChange) {
+  drawing.applyTrack(change);
+  const lay = new PlanDelta();
+  writeTrackLay(lay, drawing, change.lay.length);
+  const lift: TrackChange = { lift: change.lay, lay: [] };
+  drawing.applyTrack(lift);
+  const unlay = new PlanDelta();
+  writeTrackChange(unlay, drawing, lift);
+  return { lay, unlay };
+}
+
 function layTrack(track: LoadedTrack): TrackDeltas {
   const { drawing } = track;
   drawing.applyTrack(planLaid(track, PASSING_LOOP, PASSING_LOOP_STUDS));
@@ -743,13 +742,7 @@ function layTrack(track: LoadedTrack): TrackDeltas {
     pose16(zeta16([OUTSIDE_STUDS.x, 0n, 0n, 0n, OUTSIDE_STUDS.z, 0n, 0n, 0n]), 0),
     0,
   );
-  drawing.applyTrack(outside);
-  const openLay = new PlanDelta();
-  writeTrackLay(openLay, drawing, outside.lay.length);
-  const lift: TrackChange = { lift: outside.lay, lay: [] };
-  drawing.applyTrack(lift);
-  const openUnlay = new PlanDelta();
-  writeTrackChange(openUnlay, drawing, lift);
+  const { lay: openLay, unlay: openUnlay } = layThenLift(drawing, outside);
   const circle = planLaid(track, CIRCLE, CIRCLE_STUDS);
   drawing.applyTrack(circle);
   const laid = circle.lay.length;
@@ -809,13 +802,7 @@ async function keptRowsVariant(): Promise<ProbeVariant> {
     pose16(zeta16([OUTSIDE_STUDS.x, 0n, 0n, 0n, OUTSIDE_STUDS.z, 0n, 0n, 0n]), 0),
     0,
   );
-  kept.applyTrack(outside);
-  const lay = new PlanDelta();
-  writeTrackLay(lay, kept, outside.lay.length);
-  const lift: TrackChange = { lift: outside.lay, lay: [] };
-  kept.applyTrack(lift);
-  const unlay = new PlanDelta();
-  writeTrackChange(unlay, kept, lift);
+  const { lay, unlay } = layThenLift(kept, outside);
   const reads = new PanelReads(built.plans, built.planId);
   built.plans.subscribe(reads.read);
   return {
@@ -1367,13 +1354,7 @@ async function trackIssueCosts(lines: string[]): Promise<void> {
     const written = await measure(COST_WINDOWS, write);
     const writtenClean = written.filter((w) => w.gcs === 0).map((w) => w.bytes / writes);
     const extra: TrackChange = { lift: [], lay: [openStraight(straight, count)] };
-    open.applyTrack(extra);
-    const layDelta = new PlanDelta();
-    writeTrackLay(layDelta, open, 1);
-    const lift: TrackChange = { lift: extra.lay, lay: [] };
-    open.applyTrack(lift);
-    const unlayDelta = new PlanDelta();
-    writeTrackChange(unlayDelta, open, lift);
+    const { lay: layDelta, unlay: unlayDelta } = layThenLift(open, extra);
     const layAndRead = (): void => {
       plans.apply(layDelta);
       plans.issues(planId);

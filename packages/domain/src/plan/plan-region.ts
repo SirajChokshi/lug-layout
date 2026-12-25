@@ -22,6 +22,7 @@ export interface PlanTable {
   readonly rect: MmRect;
   readonly heightMm: number;
   readonly typeId?: number;
+  readonly owner?: number;
 }
 
 export type TableType = TableTypeRecordV2;
@@ -38,6 +39,7 @@ export interface PlanObstacle extends PlanArea {
 
 export interface PlanAisle extends PlanArea {
   readonly side: AisleSide;
+  readonly owner?: number;
 }
 
 export interface VenueItems {

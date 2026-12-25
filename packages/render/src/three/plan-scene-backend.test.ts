@@ -38,6 +38,7 @@ import {
 } from "./dispose-watch.test-support.ts";
 import { drawOrder } from "./draw-order.test-support.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { part } from "./part-asset.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const RED = 4;
@@ -152,21 +153,11 @@ function trainModel(): ChunkInstances {
 
 function trackPart(): PartAsset {
   return {
-    id: "track",
-    title: "track",
+    ...part("track", 0),
     role: "track",
     boundsMin: [-20, 0, -20],
     boundsMax: [20, 8, 20],
-    producedColor: undefined,
-    producedColors: undefined,
     mesh: { positions: new Float32Array(0), normals: new Float32Array(0), groups: [] },
-    studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
-    studMatrices: new Float32Array(0),
-    technic: null,
-    rolling: null,
-    topSurface: null,
-    outline: null,
   };
 }
 
@@ -325,13 +316,17 @@ function shadedTrack(backend: ThreeSceneBackend) {
   };
 }
 
-function laidGlyphSprite(): PlanSprite {
+function blueSprite(): PlanSprite {
   return {
-    glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]),
+    glyph: glyph([BLUE], [[SAMPLES, 0]]),
     inheritedColor: RED,
     shiftX: 0,
     shiftZ: 0,
   };
+}
+
+function laidGlyphSprite(): PlanSprite {
+  return { ...blueSprite(), glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]) };
 }
 
 function laidTrackLines(): PlanPartLines {
@@ -343,6 +338,10 @@ function laidTrackLines(): PlanPartLines {
     deck: new Float32Array(0),
     deckEdges: new Float32Array(0),
   };
+}
+
+function centredTrackLines(): PlanPartLines {
+  return { ...laidTrackLines(), centre: Float32Array.of(0, 4, 20, 4) };
 }
 
 function closeToAll(values: ReadonlyArray<number>): ReadonlyArray<unknown> {
@@ -431,12 +430,7 @@ describe("the plan scene", () => {
 
   it("draws every placement in an 8 × 8 chunk area with one sprite draw, and drops the area once it's empty", () => {
     const backend = backendWithPalette();
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     for (let chunk = 0; chunk < 8; chunk++) {
       backend.plan.setPlacements(chunk, placements(chunk * CHUNK_LDU, 7 * CHUNK_LDU, 0));
     }
@@ -518,23 +512,11 @@ describe("the plan scene", () => {
 
   it("draws track lines after a model's glyph and over it whatever its height, so track laid on a model's own plate stays in the plan", () => {
     const backend = backendWithPalette();
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     const roofHigh = placements(0, 0, 0);
     roofHigh.pose[2] = 200;
     backend.plan.setPlacements(0, roofHigh);
-    backend.plan.setPartLines(0, {
-      topY: 8,
-      bottomY: 0,
-      outline: Float32Array.of(0, 0, 20, 0),
-      centre: Float32Array.of(0, 4, 20, 4),
-      deck: new Float32Array(0),
-      deckEdges: new Float32Array(0),
-    });
+    backend.plan.setPartLines(0, centredTrackLines());
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.plan.prepare(planScale(1, 1));
     const meshes = meshesOf(backend);
@@ -588,21 +570,9 @@ describe("the plan scene", () => {
   it("in the 2D plan, draws rulers, notes with their arrows, the precise ghost's outline and its verdict's footprint over laid track and the selection", () => {
     const backend = backendWithPalette();
     showThePlan(backend);
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, placements(0, 0, 0));
-    backend.plan.setPartLines(0, {
-      topY: 8,
-      bottomY: 0,
-      outline: Float32Array.of(0, 0, 20, 0),
-      centre: Float32Array.of(0, 4, 20, 4),
-      deck: new Float32Array(0),
-      deckEdges: new Float32Array(0),
-    });
+    backend.plan.setPartLines(0, centredTrackLines());
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.setSelectionBoxes([MODEL_ON_ITS_BASEPLATE]);
     backend.setGuides([{ kind: "ruler", ax: -400, ay: 8, az: 2, bx: 400, by: 8, bz: 2 }]);
@@ -642,21 +612,9 @@ describe("the plan scene", () => {
   it("in the 2D plan, draws a train on laid track over the track's lines and under the selection, and back among the opaque parts in 3D", () => {
     const backend = backendWithPalette();
     showThePlan(backend);
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, placements(0, 0, 0));
-    backend.plan.setPartLines(0, {
-      topY: 8,
-      bottomY: 0,
-      outline: Float32Array.of(0, 0, 20, 0),
-      centre: Float32Array.of(0, 4, 20, 4),
-      deck: new Float32Array(0),
-      deckEdges: new Float32Array(0),
-    });
+    backend.plan.setPartLines(0, centredTrackLines());
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.setVehicle(TRAIN, trainModel());
     backend.setVehiclePose(TRAIN, 0, 8, 0, 0);
@@ -691,12 +649,7 @@ describe("the plan scene", () => {
 
   it("lets the renderer release every sprite, laid glyph, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
     const backend = backendWithPalette();
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
     const upright = [...UPRIGHT];
@@ -781,6 +734,42 @@ describe("the plan scene", () => {
     });
   });
 
+  it("washes each placement's glyph with its owner's tint, leaves an owner with none as it is, and drops every wash when tints are cleared", () => {
+    const RED_TINT = 0xff0000;
+    const TINTED_OWNER = 1;
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, laidGlyphSprite());
+    backend.plan.setPlacements(0, {
+      originX: 0,
+      originZ: 0,
+      count: 2,
+      sprite: Uint32Array.of(0, 0),
+      pose: Float32Array.of(0, 0, 8, 0, 100, 0, 8, 0),
+      rest: Float32Array.of(0, 0),
+      owner: Uint32Array.of(TINTED_OWNER, 2),
+      partStarts: Uint32Array.of(0, 0, 0),
+      parts: Uint32Array.of(),
+    });
+    const washes = () => {
+      backend.plan.prepare(planScale(1, 1));
+      const tints = meshesOf(backend).flatMap((mesh) => {
+        const tint = mesh.geometry.getAttribute("spriteTint");
+        return tint ? [Array.from(tint.array)] : [];
+      });
+      return tints.flat();
+    };
+    const before = washes();
+    backend.plan.setOwnerTints({ tintOf: (owner) => (owner === TINTED_OWNER ? RED_TINT : null) });
+    const washed = washes();
+    backend.plan.setOwnerTints(null);
+
+    expect(before).toEqual(Array.from({ length: 8 }, () => 0));
+    expect(washed.slice(0, 3)).toEqual([1, 0, 0]);
+    expect(washed[3]).toBeGreaterThan(0);
+    expect(washed.slice(4)).toEqual([0, 0, 0, 0]);
+    expect(washes()).toEqual(before);
+  });
+
   it("draws a raised part over a deck tinted for its own height level, or mixed between the two nearest levels, under casing strokes outside its edges, colours its centreline by height, and leaves a part on the table as before", () => {
     const backend = backendWithPalette();
     backend.plan.setPartLines(0, raisedTestLines());
@@ -830,12 +819,7 @@ describe("the plan scene", () => {
   });
   it("leaves a held modular's street side to the held glyph's own arrow in the 2D plan, hiding the 3D ghost's arrow there, and shows it again in 3D", () => {
     const backend = backendWithPalette();
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     const street = { x: 320, yLdu: 8, z: 0, outwardX: 1, outwardZ: 0, halfLength: 300 };
     backend.setGhost(chunkWithStuds(0, []), 0, null, {
       count: 0,
@@ -861,12 +845,7 @@ describe("the plan scene", () => {
 
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     const ghost = chunkWithStuds(0, []);
     const drawnWith = (sprites: ReadonlyArray<number>) => {
       backend.plan.holdGlyphs(ghost, {
@@ -943,12 +922,7 @@ describe("the plan scene", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
     backend.expectMesh(0, "detailed");
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, { ...placements(0, 0, 0), owner: Uint32Array.of(1) });
     backend.setChunk(0, { ...chunkWithStuds(0, []), owners: Uint32Array.of(1) });
     backend.plan.prepareStandIns();
@@ -1009,12 +983,7 @@ describe("the plan scene", () => {
     backend.addParts([wagon]);
     backend.expectMesh(0, "detailed");
     backend.expectMesh(2, "detailed");
-    backend.plan.setSprite(0, {
-      glyph: glyph([BLUE], [[SAMPLES, 0]]),
-      inheritedColor: RED,
-      shiftX: 0,
-      shiftZ: 0,
-    });
+    backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, {
       ...placements(0, 0, 0),
       owner: Uint32Array.of(1),
