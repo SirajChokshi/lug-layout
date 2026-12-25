@@ -1,11 +1,11 @@
 use rustc_hash::FxHashMap;
 
-use super::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use super::triangle_tree::TriangleTree;
 use super::{
     broad_cell, ModelSolids, Segment, StudFrame, BELOW_ELEVATION_STEPS,
     BELOW_ELEVATION_STEP_DEGREES, BELOW_HEIGHT_STEPS, BELOW_REACH_LDU, BELOW_START_OUTSIDE,
 };
+use crate::ray::{cross, dot, sub, unit, Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_math::affine::Vec3;
 use brick_math::trig::sincos;

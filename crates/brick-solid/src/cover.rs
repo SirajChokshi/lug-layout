@@ -1,7 +1,6 @@
 mod below;
 mod instance_tree;
 mod part_cells;
-mod ray;
 mod reservation;
 mod round_facets;
 mod stud_field;
@@ -17,13 +16,14 @@ use self::part_cells::{part_cells, PartCellGrid};
 pub use self::part_cells::{
     PartCells, BOX_BOTTOM, BOX_TOP, BOX_X0, BOX_X1, BOX_Z0, BOX_Z1, PART_BOX_INTS,
 };
-use self::ray::{dot, sub, unit, Bounds, Ray, HIT_EPSILON};
 use self::reservation::{axis_span, cell_span, CellColumns};
 pub use self::reservation::{part_cover_fits, AxisSpan, CellsCause, CellsTooLarge, ModelTooLarge};
 use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
+use crate::pose::{self, world_bounds};
+use crate::ray::{dot, sub, unit, Bounds, Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_ldraw::colors::is_translucent_file_colour;
@@ -241,7 +241,7 @@ impl PartSolid {
         };
         let mut found = false;
         self.tree.walk(|bounds, leaf| {
-            if found || !meets(corner_box(matrix, bounds.min, bounds.max)) {
+            if found || !meets(world_bounds(matrix, [bounds.min, bounds.max])) {
                 return false;
             }
             if let Some(range) = leaf {
@@ -421,11 +421,9 @@ pub struct InstanceFooting {
     pub cell: Vec<usize>,
 }
 
-fn resting_studs(width: usize, resting: [&[usize]; 3]) -> Option<[u32; 2]> {
-    let width = width.max(1);
-    let cells = || resting.iter().flat_map(|cells| cells.iter().copied());
+fn resting_studs(width: usize, footprint: &[usize]) -> Option<[u32; 2]> {
     let span = |axis: fn(usize, usize) -> usize| -> Option<u32> {
-        let coordinates = || cells().map(|cell| axis(cell, width));
+        let coordinates = || footprint.iter().map(|&cell| axis(cell, width));
         u32::try_from(coordinates().max()? - coordinates().min()? + 1).ok()
     };
     Some([
@@ -480,52 +478,14 @@ fn up_of(matrix: &Affine) -> Vec3 {
 }
 
 fn inverse(matrix: &Affine) -> Option<Affine> {
-    let m = &matrix.m;
-    let determinant = matrix.determinant();
-    if determinant.abs() < f64::EPSILON {
+    if matrix.determinant().abs() < f64::EPSILON {
         return None;
     }
-    let r = |a: usize, b: usize, c: usize, d: usize| (m[a] * m[b] - m[c] * m[d]) / determinant;
-    let linear = [
-        r(5, 10, 6, 9),
-        r(2, 9, 1, 10),
-        r(1, 6, 2, 5),
-        r(6, 8, 4, 10),
-        r(0, 10, 2, 8),
-        r(2, 4, 0, 6),
-        r(4, 9, 5, 8),
-        r(1, 8, 0, 9),
-        r(0, 5, 1, 4),
-    ];
-    let t = translation(matrix);
-    let mut out = [0.0; 12];
-    for row in 0..3 {
-        let [a, b, c] = [linear[row * 3], linear[row * 3 + 1], linear[row * 3 + 2]];
-        out[row * 4] = a;
-        out[row * 4 + 1] = b;
-        out[row * 4 + 2] = c;
-        out[row * 4 + 3] = -(a * t[0] + b * t[1] + c * t[2]);
-    }
-    Some(Affine { m: out })
+    pose::inverse(matrix)
 }
 
 fn world_box(instance: &CoverInstance, solid: &PartSolid) -> [Vec3; 2] {
-    corner_box(instance.matrix, solid.min, solid.max)
-}
-
-fn corner_box(matrix: &Affine, min: Vec3, max: Vec3) -> [Vec3; 2] {
-    let mut bounds = Bounds::EMPTY;
-    for i in 0..8 {
-        let pick = |bit: usize, axis: usize| {
-            if i & bit == 0 {
-                min[axis]
-            } else {
-                max[axis]
-            }
-        };
-        bounds = bounds.grow(matrix.apply([pick(1, 0), pick(2, 1), pick(4, 2)]));
-    }
-    [bounds.min, bounds.max]
+    world_bounds(instance.matrix, [solid.min, solid.max])
 }
 
 type ProbeKey = (usize, bool, [u64; 3]);
@@ -747,9 +707,7 @@ impl<'a, 'b> Coverers<'a, 'b> {
             blockers: Vec::new(),
         }
     }
-}
 
-impl<'a, 'b> Coverers<'a, 'b> {
     fn physically_enclosing(model: &'b ModelSolids<'a>, stud: StudShape) -> Self {
         let mut coverers = Coverers::new(model, stud);
         coverers.sight = CoverSight::Physical;
@@ -1010,13 +968,8 @@ pub fn model_cover(
         opacity,
         stud,
     };
-    model_cover_with(
-        &model,
-        lattice,
-        shard,
-        table_depth,
-        &mut ProbeCache::default(),
-    )
+    let probes = &mut ProbeCache::default();
+    model_cover_resting_on(&model, lattice, None, shard, table_depth, probes)
 }
 
 pub fn model_underside(model: &CoverModel) -> f64 {
@@ -1025,16 +978,6 @@ pub fn model_underside(model: &CoverModel) -> f64 {
         .iter()
         .map(|instance| model.solids[instance.part].lowest_y(instance.matrix))
         .fold(f64::INFINITY, f64::min)
-}
-
-pub fn model_cover_with(
-    model: &CoverModel,
-    lattice: Option<CellLattice>,
-    shard: CoverShard,
-    table_depth: f64,
-    probes: &mut ProbeCache,
-) -> Result<ModelCover, ModelTooLarge> {
-    model_cover_resting_on(model, lattice, None, shard, table_depth, probes)
 }
 
 pub fn model_cover_resting_on(
@@ -1191,7 +1134,7 @@ impl ColumnReach {
                 }
                 false
             }
-            None => !self.brackets_box(corner_box(matrix, bounds.min, bounds.max)),
+            None => !self.brackets_box(world_bounds(matrix, [bounds.min, bounds.max])),
         });
     }
 
@@ -1383,8 +1326,8 @@ fn model_cells(
             bottom_y,
         },
     );
-    let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
-        .map(|resting| lattice.base_studs.unwrap_or(resting));
+    let field_studs =
+        resting_studs(width, &footprint).map(|resting| lattice.base_studs.unwrap_or(resting));
     Ok(ModelCells {
         origin,
         width,
@@ -1880,8 +1823,7 @@ mod tests {
                 };
                 inside_known_heights += usize::from(inside(world_box(&instance, &solids[*part])));
                 if *part == walked {
-                    walls_inside_known_heights +=
-                        usize::from(inside(corner_box(matrix, walls[0], walls[1])));
+                    walls_inside_known_heights += usize::from(inside(world_bounds(matrix, walls)));
                 }
             }
         }
@@ -2094,7 +2036,7 @@ mod tests {
                 .expect("the part has a box");
             assert!(cells.part_cells.cell.iter().all(|&c| c == cell));
             let sixteenths = |at: usize| f64::from(cells.part_cells.boxes[at]) / 16.0;
-            (0..cells.part_cells.len())
+            (0..cells.part_cells.cell.len())
                 .map(|k| {
                     let at = k * PART_BOX_INTS;
                     [

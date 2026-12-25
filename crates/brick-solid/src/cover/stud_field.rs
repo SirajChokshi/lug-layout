@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::{corner_box, inverse, world_box, CoverInstance, PartSolid, StudShape};
+use super::{inverse, world_box, CoverInstance, PartSolid, StudShape};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
+use crate::pose::world_bounds;
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
 use brick_geom::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
@@ -214,7 +215,7 @@ fn nearest_reading(
     reach: f64,
     reading: Reading,
 ) -> Option<f64> {
-    let [local_min, local_max] = corner_box(to_part, low, high);
+    let [local_min, local_max] = world_bounds(to_part, [low, high]);
     let mut closest: Option<f64> = None;
     let settled = |closest: Option<f64>| reading == Reading::First && closest.is_some();
     solid.tree.walk(|bounds, leaf| match leaf {

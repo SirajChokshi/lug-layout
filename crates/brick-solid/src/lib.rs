@@ -6,6 +6,7 @@ pub mod lattice;
 pub mod mesh;
 pub mod occlusion;
 pub mod pose;
+mod ray;
 pub mod seat;
 pub mod stud_fit;
 pub mod surface;
