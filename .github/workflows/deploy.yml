@@ -377,6 +377,7 @@ jobs:
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
         run: node tools/asset-pipeline/src/pointer/cli.ts verify-served --all --wait
+      - uses: ./.github/actions/ldraw-inputs
       - name: Hold every model the pinned bundle ships and open every starter, in the very output that deploys
         env:
           E2E_APP_DIR: ${{ github.workspace }}/apps/web/dist
