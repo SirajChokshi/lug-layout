@@ -857,15 +857,14 @@ mod tests {
         }
         network.insert(moving, 0, &at(16)).unwrap();
 
-        let mut probes = NetworkProbes::default();
         let window = Window {
             pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
             turns: 1,
             cells: 100,
         };
         let mut proposed = Vec::new();
-        network.propose(&held_from(&at(0)), window, None, &mut proposed, &mut probes);
-        assert!(probes.slots_scanned < 1_000, "{probes:?}");
+        network.propose(&held_from(&at(0)), window, None, &mut proposed);
+        assert!(network.slot_key.len() < 1_000, "{}", network.slot_key.len());
         assert_eq!(network.joins(), 1);
         assert_eq!(
             network.partner(still, 1),
