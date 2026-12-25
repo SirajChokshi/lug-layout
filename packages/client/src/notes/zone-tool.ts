@@ -156,9 +156,13 @@ export class ZoneTool implements NoteTool {
     }
   }
 
+  dropPress(): void {
+    this.gesture = null;
+  }
+
   cancel(): boolean {
     const drafting = this.gesture !== null || this.corners.length > 0;
-    this.gesture = null;
+    this.dropPress();
     this.corners = [];
     return drafting;
   }

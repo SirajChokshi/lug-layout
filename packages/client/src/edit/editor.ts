@@ -1286,6 +1286,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dragStart(ndcX: number, ndcY: number): boolean;
   dragMove(ndcX: number, ndcY: number): void;
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
+  dragCancel(): void;
   rotate(eventTimeMs: number, direction?: TurnDirection): void;
   mirrorPiece(): void;
   cycleConnector(): void;
@@ -7204,6 +7205,25 @@ export class Editor implements IEditor, IEditedWorld {
         throw new Error(`unhandled drag end ${String(unhandled)}`);
       }
     }
+  }
+
+  dragCancel(): void {
+    this.railDragging = false;
+    if (noteToolOf(this.state.mode) !== null) {
+      this.notes.dropPress();
+      return;
+    }
+    if (this.tracks.dragging()) {
+      this.dropTrackEnd();
+      return;
+    }
+    this.cancelFill();
+    this.fillTool?.end();
+    const { measure, tables } = this;
+    if (!measure?.drafting && !tables?.dragging) return;
+    measure?.cancel();
+    tables?.cancel();
+    this.showGuides();
   }
 
   private commitLay(lay: TrackLayRequest, eventTimeMs: number, used: string | null): void {

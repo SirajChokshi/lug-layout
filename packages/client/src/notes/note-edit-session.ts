@@ -120,6 +120,7 @@ export interface INoteEditSession {
   press(pointer: NotePointer): void;
   drag(pointer: NotePointer): void;
   release(pointer: NotePointer | null): void;
+  dropPress(): void;
   cancel(): void;
   finish(): void;
   deleteSelected(): void;
@@ -225,6 +226,10 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
 
   release(pointer: NotePointer | null): void {
     this.act((tool) => tool.release(pointer), pointer);
+  }
+
+  dropPress(): void {
+    this.act((tool) => tool.dropPress(), null);
   }
 
   cancel(): void {
