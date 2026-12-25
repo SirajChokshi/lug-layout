@@ -22,6 +22,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   LAYER_SERVICE,
+  ENGINE_MODULES,
   OUTCOMES,
   PLACEABLE_CATALOG,
   RAIL_YARD,
@@ -39,6 +40,7 @@ import {
   type PlayCameraMode,
 } from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
+import type { IEngineModules } from "../engine/engine-modules.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import {
   railPartAt,
@@ -128,6 +130,16 @@ export interface PlayTrainView {
   readonly endAhead: boolean;
   readonly xLdu: number;
   readonly zLdu: number;
+  readonly route: number;
+  readonly routes: ReadonlyArray<PlayRouteView>;
+}
+
+export interface PlayRouteView {
+  readonly index: number;
+  readonly kind: "loop" | "shuttle";
+  readonly behind: boolean;
+  readonly lengthLdu: number;
+  readonly edges: Int32Array;
 }
 
 export interface PlaySnapshot {
@@ -153,6 +165,7 @@ export interface PlaySnapshot {
   readonly derailAtOpenEnds: boolean;
   readonly camera: PlayCameraMode;
   readonly tick: number;
+  readonly routable: boolean;
 }
 
 export interface ITrainPlay {
@@ -163,6 +176,8 @@ export interface ITrainPlay {
   drive(signedSpeedLduPerS: number): void;
   toggleRun(): void;
   chooseDriven(train: number): void;
+  route(train: number, route: number): void;
+  runAll(): void;
   renameTrain(train: number, name: string, eventTimeMs: number): void;
   throwSwitch(index: number): void;
   rerail(): void;
@@ -171,6 +186,19 @@ export interface ITrainPlay {
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
+  routeLines(): PlayRouteLines;
+  projectRouteLines(out: Float64Array): void;
+}
+
+export interface PlayRouteLine {
+  readonly train: number;
+  readonly first: number;
+  readonly count: number;
+}
+
+export interface PlayRouteLines {
+  readonly lines: ReadonlyArray<PlayRouteLine>;
+  readonly points: number;
 }
 
 function playMissing(yard: Pick<IRailYard, "rails" | "trains">): PlayMissing | null {
@@ -188,6 +216,8 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
 };
 
 const MAX_SPEED_LDU_PER_S = 400;
+const MANUAL_ROUTE = -1;
+const ROUTE_LINE_SAMPLES = 5;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
@@ -295,6 +325,7 @@ interface RunningTrain {
   targetLduPerS: number;
   resumeLduPerS: number;
   blockedBy: number;
+  readonly routes: ReadonlyArray<PlayRouteView>;
 }
 
 const IDLE: PlaySnapshot = {
@@ -320,6 +351,7 @@ const IDLE: PlaySnapshot = {
   derailAtOpenEnds: false,
   camera: "follow",
   tick: 0,
+  routable: false,
 };
 
 @injectable()
@@ -347,6 +379,10 @@ export class TrainPlay implements ITrainPlay {
   private lockNotice: string | null = null;
   private enteredView: CapturedView | null = null;
   private stopWaiting: (() => void) | null = null;
+  private linesKey = "";
+  private linesRails: RailTrack | null = null;
+  private lines: PlayRouteLines = { lines: [], points: 0 };
+  private linePoints = new Float64Array(0);
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
@@ -359,6 +395,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "subscribe">,
+    @inject(ENGINE_MODULES) private readonly engine: IEngineModules,
   ) {
     layers.subscribe(() => {
       if (this.state.status === "running") this.poseVehicles();
@@ -513,7 +550,9 @@ export class TrainPlay implements ITrainPlay {
           partTitle: (part) => this.catalog.parts()[part]?.title ?? `palette part ${part}`,
         })
       : null;
+    const layout = await this.engine.module("layout");
     const loaded = await this.sim.load({
+      ...(layout ? { layout } : {}),
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
       routeLifts: routeLifts(rails.graph, rails.play.layout),
@@ -535,8 +574,9 @@ export class TrainPlay implements ITrainPlay {
     this.clearTrains();
     this.yard.park(true);
     let firstVehicle = 0;
-    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }) => {
+    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }, t) => {
       const first = firstVehicle;
+      const offered = loaded.routes[t] ?? [];
       firstVehicle += vehicles.length;
       return {
         vehicleLengths: Float64Array.from(vehicles, (vehicle) => vehicle.spec.lengthLdu),
@@ -557,6 +597,13 @@ export class TrainPlay implements ITrainPlay {
         targetLduPerS: 0,
         resumeLduPerS: MAX_SPEED_LDU_PER_S / 2,
         blockedBy: NOT_BLOCKED,
+        routes: offered.map((route, index) => ({
+          index,
+          kind: route.kind,
+          behind: route.behind,
+          lengthLdu: route.lengthLdu,
+          edges: route.edges,
+        })),
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
@@ -568,6 +615,7 @@ export class TrainPlay implements ITrainPlay {
       driven: 0,
       switches: this.switchViews(rails.switchStates, null, null),
       openEnds: rails.graph.openEnds.length,
+      routable: loaded.routes.some((routes) => routes.length > 0),
     });
     this.poseVehicles();
     this.publishStatus();
@@ -636,6 +684,36 @@ export class TrainPlay implements ITrainPlay {
     if (target !== 0) train.resumeLduPerS = target;
     this.update({ targetLduPerS: target, notice: null });
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
+  }
+
+  route(train: number, route: number): void {
+    const running = this.running[train];
+    if (this.state.status !== "running" || !running || !this.state.routable) return;
+    if (route !== MANUAL_ROUTE && !running.routes[route]) return;
+    running.targetLduPerS = route === MANUAL_ROUTE ? 0 : this.state.maxSpeedLduPerS / 2;
+    if (train === this.state.driven) this.update({ targetLduPerS: running.targetLduPerS });
+    void this.sim.command({ kind: "route", train, route }).then((accepted) => {
+      if (!accepted) {
+        running.targetLduPerS = 0;
+        this.update({
+          notice: `${trainLabel(running.members)} isn't on that route now. Drive it back onto it first.`,
+        });
+      } else if (route === MANUAL_ROUTE) {
+        void this.sim.command({ kind: "drive", train, signedSpeedLduPerS: 0 });
+      }
+      this.publishStatus();
+    });
+    this.update({ notice: null });
+  }
+
+  runAll(): void {
+    if (this.state.status !== "running" || !this.state.routable) return;
+    for (const train of this.running) {
+      if (train.routes.length > 0) train.targetLduPerS = this.state.maxSpeedLduPerS / 2;
+    }
+    const driven = this.running[this.state.driven];
+    this.update({ targetLduPerS: driven?.targetLduPerS ?? 0, notice: null });
+    void this.sim.command({ kind: "dispatch" }).then(() => this.publishStatus());
   }
 
   toggleRun(): void {
@@ -860,6 +938,60 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
+  routeLines(): PlayRouteLines {
+    const rails = this.rails;
+    const chosen = this.state.trains.map((train) => train.route).join(",");
+    if (this.linesKey === chosen && this.linesRails === rails) return this.lines;
+    this.linesKey = chosen;
+    this.linesRails = rails;
+    const lines: PlayRouteLine[] = [];
+    let points = 0;
+    const edgesOf: Int32Array[] = [];
+    if (rails && this.state.status === "running") {
+      for (const train of this.state.trains) {
+        const edges = train.routes[train.route]?.edges;
+        if (!edges) continue;
+        const seen = new Set<number>();
+        const unique = Array.from(edges).filter((edge) => {
+          const piece = edge >> 1;
+          if (seen.has(piece)) return false;
+          seen.add(piece);
+          return true;
+        });
+        edgesOf.push(Int32Array.from(unique));
+        for (let k = 0; k < unique.length; k++) {
+          lines.push({ train: train.index, first: points, count: ROUTE_LINE_SAMPLES });
+          points += ROUTE_LINE_SAMPLES;
+        }
+      }
+    }
+    this.linePoints = new Float64Array(points * 3);
+    let at = 0;
+    if (rails) {
+      for (const edges of edgesOf) {
+        for (const edge of edges) {
+          rails.edgeLine(edge, ROUTE_LINE_SAMPLES, this.linePoints, at);
+          at += ROUTE_LINE_SAMPLES * 3;
+        }
+      }
+    }
+    this.lines = { lines, points };
+    return this.lines;
+  }
+
+  projectRouteLines(out: Float64Array): void {
+    const count = Math.min(this.lines.points, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let p = 0; p < count; p++) {
+      this.backend.projectToNdc(
+        this.linePoints[p * 3] ?? 0,
+        this.linePoints[p * 3 + 1] ?? 0,
+        this.linePoints[p * 3 + 2] ?? 0,
+        out,
+        p * PROJECTION_FLOATS,
+      );
+    }
+  }
+
   click(ndcX: number, ndcY: number): boolean {
     const rails = this.rails;
     if (this.state.status !== "running" || !rails) return false;
@@ -966,6 +1098,8 @@ export class TrainPlay implements ITrainPlay {
         endAhead: (data[layout.trainEndAheadStart + t] ?? 0) === 1,
         xLdu: this.trainX(data, layout, train),
         zLdu: this.trainZ(data, layout, train),
+        route: data[layout.trainRouteStart + t] ?? MANUAL_ROUTE,
+        routes: train.routes,
       };
     });
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
