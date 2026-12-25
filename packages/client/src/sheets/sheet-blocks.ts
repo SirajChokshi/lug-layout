@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet, SheetVerdict } from "../plan/plan-sheet.ts";
-import { issueTallyText } from "../plan/plan-verdict.ts";
+import { buildableText, issueTallyText } from "../plan/plan-verdict.ts";
 import {
   group,
   translation,
@@ -13,6 +13,7 @@ import {
   type TextStyle,
 } from "./draw-list.ts";
 import { scaleText, studGridText } from "./drawing-scale.ts";
+import type { PageSize } from "./paper.ts";
 import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -39,6 +40,7 @@ const LEGEND_SWATCH_MM = 8;
 const LEGEND_SWATCH_HEIGHT_MM = 4;
 const LEGEND_LABEL_GAP_MM = 3;
 const LEGEND_ROW_MM = 6;
+const LEGEND_COLUMN_GAP_MM = 6;
 const BLOCK_PADDING_MM = 4;
 
 export function text(at: Point, content: string, style: TextStyle, role = "label"): DrawItem {
@@ -57,6 +59,17 @@ export interface TitleLine {
   readonly text: string;
   readonly bold: boolean;
   readonly small?: boolean;
+  readonly flows?: boolean;
+}
+
+interface TextFlow {
+  readonly lines: ReadonlyArray<string>;
+  readonly rest: string;
+}
+
+export interface NotesPart {
+  readonly block: Block;
+  readonly rest: string;
 }
 
 export interface TitleContent {
@@ -70,7 +83,7 @@ export interface TitleContent {
 
 export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unchecked !== null) return `Plan rules couldn't be checked: ${verdict.unchecked}`;
-  if (verdict.buildable) return "Buildable as planned";
+  if (verdict.buildable) return buildableText(verdict.issues);
   const reasons: string[] = [];
   if (verdict.issues.errors + verdict.issues.warnings > 0) {
     reasons.push(issueTallyText(verdict.issues));
@@ -78,8 +91,8 @@ export function verdictText({ verdict }: PlanSheet): string {
   if (verdict.unmeasured > 0) {
     reasons.push(`${plural(verdict.unmeasured, "placement", "placements")} not measured yet`);
   }
-  if (verdict.notChecked.length > 0) {
-    reasons.push(`${plural(verdict.notChecked.length, "check", "checks")} not made yet`);
+  if (verdict.waitingChecks > 0) {
+    reasons.push(`${plural(verdict.waitingChecks, "check", "checks")} not made yet`);
   }
   return reasons.length > 0 ? reasons.join(" · ") : "Not buildable as planned yet";
 }
@@ -137,15 +150,21 @@ export function eventText({ event }: PlanSheet): string | null {
   return present([event.title, dates]);
 }
 
-export function eventLines({ event }: PlanSheet): ReadonlyArray<TitleLine> {
+function commentText({ event }: PlanSheet): string | null {
+  const comment = event?.comment ?? null;
+  return comment === null || comment.trim() === "" ? null : `Notes: ${comment}`;
+}
+
+export function eventLines(sheet: PlanSheet): ReadonlyArray<TitleLine> {
+  const { event } = sheet;
   if (event === null) return [];
   const where = present([event.club, event.event, event.venue]);
   const author = event.author === null || event.author.trim() === "" ? null : event.author;
-  const comment = event.comment === null || event.comment.trim() === "" ? null : event.comment;
+  const comment = commentText(sheet);
   return [
     ...(where === null ? [] : [{ text: where, bold: false, small: true }]),
     ...(author === null ? [] : [{ text: `Plan by ${author}`, bold: false, small: true }]),
-    ...(comment === null ? [] : [{ text: `Notes: ${comment}`, bold: false, small: true }]),
+    ...(comment === null ? [] : [{ text: comment, bold: false, small: true, flows: true }]),
   ];
 }
 
@@ -155,7 +174,12 @@ export function partsListText({ partsList }: PlanSheet): string {
     partsList.uncounted > 0
       ? `, and ${plural(partsList.uncounted, "item", "items")} it can't count`
       : "";
-  return `Parts list: ${partsList.parts.toLocaleString("en-US")} parts in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${uncounted}`;
+  const vehicles = partsList.vehicles > 0 ? ` and ${railVehiclesText(partsList.vehicles)}` : "";
+  return `Parts list: ${partsList.parts.toLocaleString("en-US")} parts in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${vehicles}${uncounted}`;
+}
+
+export function railVehiclesText(vehicles: number): string {
+  return plural(vehicles, "rail vehicle", "rail vehicles");
 }
 
 export interface LegendEntry {
@@ -163,6 +187,10 @@ export interface LegendEntry {
   readonly swatch: (box: Box) => ReadonlyArray<DrawItem>;
 }
 
+export const PAPER_COMMENT_LINES = 4;
+const COMMENT_TITLE = "Notes, continued";
+const COMMENT_POINTER = `(more under "${COMMENT_TITLE}")`;
+const COMMENT_ON_FIRST_POINTER = "(the rest is with the first sheet)";
 const SHOWN_PROBLEMS = 8;
 const NOTE_INDENT = "  ";
 const LEFT_OFF_TITLE = "Left off this sheet";
@@ -192,6 +220,15 @@ const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOff
     },
   };
 
+export interface Legend extends Block {
+  readonly continued: Legend | null;
+}
+
+const UNBOUNDED: PageSize = {
+  widthMm: Number.POSITIVE_INFINITY,
+  heightMm: Number.POSITIVE_INFINITY,
+};
+
 export class SheetBlocks {
   private readonly titleStyle: TextStyle;
   private readonly textStyle: TextStyle;
@@ -202,6 +239,7 @@ export class SheetBlocks {
   constructor(
     private readonly typeface: ISheetTypeface,
     private readonly type: SheetType = SheetType.ACTUAL,
+    private readonly continuesComment = true,
   ) {
     this.titleStyle = type.style(TITLE_MM, { bold: true });
     this.textStyle = type.style(TEXT_MM);
@@ -214,7 +252,65 @@ export class SheetBlocks {
     return this.small;
   }
 
-  title(content: TitleContent, widthMm: number): Block {
+  private flowed(content: string, sizeMm: number, widthMm: number, most: number): TextFlow {
+    const composed = content.normalize("NFC").replaceAll("\t", " ");
+    const lines = this.typeface.wrapped(composed, sizeMm, widthMm);
+    if (lines.length <= most) return { lines, rest: "" };
+    const shown = lines.slice(0, most);
+    const end = shown.reduce((from, line) => composed.indexOf(line, from) + line.length, 0);
+    return { lines: shown, rest: composed.slice(end).trim() };
+  }
+
+  private titleLines(line: TitleLine, widthMm: number, most: number): ReadonlyArray<string> {
+    const sizeMm = line.small === true ? this.type.smallMm : this.type.textMm;
+    const { lines, rest } = this.flowed(
+      line.text,
+      sizeMm,
+      widthMm,
+      line.flows === true ? most : Number.POSITIVE_INFINITY,
+    );
+    return rest === ""
+      ? lines
+      : [...lines, this.continuesComment ? COMMENT_POINTER : COMMENT_ON_FIRST_POINTER];
+  }
+
+  commentRest(sheet: PlanSheet, titleWidthMm: number): string {
+    const comment = commentText(sheet);
+    return comment === null || !this.continuesComment
+      ? ""
+      : this.flowed(comment, this.type.smallMm, titleWidthMm, PAPER_COMMENT_LINES).rest;
+  }
+
+  commentLeastWidth(rest: string): number {
+    return this.leastNotesWidth([COMMENT_TITLE], [rest]);
+  }
+
+  commentNotes(rest: string, widthMm: number, heightMm: number): NotesPart {
+    const { type } = this;
+    const pitch = type.smallMm * LINE_SPACING;
+    const top = type.textMm * LINE_SPACING;
+    const most = Math.floor((heightMm - top - type.mm(BLOCK_PADDING_MM)) / pitch);
+    const flow = this.flowed(rest, type.smallMm, widthMm, Math.max(1, most));
+    return {
+      block: {
+        width: widthMm,
+        height: top + flow.lines.length * pitch + type.mm(BLOCK_PADDING_MM),
+        items: [
+          text([0, type.textMm], COMMENT_TITLE, this.textBold, "notes"),
+          ...flow.lines.map((line, i) =>
+            text([0, top + (i + 1) * pitch], line, this.small, "notes"),
+          ),
+        ],
+      },
+      rest: flow.rest,
+    };
+  }
+
+  title(
+    content: TitleContent,
+    widthMm: number,
+    mostCommentLines = Number.POSITIVE_INFINITY,
+  ): Block {
     const { type } = this;
     const items: DrawItem[] = [];
     let y = 0;
@@ -232,7 +328,7 @@ export class SheetBlocks {
           : line.bold
             ? this.textBold
             : this.textStyle;
-      for (const wrapped of this.typeface.wrapped(line.text, sizeMm, widthMm)) {
+      for (const wrapped of this.titleLines(line, widthMm, mostCommentLines)) {
         items.push(text([0, y + sizeMm], wrapped, style));
         y += sizeMm * LINE_SPACING;
       }
@@ -290,29 +386,50 @@ export class SheetBlocks {
     };
   }
 
-  legend(entries: ReadonlyArray<LegendEntry>): Block {
+  legend(
+    entries: ReadonlyArray<LegendEntry>,
+    most: PageSize = UNBOUNDED,
+    title = "Legend",
+  ): Legend {
     const { type } = this;
     const swatchWidth = type.mm(LEGEND_SWATCH_MM);
     const swatchHeight = type.mm(LEGEND_SWATCH_HEIGHT_MM);
     const row = type.mm(LEGEND_ROW_MM);
-    const labelX = swatchWidth + type.mm(LEGEND_LABEL_GAP_MM);
-    const items: DrawItem[] = [text([0, type.textMm], "Legend", this.textBold)];
-    let width = this.typeface.widthMm("Legend", type.textMm);
-    entries.forEach((entry, i) => {
-      const top = type.textMm * LINE_SPACING + i * row + type.mm(1);
-      items.push(
-        group(
-          "legend-swatch",
-          entry.swatch({ x: 0, y: top, width: swatchWidth, height: swatchHeight }),
-        ),
-        text([labelX, top + swatchHeight - type.mm(0.5)], entry.label, this.small, "legend"),
-      );
-      width = Math.max(width, labelX + this.typeface.widthMm(entry.label, type.smallMm));
-    });
+    const titleHeight = type.textMm * LINE_SPACING;
+    const padding = type.mm(BLOCK_PADDING_MM);
+    const rows = Math.min(
+      entries.length,
+      Math.max(1, Math.floor((most.heightMm - titleHeight - padding) / row)),
+    );
+    const items: DrawItem[] = [text([0, type.textMm], title, this.textBold)];
+    let width = this.typeface.widthMm(title, type.textMm);
+    let from = 0;
+    while (from < entries.length) {
+      const column = entries.slice(from, from + rows);
+      const left = from === 0 ? 0 : width + type.mm(LEGEND_COLUMN_GAP_MM);
+      const labelX = left + swatchWidth + type.mm(LEGEND_LABEL_GAP_MM);
+      const right =
+        labelX + Math.max(...column.map(({ label }) => this.typeface.widthMm(label, type.smallMm)));
+      if (from > 0 && right > most.widthMm) break;
+      column.forEach((entry, i) => {
+        const top = titleHeight + i * row + type.mm(1);
+        items.push(
+          group(
+            "legend-swatch",
+            entry.swatch({ x: left, y: top, width: swatchWidth, height: swatchHeight }),
+          ),
+          text([labelX, top + swatchHeight - type.mm(0.5)], entry.label, this.small, "legend"),
+        );
+      });
+      width = Math.max(width, right);
+      from += column.length;
+    }
+    const rest = entries.slice(from);
     return {
       width,
-      height: type.textMm * LINE_SPACING + entries.length * row + type.mm(BLOCK_PADDING_MM),
+      height: titleHeight + rows * row + padding,
       items,
+      continued: rest.length === 0 ? null : this.legend(rest, most, "Legend, continued"),
     };
   }
 
@@ -348,7 +465,21 @@ export class SheetBlocks {
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+  leastNotesWidth(titleWords: ReadonlyArray<string>, notes: ReadonlyArray<string>): number {
+    const { type } = this;
+    const indentMm = this.typeface.widthMm(`· `, type.smallMm);
+    const widest = (words: ReadonlyArray<string>, sizeMm: number) =>
+      Math.max(0, ...words.map((word) => this.typeface.widthMm(word, sizeMm)));
+    return Math.max(
+      widest(titleWords, type.textMm),
+      widest(
+        notes.flatMap((note) => note.split(/\s/u)),
+        type.smallMm,
+      ) + indentMm,
+    );
+  }
+
+  private problemLines(verdict: SheetVerdict): string[] {
     const ordered = [
       ...verdict.problems.filter((problem) => problem.severity === "error"),
       ...verdict.problems.filter((problem) => problem.severity === "warning"),
@@ -359,31 +490,44 @@ export class SheetBlocks {
         (problem) => `${problem.severity === "error" ? "Error" : "Warning"}: ${problem.message}`,
       );
     const hidden = ordered.length - shown.length;
-    return this.notes(
-      title,
-      hidden > 0
-        ? [
-            ...shown,
-            `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`,
-          ]
-        : shown,
-      widthMm,
-    );
+    return hidden > 0
+      ? [...shown, `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`]
+      : shown;
+  }
+
+  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+    return this.notes(title, this.problemLines(verdict), widthMm);
+  }
+
+  problemNotesLeastWidth(verdict: SheetVerdict, title: string): number {
+    return this.leastNotesWidth([title], this.problemLines(verdict));
   }
 
   uncheckedNotes(verdict: SheetVerdict, widthMm: number): Block | null {
     return this.notes("Not checked yet", verdict.notChecked, widthMm);
   }
 
+  uncheckedNotesLeastWidth(verdict: SheetVerdict): number {
+    return this.leastNotesWidth(["Not checked yet"], verdict.notChecked);
+  }
+
+  private leftOffLines(leftOff: ReadonlyArray<LeftOffNote>): string[] {
+    return leftOff.map(
+      (note) =>
+        `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
+    );
+  }
+
   leftOffNotes(leftOff: ReadonlyArray<LeftOffNote>, widthMm: number): Block | null {
     return this.titledNotes(
       this.typeface.wrapped(LEFT_OFF_TITLE, this.type.textMm, widthMm),
-      leftOff.map(
-        (note) =>
-          `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
-      ),
+      this.leftOffLines(leftOff),
       widthMm,
     );
+  }
+
+  leftOffNotesLeastWidth(leftOff: ReadonlyArray<LeftOffNote>): number {
+    return this.leastNotesWidth(LEFT_OFF_TITLE.split(" "), this.leftOffLines(leftOff));
   }
 
   footerLines(lines: ReadonlyArray<string>, widthMm: number, style: TextStyle = this.small): Block {

@@ -1,7 +1,7 @@
 import { CORE_REASON, CORE_REMEDY, type Reason, type Subject } from "@brr/schema/outcome";
 import { expect, it } from "vitest";
 import { ROAD_REASON } from "../edit/road-reasons.ts";
-import { TRACK_REASON } from "../edit/track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
 import { WORLD_FILE_REASON } from "@brr/schema/world";
@@ -84,7 +84,12 @@ it.each<[Reason, string]>([
     reason(TRACK_REASON.onStudlessTop, [garage]),
     "Would sit on 10264-1 Corner Garage where it has no studs",
   ],
-  [reason(TRACK_REASON.trainOnPiece, [train]), "10205-1 Locomotive (2002) stands on this track"],
+  [
+    reason(TRACK_REASON.trainOnPiece, [train], {
+      remedies: [{ code: TRACK_REMEDY.moveTrainOff, subjects: [] }],
+    }),
+    "10205-1 Locomotive (2002) stands on this track · move it off to unlock this track",
+  ],
   [
     reason(RAIL_REASON.offRails, [curve], {
       remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
@@ -92,7 +97,12 @@ it.each<[Reason, string]>([
     "Not on the rails · move it onto the track",
   ],
   [reason(RAIL_REASON.seatByClick), "Stands on the rails here: a click sets it on them"],
-  [reason(REASON.trackLocked, [cottages]), 'The track there is on locked layer "Cottages"'],
+  [
+    reason(REASON.trackLocked, [cottages], {
+      remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+    }),
+    'The track there is on locked layer "Cottages" · click its lock in Layers to unlock it',
+  ],
   [
     reason(RAIL_REASON.cutsTrain, [train], {
       remedies: [{ code: CORE_REMEDY.clear, subjects: [train] }],

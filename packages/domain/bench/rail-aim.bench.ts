@@ -1,4 +1,4 @@
-import { PerformanceObserver, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { cpus } from "node:os";
 import { NO_SWITCH } from "../src/track/track-graph.ts";
 import {
@@ -22,6 +22,7 @@ import {
   type VehicleGeometry,
 } from "../src/rail/running-gear.ts";
 import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "../src/rail/sim-track.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 const RADIUS = 800;
 const ARCS_PER_HALF = 8;
@@ -127,25 +128,17 @@ function aim(aims: number): number {
   return seated;
 }
 
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-const collectGarbage = (globalThis as { gc?: () => void }).gc;
-
 aim(WARMUP_AIMS);
-collectGarbage?.();
-await new Promise((resolve) => setTimeout(resolve, 50));
-const gcBefore = collections;
+await settle();
+const gcBefore = collectionsSoFar();
 const heapBefore = process.memoryUsage().heapUsed;
 const start = performance.now();
 const seated = aim(AIMS);
 const ms = performance.now() - start;
 const heapGrowth = process.memoryUsage().heapUsed - heapBefore;
 await new Promise((resolve) => setTimeout(resolve, 50));
-const gcs = collections - gcBefore;
-observer.disconnect();
+const gcs = collectionsSoFar() - gcBefore;
+stopCounting();
 
 process.stdout.write(
   [

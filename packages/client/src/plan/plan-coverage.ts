@@ -2,10 +2,13 @@ import type { PlanContents, PlanIssue, PlanRuleId } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
 import {
   NOTHING_IN_SCOPE,
-  UNCHECKED_PLAN_RULES,
+  SKIPPED_ROAD_PARTS,
+  uncheckedPlanRules,
   issueTally,
   modelScope,
+  modelsTrainsPass,
   planVerdict,
+  raisedTrackScope,
   scopeOf,
   trackScope,
   type CoverageScope,
@@ -39,6 +42,7 @@ export interface NotMadeRow {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+  readonly blocks: boolean;
   readonly scope: CoverageScope | null;
 }
 
@@ -67,13 +71,13 @@ function placementScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.placements, "placement", "placements");
 }
 
-function modelsTrainsPass(contents: PlanContents): CoverageScope {
-  return contents.trains > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
-}
-
 function roomScope({ tables }: PlanContents): CoverageScope {
   if (tables === 0) return { count: 1, text: "the room" };
   return { count: tables + 1, text: `the room and ${scopeOf(tables, "table", "tables").text}` };
+}
+
+function insideRoomsScope(contents: PlanContents): CoverageScope {
+  return contents.rooms > 0 ? placementScope(contents) : NOTHING_IN_SCOPE;
 }
 
 function acrossSeams(scope: (contents: PlanContents) => CoverageScope) {
@@ -94,17 +98,20 @@ function modelsAndTrackScope(contents: PlanContents): CoverageScope {
 }
 
 function roadScope(contents: PlanContents): CoverageScope {
+  if (contents.roadCells === 0 && contents.roadPartSkippedModels > 0)
+    return scopeOf(contents.roadPartSkippedModels, "model", "models");
   return scopeOf(contents.roadCells, "road edge cell", "road edge cells");
+}
+
+function skippedRoadGap(contents: PlanContents): Gap {
+  if (contents.roadPartSkippedModels === 0) return NO_GAP;
+  return { count: roadScope(contents).count, why: SKIPPED_ROAD_PARTS };
 }
 
 function notMeasuredYet(contents: PlanContents): Gap {
   return contents.unmeasured === 0
     ? NO_GAP
     : { count: contents.unmeasured, why: "not measured yet" };
-}
-
-function raisedTrackScope({ raisedTrack }: PlanContents): CoverageScope {
-  return scopeOf(raisedTrack, "raised track piece", "raised track pieces");
 }
 
 function noTrainMeasured(contents: PlanContents): Gap {
@@ -132,7 +139,7 @@ const CHECKED_RULES = {
   crossesRegion: {
     label: "Inside the plan",
     failing: "Across the plan's edge",
-    scope: placementScope,
+    scope: insideRoomsScope,
   },
   fit: { label: "On the tables", failing: "Not on the tables", scope: placementScope },
   unsupported: {
@@ -159,7 +166,12 @@ const CHECKED_RULES = {
   },
   reach: { label: "Within reach", failing: "Out of reach", scope: placementScope, gap: reachGap },
   overlap: { label: "No overlaps", failing: "Overlaps", scope: modelScope, gap: notMeasuredYet },
-  roadJoin: { label: "Roads join", failing: "Roads that don't join", scope: roadScope },
+  roadJoin: {
+    label: "Roads join",
+    failing: "Roads that don't join",
+    scope: roadScope,
+    gap: skippedRoadGap,
+  },
   bomMapping: {
     label: "Parts have catalog ids",
     failing: "Parts without catalog ids",
@@ -283,14 +295,20 @@ function applies(row: NotMadeRow): boolean {
   return notMadeReach(row) === "applies";
 }
 
+function notMadeRank(row: NotMadeRow): number {
+  if (!applies(row)) return 2;
+  return row.blocks ? 0 : 1;
+}
+
 export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMadeRow> {
-  const rows = UNCHECKED_PLAN_RULES.map(({ id, label, detail, scope }) => ({
+  const rows = uncheckedPlanRules(contents).map(({ id, label, detail, blocks, scope }) => ({
     id,
     label,
     detail,
+    blocks,
     scope: contents === null ? null : scope(contents),
   }));
-  return rows.toSorted((a, b) => Number(applies(b)) - Number(applies(a)));
+  return rows.toSorted((a, b) => notMadeRank(a) - notMadeRank(b));
 }
 
 export function notMadeSummary(rows: ReadonlyArray<NotMadeRow>): string {

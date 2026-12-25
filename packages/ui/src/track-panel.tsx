@@ -11,7 +11,6 @@ import {
   reasonText,
   studsText,
   noFitText,
-  type CrossingView,
   type IEditor,
   type LoopClosureView,
   type TrackBlock,
@@ -27,6 +26,7 @@ import {
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { useId } from "react";
+import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -187,20 +187,6 @@ function lowBridgesText(track: TrackView): string {
   return `${integer.format(track.lowClearance)} too low for the tallest train${lastLaid}`;
 }
 
-function crossingText(crossing: CrossingView, index: number): string {
-  const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
-  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
-  if (crossing.ramps.length === 0) {
-    return crossing.placed > 0
-      ? `${where}.${placed}`
-      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
-  }
-  const ramps = crossing.ramps
-    .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
-    .join(", ");
-  return `${where}.${placed} Suggested ramps: ${ramps}.`;
-}
-
 function commitText(track: TrackView): string {
   switch (track.lastCommit) {
     case "joined":
@@ -220,6 +206,8 @@ function commitText(track: TrackView): string {
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
       return "refused: the active layer is locked or hidden";
+    case "refused-piers":
+      return "refused: the run's piers can't be built";
     case "switch-straight":
       return "switch thrown to the straight route";
     case "switch-branching":
@@ -311,7 +299,9 @@ export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
       {track.crossings.length > 0 && (
         <ul className="track-crossings" aria-label="Level crossings">
           {track.crossings.map((crossing, index) => (
-            <li key={`${index}-${crossing.roadwayCells}`}>{crossingText(crossing, index)}</li>
+            <li key={`${index}-${crossing.roadwayCells}`}>
+              <CrossingSummary crossing={crossing} index={index} />
+            </li>
           ))}
         </ul>
       )}
@@ -646,9 +636,15 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
-                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
+                title={
+                  closure.mixedRails === null
+                    ? `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`
+                    : `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart · ${closure.mixedRails}`
+                }
               >
-                {`Close with ${piecesText(closure.pieces)}`}
+                {closure.mixedRails === null
+                  ? `Close with ${piecesText(closure.pieces)}`
+                  : `Close with ${piecesText(closure.pieces)} · ${closure.mixedRails}`}
               </button>
             </li>
           ))}

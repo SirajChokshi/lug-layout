@@ -76,6 +76,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -184,6 +185,10 @@ class RefusingFetcher extends BundleDirectoryFetcher {
   }
 }
 
+function isMeshPack(path: string): boolean {
+  return path.includes("/mesh-pack-");
+}
+
 function isPartMesh(part: string): (path: string) => boolean {
   return (path) => path.startsWith(`standard/${part}.`) && path.endsWith(".glb");
 }
@@ -257,6 +262,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -470,6 +476,8 @@ class UnreachableWorkerImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -499,6 +507,14 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async layoutFrames(): Promise<never> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
+  }
+
   async blueBrickLayout(): Promise<BlueBrickLayout> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -512,6 +528,8 @@ class CountingImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
@@ -541,6 +559,14 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
+    return this.importer.layoutFrames(pieces);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.importer.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -729,6 +755,62 @@ describe("palette search over the editor's catalog", () => {
 
     search.setQuery("  ");
     expect(search.snapshot().hits).toEqual([]);
+  }, 120_000);
+
+  it("lists the other tabs' matches under the open tab's when the open tab has few matches, and keeps a tab with many matches to its own", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+    const roadElsewhere = () =>
+      search
+        .snapshot()
+        .elsewhereRows.find((group) => group.tab === "road")
+        ?.rows.map((row) => (row.kind === "item" ? row.row.entry.category : row.kind)) ?? [];
+
+    search.setTab("sets");
+    search.setQuery("road");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
+    const onSets = {
+      road: roadElsewhere(),
+      roadCount: search.snapshot().counts.get("road") ?? 0,
+    };
+
+    search.setTab("road");
+    search.setQuery("road");
+    const onRoad = { many: (search.snapshot().counts.get("road") ?? 0) > 5, tabs: elsewhereTabs() };
+
+    search.setTab("all");
+    const onAll = elsewhereTabs();
+
+    expect(onSets.road.length).toBe(onSets.roadCount);
+    expect(onSets.road.length).toBeGreaterThan(0);
+    expect(new Set(onSets.road)).toEqual(new Set(["road"]));
+    expect(onRoad).toEqual({ many: true, tabs: [] });
+    expect(onAll).toEqual([]);
+  }, 120_000);
+
+  it("lists no other tab's matches on the Parts tab while its library search is loading, while the settled Sets tab still lists the Road tab's plates", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+
+    search.setTab("parts");
+    search.setQuery("road");
+    const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"), {
+      timeout: 30_000,
+    });
+
+    search.setTab("sets");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
+    const settledSets = elsewhereTabs();
+
+    expect(whileLoading).toEqual({ library: "loading", tabs: [] });
+    expect(settledSets).toContain("road");
   }, 120_000);
 
   it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
@@ -1330,7 +1412,7 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
-    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
+    const drawn = await thumbnailNotDrawn(SET, (path) => isMeshPack(path) || isSetPartMesh(path));
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
@@ -1341,6 +1423,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (isSetPartMesh(path)) fetches.set++;
           else if (isBaseplateMesh(path)) fetches.baseplate++;
           else return false;
@@ -1395,6 +1478,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (!isSetPartMesh(path)) return false;
           fetches++;
           return refusing;
@@ -1749,6 +1833,27 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("shows each typed letter once, with the parts, the sets and the counts all for the same text", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("tr");
+    await untilNotified(
+      search,
+      () =>
+        search.snapshot().library?.status === "ready" &&
+        search.snapshot().omrSets?.status === "ready",
+    );
+    const shown: Array<ReadonlyArray<string | undefined>> = [];
+    const stop = search.subscribe(() => {
+      const { query, library, omrSets } = search.snapshot();
+      shown.push([query, library?.query, omrSets?.query]);
+    });
+    for (const typed of ["tra", "trai", "train"]) search.setQuery(typed);
+    stop();
+
+    expect(shown).toEqual(["tra", "trai", "train"].map((typed) => [typed, typed, typed]));
   }, 120_000);
 
   it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {

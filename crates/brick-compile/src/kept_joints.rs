@@ -4,13 +4,13 @@ use brick_ldraw::model::{
     bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
     BakedModel, Carry, ModelError, ModelInstance,
 };
+use brick_math::affine::TRANSLATION_ENTRIES;
 use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::vehicle::{face_reach, parts_join, PartFace};
 
 const IDENTIFIED_MOVE_MARGIN_LDU: f64 = 1.0;
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 
 #[derive(Debug)]
 pub enum KeptJointsError {
@@ -639,4 +639,37 @@ fn nearest_moves(
         })
         .find(|coordinates| !coordinates.is_empty())
         .unwrap_or_default()
+}
+
+impl PartFace {
+    pub(crate) fn paired_direction(&self) -> u8 {
+        brick_connect::ball_direction(&self.sections, self.caps, self.gender)
+            .unwrap_or(self.direction)
+    }
+
+    pub(crate) fn turned_direction(&self, pose: &brick_math::affine::Affine) -> Option<u8> {
+        if let Some(ball) = brick_connect::ball_direction(&self.sections, self.caps, self.gender) {
+            return Some(ball);
+        }
+        let axis = usize::from(self.direction / 2);
+        if axis >= 3 {
+            return None;
+        }
+        let sign = if self.direction.is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
+        let m = &pose.m;
+        let turned = [0, 1, 2].map(|row| m[row * 4 + axis] * sign);
+        (0..3).find_map(|along| {
+            let alone = (0..3).all(|other| other == along || turned[other] == 0.0);
+            let code = u8::try_from(2 * along).ok()?;
+            match turned[along] {
+                1.0 if alone => Some(code),
+                -1.0 if alone => Some(code + 1),
+                _ => None,
+            }
+        })
+    }
 }

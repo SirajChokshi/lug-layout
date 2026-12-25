@@ -8,7 +8,6 @@ use brick_compile::end_rails::{identify_end_rail, measured_rails, rational_from_
 use brick_compile::interlock::{end_shape, interlock_classes, EndShape};
 use brick_compile::rail_profile::measure_rail_profile;
 use brick_compile::rail_scan::{on_rail_head, rail_heads_at_end, rail_section, RailHeads};
-use brick_compile::rolling::RollingSurface;
 use brick_compile::track_ends::{relative_to_entry, EndPose};
 use brick_compile::track_geometry::track_geometry;
 use brick_compile::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
@@ -16,6 +15,7 @@ use brick_compile::track_piece::{no_path_message, scan_line_for};
 use brick_ldraw::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
 use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
+use brick_solid::coaxial::RollingSurface;
 use serde_json::{json, Value};
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
 
@@ -542,9 +542,9 @@ fn surfaces_json(surfaces: &[RollingSurface]) -> Value {
         .map(|surface| json!({
             "axis": surface.axis,
             "at": surface.at,
-            "from": surface.from,
-            "to": surface.to,
-            "radii": surface.radii,
+            "from": brick_compile::rolling::step_json(&surface.from),
+            "to": brick_compile::rolling::step_json(&surface.to),
+            "radii": surface.radii.each_ref().map(brick_compile::rolling::step_json),
         }))
         .collect::<Vec<_>>())
 }
@@ -828,6 +828,86 @@ fn each_end_records_the_colour_its_rail_heads_are_drawn_in_or_the_one_contact_co
             (vec![contact.clone(), contact.clone()], none.clone()),
             (vec![contact.clone(), contact], none.clone()),
             (none, vec![mixed.clone(), mixed]),
+        ]
+    );
+}
+
+fn my_curve(radius: f64, turn_degrees: f64) -> Vec<String> {
+    const FACETS: u32 = 16;
+    let at = |across: f64, step: u32, y: f64| {
+        let angle = turn_degrees.to_radians() * f64::from(step) / f64::from(FACETS);
+        format!(
+            "{} {y} {}",
+            (radius + across) * brick_math::trig::cos(angle),
+            (radius + across) * brick_math::trig::sin(angle)
+        )
+    };
+    let bands = [
+        (-80.0, -NINE_VOLT_OUTER, 3.0),
+        (-NINE_VOLT_OUTER, -NINE_VOLT_INNER, 0.0),
+        (-NINE_VOLT_INNER, NINE_VOLT_INNER, 3.0),
+        (NINE_VOLT_INNER, NINE_VOLT_OUTER, 0.0),
+        (NINE_VOLT_OUTER, 80.0, 3.0),
+    ];
+    bands
+        .iter()
+        .flat_map(|&(from, to, y)| {
+            let tops = (0..FACETS).map(move |step| {
+                let next = step + 1;
+                format!(
+                    "4 16 {} {} {} {}",
+                    at(from, step, y),
+                    at(to, step, y),
+                    at(to, next, y),
+                    at(from, next, y)
+                )
+            });
+            let ends = [0, FACETS].map(|step| {
+                format!(
+                    "4 16 {} {} {} {}",
+                    at(from, step, y),
+                    at(to, step, y),
+                    at(to, step, 8.0),
+                    at(from, step, 8.0)
+                )
+            });
+            tops.chain(ends)
+        })
+        .collect()
+}
+
+#[test]
+fn a_user_made_curve_a_train_rides_says_why_it_is_not_track_and_one_that_joins_is_track() {
+    let mut library = import_fixtures();
+    for (name, radius, turn) in [
+        ("my-joining-curve", 1600.0, 22.5),
+        ("my-odd-radius-curve", 1610.0, 22.5),
+        ("my-odd-turn-curve", 1600.0, 20.0),
+        ("my-half-step-curve", 1600.0, 11.25),
+    ] {
+        library.files.insert(
+            format!("parts/{name}.dat"),
+            my_curve(radius, turn).join("\r\n"),
+        );
+    }
+    let rows = imported_rows(
+        &library,
+        &[
+            "my-joining-curve",
+            "my-odd-radius-curve",
+            "my-odd-turn-curve",
+            "my-half-step-curve",
+        ],
+    );
+    assert_eq!(rows[0]["refusal"], json!(null), "{}", rows[0]);
+    assert!(rows[0]["piece"].is_object(), "{}", rows[0]);
+    let refusals: Vec<&Value> = rows[1..].iter().map(|row| &row["refusal"]).collect();
+    assert_eq!(
+        refusals,
+        [
+            &json!("its radius isn't a whole number of studs"),
+            &json!("it doesn't turn a whole number of sixteenths of a circle"),
+            &json!("it turns a half step of a sixteenth of a circle, and track joins only at whole ones"),
         ]
     );
 }

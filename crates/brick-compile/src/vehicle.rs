@@ -8,12 +8,12 @@ use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
-use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
+use crate::rolling::{read_rolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    ROUND, SPHERE,
 };
-use brick_ldraw::authored::is_signed_permutation;
 use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
@@ -21,10 +21,21 @@ use brick_ldraw::model::ModelInstance;
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
-use brick_math::identify::{identified, identifies, sixteenths};
+use brick_math::identify::sixteenths;
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{
+    axis_unit, direction_sign, direction_unit, dot, ldraw_point_to_y_up, lerp, midpoint, norm,
+    origin, rotate, scale, sub,
+};
+use brick_solid::coaxial::{
+    across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, BandStep,
+    Piece, RadicalSum, RollingSurface, Spindle,
+};
 use brick_solid::cover::PartSolid;
+use brick_solid::pose::{
+    corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
+};
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -73,10 +84,9 @@ impl PartFace {
     fn spins_freely(&self) -> bool {
         !self.sections.is_empty()
             && self.sections.iter().all(|section| {
-                matches!(
-                    section.code,
-                    ROUND | FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT
-                )
+                section.code == ROUND
+                    || section.code == SPHERE
+                    || matches!(section.code, FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT)
             })
     }
 }
@@ -475,86 +485,6 @@ pub struct RunningGear<'a> {
     pub stud_primitives: &'a [String],
 }
 
-fn ldraw_point_to_y_up(p: Vec3) -> Vec3 {
-    Affine::LDRAW_TO_Y_UP.apply(p)
-}
-
-fn origin(matrix: &Affine) -> Vec3 {
-    [matrix.m[3], matrix.m[7], matrix.m[11]]
-}
-
-fn rotate(matrix: &Affine, v: Vec3) -> Vec3 {
-    let m = &matrix.m;
-    [
-        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
-        m[4] * v[0] + m[5] * v[1] + m[6] * v[2],
-        m[8] * v[0] + m[9] * v[1] + m[10] * v[2],
-    ]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
-fn scale(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-
-fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
-    lerp(a, b, 0.5)
-}
-
-fn axis_unit(axis: usize) -> Vec3 {
-    let mut unit = [0.0; 3];
-    unit[axis] = 1.0;
-    unit
-}
-
-fn direction_sign(direction: u8) -> i32 {
-    if direction.is_multiple_of(2) {
-        1
-    } else {
-        -1
-    }
-}
-
-fn direction_unit(direction: u8) -> Option<Vec3> {
-    let axis = usize::from(direction / 2);
-    (axis < 3).then(|| scale(axis_unit(axis), f64::from(direction_sign(direction))))
-}
-
-fn lattice_direction(v: Vec3) -> Option<u8> {
-    (0..3).find_map(|axis| {
-        let alone = (0..3).all(|other| other == axis || v[other] == 0.0);
-        let code = u8::try_from(2 * axis).ok()?;
-        if !alone {
-            None
-        } else if v[axis] == 1.0 {
-            Some(code)
-        } else if v[axis] == -1.0 {
-            Some(code + 1)
-        } else {
-            None
-        }
-    })
-}
-
 struct PlanFrame {
     origin: [f64; 2],
     cos: f64,
@@ -584,28 +514,43 @@ fn larger(a: ExactRational, b: ExactRational) -> ExactRational {
 struct Lane {
     from: ExactRational,
     to: ExactRational,
-    radii: [ExactRational; 2],
+    radii: [BandStep; 2],
+}
+
+fn larger_radius(a: RadicalSum, b: RadicalSum) -> RadicalSum {
+    if b.compare(&a) == Ordering::Greater {
+        b
+    } else {
+        a
+    }
 }
 
 impl Lane {
     fn of(band: &RollingSurface) -> Lane {
-        let steps = |value: i32| ExactRational::integer(i64::from(value));
         Lane {
-            from: steps(band.from),
-            to: steps(band.to),
-            radii: band.radii.map(steps),
+            from: band.from.rational().clone(),
+            to: band.to.rational().clone(),
+            radii: band.radii.clone(),
         }
     }
 
-    fn radius_at(&self, at: &ExactRational) -> ExactRational {
-        self.radii[0]
-            .mul(&self.to.sub(at))
-            .add(&self.radii[1].mul(&at.sub(&self.from)))
-            .div(&self.to.sub(&self.from))
-            .expect("a lane runs from below its end")
+    fn radius_at(&self, at: &ExactRational) -> RadicalSum {
+        let span = self.to.sub(&self.from);
+        let low = self
+            .to
+            .sub(at)
+            .div(&span)
+            .expect("a lane runs from below its end");
+        let high = at
+            .sub(&self.from)
+            .div(&span)
+            .expect("a lane runs from below its end");
+        RadicalSum::of(&self.radii[0])
+            .scale(&low)
+            .add(&RadicalSum::of(&self.radii[1]).scale(&high))
     }
 
-    fn widest_within(&self, lo: &ExactRational, hi: &ExactRational) -> Option<ExactRational> {
+    fn widest_within(&self, lo: &ExactRational, hi: &ExactRational) -> Option<RadicalSum> {
         let from = larger(self.from.clone(), lo.clone());
         let to = if hi.compare(&self.to) == Ordering::Less {
             hi.clone()
@@ -613,7 +558,7 @@ impl Lane {
             self.to.clone()
         };
         (from.compare(&to) == Ordering::Less)
-            .then(|| larger(self.radius_at(&from), self.radius_at(&to)))
+            .then(|| larger_radius(self.radius_at(&from), self.radius_at(&to)))
     }
 }
 
@@ -645,7 +590,7 @@ pub fn rides_heads(
     bands: &[RollingSurface],
     centre_halves: i64,
     heads: &[(ExactRational, ExactRational)],
-) -> Option<ExactRational> {
+) -> Option<RadicalSum> {
     let innermost = heads
         .iter()
         .map(|(inner, _)| inner)
@@ -658,7 +603,7 @@ pub fn rides_heads(
         .collect();
     let runs = runs(&lanes);
     let centre = ExactRational::ratio(centre_halves, i64::from(HALVES))?;
-    let mut deepest: Option<ExactRational> = None;
+    let mut deepest: Option<RadicalSum> = None;
     for outward in [true, false] {
         let place = |distance: &ExactRational| {
             let steps = distance.mul(&per_ldu);
@@ -680,12 +625,12 @@ pub fn rides_heads(
             .map(|(inner, outer)| span(place(inner), place(outer)))
             .collect();
         let gauge = span(centre.clone(), place(innermost));
-        let mut contact: Option<(ExactRational, usize)> = None;
+        let mut contact: Option<(RadicalSum, usize)> = None;
         for (index, lane) in lanes.iter().enumerate() {
             let Some(radius) = head_spans
                 .iter()
                 .filter_map(|[lo, hi]| lane.widest_within(lo, hi))
-                .reduce(larger)
+                .reduce(larger_radius)
             else {
                 continue;
             };
@@ -708,7 +653,7 @@ pub fn rides_heads(
             return None;
         }
         deepest = Some(match deepest {
-            Some(deepest) => larger(deepest, contact),
+            Some(deepest) => larger_radius(deepest, contact),
             None => contact,
         });
     }
@@ -725,15 +670,19 @@ struct AxleLine {
 }
 
 fn flange_edge(profile: &WheelsetProfile) -> f64 {
-    let centre = profile.centre_halves;
+    let centre = BandStep::from(profile.centre_halves);
+    let halves = BandStep::from(HALVES);
     profile
         .wheels
         .iter()
-        .flat_map(|wheel| [wheel.flange.from, wheel.flange.to])
-        .map(|edge| (i64::from(edge) * i64::from(HALVES) - centre).abs())
+        .flat_map(|wheel| [&wheel.flange.from, &wheel.flange.to])
+        .map(|edge| {
+            let offset = edge.mul(&halves).sub(&centre);
+            offset.clone().max(offset.neg())
+        })
         .max()
         .map_or(0.0, |halves| {
-            halves as f64 / f64::from(HALF_SIXTEENTHS_PER_LDU)
+            halves.to_f64() / f64::from(HALF_SIXTEENTHS_PER_LDU)
         })
 }
 
@@ -760,7 +709,7 @@ impl AxleLine {
 
 pub struct WheelsetRides {
     pub profile: WheelsetProfile,
-    pub contacts: Vec<Option<ExactRational>>,
+    pub contacts: Vec<Option<RadicalSum>>,
 }
 
 pub fn wheelset_rides(
@@ -773,7 +722,7 @@ pub fn wheelset_rides(
             let bands: Vec<RollingSurface> = surfaces
                 .iter()
                 .filter(|surface| profile.holds(surface))
-                .copied()
+                .cloned()
                 .collect();
             let contacts = heads
                 .iter()
@@ -788,9 +737,33 @@ pub fn wheelset_rides(
 struct SurfaceText {
     axis: usize,
     at: [i32; 2],
-    from: i32,
-    to: i32,
-    radii: [i32; 2],
+    from: StepText,
+    to: StepText,
+    radii: [StepText; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StepText {
+    Grid(i32),
+    Exact(RationalText),
+    Root(RootText),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootText {
+    root: RationalText,
+}
+
+impl StepText {
+    fn read(&self) -> Result<BandStep, String> {
+        match self {
+            StepText::Grid(steps) => Ok(BandStep::from(*steps)),
+            StepText::Exact(text) => text.read().map(BandStep::exact),
+            StepText::Root(text) => text.root.read().map(BandStep::root),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -851,9 +824,9 @@ fn read_surfaces(texts: &[SurfaceText]) -> Result<Vec<RollingSurface>, String> {
             Ok(RollingSurface {
                 axis: surface.axis,
                 at: surface.at,
-                from: surface.from,
-                to: surface.to,
-                radii: surface.radii,
+                from: surface.from.read()?,
+                to: surface.to.read()?,
+                radii: [surface.radii[0].read()?, surface.radii[1].read()?],
             })
         })
         .collect()
@@ -892,7 +865,25 @@ fn rides_reply(
             let contacts: Vec<Value> = riding
                 .contacts
                 .iter()
-                .map(|contact| contact.as_ref().map_or(Value::Null, rational_text))
+                .map(|contact| {
+                    contact.as_ref().map_or(Value::Null, |contact| {
+                        contact.rational().map_or_else(
+                            || {
+                                json!({
+                                    "radicals": contact
+                                        .terms()
+                                        .iter()
+                                        .map(|(coefficient, radicand)| json!({
+                                            "coefficient": rational_text(coefficient),
+                                            "radicand": rational_text(radicand),
+                                        }))
+                                        .collect::<Vec<_>>()
+                                })
+                            },
+                            |rational| rational_text(&rational),
+                        )
+                    })
+                })
                 .collect();
             json!({ "wheelset": riding.profile.to_json(), "contacts": contacts })
         })
@@ -931,9 +922,8 @@ pub fn wheelset_rides_on_rails_json(
     Ok(rides_reply(&read_surfaces(&request.surfaces)?, &heads))
 }
 
-fn sixteenths_to_ldu(contact: &ExactRational) -> f64 {
-    let [numerator, denominator] = contact.parts_f64();
-    numerator / (denominator * f64::from(SIXTEENTHS_PER_LDU))
+fn sixteenths_to_ldu(contact: &RadicalSum) -> f64 {
+    contact.to_f64() / f64::from(SIXTEENTHS_PER_LDU)
 }
 
 fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLine> {
@@ -942,7 +932,11 @@ fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLi
     wheelset_rides(surfaces, &heads)
         .into_iter()
         .filter_map(|riding| {
-            let reach = riding.contacts.into_iter().flatten().reduce(larger)?;
+            let reach = riding
+                .contacts
+                .into_iter()
+                .flatten()
+                .reduce(larger_radius)?;
             Some(AxleLine {
                 axis: riding.profile.axis,
                 at: riding.profile.at,
@@ -956,12 +950,6 @@ fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLi
 
 fn horizontal(matrix: &Affine, axis: usize) -> bool {
     rotate(matrix, axis_unit(axis))[1] == 0.0
-}
-
-struct Piece {
-    path: String,
-    matrix: Affine,
-    triangles: Vec<Triangle>,
 }
 
 fn y_up_triangles(triangles: &[Triangle]) -> Vec<Triangle> {
@@ -1037,6 +1025,15 @@ impl<'a, L: Library> Geometry<'a, L> {
             .get(part)
             .map(Vec::as_slice)
             .unwrap_or_default())
+    }
+
+    fn assembled(
+        &mut self,
+        instances: &[ModelInstance],
+        assembly: &Assembly,
+    ) -> Result<Vec<Piece>, VehicleError> {
+        let matrices: Vec<&Affine> = instances.iter().map(|placed| &placed.matrix).collect();
+        assembled_pieces(&matrices, assembly, |i| self.pieces(&instances[i].part))
     }
 
     fn bounds(&mut self, part: &str) -> Result<Bounds, GeometryError> {
@@ -1155,53 +1152,12 @@ impl<'a, L: Library> Geometry<'a, L> {
     }
 }
 
-fn triangle_bounds(triangles: &[Triangle]) -> Bounds {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for triangle in triangles {
-        for point in triangle.points {
-            let p = ldraw_point_to_y_up(point);
-            for axis in 0..3 {
-                min[axis] = min[axis].min(p[axis]);
-                max[axis] = max[axis].max(p[axis]);
-            }
-        }
-    }
-    [min, max].map(|corner| corner.map(|v| v + 0.0))
-}
-
 pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], GeometryError> {
     let gear = RunningGear {
         rails: &[],
         stud_primitives: &[],
     };
     Geometry::new(library, gear, KnownParts::default()).bounds(part)
-}
-
-fn corners(matrix: &Affine, local: Bounds) -> impl Iterator<Item = Vec3> + '_ {
-    (0..8).map(move |corner| {
-        matrix.apply([
-            local[corner & 1][0],
-            local[(corner >> 1) & 1][1],
-            local[(corner >> 2) & 1][2],
-        ])
-    })
-}
-
-fn enclose(points: impl Iterator<Item = Vec3>) -> Bounds {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for p in points {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(p[axis]);
-            max[axis] = max[axis].max(p[axis]);
-        }
-    }
-    [min, max]
-}
-
-fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
-    enclose(corners(matrix, local))
 }
 
 fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
@@ -1339,57 +1295,6 @@ fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
 
 fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
     wholly_below(running_surface, under)
-}
-
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
-
-fn inverse(matrix: &Affine) -> Option<Affine> {
-    let m = &matrix.m;
-    let det = matrix.determinant();
-    if det == 0.0 {
-        return None;
-    }
-    let r = [
-        (m[5] * m[10] - m[6] * m[9]) / det,
-        (m[2] * m[9] - m[1] * m[10]) / det,
-        (m[1] * m[6] - m[2] * m[5]) / det,
-        (m[6] * m[8] - m[4] * m[10]) / det,
-        (m[0] * m[10] - m[2] * m[8]) / det,
-        (m[2] * m[4] - m[0] * m[6]) / det,
-        (m[4] * m[9] - m[5] * m[8]) / det,
-        (m[1] * m[8] - m[0] * m[9]) / det,
-        (m[0] * m[5] - m[1] * m[4]) / det,
-    ];
-    let t = [m[3], m[7], m[11]];
-    let moved =
-        [0, 1, 2].map(|row| -(r[row * 3] * t[0] + r[row * 3 + 1] * t[1] + r[row * 3 + 2] * t[2]));
-    Some(Affine {
-        m: [
-            r[0], r[1], r[2], moved[0], r[3], r[4], r[5], moved[1], r[6], r[7], r[8], moved[2],
-        ],
-    })
-}
-
-fn identified_pose(pose: Affine) -> Affine {
-    let mut m = pose.m;
-    let rotation = ROTATION_ENTRIES.map(|entry| {
-        let unit = m[entry].round();
-        if identifies(m[entry] - unit) {
-            unit + 0.0
-        } else {
-            m[entry]
-        }
-    });
-    if is_signed_permutation(rotation) {
-        for (entry, value) in ROTATION_ENTRIES.into_iter().zip(rotation) {
-            m[entry] = value;
-        }
-    }
-    for entry in TRANSLATION_ENTRIES {
-        m[entry] = identified(m[entry]);
-    }
-    Affine { m }
 }
 
 struct PartBoxes<'a> {
@@ -1626,9 +1531,13 @@ fn measure_axle<L: Library>(
     placed: &ModelInstance,
     line: &AxleLine,
     rails: &[RailHeadBand],
+    assembled: Option<Vec<Piece>>,
 ) -> Result<Axle, VehicleError> {
     let roundness = geometry.roundness()?;
-    let pieces = geometry.pieces(&placed.part)?;
+    let pieces = match assembled {
+        Some(pieces) => Rc::new(pieces),
+        None => geometry.pieces(&placed.part)?,
+    };
     let sides = wheel_sides(&pieces, line, roundness);
     if sides.iter().any(|side| side.pieces.is_empty()) {
         return Err(VehicleError::UnseparatedWheels {
@@ -1714,8 +1623,7 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .iter()
         .map(|face| PlacedFace {
             face,
-            direction: direction_unit(face.direction)
-                .and_then(|unit| lattice_direction(rotate(&placed.matrix, unit))),
+            direction: face.turned_direction(&placed.matrix),
             shape: face.shape(),
         })
         .collect()
@@ -1830,7 +1738,7 @@ impl SeenFace {
     fn own(face: &PartFace) -> SeenFace {
         SeenFace {
             origin: face.origin.map(i64::from),
-            direction: face.direction,
+            direction: face.paired_direction(),
         }
     }
 
@@ -1845,7 +1753,7 @@ impl SeenFace {
                 sixteenths(origin[1])?,
                 sixteenths(origin[2])?,
             ],
-            direction: lattice_direction(rotate(pose, direction_unit(face.direction)?))?,
+            direction: face.turned_direction(pose)?,
         })
     }
 
@@ -2291,6 +2199,7 @@ fn coupler_face(points: &[Vec3], front: bool) -> Vec3 {
 struct Running {
     bounds: Vec<Bounds>,
     lines: Vec<Vec<AxleLine>>,
+    assemblies: Vec<Option<Assembly>>,
     vehicles: Vec<Vec<usize>>,
     standing: Vec<usize>,
 }
@@ -2369,10 +2278,12 @@ fn running<L: Library>(
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
+    let assemblies = assemble(geometry, instances, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Running {
             bounds,
             lines,
+            assemblies,
             vehicles: Vec::new(),
             standing: Vec::new(),
         });
@@ -2403,6 +2314,14 @@ fn running<L: Library>(
         &coupler_instances(instances, faces),
         &boxes,
     );
+    for assembly in
+        (0..assemblies.len()).filter_map(|i| assemblies[i].as_ref().filter(|a| a.owner == i))
+    {
+        for pair in assembly.members.windows(2) {
+            neighbours[pair[0].instance].push(pair[1].instance);
+            neighbours[pair[1].instance].push(pair[0].instance);
+        }
+    }
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
@@ -2420,7 +2339,10 @@ fn running<L: Library>(
                 loose.push(members);
             }
             (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
-                for group in touching_groups(parts, instances, &bounds, &neighbours, &members) {
+                for group in joined_assemblies(
+                    touching_groups(parts, instances, &bounds, &neighbours, &members),
+                    &assemblies,
+                ) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
                         vehicles.push(group);
                     } else {
@@ -2438,9 +2360,81 @@ fn running<L: Library>(
     Ok(Running {
         bounds,
         lines,
+        assemblies,
         vehicles,
         standing,
     })
+}
+
+fn assemble<L: Library>(
+    geometry: &mut Geometry<L>,
+    instances: &[ModelInstance],
+    lines: &mut [Vec<AxleLine>],
+) -> Result<Vec<Option<Assembly>>, VehicleError> {
+    let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
+    for (i, placed) in instances.iter().enumerate() {
+        if !lines[i].is_empty() || geometry.gear.rails.is_empty() {
+            continue;
+        }
+        let surfaces = match geometry.rolling(&placed.part) {
+            Err(VehicleError::NoStudRing) => break,
+            read => read?,
+        };
+        if let Some(found) = spindle(i, &surfaces) {
+            if horizontal(&placed.matrix, found.axis) {
+                held.push((found, surfaces));
+            }
+        }
+    }
+    let spindles: Vec<(Spindle, &[RollingSurface])> = held
+        .iter()
+        .map(|(found, surfaces)| (found.clone(), surfaces.as_slice()))
+        .collect();
+    let matrices: Vec<&Affine> = instances.iter().map(|placed| &placed.matrix).collect();
+    let mut assemblies: Vec<Option<Assembly>> = (0..instances.len()).map(|_| None).collect();
+    for cluster in clusters(&spindles, &matrices) {
+        let [line] = axle_lines(&cluster.bands, geometry.gear.rails)[..] else {
+            continue;
+        };
+        let assembly = Assembly {
+            members: cluster.members,
+            owner: cluster.frame,
+        };
+        let pieces = geometry.assembled(instances, &assembly)?;
+        let owner = &instances[assembly.owner];
+        match measure_axle(
+            geometry,
+            assembly.owner,
+            owner,
+            &line,
+            geometry.gear.rails,
+            Some(pieces),
+        ) {
+            Ok(_) => {}
+            Err(
+                VehicleError::UnseparatedWheels { .. } | VehicleError::WheelsNotMirrored { .. },
+            ) => continue,
+            Err(error) => return Err(error),
+        }
+        for member in &assembly.members {
+            let Some(mapped) = map_line(
+                &instances[cluster.frame].matrix,
+                &instances[member.instance].matrix,
+                line.axis,
+                line.at,
+            ) else {
+                continue;
+            };
+            lines[member.instance].push(AxleLine {
+                axis: mapped.axis,
+                at: mapped.at,
+                centre: mapped.halves(line.centre),
+                ..line
+            });
+            assemblies[member.instance] = Some(assembly.clone());
+        }
+    }
+    Ok(assemblies)
 }
 
 pub fn measured_members<L: Library>(
@@ -2532,10 +2526,10 @@ fn explained(
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
     let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
-    let own = (a.face.origin.map(ldu), a.face.direction);
+    let own = (a.face.origin.map(ldu), a.face.paired_direction());
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
-        lattice_direction(rotate(pose, direction_unit(b.face.direction)?))?,
+        b.face.turned_direction(pose)?,
     );
     let ((root, outward), (mouth, opening), male, female) = match (a.face.gender, b.face.gender) {
         (Gender::Male, Gender::Female) => (own, seen, a.face, b.face),
@@ -3227,8 +3221,29 @@ fn analyse<L: Library>(
     let rails = geometry.gear.rails;
     let mut axles = Vec::new();
     for &i in members {
-        for line in &running.lines[i] {
-            axles.push(measure_axle(geometry, i, &instances[i], line, rails)?);
+        let (owner, assembled, holder) = match &running.assemblies[i] {
+            Some(assembly) if members.iter().find(|&&m| assembly.holds(m)) != Some(&i) => continue,
+            Some(assembly) => (
+                assembly.owner,
+                Some(geometry.assembled(instances, assembly)?),
+                assembly.holder(members, |a, b| {
+                    in_contact(&running.bounds[a], &running.bounds[b])
+                }),
+            ),
+            None => (i, None, i),
+        };
+        for line in &running.lines[owner] {
+            axles.push(Axle {
+                instance: holder,
+                ..measure_axle(
+                    geometry,
+                    owner,
+                    &instances[owner],
+                    line,
+                    rails,
+                    assembled.clone(),
+                )?
+            });
         }
     }
     let placed: HashMap<usize, Vec<PlacedFace>> = members
@@ -3541,18 +3556,23 @@ mod tests {
     }
 
     fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
-        RollingSurface {
-            axis: 0,
-            at: [-544, 0],
-            from,
-            to,
-            radii,
-        }
+        RollingSurface::grid(0, [-544, 0], from, to, radii)
     }
 
     fn mirrored(half: &[RollingSurface]) -> Vec<RollingSurface> {
         half.iter()
-            .flat_map(|b| [*b, band(-b.to, -b.from, [b.radii[1], b.radii[0]])])
+            .flat_map(|b| {
+                [
+                    b.clone(),
+                    RollingSurface {
+                        axis: b.axis,
+                        at: b.at,
+                        from: b.to.neg(),
+                        to: b.from.neg(),
+                        radii: [b.radii[1].clone(), b.radii[0].clone()],
+                    },
+                ]
+            })
             .collect()
     }
 
@@ -3581,7 +3601,7 @@ mod tests {
         );
 
         assert_eq!(
-            rides_heads(&wheelset, 0, &[curve_end]),
+            rides_heads(&wheelset, 0, &[curve_end]).and_then(|r| r.rational()),
             Some(rational(
                 "14173163442046917376103869128",
                 "42342468015314544376784375"
@@ -3618,11 +3638,11 @@ mod tests {
         .concat();
 
         assert_eq!(
-            rides_heads(&ridged, 0, &[whole]),
+            rides_heads(&ridged, 0, &[whole]).and_then(|r| r.rational()),
             Some(ExactRational::integer(400))
         );
         assert_eq!(
-            rides_heads(&ridged, 0, &groove_sides),
+            rides_heads(&ridged, 0, &groove_sides).and_then(|r| r.rational()),
             Some(ExactRational::integer(336))
         );
         assert_eq!(rides_heads(&flange_in_the_groove, 0, &groove_sides), None);
@@ -3638,8 +3658,12 @@ mod tests {
         let tread = band(744, 832, [336, 328]);
         let flank = band(704, 744, [464, 336]);
         let flange = band(672, 704, [464, 464]);
-        let wheelset = [mirrored(&[tread, flank, flange]), vec![axle]].concat();
-        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle]].concat();
+        let wheelset = [
+            mirrored(&[tread.clone(), flank.clone(), flange.clone()]),
+            vec![axle.clone()],
+        ]
+        .concat();
+        let rollers = [mirrored(&[band(672, 832, [336, 336])]), vec![axle.clone()]].concat();
         let narrow = [
             mirrored(&[band(440, 520, [336, 336]), band(400, 440, [464, 464])]),
             vec![band(-400, 400, [40, 40])],

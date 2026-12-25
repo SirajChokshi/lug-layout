@@ -62,6 +62,7 @@ test("9V track drawn across a road plate lists a level crossing whose suggested 
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(500);
   await editor.placeAt(SIX_STUD_STRAIGHT, { x: 0, z: 0 });
   await editor.choose(TRACK_ITEM);
@@ -73,14 +74,15 @@ test("9V track drawn across a road plate lists a level crossing whose suggested 
     .getByRole("list", { name: "Level crossings" })
     .getByRole("listitem")
     .first();
-  await expect(crossing).toContainText("more suggested");
+  await expect(crossing).toContainText("Flush with the rail top");
+  await expect(crossing).toContainText("still to build, shown on the table");
   const suggested = Number(await crossing.getAttribute("data-suggested"));
   expect(suggested).toBeGreaterThan(0);
   const before = (await editor.poses()).length;
   await crossing.getByRole("button", { name: /^Place \d+ ramps?$/u }).click();
   await expect(crossing).toHaveAttribute("data-placed", String(suggested));
   await expect(crossing).toHaveAttribute("data-suggested", "0");
-  await expect(crossing).toContainText(`all ${suggested} placed`);
+  await expect(crossing).toContainText("Every ramp is placed.");
   expect((await editor.poses()).length).toBe(before + suggested);
   await page.screenshot({ path: test.info().outputPath("crossing-ramps-placed.png") });
 

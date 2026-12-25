@@ -4,10 +4,11 @@
   "type": "module",
   "exports": {
     "./brick-compile.wasm": "./dist/brick-compile.wasm",
-    "./brick-layout.wasm": "./dist/brick-layout.wasm"
+    "./brick-layout.wasm": "./dist/brick-layout.wasm",
+    "./brick-sim.wasm": "./dist/brick-sim.wasm"
   },
   "scripts": {
-    "build": "../../tools/cargo-reproducible.sh build --profile engine-wasm --quiet --target wasm32-unknown-unknown -p brick-compile-wasm -p brick-layout-wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/engine-wasm/brick_compile_wasm.wasm dist/brick-compile.wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/engine-wasm/brick_layout_wasm.wasm dist/brick-layout.wasm",
+    "build": "../../tools/cargo-reproducible.sh build --profile engine-wasm --quiet --target wasm32-unknown-unknown -p brick-compile-wasm -p brick-layout-wasm -p brick-sim-wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/engine-wasm/brick_compile_wasm.wasm dist/brick-compile.wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/engine-wasm/brick_layout_wasm.wasm dist/brick-layout.wasm && node src/publish.ts ../../target/wasm32-unknown-unknown/engine-wasm/brick_sim_wasm.wasm dist/brick-sim.wasm",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

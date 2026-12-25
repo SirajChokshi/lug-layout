@@ -118,3 +118,33 @@ it("keeps a file without submodels whole, as one part named after the file", () 
     { name: "two-bricks.ldr", text: plain, placedAt: null },
   ]);
 });
+
+function redPart(x: number, name: string): string {
+  return `1 4 ${x} 0 0 1 0 0 0 1 0 0 0 1 ${name}`;
+}
+
+it("ignores what a file holds before its first FILE line and after NOFILE", () => {
+  const parts = layoutParts(
+    compiler,
+    "mailed.mpd",
+    [
+      "Hi, here is my layout",
+      "0 FILE Yard.ldr",
+      redPart(0, "Shed.ldr"),
+      redPart(80, "3001.dat"),
+      "0 NOFILE",
+      redPart(400, "3003.dat"),
+      "0 FILE Shed.ldr",
+      redPart(0, "3001.dat"),
+      "0 NOFILE",
+      redPart(800, "3003.dat"),
+    ].join("\n"),
+  );
+
+  expect(
+    parts.map(({ name, text }) => [name, drawnInstances(compiler.readModel(text)).length]),
+  ).toEqual([
+    ["mailed.mpd", 1],
+    ["Shed.ldr", 1],
+  ]);
+});

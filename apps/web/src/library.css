@@ -466,6 +466,16 @@
   margin-top: var(--space-4);
 }
 
+.palette-elsewhere-tab {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  font-weight: inherit;
+}
+
 .palette-also-on {
   display: flex;
   flex-wrap: wrap;
@@ -988,7 +998,8 @@
   .palette-row:hover .palette-star,
   .palette-result:hover .palette-star,
   .palette-item-row:hover .palette-star,
-  .palette-pieces li:hover .palette-star {
+  .palette-pieces li:hover .palette-star,
+  .palette-blueprints li:hover .palette-star {
     opacity: 1;
   }
 }
