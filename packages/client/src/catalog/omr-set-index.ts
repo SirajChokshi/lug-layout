@@ -147,6 +147,7 @@ export class OmrSetIndex {
   private readonly tagText: string[] = [];
   private readonly nameStems: string[] = [];
   private readonly tagStems: string[] = [];
+  private readonly themeChoices = new Map<string, ReadonlyArray<OmrThemeChoice>>();
   private readonly nameWords: Uint16Array;
   readonly modelled: number;
 
@@ -190,6 +191,15 @@ export class OmrSetIndex {
   }
 
   themes(within: ReadonlyArray<string>): ReadonlyArray<OmrThemeChoice> {
+    const key = JSON.stringify(within);
+    const known = this.themeChoices.get(key);
+    if (known !== undefined) return known;
+    const choices = this.countedThemes(within);
+    this.themeChoices.set(key, choices);
+    return choices;
+  }
+
+  private countedThemes(within: ReadonlyArray<string>): ReadonlyArray<OmrThemeChoice> {
     const depth = within.length;
     const choices = new Map<string, { sets: number; modelled: number }>();
     for (const set of this.sets) {
