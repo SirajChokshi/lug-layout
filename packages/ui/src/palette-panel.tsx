@@ -78,6 +78,7 @@ const PALETTE_FIELDS = [
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
+  "loadingLibrary",
 ] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
 type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
@@ -1346,6 +1347,11 @@ export const PalettePanel = memo(function PalettePanel({
             />
           </div>
           <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
+            {snapshot.loadingLibrary !== null && (
+              <p className="palette-hint" data-loading-library="">
+                {`Loading Your models, ${snapshot.loadingLibrary.imported} of ${snapshot.loadingLibrary.models}`}
+              </p>
+            )}
             {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
               <p className="palette-hint" data-browse-sets>
                 Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
