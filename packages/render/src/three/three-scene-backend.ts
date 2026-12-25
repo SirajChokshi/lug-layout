@@ -3091,11 +3091,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     const waiting = this.meshesWait();
     record.needsRebuild = waiting;
-    record.tier = TIER_UNSET;
-    if (waiting) this.releaseHolds(record);
-    else {
+    if (waiting) {
+      record.tier = TIER_UNSET;
+      this.releaseHolds(record);
+    } else {
       this.measureStudPitch(record, this.view);
-      record.applyTier(this.tierOf(record), this.studsShownAt(record));
+      const tier = this.tierOf(record);
+      record.tier = TIER_UNSET;
+      record.applyTier(tier, this.studsShownAt(record));
       this.syncNeeds(record);
     }
     this.mergeOnceRested(record);
@@ -3184,7 +3187,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     body.applyTier(tier, studs);
     if (!retiered) return;
-    this.staleShadows();
+    this.staleVehicleShadow(record);
     this.orderVehicle(record);
     this.mergeOnceRested(body);
     this.retryOutOfRoom(body.merging);
@@ -3230,6 +3233,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private placeVehicle(record: VehicleRecord): void {
     this.positionVehicle(record);
     this.staleVehicleShadow(record);
+    this.applyVehicleTier(record);
   }
 
   private positionVehicle(record: VehicleRecord): void {
@@ -3239,11 +3243,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       record.z - this.renderOriginZ,
     );
     record.group.rotation.set(record.roll, -record.yaw, record.pitch, VEHICLE_EULER_ORDER);
-<<<<<<< HEAD
-=======
-    this.staleShadows();
-    this.applyVehicleTier(record);
->>>>>>> 9ce766e4 (Draw train cars at the level of detail their distance asks for)
   }
 
   deleteVehicle(vehicle: number): void {
@@ -4983,12 +4982,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.forcedTier !== null) return this.forcedTier;
     const studPitchPx = record.studPitchPx;
     const held = record.tier;
-    const nearFloor =
-      held === TIER_NEAR ? NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE : NEAR_MIN_STUD_PITCH_PX;
+    const comesFromBelowNear = held === TIER_MID || held === TIER_FAR;
+    const nearFloor = comesFromBelowNear
+      ? NEAR_MIN_STUD_PITCH_PX
+      : NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE;
     const midFloor =
-      held === TIER_MID || held === TIER_NEAR
-        ? MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE
-        : MID_MIN_STUD_PITCH_PX;
+      held === TIER_FAR ? MID_MIN_STUD_PITCH_PX : MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE;
     if (studPitchPx >= nearFloor) return TIER_NEAR;
     return studPitchPx >= midFloor ? TIER_MID : TIER_FAR;
   }
