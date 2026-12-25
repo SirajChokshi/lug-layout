@@ -10,11 +10,13 @@ export function LibraryColumn({
   panels,
   hidden,
   drawerOpen,
+  tip,
   children,
 }: {
   readonly panels: IPanelLayout;
   readonly hidden: boolean;
   readonly drawerOpen: boolean | null;
+  readonly tip?: ReactNode;
   readonly children: ReactNode;
 }) {
   const { library: columnOpen } = usePanelLayout(panels);
@@ -49,6 +51,7 @@ export function LibraryColumn({
       <div id={LIBRARY_BODY_ID} className="library-body" hidden={!open}>
         {children}
       </div>
+      {tip}
     </aside>
   );
 }
