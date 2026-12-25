@@ -9214,6 +9214,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
+      trackEnds: (placeable) => this.trackWorld.modelTrack(placeable)?.openEnds.length ?? 0,
       seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
       mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
@@ -10268,13 +10269,16 @@ export class Editor implements IEditor, IEditedWorld {
     for (let row = 0; row < seam.count; row++) {
       const pinsMet = seam.met[row] ?? 0;
       const pinPlaces = seam.places[row] ?? 0;
+      const endsJoined = seam.endsJoined[row] ?? 0;
       const endsMissed = seam.endsMissed[row] ?? 0;
-      if (pinsMet >= pinPlaces && endsMissed === 0) continue;
+      if (pinsMet >= pinPlaces && endsMissed === 0 && endsJoined === 0) continue;
       shortfalls.push({
         partner: this.placedViewOf(seam.owner[row] ?? 0),
         pinsMet,
         pinPlaces,
+        endsJoined,
         endsMissed,
+        missSource: seam.missPinned[row] === 1 ? "pinned" : "near",
         missAlongLdu: seam.missAlongLdu[row] ?? 0,
         missAsideLdu: seam.missAsideLdu[row] ?? 0,
         missPlates: seam.missPlates[row] ?? 0,
