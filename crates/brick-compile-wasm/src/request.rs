@@ -7,8 +7,10 @@ use brick_compile::kept_joints::KeptJoints;
 use brick_compile::layout_frames::Piece as LayoutPiece;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::colors::{parse_hex_rgb, ColourTable, ColourValue};
+use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
 use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
 use brick_ldraw::Lod;
+use brick_math::affine::Affine;
 use brick_solid::cover::CoverShard;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,65 @@ pub struct Envelope {
     pub segments: HashMap<String, Range>,
     pub library: Option<LibraryDelta>,
     pub records: Option<RecordDelta>,
+    #[serde(default, rename = "flexibleDonors")]
+    pub flexible_donors: Option<FlexibleDonorsInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlexibleDonorsInput {
+    pub donors: Vec<FlexibleDonorInput>,
+    pub fallback_primitives: Vec<String>,
+    pub private_donor_prefixes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlexibleDonorInput {
+    pub donor: String,
+    pub pieces: Vec<DonorPieceInput>,
+    pub donor_y: [f64; 2],
+    pub provenance: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct DonorPieceInput {
+    pub part: String,
+    pub placement: [f64; 12],
+    pub inverted: bool,
+}
+
+const VERIFIED: &str = "verified";
+
+impl FlexibleDonorsInput {
+    pub fn table(&self) -> FlexibleDonors {
+        FlexibleDonors {
+            donors: self
+                .donors
+                .iter()
+                .map(|donor| FlexibleDonor {
+                    donor: donor.donor.clone(),
+                    pieces: donor
+                        .pieces
+                        .iter()
+                        .map(|piece| DonorPiece {
+                            part: piece.part.clone(),
+                            placement: Affine { m: piece.placement },
+                            inverted: piece.inverted,
+                        })
+                        .collect(),
+                    donor_from: donor.donor_y[0],
+                    donor_to: donor.donor_y[1],
+                    provenance: donor.provenance.clone(),
+                    unverified: donor.status != VERIFIED,
+                })
+                .collect(),
+            fallback_primitives: self.fallback_primitives.clone(),
+            private_donor_prefixes: self.private_donor_prefixes.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
