@@ -95,6 +95,7 @@ export interface PlacementHost<Group> {
   unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
   trackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null;
+  trackEnds(placeable: Placeable): number;
   seam(
     connected: Connected,
     pose: LatticePose,
@@ -140,6 +141,12 @@ const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0, turnRot: 0 };
 const NO_SEAM_SHORTFALLS: ReadonlyArray<SeamShortfall> = [];
 const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
+
+function seamJoined(seam: ReadonlyArray<SeamShortfall>): number {
+  let joined = 0;
+  for (let k = 0; k < seam.length; k++) joined += seam[k]?.endsJoined ?? 0;
+  return joined;
+}
 
 function withheldOf(subject: PlacementSubject): ReadonlySet<number> {
   return subject.kind === "group" ? subject.withheld : NOTHING_WITHHELD;
@@ -679,8 +686,8 @@ export class PlacementQuery<Group> {
       assistNeighbourhood: this.host.neighbourhood(),
       settled,
       turnSettled: settled,
-      trackEnds: 0,
-      trackJoins: 0,
+      trackEnds: seam.length > 0 ? this.host.trackEnds(subject.placeable) : 0,
+      trackJoins: seamJoined(seam),
       ...(seam.length > 0 ? { seam } : null),
     };
     this.shownReason = null;
