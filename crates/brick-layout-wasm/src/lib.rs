@@ -11,6 +11,7 @@ mod excuse_cases;
 mod faces;
 mod lattice;
 mod mate;
+mod model_connectors;
 #[cfg(feature = "track")]
 mod network;
 mod rest;

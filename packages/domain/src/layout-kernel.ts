@@ -19,7 +19,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 55;
+export const LAYOUT_PROTOCOL = 56;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -167,6 +167,8 @@ const BAD_SEARCH_WINDOW = -174;
 const BAD_SEARCH_STAGING = -175;
 const SEARCH_IDLE = -176;
 const SEARCH_MEMO_FULL = -177;
+const BAD_TABLE_STAGING = -180;
+const TABLE_REFUSED = -181;
 const SEARCH_ANSWER_WORDS = 21;
 const SEARCH_AIM_WORDS = 37;
 const SEARCH_PINS_AT = 21;
@@ -793,6 +795,7 @@ export interface LayoutExports {
   readonly brr_layout_plugin_id: Call;
   readonly brr_layout_plugin_format: Call;
   readonly brr_layout_shapes: Call;
+  readonly brr_layout_model_table: Call;
   readonly brr_layout_out: Call;
   readonly brr_layout_part_load: Call;
   readonly brr_layout_part_unload: Call;
@@ -970,6 +973,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_plugin_id",
   "brr_layout_plugin_format",
   "brr_layout_shapes",
+  "brr_layout_model_table",
   "brr_layout_out",
   "brr_layout_part_load",
   "brr_layout_part_unload",
@@ -1171,6 +1175,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_plugin_id: take("brr_layout_plugin_id"),
     brr_layout_plugin_format: take("brr_layout_plugin_format"),
     brr_layout_shapes: take("brr_layout_shapes"),
+    brr_layout_model_table: take("brr_layout_model_table"),
     brr_layout_out: take("brr_layout_out"),
     brr_layout_part_load: take("brr_layout_part_load"),
     brr_layout_part_unload: take("brr_layout_part_unload"),
@@ -1379,9 +1384,8 @@ function readTwinProfiles(shapes: KernelShapes, first: number, rows: Int32Array)
     const head = rows[at] ?? 0;
     const directionless = (head & 1) === 1;
     const role = (head & 2) !== 0 ? (head >>> 8) & 0xff : -1;
-    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 4) : 0;
     const family = directionless ? `${rows[at + 6] ?? 0}:${rows[at + 5] ?? 0}` : "";
-    shapes.twin(first + k, axes, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
+    shapes.twin(first + k, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
   }
 }
 
@@ -1414,7 +1418,20 @@ export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number)
   }
 }
 
-export function stagedShapeCounts(shapes: KernelShapes, first: number): StagedShapeCounts {
+export type StagedShapes = Pick<
+  KernelShapes,
+  | "count"
+  | "caps"
+  | "slides"
+  | "firstSection"
+  | "sectionCount"
+  | "groupName"
+  | "internedCode"
+  | "internedSize"
+  | "span"
+>;
+
+export function stagedShapeCounts(shapes: StagedShapes, first: number): StagedShapeCounts {
   let sections = 0;
   let groupUnits = 0;
   for (let s = first; s < shapes.count; s++) {
@@ -1429,7 +1446,7 @@ export function stagedShapeWords(counts: StagedShapeCounts): number {
 }
 
 export function stageShapes(
-  shapes: KernelShapes,
+  shapes: StagedShapes,
   first: number,
   counts: StagedShapeCounts,
   words: Uint32Array,
@@ -1456,6 +1473,263 @@ export function stageShapes(
       floats[float++] = shapes.span(section);
     }
   }
+}
+
+export interface KernelTablePart {
+  readonly count: number;
+  readonly shape: ArrayLike<number>;
+  readonly gender: ArrayLike<number>;
+  readonly axis: ArrayLike<number>;
+  readonly origin: ArrayLike<number>;
+  readonly originFree: ArrayLike<number>;
+  readonly axisFree: ArrayLike<number>;
+  readonly piece: ArrayLike<number>;
+}
+
+export interface KernelTableInstances {
+  readonly count: number;
+  readonly partIndex: ArrayLike<number>;
+  readonly matrices: Float64Array;
+  readonly submodels?: {
+    readonly count: number;
+    readonly parent: ArrayLike<number>;
+    readonly matrices: Float64Array;
+    readonly ofPart: ArrayLike<number>;
+  };
+}
+
+export interface StagedModelTable {
+  readonly words: Uint32Array;
+  readonly floats: Float64Array;
+  readonly shapes: StagedShapeCounts;
+  readonly parts: number;
+  readonly faces: number;
+  readonly instances: number;
+  readonly submodels: number;
+}
+
+export interface KernelModelTable {
+  readonly count: number;
+  readonly instance: Uint32Array;
+  readonly connector: Uint32Array;
+  readonly axis: Int8Array;
+  readonly origin: Int32Array;
+  readonly instanceStart: Int32Array;
+  readonly clipRow: Uint32Array;
+  readonly clipFrom: Int32Array;
+  readonly clipTo: Int32Array;
+  readonly clipCloses: Uint8Array;
+  readonly maleInstance: Uint32Array;
+  readonly femaleInstance: Uint32Array;
+  readonly maleConnector: Uint32Array;
+  readonly femaleConnector: Uint32Array;
+  readonly matePass: Uint8Array;
+  readonly mateAxis: Int8Array;
+  readonly mateOffset: Int32Array;
+  readonly offLattice: number;
+  readonly instancesWithoutConnectors: number;
+}
+
+export const MODEL_TABLE_CLIP_TO_END = 0x7fffffff;
+const TABLE_FACE_WORDS = 7;
+const TABLE_FACE_FLOATS = 6;
+const TABLE_HEADER_WORDS = 5;
+const TABLE_ROW_WORDS = 6;
+const TABLE_CLIP_WORDS = 4;
+const TABLE_MATE_WORDS = 7;
+const TABLE_TRANSFORM_FLOATS = 12;
+const NO_TABLE_PART = 0xffffffff;
+
+function listedShapes(shapes: KernelShapes, ids: ReadonlyArray<number>): StagedShapes {
+  const id = (s: number): number => ids[s] ?? 0;
+  return {
+    count: ids.length,
+    caps: (s) => shapes.caps(id(s)),
+    slides: (s) => shapes.slides(id(s)),
+    firstSection: (s) => shapes.firstSection(id(s)),
+    sectionCount: (s) => shapes.sectionCount(id(s)),
+    groupName: (s) => shapes.groupName(id(s)),
+    internedCode: (section) => shapes.internedCode(section),
+    internedSize: (section) => shapes.internedSize(section),
+    span: (section) => shapes.span(section),
+  };
+}
+
+export function stageModelTable(
+  parts: ReadonlyArray<KernelTablePart | null>,
+  instances: KernelTableInstances,
+  shapes: KernelShapes,
+): StagedModelTable {
+  const slots = new Map<number, number>();
+  const staged: KernelTablePart[] = [];
+  const shapeSlots = new Map<number, number>();
+  let faces = 0;
+  for (let i = 0; i < instances.count; i++) {
+    const index = instances.partIndex[i] ?? -1;
+    const part = parts[index];
+    if (part === undefined) {
+      throw new RangeError(`instance ${i} names part ${index}, outside the table`);
+    }
+    if (part === null || slots.has(index)) continue;
+    slots.set(index, staged.length);
+    staged.push(part);
+    faces += part.count;
+    for (let c = 0; c < part.count; c++) {
+      const shape = part.shape[c] ?? 0;
+      if (!shapeSlots.has(shape)) shapeSlots.set(shape, shapeSlots.size);
+    }
+  }
+  const matrixFloats = instances.count * TABLE_TRANSFORM_FLOATS;
+  if (instances.matrices.length < matrixFloats) {
+    throw new RangeError(
+      `${instances.count} instances need ${TABLE_TRANSFORM_FLOATS} matrix doubles each`,
+    );
+  }
+  const nested = instances.submodels?.count ? instances.submodels : null;
+  const submodels = nested?.count ?? 0;
+  if (nested && nested.matrices.length < submodels * TABLE_TRANSFORM_FLOATS) {
+    throw new RangeError(
+      `${submodels} sub-model instances need ${TABLE_TRANSFORM_FLOATS} matrix doubles each`,
+    );
+  }
+  const listed = listedShapes(shapes, [...shapeSlots.keys()]);
+  const counts = stagedShapeCounts(listed, 0);
+  const shapeWords = stagedShapeWords(counts);
+  const words = new Uint32Array(
+    shapeWords +
+      staged.length +
+      1 +
+      faces * TABLE_FACE_WORDS +
+      instances.count +
+      submodels +
+      (nested ? instances.count : 0),
+  );
+  const ints = new Int32Array(words.buffer);
+  const floats = new Float64Array(
+    counts.sections * STAGED_SECTION_FLOATS +
+      faces * TABLE_FACE_FLOATS +
+      matrixFloats +
+      submodels * TABLE_TRANSFORM_FLOATS,
+  );
+  stageShapes(listed, 0, counts, words, 0, floats, 0);
+  let w = shapeWords;
+  let f = counts.sections * STAGED_SECTION_FLOATS;
+  let start = 0;
+  for (const part of staged) {
+    words[w++] = start;
+    start += part.count;
+  }
+  words[w++] = start;
+  for (const part of staged) {
+    for (let c = 0; c < part.count; c++) {
+      words[w++] = shapeSlots.get(part.shape[c] ?? 0) ?? 0;
+      words[w++] = part.gender[c] ?? 0;
+      ints[w++] = part.axis[c] ?? FREE_AXIS;
+      for (let k = 0; k < ORIGIN_INTS; k++) ints[w++] = part.origin[c * ORIGIN_INTS + k] ?? 0;
+      words[w++] = part.piece[c] ?? 0;
+      for (let k = 0; k < ORIGIN_INTS; k++) floats[f++] = part.originFree[c * ORIGIN_INTS + k] ?? 0;
+      for (let k = 0; k < ORIGIN_INTS; k++) floats[f++] = part.axisFree[c * ORIGIN_INTS + k] ?? 0;
+    }
+  }
+  for (let i = 0; i < instances.count; i++) {
+    words[w++] = slots.get(instances.partIndex[i] ?? -1) ?? NO_TABLE_PART;
+  }
+  floats.set(instances.matrices.subarray(0, matrixFloats), f);
+  if (nested) {
+    for (let n = 0; n < submodels; n++) ints[w++] = nested.parent[n] ?? 0;
+    for (let i = 0; i < instances.count; i++) ints[w++] = nested.ofPart[i] ?? 0;
+    floats.set(nested.matrices.subarray(0, submodels * TABLE_TRANSFORM_FLOATS), f + matrixFloats);
+  }
+  return {
+    words,
+    floats,
+    shapes: counts,
+    parts: staged.length,
+    faces,
+    instances: instances.count,
+    submodels,
+  };
+}
+
+function modelTableWords(out: Uint32Array, at: number, instances: number): number {
+  const rows = out[at] ?? 0;
+  const clips = out[at + 1] ?? 0;
+  const mates = out[at + 2] ?? 0;
+  return (
+    TABLE_HEADER_WORDS +
+    rows * TABLE_ROW_WORDS +
+    instances +
+    1 +
+    clips * TABLE_CLIP_WORDS +
+    mates * TABLE_MATE_WORDS
+  );
+}
+
+export function readModelTable(out: Uint32Array, instances: number): KernelModelTable {
+  const ints = new Int32Array(out.buffer, out.byteOffset, out.length);
+  const count = out[0] ?? 0;
+  const clips = out[1] ?? 0;
+  const mates = out[2] ?? 0;
+  const instance = new Uint32Array(count);
+  const connector = new Uint32Array(count);
+  const axis = new Int8Array(count);
+  const origin = new Int32Array(count * ORIGIN_INTS);
+  let w = TABLE_HEADER_WORDS;
+  for (let r = 0; r < count; r++) {
+    instance[r] = out[w++] ?? 0;
+    connector[r] = out[w++] ?? 0;
+    axis[r] = ints[w++] ?? FREE_AXIS;
+    for (let k = 0; k < ORIGIN_INTS; k++) origin[r * ORIGIN_INTS + k] = ints[w++] ?? 0;
+  }
+  const instanceStart = Int32Array.from(ints.subarray(w, w + instances + 1));
+  w += instances + 1;
+  const clipRow = new Uint32Array(clips);
+  const clipFrom = new Int32Array(clips);
+  const clipTo = new Int32Array(clips);
+  const clipCloses = new Uint8Array(clips);
+  for (let k = 0; k < clips; k++) {
+    clipRow[k] = out[w++] ?? 0;
+    clipFrom[k] = ints[w++] ?? 0;
+    clipTo[k] = ints[w++] ?? 0;
+    clipCloses[k] = out[w++] ?? 0;
+  }
+  const maleInstance = new Uint32Array(mates);
+  const femaleInstance = new Uint32Array(mates);
+  const maleConnector = new Uint32Array(mates);
+  const femaleConnector = new Uint32Array(mates);
+  const matePass = new Uint8Array(mates);
+  const mateAxis = new Int8Array(mates);
+  const mateOffset = new Int32Array(mates);
+  for (let k = 0; k < mates; k++) {
+    maleInstance[k] = out[w++] ?? 0;
+    femaleInstance[k] = out[w++] ?? 0;
+    maleConnector[k] = out[w++] ?? 0;
+    femaleConnector[k] = out[w++] ?? 0;
+    matePass[k] = out[w++] ?? 0;
+    mateAxis[k] = ints[w++] ?? FREE_AXIS;
+    mateOffset[k] = ints[w++] ?? 0;
+  }
+  return {
+    count,
+    instance,
+    connector,
+    axis,
+    origin,
+    instanceStart,
+    clipRow,
+    clipFrom,
+    clipTo,
+    clipCloses,
+    maleInstance,
+    femaleInstance,
+    maleConnector,
+    femaleConnector,
+    matePass,
+    mateAxis,
+    mateOffset,
+    offLattice: out[3] ?? 0,
+    instancesWithoutConnectors: out[4] ?? 0,
+  };
 }
 
 export type PartLoad =
@@ -2317,6 +2591,26 @@ export class LayoutKernel {
     if (status === REFUSED)
       return { kind: "refused", code: this.exports.brr_layout_detail() >>> 0 };
     throw this.failure(status);
+  }
+
+  modelTable(staged: StagedModelTable): Uint32Array {
+    const wordsAt = this.reserveWords(staged.words.length);
+    const floatsAt = this.stageFloats(staged.floats.length);
+    this.wordView.set(staged.words, wordsAt);
+    this.floatView.set(staged.floats, floatsAt);
+    const status = this.exports.brr_layout_model_table(
+      staged.shapes.shapes,
+      staged.shapes.sections,
+      staged.shapes.groupUnits,
+      staged.parts,
+      staged.faces,
+      staged.instances,
+      staged.submodels,
+    );
+    if (status < 0) throw this.failure(status);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    return words.slice(at, at + modelTableWords(words, at, staged.instances));
   }
 
   mirror(shapes: KernelShapes): void {
@@ -5704,6 +5998,14 @@ export class LayoutKernel {
         return new Error("the placement search was advanced with no walk aimed");
       case SEARCH_MEMO_FULL:
         return new RangeError("the placement search walked more poses than its memo holds");
+      case BAD_TABLE_STAGING:
+        return new RangeError(
+          `the layout module could not read the staged model parts (detail ${this.exports.brr_layout_detail()})`,
+        );
+      case TABLE_REFUSED:
+        return new RangeError(
+          `the layout module refused the staged model's parts or sub-models (detail ${this.exports.brr_layout_detail()})`,
+        );
       default:
         return new Error(`the layout module answered ${status}`);
     }
