@@ -275,6 +275,10 @@ class BaseplateWorld implements IEditedWorld {
     return false;
   }
 
+  gatherPartMeshes(): () => void {
+    return () => undefined;
+  }
+
   async load(
     { shards, groups }: StoredContents,
     _worldName: string,
@@ -3226,6 +3230,74 @@ function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
     request.addEventListener("error", () => reject(request.error));
   });
 }
+
+class MeshGatheringWorld extends BaseplateWorld {
+  readonly steps: string[] = [];
+  refused: ReadonlyArray<Issue> = [];
+
+  constructor(private readonly shown: () => string) {
+    super();
+  }
+
+  override gatherPartMeshes(): () => void {
+    this.steps.push("gathering");
+    return () => this.steps.push(`chosen with ${this.shown()}`);
+  }
+
+  override async load(
+    stored: StoredContents,
+    worldName: string,
+    leaveOpenWorld: () => Promise<void>,
+  ): Promise<ReadonlyArray<Issue>> {
+    const issues = await super.load(stored, worldName, () => {
+      this.steps.push("leaving the open world");
+      return leaveOpenWorld();
+    });
+    this.steps.push("placed");
+    return [...issues, ...this.refused];
+  }
+}
+
+it("gathers the part meshes a world asks for from when the open world is left until its stored view is back and it is the open world, and ends the gathering when the world can't be opened", async () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+  const repository = new FailingSaveRepository();
+  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  const session = container.get(WORLD_SESSION);
+  const camera = container.get(EDITOR_CAMERA);
+  const edited = new MeshGatheringWorld(
+    () => `${session.view().world?.name} open ${camera.savedView().distance} away`,
+  );
+  await session.start(edited, "test");
+  const far = repository.seed({
+    name: "Far",
+    bundleVersion: "test",
+    view: { targetX: 640, targetY: 0, targetZ: 640, distance: 2600, yaw: 1, pitch: 0.75 },
+    disclaimer: "disclaimer",
+    ...DEFAULT_WORLD_DOCUMENT,
+  });
+  const unopened = repository.seed({
+    name: "Unopened",
+    bundleVersion: "test",
+    view: { targetX: 0, targetY: 0, targetZ: 0, distance: 900, yaw: 1, pitch: 0.75 },
+    disclaimer: "disclaimer",
+    ...DEFAULT_WORLD_DOCUMENT,
+  });
+  edited.steps.length = 0;
+
+  expect(await session.openWorld(far.id)).toBe(true);
+  const opened = [...edited.steps];
+  edited.steps.length = 0;
+  edited.refused = [{ path: "shards", message: "can't be placed in this test" }];
+  expect(await session.openWorld(unopened.id)).toBe(false);
+
+  expect({ opened, refused: edited.steps }).toEqual({
+    opened: ["leaving the open world", "gathering", "placed", "chosen with Far open 2600 away"],
+    refused: ["leaving the open world", "gathering", "placed", "chosen with Far open 2600 away"],
+  });
+});
 
 describe("camera saving", () => {
   afterEach(() => {

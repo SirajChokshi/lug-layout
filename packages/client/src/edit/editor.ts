@@ -18042,6 +18042,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.olderNumbers;
   }
 
+  gatherPartMeshes(): () => void {
+    return this.catalog.gatherPartMeshes();
+  }
+
   private trainVehicle(
     { ref, color }: { readonly ref: string; readonly color: number },
     path: string,

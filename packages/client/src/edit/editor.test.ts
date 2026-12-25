@@ -632,6 +632,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
     this.loader.setPartMeshPriority(lod, file, priority);
   }
 
+  gatherPartMeshes(): () => void {
+    return this.loader.gatherPartMeshes();
+  }
+
   loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
     return this.loader.loadFarModelMesh(name, priority);
   }

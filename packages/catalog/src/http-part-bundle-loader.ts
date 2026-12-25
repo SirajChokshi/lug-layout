@@ -441,6 +441,13 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     this.meshPacks.get(lod)?.setPriority(file, priority);
   }
 
+  gatherPartMeshes(): () => void {
+    const gathered = [...this.meshPacks.values()].map((packs) => packs.gather());
+    return () => {
+      for (const choose of gathered) choose();
+    };
+  }
+
   async loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
     const index = await this.loadIndex(FAR_LOD);
     const farMesh = index.models.find((model) => model.name === name)?.farMesh;

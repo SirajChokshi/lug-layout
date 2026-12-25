@@ -342,6 +342,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   refusedConnectorRead(placeable: Placeable): Promise<string | null>;
   partSolids(): IPartSolids;
   loadPartSolids(partIndices: ReadonlySet<number>): Promise<void>;
+  gatherPartMeshes(): () => void;
 }
 
 interface CatalogSlot {
@@ -1813,6 +1814,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   async loadPartSolids(partIndices: ReadonlySet<number>): Promise<void> {
     await this.meshes?.whenLoadedFirst(partIndices);
+  }
+
+  gatherPartMeshes(): () => void {
+    return this.loader.gatherPartMeshes();
   }
 
   async rollingStock(): Promise<ReadonlyArray<PlayModel>> {

@@ -139,6 +139,10 @@ export class WithFixtureModels implements IPartBundleLoader {
     this.shipped.setPartMeshPriority(lod, file, priority);
   }
 
+  gatherPartMeshes(): () => void {
+    return this.shipped.gatherPartMeshes();
+  }
+
   loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
     return this.from(name).loadFarModelMesh(name, priority);
   }

@@ -274,6 +274,8 @@ class WorldGone extends Error {
 
 const NOT_WATCHING = (): void => undefined;
 
+const NO_MESHES_GATHERED = (): void => undefined;
+
 const WATCHED_CHECKS = 3;
 
 const OPEN_IN_ANOTHER_TAB = "this world is open in another tab";
@@ -468,6 +470,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     leaveOpenWorld: () => Promise<void>,
   ): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
+  gatherPartMeshes(): () => void;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   addArrived(worldName: string): Promise<ReadonlyArray<Issue>>;
   addImportedModel(
@@ -2161,10 +2164,11 @@ export class WorldSession implements IWorldSession {
       document: DEFAULT_WORLD_DOCUMENT,
       underlay: null,
     };
-    await this.loadEditedWorld(current.name, NOTHING_STORED, "opened");
-    this.restoreView(null);
-    this.finishOpen(current, [], null, NOTHING_STORED.plans, null);
-    this.setWorldView(current, { placements: 0, shards: 0, save: "off" });
+    await this.loadEditedWorld(current.name, NOTHING_STORED, "opened", () => {
+      this.restoreView(null);
+      this.finishOpen(current, [], null, NOTHING_STORED.plans, null);
+      this.setWorldView(current, { placements: 0, shards: 0, save: "off" });
+    });
     this.update({ storageError: reason, worlds: [] });
   }
 
@@ -2440,11 +2444,12 @@ export class WorldSession implements IWorldSession {
         document: DEFAULT_WORLD_DOCUMENT,
         underlay: null,
       };
-      await this.loadEditedWorld(name, NOTHING_STORED, "opened");
-      this.keptModels = new Set();
-      this.restoreView(null);
-      this.finishOpen(current, [], null, NOTHING_STORED.plans, next);
-      this.setWorldView(current, { placements: 0, shards: 0, save: "saved" });
+      await this.loadEditedWorld(name, NOTHING_STORED, "opened", () => {
+        this.keptModels = new Set();
+        this.restoreView(null);
+        this.finishOpen(current, [], null, NOTHING_STORED.plans, next);
+        this.setWorldView(current, { placements: 0, shards: 0, save: "saved" });
+      });
     });
   }
 
@@ -2472,19 +2477,29 @@ export class WorldSession implements IWorldSession {
     name: string,
     stored: StoredContents,
     opening: WorldOpening,
+    show: () => void,
   ): Promise<void> {
     const unkept = unkeptTagIssues(stored.shards);
     if (unkept.length > 0) throw new Error(`world "${name}" can't be opened: ${issueText(unkept)}`);
     const edited = this.editedWorld();
-    const issues = await (opening === "opened"
-      ? edited.load(stored, name, () => this.storeLateEdits(name))
-      : edited.reload(stored));
-    if (issues.length > 0) {
-      throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
+    let chooseMeshes = NO_MESHES_GATHERED;
+    try {
+      const issues = await (opening === "opened"
+        ? edited.load(stored, name, async () => {
+            await this.storeLateEdits(name);
+            chooseMeshes = edited.gatherPartMeshes();
+          })
+        : edited.reload(stored));
+      if (issues.length > 0) {
+        throw new Error(`world "${name}" can't be opened: ${issueText(issues)}`);
+      }
+      this.layers.reset(openedLayers(stored.document));
+      this.roster.restore(stored.document.contributors ?? []);
+      this.ungrouped = [];
+      show();
+    } finally {
+      chooseMeshes();
     }
-    this.layers.reset(openedLayers(stored.document));
-    this.roster.restore(stored.document.contributors ?? []);
-    this.ungrouped = [];
   }
 
   private async loadShards(
@@ -2497,23 +2512,24 @@ export class WorldSession implements IWorldSession {
     underlay: WorldUnderlay | null,
   ): Promise<void> {
     const { manifest, notes } = stored;
-    await this.loadEditedWorld(manifest.name, contents, opening);
-    const opened: OpenWorld = {
-      id,
-      name: manifest.name,
-      pinnedBundleVersion: manifest.bundleVersion,
-      openMs: performance.now() - started,
-      document: documentTables(worldDocument(manifest)),
-      underlay,
-    };
-    this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
-    if (opening === "opened") this.restoreView(manifest.view);
-    this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
-    this.setWorldView(opened, {
-      placements: manifest.placements + rollingStockCount(manifest.consists),
-      track: manifest.track,
-      shards: manifest.shards.length,
-      save: id === null ? "off" : "saved",
+    await this.loadEditedWorld(manifest.name, contents, opening, () => {
+      const opened: OpenWorld = {
+        id,
+        name: manifest.name,
+        pinnedBundleVersion: manifest.bundleVersion,
+        openMs: performance.now() - started,
+        document: documentTables(worldDocument(manifest)),
+        underlay,
+      };
+      this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
+      if (opening === "opened") this.restoreView(manifest.view);
+      this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
+      this.setWorldView(opened, {
+        placements: manifest.placements + rollingStockCount(manifest.consists),
+        track: manifest.track,
+        shards: manifest.shards.length,
+        save: id === null ? "off" : "saved",
+      });
     });
     if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
       this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
