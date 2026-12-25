@@ -16,6 +16,7 @@ use brick_solid::lattice::{AxisPose, LatticeReceptor};
 use serde_json::json;
 
 const COLOUR: u32 = 4;
+const PARTS_A_BAKER: usize = 256;
 
 struct Args {
     ldraw: PathBuf,
@@ -110,18 +111,20 @@ fn shard(
     parts: &[&str],
 ) -> Result<Vec<String>, String> {
     let library = DirectoryLibrary::new(&args.ldraw)?;
-    let mut baker = ModelBaker::new(
-        &library,
-        inputs.stud_primitives.clone(),
-        inputs.unofficial_allowlist.clone(),
-        inputs.colours.clone(),
-        inputs.table_depth,
-    )
-    .map_err(|e| e.to_string())?;
     let mut refused = Vec::new();
-    for part in parts {
-        if !stands(&mut baker, records, part)? {
-            refused.push((*part).to_string());
+    for batch in parts.chunks(PARTS_A_BAKER) {
+        let mut baker = ModelBaker::new(
+            &library,
+            inputs.stud_primitives.clone(),
+            inputs.unofficial_allowlist.clone(),
+            inputs.colours.clone(),
+            inputs.table_depth,
+        )
+        .map_err(|e| e.to_string())?;
+        for part in batch {
+            if !stands(&mut baker, records, part)? {
+                refused.push((*part).to_string());
+            }
         }
     }
     Ok(refused)
