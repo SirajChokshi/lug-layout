@@ -37,16 +37,6 @@ function pinnedCount(slots: ReadonlyArray<HotbarSlot>): number {
   return slots.filter((slot) => slot.pinned).length;
 }
 
-function leastRecentUnpinned(slots: ReadonlyArray<HotbarSlot>): number {
-  let oldest = -1;
-  for (let slot = 0; slot < slots.length; slot++) {
-    const candidate = slots[slot];
-    if (!candidate || candidate.pinned) continue;
-    if (oldest < 0 || candidate.lastUsed < (slots[oldest]?.lastUsed ?? 0)) oldest = slot;
-  }
-  return oldest;
-}
-
 function recentCount(slots: ReadonlyArray<HotbarSlot>): number {
   return slots.length - pinnedCount(slots);
 }
@@ -54,21 +44,6 @@ function recentCount(slots: ReadonlyArray<HotbarSlot>): number {
 function lastPinned(slots: ReadonlyArray<HotbarSlot>): number {
   for (let slot = slots.length - 1; slot >= 0; slot--) if (slots[slot]?.pinned) return slot;
   return -1;
-}
-
-function withoutLeastRecent(slots: ReadonlyArray<HotbarSlot>): ReadonlyArray<HotbarSlot> {
-  const oldest = leastRecentUnpinned(slots);
-  if (oldest < 0) return slots;
-  const kept = [...slots];
-  const tail = kept.length - 1;
-  if (oldest <= lastPinned(kept) && tail > lastPinned(kept)) {
-    const donor = kept[tail];
-    if (donor) kept[oldest] = donor;
-    kept.pop();
-    return kept;
-  }
-  kept.splice(oldest, 1);
-  return kept;
 }
 
 function withinLimits(hotbar: Hotbar): Hotbar {
@@ -79,7 +54,9 @@ function withinLimits(hotbar: Hotbar): Hotbar {
     pinned++;
     return pinned <= PINNED_SLOTS ? slot : { ...slot, pinned: false };
   });
-  while (recentCount(slots) > RECENT_SLOTS) slots = withoutLeastRecent(slots);
+  while (recentCount(slots) > RECENT_SLOTS) {
+    slots = withoutSlot(slots, leastRecentUnpinnedWhere(slots, ALL_PRESENT));
+  }
   return { slots, clock: hotbar.clock };
 }
 
@@ -134,7 +111,6 @@ export function hotbarWithPresent(hotbar: Hotbar, use: HotbarUse, present: SlotP
   const shownRecents = slots.filter((slot) => !slot.pinned && present(slot)).length;
   if (shownRecents >= RECENT_SLOTS) {
     const oldest = leastRecentUnpinnedWhere(slots, present);
-    if (oldest < 0) return hotbar;
     slots[oldest] = used;
     return { slots, clock };
   }
@@ -281,6 +257,7 @@ export class LocalStorageHotbarStore implements IHotbarStore {
 export interface IHotbar {
   subscribe(listener: () => void): () => void;
   snapshot(): Hotbar;
+  kept(): Hotbar;
   pick(slot: number): void;
   togglePin(slot: number): void;
 }
@@ -317,6 +294,10 @@ export class HotbarService implements IHotbar {
 
   snapshot(): Hotbar {
     return this.shown;
+  }
+
+  kept(): Hotbar {
+    return this.hotbar;
   }
 
   pick(slot: number): void {

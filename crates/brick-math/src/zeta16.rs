@@ -4,6 +4,8 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use std::ops::{Add, Neg, Sub};
 use std::rc::Rc;
 
+use num_bigint::{BigInt, Sign};
+
 use crate::trig::{cos, sin};
 
 pub const ORDER: i64 = 16;
@@ -94,6 +96,66 @@ pub fn conjugate(value: &Zeta16) -> Zeta16 {
 
 pub fn unit(steps: i64) -> Zeta16 {
     rotate(&ONE, steps)
+}
+
+pub type WideZeta16 = [BigInt; COEFFICIENTS];
+
+pub fn wide(value: &Zeta16) -> WideZeta16 {
+    std::array::from_fn(|k| BigInt::from(value[k]))
+}
+
+pub fn wide_plane(x: BigInt, z: BigInt) -> WideZeta16 {
+    let mut out = wide(&ZERO);
+    out[0] = x;
+    out[COEFFICIENTS / 2] = z;
+    out
+}
+
+pub fn wide_add(a: &WideZeta16, b: &WideZeta16) -> WideZeta16 {
+    std::array::from_fn(|k| &a[k] + &b[k])
+}
+
+pub fn wide_subtract(a: &WideZeta16, b: &WideZeta16) -> WideZeta16 {
+    std::array::from_fn(|k| &a[k] - &b[k])
+}
+
+pub fn wide_scale(value: &WideZeta16, factor: &BigInt) -> WideZeta16 {
+    std::array::from_fn(|k| &value[k] * factor)
+}
+
+pub fn wide_rotate(value: &WideZeta16, steps: i64) -> WideZeta16 {
+    let order = COEFFICIENTS as i64;
+    let turns = normalize_heading(steps);
+    std::array::from_fn(|power| {
+        let source = (power as i64 - turns).rem_euclid(2 * order);
+        if source < order {
+            value[source as usize].clone()
+        } else {
+            -&value[(source - order) as usize]
+        }
+    })
+}
+
+pub fn wide_conjugate(value: &WideZeta16) -> WideZeta16 {
+    std::array::from_fn(|power| {
+        if power == 0 {
+            value[0].clone()
+        } else {
+            -&value[COEFFICIENTS - power]
+        }
+    })
+}
+
+pub fn wide_multiply(a: &WideZeta16, b: &WideZeta16) -> WideZeta16 {
+    let mut out = wide(&ZERO);
+    for (power, coefficient) in a.iter().enumerate() {
+        if coefficient.sign() == Sign::NoSign {
+            continue;
+        }
+        let turned = wide_rotate(&wide_scale(b, coefficient), power as i64);
+        out = wide_add(&out, &turned);
+    }
+    out
 }
 
 fn eighth_turn() -> (f64, f64) {
