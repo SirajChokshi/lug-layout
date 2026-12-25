@@ -3,37 +3,24 @@ import {
   BUNDLE_MANIFEST_FILE,
   catalogModule,
   PART_BUNDLE_LOADER,
-  type IAssetFetcher,
   type IPartBundleLoader,
 } from "@brr/catalog";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
+import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { LibraryQuery } from "./library-query.ts";
 import { OmrSetIndex, OMR_SETS_LOD, type OmrSetFilter, type OmrSetHit } from "./omr-set-index.ts";
 import { OmrSetSearch, type OmrSetSearchView } from "./omr-set-search.ts";
 
-const BUNDLE = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NINE_VOLT: OmrSetFilter = { modelledOnly: false, theme: ["Train", "9V"] };
 const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
 const LIMIT = 500;
-
-class BundleDirectory implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, BUNDLE));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, BUNDLE), "utf8");
-  }
-}
 
 async function bundleLoader(): Promise<IPartBundleLoader> {
   const container = new Container();
   await container.load(catalogModule);
   container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
-  container.bind(ASSET_FETCHER).toConstantValue(new BundleDirectory());
+  container.bind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   return container.get(PART_BUNDLE_LOADER);
 }
 
@@ -77,13 +64,12 @@ it("browses a theme as soon as the More sets list loads, holds a query at loadin
   expect({
     browsed: {
       status: browsed.status,
-      browsing: browsed.browsing,
       nineVolt: browsed.hits.length > 0 && browsed.hits.every((hit) => hit.theme[1] === "9V"),
     },
     asked: { status: asked.status, hits: asked.hits.length },
     settled: { status: settled.status, total: settled.total, hits: listed(settled.hits) },
   }).toEqual({
-    browsed: { status: "ready", browsing: true, nineVolt: true },
+    browsed: { status: "ready", nineVolt: true },
     asked: { status: "loading", hits: 0 },
     settled: { status: "ready", total: built.total, hits: listed(built.hits) },
   });

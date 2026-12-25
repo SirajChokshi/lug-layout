@@ -776,8 +776,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     await this.layout.install();
     this.lod = index.lod;
     this.bundleColors = index.colors;
-    const colorSource = { colors: index.colors, parts: [] };
-    const colors = new ColorTable(colorSource);
+    const colors = new ColorTable({ colors: index.colors, parts: [] });
     for (const color of index.colors) colors.indexOfCode(color.code);
     this.colorTable = colors;
     const [studPrimitives, shapes] = await Promise.all([
@@ -1275,12 +1274,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private startImport(file: ImportedFile): StartedImport {
-    let announce: PlacementListener | null = null;
-    const placement = new Promise<PlacedImport>((resolve) => {
-      announce = resolve;
-    });
+    const { promise: placement, resolve } = Promise.withResolvers<PlacedImport>();
     const progress = new ImportProgressRelay();
-    const imported = this.importedResult(file, (placed) => announce?.(placed), progress.report);
+    const imported = this.importedResult(file, resolve, progress.report);
     return { placement, imported, progress };
   }
 
