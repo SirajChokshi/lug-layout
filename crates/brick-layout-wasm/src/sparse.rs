@@ -1,5 +1,7 @@
 use brick_layout::sparse::SparseError;
 
+use crate::state::POSE_OUT_OF_REACH;
+
 pub const SPARSE_UNKNOWN_PART: i32 = -51;
 pub const SPARSE_BAD_AXIS: i32 = -52;
 pub const SPARSE_BAD_INSTANCE: i32 = -53;
@@ -30,6 +32,10 @@ pub(crate) fn report(out: &mut Vec<u32>, error: SparseError) -> i32 {
         SparseError::BadInstanceStart(at) => {
             out.push(at);
             SPARSE_BAD_INSTANCE_START
+        }
+        SparseError::PoseOutOfReach(pose) => {
+            out.extend_from_slice(&[pose.x as u32, pose.z as u32]);
+            POSE_OUT_OF_REACH
         }
     }
 }

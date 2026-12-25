@@ -3,7 +3,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ids::PartKey;
 use crate::model_cache::{Counted, ModelCache};
 use crate::stud_lattice::MateClassTable;
-use crate::units::{CHUNK_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
+use crate::units::{
+    CHUNK_LDU, PLATE_SIXTEENTHS, REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS,
+};
 
 const CELL: i32 = STUD_SIXTEENTHS;
 const REGION: i32 = 8 * STUD_SIXTEENTHS;
@@ -30,6 +32,7 @@ pub enum SparseError {
     NothingToRemove([i32; 3]),
     MovedWhilePaused,
     BadInstanceStart(u32),
+    PoseOutOfReach(SparsePose),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +191,26 @@ fn lattice_key(pose: SparsePose) -> i32 {
         STUD_CENTRE - pose.x * SIXTEENTHS_PER_LDU,
         STUD_CENTRE - pose.z * SIXTEENTHS_PER_LDU,
     )
+}
+
+fn within_reach(pose: SparsePose) -> Result<(), SparseError> {
+    spanning_within_reach(pose, 0, 0)
+}
+
+fn spanning_within_reach(pose: SparsePose, cells: i32, plates: i32) -> Result<(), SparseError> {
+    let within = |centre: i32, per_unit: i32, span: i32, per_span: i32| {
+        let centre = i64::from(centre) * i64::from(per_unit);
+        let span = i64::from(span) * i64::from(per_span);
+        centre.abs() + span.abs() <= i64::from(REACH_SIXTEENTHS)
+    };
+    if within(pose.x, SIXTEENTHS_PER_LDU, cells, STUD_SIXTEENTHS)
+        && within(pose.z, SIXTEENTHS_PER_LDU, cells, STUD_SIXTEENTHS)
+        && within(pose.y_plates, PLATE_SIXTEENTHS, plates, PLATE_SIXTEENTHS)
+    {
+        Ok(())
+    } else {
+        Err(SparseError::PoseOutOfReach(pose))
+    }
 }
 
 fn is_lattice_stud(axis: u8, x: i32, z: i32) -> bool {
@@ -892,6 +915,7 @@ impl SparseFinder {
         pose: SparsePose,
         placing: &mut Vec<PlacedConnector>,
     ) -> Result<(), SparseError> {
+        within_reach(pose)?;
         let loaded = self
             .parts
             .get(&part)
@@ -1229,6 +1253,7 @@ impl SparseFinder {
         instance: u32,
         partner: PartnerFilter,
     ) -> Result<bool, SparseError> {
+        within_reach(pose)?;
         let turned = self.take_turned(part)?;
         let result = self.joins_part_with(&turned, pose, instance, partner);
         self.turned = Some((part, turned));
@@ -1242,6 +1267,7 @@ impl SparseFinder {
         except: Option<i32>,
         out: &mut Vec<SeamPair>,
     ) -> Result<(), SparseError> {
+        within_reach(pose)?;
         let turned = self.take_turned(part)?;
         self.seam_with(&turned, pose, except, out);
         self.turned = Some((part, turned));
@@ -1356,6 +1382,7 @@ impl SparseFinder {
         pose: SparsePose,
         out: Option<&mut Vec<MateRow>>,
     ) -> Result<u32, SparseError> {
+        within_reach(pose)?;
         let turned = self.take_turned(part)?;
         let n = self.mates_with(&turned, pose, out);
         self.turned = Some((part, turned));
@@ -1612,6 +1639,7 @@ impl SparseFinder {
         out: &mut Vec<[i32; 4]>,
     ) -> Result<bool, SparseError> {
         out.clear();
+        spanning_within_reach(window.pose, window.cells, window.plates)?;
         if progress.resumed && progress.revision != self.revision {
             return Err(SparseError::MovedWhilePaused);
         }
@@ -2228,5 +2256,102 @@ mod tests {
         assert!(!whole.is_empty());
         assert!(pauses > 4);
         assert_eq!(sliced, whole);
+    }
+
+    #[test]
+    fn a_pose_or_a_window_past_reach_is_refused_and_never_answered_as_the_near_pose_it_wraps_onto()
+    {
+        let reach = REACH_SIXTEENTHS / SIXTEENTHS_PER_LDU;
+        let wrap = 1 << 28;
+        let mut finder = finder();
+        finder.insert(HOLES, pose(10, 0), 7).unwrap();
+        assert_eq!(finder.count(PINS, pose(5, 0)), Ok(2));
+        let high = |y_plates: i32| SparsePose {
+            y_plates,
+            ..pose(5, 0)
+        };
+        let start = WalkProgress {
+            turn: 0,
+            cell: 0,
+            slot: NO_SLOT,
+            resumed: false,
+            revision: 0,
+        };
+        let window = |pose: SparsePose, cells: i32, plates: i32| SparseWindow {
+            pose,
+            cells,
+            plates,
+            turns: 4,
+        };
+        let mut rows = Vec::new();
+        let mut pairs = Vec::new();
+        let mut walked = Vec::new();
+        for far in [
+            pose(5 + wrap, 0),
+            pose(5, wrap),
+            pose(reach + 1, 0),
+            pose(0, -reach - 1),
+            pose(i32::MIN, 0),
+            high(REACH_SIXTEENTHS / PLATE_SIXTEENTHS + 1),
+            high(i32::MAX),
+        ] {
+            let refused = SparseError::PoseOutOfReach(far);
+            assert_eq!(finder.count(PINS, far), Err(refused));
+            assert_eq!(finder.mates(PINS, far, &mut rows), Err(refused));
+            assert_eq!(
+                finder.joins_part(PINS, far, 0, PartnerFilter::of(EVERY, EVERY)),
+                Err(refused)
+            );
+            assert_eq!(finder.seam(PINS, far, None, &mut pairs), Err(refused));
+            assert_eq!(finder.insert(PINS, far, 9), Err(refused));
+            assert_eq!(finder.remove(HOLES, far, 7), Err(refused));
+            assert_eq!(
+                finder.propose(
+                    PINS,
+                    window(far, 2, 1),
+                    true,
+                    &mut { start },
+                    None,
+                    &mut walked
+                ),
+                Err(refused)
+            );
+        }
+        assert_eq!(finder.count(PINS, pose(5, 0)), Ok(2));
+
+        for edge in [
+            pose(reach, 0),
+            pose(-reach, 0),
+            pose(0, reach),
+            pose(0, -reach),
+        ] {
+            assert_eq!(finder.count(PINS, edge), Ok(0), "{edge:?}");
+        }
+        let near_the_edge = pose(reach - 2 * STUD_SIXTEENTHS / SIXTEENTHS_PER_LDU, 0);
+        assert_eq!(
+            finder.propose(
+                PINS,
+                window(near_the_edge, 2, 1),
+                true,
+                &mut { start },
+                None,
+                &mut walked
+            ),
+            Ok(true)
+        );
+        for (cells, plates) in [(3, 1), (-3, 1), (i32::MAX, 1), (2, i32::MAX), (2, i32::MIN)] {
+            assert_eq!(
+                finder.propose(
+                    PINS,
+                    window(near_the_edge, cells, plates),
+                    true,
+                    &mut { start },
+                    None,
+                    &mut walked
+                ),
+                Err(SparseError::PoseOutOfReach(near_the_edge)),
+                "{cells} cells, {plates} plates"
+            );
+        }
     }
 }
