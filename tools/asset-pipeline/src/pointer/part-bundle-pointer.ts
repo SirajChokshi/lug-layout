@@ -3,12 +3,14 @@ import {
   BUNDLE_POINTER_CACHE_CONTROL,
   BUNDLE_POINTER_FILE,
   BundlePointer,
+  FORMER_BUNDLE_POINTER_FILE,
 } from "@brr/schema/bundle-pointer";
 import type { ObjectReader } from "../library/ldraw-library.ts";
 import {
   decodeJsonFile,
   type ManifestReferences,
   type PointerAdapter,
+  type PublicationPointer,
   type ReferencedFile,
 } from "../publication/pinned-publication.ts";
 import { referencedDigest, referencedNames } from "../publication/referenced-names.ts";
@@ -81,15 +83,35 @@ async function manifestReferences(
   return { indexes, files };
 }
 
-export function partBundlePointer(): PointerAdapter<string> {
+function decodeBundlePointer(bytes: Uint8Array, key: string): PublicationPointer<string> {
+  const pointer = decodeJsonFile(BundlePointer, bytes, key);
+  return { current: pointer.manifestFile, previous: pointer.previous ?? null };
+}
+
+async function manifestsNamedBy(key: string, read: ObjectReader): Promise<string[]> {
+  const bytes = await read(key);
+  if (bytes === undefined) return [];
+  const { current, previous } = decodeBundlePointer(bytes, key);
+  return previous === null ? [current] : [current, previous];
+}
+
+export function formerAppManifests(read: ObjectReader): Promise<string[]> {
+  return manifestsNamedBy(FORMER_BUNDLE_POINTER_FILE, read);
+}
+
+export async function liveAppManifests(read: ObjectReader): Promise<string[]> {
+  const live = await manifestsNamedBy(BUNDLE_POINTER_FILE, read);
+  return [...new Set([...live, ...(await formerAppManifests(read))])];
+}
+
+export function partBundlePointer(
+  retained: () => Promise<ReadonlyArray<string>>,
+): PointerAdapter<string> {
   return {
     key: BUNDLE_POINTER_FILE,
     prefixes: BundleLod.options.map((lod) => `${lod}/`),
     headers: { "Content-Type": "application/json", "Cache-Control": BUNDLE_POINTER_CACHE_CONTROL },
-    decode: (bytes) => {
-      const pointer = decodeJsonFile(BundlePointer, bytes, BUNDLE_POINTER_FILE);
-      return { current: pointer.manifestFile, previous: pointer.previous ?? null };
-    },
+    decode: (bytes) => decodeBundlePointer(bytes, BUNDLE_POINTER_FILE),
     encode: (pointer) => {
       const file: BundlePointer = { manifestFile: pointer.current, previous: pointer.previous };
       return new TextEncoder().encode(`${JSON.stringify(file)}\n`);
@@ -97,6 +119,6 @@ export function partBundlePointer(): PointerAdapter<string> {
     sameManifest: (a, b) => a === b,
     describeManifest: (manifestFile) => manifestFile,
     references: manifestReferences,
-    retained: async () => [],
+    retained,
   };
 }
