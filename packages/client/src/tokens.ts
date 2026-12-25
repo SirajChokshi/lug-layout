@@ -31,6 +31,7 @@ import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { RestFaces } from "./connect/rest-faces.ts";
 import type { BodyIndex } from "./connect/body-index.ts";
+import type { ILayoutMove } from "./move/layout-move.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -109,6 +110,7 @@ export const BUILDER_COLOURS: ServiceIdentifier<IBuilderColours> = Symbol.for(
   "brr.client.BuilderColours",
 );
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
+export const LAYOUT_MOVE: ServiceIdentifier<ILayoutMove> = Symbol.for("brr.client.LayoutMove");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
 export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
   "brr.client.CatalogSearch",
