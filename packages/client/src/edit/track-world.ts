@@ -25,6 +25,7 @@ import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
+  type ChunkInstances,
   type IPlanSceneBackend,
   type ISceneBackend,
   type WorldBox,
@@ -223,6 +224,7 @@ export interface ITrackWorld extends PlanTrackSource {
   loadSupport(): Promise<void> | null;
   support(): TrackSupport | null;
   drawing(): TrackDrawing | null;
+  laidInstances(): ChunkInstances | null;
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
@@ -542,6 +544,10 @@ export class TrackWorld implements ITrackWorld {
 
   drawing(): TrackDrawing | null {
     return this.track;
+  }
+
+  laidInstances(): ChunkInstances | null {
+    return this.track?.laidInstances(this.visibility) ?? null;
   }
 
   pieceCatalog(): TrackCatalog["pieces"] {

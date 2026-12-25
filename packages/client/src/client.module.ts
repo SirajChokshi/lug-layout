@@ -68,6 +68,7 @@ import { LocalStorageSmartTrackStore } from "./edit/smart-track-store.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
+import { WorldPictures } from "./edit/world-pictures.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { UnderlayService } from "./underlay/underlay-service.ts";
@@ -223,6 +224,7 @@ import {
   STARTER_FILES,
   STARTER_WORLDS,
   SHOWCASE,
+  WORLD_PICTURES,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -240,6 +242,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
+  bind(WORLD_PICTURES).to(WorldPictures).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
   bind(EDITOR_FRAME_LOOP).to(EditorFrameLoop).inSingletonScope();
   bind(TRACK_WORLD).to(TrackWorld).inSingletonScope();
