@@ -19,16 +19,17 @@ const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
 const OWN_CHECK_POLL_MS = 30_000;
 const START_LIMIT_MS = 5 * 60_000;
-const GROUP_LIMIT_MS = 100 * 60_000;
-const OWN_CHECK_LIMIT_MS = 20 * 60_000;
+const GROUP_LIMIT_MS = 180 * 60_000;
+const OWN_CHECK_LIMIT_MS = 120 * 60_000;
 
 async function finished(
   commit: string,
   event: RunEvent,
   after: number,
-  limit: number,
+  stopped?: AbortSignal,
 ): Promise<GroupRun> {
   const started = Date.now();
+  const limit = event === "push" ? GROUP_LIMIT_MS : OWN_CHECK_LIMIT_MS;
   for (;;) {
     const run = newestRun(commit, event);
     const spent = Date.now() - started;
@@ -43,7 +44,9 @@ async function finished(
     } else if (spent > START_LIMIT_MS) {
       throw new Error(`GitHub started no ${event} run of pr.yml for ${commit}`);
     }
-    await wait(event === "push" ? GROUP_POLL_MS : OWN_CHECK_POLL_MS);
+    await wait(event === "push" ? GROUP_POLL_MS : OWN_CHECK_POLL_MS, undefined, {
+      signal: stopped,
+    });
   }
 }
 
@@ -61,7 +64,7 @@ export function groupTester(
     const subject = `Test ${names(landings)} together, try ${attempt}`;
     pushed = commitOf(last.tree, [base, last.commit], [subject]);
     git("push", "--quiet", "--force", "origin", `${pushed}:refs/heads/${branch}`);
-    return finished(pushed, "push", 0, GROUP_LIMIT_MS);
+    return finished(pushed, "push", 0);
   };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
     said(`testing ${names(landings)} together on GitHub`);
@@ -89,18 +92,17 @@ export function groupTester(
   };
 }
 
-export async function ownCheck(number: number, head: string): Promise<string> {
+export async function ownCheck(
+  number: number,
+  head: string,
+  stopped: AbortSignal,
+): Promise<string> {
   if (latestCheck(head) === "success") return "success";
   const before = newestRun(head, "pull_request");
   const running = before !== undefined && before.status !== "completed";
   if (!running) labelAgain(number, LANDING_LABEL);
   try {
-    const run = await finished(
-      head,
-      "pull_request",
-      running ? 0 : (before?.id ?? 0),
-      OWN_CHECK_LIMIT_MS,
-    );
+    const run = await finished(head, "pull_request", running ? 0 : (before?.id ?? 0), stopped);
     return run.passed ? latestCheck(head) : `failure in ${run.failed.join(", ")}: ${run.url}`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

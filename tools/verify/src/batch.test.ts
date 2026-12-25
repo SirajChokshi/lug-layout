@@ -52,7 +52,7 @@ function tested(runs: string[] = []): (landings: ReadonlyArray<Landing>) => Prom
 function mainThatSquashes(before: (candidate: Candidate) => void = () => {}): MainBranch {
   return {
     tip: () => git("rev-parse", "main"),
-    squash: async (landing) => {
+    merge: async (landing) => {
       before(landing);
       git("merge", "--quiet", "--squash", "--no-stat", landing.head);
       git("commit", "--quiet", "--message", `${landing.title} (#${landing.number})`);

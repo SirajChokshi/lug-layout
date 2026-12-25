@@ -25,7 +25,7 @@ export interface Batch {
 
 export interface MainBranch {
   tip(): string;
-  squash(landing: Landing): Promise<string>;
+  merge(landing: Landing): Promise<string>;
 }
 
 export type Verdict = (landings: ReadonlyArray<Landing>) => Promise<boolean>;
@@ -103,7 +103,7 @@ export async function landBatch(
         `main moved to ${tip} while the group was tested on ${expected}, so #${landing.number} and later weren't landed; land them again`,
       );
     }
-    expected = await main.squash(landing);
+    expected = await main.merge(landing);
     main.tip();
     if (treeOf(expected, repository) !== landing.tree) {
       throw new Error(

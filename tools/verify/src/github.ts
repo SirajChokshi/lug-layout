@@ -69,15 +69,18 @@ export function pullRequest(number: number): PullRequest {
   return read<PullRequest>(`pulls/${number}`);
 }
 
-export async function squash(
+export type MergeMethod = "squash" | "merge";
+
+export async function merge(
   number: number,
   sha: string,
+  method: MergeMethod,
   title: string,
   message: string,
 ): Promise<string> {
   const body = {
     sha,
-    merge_method: "squash",
+    merge_method: method,
     commit_title: `${title} (#${number})`,
     commit_message: message,
   };
