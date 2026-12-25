@@ -188,6 +188,7 @@
         "^build",
         "@brr/asset-pipeline#build",
         "@brr/asset-pipeline#library-connectors:records",
+        "@brr/asset-pipeline#shadow-library:check",
         "@brr/asset-pipeline#starter-inputs:restore"
       ],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"],

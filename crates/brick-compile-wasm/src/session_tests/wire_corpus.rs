@@ -2141,6 +2141,70 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("track-geometry-import-pieces", &compiler, &geometry);
 }
 
+fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {
+    let brick = inputs
+        .library
+        .source("parts/3001.dat")
+        .expect("the pinned library holds 3001.dat");
+    let request = |parts: Value, known: Value| {
+        json!({
+            "op": "trackGeometry",
+            "query": {
+                "op": "pier-courses",
+                "parts": parts,
+                "known": known,
+                "studPrimitives": stud_primitives(),
+                "unofficialAllowlist": ["my-brick.dat"],
+                "connectors": inputs.connectors(&["my-brick.dat"]),
+            },
+        })
+    };
+    let mut compiler = inputs.compiler().with_file(
+        "parts/my-brick.dat",
+        &part("my-brick.dat", "", &shape_lines(brick)),
+    );
+    compiler.hold_parts(&["parts/my-brick.dat", "parts/3001.dat", "parts/3068a.dat"]);
+    let bundled = compiler.served(
+        &request(
+            json!([
+                {"id": "ldraw:3001", "reference": "3001.dat"},
+                {"id": "ldraw:3068a", "reference": "3068a.dat"},
+            ]),
+            json!({"courses": [], "caps": []}),
+        ),
+        &[],
+        None,
+    );
+    assert_eq!(bundled.status(), "geometry", "{}", bundled.header);
+    let measured = &bundled.header["result"];
+    let request = request(
+        json!([
+            {"id": "custom:my-brick", "reference": "my-brick.dat"},
+            {"id": "ldraw:missing-brick", "reference": "missing-brick.dat"},
+            {
+                "id": "ldraw:screened-pin",
+                "reference": "screened-pin.dat",
+                "screen": {
+                    "unreadable": false,
+                    "faces": [{
+                        "gender": 0,
+                        "origin": [0, 0, 0],
+                        "direction": 0,
+                        "caps": 0,
+                        "slide": false,
+                        "group": null,
+                        "sections": [[0, 8.0, 20.0]],
+                    }],
+                },
+            },
+        ]),
+        json!({"courses": measured["courses"], "caps": measured["caps"]}),
+    );
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry-pier-courses", &compiler, &geometry);
+}
+
 fn generated() -> Corpus {
     let inputs = Inputs::load();
     let mut corpus = Corpus::default();
@@ -2157,6 +2221,7 @@ fn generated() -> Corpus {
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
     import_pieces(&mut corpus, &inputs);
+    pier_courses(&mut corpus, &inputs);
     corpus
 }
 
