@@ -423,31 +423,12 @@ function recordsNear(
   return crossingsOver(near, tracks, rampParts, everyIndex(tracks.length), null);
 }
 
-class RoadSurfaceCells {
-  private readonly chunks: RoadChunks;
-
-  constructor(roads: ReadonlyArray<RoadPlacement>) {
-    this.chunks = new RoadChunks(roads);
-  }
-
-  get empty(): boolean {
-    return this.chunks.roads.length === 0;
-  }
-
-  crossings(
-    tracks: ReadonlyArray<CrossingTrack>,
-    rampParts: ReadonlyArray<RampPart>,
-  ): ReadonlyArray<LevelCrossing> {
-    return recordsNear(this.chunks, tracks, rampParts).map((record) => record.crossing);
-  }
-}
-
 export function levelCrossings(
   roads: ReadonlyArray<RoadPlacement>,
   tracks: ReadonlyArray<CrossingTrack>,
   rampParts: ReadonlyArray<RampPart>,
 ): ReadonlyArray<LevelCrossing> {
-  return new RoadSurfaceCells(roads).crossings(tracks, rampParts);
+  return recordsNear(new RoadChunks(roads), tracks, rampParts).map((record) => record.crossing);
 }
 
 interface CrossingRecord {
