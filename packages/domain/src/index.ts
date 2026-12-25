@@ -578,7 +578,11 @@ export {
 export {
   EXACT_PARTS_ONLY,
   ownVsBuy,
+  partsLedger,
   readOwnedPartsCsv,
+  type BudgetCost,
+  type PartsBudget,
+  type PartsLedger,
   type OwnBuyLine,
   type OwnedEquivalents,
   type OwnedParts,

@@ -73,6 +73,7 @@ import {
 import {
   ASSEMBLY_ROOT,
   BomCounter,
+  readOwnedPartsCsv,
   CandidatePoses,
   mmRectInWorld,
   roomRect,
@@ -12907,6 +12908,11 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       names: NO_PART_NAMES,
     }),
     bomRevision: () => "0",
+    placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("this test counts no placed parts");
+    },
+    itemParts: async () => null,
     bomWorld: () => 0,
   };
 
@@ -55398,6 +55404,88 @@ it("closes every broadcast channel and stored-copy watcher an editor opened once
     watchers: watchers.live,
   }).toEqual({ opened: true, closed: opened, watched: true, watchers: 0 });
 });
+
+it("keeps the library budget's running count equal to a full recount through placing, laying track, undo, redo, deleting and replacing a builder's own module", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const bom = container.get(BOM_SERVICE);
+  const read = readOwnedPartsCsv(
+    "budget.csv",
+    "Part,Color,Quantity\n3811,2,2\n3001,4,4\n3020,4,2\n74746,72,2\n",
+  );
+  if (!read.ok) throw new Error(read.problem);
+  const ledger = bom.libraryBudget(editor, read.owned);
+  type Budget = Awaited<ReturnType<typeof ledger.current>>;
+  const items: Array<string> = [BASEPLATE];
+  const costsIn = (budget: Budget) =>
+    Promise.all(
+      items.map(async (item) => {
+        const parts = await budget.itemParts(item);
+        return parts && budget.costOf(parts);
+      }),
+    );
+  let seen = -1;
+  let running: Budget | null = null;
+  const drifted: Array<string> = [];
+  const compare = async (step: string) => {
+    const revision = editor.placedPartsRevision();
+    if (revision !== seen || running === null) {
+      seen = revision;
+      running = await ledger.current();
+    }
+    const recount = await bom.libraryBudget(editor, read.owned).current();
+    const [kept, counted] = await Promise.all([costsIn(running), costsIn(recount)]);
+    if (JSON.stringify(kept) !== JSON.stringify(counted)) drifted.push(step);
+    return counted;
+  };
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 1280);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  items.push(cottage);
+  await place(cottage, 400, 1280);
+  editor.chooseItem(null);
+  await compare("place");
+  const module = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+  );
+  items.push(module);
+  await place(module, 0, 0);
+  await place(module, 400, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-24 * STUD, 2400], [24 * STUD, 2400]);
+  editor.chooseItem(null);
+  await compare("lay track");
+  editor.undo(0);
+  await compare("undo");
+  editor.redo(0);
+  await compare("redo");
+  editor.selectAll();
+  editor.deleteSelection(0);
+  await compare("delete");
+  editor.undo(0);
+  await compare("undo delete");
+  const updated = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_ON_SOUTH, PLATE_NORTH]),
+  );
+  items.push(updated);
+  editor.replacePlacedCopies(updated, 0);
+  await compare("replace");
+  editor.undo(0);
+  await compare("undo replace");
+  editor.redo(0);
+  const last = await compare("redo replace");
+  expect({ drifted, counted: last.every((cost) => cost !== null) }).toEqual({
+    drifted: [],
+    counted: true,
+  });
+}, 120_000);
 
 it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
