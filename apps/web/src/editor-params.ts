@@ -13,6 +13,16 @@ export interface EditorParams {
   readonly api: GraphicsApi;
   readonly tier: ChunkTier | null;
   readonly look: LookSettings;
+  readonly openingDistanceLdu: number | null;
+}
+
+function openingDistance(value: string | null): number | null {
+  if (value === null) return null;
+  const distance = Number(value);
+  if (!Number.isFinite(distance) || distance <= 0) {
+    throw new Error(`openingDistance=${value} is not a distance in LDU`);
+  }
+  return distance;
 }
 
 function isLookFeature(name: string): name is LookFeature {
@@ -71,5 +81,7 @@ export function readEditorParams(search: string): EditorParams {
     api: params.get("api") === "webgl2" ? "webgl2" : "webgpu",
     tier: chunkTier(params.get("tier")),
     look: lookSettings(params.get("look")),
+    openingDistanceLdu:
+      params.get("dev") === "1" ? openingDistance(params.get("openingDistance")) : null,
   };
 }

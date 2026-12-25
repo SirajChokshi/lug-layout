@@ -123,6 +123,7 @@ export class ViewCamera {
   private readonly pose = new Pose();
   private readonly from = new Pose();
   private readonly to = new Pose();
+  private readonly placeholder = new Pose();
   private readonly orbitAngles = new Pose();
   private readonly reach = new Pose();
   private readonly reachKey = new Float64Array(REACH_KEY_FLOATS).fill(Number.NaN);
@@ -515,6 +516,30 @@ export class ViewCamera {
     );
   }
 
+  placeholderView(): SavedViewV1 {
+    const placeholder = this.placeholder;
+    return {
+      targetX: placeholder.targetX,
+      targetY: placeholder.targetY,
+      targetZ: placeholder.targetZ,
+      distance: placeholder.distance,
+      yaw: placeholder.yaw,
+      pitch: placeholder.pitch,
+    };
+  }
+
+  isPlaceholderView(view: SavedViewV1): boolean {
+    const placeholder = this.placeholder;
+    return (
+      placeholder.targetX === view.targetX &&
+      placeholder.targetY === view.targetY &&
+      placeholder.targetZ === view.targetZ &&
+      placeholder.distance === view.distance &&
+      placeholder.yaw === view.yaw &&
+      placeholder.pitch === view.pitch
+    );
+  }
+
   copyView(out: SavedViewV1): void {
     const pose = this.pose;
     out.targetX = pose.targetX;
@@ -653,6 +678,23 @@ export class ViewCamera {
 
   frame(box: WorldBox): void {
     this.frameBoxes(boxFloats(box));
+  }
+
+  setDistance(distanceLdu: number): void {
+    this.tweening = false;
+    this.framing = null;
+    this.glideLog = 0;
+    this.pose.copy(this.placeholder);
+    this.pose.distance = clamp(distanceLdu, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    this.to.copy(this.pose);
+  }
+
+  frameAtOnce(box: WorldBox): void {
+    this.tweening = false;
+    this.framing = null;
+    this.glideLog = 0;
+    this.aimAt(boxFloats(box), this.pose);
+    this.to.copy(this.pose);
   }
 
   fitAll(boxes: Float64Array): void {

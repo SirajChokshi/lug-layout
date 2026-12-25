@@ -23,7 +23,12 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
+import {
+  SCENE_BACKEND,
+  type ChunkInstances,
+  type GroundRect,
+  type ISceneBackend,
+} from "@brr/render";
 import { inject, injectable } from "inversify";
 import { trainLabel } from "../catalog/model-label.ts";
 import type {
@@ -49,10 +54,12 @@ import {
   PLAN_SERVICE,
   RAIL_YARD,
   SMART_TRACK_STORE,
+  TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRACK_WORLD,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { ITableGround } from "../ground/table-ground.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
@@ -524,6 +531,25 @@ function systemTools(systems: ReadonlyArray<TrackSystemView>): ReadonlyArray<Dra
   });
 }
 
+function defaultOvals(track: TrackDrawing): ReadonlyArray<GroundRect> {
+  return track
+    .systems()
+    .filter(({ straight }) => !straight.piece.thirdParty)
+    .flatMap(({ system }) => {
+      const oval = track.blueprint("oval", BLUEPRINT_SIZES.oval ?? 0, 0, system);
+      if (oval === null) return [];
+      const boxes = oval.pieces.map(({ piece, placement }) => track.pieceBox(piece, placement));
+      return [
+        {
+          minX: Math.min(...boxes.map((box) => box.minX)),
+          minZ: Math.min(...boxes.map((box) => box.minZ)),
+          maxX: Math.max(...boxes.map((box) => box.maxX)),
+          maxZ: Math.max(...boxes.map((box) => box.maxZ)),
+        },
+      ];
+    });
+}
+
 function drawingTools(track: TrackDrawing): ReadonlyArray<DrawingTool> {
   const brushes = track.brushes();
   if (brushes.length === 0) return systemTools(track.systems());
@@ -854,6 +880,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "tableRegions">,
     @inject(TRACK_BRUSH_STORE) private readonly brushStore: ITrackBrushStore,
+    @inject(TABLE_GROUND) private readonly ground: Pick<ITableGround, "holdEmpty">,
     @inject(SMART_TRACK_STORE) private readonly smartStore: ISmartTrackStore,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
   ) {
@@ -879,6 +906,7 @@ export class TrackEditSession implements ITrackEditSession {
     }
     const parts = this.catalog.parts();
     this.notDrawable = undrawableTrack(track, parts);
+    this.ground.holdEmpty(defaultOvals(track));
     const tools = drawingTools(track).map((tool) => this.trackItem(track, tool, parts));
     return [
       ...tools,

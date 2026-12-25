@@ -77,6 +77,7 @@ import type {
   WorldBox,
 } from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
+import { TWO_CHUNKS_SQUARE } from "../ground/table-ground.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
 import { planIdAt, tableIdOf, venueItemIdOf, withPlanIds } from "./plan-document.ts";
@@ -165,15 +166,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
 }
 
 const NO_BAND = new Float64Array(0);
-const TODAYS_HOME_HALF_LDU = 640;
-const TODAYS_HOME_BOX: WorldBox = {
-  minX: -TODAYS_HOME_HALF_LDU,
-  minY: 0,
-  minZ: -TODAYS_HOME_HALF_LDU,
-  maxX: TODAYS_HOME_HALF_LDU,
-  maxY: 0,
-  maxZ: TODAYS_HOME_HALF_LDU,
-};
+const TODAYS_HOME_BOX: WorldBox = { ...TWO_CHUNKS_SQUARE, minY: 0, maxY: 0 };
 
 function todaysFlatBox(rect: LduRect): WorldBox {
   return { minX: rect.minX, minY: 0, minZ: rect.minZ, maxX: rect.maxX, maxY: 0, maxZ: rect.maxZ };
@@ -1694,7 +1687,7 @@ export class Pair {
       "overviewOf",
     );
     sameObject(
-      attempt(() => fitAllBox(sut)),
+      attempt(() => fitAllBox(sut, TODAYS_HOME_BOX)),
       attempt(() => todaysFitAllBox(todaySnap)),
       "fitAll",
     );
