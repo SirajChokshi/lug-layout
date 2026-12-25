@@ -174,6 +174,23 @@ fn a_male_its_geometry_matches_is_refused_and_cannot_be_patched() {
     assert!(failure(&patched.run()).contains("isn't an open receptor"));
 }
 
+#[test]
+fn a_patch_file_left_behind_after_its_manifest_entry_is_removed_fails_the_check_and_the_run() {
+    let scenario = Scenario::new("left-behind");
+    scenario
+        .part("hollow", HOLLOW, MALE_UNDERSIDE)
+        .manifest(json!([gender_entry("hollow")]), json!([]));
+    succeeds(&scenario.run());
+    succeeds(&scenario.run_with(&["--check"]));
+    scenario.manifest(json!([]), json!([]));
+    for extra in [&["--check"][..], &[]] {
+        assert!(
+            failure(&scenario.run_with(extra)).contains("no manifest entry for parts/hollow.dat")
+        );
+    }
+    assert!(!scenario.written("parts/hollow.dat").is_empty());
+}
+
 fn fails_as_patch_and_as_refusal(label: &str, geometry: &str, upstream: &str, expected: &str) {
     for (name, patches, refusals) in [
         ("as-patch", json!([gender_entry("measured")]), json!([])),
