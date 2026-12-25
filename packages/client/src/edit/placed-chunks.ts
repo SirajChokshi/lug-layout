@@ -1649,6 +1649,10 @@ export class PlacedChunks {
     return { added, removed, report: this.rebuild(touched) };
   }
 
+  forgetShapes(id: string): void {
+    this.planShapes.forget(id);
+  }
+
   replacePlaceable(previous: Placeable, next: Placeable): ViewUpdate {
     const farModel = this.farModels.get(previous);
     if (farModel !== undefined) this.farModels.set(next, farModel);

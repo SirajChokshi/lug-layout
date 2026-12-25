@@ -46,6 +46,7 @@ export type {
   MeshArrays,
   ModelBundle,
   ModelRecord,
+  UndrawnParts,
   ModelCells,
   InstanceFooting,
   ModelPartCells,
