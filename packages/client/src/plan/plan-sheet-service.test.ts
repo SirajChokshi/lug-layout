@@ -24,6 +24,7 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
   return {
     scope: { kind: "plan", planId },
     placements: 0,
+    vehicles: 0,
     listed: { parts: 0, lines: 0 },
     notCounted: [],
   };
@@ -241,4 +242,71 @@ it("lists a user's model standing across two tables on both tables' setup sheets
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
   ]);
+});
+
+function textsIn(svg: string): string[] {
+  return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) => match[1] ?? "");
+}
+
+function standingAt(order: number, id: string, xMm: number, zMm: number): PlanModelSource {
+  const x = lduFromMm(xMm);
+  const z = lduFromMm(zMm);
+  return {
+    id: order,
+    order,
+    handle: { chunkKey: 5, slot: order, x, z, name: null },
+    placeable: { id, label: id },
+    box: { minX: x, minY: 0, minZ: z, maxX: x + 320, maxY: 100, maxZ: z + 320 },
+    shape: null,
+    carried: null,
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+function printedWithRailVehicles(railVehicles: number): string[] {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-station.ldr", 600, 600),
+      standingAt(2, "my-signal-box.ldr", 1200, 600),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600),
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const partsList: Partial<BillOfMaterials> = {
+    scope: { kind: "plan", planId },
+    placements: 3 + railVehicles,
+    vehicles: railVehicles,
+    listed: { parts: 40 + 300 * railVehicles, lines: 6 },
+    notCounted: [],
+  };
+  return textsIn(sheets.printable(sourceWith(), planId, partsList as BillOfMaterials)).filter(
+    (text) => /^Parts list:|^Total:|rail vehicle/u.test(text),
+  );
+}
+
+it("counts the rail vehicles in a plan's parts list apart from its placements on a printed sheet, so the key's total agrees with the parts list line, and says under the key that they aren't drawn on the plan", () => {
+  expect({
+    withATrain: printedWithRailVehicles(2),
+    without: printedWithRailVehicles(0),
+  }).toEqual({
+    withATrain: [
+      "Parts list: 640 parts in 6 part and colour lines, from 3 placements and 2 rail vehicles",
+      "Total: 3 placements",
+      "Not drawn on the plan: 2 rail vehicles, counted in the parts list",
+    ],
+    without: [
+      "Parts list: 40 parts in 6 part and colour lines, from 3 placements",
+      "Total: 3 placements",
+    ],
+  });
 });

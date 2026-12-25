@@ -140,7 +140,13 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     ramps: [],
     placements,
     notes: [],
-    partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
+    partsList: {
+      placements: placements.length,
+      vehicles: 0,
+      parts: placements.length,
+      lines: 1,
+      uncounted: 0,
+    },
     verdict: {
       buildable: true,
       issues: { errors: 0, warnings: 0 },
@@ -919,11 +925,15 @@ describe("a sheet fitted to one page", () => {
     });
   });
 
-  it("keeps every line of the key inside the margins, for a plan with nothing placed yet and for one whose table has a long name, on every paper either way up", () => {
+  it("keeps every line of the key inside the margins, for a plan with nothing placed yet, for one with only rail vehicles to count and for one whose table has a long name, on every paper either way up", () => {
     const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
     const longNamed = sheetWith([{ ...COTTAGE, rings: square(600, 600, 160) }]);
-    const sheets = [
+    const sheets: PlanSheet[] = [
       sheetWith([]),
+      {
+        ...sheetWith([]),
+        partsList: { placements: 0, vehicles: 12, parts: 3400, lines: 410, uncounted: 0 },
+      },
       {
         ...longNamed,
         tables: longNamed.tables.map((table) => ({

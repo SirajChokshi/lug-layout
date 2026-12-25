@@ -174,7 +174,12 @@ export function partsListText({ partsList }: PlanSheet): string {
     partsList.uncounted > 0
       ? `, and ${plural(partsList.uncounted, "item", "items")} it can't count`
       : "";
-  return `Parts list: ${partsList.parts.toLocaleString("en-US")} parts in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${uncounted}`;
+  const vehicles = partsList.vehicles > 0 ? ` and ${railVehiclesText(partsList.vehicles)}` : "";
+  return `Parts list: ${partsList.parts.toLocaleString("en-US")} parts in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${vehicles}${uncounted}`;
+}
+
+export function railVehiclesText(vehicles: number): string {
+  return plural(vehicles, "rail vehicle", "rail vehicles");
 }
 
 export interface LegendEntry {

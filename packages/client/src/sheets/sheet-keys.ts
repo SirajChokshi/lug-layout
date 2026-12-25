@@ -7,7 +7,7 @@ import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
 import { drawableRings } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
 import { longestNamePiece, wrappedName } from "./sheet-names.ts";
-import { plural, text, type Block } from "./sheet-blocks.ts";
+import { plural, railVehiclesText, text, type Block } from "./sheet-blocks.ts";
 import { PAINTS, SMALL_MM, TEXT_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
@@ -137,6 +137,12 @@ function entryParts({ placements }: KeyEntry): number {
   return placements.reduce((sum, placement) => sum + placement.parts, 0);
 }
 
+function notDrawnText(railVehicles: number): string | null {
+  return railVehicles > 0
+    ? `Not drawn on the plan: ${railVehiclesText(railVehicles)}, counted in the parts list`
+    : null;
+}
+
 interface PlacedEntry {
   readonly entry: KeyEntry;
   readonly line: string;
@@ -200,7 +206,8 @@ type PlacementRow =
       readonly group: string | null;
     }
   | { readonly kind: "continuation"; readonly text: string; readonly group: string | null }
-  | { readonly kind: "total" };
+  | { readonly kind: "total" }
+  | { readonly kind: "not-drawn"; readonly text: string };
 
 const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set([
   "title",
@@ -211,6 +218,7 @@ const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set([
 const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set([
   "group-continuation",
   "continuation",
+  "not-drawn",
 ]);
 
 interface KeyColumns {
@@ -229,6 +237,7 @@ export class PlacementKey implements KeyTable {
   private readonly rows: ReadonlyArray<PlacementRow>;
   private readonly placementCount: number;
   private readonly partTotal: number;
+  private readonly notDrawn: string | null;
 
   constructor(
     private readonly typeface: ISheetTypeface,
@@ -243,6 +252,7 @@ export class PlacementKey implements KeyTable {
     const groups = entryGroups(sheet, entries, positions);
     this.placementCount = sheet.placements.length;
     this.partTotal = sheet.placements.reduce((sum, placement) => sum + placement.parts, 0);
+    this.notDrawn = positions ? null : notDrawnText(sheet.partsList?.vehicles ?? 0);
     this.columns = this.columnsFor(groups, maxWidthMm);
     this.widthMm = this.columns.width;
     this.rows = this.rowsFor(groups);
@@ -317,6 +327,7 @@ export class PlacementKey implements KeyTable {
     const fixed = label + whereWidth;
     const natural = Math.max(
       this.widthOf(HEADERS.placement, size),
+      this.notDrawn === null ? 0 : this.widthOf(this.notDrawn, size),
       ...placed.map(({ line }) => this.widthOf(line, size)),
       ...groups.map((group) =>
         group.title === null ? 0 : this.widthOf(`${group.title}${CONTINUED}`, size) - label,
@@ -392,6 +403,11 @@ export class PlacementKey implements KeyTable {
       }
     }
     rows.push({ kind: "total" });
+    if (this.notDrawn !== null) {
+      for (const line of wrappedName(this.typeface, this.notDrawn, size, labelWidth).lines) {
+        rows.push({ kind: "not-drawn", text: line });
+      }
+    }
     return rows;
   }
 
@@ -430,6 +446,7 @@ export class PlacementKey implements KeyTable {
         ];
       }
       case "continuation":
+      case "not-drawn":
         return [text([columns.label, y], row.text, keyType.small)];
       case "total":
         return [

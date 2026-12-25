@@ -195,7 +195,8 @@ function sheetPartsList(planId: string, bom: BillOfMaterials): SheetPartsList {
     throw new Error(`plan ${planId}'s sheet was given another scope's parts list`);
   }
   return {
-    placements: bom.placements,
+    placements: bom.placements - bom.vehicles,
+    vehicles: bom.vehicles,
     parts: bom.listed.parts,
     lines: bom.listed.lines,
     uncounted: bom.notCounted.length,
