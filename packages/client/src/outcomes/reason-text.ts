@@ -209,6 +209,12 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  [REASON.nothingSnaps]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)}, because no studs, holes or clips were found in ${subjects.length === 1 ? "its shape" : "their shapes"}`,
+  [REASON.connectorsUnread]: ({ subjects }) =>
+    `the part library didn't send what ${namesOf(subjects)} ${subjects.length === 1 ? "needs" : "need"} to snap to other parts`,
+  [REASON.connectorsUnreadHere]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
@@ -257,6 +263,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noOpenEndsLaid]:
+    "there's no open track end yet: in Draw track (T), drag on the table to lay track",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -281,7 +289,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partMeshUnloaded]: ({ subjects }) =>
     `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
-    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.importRunning]: "an import is still running",

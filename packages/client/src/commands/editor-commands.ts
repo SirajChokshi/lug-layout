@@ -1270,6 +1270,10 @@ function armsAnEnd(snapshot: EditorSnapshot): boolean {
   );
 }
 
+function noEndPicked(snapshot: EditorSnapshot): CommandBlock {
+  return refused(snapshot.track?.openEnds === 0 ? REASON.noOpenEndsLaid : REASON.noOpenEnd);
+}
+
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -1444,6 +1448,18 @@ function selectModeBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.mode === "select" ? null : refused(REASON.notSelecting);
 }
 
+function unfinished(snapshot: EditorSnapshot): boolean {
+  const { gesture, fillDraft, noteTool, queuedPlacement, rulerDraft, tableDrag } = snapshot;
+  return (
+    gesture !== null ||
+    fillDraft !== null ||
+    queuedPlacement !== null ||
+    rulerDraft ||
+    tableDrag ||
+    (noteTool?.draft ?? null) !== null
+  );
+}
+
 export function commandBlocker(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -1478,14 +1494,12 @@ export function commandBlocker(
         : refused(REASON.noHeldTrack);
     case "extend-left":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null ? null : noEndPicked(snapshot);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null || armsAnEnd(snapshot)
-        ? null
-        : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null || armsAnEnd(snapshot) ? null : noEndPicked(snapshot);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);
@@ -1539,9 +1553,11 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (unfinished(snapshot)) return null;
       return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      if (unfinished(snapshot)) return null;
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
       return editBlocker(snapshot);

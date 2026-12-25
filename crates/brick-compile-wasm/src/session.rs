@@ -28,6 +28,7 @@ use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::part_files::{assemble_part_files, ChosenFile};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
@@ -49,8 +50,9 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    AssembledFileReply, AuthoredIdentification, BakePhases, Cover, Failure, FileColor,
+    InlineOutcome, InlinePair, Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply,
+    SeatRefusal, Section,
 };
 use crate::request::{
     colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -190,6 +192,15 @@ impl Session {
             }),
             #[cfg(not(feature = "studio"))]
             Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
+            Operation::AssemblePartFiles { files } => {
+                let files: Vec<ChosenFile> = files.iter().map(ChosenFile::from).collect();
+                Ok(Reply::PartFilesAssembled {
+                    files: assemble_part_files(&files)
+                        .into_iter()
+                        .map(AssembledFileReply::from)
+                        .collect(),
+                })
+            }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },

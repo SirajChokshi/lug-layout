@@ -147,6 +147,7 @@ import {
   type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
+  type HeldBody,
   type KernelEndMiss,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
@@ -1048,6 +1049,7 @@ export interface PlayTrack {
   readonly pieces: ReadonlyArray<TrackPiece>;
   readonly railPart: string;
   readonly railTopY: number;
+  readonly pieceRailTops: ReadonlyArray<number>;
   readonly halfWidthLdu: number;
   readonly railHeads: CompilerVehicles["railHeads"];
 }
@@ -1828,6 +1830,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly studSkipped = new OwnerList();
   private readonly studJoinOwners = new OwnerList();
   private heightPlates = GROUND_PLATES;
+  private heightChosen = false;
   private risePerPiece = DEFAULT_RAMP_PLATES;
   private dragPlates = GROUND_PLATES;
   private dragRunComputed = false;
@@ -2272,11 +2275,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return true;
   }
 
-  private railTopOf(catalogIndex: number): number {
-    const system = this.pieces[catalogIndex]?.system;
+  private railTopOf(catalogIndex: number, unmeasured: SystemKit = this.active): number {
+    const piece = this.pieces[catalogIndex];
     return (
-      (system === undefined ? undefined : this.kitOfSystem(system))?.railTopLdu ??
-      this.active.railTopLdu
+      piece?.railTopLdu ??
+      (piece ? this.kitOfSystem(piece.system) : undefined)?.railTopLdu ??
+      unmeasured.railTopLdu
     );
   }
 
@@ -2311,6 +2315,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       throw new RangeError(`track can't be drawn ${plates} plates up`);
     }
     if (plates === this.heightPlates) return;
+    this.heightChosen = true;
     this.heightPlates = plates;
     if (this.drag && this.drag.fromEnd === null) this.reseatDrag(plates);
     this.extension.endsChanged();
@@ -2377,6 +2382,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       pieces: this.pieces,
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
+      pieceRailTops: this.pieces.map((_, index) => this.railTopOf(index, rail)),
       halfWidthLdu: trackWidthLdu(rail) / 2,
     };
   }
@@ -4812,10 +4818,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private pieceHeights(from: number, move: TrackMove): RunHeights {
-    const plan = this.runPlan(this.endHeight(from), [move], null);
+    const plan = this.runPlan(this.endHeight(from), [move], this.levelJoinPlates(from, move));
     if (plan.kind === "too-steep")
-      throw new Error("a run without a goal height is never too steep");
+      throw new Error("a run that ends level or without a goal height is never too steep");
     return plan.heights;
+  }
+
+  private levelJoinPlates(from: number, move: TrackMove): number | null {
+    const start = this.ends[from];
+    if (this.heightChosen || !start) return null;
+    const plates = this.endHeight(from);
+    const joins = this.openEndJoining(layMoves(start, [move]).end, plates);
+    return joins === null ? null : plates;
   }
 
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null {
@@ -5952,6 +5966,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   get endCount(): number {
     return this.ends.length;
+  }
+
+  bodyOf({ pieces }: TrackArrangement): HeldBody {
+    const outlines = pieces.map(({ piece, placement }) =>
+      placedOutline(this.pieceByIndex(piece).outline, placement),
+    );
+    return {
+      points: Float64Array.from(outlines.flatMap((outline) => [...outline])),
+      lengths: Uint32Array.from(outlines, (outline) => outline.length),
+    };
   }
 
   private buildSnap(

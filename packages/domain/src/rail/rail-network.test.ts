@@ -9,6 +9,7 @@ import {
   type SimPathSegment,
 } from "./route-geometry.ts";
 import {
+  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
@@ -16,7 +17,13 @@ import {
   SPOT_EDGE,
   SPOT_OFFSET,
 } from "./rail-network.ts";
-import { backwardEdge, buildSimTrack, forwardEdge, type SimRoute } from "./sim-track.ts";
+import {
+  backwardEdge,
+  buildSimTrack,
+  forwardEdge,
+  type SimRoute,
+  type TrackLift,
+} from "./sim-track.ts";
 
 const RADIUS = 800;
 const STRAIGHT_LDU = 320;
@@ -419,5 +426,87 @@ describe("RailRun", () => {
 
     expect(run.standAt(forwardEdge(3), 10, loop - 400)).toBe(true);
     expect(run.standAt(forwardEdge(3), 10, loop + 10)).toBe(false);
+  });
+});
+
+const RAIL_TOP = 26;
+const REACH = 80;
+const EYE = { x: 160, y: 1500, z: 1500 };
+
+function lines(lifts: ReadonlyArray<{ z: number; x?: number; lift?: TrackLift }>): RailNetwork {
+  const routes = lifts.map(({ z, x = 0, lift }): SimRoute => {
+    const from = { x, z, heading: 0 };
+    const to = segmentsEnd(from, placeSegments(from, [STRAIGHT]));
+    return lift ? { from, to, segments: [STRAIGHT], lift } : { from, to, segments: [STRAIGHT] };
+  });
+  const ends = routes.flatMap((): number[][] => [[], []]);
+  const { track } = buildSimTrack({
+    routes,
+    successors: ends,
+    switchOfEdge: ends.map(() => NO_SWITCH),
+    switchCount: 0,
+  });
+  return new RailNetwork(track, new Uint8Array(0));
+}
+
+function pointedAt(rails: RailNetwork, x: number, y: number, z: number): number[] | null {
+  const ray = new Float64Array([EYE.x, EYE.y, EYE.z, x - EYE.x, y - EYE.y, z - EYE.z]);
+  const spot = new Float64Array(RAIL_AIM_FLOATS);
+  if (!rails.nearestUnderRay(ray, RAIL_TOP, REACH, spot)) return null;
+  return [spot[SPOT_EDGE] ?? -1, spot[SPOT_OFFSET] ?? 0, spot[SPOT_DISTANCE] ?? 0];
+}
+
+function level(baseLdu: number): TrackLift {
+  return { baseLdu, gx: 0, gz: 0, lowX: 0, lowZ: 0 };
+}
+
+describe("the rail under a pointer", () => {
+  it("is the raised track where it's drawn, not what lies on the ground behind it", () => {
+    const rails = lines([{ z: 0 }, { z: 600, lift: level(192) }]);
+    const raised = pointedAt(rails, 100, RAIL_TOP + 192, 600);
+    expect(raised?.[0]).toBe(forwardEdge(1));
+    expect(raised?.[1]).toBeCloseTo(100, 9);
+    expect(raised?.[2]).toBeCloseTo(0, 9);
+    expect(pointedAt(rails, 100, RAIL_TOP, 0)?.[0]).toBe(forwardEdge(0));
+  });
+
+  it("is the bridge where a bridge hides the line below", () => {
+    const hidden = { y: RAIL_TOP, z: 0 };
+    const height = 192;
+    const z = hidden.z + ((EYE.z - hidden.z) * height) / (EYE.y - hidden.y);
+    for (const order of [
+      [{ z: 0 }, { z, lift: level(height) }],
+      [{ z, lift: level(height) }, { z: 0 }],
+    ]) {
+      const bridge = forwardEdge(order.findIndex((line) => line.lift !== undefined));
+      expect(pointedAt(lines(order), 100, hidden.y, hidden.z)?.[0]).toBe(bridge);
+    }
+  });
+
+  it("follows a ramp's own slope, on each piece up to its joint", () => {
+    const slope = 0.1;
+    const ramp = (lowX: number, baseLdu: number): TrackLift => ({
+      baseLdu,
+      gx: slope,
+      gz: 0,
+      lowX,
+      lowZ: 0,
+    });
+    const rails = lines([
+      { z: 0, x: 0, lift: ramp(0, 0) },
+      { z: 0, x: STRAIGHT_LDU, lift: level(STRAIGHT_LDU * slope) },
+    ]);
+    for (const x of [1, 150, STRAIGHT_LDU - 1, STRAIGHT_LDU + 1, 500]) {
+      const lift = Math.min(x, STRAIGHT_LDU) * slope;
+      const spot = pointedAt(rails, x, RAIL_TOP + lift, 0);
+      expect(spot?.[0]).toBe(forwardEdge(x < STRAIGHT_LDU ? 0 : 1));
+      expect(spot?.[1]).toBeCloseTo(x % STRAIGHT_LDU, 6);
+    }
+  });
+
+  it("is nothing past the reach of every rail, or above the horizon", () => {
+    const rails = lines([{ z: 0 }]);
+    expect(pointedAt(rails, 100, RAIL_TOP, REACH + 1)).toBeNull();
+    expect(pointedAt(rails, 100, EYE.y + 1, 0)).toBeNull();
   });
 });

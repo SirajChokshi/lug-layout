@@ -1,0 +1,24 @@
+{
+  "reply": {
+    "files": [
+      {
+        "from": 0,
+        "text": "0 FILE hut.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n0 FILE my-custom.dat\n0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n"
+      },
+      {"from":1,"text":null}
+    ],
+    "status": "assembled"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "files": [
+        {"name":"hut.ldr","part":false,"text":"1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n"},
+        {"name":"plain.ldr","part":false,"text":"1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"},
+        {"name":"my-custom.dat","part":true,"text":"0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n"}
+      ],
+      "op": "assemblePartFiles"
+    },
+    "segments": {}
+  }
+}

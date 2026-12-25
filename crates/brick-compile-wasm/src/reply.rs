@@ -14,6 +14,7 @@ use brick_ldraw::flatten::FlattenError;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::model::{AuthoredColumns, FileColour, RationalText};
+use brick_ldraw::part_files::AssembledFile;
 use brick_math::affine::Vec3;
 use brick_outcome::Reason;
 use brick_solid::cover::{CellsCause, ModelCover};
@@ -123,6 +124,18 @@ impl From<AuthoredColumns> for AuthoredIdentification {
 }
 
 #[derive(Serialize)]
+pub struct AssembledFileReply {
+    from: usize,
+    text: Option<String>,
+}
+
+impl From<AssembledFile> for AssembledFileReply {
+    fn from(AssembledFile { from, text }: AssembledFile) -> Self {
+        AssembledFileReply { from, text }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(tag = "status", rename_all_fields = "camelCase")]
 pub enum Reply {
     #[serde(rename = "read")]
@@ -159,6 +172,8 @@ pub enum Reply {
         message: String,
         reason: Reason,
     },
+    #[serde(rename = "assembled")]
+    PartFilesAssembled { files: Vec<AssembledFileReply> },
     #[serde(rename = "read")]
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
