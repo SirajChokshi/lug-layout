@@ -256,7 +256,43 @@ it(
 );
 
 it(
-  "records shape only the bake that carries them, and a narrower set drops the rest until it is sent again",
+  "bakes a placement request that carries no connector face segments, as an app from before them sends it, exactly like one whose parts have no faces",
+  async () => {
+    const { manifest, compiler } = await bundleCompiler();
+    const paths = await libraryPaths();
+    const library: HeldLibrary = { key: "earlier-app", files: new Map(), absent: new Set() };
+    const inputs: BakeInputs = {
+      source: STACKED_BESIDE_A_SLOPE,
+      drawn: new Uint8Array([1, 1, 1]),
+      studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
+      unofficialAllowlist: [],
+      colors: [],
+      tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
+      vehicles: null,
+    };
+    const fromAnEarlierApp: Omit<PlacementBakeRequest, "faces"> = inputs;
+    const withoutFaces: PlacementBakeRequest = {
+      ...inputs,
+      faces: bakeFaces(new Uint32Array(3), [null]),
+    };
+
+    const sent = await baked(compiler, withoutFaces, library, paths, null);
+    const unsent = await baked(
+      compiler,
+      fromAnEarlierApp as PlacementBakeRequest,
+      library,
+      paths,
+      null,
+    );
+
+    expect(sent.lattice).not.toBeNull();
+    expect({ ...unsent, phases: sent.phases }).toEqual(sent);
+  },
+  COMPILE_TIMEOUT_MS,
+);
+
+it(
+  "records shape only the bake that carries them, and a narrower set, whether its bake succeeds or is refused, drops the rest until it is sent again",
   async () => {
     const { both, brickOnly } = await recordedParts();
     const { manifest, compiler } = await bundleCompiler();
@@ -271,8 +307,11 @@ it(
     for (const records of [both, null, brickOnly, both]) {
       bakes.push(await baked(compiler, request, library, paths, records));
     }
+    const oneInstanceShort = { ...request, drawn: new Uint8Array([1]) };
+    expect(() => compiler.bake(oneInstanceShort, library, brickOnly)).toThrow("drawn");
+    bakes.push(await baked(compiler, request, library, paths, both));
 
-    expect(bakes.map((bake) => bake.recordedParts)).toEqual([2, 0, 1, 2]);
+    expect(bakes.map((bake) => bake.recordedParts)).toEqual([2, 0, 1, 2, 2]);
     for (const bake of bakes) {
       expect(bake).toEqual({ ...bakes[0], recordedParts: bake.recordedParts, phases: bake.phases });
     }

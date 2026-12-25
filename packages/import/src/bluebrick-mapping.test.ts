@@ -118,6 +118,7 @@ it(
         "TABLE96X96",
         "4532-1.SET",
         "4565-1.LOCO",
+        "constructor.8",
       ],
       ["10014-1.SET", "YARD-LEAD.KIT"],
     );
@@ -220,6 +221,12 @@ it(
       },
       {
         id: "TB CT R104BC.8",
+        bricks: 1,
+        groups: 0,
+        outcome: { kind: "notInLibrary" },
+      },
+      {
+        id: "constructor.8",
         bricks: 1,
         groups: 0,
         outcome: { kind: "notInLibrary" },
