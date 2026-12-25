@@ -784,7 +784,7 @@ impl SparseFinder {
     }
 
     fn forget(&mut self, part: PartKey) {
-        self.cache.forget(part);
+        self.cache.take(part);
         if self.turned.as_ref().is_some_and(|(key, _)| *key == part) {
             self.turned = None;
         }
