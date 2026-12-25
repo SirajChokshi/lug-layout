@@ -3176,7 +3176,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private applyVehicleTier(record: VehicleRecord): void {
     const { body } = record;
     this.measureVehicleStudPitch(record);
-    const tier = this.tierOf(body);
+    const tier = Math.min(this.tierOf(body), TIER_MID);
     const studs = this.studsShownAt(body);
     const retiered = tier !== body.tier;
     if (!retiered && studs === body.studsShown) return;
