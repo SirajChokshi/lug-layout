@@ -88,6 +88,9 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
       routes: wire.routes,
       size: wire.size,
       partFrame: wire.partFrame,
+      ...(wire.connectors.every((connector) => connector.railPart !== null)
+        ? { railTopY: wire.railTopY }
+        : {}),
     }),
     `${row.partId} derived at import`,
   );

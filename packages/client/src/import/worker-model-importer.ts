@@ -10,10 +10,15 @@ import type {
   BlueBrickLayout,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  BundlePartsListener,
   ImportInput,
   ImportJob,
+  ImportSources,
   ImportResult,
   ImportProgressListener,
+  LayoutFileInput,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
@@ -21,6 +26,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import { inject, injectable } from "inversify";
 import {
   IMPORT_WORKER_POOL,
@@ -29,7 +35,14 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
 } from "../tokens.ts";
+import { ImportCancelled } from "./import-cancelled.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
+import { LearnedPierRequests } from "./learned-pier-requests.ts";
+
+export interface ModelFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
 
 export interface IModelImporter {
   importText(
@@ -38,6 +51,7 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -45,6 +59,7 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   importPiece(
     fileName: string,
@@ -58,13 +73,16 @@ export interface IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  writeLayout(layout: LayoutFileInput): Promise<string>;
   blueBrickParts(
     bytes: Uint8Array,
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
 }
 
@@ -96,6 +114,10 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
 
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
+  private readonly piers = new LearnedPierRequests();
+  private queued: Promise<unknown> = Promise.resolve();
+  private cancels = 0;
+
   constructor(
     @inject(IMPORT_WORKER_POOL) private readonly workers: IImportWorkerPool,
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -112,9 +134,10 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const job = { ...(await this.job(fileName, lod)), text };
-    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress);
+    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress, onBundleParts);
   }
 
   async importPiece(
@@ -134,7 +157,7 @@ export class WorkerModelImporter implements IModelImporter {
     }
     const job = {
       ...(await this.job(fileName, lod)),
-      text: new TextDecoder().decode(bytes),
+      text: ldrawFileText(bytes),
       piece,
       ...recordedJob(recorded),
     };
@@ -147,13 +170,14 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const [job, bricklinkParts] = await Promise.all([
       this.job(fileName, lod),
       this.loader.loadBricklinkParts(lod),
     ]);
     const input = { kind: "studio", job, bytes, bricklinkParts } as const;
-    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress);
+    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress, onBundleParts);
   }
 
   async rollingDiagnostics(
@@ -172,6 +196,10 @@ export class WorkerModelImporter implements IModelImporter {
     return this.workers.layoutParts({ fileName, text });
   }
 
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return this.workers.layoutFrames(pieces);
+  }
+
   async studioSource(
     fileName: string,
     bytes: Uint8Array,
@@ -187,6 +215,10 @@ export class WorkerModelImporter implements IModelImporter {
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.workers.writeLayout({ layout });
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -210,17 +242,56 @@ export class WorkerModelImporter implements IModelImporter {
   }
 
   cancelImports(): void {
+    this.cancels += 1;
     this.workers.cancelImports();
   }
 
   async warmCompiler(): Promise<void> {
     this.workers.warmCompiler();
+    await this.prefetchRecords([]);
+  }
+
+  async prefetchRecords(
+    files: ReadonlyArray<ModelFile>,
+    lod: BundleLod = "standard",
+  ): Promise<void> {
+    const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
+    if (files.length > 0 && readable.length === 0) return;
+    const context = await this.loader.importContext(lod);
+    const { fileName: _, ...job } = await this.job("", lod);
+    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
+    await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
   }
 
   private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
     return context.libraryFiles === null
       ? {}
       : { libraryFiles: { url: this.bundleBase().href, pin: context.libraryFiles } };
+  }
+
+  private sources(context: ImportContext): ImportSources {
+    return {
+      bundleBaseUrl: this.bundleBase().href,
+      connectorIndexes: context.connectorIndexes,
+      ...(context.connectorPacks === null ? {} : { connectorPacks: context.connectorPacks }),
+      connectorVocabulary: context.sectionVocabulary.sha256,
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...(this.libraryBakeBaseUrl === null || context.libraryBake === null
+        ? {}
+        : { libraryBake: { url: this.libraryBakeBaseUrl, pin: context.libraryBake } }),
+      ...(this.libraryConnectorsBaseUrl === null || context.libraryConnectors === null
+        ? {}
+        : {
+            libraryConnectors: {
+              url: this.libraryConnectorsBaseUrl,
+              pin: context.libraryConnectors,
+            },
+          }),
+      ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
+        ? {}
+        : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
+      ...this.libraryFiles(context),
+    };
   }
 
   private bundleBase(): URL {
@@ -237,13 +308,14 @@ export class WorkerModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
       colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
-      track: context.track,
+      track: this.piers.track(context.track),
     };
   }
 
@@ -253,34 +325,45 @@ export class WorkerModelImporter implements IModelImporter {
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
+    const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
-    return this.workers.run(
+    const turn = this.queued.then(() => {
+      if (cancels !== this.cancels) throw new ImportCancelled();
+      return this.send(context, input, transfer, onPlaced, onProgress, onBundleParts);
+    });
+    this.queued = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async send(
+    context: ImportContext,
+    input: ImportInput,
+    transfer: Transferable[],
+    onPlaced: PlacementListener | undefined,
+    onProgress: ImportProgressListener | undefined,
+    onBundleParts: BundlePartsListener | undefined,
+  ): Promise<ImportResult> {
+    const track = this.piers.track(input.job.track);
+    const result = await this.workers.run(
       {
-        bundleBaseUrl: this.bundleBase().href,
-        connectorIndexes: context.connectorIndexes,
-        connectorVocabulary: context.sectionVocabulary.sha256,
-        ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
-        ...(this.libraryBakeBaseUrl === null || context.libraryBake === null
-          ? {}
-          : { libraryBake: { url: this.libraryBakeBaseUrl, pin: context.libraryBake } }),
-        ...(this.libraryConnectorsBaseUrl === null || context.libraryConnectors === null
-          ? {}
-          : {
-              libraryConnectors: {
-                url: this.libraryConnectorsBaseUrl,
-                pin: context.libraryConnectors,
-              },
-            }),
-        ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
-          ? {}
-          : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
-        ...this.libraryFiles(context),
-        input,
+        ...this.sources(context),
+        input:
+          input.kind === "ldraw"
+            ? { ...input, job: { ...input.job, track } }
+            : { ...input, job: { ...input.job, track } },
       },
       transfer,
-      onPlaced,
+      onPlaced &&
+        ((placed) => {
+          this.piers.learn(placed.pierCourses);
+          onPlaced(placed);
+        }),
       onProgress,
+      onBundleParts,
     );
+    this.piers.learn(result.pierCourses);
+    return result;
   }
 }

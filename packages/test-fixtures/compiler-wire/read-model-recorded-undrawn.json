@@ -9,6 +9,7 @@
       "submodelMatrix": [324,0],
       "submodelParent": [324,0]
     },
+    "damagedLines": [],
     "fileColors": [],
     "inlineParts": [{"inline":"corpus-recorded-hose.ldr","official":"corpus-recorded-hose.ldr"}],
     "instances": 3,
@@ -24,6 +25,7 @@
         "title": "Compiler wire corpus recorded identification past an undrawn section"
       }
     ],
+    "shape": "6462d9638648ec9d65a266aaf936aefc",
     "status": "read",
     "submodelNames": []
   },

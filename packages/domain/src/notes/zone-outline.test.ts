@@ -2,14 +2,7 @@ import { decode } from "@brr/schema/decode";
 import { ZoneNoteV2, type StudPoint } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import { studRect, zoneContains } from "./zone-outline.ts";
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
+import { lcg } from "../random.test-support.ts";
 
 function zoneWith(outline: ReadonlyArray<StudPoint>) {
   return decode(ZoneNoteV2, {

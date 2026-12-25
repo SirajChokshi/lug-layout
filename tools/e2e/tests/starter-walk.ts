@@ -3,7 +3,12 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseFromFileMenu, chooseShellMode, editStateText } from "./editor-page.ts";
+import {
+  chooseFromFileMenu,
+  chooseShellMode,
+  editStateText,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -119,6 +124,7 @@ async function runATrain(page: Page): Promise<PlayOffer> {
 
 export async function walkEveryStarter(page: Page): Promise<void> {
   const shipped = await shippedStarters();
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1&dev=1");
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
@@ -152,7 +158,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     });
     expect(await refusal.allTextContents(), `opening ${starter.id}`).toEqual([]);
     await expect(worldName).toHaveText(starter.name);
-    await expect(welcome).toHaveCount(0);
+    await expect(welcome).toHaveCount(0, { timeout: OPEN_TIMEOUT_MS });
     const world = await openedWorld(page);
     process.stdout.write(`opened starter ${starter.id}: ${JSON.stringify(world)}\n`);
     opened.push(world);

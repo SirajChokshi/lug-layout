@@ -19,6 +19,7 @@ import {
   type LibraryFilesRef,
   ShadowLibraryPin,
   LibraryPartsFile,
+  type MeshPackRef,
   ModelFile,
   OmrSetsFile,
   RealSetInputsFile,
@@ -28,6 +29,7 @@ import {
   rollingDiagnosticsFit,
   type RollingDiagnosticsRef,
   SectionVocabularyFile,
+  CompilerFlexibleDonors,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
 import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
@@ -39,6 +41,7 @@ import { constants as zlib, gzipSync } from "node:zlib";
 import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
+import { meshPacks } from "./mesh-packs.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
 
 export const MANIFEST_FILE = "manifest.json";
@@ -47,6 +50,7 @@ const LIBRARY_PARTS_FILE = "library-parts.json";
 const OMR_SETS_FILE = "omr-sets.json";
 const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
+export const FLEXIBLE_DONORS_BUNDLE_FILE = "flexible-donors.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 const LIBRARY_FILES_FILE = "library-files.json";
 const ELEMENT_EXISTENCE_FILE = "element-existence.json";
@@ -319,6 +323,26 @@ export async function attachSectionVocabulary(
   );
 }
 
+export async function attachFlexibleDonors(directory: string, donorsPath: string): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const { compiler } = compiled;
+  if (compiler === null) return;
+  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+  const bytes = await readFile(donorsPath);
+  decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), donorsPath);
+  await writeFile(join(directory, FLEXIBLE_DONORS_BUNDLE_FILE), bytes);
+  const flexibleDonors: SectionVocabularyRef = {
+    file: FLEXIBLE_DONORS_BUNDLE_FILE,
+    sha256: sha256(bytes),
+  };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, compiler: { ...compiler, flexibleDonors } }, null, 2)}\n`,
+  );
+}
+
 export async function attachRollingDiagnostics(directory: string): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -354,6 +378,50 @@ function rollingDiagnosticsIssues(
     if (!served.has(partId)) issues.push(`${partId} has rows but the bundle has no such part`);
   }
   return issues;
+}
+
+async function publishMeshPacks(
+  directory: string,
+  manifest: v.InferOutput<typeof CompiledIndex>,
+  partTable: PartTableFile,
+  renamed: ReadonlyMap<string, string>,
+  publish: (file: string) => Promise<Buffer>,
+): Promise<ReadonlyArray<MeshPackRef>> {
+  const partFiles = new Map(partTable.parts.map(({ id, file }) => [id, file]));
+  const partFile = (id: string): string => {
+    const file = partFiles.get(id);
+    if (file === undefined) throw new Error(`${id} has no mesh in the part table`);
+    return publishedName(renamed, file);
+  };
+  const models = await Promise.all(
+    manifest.models.map(async ({ name, file }) => {
+      const path = join(directory, publishedName(renamed, file));
+      const { parts } = decodedOrThrow(
+        decode(ModelFile, JSON.parse(await readFile(path, "utf8"))),
+        file,
+      );
+      return { name: `model-${name}`, files: [...new Set(parts.map(partFile))] };
+    }),
+  );
+  const packs = await meshPacks({
+    catalog: manifest.catalogParts.map(({ id }) => ({
+      name: `part-${id.replaceAll(/[^\w.-]/gu, "_")}`,
+      files: [partFile(id)],
+    })),
+    models,
+    read: (file) => readFile(join(directory, file)),
+  });
+  const refs: MeshPackRef[] = [];
+  for (const { name, bytes, meshes, atStart } of packs) {
+    await writeFile(join(directory, name), bytes);
+    await publish(name);
+    refs.push({
+      file: publishedName(renamed, name),
+      meshes: [...meshes],
+      ...(atStart ? { atStart } : {}),
+    });
+  }
+  return refs;
 }
 
 export async function publishBundle(
@@ -509,6 +577,7 @@ export async function publishBundle(
     gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
   );
   await publish(CATALOG_PACK_FILE);
+  const meshPackRefs = await publishMeshPacks(directory, manifest, partTable, renamed, publish);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [
     ["connectors", manifest.connectors.file],
     ["connectivity", manifest.connectivity.file],
@@ -546,6 +615,18 @@ export async function publishBundle(
   if (manifest.compiler !== null && connectivity !== undefined) {
     await publishSectionVocabulary(manifest.compiler.sectionVocabulary, connectivity);
   }
+  if (manifest.compiler?.flexibleDonors !== undefined) {
+    const ref = manifest.compiler.flexibleDonors;
+    const bytes = await readFile(join(directory, ref.file));
+    decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), ref.file);
+    const digest = sha256(bytes);
+    if (digest !== ref.sha256) {
+      throw new Error(
+        `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
+      );
+    }
+    await publish(ref.file);
+  }
   await publishJson(CreditTableFile, manifest.creditTable.file);
   const published = new Set(renamed.values());
   const unreferenced = (await bundleFiles(directory)).filter(
@@ -561,7 +642,7 @@ export async function publishBundle(
     connectors: { file: requiredPack(packs, "connectors") },
   };
   const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
-  const body = { ...addressed, connectorPacks, catalogPack, inputs };
+  const body = { ...addressed, connectorPacks, catalogPack, meshPacks: meshPackRefs, inputs };
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);

@@ -1,20 +1,24 @@
 import {
   blueBrickParts,
+  framedLayoutParts,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type FlushBakesRequest,
   type ImportWorkerPlaced,
+  type ImportWorkerBundleParts,
   type ImportWorkerProgress,
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
+  type WriteLayoutRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { ReasonError } from "@brr/schema/outcome";
@@ -63,16 +67,18 @@ function failureOf(error: unknown): FailedReply {
 @injectable()
 export class ImportWorkerHost {
   private readonly endpoint: RpcEndpoint<
-    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
+    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | WriteLayoutRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
     | BlueBrickPartsRequest
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
 
@@ -122,6 +128,8 @@ export class ImportWorkerHost {
               message,
               (placed) => this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
               progress.report,
+              (partIds) =>
+                this.endpoint.post({ kind: "bundleParts", ticket: message.ticket, partIds }),
             )
             .then(
               (model) => {
@@ -144,9 +152,27 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
+            .then(({ compiler }) =>
+              message.frames === undefined
+                ? {
+                    parts: framedLayoutParts(
+                      compiler,
+                      layoutParts(compiler, message.fileName, message.text),
+                    ),
+                  }
+                : { parts: [], frames: compiler.layoutFrames(message.frames) },
+            )
             .then(
-              (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (reply) => this.endpoint.reply(id, { kind: "layoutParts", ...reply }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "writeLayout":
+          this.compilers
+            .load()
+            .then(({ compiler }) => compiler.writeLayout(message.layout))
+            .then(
+              (text) => this.endpoint.reply(id, { kind: "writeLayout", text }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
@@ -185,6 +211,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "prefetchRecords":
+          this.service.prefetchRecords(message).catch(() => undefined);
           return;
         case "flushBakes":
           void this.bakeWrites.flush();

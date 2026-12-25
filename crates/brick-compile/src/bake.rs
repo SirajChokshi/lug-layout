@@ -18,6 +18,7 @@ use crate::vehicle::{
 use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
+use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
@@ -33,6 +34,7 @@ use brick_solid::mesh::Mesh;
 use brick_solid::seat::{seat_by, Seating};
 use brick_solid::stud_fit::StudShape;
 use brick_solid::stud_fit::{ReceptorSeats, StudFit};
+use brick_solid::top_surface::TopSurface;
 use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
 pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
@@ -262,6 +264,12 @@ pub struct ModelBaker<'a, L: Library> {
     table_depth: f64,
 }
 
+pub struct KeptPart<'a> {
+    pub mesh: &'a Mesh,
+    pub studs: &'a [StudReference],
+    pub top_surface: Option<Option<&'a TopSurface>>,
+}
+
 pub struct KeptParts {
     options: CompileOptions,
     stud_meshes: StudMeshes,
@@ -280,6 +288,27 @@ pub struct KeptParts {
 impl KeptParts {
     pub fn part_count(&self) -> usize {
         self.sources.len()
+    }
+
+    pub fn built(&self, reference: &str) -> Option<KeptPart<'_>> {
+        let slot = *self
+            .index
+            .get(reference)
+            .or_else(|| self.index.get(&normalize_reference(reference)))?;
+        let source = self.sources.get(slot)?;
+        Some(KeptPart {
+            mesh: source.mesh(),
+            studs: source.studs(),
+            top_surface: match source {
+                PartSource::Compiled(part) => Some(part.top_surface.as_ref()),
+                PartSource::Recorded(_) => None,
+            },
+        })
+    }
+
+    pub fn measures(&self, stud_primitives: &[String], unofficial_allowlist: &[String]) -> bool {
+        self.options.stud_primitives == stud_primitives
+            && self.options.unofficial_allowlist == unofficial_allowlist
     }
 
     pub fn serves(
