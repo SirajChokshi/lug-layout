@@ -5,7 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { bundleBaseUrl } from "../pointer/live-bundles.ts";
-import { runPointerCommand, type StoreVariables } from "../publication/pinned-publication.ts";
+import {
+  commandFlags,
+  runPointerCommand,
+  type StoreVariables,
+} from "../publication/pinned-publication.ts";
 import { R2ObjectStore, sha256Hex } from "../r2.ts";
 import {
   CONNECTOR_SOURCE_USE,
@@ -156,10 +160,12 @@ type ShadowPatchesRun =
   | { readonly kind: "measure"; readonly check: boolean }
   | { readonly kind: "survey"; readonly out: string };
 
-function shadowPatchesRun(args: ReadonlyArray<string>): ShadowPatchesRun | undefined {
-  const flag = args.indexOf("--survey");
-  if (flag === -1) return { kind: "measure", check: args.includes("--check") };
-  const out = args[flag + 1];
+function shadowPatchesRun(argv: ReadonlyArray<string>): ShadowPatchesRun | undefined {
+  const flag = argv.indexOf("--survey");
+  if (flag === -1) {
+    return { kind: "measure", check: commandFlags(argv, ["--check"]).has("--check") };
+  }
+  const out = argv[flag + 1];
   return out === undefined ? undefined : { kind: "survey", out: resolve(out) };
 }
 
@@ -257,25 +263,30 @@ async function verifyServedCommand(scope: "pinned" | "all"): Promise<void> {
   );
 }
 
-const command = process.argv[2];
+const argv = process.argv.slice(2);
+const command = argv[0];
 switch (command) {
   case "check":
+    commandFlags(argv, []);
     await checkCommand();
     break;
   case "published":
+    commandFlags(argv, []);
     await publishedCommand();
     break;
   case "upload":
+    commandFlags(argv, []);
     await uploadCommand();
     break;
   case "served":
+    commandFlags(argv, []);
     await servedCommand();
     break;
   case "verify-served":
-    await verifyServedCommand(process.argv.includes("--all") ? "all" : "pinned");
+    await verifyServedCommand(commandFlags(argv, ["--all"]).has("--all") ? "all" : "pinned");
     break;
   case "shadow-patches": {
-    const run = shadowPatchesRun(process.argv.slice(3));
+    const run = shadowPatchesRun(argv);
     if (run === undefined) {
       process.stderr.write("usage: library/cli.ts shadow-patches [--check|--survey <file>]\n");
       process.exitCode = 2;
@@ -296,7 +307,7 @@ switch (command) {
         readPin: async () => pinnedArchive(await readLock()).mirror,
         manifestOf: (mirror: GithubMirror) => mirror,
       },
-      process.argv.slice(2),
+      argv,
     );
     break;
   default:

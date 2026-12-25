@@ -167,20 +167,24 @@ export async function starterInputProblems(
       `starter-inputs.json pins ${pin.source.repo}@${pin.source.commit}, but the bundle reads ${bundleSource.repo}@${bundleSource.commit}; run starter-inputs fetch`,
     );
   }
+  const intact = new Map<string, Uint8Array>();
+  for (const [path, expected] of Object.entries(pin.files)) {
+    const bytes = await readFile(join(directory, path)).catch(() => null);
+    if (bytes !== null && sha256(bytes) === expected) intact.set(path, bytes);
+  }
   const pinned: LibraryFile = async (path) =>
-    Object.hasOwn(pin.files, path)
-      ? new Uint8Array(await readFile(join(directory, path)).catch(() => new Uint8Array()))
-      : undefined;
+    Object.hasOwn(pin.files, path) ? (intact.get(path) ?? new Uint8Array()) : undefined;
   const reached = await closure(starterReferences(imports), bundleFiles, pinned);
   for (const reference of reached.unresolved) {
     problems.push(`a starter places ${reference}, which no pin holds; run starter-inputs fetch`);
   }
-  for (const [path, expected] of Object.entries(pin.files)) {
-    if (!Object.hasOwn(reached.files, path)) {
+  const reachedIntact = Object.keys(reached.files).every((path) => intact.has(path));
+  for (const path of Object.keys(pin.files)) {
+    if (reachedIntact && !Object.hasOwn(reached.files, path)) {
       problems.push(
         `starter-inputs.json pins ${path}, which no starter places; run starter-inputs fetch`,
       );
-    } else if (reached.files[path] !== expected) {
+    } else if (!intact.has(path)) {
       problems.push(
         `${join(directory, path)} is missing or isn't the pinned file; run starter-inputs restore`,
       );

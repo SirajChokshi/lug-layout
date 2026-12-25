@@ -40,7 +40,7 @@ function movesOf(
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.on("error", reject);
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       if (code !== 0) {
         reject(new Error(`track-geometry exited with ${code} surveying moves`));
         return;

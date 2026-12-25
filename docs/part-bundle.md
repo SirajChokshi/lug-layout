@@ -436,7 +436,7 @@ Uploading puts the index last, so a served index always has its files behind it.
 - the live set is empty;
 - the pointer, or the set of manifests it keeps, changes while the bucket is being listed.
 
-`prune --dry-run` lists every key and its size that it would delete. Each pointer command refuses any flag it doesn't take before doing any work, so `prune --dryrun` is an error, not a real prune.
+`prune --dry-run` lists every key and its size that it would delete. Each pointer and publication command refuses any flag it doesn't take before doing any work, so `prune --dryrun` is an error, not a real prune, and `verify-served --al` is an error, not a check of the indexes alone.
 
 The pointer and prune are generic, in `pinned-publication.ts` (`PointerAdapter`, `movePointer`, `verifyServedPointer`, `pruneUnreferenced`, `runPointerCommand`):
 - **Adapters define the pointer.** An adapter gives the pointer's key and how to read and write it, so an existing pointer can keep its shape. The part bundle's `current/app.json` keeps `manifestFile` and adds `previous` beside it (`src/pointer/part-bundle-pointer.ts`).

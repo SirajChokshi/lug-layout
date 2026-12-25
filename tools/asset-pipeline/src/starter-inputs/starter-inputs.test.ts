@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -69,10 +69,9 @@ describe("starter inputs", () => {
     expect(await starterInputProblems(pin, SOURCE, [CAR], BUNDLE_CLOSURE, directory)).toEqual([]);
   });
 
-  it("reports a part a starter places that no pin holds, a pin no starter places any more, a changed pinned file and another library commit", async () => {
+  it("reports a part a starter places that no pin holds, a pin no starter places any more and another library commit", async () => {
     const directory = mkdtempSync(join(tmpdir(), "starter-inputs-"));
     const pin = await pinStarterInputs(SOURCE, [CAR], BUNDLE_CLOSURE, read, directory);
-    writeFileSync(join(directory, "p/4-4cyli.dat"), "0 Cylinder changed\n");
     const bench: StarterImport = {
       path: "town/imports/def/bench.ldr",
       text: "1 16 0 0 0 1 0 0 0 1 0 0 0 1 bench.dat\n",
@@ -87,9 +86,24 @@ describe("starter inputs", () => {
     ).toEqual([
       "starter-inputs.json pins ldraw/library@older, but the bundle reads ldraw/library@pinned; run starter-inputs fetch",
       "a starter places bench.dat, which no pin holds; run starter-inputs fetch",
-      `${join(directory, "p/4-4cyli.dat")} is missing or isn't the pinned file; run starter-inputs restore`,
       "starter-inputs.json pins parts/lamp.dat, which no starter places; run starter-inputs fetch",
     ]);
+  });
+
+  it("asks only to restore a deleted or changed pinned file, never to fetch new pins for the subfiles it hides or names", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "starter-inputs-"));
+    const pin = await pinStarterInputs(SOURCE, [CAR], BUNDLE_CLOSURE, read, directory);
+    const tree = join(directory, "parts/tree.dat");
+    const problems = [`${tree} is missing or isn't the pinned file; run starter-inputs restore`];
+
+    rmSync(tree);
+    expect(await starterInputProblems(pin, SOURCE, [CAR], BUNDLE_CLOSURE, directory)).toEqual(
+      problems,
+    );
+    writeFileSync(tree, "0 Tree\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 other.dat\n");
+    expect(await starterInputProblems(pin, SOURCE, [CAR], BUNDLE_CLOSURE, directory)).toEqual(
+      problems,
+    );
   });
 
   it("records each starter import's library parts that the bundle doesn't list, through its submodels, leaving out the parts it defines itself", () => {
