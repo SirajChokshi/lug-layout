@@ -1,9 +1,9 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
-    ClosureEnds, EndAt, EndMiss, Exchange, Frame, KitFrames, LaidAt, Outcome, PieceMove, Placed,
-    Step, Turnout, WidePose, HEADINGS,
+    end_miss, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
+    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Exchange, Frame, KitFrames, LaidAt, Outcome,
+    PieceMove, Placed, Step, Turnout, WidePose, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -293,6 +293,18 @@ fn push_laid(out: &mut Vec<u32>, laid: &LaidAt) -> Option<()> {
     Some(())
 }
 
+fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
+    let mut tokens = text.split_ascii_whitespace();
+    let mut rails = Vec::new();
+    for _ in 0..count {
+        let inner = tokens.next()?;
+        let outer = tokens.next()?;
+        let riders = tokens.next()?;
+        rails.push(EndRail::read(inner, outer, riders)?);
+    }
+    tokens.next().is_none().then_some(rails)
+}
+
 impl State {
     pub fn track_swap(&mut self, words: usize) -> i32 {
         let Some(input) = self.words.get(..words).and_then(swap_input) else {
@@ -314,6 +326,17 @@ impl State {
             }
         }
         i32::try_from(input.laid.len()).unwrap_or(BAD_TRACK_STAGING)
+    }
+
+    pub fn track_rail_meetings(&mut self, rails: usize, text: usize) -> i32 {
+        let Some(ends) = self
+            .staged_text(text)
+            .and_then(|staged| end_rails(staged, rails))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        rail_meetings(&ends, &mut self.out);
+        i32::try_from(ends.len()).unwrap_or(i32::MAX)
     }
 
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
@@ -693,6 +716,12 @@ pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_rail_meetings(rails: usize, text: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_rail_meetings(rails, text))
 }
 
 #[allow(unsafe_code)]

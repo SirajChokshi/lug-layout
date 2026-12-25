@@ -399,6 +399,7 @@ import {
   type SeamShortfall,
   type PlacementMode,
   type TrackMissed,
+  type TrackMixed,
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
@@ -466,11 +467,14 @@ import {
   type SolidRects,
   type StudTakeProbe,
   type SupportAfter,
+  type CarriedRails,
+  type MixedRailPiece,
   type TrackBlock,
   type TrackDrawing,
   type TrackPieceHit,
   type TrackRouteView,
 } from "./track-drawing.ts";
+import type { RailMismatch } from "./track-drag.ts";
 import { takesStudAt } from "./track-studs.ts";
 import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
@@ -818,6 +822,7 @@ export type GestureView =
       readonly cause: Reason | null;
       readonly opensJoins: number;
       readonly trackJoins: number;
+      readonly mixedRails: RailMismatch | null;
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan: ReadonlyArray<HeldPlanHint>;
@@ -3640,6 +3645,26 @@ function isImportLineOf(result: ImportedFileResult, line: ModelImportView): bool
   return (result.kind === "added" || result.kind === "already") && result.item === line.item;
 }
 
+interface ShownMixedRails {
+  readonly drawing: TrackDrawing;
+  readonly version: number;
+  readonly carried: ModelTrackEnds["pieces"];
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: LatticePose["rot"];
+  readonly mixed: TrackMixed | null;
+}
+
+interface ShownGroupRails {
+  readonly held: HeldGroup;
+  readonly drawing: TrackDrawing;
+  readonly rails: CarriedRails | null;
+  placement: GroupPlacement;
+  version: number;
+  mixed: RailMismatch | null;
+}
+
 interface HeldTrackMiss {
   track: ModelTrackEnds | null;
   drawing: TrackDrawing | null;
@@ -4139,6 +4164,8 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private shownMixedRails: ShownMixedRails | null = null;
+  private shownGroupRails: ShownGroupRails | null = null;
   private readonly heldTrackMiss: HeldTrackMiss = {
     track: null,
     drawing: null,
@@ -8554,6 +8581,7 @@ export class Editor implements IEditor, IEditedWorld {
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
       seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
+      mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -11463,6 +11491,149 @@ export class Editor implements IEditor, IEditedWorld {
     missed.rot = pose.rot;
     missed.miss = miss ? { trackMiss: miss } : null;
     return missed.miss;
+  }
+
+  private carriedMixedRails(placeable: Placeable, pose: LatticePose): TrackMixed | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried) return null;
+    const known = this.shownMixedRails;
+    if (
+      known &&
+      known.drawing === drawing &&
+      known.version === drawing.version &&
+      known.carried === carried.pieces &&
+      known.x === pose.x &&
+      known.z === pose.z &&
+      known.yPlates === pose.yPlates &&
+      known.rot === pose.rot
+    ) {
+      return known.mixed;
+    }
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (!frame) return null;
+    const mixedRails = drawing.mixedRailsMeeting(
+      drawing.mixedRailsOf(carried.pieces),
+      frame,
+      pose.yPlates,
+    );
+    const mixed = mixedRails ? { mixedRails } : null;
+    this.shownMixedRails = {
+      drawing,
+      version: drawing.version,
+      carried: carried.pieces,
+      x: pose.x,
+      z: pose.z,
+      yPlates: pose.yPlates,
+      rot: pose.rot,
+      mixed,
+    };
+    return mixed;
+  }
+
+  private groupMixedRails(held: HeldGroup, placement: GroupPlacement): RailMismatch | null {
+    const drawing = this.trackWorld.drawing();
+    if (!drawing || placement.refusal !== null) return null;
+    let known = this.shownGroupRails;
+    if (known && known.placement === placement && known.version === drawing.version) {
+      return known.mixed;
+    }
+    if (
+      !known ||
+      known.held.models !== held.models ||
+      known.held.pieces !== held.pieces ||
+      known.held.trackSkip !== held.trackSkip ||
+      known.drawing !== drawing
+    ) {
+      known = {
+        held,
+        drawing,
+        rails: this.groupRails(drawing, held),
+        placement,
+        version: -1,
+        mixed: null,
+      };
+      this.shownGroupRails = known;
+    }
+    const { rails } = known;
+    known.placement = placement;
+    known.version = drawing.version;
+    if (rails === null) return null;
+    const frame = this.groupMotion(held, placement);
+    known.mixed = frame
+      ? drawing.mixedRailsMeeting(rails, frame, groupRise(held, placement), held.trackSkip.moving)
+      : this.regroupedMixedRails(drawing, held, placement);
+    return known.mixed;
+  }
+
+  private groupRails(drawing: TrackDrawing, held: HeldGroup): CarriedRails | null {
+    const rails = this.groupRailPieces(held, null);
+    return rails.length === 0 ? null : drawing.carriedRailsOf(rails);
+  }
+
+  private groupMotion(held: HeldGroup, placement: GroupPlacement): Pose16 | null {
+    const shift = groupShift(held, placement);
+    if (!shift) return null;
+    const rise = groupRise(held, placement);
+    for (let member = 0; member < held.models.length; member++) {
+      const from = held.models[member]?.pose;
+      const to = placement.modelPoses[member];
+      if (!from || !to) return null;
+      if (to.rot !== from.rot || to.x - from.x !== shift.dx || to.z - from.z !== shift.dz) {
+        return null;
+      }
+      if (to.yPlates - from.yPlates !== rise) return null;
+    }
+    const motion = latticeFrame(shift.dx, shift.dz, 0);
+    if (!motion) return null;
+    for (let member = 0; member < held.pieces.length; member++) {
+      const from = held.pieces[member]?.pose;
+      const to = placement.piecePoses[member];
+      if (!from || !to || to.heading !== from.heading) return null;
+    }
+    return motion;
+  }
+
+  private regroupedMixedRails(
+    drawing: TrackDrawing,
+    held: HeldGroup,
+    placement: GroupPlacement,
+  ): RailMismatch | null {
+    const rails = drawing.carriedRailsOf(this.groupRailPieces(held, placement));
+    const frame = latticeFrame(0, 0, 0);
+    return frame ? drawing.mixedRailsMeeting(rails, frame, 0, held.trackSkip.moving) : null;
+  }
+
+  private groupRailPieces(held: HeldGroup, targets: GroupTargets | null): MixedRailPiece[] {
+    const moved: MixedRailPiece[] = [];
+    const rise = targets ? groupRise(held, targets) : 0;
+    for (let member = 0; member < held.models.length; member++) {
+      const carrier = held.models[member];
+      const pose = targets ? targets.modelPoses[member] : carrier?.pose;
+      const track = carrier ? this.trackWorld.modelTrack(carrier.placeable) : null;
+      const frame = pose ? latticeFrame(pose.x, pose.z, pose.rot) : null;
+      if (!pose || !track || !frame) continue;
+      for (const piece of track.pieces) {
+        moved.push({
+          catalogIndex: piece.catalogIndex,
+          placement: composePose16(frame, piece.placement),
+          plates: pose.yPlates + piece.yPlates,
+          rise: 0,
+        });
+      }
+    }
+    for (let member = 0; member < held.pieces.length; member++) {
+      const piece = held.pieces[member];
+      const pose = targets ? targets.piecePoses[member] : piece?.pose;
+      if (!piece || !pose) continue;
+      moved.push({
+        catalogIndex: piece.piece,
+        placement: pose,
+        plates: piece.yPlates + rise,
+        rise: piece.rise,
+      });
+    }
+    return moved;
   }
 
   private trackPlacementReason(
@@ -15708,6 +15879,7 @@ export class Editor implements IEditor, IEditedWorld {
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
+      mixedRails: placement === null ? null : this.groupMixedRails(held, placement),
       placement: queried ? this.query.placement : null,
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
