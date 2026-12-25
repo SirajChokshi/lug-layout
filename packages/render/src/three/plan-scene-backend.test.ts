@@ -448,6 +448,32 @@ describe("the plan scene", () => {
     });
   });
 
+  it("draws each chunk's stud dots on their own, bounded by that chunk's studs", () => {
+    const backend = backendWithPalette();
+    const upright = [...UPRIGHT];
+    upright[3] = 30;
+    upright[11] = 50;
+    backend.setChunk(0, chunkWithStuds(0, upright));
+    backend.setChunk(3, chunkWithStuds(3 * CHUNK_LDU, upright));
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const dots = meshesOf(backend).filter((mesh) => mesh.geometry.hasAttribute("dotCentre"));
+
+    expect(
+      dots.map((mesh) => {
+        const geometry = mesh.geometry as InstancedBufferGeometry;
+        const sphere = geometry.boundingSphere;
+        return {
+          count: geometry.instanceCount,
+          centreX: Math.round(mesh.parent ? mesh.parent.position.x + (sphere?.center.x ?? 0) : 0),
+          withinChunk: (sphere?.radius ?? Infinity) < CHUNK_LDU,
+        };
+      }),
+    ).toEqual([
+      { count: 1, centreX: 30, withinChunk: true },
+      { count: 1, centreX: 3 * CHUNK_LDU + 30, withinChunk: true },
+    ]);
+  });
+
   it("dots only the studs that stand upright, at their tops, once studs are big enough to see", () => {
     const backend = backendWithPalette();
     const upright = [...UPRIGHT];
@@ -471,6 +497,37 @@ describe("the plan scene", () => {
       shown: true,
       count: 1,
       centre: [CHUNK_LDU + 30, 8 + STUD_TOP_LDU, 50, STUD_RADIUS_LDU],
+    });
+  });
+
+  it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
+    const before = [...(markers?.children ?? [])];
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { box: markerBox(3 * CHUNK_LDU + 20), kind: "open" },
+    ]);
+    const after = markers?.children ?? [];
+    const bounds = before.map((mesh) => {
+      const sphere = (mesh as Mesh).geometry.boundingSphere;
+      return sphere ? Math.round(mesh.position.x + sphere.center.x) : null;
+    });
+
+    expect({
+      draws: before.length,
+      bounds,
+      keptNear: after[0] === before[0],
+      keptFar: after[1] === before[1],
+    }).toEqual({
+      draws: 2,
+      bounds: [2, 3 * CHUNK_LDU + 2],
+      keptNear: true,
+      keptFar: false,
     });
   });
 
