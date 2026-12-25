@@ -3661,6 +3661,7 @@ describe("plan files", () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
     const files = await Promise.all([
       customModel("my-station.mpd", 20_000),
       customModel("my-module.ldr", 9_000),
@@ -3709,6 +3710,7 @@ describe("plan files", () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
+    await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
     const [station, yard, depot, unseen] = await Promise.all([
       customModel("my-module.ldr", 3),
       customModel("my-module.ldr", 4),
