@@ -23,6 +23,12 @@ export function joinedWords(text: string): ReadonlyArray<string> {
   );
 }
 
+const INITIALLED_FROM = 3;
+
+export function initials(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  return words.length < INITIALLED_FROM ? [] : [words.map((word) => word[0] ?? "").join("")];
+}
+
 export function withSizeForms(words: ReadonlyArray<string>): ReadonlyArray<string> {
   const forms: string[] = [];
   for (const word of words) {

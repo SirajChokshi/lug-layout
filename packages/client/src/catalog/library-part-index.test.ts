@@ -437,6 +437,13 @@ describe("library part search", () => {
     expect(ids("3002")).toEqual([]);
   });
 
+  it("reads the initials of a colour of three or more words as that colour", () => {
+    expect(matches("lbg brick 2x4", PARTS)).toEqual([["3001", "named", [71]]]);
+    expect(matches("brick 2x4 lbg", PARTS)).toEqual([["3001", "named", [71]]]);
+    expect(ids("lbg fence")).toEqual([]);
+    expect(ids("bg brick")).toEqual([]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);

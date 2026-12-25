@@ -2,6 +2,7 @@ import type { LibraryPartList } from "@brr/catalog";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
+  initials,
   joinedWords,
   normalizedSearchText,
   ownOrFiledQuality,
@@ -167,7 +168,7 @@ class LibraryPartRows {
       this.colorViews.set(color.code, { code: color.code, name: color.name, rgb: color.rgb });
       const words = searchWords(color.name);
       this.colorText.set(color.code, {
-        words: spaced(withSpellings(words)),
+        words: spaced([...withSpellings(words), ...initials(words)]),
         phrase: spaced(words),
       });
     }
