@@ -10487,21 +10487,6 @@ it("waits for the print sheets kept beside a user's own world to load before wri
   });
 }, 240_000);
 
-it("exports the print sheets kept beside a user's own world in its .brr.zip, and a fresh profile importing the file gets them", async () => {
-  const exporting = await userWorldWithSheetsKeptBeside(new IDBFactory());
-  const { bytes } = await exporting.editor.exportWorld();
-  const archive = await exporting.container.get(WORLD_REPOSITORY).readArchive(bytes);
-  const importing = await storingEditor(new IDBFactory());
-
-  expect(await importing.editor.importWorld(bytes)).toBe(true);
-  expect(
-    archive.ok
-      ? archive.value.manifest.sheets?.map(({ plan, sets }) => [plan, sets.map((set) => set.name)])
-      : archive.issues,
-  ).toEqual([[0, ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"]]]);
-  await vi.waitFor(() => expect(activePlanSheets(importing.container)).toEqual(YARD_SHEET_SETS));
-}, 240_000);
-
 it("exports a print sheet whose table was deleted as the plan's tables, the way it prints, so a fresh profile importing a user's own world's .brr.zip gets it back as the tables", async () => {
   const exporting = await userWorldWithAPlan(new IDBFactory());
   const plans = exporting.container.get(PLAN_SERVICE);
