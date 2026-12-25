@@ -67,6 +67,7 @@ class MeshPack {
 export class MeshPacks {
   private readonly packs: ReadonlyArray<MeshPack>;
   private readonly wanted = new Map<string, WantedMesh>();
+  private readonly reading = new Map<string, MeshPack>();
 
   constructor(refs: ReadonlyArray<MeshPackRef>, source: MeshPackSource) {
     this.packs = refs.map((ref) => new MeshPack(ref, source));
@@ -77,10 +78,9 @@ export class MeshPacks {
   }
 
   async mesh(file: string, priority: FetchPriority): Promise<Uint8Array<ArrayBuffer> | null> {
-    const pack = this.opened(file) ?? (await this.chosen(file, priority));
-    if (pack === null) return null;
-    if (priority === "high") pack.hurry();
-    const mesh = await pack.read(file);
+    const pack = this.joined(file, priority) ?? (await this.chosen(file, priority));
+    const mesh = pack === null ? null : await pack.read(file);
+    this.reading.delete(file);
     for (const each of this.packs) each.forget(file);
     return mesh;
   }
@@ -88,41 +88,56 @@ export class MeshPacks {
   setPriority(file: string, priority: FetchPriority): void {
     const wanted = this.wanted.get(file);
     if (wanted !== undefined) wanted.priority = priority;
-    else if (priority === "high") this.opened(file)?.hurry();
+    else if (priority === "high") this.reading.get(file)?.hurry();
   }
 
-  private opened(file: string): MeshPack | null {
-    return this.packs.find((pack) => pack.holds(file)) ?? null;
+  private joined(file: string, priority: FetchPriority): MeshPack | null {
+    const pack = this.packs.find((each) => each.holds(file));
+    if (pack === undefined) return null;
+    this.reading.set(file, pack);
+    if (priority === "high") pack.hurry();
+    return pack;
   }
 
   private chosen(file: string, priority: FetchPriority): Promise<MeshPack | null> {
     return new Promise((choose) => {
-      if (this.wanted.size === 0) queueMicrotask(this.choosePacks);
+      if (this.wanted.size === 0) setTimeout(this.choosePacks, 0);
       this.wanted.set(file, { priority, choose });
     });
   }
 
   private readonly choosePacks = (): void => {
-    for (;;) {
-      const pack = this.mostWanted();
-      if (pack === null) break;
-      const covered = [...this.wanted].filter(([file]) => pack.meshes.has(file));
-      pack.open(covered.some(([, { priority }]) => priority === "high") ? "high" : "low");
-      for (const [file, { choose }] of covered) {
-        this.wanted.delete(file);
-        choose(pack);
-      }
-    }
-    for (const { choose } of this.wanted.values()) choose(null);
-    this.wanted.clear();
+    this.choosePacksFor("high");
+    this.choosePacksFor("low");
   };
 
-  private mostWanted(): MeshPack | null {
+  private choosePacksFor(priority: FetchPriority): void {
+    const asked = new Set<string>();
+    for (const [file, wanted] of this.wanted) if (wanted.priority === priority) asked.add(file);
+    for (let pack = this.mostAsked(asked); pack !== null; pack = this.mostAsked(asked)) {
+      pack.open(priority);
+      for (const file of pack.meshes) {
+        asked.delete(file);
+        this.readFrom(pack, file);
+      }
+    }
+    for (const file of asked) this.readFrom(null, file);
+  }
+
+  private readFrom(pack: MeshPack | null, file: string): void {
+    const wanted = this.wanted.get(file);
+    if (wanted === undefined) return;
+    this.wanted.delete(file);
+    if (pack !== null) this.reading.set(file, pack);
+    wanted.choose(pack);
+  }
+
+  private mostAsked(asked: ReadonlySet<string>): MeshPack | null {
     let best: MeshPack | null = null;
     let most = 0;
     for (const pack of this.packs) {
       let count = 0;
-      for (const file of this.wanted.keys()) if (pack.meshes.has(file)) count++;
+      for (const file of asked) if (pack.meshes.has(file)) count++;
       if (count < pack.meshes.size * LEAST_WANTED_SHARE) continue;
       const smaller = best !== null && count === most && pack.meshes.size < best.meshes.size;
       if (count > most || smaller) {
