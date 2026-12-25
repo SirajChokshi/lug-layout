@@ -1,24 +1,24 @@
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { openBundle } from "../bundle.ts";
-import { seedFrom } from "../run-seed.ts";
+import {
+  BUNDLE_ROOT,
+  CACHE_ROOT,
+  LIBRARY_CONNECTORS_ROOT,
+  RECORDS_ROOT,
+  REPO_ROOT,
+  seedFrom,
+} from "../harness-setup.ts";
 import { runTrains, trainsMarkdown } from "./train-harness.ts";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
-const BUNDLE_ROOT =
-  process.env["HELD_OUT_BUNDLE"] ?? join(REPO_ROOT, "tools/asset-pipeline/dist/bundle");
-const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
-const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
-const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
 const DEFAULT_TRAINS_PER_KIND = 1;
 const HARNESS_TIMEOUT_MS = 3_600_000;
 
 it(
   "generates trains from pools read off the pinned library and imports each in custom-train mode",
   async () => {
-    const seed = seedFrom(process.env["HELD_OUT_SEED"]);
+    const seed = seedFrom("HELD_OUT_SEED");
     process.stdout.write(
       `held-out trains seed ${seed} (HELD_OUT_SEED=${seed} HELD_OUT_PART=trains reproduces it)\n`,
     );
