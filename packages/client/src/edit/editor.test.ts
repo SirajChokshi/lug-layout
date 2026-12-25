@@ -48471,7 +48471,11 @@ for (const seed of ROAD_PARITY_SEEDS) {
         const turns = Math.floor(rand() * 4);
         const action = rand();
         await chosen(editor, item);
-        for (let t = 0; t < turns; t++) editor.rotate(0);
+        await settledHover(editor, frame);
+        for (let t = 0; t < turns; t++) {
+          editor.rotate(0);
+          await settledHover(editor, frame);
+        }
         backend.aim(x, z);
         editor.pointerMove(0, 0);
         const hover = await settledHover(editor, frame);
