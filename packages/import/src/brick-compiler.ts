@@ -2,7 +2,9 @@ import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
+  type AssembledFileText,
   type AuthoredIdentification,
+  type ChosenFileText,
   type RecordedIdentification,
   type CompilerCompile,
   type BakeShard,
@@ -574,6 +576,14 @@ export class BrickCompiler {
   readStudio(io: Uint8Array): StudioRead {
     const { header } = this.call({ op: "readStudio" }, { [SEGMENT.io]: io });
     return decodedOrThrow(decode(CompilerReplies.readStudio, header), "brick-compile readStudio");
+  }
+
+  assemblePartFiles(files: ReadonlyArray<ChosenFileText>): ReadonlyArray<AssembledFileText> {
+    const { header } = this.call({ op: "assemblePartFiles", files: [...files] }, {});
+    return decodedOrThrow(
+      decode(CompilerReplies.assemblePartFiles, header),
+      "brick-compile assemblePartFiles",
+    ).files;
   }
 
   wheelsetRides(

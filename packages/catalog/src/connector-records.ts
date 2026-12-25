@@ -42,7 +42,7 @@ export type ReadJson = (path: string) => Promise<unknown>;
 export type ConnectorLoad =
   | { readonly kind: "loaded"; readonly connectors: PartConnectors }
   | { readonly kind: "unlisted" }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly unread?: true };
 
 const VECTOR_FLOATS = 3;
 

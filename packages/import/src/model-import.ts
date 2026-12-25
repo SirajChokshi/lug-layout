@@ -326,6 +326,7 @@ export interface PartConnectorSource {
 export interface RefusedConnectorRecord {
   readonly partId: string;
   readonly reason: string;
+  readonly unread?: true;
 }
 
 const MAX_COMPILE_ROUNDS = 64;
@@ -336,7 +337,9 @@ function refusedRecords(
 ): ReadonlyArray<RefusedConnectorRecord> {
   return partIds.flatMap((partId, index) => {
     const load = loads[index];
-    return load?.kind === "refused" ? [{ partId, reason: load.reason }] : [];
+    if (load?.kind !== "refused") return [];
+    const { reason, unread } = load;
+    return [{ partId, reason, ...(unread === undefined ? {} : { unread }) }];
   });
 }
 
@@ -1033,7 +1036,7 @@ export class ModelImportEngine {
       };
     } catch (error) {
       const reason = `the pinned shadow library could not be read: ${error instanceof Error ? error.message : String(error)}`;
-      return { kind: "notInferred", load: { kind: "refused", reason } };
+      return { kind: "notInferred", load: { kind: "refused", reason, unread: true } };
     }
   }
 

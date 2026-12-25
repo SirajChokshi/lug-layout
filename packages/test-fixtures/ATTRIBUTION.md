@@ -2476,6 +2476,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 
 | File |
 |---|
+| `packages/test-fixtures/compiler-wire/assemble-part-files.json` |
 | `packages/test-fixtures/compiler-wire/bake-failed.json` |
 | `packages/test-fixtures/compiler-wire/bake-glyph-issue.json` |
 | `packages/test-fixtures/compiler-wire/bake-lattice-issue.json` |

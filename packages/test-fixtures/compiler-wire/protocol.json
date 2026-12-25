@@ -1,5 +1,25 @@
 {
   "fields": [
+    "assemblePartFiles assembled reply.files: array",
+    "assemblePartFiles assembled reply.files[].from: number",
+    "assemblePartFiles assembled reply.files[].text: null",
+    "assemblePartFiles assembled reply.files[].text: string",
+    "assemblePartFiles assembled reply.files[]: object",
+    "assemblePartFiles assembled reply.status: string",
+    "assemblePartFiles assembled reply: object",
+    "assemblePartFiles request.library.absent: array",
+    "assemblePartFiles request.library.files: array",
+    "assemblePartFiles request.library.key: string",
+    "assemblePartFiles request.library: object",
+    "assemblePartFiles request.request.files: array",
+    "assemblePartFiles request.request.files[].name: string",
+    "assemblePartFiles request.request.files[].part: boolean",
+    "assemblePartFiles request.request.files[].text: string",
+    "assemblePartFiles request.request.files[]: object",
+    "assemblePartFiles request.request.op: string",
+    "assemblePartFiles request.request: object",
+    "assemblePartFiles request.segments: object",
+    "assemblePartFiles request: object",
     "bake baked reply.blobs.bogieInstances: array",
     "bake baked reply.blobs.bogieInstances[]: number",
     "bake baked reply.blobs.columnBottom: array",
@@ -1220,5 +1240,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 18
+  "protocol": 19
 }

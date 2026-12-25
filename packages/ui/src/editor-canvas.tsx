@@ -318,7 +318,7 @@ export function EditorCanvas({
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
-          Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files
+          Drop to import LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files
         </p>
       )}
       {children}

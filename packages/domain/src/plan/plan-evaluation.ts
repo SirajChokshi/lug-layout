@@ -13,6 +13,7 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   copyFacts,
@@ -93,6 +94,7 @@ export interface PlanContents {
   readonly seams: number;
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
+  readonly holdUnknownModels: number;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
   readonly clearanceMeasured: boolean;
@@ -190,6 +192,7 @@ class RegionState {
   trackCarriers = 0;
   raisedTrack = 0;
   roadPartSkippedModels = 0;
+  holdUnknownModels = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -227,6 +230,7 @@ class RegionState {
     this.trackCarriers = 0;
     this.raisedTrack = 0;
     this.roadPartSkippedModels = 0;
+    this.holdUnknownModels = 0;
     this.seams.fill(0);
   }
 
@@ -245,6 +249,7 @@ class RegionState {
     this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_ROAD_PART_SKIPPED) !== 0)
       this.roadPartSkippedModels += sign;
+    if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_HOLD_UNKNOWN) !== 0) this.holdUnknownModels += sign;
   }
 
   contents(): Omit<PlanContents, "clearanceMeasured" | "trains"> {
@@ -258,6 +263,7 @@ class RegionState {
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
       roadPartSkippedModels: this.roadPartSkippedModels,
+      holdUnknownModels: this.holdUnknownModels,
       unmeasured: this.unmeasured,
       reachMeasured: this.ctx.reach !== null,
     };

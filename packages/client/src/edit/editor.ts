@@ -628,6 +628,7 @@ import {
   importOutcome,
   importSkips,
   NO_SKIPS,
+  unreadConnectorParts,
   withReason,
   type ImportedFileResult,
   type ImportSkips,
@@ -747,6 +748,7 @@ import {
   type ChosenFile,
   type ImportedFiles,
 } from "./chosen-files.ts";
+import { withPartFiles } from "./part-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -2598,7 +2600,7 @@ class MemberHit {
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const FOLDER_DROPPED =
-  "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
+  "folders can't be imported: drop the LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files inside it";
 
 interface ImportBatch {
   cancelled: boolean;
@@ -5081,7 +5083,11 @@ export class Editor implements IEditor, IEditedWorld {
     onProgress: ImportProgressWatcher | undefined,
   ): Promise<ModelFileOutcome> {
     const announced = notice === "announce";
-    const outcome = await this.catalog.addImported(file, onProgress);
+    const outcome = await this.catalog.addImported(
+      file,
+      onProgress,
+      announced ? "required" : "optional",
+    );
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
@@ -6387,9 +6393,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async startBatch(
-    files: ReadonlyArray<ChosenFile>,
+    chosenFiles: ReadonlyArray<ChosenFile>,
     batch: ImportBatch,
   ): Promise<ImportedFiles> {
+    const files = await withPartFiles(chosenFiles, this.catalog);
     const started: StartedImport[] = [];
     for (const file of files) {
       started.push(
@@ -6498,7 +6505,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
-      const result = { kind: "already", file: file.name, item: added.item } as const;
+      const unread = unreadConnectorParts(this.state.importReports.get(added.item)?.report ?? null);
+      const result = { kind: "already", file: file.name, item: added.item, unread } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;

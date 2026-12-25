@@ -24,6 +24,7 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
     run: unused,
     rollingDiagnostics: unused,
     layoutParts: unused,
+    assemblePartFiles: unused,
     studioSource: unused,
     blueBrickLayout: (request) => {
       asked.push(request);

@@ -17,6 +17,9 @@ export interface UncheckedPlanRule {
 export const SKIPPED_ROAD_PARTS =
   "A road part set at an angle its model doesn't keep square to the studs adds no road cells yet, so its road joins aren't checked.";
 
+export const HOLD_UNKNOWN =
+  "No studs, holes or clips were found in this model, so the check can't tell what holds it up.";
+
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -51,6 +54,13 @@ const SKIPPED_ROAD_PARTS_RULE: UncheckedPlanRule = {
   scope: (contents) => scopeOf(contents.roadPartSkippedModels, "model", "models"),
 };
 
+const HOLD_UNKNOWN_RULE: UncheckedPlanRule = {
+  id: "holdUnknown",
+  label: "What holds a custom part nothing can snap to",
+  detail: HOLD_UNKNOWN,
+  scope: (contents) => scopeOf(contents.holdUnknownModels, "model", "models"),
+};
+
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
     id: "runFrameTrack",
@@ -71,8 +81,14 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
 export function uncheckedPlanRules(
   contents: PlanContents | null,
 ): ReadonlyArray<UncheckedPlanRule> {
-  if (contents === null || contents.roadPartSkippedModels === 0) return UNCHECKED_PLAN_RULES;
-  return [...UNCHECKED_PLAN_RULES, SKIPPED_ROAD_PARTS_RULE];
+  if (contents === null) return UNCHECKED_PLAN_RULES;
+  const { roadPartSkippedModels, holdUnknownModels } = contents;
+  if (roadPartSkippedModels === 0 && holdUnknownModels === 0) return UNCHECKED_PLAN_RULES;
+  return [
+    ...UNCHECKED_PLAN_RULES,
+    ...(roadPartSkippedModels === 0 ? [] : [SKIPPED_ROAD_PARTS_RULE]),
+    ...(holdUnknownModels === 0 ? [] : [HOLD_UNKNOWN_RULE]),
+  ];
 }
 
 export interface IssueTally {

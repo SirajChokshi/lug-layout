@@ -1,5 +1,5 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
-import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type { AssembledFileText, ChosenFileText, UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
@@ -73,6 +73,11 @@ export interface LayoutPartsRequest {
   readonly text: string;
 }
 
+export interface AssemblePartFilesRequest {
+  readonly kind: "assemblePartFiles";
+  readonly files: ReadonlyArray<ChosenFileText>;
+}
+
 export interface BlueBrickLayoutRequest {
   readonly kind: "blueBrickLayout";
   readonly ldrawLibraryUrl?: string;
@@ -117,6 +122,7 @@ export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
+  | { readonly kind: "assemblePartFiles"; readonly files: ReadonlyArray<AssembledFileText> }
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
   | { readonly kind: "studioSource"; readonly source: StudioSource }

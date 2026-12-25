@@ -625,13 +625,13 @@ fn file_meta_name(line: &str) -> Option<String> {
     (!name.is_empty()).then(|| ldraw::normalize_reference(&name))
 }
 
-struct SplitSections {
-    names: Vec<String>,
-    bodies: Vec<String>,
+pub(crate) struct SplitSections {
+    pub(crate) names: Vec<String>,
+    pub(crate) bodies: Vec<String>,
     first_lines: Vec<usize>,
 }
 
-fn split_sections(source: &str) -> SplitSections {
+pub(crate) fn split_sections(source: &str) -> SplitSections {
     let mut names = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     let mut first_lines = Vec::new();

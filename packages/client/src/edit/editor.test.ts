@@ -33,7 +33,9 @@ import type {
   BundleLod,
   BundleManifest,
   BundleModelEntry,
+  AssembledFileText,
   CatalogPart,
+  ChosenFileText,
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
@@ -5303,6 +5305,12 @@ class HeldImporter implements IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -16467,6 +16475,10 @@ class RefusingModelImporter implements IModelImporter {
     return {};
   }
 
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
+  }
+
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
@@ -16552,6 +16564,41 @@ it.each([
   },
   120_000,
 );
+
+it("refuses a chosen model whose custom part's connectors couldn't be fetched and offers it again, and the next try adds it", async () => {
+  let unread = true;
+  let record: ModelRecord | null = null;
+  const importer = new RefusingModelImporter((fileName) => {
+    if (record === null) throw new Error("the model's record isn't loaded");
+    const baked = importedRecord(fileName, record);
+    const refusedConnectorRecords = unread
+      ? [{ partId: REFUSED_PART, reason: REFUSED_REASON, unread: true as const }]
+      : [];
+    return { ...baked, report: { ...baked.report, refusedConnectorRecords } };
+  });
+  const { editor, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  record = await container.get(PART_BUNDLE_LOADER).loadModelRecord("standard", PLACEABLE_SET);
+  const file = pickedFile("printed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat\n");
+  const first = await editor.importModelFiles([file]);
+  await first.reported;
+  const said = saidLast(container.get(OUTCOMES))?.detail;
+  const retry = editor.snapshot().importRetry;
+  unread = false;
+  const again = await editor.retryImport();
+  await again.reported;
+
+  expect({ offered: first.offered, said, retry, again: again.offered }).toEqual({
+    offered: 0,
+    said: "the part library didn't send what ldraw:3023 needs to snap to other parts",
+    retry: ["printed.ldr"],
+    again: 1,
+  });
+}, 120_000);
 
 async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
   const imported = await editor.importModelFiles([
@@ -18104,6 +18151,12 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
+  }
+
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
   }
@@ -18169,6 +18222,12 @@ class FailingStudCheckImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -18731,6 +18790,12 @@ class CrashingImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
+  }
+
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
   }
@@ -19161,6 +19226,10 @@ class GatedModelImporter implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
   }
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -20849,6 +20918,10 @@ class BakedRecordImporter implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
   }
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -30309,6 +30382,10 @@ class ImporterBringing implements IModelImporter {
     return {};
   }
 
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
+  }
+
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
@@ -36994,6 +37071,45 @@ const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
 const NOT_HELD =
   "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
 
+const MESH_BRICK = [
+  "0 Mesh brick",
+  "4 16 20 0 20 -20 0 20 -20 0 -20 20 0 -20",
+  "4 16 20 24 20 20 24 -20 -20 24 -20 -20 24 20",
+  "4 16 20 0 20 20 24 20 -20 24 20 -20 0 20",
+  "4 16 20 0 -20 -20 0 -20 -20 24 -20 20 24 -20",
+  "4 16 -20 0 20 -20 24 20 -20 24 -20 -20 0 -20",
+  "4 16 20 0 20 20 0 -20 20 24 -20 20 24 20",
+  "",
+].join("\n");
+
+it("places a builder's own .dat that nothing can snap to on a baseplate, and the plan leaves its support unchecked instead of saying it isn't held", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const place = placer(editor, backend);
+  const mesh = await importUserFile(editor, "my-mesh.dat", new TextEncoder().encode(MESH_BRICK));
+  await place(BASEPLATE, 0, 0);
+  await place(mesh, 0, 0);
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    placed: editor.dump().placements.refId.length,
+    unsupported: plans.issues(planId).filter(({ rule }) => rule === "unsupported"),
+    holdUnknown: plans.contents(planId)?.holdUnknownModels,
+  }).toEqual({ placed: 2, unsupported: [], holdUnknown: 1 });
+}, 120_000);
+
 async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
   const { editor, backend, container } = await startEditor(
     [],
@@ -41106,6 +41222,12 @@ class StudsLandLaterImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
