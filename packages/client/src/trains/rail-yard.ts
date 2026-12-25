@@ -1,12 +1,13 @@
 import {
   GEOMETRY_FIELDS,
   NO_EDGE,
-  RAIL_SPOT_FLOATS,
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RailRun,
   RunningGearPoser,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
-  SPOT_DISTANCE,
   SPOT_EDGE,
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
@@ -185,6 +186,7 @@ export interface IRailYard {
   aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null;
+  runsAgainstLine(seat: RailSeat): boolean;
   ghost(seat: RailSeat): RailGhost;
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
@@ -457,7 +459,7 @@ export class RailYard implements IRailYard {
   private run: RailRun | null = null;
   private otherRun: RailRun | null = null;
   private readonly poser = new RunningGearPoser();
-  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly spot = new Float64Array(RAIL_AIM_FLOATS);
   private movedPoses = new Float64Array(0);
   private movedMatrices = new Float64Array(0);
   private movedBoxes = new Float64Array(0);
@@ -571,19 +573,15 @@ export class RailYard implements IRailYard {
     reversed: boolean,
     rails: RailTrack,
   ): SeatAim {
-    const directionY = ray[RAY_DIRECTION + 1] ?? 0;
-    if (directionY >= 0) return OFF_THE_RAILS;
-    const t = (rails.railTopY - (ray[RAY_ORIGIN + 1] ?? 0)) / directionY;
-    const x = (ray[RAY_ORIGIN] ?? 0) + (ray[RAY_DIRECTION] ?? 0) * t;
-    const z = (ray[RAY_ORIGIN + 2] ?? 0) + (ray[RAY_DIRECTION + 2] ?? 0) * t;
     const network = rails.network;
-    if (!network.nearest(x, z, this.spot)) return OFF_THE_RAILS;
-    if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return OFF_THE_RAILS;
-    rails.preferSetLeg(x, z, this.spot);
-    const forward = this.spot[SPOT_EDGE] ?? 0;
-    const edge = reversed ? forward ^ 1 : forward;
+    const within = rails.play.halfWidthLdu;
+    if (!network.nearestUnderRay(ray, rails.railTopY, within, this.spot)) return OFF_THE_RAILS;
+    rails.preferSetLeg(this.spot[AIM_X] ?? 0, this.spot[AIM_Z] ?? 0, this.spot);
+    const aimed = this.spot[SPOT_EDGE] ?? 0;
+    const onward = rails.onward(aimed);
+    const edge = reversed ? onward ^ 1 : onward;
     const along = this.spot[SPOT_OFFSET] ?? 0;
-    const offset = reversed ? network.edgeLength(forward) - along : along;
+    const offset = edge === aimed ? along : network.edgeLength(aimed) - along;
     const prepared = this.prepare(members, rails);
     if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: null };
     if (!network.seat(edge, offset, prepared.straightLdu, this.spot)) {
@@ -694,6 +692,11 @@ export class RailYard implements IRailYard {
       }
     }
     return null;
+  }
+
+  runsAgainstLine(seat: RailSeat): boolean {
+    const { edge } = seat.head;
+    return this.track !== null && this.track.onward(edge) !== edge;
   }
 
   private nearerEnd(held: RailSeat, standing: RailSeat): CoupledEnd {

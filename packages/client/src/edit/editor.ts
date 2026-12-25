@@ -13780,7 +13780,7 @@ export class Editor implements IEditor, IEditedWorld {
   private downRayAt(x: number, z: number): Float64Array {
     const ray = this.tileRay;
     ray[0] = x;
-    ray[1] = 0;
+    ray[1] = DOWN_RAY_FROM_LDU;
     ray[2] = z;
     ray[3] = 0;
     ray[4] = -1;
@@ -15509,10 +15509,9 @@ export class Editor implements IEditor, IEditedWorld {
     else this.backend.rayThrough(ndcX, ndcY, this.ray);
     const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
     const standing = this.railYard.seatOf(train);
+    const sameWay = grabbed && standing ? this.railYard.runsSameWay(grabbed, standing) : null;
     const turned =
-      grabbed !== null &&
-      standing !== null &&
-      this.railYard.runsSameWay(grabbed, standing) === false;
+      sameWay === null ? standing !== null && this.railYard.runsAgainstLine(standing) : !sameWay;
     this.update({ selectionRefusal: null });
     this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
   }
