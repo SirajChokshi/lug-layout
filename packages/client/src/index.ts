@@ -67,6 +67,7 @@ export type {
   ChildSelectionView,
   EditorStatus,
   FillResult,
+  TableFillPlate,
   GestureView,
   HistoryView,
   HoverView,
@@ -131,7 +132,7 @@ export type {
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export { replaceChoices } from "./edit/replace-choices.ts";
-export { fillGridText, type FillView } from "./edit/fill-tool.ts";
+export { fillGridText, OWN_SIZE_FILL_STUDS, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
@@ -484,6 +485,7 @@ export {
   type PlacementLine,
   type PlacementTone,
   type PlacementVerdict,
+  type SelectionJoinsView,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,

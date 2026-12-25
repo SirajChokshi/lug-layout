@@ -29,6 +29,7 @@ use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::shape::{model_shape, source_shape};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
@@ -240,6 +241,24 @@ impl Session {
                     Err(message) => Reply::error(message),
                 },
             ),
+            Operation::TrackGeometry { query } if crate::facts::handles(query) => {
+                let baked = if self.records_offered {
+                    &self.records
+                } else {
+                    &NO_RECORDS
+                };
+                let kept = self
+                    .kept
+                    .as_ref()
+                    .filter(|kept| kept.library == self.library.key())
+                    .map(|kept| &kept.parts);
+                let result = crate::facts::measure(query, &self.library, baked, kept);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::TrackGeometry { query } => {
                 reach_track_geometry(query, &self.library);
                 let paths = self.library.take_requested();
@@ -547,6 +566,11 @@ fn wire_index(index: i64) -> Result<i32, String> {
 }
 
 fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
+    let pose_parts = options.authored_pose_parts.clone();
+    let rebake = !options.omr_authoring_identification
+        || !options.kept_authored.is_empty()
+        || !options.carried.is_empty()
+        || options.recorded.is_some();
     let model = match bake_model_with(source, options) {
         Ok(model) => model,
         Err(error) => {
@@ -555,6 +579,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 reason: model_reason(&error),
             })
         }
+    };
+    let shape = if rebake {
+        source_shape(source, &pose_parts)
+    } else {
+        model_shape(&model)
     };
     let mut part_ids: Vec<String> = Vec::new();
     let mut part_index: HashMap<&str, u32> = HashMap::new();
@@ -616,6 +645,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             .map(FileColor::from)
             .collect(),
         instances: count,
+        shape,
         lsynth: model
             .lsynth
             .labels

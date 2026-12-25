@@ -1,11 +1,13 @@
 use crate::closed_sides::{sides_closed, SixteenthBox, Triangle};
 use brick_connect::constants::axis;
-use brick_connect::{Gender, Mate, MatingFace, SnapShape};
+use brick_connect::{FaceSection, Gender, Mate, MatingFace, SnapShape};
 use brick_extract::PartRecords;
 use brick_ldraw::flatten::StudReference;
 use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
+use brick_solid::part_facts::{Admission, FactsLedger, FactsPart, PartFacts};
 use brick_solid::top_surface::{TopCell, TopSurface};
+use serde_json::{json, Value};
 
 const STUD: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const HALF_STUD: i64 = STUD / 2;
@@ -331,11 +333,16 @@ pub fn pier_cap(
         .then_some(cap)
 }
 
-pub fn pier_course(
-    records: &PartRecords,
-    mesh: &Mesh,
-    studs: &[StudReference],
-) -> Option<PierCourse> {
+struct CourseLevel {
+    faces: Vec<Face>,
+    top: i64,
+    bottom: i64,
+    grid: Grid,
+    stud_faces: Vec<(usize, [i64; 2])>,
+    seats: Vec<usize>,
+}
+
+fn course_level(records: &PartRecords) -> Option<CourseLevel> {
     let faces = readable_faces(records)?;
     let top = faces
         .iter()
@@ -355,9 +362,6 @@ pub fn pier_course(
     let hole_faces = level(&faces, Gender::Female, axis::NEG_Y, bottom);
     let cells: Vec<[i64; 2]> = stud_faces.iter().map(|&(_, cell)| cell).collect();
     let grid = Grid::of(&cells)?;
-    if !bounds_are_grid(mesh, &grid, top, bottom) {
-        return None;
-    }
     let seats = stud_faces
         .iter()
         .map(|&(stud, cell)| {
@@ -380,9 +384,45 @@ pub fn pier_course(
         .chain(&hole_faces)
         .map(|&(index, _)| index)
         .collect();
-    if !plain(&faces, &mating, &grid, bottom, reach) {
+    plain(&faces, &mating, &grid, bottom, reach).then_some(CourseLevel {
+        faces,
+        top,
+        bottom,
+        grid,
+        stud_faces,
+        seats,
+    })
+}
+
+fn cap_level(records: &PartRecords) -> bool {
+    readable_faces(records).is_some_and(|faces| {
+        faces.iter().all(|face| {
+            face.facing(Gender::Male, axis::POS_Y).is_none()
+                && face.at.is_some_and(|(_, along)| vertical(along))
+        }) && faces
+            .iter()
+            .any(|face| face.facing(Gender::Female, axis::NEG_Y).is_some())
+    })
+}
+
+pub fn pier_course(
+    records: &PartRecords,
+    mesh: &Mesh,
+    studs: &[StudReference],
+) -> Option<PierCourse> {
+    let CourseLevel {
+        faces,
+        top,
+        bottom,
+        grid,
+        stud_faces,
+        seats,
+        ..
+    } = course_level(records)?;
+    if !bounds_are_grid(mesh, &grid, top, bottom) {
         return None;
     }
+    let height = top - bottom;
     let course = PierCourse {
         plates: height / PLATE,
         columns: grid.columns,
@@ -398,4 +438,167 @@ pub fn pier_course(
     };
     (studs_fill_top(&grid, top, studs) && sides_closed(&triangles(mesh), &course.walls()))
         .then_some(course)
+}
+
+pub const PIER_COURSES_OP: &str = "pier-courses";
+
+pub struct PierFacts;
+
+impl brick_plugin::Described for PierFacts {
+    fn descriptor(&self) -> brick_plugin::Descriptor {
+        crate::DESCRIPTOR
+    }
+}
+
+type Measured = (String, PierCourse);
+
+fn course_json((part, course): &Measured) -> Value {
+    json!({
+        "part": part,
+        "plates": course.plates,
+        "columns": course.columns,
+        "rows": course.rows,
+        "centreX": course.centre[0],
+        "centreZ": course.centre[1],
+        "topSixteenths": course.top,
+        "bottomSixteenths": course.bottom,
+        "mating": {
+            "studs": course.studs.iter().map(shape_json).collect::<Vec<_>>(),
+            "holes": course.holes.iter().map(shape_json).collect::<Vec<_>>(),
+        },
+    })
+}
+
+fn shape_json(shape: &SnapShape) -> Value {
+    json!({
+        "caps": shape.caps(),
+        "slide": shape.slides(),
+        "group": shape.group(),
+        "sections": shape
+            .sections()
+            .map(|section| [f64::from(section.code), section.size, section.length])
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn shape_of(value: &Value) -> Option<SnapShape> {
+    let caps = u8::try_from(value["caps"].as_u64()?).ok()?;
+    let slide = value["slide"].as_bool()?;
+    let group = match &value["group"] {
+        Value::Null => None,
+        group => Some(group.as_str()?),
+    };
+    let sections = value["sections"]
+        .as_array()?
+        .iter()
+        .map(|section| {
+            let [code, size, length] = section.as_array()?.as_slice() else {
+                return None;
+            };
+            let code = code.as_f64()?;
+            if code.fract() != 0.0 || !(0.0..=f64::from(u8::MAX)).contains(&code) {
+                return None;
+            }
+            Some(FaceSection {
+                code: code as u8,
+                size: size.as_f64()?,
+                length: length.as_f64()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    SnapShape::new(caps, slide, group, &sections).ok()
+}
+
+fn shapes_of(value: &Value) -> Option<Vec<SnapShape>> {
+    value.as_array()?.iter().map(shape_of).collect()
+}
+
+fn known_course(value: &Value) -> Option<Measured> {
+    let integer = |key: &str| value[key].as_i64();
+    Some((
+        value["part"].as_str()?.to_string(),
+        PierCourse {
+            plates: integer("plates")?,
+            columns: usize::try_from(integer("columns")?).ok()?,
+            rows: usize::try_from(integer("rows")?).ok()?,
+            centre: [integer("centreX")?, integer("centreZ")?],
+            top: integer("topSixteenths")?,
+            bottom: integer("bottomSixteenths")?,
+            studs: shapes_of(&value["mating"]["studs"])?,
+            holes: shapes_of(&value["mating"]["holes"])?,
+        },
+    ))
+}
+
+fn known_list(known: &Value, key: &str) -> Result<Vec<Measured>, String> {
+    if known.is_null() {
+        return Ok(Vec::new());
+    }
+    known[key]
+        .as_array()
+        .and_then(|list| list.iter().map(known_course).collect())
+        .ok_or_else(|| format!("known pier {key} need their mating shapes"))
+}
+
+fn stacked_pairs(lower: &[Measured], upper: &[Measured]) -> Vec<[usize; 2]> {
+    (0..lower.len())
+        .flat_map(|l| {
+            (0..upper.len())
+                .filter(move |&u| upper[u].1.stacks_on(&lower[l].1))
+                .map(move |u| [l, u])
+        })
+        .collect()
+}
+
+struct PierLedger {
+    courses: Vec<Measured>,
+    caps: Vec<Measured>,
+}
+
+impl FactsLedger for PierLedger {
+    fn admits(&self, records: &PartRecords) -> Admission {
+        if course_level(records).is_some() {
+            Admission::Mesh
+        } else if cap_level(records) {
+            Admission::TopSurface
+        } else {
+            Admission::Refused
+        }
+    }
+
+    fn note(&mut self, part: FactsPart<'_>) {
+        if let Some(course) = pier_course(&part.records, part.mesh, part.studs) {
+            self.courses.push((part.id.to_string(), course));
+        } else if let Some(cap) = pier_cap(&part.records, part.mesh, part.studs, part.top_surface) {
+            self.caps.push((part.id.to_string(), cap));
+        }
+    }
+
+    fn finish(self: Box<Self>) -> Value {
+        let PierLedger {
+            mut courses,
+            mut caps,
+        } = *self;
+        courses.sort_by(|(a, _), (b, _)| a.cmp(b));
+        caps.sort_by(|(a, _), (b, _)| a.cmp(b));
+        json!({
+            "courses": courses.iter().map(course_json).collect::<Vec<_>>(),
+            "stacks": stacked_pairs(&courses, &courses),
+            "caps": caps.iter().map(course_json).collect::<Vec<_>>(),
+            "capStacks": stacked_pairs(&courses, &caps),
+        })
+    }
+}
+
+impl PartFacts for PierFacts {
+    fn op(&self) -> &'static str {
+        PIER_COURSES_OP
+    }
+
+    fn ledger(&self, known: &Value) -> Result<Box<dyn FactsLedger>, String> {
+        Ok(Box::new(PierLedger {
+            courses: known_list(known, "courses")?,
+            caps: known_list(known, "caps")?,
+        }))
+    }
 }

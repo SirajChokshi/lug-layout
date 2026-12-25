@@ -236,6 +236,10 @@ export interface ITrackWorld extends PlanTrackSource {
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
+  carriedJoins(
+    models: ReadonlyArray<PlacedModel>,
+    laidWithThem: ReadonlyArray<number>,
+  ): ModelTrackJoins;
   exactLayerParts(model: PlacedModel): ReadonlySet<number>;
   aimedLayerTop(
     model: PlacedModel,
@@ -301,6 +305,14 @@ function crossingFrame(
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
+const NO_CARRIED_JOINS: ModelTrackJoins = { ends: 0, joins: 0, carriers: [], laidTrack: false };
+
+export interface ModelTrackJoins {
+  readonly ends: number;
+  readonly joins: number;
+  readonly carriers: ReadonlyArray<PlacedModel>;
+  readonly laidTrack: boolean;
+}
 const WITHDRAWN_CAPACITY = 64;
 const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
 const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
@@ -653,8 +665,21 @@ export class TrackWorld implements ITrackWorld {
     let track = this.modelTracks.get(placeable);
     if (!track) {
       const imported = this.catalog.importedTrack(placeable);
-      if (imported) this.adoptDerived(imported.pieces);
       const parts = this.catalog.parts();
+      if (imported) {
+        this.adoptDerived(
+          imported.pieces.map((piece) => {
+            const part = parts.find((candidate) => candidate.id === piece.part);
+            return part
+              ? {
+                  ...piece,
+                  undersideLdu: -part.boundsMin[1],
+                  riseLdu: part.boundsMax[1] - part.boundsMin[1],
+                }
+              : piece;
+          }),
+        );
+      }
       const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
       const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
       track = modelTrackEnds(
@@ -769,6 +794,26 @@ export class TrackWorld implements ITrackWorld {
 
   carriedRange(model: PlacedModel): readonly [number, number] | null {
     return this.heldRanges.get(model) ?? null;
+  }
+
+  carriedJoins(
+    models: ReadonlyArray<PlacedModel>,
+    laidWithThem: ReadonlyArray<number>,
+  ): ModelTrackJoins {
+    const ranges: Array<readonly [number, number]> = [];
+    for (const model of models) {
+      const range = this.heldRanges.get(model);
+      if (range) ranges.push(range);
+    }
+    const drawing = this.track;
+    if ((ranges.length === 0 && laidWithThem.length === 0) || !drawing) return NO_CARRIED_JOINS;
+    const { ends, joins, partners, laidTrack } = drawing.carriedJoins(ranges, laidWithThem);
+    const carriers = new Set<PlacedModel>();
+    for (const placement of partners) {
+      const carrier = this.carrierOf(placement);
+      if (carrier) carriers.add(carrier);
+    }
+    return { ends, joins, carriers: [...carriers], laidTrack };
   }
 
   exactLayerParts(model: PlacedModel): ReadonlySet<number> {

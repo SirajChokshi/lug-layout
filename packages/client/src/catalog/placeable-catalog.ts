@@ -62,6 +62,7 @@ import {
   type BundleModelEntry,
   type RealSetMatch,
   type NotDrawnSection,
+  type OmrSetsFile,
   type Vec3,
 } from "@brr/schema/bundle";
 import {
@@ -80,6 +81,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
+import { learnedPiers, NO_LEARNED_PIERS, type LearnedPierCourses } from "../edit/learned-piers.ts";
 import { identificationInFrameVariant, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
@@ -124,7 +126,7 @@ import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
-import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import { OMR_SETS_LOD, omrModelLabel, shapeIndex } from "./omr-set-index.ts";
 import {
   assemblyFromSetLabel,
   assemblyItemId,
@@ -337,6 +339,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
+  pinnedSetOf(ref: string): string | null;
   itemIds(): ReadonlyArray<string>;
   itemView(id: string): CatalogItemView | undefined;
   refs(): ReadonlyArray<string>;
@@ -351,6 +354,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   cancelImports(): void;
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
+  pierCourses(): LearnedPierCourses;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -393,6 +397,7 @@ interface CatalogSlot {
   readonly model: string | null;
   readonly credit: ModelCredit | null;
   readonly realSet: RealSetMatch | null;
+  readonly pinnedSet: string | null;
 }
 
 interface ImportNaming {
@@ -401,6 +406,30 @@ interface ImportNaming {
   readonly officialSet: boolean;
   readonly set: string | null;
   readonly theme?: ReadonlyArray<string>;
+  readonly knownSha256?: string;
+}
+
+function fileNaming(file: ImportedFile): ImportNaming {
+  return { label: file.name, shortName: file.name, officialSet: false, set: null };
+}
+
+function namingOf(
+  file: ImportedFile,
+  sets: OmrSetsFile | null,
+  shape: string | null,
+): ImportNaming {
+  if (sets === null) return fileNaming(file);
+  const known = shapeIndex(sets);
+  const pinned = known.bySha256(file.sha256) ?? known.byShape(shape);
+  if (pinned === null) return fileNaming(file);
+  return {
+    label: omrModelLabel(pinned),
+    shortName: pinned.set.number,
+    officialSet: true,
+    set: pinned.set.number,
+    theme: pinned.set.theme,
+    knownSha256: pinned.model.sha256,
+  };
 }
 
 interface ResolvedListing {
@@ -556,7 +585,7 @@ type RealSetLoad =
 
 const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 
-type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors"> & {
+type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors" | "shape"> & {
   readonly fileInstanceCount: number;
 };
 
@@ -714,6 +743,7 @@ function placeableSlot(
     model: null,
     credit: placeable.credit,
     realSet: null,
+    pinnedSet: null,
   };
 }
 
@@ -760,6 +790,7 @@ function lazySlot(
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
     realSet: entry.realSet ?? null,
+    pinnedSet: entry.realSet?.set ?? null,
   };
 }
 
@@ -814,6 +845,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
+  private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
@@ -1011,6 +1043,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   realSetOf(ref: string): RealSetMatch | null {
     return this.slots.find((slot) => slot.group === ref)?.realSet ?? null;
+  }
+
+  pinnedSetOf(ref: string): string | null {
+    return this.slots.find((slot) => slot.group === ref)?.pinnedSet ?? null;
   }
 
   itemIds(): ReadonlyArray<string> {
@@ -1338,6 +1374,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importedTracks.get(placeable) ?? null;
   }
 
+  pierCourses(): LearnedPierCourses {
+    return this.learnedPierCourses;
+  }
+
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
@@ -1460,11 +1500,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     adoption: AdoptionCancel,
   ): Promise<ImportOutcome> {
     const { placement, imported } = started;
-    const naming = this.importNaming(file).then((named) => {
-      this.shortNamesById.set(importRef(file.sha256), named.shortName);
-      void this.realSetInputsFor(named);
-      return named;
-    });
+    const sets = this.loader.loadOmrSets(OMR_SETS_LOD).catch(() => null);
+    void sets.then((loaded) => this.realSetInputsFor(namingOf(file, loaded, null)));
     this.importing.add(file.sha256);
     const settled = (): void => {
       this.importing.delete(file.sha256);
@@ -1477,7 +1514,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
       if (isRefusedImport(result)) return result;
-      return this.completeImport(file, result, await adoption.until(naming), adoption);
+      return this.completeImport(file, result, await adoption.until(sets), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     this.keepOriginFrame(file.sha256, first.bake.originFrame ?? null);
@@ -1485,10 +1522,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       file,
       placedModel(first),
       first,
-      await adoption.until(naming),
+      await adoption.until(sets),
       adoption,
     );
     this.lsynthById.set(added.placeable.id, first.lsynth);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, first.pierCourses);
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
@@ -1513,28 +1551,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private importNaming(file: ImportedFile): Promise<ImportNaming> {
-    const asFile = { label: file.name, shortName: file.name, officialSet: false, set: null };
-    return this.loader.loadOmrSets(OMR_SETS_LOD).then(
-      (sets) => {
-        const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        if (pinned === null) return asFile;
-        return {
-          label: omrModelLabel(pinned),
-          shortName: pinned.set.number,
-          officialSet: true,
-          set: pinned.set.number,
-          theme: pinned.set.theme,
-        };
-      },
-      () => asFile,
-    );
-  }
-
   private async completeImport(
     file: LibraryImport,
     result: ImportResult,
-    naming: ImportNaming,
+    sets: OmrSetsFile | null,
     adoption: AdoptionCancel,
   ): Promise<ImportOutcome> {
     this.keepImportedRecords(file, result, result.report.refusedConnectorRecords);
@@ -1555,9 +1575,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
     const parts = { ...result, fileInstanceCount: result.report.instanceCount };
-    const added = await this.addPlaceable(file, model, parts, naming, adoption);
+    const added = await this.addPlaceable(file, model, parts, sets, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     this.importGapsById.set(added.placeable.id, importGaps(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
@@ -1574,9 +1595,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     file: LibraryImport,
     model: PlacementModel,
     parts: ImportedParts,
-    naming: ImportNaming,
+    sets: OmrSetsFile | null,
     adoption: AdoptionCancel,
   ): Promise<AddedPlaceable> {
+    const naming = namingOf(file, sets, parts.partIds.some(isCustomPartId) ? null : parts.shape);
+    this.shortNamesById.set(importRef(file.sha256), naming.shortName);
     return this.requests.adopt(
       adoption.until(
         Promise.all([
@@ -1672,7 +1695,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       realSets.kind === "unread" && officialSetNumber !== null
         ? { set: officialSetNumber, reason: realSets.reason }
         : null;
-    const slot = { ...plain, view, realSet };
+    const pinnedSet = naming.knownSha256 === file.sha256 ? officialSetNumber : null;
+    const slot = { ...plain, view, realSet, pinnedSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot, realSetUnread };
   }
@@ -1684,7 +1708,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     set: PartBundle,
     naming: ImportNaming,
   ): ResolvedListing {
-    const original = this.slots.find((slot) => slot.view.fileSha256 === file.sha256)?.view;
+    const originalSha = naming.knownSha256 ?? file.sha256;
+    const original = this.slots.find((slot) => slot.view.fileSha256 === originalSha)?.view;
     if (original !== undefined) {
       return {
         label: original.label,
@@ -1785,7 +1810,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private checkStuds(
     pending: Placeable,
     model: FileColoredModel,
-    result: ImportResult,
+    result: Omit<ImportResult, "shape">,
   ): CheckedStuds {
     const reports = {
       report: result.report,
@@ -1807,6 +1832,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const covered = withGlyph({ ...model, studCover: bake.studCover }, bake);
     const checked = this.importedPlaceable(pending.id, pending.label, covered, credit);
     this.importedTracks.set(checked, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.placeablesByRefId[refId] = checked;
     this.bakes.set(checked.id, withGlyph(model, bake));
     return { ...reports, kind: "checked", placeable: checked };
@@ -2193,6 +2219,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installMerged(palette, before);
     this.bakes.set(placeable.id, remapped);
     this.importedTracks.set(placeable, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
     if (kept === NO_NODE) this.importGapsById.set(placeable.id, importGaps(result.report));
     this.lsynthById.set(placeable.id, result.lsynth);
