@@ -245,6 +245,47 @@ fn curves_whose_rails_end_on_their_own_joints_take_the_exact_r40_ends_and_other_
     assert!(!read.iter().any(|path| path == "parts/3228bc01.dat"));
     assert!(!read.iter().any(|path| path == "parts/53400.dat"));
     drop(read);
+    let whole_pair = |library: &mut Folder, first_x: &str, second_x: &str| {
+        library.0.insert(
+            "parts/brr-model-track-1.dat".to_string(),
+            [
+                "0 Imported instances".to_string(),
+                format!("1 16 {first_x} 0 -40 0 0 1 0 1 0 -1 0 0 3230b.dat"),
+                format!("1 16 {second_x} 0 -40 0 0 1 0 1 0 -1 0 0 3229b.dat"),
+                String::new(),
+            ]
+            .join("\n"),
+        );
+        let rows = brick_track::joint_replies::complete(
+            &serde_json::json!({ "op": "import-pieces", "parts": ["brr-model-track-1"], "catalogParts": ["3241ac01", "3228bc01", "3229bc01"], "catalogCarriers": [
+                { "part": "3241ac01", "kind": "curve", "radiusStuds": 40, "turnSteps": 1, "straightStuds": null, "railColors": [494, 494], "railJoint": true },
+                { "part": "3228bc01", "kind": "straight", "radiusStuds": null, "turnSteps": 0, "straightStuds": 16, "railColors": [16, 16], "railJoint": true },
+                { "part": "53400", "kind": "curve", "radiusStuds": 40, "turnSteps": 1, "straightStuds": null, "railColors": [16, 16] },
+                { "part": "3229bc01", "kind": "curve", "radiusStuds": 40, "turnSteps": 1, "straightStuds": null, "railColors": [16, 16], "railJoint": true }
+            ], "rails": rails }),
+            serde_json::json!([]),
+            None,
+            &*library,
+            &|_| Ok(serde_json::json!({ "wheelsets": [] })),
+        );
+        rows.as_array()
+            .and_then(|rows| rows.iter().find(|row| row["part"] == "brr-model-track-1"))
+            .cloned()
+            .expect("the model's row")
+    };
+    let mut fresh = self::library();
+    let off = whole_pair(&mut fresh, "120.002", "220.002");
+    assert_eq!(off["placed"], serde_json::json!([]));
+    assert_eq!(
+        off["refusal"],
+        "loose rail pair is off the half-stud lattice"
+    );
+    let within = whole_pair(&mut fresh, "120.0003", "220.0003");
+    assert_eq!(
+        within["placed"][0]["matrix"],
+        serde_json::json!(["0", "0", "-1", "170", "0", "1", "0", "0", "1", "0", "0", "40"])
+    );
+    assert!(within.get("refusal").is_none());
     library.0.insert(
         "parts/brr-model-track-1.dat".to_string(),
         [

@@ -647,7 +647,6 @@ impl<L: Library> JointReader<'_, L> {
                 };
                 let matrix = match curve_placement(&pair, &curve, a[7]) {
                     Placement::Placed(matrix) => matrix,
-                    Placement::Unmatched => continue,
                     Placement::OffLattice => {
                         refusal = Some(OFF_LATTICE.to_string());
                         continue;
@@ -688,7 +687,6 @@ const OFF_LATTICE: &str = "loose rail pair is off the half-stud lattice";
 
 enum Placement {
     Placed([f64; 12]),
-    Unmatched,
     OffLattice,
 }
 
@@ -808,7 +806,7 @@ fn curve_placement(pair: &RailCurve, carrier: &RailCurve, y: f64) -> Placement {
         }
     }
     let Some(first) = placed.first().copied() else {
-        return Placement::Unmatched;
+        return Placement::OffLattice;
     };
     let same_origin = placed
         .iter()
