@@ -510,3 +510,82 @@ impl<'s> Mate<'s> {
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAST_SIXTEENTHS: i32 = 8;
+
+    fn shapes() -> Vec<SnapShape> {
+        let section = |code, size, length| FaceSection { code, size, length };
+        let stacks = [
+            vec![section(ROUND, 6.0, 1.0)],
+            vec![section(ROUND, 8.0, 0.53)],
+            vec![section(AXLE, 6.0, 1.25)],
+            vec![section(ROUND, 6.0, 0.5), section(ROUND, 8.0, 0.2)],
+            vec![section(ROUND, 8.0, 0.0625), section(AXLE, 6.0, 0.9)],
+            vec![
+                section(FLARE_JOINS_NEXT, 6.5, 0.1),
+                section(ROUND, 6.0, 0.7),
+            ],
+            vec![
+                section(ROUND, 6.0, 0.3),
+                section(FLARE_JOINS_PREVIOUS, 6.5, 0.1),
+                section(ROUND, 8.0, 0.25),
+            ],
+            vec![
+                section(MALE_FINGER, 4.0, 0.5),
+                section(FEMALE_FINGER, 4.0, 0.25),
+            ],
+            vec![
+                section(FEMALE_FINGER, 4.0, 0.5),
+                section(MALE_FINGER, 4.0, 0.25),
+            ],
+            vec![section(SQUARE, 4.0, 0.75)],
+        ];
+        let caps = [0, CAP_ROOT, CAP_FAR, CAP_ROOT | CAP_FAR];
+        stacks
+            .iter()
+            .flat_map(|stack| caps.map(|caps| [false, true].map(|slide| (stack, caps, slide))))
+            .flatten()
+            .map(|(stack, caps, slide)| SnapShape::new(caps, slide, None, stack).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_ranges_hold_every_offset_that_engages_when_each_is_asked_on_its_own() {
+        let shapes = shapes();
+        let mut engaged = 0;
+        for male in &shapes {
+            for female in &shapes {
+                let mate = Mate::new(male, female);
+                let travel = (male.length - female.length) * f64::from(SIXTEENTHS_PER_LDU);
+                let threadable = !female.capped(CAP_FAR) || !male.capped(CAP_ROOT);
+                let moves = male.slide || female.slide || threadable;
+                let partway = (male.slide || female.slide) && threadable;
+                let reach = (male.length.max(female.length) * f64::from(SIXTEENTHS_PER_LDU)) as i32
+                    + PAST_SIXTEENTHS;
+                let offsets = mate.offsets();
+                for at in -reach..=reach {
+                    let inside = if moves {
+                        f64::from(at) >= travel.min(0.0) && f64::from(at) <= travel.max(0.0)
+                    } else {
+                        at == 0
+                    };
+                    let offset = f64::from(at) / f64::from(SIXTEENTHS_PER_LDU);
+                    let expected = mate.stops_allow(offset)
+                        && mate.contains(offset)
+                        && (partway || inside || mate.seated(offset));
+                    engaged += u32::from(expected);
+                    assert_eq!(
+                        offsets.contains(at),
+                        expected,
+                        "{male:?} in {female:?} at {at}"
+                    );
+                }
+            }
+        }
+        assert!(engaged > 1_000, "{engaged} offsets engage");
+    }
+}

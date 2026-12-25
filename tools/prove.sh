@@ -10,7 +10,7 @@ set -- -p brick-math -p brick-connect -p brick-layout
 report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 status=0
-cargo kani "$@" --target-dir target/kani --output-format terse --jobs "$(nproc 2>/dev/null || sysctl -n hw.ncpu)" > "$report" 2>&1 || status=$?
+cargo kani "$@" --target-dir target/kani -Z stubbing --output-format terse --jobs "$(nproc 2>/dev/null || sysctl -n hw.ncpu)" > "$report" 2>&1 || status=$?
 cat "$report"
 written=$(grep -rh --include='*.rs' '#\[kani::proof\]' crates | wc -l | tr -d ' ')
 proved=$(grep -c 'VERIFICATION:- SUCCESSFUL' "$report" || true)

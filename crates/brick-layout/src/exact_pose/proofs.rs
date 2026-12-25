@@ -38,3 +38,27 @@ fn the_exact_and_the_lattice_pose_place_every_point_alike() {
         }
     }
 }
+
+#[kani::proof]
+#[kani::unwind(9)]
+fn a_carried_connector_lands_exactly_on_its_target_turned_as_asked() {
+    let any = || {
+        let position: [i8; COEFFICIENTS] = kani::any();
+        let (heading, height): (u8, i32) = (kani::any(), kani::any());
+        kani::assume(heading < HEADINGS);
+        Pose::new(
+            position.map(i64::from),
+            i64::from(heading),
+            i64::from(height),
+        )
+    };
+    let (target, local) = (any(), any());
+    let turn: u8 = kani::any();
+    kani::assume(turn < HEADINGS);
+    let landed = target.carrying(local, i64::from(turn)).then(local);
+    let k: usize = kani::any();
+    kani::assume(k < COEFFICIENTS);
+    assert!(landed.position()[k] == target.position()[k]);
+    assert!(landed.height() == target.height());
+    assert!(landed.heading() == (target.heading() + turn) % HEADINGS);
+}

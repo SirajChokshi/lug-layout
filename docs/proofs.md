@@ -14,22 +14,42 @@ The first command downloads crates from crates.io. The second downloads Kani's r
 |---|---|---|
 | `brick-math` `zeta16` | A step multiplies by the sixteenth root of unity whose eighth power is −1; two turns equal one turn by the sum; turning keeps sums | Every heading. The value arithmetic is checked at 8 bits: `rotate` and `add` are generic over the number type, so they can't treat `i64` differently |
 | `brick-math` `zeta16` | An attached end meets its target exactly, and only the attached placement does; every pose has an exact inverse; mirroring reverses turns | Every heading, coefficients up to 2⁴⁰ |
+| `brick-math` `exact` | Decimals add, subtract, order, negate and multiply as integers at a common scale | Units up to 2²⁴ at one and three places for sums, every 16-bit pair for products, restating up to 2³⁰ at up to three places. Only the 128-bit route: reaching the big-number route fails the proof |
+| `brick-math` `identify` | A length identifies a sixteenth only within the identification limit, and every sixteenth identifies as itself | Every finite float; every `i32` sixteenth |
+| `brick-connect` `model` | A direction reads as an axis exactly when it is within the identification limit of it | Every finite vector |
 | `brick-connect` `mating` | Two faces share an axis exactly when they oppose on one line, whichever is asked first | Every position and direction |
 | `brick-connect` `mating` | Engaged ranges hold exactly the offsets added to them | Up to three ordered ranges, across twice the world's reach |
 | `brick-layout` `units`, `turn`, `pose` | Stud cell and phase rebuild every coordinate; conversion and placement are exact or refused, never wrapped; turns compose and invert | Every `i32`. The bare `turn` laws leave out `i32::MIN`, which `checked_rotate` refuses |
 | `brick-layout` `exact_pose` | The exact pose and the lattice pose place a point alike, and convert back and forth without loss | Every pose and point in reach; heights that fit 16 bits convert back, others are refused |
+| `brick-layout` `exact_pose`, `snap` | A held connector lands exactly on its target, turned as asked; the turn between two headings is the fewest steps either way | Every heading and turn, positions at 8 bits |
 | `brick-layout` `orientation`, `connector` | The 24 orientations compose and invert; mirroring a turn set negates exactly its headings | Vectors up to 2²⁸; every turn set |
 | `brick-layout` `stud_lattice` | A connector lies exactly its partner phase from the centre of its cell | Every coordinate in reach |
+| `brick-layout` `stud_lattice` | A pair of connector classes engages at exactly the offsets in its ranges | Every `i32` offset, three ranges |
+| `brick-layout` `sparse`, `solver` | The pin and axle search turns axes as the rest of the engine does, leaves a connector to the stud search exactly when its phase says so, and keys two connectors alike exactly when whole studs and plates part them; poses pass to it and back unchanged | Every axis and turn; connectors within 2¹⁴ sixteenths of a part placed within 2¹² LDU for the stud search, positions up to 2²⁴ sixteenths for the keys; every pose |
 | `brick-layout` `volume` | Posing a collision cell and reading it back gives the same cell; each cell has one bucket in one chunk; turning two boxes together never changes whether they overlap | Cells up to 2²⁴, positions up to 2²⁶ LDU; every `i32` cell for buckets; boxes within one cell of the origin |
 | `brick-layout` `stud_plane` | Counting under a raster counts exactly the studs it covers | One raster word over two tiles, at every offset, for every stud pattern |
 
 No proof mentions a set, part or category, because the engine rules they cover only see geometry.
 
+## What is checked against a plain second answer
+
+The solver can't unroll these, so native tests compare them with a slow, direct definition of the answer. That covers the cases listed, not every input.
+
+| Where | Compared with | Cases |
+|---|---|---|
+| Big-number arithmetic, `brick-math/tests/exact.rs` | Integers at a common scale | Every pair of numbers around the points where 53, 64 and 128 bits run out |
+| Decimal parsing | Reading the digits by hand | Every string of up to six of `- + . e 0 7` and space |
+| Floats to decimals and back | The same float | Four fractions at every finite exponent |
+| `decimal_sixteenths`, `brick-math/tests/identify.rs` | The sixteenth within the limit, found by trying each | Every decimal of up to five places |
+| `Mate::offsets`, in `mating.rs` | Asking each offset on its own | 80 by 80 section stacks |
+| Pin and axle mates, seams and proposals, `brick-layout/tests/sparse.rs` | Comparing every pair of connectors, at every pose in the window | 1,000 random worlds for mates and seams, 120 for proposals |
+| Snap ranking, in `snap.rs` | Sorting every offer | 4,000 random streams |
+| `tile_exactly`, in `tiling.rs` | Trying every tile | Every region up to 4 by 4, with four sets of tiles |
+
 ## What is not proven
 
-- Floating-point section sizes in `Mate::offsets`, `find_representation`, and trigonometry.
-- Big-number arithmetic in `brick_math::exact`.
-- The search loops: placement search, solving, track closure and stability.
+- `find_representation` and trigonometry.
+- The stud search, the order the solver ranks poses in, track closure and stability.
 - That a part's connectors were read correctly from its LDraw file.
 - Associativity of `compose_pose16` as one statement. The solver runs out of time, though it follows from the turning laws above and integer addition.
 
