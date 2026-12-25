@@ -628,6 +628,50 @@ it("keeps a plan as large as its rooms when a smaller width is typed, and adds a
   });
 });
 
+it("keeps a plan the size of its rooms as one is added, narrowed or removed, never cutting off a table, and leaves a larger size typed for it alone", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const size = () => {
+    const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
+    return [footprint?.roomWidthMm, footprint?.roomDepthMm];
+  };
+  const room = (name: string, x: number, width: number) =>
+    plans.addVenueItem(planId, "rooms", { name, rect: { x, z: 0, width, depth: 3000 } });
+  const resized = (id: string, width: number) => {
+    plans.updateVenueItem(planId, "rooms", id, { rect: { x: 4000, z: 0, width, depth: 1600 } });
+    return size();
+  };
+  room("Hall", 0, 4000);
+  const annex = room("Annex", 4000, 4000);
+  const added = size();
+  const narrowed = resized(annex, 1200);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 4000, z: 0, width: 1100, depth: 800 },
+    heightMm: 800,
+  });
+  const underATable = resized(annex, 600);
+  plans.updatePlan(planId, { roomWidthMm: 6000 });
+  const typed = resized(annex, 1200);
+  plans.updatePlan(planId, { roomWidthMm: 0 });
+  plans.removeTable(planId, plans.regionView(planId).tables[0]?.id ?? "");
+  plans.removeVenueItem(planId, "rooms", annex);
+
+  expect({ added, narrowed, underATable, typed, removed: size() }).toEqual({
+    added: [8000, 3000],
+    narrowed: [5200, 3000],
+    underATable: [5100, 3000],
+    typed: [6000, 3000],
+    removed: [4000, 3000],
+  });
+});
+
 it("adds no table when every free spot on a plan's room rectangles is taken, rather than one outside their walls", () => {
   const { plans } = planService();
   const planId = plans.createPlan({

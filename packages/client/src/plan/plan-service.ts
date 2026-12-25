@@ -51,6 +51,7 @@ import {
   type PlanContents,
   type PlanDelta,
   type PlanIssue,
+  type MmRect,
   type PlanRegion,
   type PlanAisle,
   type PlanRegionContext,
@@ -513,6 +514,35 @@ function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue
     : issues;
   worded.set(issues, words);
   return words;
+}
+
+function farEdges(items: ReadonlyArray<{ readonly rect: MmRect }>) {
+  return {
+    width: Math.max(0, ...items.map(({ rect }) => rect.x + rect.width)),
+    depth: Math.max(0, ...items.map(({ rect }) => rect.z + rect.depth)),
+  };
+}
+
+function sizedByRooms(before: PlanRegion, edited: PlanRegion): PlanRegion {
+  const { rooms, tables, obstacles, aisles } = edited.footprint;
+  if (rooms.length === 0) return edited;
+  const walls = farEdges(before.footprint.rooms);
+  const holds = farEdges([...rooms, ...tables, ...obstacles, ...aisles]);
+  const { roomWidthMm, roomDepthMm } = edited.footprint;
+  return {
+    ...edited,
+    footprint: {
+      ...edited.footprint,
+      roomWidthMm:
+        walls.width === before.footprint.roomWidthMm
+          ? Math.min(roomWidthMm, holds.width)
+          : roomWidthMm,
+      roomDepthMm:
+        walls.depth === before.footprint.roomDepthMm
+          ? Math.min(roomDepthMm, holds.depth)
+          : roomDepthMm,
+    },
+  };
 }
 
 @injectable()
@@ -1485,7 +1515,8 @@ export class PlanService implements IPlanService {
       (plan) => {
         const venue: PlanVenue = plan.footprint;
         const footprint = { ...plan.footprint, [list]: next(venue[list]) };
-        return regionAroundEach({ ...plan, footprint }, "rooms");
+        const edited = regionAroundEach({ ...plan, footprint }, "rooms");
+        return list === "rooms" ? sizedByRooms(plan, edited) : edited;
       },
       geometry,
     );
