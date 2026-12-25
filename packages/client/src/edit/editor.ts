@@ -7456,6 +7456,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
+    this.update({ lastFill: null });
     this.holdItem(id);
     if (id !== null) {
       this.update({
