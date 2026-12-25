@@ -745,6 +745,13 @@ export class PlanEvaluation {
     return count;
   }
 
+  unloadedOn(region: number, tableId: string): boolean {
+    const table = this.context(region).tables.find(({ id }) => id === tableId);
+    return (
+      table !== undefined && this.unloaded.some(({ x, z }) => pointInRoom(table.surface, x, z))
+    );
+  }
+
   leftOutCount(region: number): number {
     const { room } = this.state(region).ctx;
     const leftOut = this.leftOut;

@@ -26441,6 +26441,22 @@ it("says to move the train or the beam standing over the seam first when a table
   ]);
 }, 120_000);
 
+it("drags a table with what stands on it while the part numbers haven't arrived, which say nothing of where a model stands", async () => {
+  const { editor, backend, container } = await heldCrosswalkEditor();
+  const plans = container.get(PLAN_SERVICE);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(1));
+  tableDragger(editor, backend, plans, planId)(160, 960);
+
+  expect(plans.unmeasuredCount(planId)).toBe(1);
+  expect({ poses: layoutState(editor).poses, said: saidLast(container.get(OUTCOMES)) }).toEqual({
+    poses: [`${BASEPLATE} 480 320 0 0`],
+    said: { status: "applied", headline: "Moved 1 table and 1 model", detail: null },
+  });
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

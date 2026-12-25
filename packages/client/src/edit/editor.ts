@@ -3329,8 +3329,7 @@ function leavesHeldBack(models: number): string {
     : `leaves ${models} models because what they stand on stays`;
 }
 
-const STANDING_UNKNOWN =
-  "what stands on the table isn't known until every model in this plan has been measured";
+const STANDING_UNKNOWN = "what stands on the table isn't known until every model can be read";
 const NO_PLACEMENT_KEYS: ReadonlyArray<PlacementKey> = [];
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 const DOESNT_FIT = "it doesn't fit there";

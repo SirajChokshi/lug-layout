@@ -15,6 +15,7 @@ import {
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
+  FLAG_UNMEASURED,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -167,6 +168,29 @@ it("counts a user's truck on its tyres, which seats on no stud, as standing wher
     [1, 2, 3],
     [5],
   ]);
+});
+
+it("knows what stands on a table before its models' part numbers are read, and says it can't tell only while a model on that very table hasn't loaded", () => {
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  const { tableId: other } = plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = FLAG_UNMEASURED;
+  const delta = new PlanDelta();
+  const models = [standingAt(1, 320, HUT_SHAPE), standingAt(2, 1920, HUT_SHAPE)];
+  writeFullRebuild(
+    delta,
+    models.map((model) => ({ ...model, facts })),
+    null,
+  );
+  plans.apply(delta);
+  const standing = () =>
+    [tableId, other].map((id) => plans.standingOnlyOn(planId, id)?.map(slotOf) ?? null);
+  const unread = standing();
+  plans.setUnloaded([{ x: 640, z: 640, label: "my-hut.ldr" }]);
+
+  expect(plans.unmeasuredCount(planId)).toBe(2);
+  expect({ unread, unloaded: standing() }).toEqual({ unread: [[1], [2]], unloaded: [null, [2]] });
 });
 
 it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
