@@ -167,7 +167,6 @@ const InventoryLot = v.object({
   quantity: Count,
   isSpare: v.boolean(),
 });
-type InventoryLot = v.InferOutput<typeof InventoryLot>;
 
 const InventoryMinifig = v.object({
   id: v.string(),
@@ -175,7 +174,6 @@ const InventoryMinifig = v.object({
   numParts: v.nullable(Count),
   quantity: Count,
 });
-type InventoryMinifig = v.InferOutput<typeof InventoryMinifig>;
 
 export const InventoryResponse = v.object({
   release: ReleaseId,
@@ -230,7 +228,6 @@ export const BundleSearchSection = v.picklist(BUNDLE_SEARCH_SECTIONS);
 export type BundleSearchSection = v.InferOutput<typeof BundleSearchSection>;
 
 const BundleItemKind = v.picklist(BUNDLE_ITEM_KINDS);
-type BundleItemKind = v.InferOutput<typeof BundleItemKind>;
 
 export const BundleSearchHit = v.object({
   id: v.string(),
