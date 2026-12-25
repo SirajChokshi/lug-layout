@@ -69,8 +69,8 @@ export class ConnectionSolver {
       unload: (key) => kernel.solverUnload(handle, key),
       pin: (parts) => kernel.solverPin(handle, parts),
     });
-    this.installed = { kernel, handle, keys };
-    keys.pin(this.pinned);
+    (this.installed = { kernel, handle, keys }).keys.pin(this.pinned);
+    kernel.mirror(this.mating.shapes);
     return this;
   }
 
