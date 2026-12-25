@@ -414,6 +414,7 @@ import {
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import {
+  ghostVerdict,
   lineText,
   placementFeedback,
   placementVerdict,
@@ -24437,6 +24438,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   const shortFit = backend.fitGhost;
   const joined = await heldAt(1600, CHAIN_ROW_Z);
   const joinedFit = backend.fitGhost;
+  const joinedTone = placementFeedback(editor.snapshot())?.tone;
   const below = await heldAt(1600, RAISED_ROW_Z);
   const belowFit = backend.fitGhost;
   const aside = await heldAt(1640, CHAIN_ROW_Z + 2 * STUD);
@@ -24455,10 +24457,11 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   expect(aside).toContain("its track stops 2 studs short");
   expect(aside).toMatch(/2 studs to its (left|right)/u);
   expect(past).toContain("its track runs 1 stud past the end of the Train Track 9V Straight");
-  expect({ short, joined, below, turned }).toEqual({
+  expect({ short, joined, joinedTone, below, turned }).toEqual({
     short:
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
-    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
+    joinedTone: "mates",
     below:
       "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
@@ -24496,7 +24499,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   }).toEqual({
     first: {
       at: [1600, CHAIN_ROW_Z],
-      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
     },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
@@ -26342,7 +26345,7 @@ it("says how many of a held module's track ends join, from the same exact test l
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(
         new RegExp(
-          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_STRAIGHT)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_STRAIGHT)} · track joins at 1 of 2 ends · ${literally(MY_MILS_STRAIGHT)} · ${literally(GROWS_THE_TABLE)}$`,
           "u",
         ),
       ),
@@ -26360,6 +26363,98 @@ it("says how many of a held module's track ends join, from the same exact test l
   });
 }, 120_000);
 
+const MY_MILS_SHIFTED_TRACK = "my-mils-shifted-track.ldr";
+const SHIFTED_TRACK_LDU = -6 * STUD;
+const RAISED_TRACK_LDU = 4 * 8;
+
+async function milsStraightShiftedTrack(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const shifted = straight
+    .split("\n")
+    .flatMap((line) => {
+      if (!TRACK_PIECE_LINE.test(line)) return [line];
+      const words = line.split(/\s+/u);
+      const x = Number(words[2]);
+      const y = Number(words[3]);
+      const z = Number(words[4]) + SHIFTED_TRACK_LDU;
+      words[3] = String(y - RAISED_TRACK_LDU);
+      words[4] = String(z);
+      const pier = (dx: number) => `1 71 ${x + dx} ${y - 8} ${z} 0 0 1 0 1 0 -1 0 0 3001.dat`;
+      return [pier(-80), pier(80), words.join(" ")];
+    })
+    .join("\n");
+  return importUserFile(
+    editor,
+    declareOutsideParts(MY_MILS_SHIFTED_TRACK, MILS_OUTSIDE_PARTS[MY_MILS_STRAIGHT] ?? []),
+    new TextEncoder().encode(shifted),
+  );
+}
+
+it("warns that my own module's track misses the track of a neighbour it pins to when the miss is farther than a near miss: my MILS straight with its track on piers 6 studs to one side and 4 plates higher, held or moved flush beside a placed copy of the original, puts both pins in and asks for a look; a copy of the original moved there names the track it joins", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const shifted = await milsStraightShiftedTrack(editor);
+  await placer(editor, backend)(module, 0, 0);
+  await chosen(editor, shifted);
+  backend.aim(MODULE_LDU, 0);
+  editor.pointerMove(0, 0);
+  await settledPins(editor, frame);
+  const feedback = placementFeedback(editor.snapshot());
+  const placement = (await settledHover(editor, frame))?.placement;
+
+  expect({
+    tone: feedback?.tone,
+    ghost: ghostVerdict(editor.snapshot())?.tone,
+    sources: (placement?.seam ?? []).map((row) => row.missSource),
+    track: (feedback?.lines ?? []).map(lineText).filter((text) => /track/u.test(text)),
+  }).toEqual({
+    tone: "warns",
+    ghost: "warns",
+    sources: ["pinned"],
+    track: [
+      "track joins at 0 of 2 ends",
+      `its track misses ${MY_MILS_STRAIGHT}'s track by 6 studs aside and 4 plates higher`,
+    ],
+  });
+
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(shifted, 5 * MODULE_LDU, 0);
+  await place(module, 3 * MODULE_LDU, MODULE_LDU);
+  const movedBeside = async (fromX: number, fromZ = 0) => {
+    const grab = 12 * STUD;
+    editor.chooseItem(null);
+    selectAt(editor, backend, fromX + grab, fromZ + grab);
+    backend.aim(fromX + grab, fromZ + grab);
+    editor.pointerMove(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(MODULE_LDU + grab, grab);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    const moved = placementFeedback(editor.snapshot());
+    const seen = {
+      tone: moved?.tone,
+      track: (moved?.lines ?? []).map(lineText).filter((text) => /track/u.test(text)),
+    };
+    editor.cancelGesture();
+    return seen;
+  };
+
+  expect({
+    movingFarMiss: await movedBeside(5 * MODULE_LDU),
+    movingJoined: await movedBeside(3 * MODULE_LDU, MODULE_LDU),
+  }).toEqual({
+    movingJoined: { tone: "mates", track: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`] },
+    movingFarMiss: {
+      tone: "warns",
+      track: [
+        "track joins at 0 of 2 ends",
+        `its track misses ${MY_MILS_STRAIGHT}'s track by 6 studs aside and 4 plates higher`,
+      ],
+    },
+  });
+}, 120_000);
+
 it("my own MILS straight without its pins, held flush beside a placed copy so its empty Technic holes face the copy's and its track meets the copy's, says both what its click adds to join the copy and how many of its track ends join", async () => {
   const { editor, backend, frame } = await startPinEditor();
   const unpinned = await milsStraightWithout(editor, MY_MILS_UNPINNED, PIN_LINE);
@@ -26374,7 +26469,7 @@ it("my own MILS straight without its pins, held flush beside a placed copy so it
     pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
     hint: expect.stringMatching(
       new RegExp(
-        `^Magnetic · 0° · Adds ${PIN_COLUMNS.length} × .+ to join ${literally(MY_MILS_UNPINNED)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+        `^Magnetic · 0° · Adds ${PIN_COLUMNS.length} × .+ to join ${literally(MY_MILS_UNPINNED)} · track joins at 1 of 2 ends · ${literally(MY_MILS_UNPINNED)} · ${literally(GROWS_THE_TABLE)}$`,
         "u",
       ),
     ),
@@ -27092,7 +27187,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       {
         held: expect.stringMatching(
           new RegExp(
-            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends$`,
+            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)}$`,
             "u",
           ),
         ),
@@ -27101,7 +27196,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
         placed: 2,
         moves: [none],
       },
@@ -52694,7 +52789,7 @@ it.each([
     name: "6 Studs Wide halt on 9V",
     laid: TRACK_ITEM_ID,
     parts: WIDE_HALT_PARTS,
-    chip: "Fits",
+    chip: "Joins",
     mixed: false,
   },
   {
