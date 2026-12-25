@@ -59,6 +59,8 @@ import type { ElementCounts } from "../plan/real-elements-text.ts";
 import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
+const STUD_BOX_LOW_Y = 1;
+const STUD_BOX_HIGH_Y = 4;
 
 export type ElementsCheck = (placeable: Placeable) => ElementCounts | null;
 
@@ -176,6 +178,7 @@ export class PlanFacts {
     return covered;
   };
   private readonly near: PlacedModel[] = [];
+  private readonly studReach = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
   private readonly region = new Float64Array(REGION_FLOATS);
@@ -261,7 +264,7 @@ export class PlanFacts {
   }
 
   noteSupportChanged(box: WorldBox): void {
-    this.placed.touching(box, this.near);
+    this.placed.touching(this.withStudRise(box), this.near);
     for (const other of this.near) this.dirty.add(other);
   }
 
@@ -354,8 +357,29 @@ export class PlanFacts {
     return out.length;
   }
 
+  private withStudRise(box: WorldBox): WorldBox {
+    const reach = this.studReach;
+    const rise = this.tallestStudRise();
+    reach.minX = box.minX;
+    reach.maxX = box.maxX;
+    reach.minZ = box.minZ;
+    reach.maxZ = box.maxZ;
+    reach.minY = box.minY - rise;
+    reach.maxY = box.maxY + rise;
+    return reach;
+  }
+
+  private tallestStudRise(): number {
+    let rise = 0;
+    for (const stud of this.catalog.studPrimitiveBoxes()) {
+      const span = (stud[STUD_BOX_HIGH_Y] ?? 0) - (stud[STUD_BOX_LOW_Y] ?? 0);
+      if (Number.isFinite(span) && span > rise) rise = span;
+    }
+    return Math.ceil(rise);
+  }
+
   private nearbyOf(model: PlacedModel): void {
-    this.placed.touching(model.box, this.near);
+    this.placed.touching(this.withStudRise(model.box), this.near);
     for (const other of this.near) {
       this.nearby.add(other);
       this.meetingsCurrent.delete(other);
