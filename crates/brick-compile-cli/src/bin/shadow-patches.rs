@@ -8,7 +8,8 @@ use brick_compile_cli::{
     DirectoryLibrary, LazyLibrary, PART_EXTENSION, PART_FOLDER,
 };
 use brick_connect::{
-    mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
+    mating_faces, same_connector, Caps, Connector, Gender, Section, SectionShape, Shape, Source,
+    Status,
 };
 use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -451,15 +452,11 @@ fn secs_text(sections: &[BoreSection]) -> String {
         .join(SECTION_GAP)
 }
 
-fn measure_sections(
-    library: &LazyLibrary,
-    entry: &Entry,
+fn female_cylinder(
+    path: &str,
     snap: usize,
-    twin: bool,
     upstream: &[String],
-    source: &Value,
-) -> Result<Sections, String> {
-    let path = patch_path(&entry.part);
+) -> Result<(Vec<Section>, BoreAxis), String> {
     let target = upstream
         .get(snap)
         .ok_or(format!("{path}: no upstream snap {snap}"))?;
@@ -491,6 +488,20 @@ fn measure_sections(
         from,
         to: from + total,
     };
+    Ok((sections.clone(), axis))
+}
+
+fn measure_sections(
+    library: &LazyLibrary,
+    entry: &Entry,
+    snap: usize,
+    twin: bool,
+    upstream: &[String],
+    source: &Value,
+) -> Result<Sections, String> {
+    let path = patch_path(&entry.part);
+    let (sections, axis) = female_cylinder(&path, snap, upstream)?;
+    let target = &upstream[snap];
     let axle_tip = sections
         .iter()
         .find(|s| s.shape == SectionShape::Axle)
@@ -798,26 +809,8 @@ fn measure_position(
     source: &Value,
 ) -> Result<PositionPatch, String> {
     let path = patch_path(&entry.part);
-    let target = upstream
-        .get(snap)
-        .ok_or(format!("{path}: no upstream snap {snap}"))?;
-    let parsed = parse_metas(target)
-        .into_iter()
-        .next()
-        .ok_or(format!("{path}: snap {snap} doesn't parse"))?
-        .map_err(|e| format!("{path}: {e:?}"))?;
-    let Meta::Snap(connector) = parsed.meta else {
-        return Err(format!("{path}: snap {snap} isn't a snap"));
-    };
-    let Shape::Cylinder {
-        gender: Gender::Female,
-        sections,
-        center,
-        ..
-    } = &connector.shape
-    else {
-        return Err(format!("{path}: snap {snap} isn't a female SNAP_CYL"));
-    };
+    let (sections, axis) = female_cylinder(&path, snap, upstream)?;
+    let target = &upstream[snap];
     let half = sections.first().map_or(0.0, |s| s.radius);
     if sections.is_empty()
         || !sections
@@ -828,16 +821,10 @@ fn measure_position(
             "{path}: snap {snap} isn't a socket of one square section size"
         ));
     }
-    let total: f64 = sections.iter().map(|s| s.length).sum();
-    let m = &connector.placement.m;
-    let origin = [m[3], m[7], m[11]];
-    let local_y = [m[1], m[5], m[9]];
-    let scale = local_y.iter().map(|c| c * c).sum::<f64>().sqrt();
-    let direction = local_y.map(|c| -c / scale + 0.0);
+    let (origin, direction) = (axis.point, axis.direction);
     let along = (0..3)
         .find(|&k| identifies(direction[k].abs() - 1.0))
         .ok_or(format!("{path}: snap {snap}'s axis isn't axis-aligned"))?;
-    let from = if *center { -total / 2.0 } else { 0.0 };
     let flattened = Flattener::new(library, Lod::Standard, &[])
         .flatten(&path)
         .map_err(|e| format!("{path}: {e:?}"))?;
@@ -849,7 +836,7 @@ fn measure_position(
             origin,
             along,
             direction[along],
-            (from, from + total),
+            (axis.from, axis.to),
             across,
             half,
         )
