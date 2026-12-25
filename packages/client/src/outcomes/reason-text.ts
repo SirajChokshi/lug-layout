@@ -291,6 +291,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
       : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
   [REASON.studioLineNotRead]: ({ subjects }) =>
     `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
+  [REASON.damagedLine]: ({ subjects }) =>
+    `${namesOf(subjects)} of the file ${subjects.length === 1 ? "is a damaged part or shape line" : "are damaged part or shape lines"}, so ${subjects.length === 1 ? "what it draws isn't" : "what they draw isn't"} in the model`,
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;

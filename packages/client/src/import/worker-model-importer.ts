@@ -21,6 +21,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import { inject, injectable } from "inversify";
 import {
   IMPORT_WORKER_POOL,
@@ -134,7 +135,7 @@ export class WorkerModelImporter implements IModelImporter {
     }
     const job = {
       ...(await this.job(fileName, lod)),
-      text: new TextDecoder().decode(bytes),
+      text: ldrawFileText(bytes),
       piece,
       ...recordedJob(recorded),
     };
