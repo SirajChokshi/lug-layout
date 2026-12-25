@@ -325,6 +325,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
     `crosses the ${nameOf(subjects[0], "track")} laid there`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.outerLoopWontClose]:
+    "no outer loop can close around the loop beside it with this system's own track",
+  [TRACK_REASON.outerLoopUnevenSide]:
+    "a side of the loop beside it isn't made of whole straights of this system's track",
+  [TRACK_REASON.outerLoopOffLattice]:
+    "the loop beside it sits off the stud lattice, so no outer loop can sit beside it",
+  [TRACK_REASON.outerLoopNoSpacing]:
+    "this system's crossovers don't agree on a spacing for an outer loop beside the loop here",
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>

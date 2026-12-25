@@ -32,17 +32,17 @@ pub struct LaidPiece {
     pub placement: Pose16,
 }
 
-struct Laying<'a> {
-    pieces: &'a [Vec<Pose16>],
-    laid: Vec<LaidPiece>,
+pub(crate) struct Laying<'a> {
+    pub(crate) pieces: &'a [Vec<Pose16>],
+    pub(crate) laid: Vec<LaidPiece>,
 }
 
 impl Laying<'_> {
-    fn end(&self, piece: usize, connector: usize) -> Option<&Pose16> {
+    pub(crate) fn end(&self, piece: usize, connector: usize) -> Option<&Pose16> {
         self.pieces.get(piece)?.get(connector)
     }
 
-    fn lay(&mut self, from: &Pose16, step: PieceMove) -> Option<Pose16> {
+    pub(crate) fn lay(&mut self, from: &Pose16, step: PieceMove) -> Option<Pose16> {
         let placement = attach_pose16(self.end(step.piece, step.from)?, from);
         let exit = compose_pose16(&placement, self.end(step.piece, step.to)?);
         self.laid.push(LaidPiece {
@@ -52,7 +52,7 @@ impl Laying<'_> {
         Some(exit)
     }
 
-    fn lay_all(&mut self, from: &Pose16, steps: &[PieceMove]) -> Option<Pose16> {
+    pub(crate) fn lay_all(&mut self, from: &Pose16, steps: &[PieceMove]) -> Option<Pose16> {
         steps
             .iter()
             .try_fold(*from, |end, &step| self.lay(&end, step))
@@ -73,7 +73,7 @@ impl Laying<'_> {
     }
 }
 
-fn signed_turn(steps: i64) -> i64 {
+pub(crate) fn signed_turn(steps: i64) -> i64 {
     let turn = normalize_heading(steps);
     if turn > HALF_TURN {
         turn - ORDER
@@ -82,7 +82,7 @@ fn signed_turn(steps: i64) -> i64 {
     }
 }
 
-fn along_line(main: &Pose16, pose: &Pose16) -> Option<(i64, i64)> {
+pub(crate) fn along_line(main: &Pose16, pose: &Pose16) -> Option<(i64, i64)> {
     let local = compose_pose16(&inverse_pose16(main), pose);
     let lattice = local.heading == 0
         && local
