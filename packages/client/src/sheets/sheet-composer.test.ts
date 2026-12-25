@@ -9,9 +9,7 @@ import {
 } from "@brr/domain";
 import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { readZip } from "@brr/storage/zip";
-import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import {
   PDF_SHEET_WRITER,
@@ -41,16 +39,18 @@ import { DrawBounds } from "./draw-bounds.ts";
 import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
+import {
+  DISCLAIMER,
+  placement,
+  planSheet,
+  sheetServices,
+  tableTops,
+  times,
+  type Matrix,
+} from "./sheet-fixtures.test-support.ts";
 import { SheetType } from "./sheet-type.ts";
 
-const container = new Container();
-container.load(
-  ...mainThreadModules({
-    bundleBaseUrl: "unused",
-    disclaimer: "Not affiliated with any brick maker.",
-    startSimWorker: () => new MessageChannel().port1,
-  }),
-);
+const container = sheetServices(DISCLAIMER);
 const composer = container.get(SHEET_COMPOSER);
 const PARTS_CREDIT =
   "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
@@ -91,26 +91,8 @@ function at(x: number, z: number, width: number, depth: number): LduRect {
   return mmRectInWorld(REGION, { x, z, width, depth });
 }
 
-function tableTops(region: PlanRegion): TableTop[] {
-  return region.footprint.tables.map((table) => ({
-    id: table.id,
-    name: table.name,
-    number: table.number,
-    heightMm: table.heightMm,
-    surface: mmRectInWorld(region, table.rect),
-    studs: studsInside(region, table.rect),
-  }));
-}
-
 function square(x: number, z: number, side: number): SheetPlacement["rings"] {
-  return [
-    [
-      [x, z],
-      [x + side, z],
-      [x + side, z + side],
-      [x, z + side],
-    ],
-  ];
+  return rectangle(x, z, side, side);
 }
 
 function rectangle(x: number, z: number, width: number, depth: number): SheetPlacement["rings"] {
@@ -125,44 +107,20 @@ function rectangle(x: number, z: number, width: number, depth: number): SheetPla
 }
 
 function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
-  return {
-    name: REGION.name,
-    event: null,
-    originX: 0,
-    originZ: 0,
-    room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
-    tables: tableTops(REGION),
-    obstacles: [],
-    aisles: [],
-    roadway: [],
-    ramps: [],
+  return planSheet(REGION, {
     placements,
-    notes: [],
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
-    verdict: {
-      buildable: true,
-      issues: { errors: 0, warnings: 0 },
-      unmeasured: 0,
-      notChecked: [],
-      unchecked: null,
-      problems: [],
-    },
-    tableShortfalls: [],
-    disclaimer: "Not affiliated with any brick maker.",
-  };
+  });
 }
 
-const COTTAGE: SheetPlacement = {
+const COTTAGE = placement({
   number: 1,
   name: "my-cottage.ldr at 6800, 3400",
   label: "my-cottage.ldr at 6800, 3400",
   parts: 13,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: square(6800, 3400, 160),
-  issue: null,
-};
+});
 
 const SHEET = sheetWith([COTTAGE]);
 
@@ -229,19 +187,15 @@ function marksOn(page: SheetPage): Point[] {
   );
 }
 
-function tablesOn(page: SheetPage): Box[] {
-  return walk(page.items).flatMap(({ item, transform }) => {
+function tableBoxes(items: ReadonlyArray<Drawn>): Box[] {
+  return items.flatMap(({ item, transform }) => {
     if (item.kind !== "rect" || item.role !== "table") return [];
-    const [x, y] = onPage([item.box.x, item.box.y], transform);
-    return [
-      {
-        x,
-        y,
-        width: item.box.width * transform.scale,
-        height: item.box.height * transform.scale,
-      },
-    ];
+    return [pageBoxOf(item.box, transform)];
   });
+}
+
+function tablesOn(page: SheetPage): Box[] {
+  return tableBoxes(walk(page.items));
 }
 
 function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
@@ -250,25 +204,12 @@ function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
     .pages.filter((page) => /^[A-Z]+\d+$/u.test(page.name));
 }
 
-type Matrix = readonly [number, number, number, number, number, number];
-
 const PDF_POINTS_PER_MM = 72 / 25.4;
 const COURIER_ADVANCE_EM = 0.6;
 const COURIER_DESCENT_EM = 0.25;
 const COURIER_ASCENT_EM = 0.8;
 const PDF_TEXT_TOKEN = /\((?:\\.|[^\\)])*\)|\[[^\]]*\]|\/\S+|-?\d*\.?\d+|[A-Za-z*']+/gu;
 const PDF_NUMBER = /^-?\d*\.?\d+$/u;
-
-function times(a: Matrix, b: Matrix): Matrix {
-  return [
-    a[0] * b[0] + a[1] * b[2],
-    a[0] * b[1] + a[1] * b[3],
-    a[2] * b[0] + a[3] * b[2],
-    a[2] * b[1] + a[3] * b[3],
-    a[4] * b[0] + a[5] * b[2] + b[4],
-    a[4] * b[1] + a[5] * b[3] + b[5],
-  ];
-}
 
 function matrixOf(numbers: ReadonlyArray<number>): Matrix {
   const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = numbers.slice(-6);
@@ -368,9 +309,7 @@ function keyRows(column: DrawItem): string[] {
 }
 
 function titleLines(page: SheetPage): string[] {
-  return walk(page.items).flatMap(({ item, roles }) =>
-    item.kind === "text" && roles.includes("title-block") ? [item.text] : [],
-  );
+  return textsIn(page, "title-block");
 }
 
 function sharedMarks(from: SheetPage, to: SheetPage, dx: number, dy: number): number {
@@ -612,17 +551,16 @@ describe("a sheet's description", () => {
 describe("every page", () => {
   it("carries the trademark disclaimer and the parts credit, wholly on the page, on every layout and every kind of page", () => {
     const longKey = sheetWith(
-      Array.from({ length: 150 }, (_, i): SheetPlacement => ({
-        number: i + 1,
-        name: `Train Track 9V Straight #${i + 1}`,
-        label: `Train Track 9V Straight #${i + 1}`,
-        parts: 1,
-        segment: "track",
-        top: 0,
-        colours: [],
-        rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
-        issue: null,
-      })),
+      Array.from({ length: 150 }, (_, i) =>
+        placement({
+          number: i + 1,
+          name: `Train Track 9V Straight #${i + 1}`,
+          label: `Train Track 9V Straight #${i + 1}`,
+          parts: 1,
+          segment: "track",
+          rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
+        }),
+      ),
     );
     const layouts: ReadonlyArray<readonly [string, PlanSheet, SheetLayout]> = [
       ["whole", SHEET, { kind: "whole" }],
@@ -785,17 +723,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
-    const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
-      label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
-      parts: 1,
-      segment: "model",
-      top: 0,
-      colours: [],
-      rings: square(i * 40, 0, 40),
-      issue: null,
-    }));
+    const placements = Array.from({ length: 24 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
+        label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
+        parts: 1,
+        segment: "model",
+        rings: square(i * 40, 0, 40),
+      }),
+    );
     const squareRoom: PlanSheet = {
       ...sheetWith(placements),
       room: at(0, 0, 1200, 1200),
@@ -824,17 +761,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("continues a key in its next column at a whole row, repeating the column header and the table it's listing, and never ends a column on a table's title", () => {
-    const placements = Array.from({ length: 90 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
-      label: `Train Track 9V Straight #${i + 1}`,
-      parts: 1,
-      segment: "track",
-      top: 0,
-      colours: [],
-      rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
-      issue: null,
-    }));
+    const placements = Array.from({ length: 90 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
+      }),
+    );
     const columns = composer
       .compose(
         sheetWith(placements),
@@ -871,17 +807,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("puts a key too long for the plan's page whole on pages of its own, listing every placement once and in order", () => {
-    const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `Train Track 9V Straight #${i + 1}`,
-      label: `Train Track 9V Straight #${i + 1}`,
-      parts: 1,
-      segment: "track",
-      top: 0,
-      colours: [],
-      rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
-      issue: null,
-    }));
+    const many = Array.from({ length: 150 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}`,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
+      }),
+    );
     const pages = composer.compose(
       sheetWith(many),
       { kind: "fit", paper: "a4", orientation: "portrait" },
@@ -901,7 +836,7 @@ describe("a sheet fitted to one page", () => {
     const [plan] = pages;
     expect(pages.length).toBeGreaterThan(1);
     expect(plan?.items.some((item) => item.role === "key")).toBe(false);
-    expect(listed).toEqual(many.map((placement) => placement.number));
+    expect(listed).toEqual(many.map(({ number }) => number));
   });
   it("states the check bar's length and scale in full on a portrait page, wrapping the label rather than cutting it off, at 1:20 and at a hall's smaller scale", () => {
     const club = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
@@ -1029,18 +964,7 @@ describe("a table's notes on the plan", () => {
         .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
         .layers.flatMap((layer) => layer.items),
     );
-    const [table] = items.flatMap(({ item, transform }): Box[] => {
-      if (item.kind !== "rect" || item.role !== "table") return [];
-      const [x, y] = onPage([item.box.x, item.box.y], transform);
-      return [
-        {
-          x,
-          y,
-          width: item.box.width * transform.scale,
-          height: item.box.height * transform.scale,
-        },
-      ];
-    });
+    const [table] = tableBoxes(items);
     if (!table) throw new Error("the plan draws the front table");
     const notes = items.flatMap(({ item }): Box[] =>
       item.kind === "text" &&
@@ -1078,17 +1002,14 @@ describe("a table's notes on the plan", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const cottage: SheetPlacement = {
+    const cottage = placement({
       number: 1,
       name: "my-cottage.ldr at stud 20, 30",
       label: "my-cottage.ldr at stud 20, 30",
       parts: 21,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(surface.minX + 400, surface.maxZ - 240, 160),
-      issue: null,
-    };
+    });
     const bare = drawn([]);
     const numbered = drawn([cottage]);
     const [number] = numbered.numbers;
@@ -1116,50 +1037,39 @@ describe("a table's notes on the plan", () => {
 describe("placement markers on the plan", () => {
   const drawings = container.get(PLAN_DRAWING);
   const placements: ReadonlyArray<SheetPlacement> = [
-    {
+    placement({
       number: 1,
       name: "module.mpd",
       label: "module.mpd",
       parts: 120,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(1000, 800, 640),
-      issue: null,
-    },
-    {
+    }),
+    placement({
       number: 2,
       name: "module.mpd (2)",
       label: "module.mpd (2)",
       parts: 96,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(1000, 1440, 640),
       issue: { severity: "error", rules: ["open end"] },
-    },
-    {
+    }),
+    placement({
       number: 3,
       name: "2150-1 Train Station",
       label: "2150-1 Train Station",
       parts: 400,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(2200, 700, 1280, 960),
-      issue: null,
-    },
-    {
+    }),
+    placement({
       number: 4,
       name: "Train Track 9V Straight",
       label: "Train Track 9V Straight",
       parts: 1,
       segment: "track",
-      top: 0,
-      colours: [],
       rings: rectangle(1700, 900, 320, 160),
-      issue: null,
-    },
+    }),
   ];
 
   function measured(denominator: number) {
@@ -1205,17 +1115,16 @@ describe("placement markers on the plan", () => {
 
   it("never drops a marker on a table tiled with footprints smaller than it, and draws every marker that leaves its own centre on a leader", () => {
     const side = 640;
-    const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `plate ${i + 1}`,
-      label: `plate ${i + 1}`,
-      parts: 1,
-      segment: "model",
-      top: 0,
-      colours: [],
-      rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
-      issue: null,
-    }));
+    const tiles = Array.from({ length: 16 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `plate ${i + 1}`,
+        label: `plate ${i + 1}`,
+        parts: 1,
+        segment: "model",
+        rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
+      }),
+    );
     const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
     const sheet: PlanSheet = {
       ...sheetWith(tiles),
@@ -1245,17 +1154,17 @@ describe("placement markers on the plan", () => {
 
   it("keeps the markers of a dense cluster of footprints smaller than a marker from touching, issue markers among them, by moving a marker whose own centre would touch another onto a leader", () => {
     const side = 320;
-    const cluster = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `module ${i + 1}`,
-      label: `module ${i + 1}`,
-      parts: 1,
-      segment: "model",
-      rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
-      top: 0,
-      colours: [],
-      issue: i % 2 === 0 ? { severity: "error", rules: ["open end"] } : null,
-    }));
+    const cluster = Array.from({ length: 16 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `module ${i + 1}`,
+        label: `module ${i + 1}`,
+        parts: 1,
+        segment: "model",
+        rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
+        issue: i % 2 === 0 ? { severity: "error", rules: ["open end"] } : null,
+      }),
+    );
     const sheet = sheetWith(cluster);
     const items = walk(
       drawings
@@ -1389,17 +1298,14 @@ const SHOW: PlanRegion = {
   },
 };
 
-const TRACK_PIECE: SheetPlacement = {
+const TRACK_PIECE = placement({
   number: 2,
   name: "Train Track 9V Straight #1",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
-  top: 0,
-  colours: [],
   rings: square(4000, 2000, 160),
-  issue: null,
-};
+});
 
 const TABLE_PLAN: SheetSelection = {
   name: "Table plan",
@@ -1599,35 +1505,7 @@ describe("sheet sets", () => {
   });
 
   it("keep a table plan's summary in its schedule's title line, so seven club tables in a U fit one page with no page left for the summary alone", () => {
-    const club = { width: 1800, depth: 750, heightMm: 750 };
-    const hall: PlanRegion = {
-      ...REGION,
-      footprint: {
-        ...REGION.footprint,
-        roomWidthMm: 9000,
-        roomDepthMm: 7000,
-        tables: [
-          [1472, 1472, club.width, club.depth],
-          [3272, 1472, club.width, club.depth],
-          [5072, 1472, club.width, club.depth],
-          [1472, 2222, club.depth, club.width],
-          [1472, 4022, club.depth, club.width],
-          [6122, 2222, club.depth, club.width],
-          [6122, 4022, club.depth, club.width],
-        ].map(([x = 0, z = 0, width = 0, depth = 0], i) => ({
-          id: `t${i + 1}`,
-          name: `Table ${i + 1}`,
-          number: i + 1,
-          rect: { x, z, width, depth },
-          heightMm: club.heightMm,
-        })),
-      },
-    };
-    const sheet = {
-      ...sheetWith([]),
-      room: mmRectInWorld(hall, { x: 0, z: 0, width: 9000, depth: 7000 }),
-      tables: tableTops(hall),
-    };
+    const sheet: PlanSheet = { ...HALL_SHEET, placements: [], obstacles: [], aisles: [] };
     const { pages } = composer.compose(
       sheet,
       { kind: "fit", paper: "a3", orientation: "auto" },
@@ -1850,26 +1728,19 @@ function modelAt(
   widthMm: number,
   depthMm: number,
 ): SheetPlacement {
-  const [x, z] = [lduFromMm(centreMm[0] - widthMm / 2), lduFromMm(centreMm[1] - depthMm / 2)];
-  const [right, bottom] = [x + lduFromMm(widthMm), z + lduFromMm(depthMm)];
-  return {
+  return placement({
     number,
     name: label,
     label,
     parts: 1,
     segment: "model",
-    top: 0,
-    colours: [],
-    rings: [
-      [
-        [x, z],
-        [right, z],
-        [right, bottom],
-        [x, bottom],
-      ],
-    ],
-    issue: null,
-  };
+    rings: rectangle(
+      lduFromMm(centreMm[0] - widthMm / 2),
+      lduFromMm(centreMm[1] - depthMm / 2),
+      lduFromMm(widthMm),
+      lduFromMm(depthMm),
+    ),
+  });
 }
 
 const HALL_SHEET: PlanSheet = {
@@ -1957,41 +1828,32 @@ describe("the labels on a club hall's main plan at 1:100", () => {
   });
 });
 
-const MY_MODULE: SheetPlacement = {
+const MY_MODULE = placement({
   number: 1,
   name: "my-mils-straight.ldr",
   label: "my-mils-straight.ldr at stud 27, 25",
   parts: 29,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: rectangle(540, 500, 1280, 640),
-  issue: null,
-};
+});
 
-const MY_STRAIGHT: SheetPlacement = {
+const MY_STRAIGHT = placement({
   number: 2,
   name: "Train Track 9V Straight",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
-  top: 0,
-  colours: [],
   rings: square(2000, 1400, 160),
-  issue: null,
-};
+});
 
-const MY_COTTAGE: SheetPlacement = {
+const MY_COTTAGE = placement({
   number: 3,
   name: "my-cottage.ldr",
   label: "my-cottage.ldr at stud 200, 30",
   parts: 13,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: square(4000, 600, 160),
-  issue: null,
-};
+});
 
 function selection(area: SheetSelection["area"]): SheetSelection {
   return { name: "Table setup sheets", content: "placements", area, layers: MAIN_PLAN_LAYERS };
@@ -2018,6 +1880,22 @@ function textSizes(paper: "a4" | "a3"): number[] {
 
 function keyTexts(pages: ReadonlyArray<SheetPage>): string[] {
   return pages.flatMap((page) => textsIn(page, "key"));
+}
+
+function textsAt1to5(placements: ReadonlyArray<SheetPlacement>) {
+  const drawings = container.get(PLAN_DRAWING);
+  const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+  const sheet = sheetWith(placements);
+  return walk(
+    drawings
+      .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
+      .layers.flatMap((layer) => layer.items),
+  ).flatMap(({ item, transform, roles }) => {
+    const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+    return box && item.kind === "text"
+      ? [{ text: item.text, role: item.role, sizeMm: item.style.sizeMm, box, roles }]
+      : [];
+  });
 }
 
 describe("table setup sheets", () => {
@@ -2135,30 +2013,14 @@ describe("table setup sheets", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const signalBox: SheetPlacement = {
+    const signalBox = placement({
       number: 1,
       name: "my-signal-box.ldr",
       label: "my-signal-box.ldr at stud 10, 52",
       parts: 40,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(surface.minX, surface.maxZ - 200, 500, 200),
-      issue: null,
-    };
-    const drawings = container.get(PLAN_DRAWING);
-    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
-    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
-      const sheet = sheetWith(placements);
-      return walk(
-        drawings
-          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
-          .layers.flatMap((layer) => layer.items),
-      ).flatMap(({ item, transform, roles }) => {
-        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
-        return box && item.kind === "text" ? [{ text: item.text, box, roles }] : [];
-      });
-    };
+    });
     const tableNames = (texts: ReturnType<typeof textsAt1to5>) =>
       texts.filter(
         ({ text, roles }) =>
@@ -2182,32 +2044,14 @@ describe("table setup sheets", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const relayBox: SheetPlacement = {
+    const relayBox = placement({
       number: 1,
       name: "my-signal-box.ldr",
       label: "my-signal-box.ldr at stud 10, 45",
       parts: 52,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(surface.minX, surface.maxZ - 300, 400, 300),
-      issue: null,
-    };
-    const drawings = container.get(PLAN_DRAWING);
-    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
-    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
-      const sheet = sheetWith(placements);
-      return walk(
-        drawings
-          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
-          .layers.flatMap((layer) => layer.items),
-      ).flatMap(({ item, transform }) => {
-        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
-        return box && item.kind === "text"
-          ? [{ text: item.text, role: item.role, sizeMm: item.style.sizeMm, box }]
-          : [];
-      });
-    };
+    });
     const tableLabel = (texts: ReturnType<typeof textsAt1to5>) =>
       texts
         .filter(({ text }) => text.startsWith("Front · ") || text.startsWith("from the left wall "))

@@ -1,22 +1,20 @@
-import { mmRectInWorld, studsInside, type PlanRegion } from "@brr/domain";
-import { Container } from "inversify";
+import type { PlanRegion } from "@brr/domain";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PDF_SHEET_WRITER, SHEET_COMPOSER } from "../tokens.ts";
 import { group, rgb, type DrawItem, type Paint } from "./draw-list.ts";
 import type { SheetDocument, SheetPage } from "./sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
+import {
+  DISCLAIMER,
+  placement,
+  planSheet,
+  sheetServices,
+  times,
+  type Matrix,
+} from "./sheet-fixtures.test-support.ts";
 import { textStyle } from "./sheet-paints.ts";
 
-const container = new Container();
-container.load(
-  ...mainThreadModules({
-    bundleBaseUrl: "unused",
-    disclaimer: "Not affiliated with any brick maker.",
-    startSimWorker: () => new MessageChannel().port1,
-  }),
-);
+const container = sheetServices(DISCLAIMER);
 const writer = container.get(PDF_SHEET_WRITER);
 const composer = container.get(SHEET_COMPOSER);
 
@@ -71,19 +69,6 @@ function parse(bytes: Uint8Array): Parsed {
     return [stream];
   });
   return { text, objects, streams };
-}
-
-type Matrix = readonly [number, number, number, number, number, number];
-
-function times(m: Matrix, n: Matrix): Matrix {
-  return [
-    m[0] * n[0] + m[1] * n[2],
-    m[0] * n[1] + m[1] * n[3],
-    m[2] * n[0] + m[3] * n[2],
-    m[2] * n[1] + m[3] * n[3],
-    m[4] * n[0] + m[5] * n[2] + n[4],
-    m[4] * n[1] + m[5] * n[3] + n[5],
-  ];
 }
 
 function onPage(m: Matrix, x: number, y: number): readonly [number, number] {
@@ -167,33 +152,14 @@ const REGION: PlanRegion = {
   maxReachMm: 700,
 };
 
-const SHEET: PlanSheet = {
-  name: REGION.name,
-  event: null,
-  originX: 0,
-  originZ: 0,
-  room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
-  tables: REGION.footprint.tables.map((table) => ({
-    id: table.id,
-    name: table.name,
-    number: table.number,
-    heightMm: table.heightMm,
-    surface: mmRectInWorld(REGION, table.rect),
-    studs: studsInside(REGION, table.rect),
-  })),
-  obstacles: [],
-  aisles: [],
-  roadway: [],
-  ramps: [],
+const SHEET = planSheet(REGION, {
   placements: [
-    {
+    placement({
       number: 1,
       name: "my-cottage.ldr at 1000, 1000",
       label: "my-cottage.ldr at 1000, 1000",
       parts: 13,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: [
         [
           [1000, 1000],
@@ -202,22 +168,10 @@ const SHEET: PlanSheet = {
           [1000, 1160],
         ],
       ],
-      issue: null,
-    },
+    }),
   ],
-  notes: [],
   partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
-  verdict: {
-    buildable: true,
-    issues: { errors: 0, warnings: 0 },
-    unmeasured: 0,
-    notChecked: [],
-    unchecked: null,
-    problems: [],
-  },
-  tableShortfalls: [],
-  disclaimer: "Not affiliated with any brick maker.",
-};
+});
 
 describe("PdfSheetWriter", () => {
   it("writes a PDF whose cross-reference table finds every object, with exact stream lengths and one page per sheet page", async () => {

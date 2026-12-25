@@ -1,21 +1,12 @@
 import { readZip } from "@brr/storage/zip";
-import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import { SVG_SHEET_WRITER } from "../tokens.ts";
 import { group, rgb, type DrawItem, type Paint } from "./draw-list.ts";
 import type { SheetDocument, SheetPage } from "./sheet-document.ts";
+import { sheetServices } from "./sheet-fixtures.test-support.ts";
 import { textStyle } from "./sheet-paints.ts";
 
-const container = new Container();
-container.load(
-  ...mainThreadModules({
-    bundleBaseUrl: "unused",
-    disclaimer: "unused",
-    startSimWorker: () => new MessageChannel().port1,
-  }),
-);
-const writer = container.get(SVG_SHEET_WRITER);
+const writer = sheetServices().get(SVG_SHEET_WRITER);
 
 const HALF_MM: Paint = {
   fill: null,
