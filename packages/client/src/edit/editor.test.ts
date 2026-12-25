@@ -18454,13 +18454,7 @@ it("picks each item up at the turn it was last held at, or at 0° if it never wa
   const road = await pickedUp(ROAD_STRAIGHT);
   editor.rotate(0, 1);
   const pinAfterTheRoad = await pickedUp(pin);
-  for (
-    let press = 0;
-    press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
-    press++
-  ) {
-    editor.rotate(0, 1);
-  }
+  turnGhostTo(editor, HALF_TURN);
   backend.aim(box.maxX, (box.minZ + box.maxZ) / 2);
   editor.pointerMove(0, 0);
   await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(pin), { timeout: 60_000 });
