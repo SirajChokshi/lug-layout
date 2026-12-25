@@ -280,12 +280,7 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
 }
 
 function partGlyphMaterial(page: AtlasPage, dimmed = false): MeshBasicNodeMaterial {
-  const material = atlasGlyphMaterial(
-    page,
-    attribute("partRect", "vec4"),
-    (fill) => fill,
-    dimmed,
-  );
+  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"), (fill) => fill, dimmed);
   const box = attribute("partBox", "vec4");
   const axes = attribute("partAxes", "vec4");
   const at = attribute("partAt", "vec4");
@@ -629,7 +624,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.lduPerPx.x,
     DIMMED_LEVEL_OPACITY,
   );
-  private readonly dimmedDeckInk = deckStrokeMaterial(0, null, this.lduPerPx.x, DIMMED_LEVEL_OPACITY);
+  private readonly dimmedDeckInk = deckStrokeMaterial(
+    0,
+    null,
+    this.lduPerPx.x,
+    DIMMED_LEVEL_OPACITY,
+  );
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
