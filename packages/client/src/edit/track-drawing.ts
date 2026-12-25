@@ -158,6 +158,7 @@ import {
   type TrackNetworkIndex,
   type KernelEndMiss,
   type FootprintColumns,
+  SCREEN_FLOATS,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
 import {
@@ -1923,6 +1924,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndOfSlot = new Int32Array(0);
   private openList: TrackEnd[] = [];
   endReachLdu = END_PICK_FLOOR_LDU;
+  readonly snapScreen = new Float64Array(SCREEN_FLOATS);
   private support: TrackSupport | null = null;
   private readonly seatOf = new WeakMap<TrackPlacement, CachedSeat>();
   private seatList: SeatList | null = null;
