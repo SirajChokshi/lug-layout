@@ -1,5 +1,6 @@
 import {
   NO_SWITCH,
+  type LayerTable,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   SPOT_DISTANCE,
@@ -90,11 +91,14 @@ export class RailTrack {
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private readonly railHeads: Float64Array;
   private readonly simTrack: SimTrack;
+  private hiddenPlacements = new Uint8Array(0);
+  private layersVersion = 0;
   private legs: SwitchLegs | null = null;
 
   constructor(
     readonly play: PlayTrack,
     private readonly carriers: ReadonlyArray<RailCarrier>,
+    private readonly layers: Uint16Array = new Uint16Array(0),
   ) {
     const { layout, pieces, graph } = play;
     this.graph = graph;
@@ -156,6 +160,41 @@ export class RailTrack {
     );
     this.simTrack = track;
     this.network = new RailNetwork(track, this.switchStates);
+  }
+
+  showLayers(layers: Pick<LayerTable, "isHidden">): boolean {
+    const count = this.play.layout.count;
+    if (this.hiddenPlacements.length !== count) this.hiddenPlacements = new Uint8Array(count);
+    let anyHidden = false;
+    this.layersVersion++;
+    for (let p = 0; p < count; p++) {
+      const hidden = layers.isHidden(this.layerOf(p));
+      this.hiddenPlacements[p] = hidden ? 1 : 0;
+      anyHidden ||= hidden;
+    }
+    return anyHidden;
+  }
+
+  layerOf(placement: number): number {
+    return this.layers[placement] ?? 0;
+  }
+
+  placementHidden(placement: number): boolean {
+    return this.hiddenPlacements[placement] === 1;
+  }
+
+  anyHidden(): boolean {
+    return this.hiddenPlacements.includes(1);
+  }
+
+  layersRevision(): number {
+    return this.layersVersion;
+  }
+
+  switchHidden(switchIndex: number): boolean {
+    const points = this.graph.switchEnd[switchIndex] ?? -1;
+    if (points < 0) return false;
+    return this.placementHidden(this.graph.endPlacement[points] ?? -1);
   }
 
   pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
