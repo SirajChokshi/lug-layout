@@ -122,6 +122,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
+  builtStudsUp(model: FaceColumns): boolean;
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
@@ -326,6 +327,7 @@ const released = new FinalizationRegistry<{
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
   private placedVersion = 0;
+  private readonly studsUp = new WeakMap<FaceColumns, boolean>();
   private tipKernel: LayoutKernel | null = null;
   private tipModel: FaceColumns | null = null;
   private tipOnto = -1;
@@ -586,6 +588,16 @@ export class HolePins implements IHolePins {
     held.part = part;
     held.pose = pose;
     return held;
+  }
+
+  builtStudsUp(model: FaceColumns): boolean {
+    const known = this.studsUp.get(model);
+    if (known !== undefined) return known;
+    const part = this.kernel ? this.keyOf(this.kernel, model) : null;
+    if (!this.kernel || part === null) return true;
+    const studsUp = this.kernel.builtStudsUp(part) !== false;
+    this.studsUp.set(model, studsUp);
+    return studsUp;
   }
 
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null {
@@ -900,35 +912,36 @@ export class HolePins implements IHolePins {
       this.loader.loadCrosswalk(PIN_PARTS_LOD),
       this.library.load(),
     ]);
-    const colors = library
-      ? producedColors(library.file, crosswalk)
-      : new Map<string, ReadonlyArray<number>>();
-    const inventoryLines = library
-      ? inventoryCounts(library.file, crosswalk)
-      : new Map<string, number>();
-    const listed = new Set(library?.file.parts.id ?? []);
-    const offered = manifest.parts.filter(
-      (part) =>
-        listed.has(part.id.replace(LDRAW_PART_PREFIX, "")) &&
-        (colors.get(part.id) ?? []).length > 0,
+    if (!library) return [];
+    const colors = producedColors(library.file, crosswalk);
+    const inventoryLines = inventoryCounts(library.file, crosswalk);
+    const titles = new Map(
+      library.file.parts.id.map((id, row) => [
+        `${LDRAW_PART_PREFIX}${id}`,
+        library.file.parts.title[row] ?? id,
+      ]),
     );
+    const joining = new Set([
+      ...manifest.parts.map((part) => part.id),
+      ...(manifest.joiningParts ?? []),
+    ]);
+    const offered = [...joining].filter((part) => titles.has(part));
     const measured: Array<{ table: ConnectorTable; pin: PinPart }> = [];
     const pause = slicedPauses();
     for (const part of offered) {
       await pause();
-      const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part.id);
-      const [color] = colors.get(part.id) ?? [];
-      if (loaded.kind !== "loaded" || !collinear(loaded.connectors) || color === undefined) {
-        continue;
-      }
-      const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
+      const [color] = colors.get(part) ?? [];
+      if (color === undefined) continue;
+      const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part);
+      if (loaded.kind !== "loaded" || !collinear(loaded.connectors)) continue;
+      const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part);
       measured.push({
         table,
         pin: {
-          part: part.id,
-          title: part.title,
+          part,
+          title: titles.get(part) ?? part,
           color,
-          inventoryLines: inventoryLines.get(part.id) ?? 0,
+          inventoryLines: inventoryLines.get(part) ?? 0,
         },
       });
     }

@@ -88,6 +88,7 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
       routes: wire.routes,
       size: wire.size,
       partFrame: wire.partFrame,
+      railTopLdu: wire.railTopAboveUndersideLdu,
     }),
     `${row.partId} derived at import`,
   );
