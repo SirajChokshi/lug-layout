@@ -9,7 +9,12 @@ import {
   oppositeAxis,
   type ConnectorTable,
 } from "./connector-table.ts";
-import { SIXTEENTHS_PER_LDU, ZETA16_COEFFICIENT_COUNT, type Pose16 } from "@brr/math";
+import {
+  PLATE_SIXTEENTHS,
+  SIXTEENTHS_PER_LDU,
+  ZETA16_COEFFICIENT_COUNT,
+  type Pose16,
+} from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import {
   MATE_PASS_MODEL,
@@ -19,7 +24,7 @@ import {
   type MatePass,
 } from "./mate-pairs.ts";
 import type { LatticePose } from "./candidate-poses.ts";
-import { PLATE_SIXTEENTHS, turnCos, turnSin } from "./lattice-frame.ts";
+import { turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
 import { CAP_FAR, CAP_ROOT, type SnapShapes } from "./snap-shapes.ts";
 import {
@@ -633,7 +638,6 @@ export class ModelConnectors {
     readonly connector: Uint32Array,
     readonly mates: MatePairs,
     readonly offLattice: number,
-    readonly instancesWithoutConnectors: number,
     readonly trackEndCount: number,
     readonly trackHeading: Uint8Array,
     readonly trackPosition: Int32Array,
@@ -775,7 +779,6 @@ export class ModelConnectors {
       pick(this.connector, (length) => new Uint32Array(length)),
       NO_MATE_PAIRS,
       0,
-      0,
       this.trackEndCount,
       this.trackHeading,
       this.trackPosition,
@@ -795,7 +798,6 @@ export class ModelConnectors {
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
     let total = 0;
-    let withoutConnectors = 0;
     for (let i = 0; i < instances.count; i++) {
       const part = parts[instances.partIndex[i] ?? -1];
       if (part === undefined) {
@@ -803,8 +805,7 @@ export class ModelConnectors {
           `instance ${i} names part ${instances.partIndex[i]}, outside the table`,
         );
       }
-      if (part === null) withoutConnectors++;
-      else total += part.count;
+      total += part?.count ?? 0;
     }
     const submodelFrames = new SubmodelFrames(instances);
     const submodels = instances.submodels;
@@ -915,7 +916,6 @@ export class ModelConnectors {
       exposed.connector,
       search.records.pairs(frames, parts, instances),
       offLattice,
-      withoutConnectors,
       trackEnds.length,
       track.heading,
       track.position,

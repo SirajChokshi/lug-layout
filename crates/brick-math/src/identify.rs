@@ -29,7 +29,8 @@ pub fn identifies(residual: f64) -> bool {
 pub fn sixteenths(value: f64) -> Option<i64> {
     let per_ldu = f64::from(SIXTEENTHS_PER_LDU);
     let steps = (value * per_ldu).round();
-    identifies(value - steps / per_ldu).then_some(steps as i64)
+    let countable = steps.abs() < -(i64::MIN as f64);
+    (countable && identifies(value - steps / per_ldu)).then_some(steps as i64)
 }
 
 pub fn sixteenth(value: f64) -> Option<f64> {
@@ -67,3 +68,6 @@ pub fn decimal_sixteenths(units: i128, scale: u32) -> Result<Option<i64>, Beyond
     let steps = i64::try_from(steps).map_err(|_| BeyondExactRange)?;
     Ok((scaled_residual <= limit).then_some(steps))
 }
+
+#[cfg(kani)]
+mod proofs;

@@ -213,7 +213,7 @@ it("New plan here puts the middle of the view at the middle of its room, to the 
   ]);
 });
 
-it("reads a plan with only a table as nothing to fix but waiting on each check not made yet, and says its rules have nothing to check rather than ok", () => {
+it("reads a plan with only a table as buildable as planned, still lists the aisle width as not checked, and says its other rules have nothing to check rather than ok", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -235,12 +235,12 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
   }).toEqual({
-    verdict: `Nothing to fix · ${CHECKS_NOT_MADE}`,
+    verdict: "Buildable as planned",
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
-    listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    listed: { open: false, rows: UNCHECKED_PLAN_RULES.length },
     applying: [
-      "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+      'not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set, so this doesn\'t hold back "Buildable as planned".',
     ],
   });
 });
@@ -560,13 +560,12 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
-  const notMade = CHECKS_NOT_MADE;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: `Plan rules: Nothing to fix · ${notMade}`,
-    shown: `Plan rules: 1 error · ${notMade}`,
-    atOnce: `Plan rules: Nothing to fix · ${notMade}`,
-    justBefore: `Plan rules: Nothing to fix · ${notMade}`,
-    held: `Plan rules: 1 error · ${notMade}`,
+    opened: "Plan rules: Buildable as planned",
+    shown: "Plan rules: 1 error",
+    atOnce: "Plan rules: Buildable as planned",
+    justBefore: "Plan rules: Buildable as planned",
+    held: "Plan rules: 1 error",
   });
 });
 
@@ -606,7 +605,7 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
 
   const verdict = document.querySelector("[data-plan-verdict]");
   expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
-    text: `2 placements not measured yet \u00b7 ${CHECKS_NOT_MADE}`,
+    text: "2 placements not measured yet",
     tone: "plan-warnings",
   });
 });
@@ -691,7 +690,7 @@ it("counts a table type the club owns too few of among the plan's warnings in th
   renderPanel(container);
 
   expect({
-    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[1],
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ").at(-1),
     planRules: document.querySelector("[data-plan-warnings]")?.getAttribute("data-plan-warnings"),
   }).toEqual({ glance: "1 warning", planRules: "1" });
 });
@@ -859,8 +858,8 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
     switched: {
-      shown: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
-      heard: `Plan rules: 1 error · ${CHECKS_NOT_MADE}`,
+      shown: "Plan rules: 1 error",
+      heard: "Plan rules: 1 error",
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);

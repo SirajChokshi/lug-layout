@@ -1,0 +1,47 @@
+# CI
+
+A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run when it lands, once for the whole group it lands with, with only the steps the group's files need, side by side on many small jobs. `main` runs everything.
+
+| | Where | What |
+| --- | --- | --- |
+| Pull request | `pr.yml` | the `lint` lane, and no commit crediting Claude |
+| Landing group | `pr.yml`, on a push to `land-group/…` | every step the group's changed files need, in `tools/verify/src/steps.ts`, on the group stacked on `main` |
+| Your machine | `pnpm verify` | a PR's landing steps one after another, when you want them before pushing |
+| `main`, nightly | `ci.yml` | the full suite |
+
+## How a run works
+
+1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. The merge commit is a PR merged into `main`, or `main` with a landing group stacked on it. A PR's own run keeps only the lanes in `OWN_CHECK_LANES` (`tools/verify/src/cli.ts`). Lints and the Rust and WASM test jobs start straight away.
+2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main` fills that cache, so `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile.
+3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json` and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs.
+4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
+
+To split a slow step, give it its own lane or more shards in `LANES` in `tools/verify/src/steps.ts`. No workflow changes. GitHub runs about 20 of the account's jobs at a time, so more shards stop helping once a run needs more than that.
+
+Browser tests in CI run without traces, which took a quarter of their time. When one fails, the job runs the failed tests again with traces for its artifact, and still fails.
+
+**What it can't prove:** a PR can change the code that picks and runs its own steps. The full run on `main` is what catches that.
+
+## What waits for `main`
+
+A landing group runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
+
+Two kinds of change keep more before merging. Code that reads or writes saved layouts runs the whole client suite and the saving browser specs, and the deploy runs its browser specs (`SAVED_LAYOUTS` and `DEPLOY` in `steps.ts`).
+
+So a regression only those catch reaches `main` and is found after the merge. `pnpm land` then refuses every PR until `main` is green, except one passed with `--fixes-main`.
+
+## Landing
+
+`pnpm land 12 15 19` lands PRs as a group (`tools/verify/src/batch.ts` and `group.ts`):
+
+1. Each PR needs its own green `check` before it merges. One without it gets the `landing` label, which starts that run while the group is tested. A PR whose own check then fails is left out, and the rest are tested again without it.
+2. The PRs are stacked on `main`'s tip in the order given, each as the commit it would land as. One that conflicts with `main` or a PR before it, or changes nothing, is left out. A PR that a later one in the group is built on (the later branch holds some of its commits) lands as a merge commit, so the later one merges cleanly after it, and a PR built on one that was left out is left out too, so that PR's commits can't land under another number. Give a stack in order, the PR the others are built on first.
+3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to the `land-group/queue` branch, and `pr.yml` runs every step the group's files need on it. The branch is kept between groups, so a group reads the build outputs the group before it saved in the Actions cache, and a new group's push stops whatever is left of the last one's run. When jobs fail, the run still finishes, and then only those jobs run once more on the same files: the lander pushes the same commit to `land-retry/queue` with an `Only:` line naming them, and `plan` and `check` keep to that list there and nowhere else. A pass then counts, and the jobs are reported as flaky. If `plan`, `inputs` or anything else went wrong, the whole run is repeated instead. A group whose files already passed a group run that covers its changes isn't tested again, and a lander that is started again waits for the run already going for the same files, so stopping `pnpm land` loses no test time. `--test-only` runs a group's test and merges nothing.
+4. A group that passes lands as one squash commit per PR, in order, once `main`'s newest finished check is green (it waits up to two hours for that; `--fixes-main` skips the wait). Before each merge `main` must still be where the group was tested and GitHub's own trial merge of the PR must hold exactly the tested files, and after it `main`'s files must be those files too, or landing stops.
+5. A group that fails twice is halved until the first PR that fails is found. The PRs before it land, it is left out, and the ones after it go round again on the new `main`.
+
+Nothing merges on a PR's own check alone. `pnpm land` always runs the group first, for one PR too, and the group holds each PR's exact head.
+
+It squashes each PR. For a PR that combines separate changes, `--keep-commits` lands a merge commit instead, so each commit can be reverted alone; `--keep-commits=12,15` does that for those PRs only, which is also how to land a PR that others outside the group are built on.
+
+`ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.
