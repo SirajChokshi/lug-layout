@@ -11,6 +11,7 @@ const TILES_PER_ELEMENT: u32 = 4;
 const REACH_MARGIN_LDU: f64 = 40.0;
 const REACH_FACTOR: f64 = 2.0;
 const JOIN_OVERLAP_BINS: f64 = 2.0;
+const OUTLINE_SEGMENT_FLOATS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Witness {
@@ -377,7 +378,7 @@ impl Envelope {
     pub fn edges(&self, step_ldu: f64, bin_ldu: f64, out: &mut Vec<f64>) {
         let mut outline = Outline::new(step_ldu, bin_ldu);
         self.advance_outline(&mut outline, usize::MAX);
-        self.outline_segments(&outline, out);
+        self.outline_segments(&outline, out, &mut Vec::new());
     }
 
     pub fn advance_outline(&self, outline: &mut Outline, pairs: usize) -> bool {
@@ -390,10 +391,15 @@ impl Envelope {
         outline.next >= self.pairs.len()
     }
 
-    pub fn outline_segments(&self, outline: &Outline, out: &mut Vec<f64>) {
+    pub fn outline_segments(&self, outline: &Outline, out: &mut Vec<f64>, routes: &mut Vec<u32>) {
         for (route, side) in &outline.sides {
             if let Some(line) = self.routes.get(route) {
+                let before = out.len();
                 side.segments(line, out);
+                routes.resize(
+                    routes.len() + (out.len() - before) / OUTLINE_SEGMENT_FLOATS,
+                    *route,
+                );
             }
         }
     }

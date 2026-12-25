@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 49;
+export const LAYOUT_PROTOCOL = 51;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -698,6 +698,7 @@ export interface LayoutExports {
   readonly brr_layout_envelope_check: Call;
   readonly brr_layout_envelope_resume: Call;
   readonly brr_layout_envelope_outline: Call;
+  readonly brr_layout_envelope_outline_routes: Call;
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_solver_new: Call;
   readonly brr_layout_solver_reach: Call;
@@ -870,6 +871,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_check",
   "brr_layout_envelope_resume",
   "brr_layout_envelope_outline",
+  "brr_layout_envelope_outline_routes",
   "brr_layout_envelope_drop",
   "brr_layout_solver_new",
   "brr_layout_solver_reach",
@@ -1066,6 +1068,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_envelope_check: take("brr_layout_envelope_check"),
     brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
+    brr_layout_envelope_outline_routes: take("brr_layout_envelope_outline_routes"),
     brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
     brr_layout_volumes_new: take("brr_layout_volumes_new"),
     brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
@@ -1445,6 +1448,7 @@ const SEAM_MISSED = 4;
 const SEAM_ALONG = 5;
 const SEAM_ASIDE = 6;
 const SEAM_PLATES = 7;
+const SEAM_MISSED_COUNT = 0x7fffffff;
 
 export class KernelSeam {
   count = 0;
@@ -1453,6 +1457,7 @@ export class KernelSeam {
   places = new Int32Array(0);
   endsJoined = new Int32Array(0);
   endsMissed = new Int32Array(0);
+  missPinned = new Uint8Array(0);
   missAlongLdu = new Int32Array(0);
   missAsideLdu = new Int32Array(0);
   missPlates = new Int32Array(0);
@@ -1465,7 +1470,9 @@ export class KernelSeam {
       this.met[k] = rows[at + SEAM_MET] ?? 0;
       this.places[k] = rows[at + SEAM_PLACES] ?? 0;
       this.endsJoined[k] = rows[at + SEAM_JOINED] ?? 0;
-      this.endsMissed[k] = rows[at + SEAM_MISSED] ?? 0;
+      const missed = rows[at + SEAM_MISSED] ?? 0;
+      this.endsMissed[k] = missed & SEAM_MISSED_COUNT;
+      this.missPinned[k] = missed < 0 ? 1 : 0;
       this.missAlongLdu[k] = rows[at + SEAM_ALONG] ?? 0;
       this.missAsideLdu[k] = rows[at + SEAM_ASIDE] ?? 0;
       this.missPlates[k] = rows[at + SEAM_PLATES] ?? 0;
@@ -1479,6 +1486,7 @@ export class KernelSeam {
     this.places = new Int32Array(capacity);
     this.endsJoined = new Int32Array(capacity);
     this.endsMissed = new Int32Array(capacity);
+    this.missPinned = new Uint8Array(capacity);
     this.missAlongLdu = new Int32Array(capacity);
     this.missAsideLdu = new Int32Array(capacity);
     this.missPlates = new Int32Array(capacity);
@@ -3501,6 +3509,14 @@ export class LayoutKernel {
       this.exports.memory.buffer,
       this.exports.brr_layout_out_floats() >>> 0,
       segments * ENVELOPE_SEGMENT_FLOATS,
+    ).slice();
+  }
+
+  envelopeOutlineRoutes(count: number): Uint32Array {
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_envelope_outline_routes() >>> 0,
+      count,
     ).slice();
   }
 

@@ -42,8 +42,8 @@ pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
 pub use miss::{end_fit, end_gap, fit_miss, EndAt, EndFit, EndGap, FitMiss, ModelAt};
 #[cfg(feature = "layout")]
 pub use network::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, MissSource, NetworkError, NetworkProbes,
+    PieceEnd, SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
 #[cfg(feature = "layout")]

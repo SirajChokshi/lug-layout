@@ -96,6 +96,7 @@ import {
   TrackGraph,
   ConsistHandle,
   LAID_TRACK_OWNER,
+  LayerTable,
   type TrackNetworkIndex,
   worldPlacements,
   LAYOUT_IMPORTS,
@@ -413,6 +414,7 @@ import {
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import {
+  ghostVerdict,
   lineText,
   placementFeedback,
   placementVerdict,
@@ -2920,6 +2922,9 @@ async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<stri
 const AWAY_FROM_THE_RAILS_LDU = 400;
 const SWITCH_IN_OVAL_X = 0;
 const HOLD_TICKS = 60 * 60;
+const SPANNING_TICKS = 8 * 60;
+const BOUNDARY_LDU = -8 * STUD;
+const HALF_STRAIGHT_STUDS = 8;
 const LEAVING_DIRECTION = 1;
 
 it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, and the lever stays marked refused until that train has left it", async () => {
@@ -5250,6 +5255,308 @@ describe("groups", () => {
       afterUndo: { layer: null, picked: everything },
       inSecond: null,
       reopened: { sameId: true, sceneryBack: "Scenery", layer: null, picked: everything },
+    });
+  }, 240_000);
+
+  it("hides a user's train car by car, the open ends of its track, the issue marks and the tables in 3D while their layer is hidden, standing and running, leaves Checks and the parts list as they were, and draws them again once shown", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          );
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      },
+    );
+    const layers = container.get(LAYER_SERVICE);
+    const plans = container.get(PLAN_SERVICE);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 0);
+    const created = layers.create("Yard", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const yard = created.value;
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-8 * STUD, 0], [48 * STUD, 0]);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-8 * STUD, 0], [-48 * STUD, 0]);
+    editor.dropTrackEnd();
+    layers.setActiveLayer(yard);
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+    backend.aim(0, 60 * STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    layers.setActiveLayer(BASE_LAYER_ID);
+    editor.chooseItem(null);
+    if (!editor.snapshot().track?.switches[0]) throw new Error("the laid switch has no lever");
+    const routes = container.get(SWITCH_ROUTES);
+    await editor.importModelFile({ name: "my-log-train.ldr", bytes: await readFile(MY_LOG_TRAIN) });
+    const logTrain = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, logTrain);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    await supportChecked(editor);
+    const planId = plans.createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: -2,
+      originChunkZ: -2,
+    });
+    plans.drawTable({ minX: -1000, minZ: -800, maxX: 1000, maxZ: 800 });
+    await supportChecked(editor);
+    const tabled = LayerTable.of(
+      [{ ...NOTES_LAYER, id: 9, name: "Tables", kind: "plan" }, ...layers.table().layers],
+      "layers",
+    );
+    if (!tabled.ok) throw new Error("the tables layer wasn't kept");
+    layers.restore(tabled.value);
+
+    const drawn = () => ({
+      trains: backend.vehicles.size > 0,
+      ends: backend.trackEnds.length > 0,
+      issues: backend.issueBoxes > 0,
+      tables: backend.planOverlays > 0,
+    });
+    const spanning = () => {
+      const poses = new Map([...backend.vehicles].map(([id, pose]) => [id, [...pose]]));
+      const sidesOf = (ids: Iterable<number>) => {
+        const xs = [...ids].map((id) => (poses.get(id)?.[0] ?? Number.NaN) - BOUNDARY_LDU);
+        return { west: xs.some((x) => x < 0), east: xs.some((x) => x > 0) };
+      };
+      layers.setVisible(yard, false);
+      const kept = [...backend.vehicles.keys()];
+      layers.setVisible(yard, true);
+      return {
+        all: sidesOf(poses.keys()),
+        kept: sidesOf(kept),
+        hidden: sidesOf([...poses.keys()].filter((id) => !kept.includes(id))),
+        restored: backend.vehicles.size === poses.size,
+      };
+    };
+    const boms = container.get(BOM_SERVICE);
+    const judged = async () => ({
+      issues: plans.issues(planId).map((issue) => [issue.rule, issue.severity, issue.message]),
+      outside: plans.sandboxIssues().map((issue) => [issue.rule, issue.severity, issue.message]),
+      verdict: { ...planVerdict(plans, planId), buildable: buildableAsPlanned(plans, planId) },
+      world: await boms.billOfMaterials(editor, { kind: "world" }),
+      plan: await boms.billOfMaterials(editor, { kind: "plan", planId }),
+    });
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const before = drawn();
+    const trackLayers = [
+      ...new Set(
+        editor
+          .dump()
+          .laidTrack.map(
+            (piece) =>
+              `${(Number(piece.position[0]) + (piece.heading === 8 ? -HALF_STRAIGHT_STUDS : HALF_STRAIGHT_STUDS)) * STUD < BOUNDARY_LDU ? "west" : "east"} ${piece.layer ?? BASE_LAYER_ID}`,
+          ),
+      ),
+    ].toSorted();
+    const judgedBefore = await judged();
+    const standingSpanning = spanning();
+    layers.setVisible(BASE_LAYER_ID, false);
+    layers.setVisible(yard, false);
+    const partsHidden = drawn();
+    const judgedHidden = await judged();
+    layers.setVisible(9, false);
+    const allHidden = drawn();
+    const pickedHidden = selectAt(editor, backend, 0, 0)?.kind ?? null;
+    layers.setVisible(BASE_LAYER_ID, true);
+    layers.setVisible(yard, true);
+    layers.setVisible(9, true);
+    const shownAgain = drawn();
+
+    const leftovers = async () => {
+      await clearanceSettled(editor, frame);
+      await vi.waitFor(
+        async () => {
+          await frame();
+          expect(backend.envelope).not.toBeNull();
+        },
+        { timeout: 60_000, interval: 0 },
+      );
+      const envelope = backend.envelope?.segments ?? new Float64Array(0);
+      const eastEnvelope = Array.from({ length: envelope.length / 4 }, (_, s) => s).filter(
+        (s) => ((envelope[4 * s] ?? 0) + (envelope[4 * s + 2] ?? 0)) / 2 > BOUNDARY_LDU + 4 * STUD,
+      ).length;
+      await chosen(editor, logTrain);
+      backend.aim(500, 0);
+      editor.pointerMove(0, 0);
+      const ghostShown = backend.ghostInstances;
+      layers.setVisible(yard, false);
+      const ghostHidden = backend.ghostInstances;
+      layers.setVisible(yard, true);
+      editor.chooseItem(null);
+      const routesShown = routes.view().legs.length;
+      layers.setVisible(yard, false);
+      await frame();
+      const routesHidden = routes.view().legs.length;
+      const hiddenEnvelope = backend.envelope?.segments ?? new Float64Array(0);
+      const hiddenEast = Array.from({ length: hiddenEnvelope.length / 4 }, (_, s) => s).filter(
+        (s) =>
+          ((hiddenEnvelope[4 * s] ?? 0) + (hiddenEnvelope[4 * s + 2] ?? 0)) / 2 >
+          BOUNDARY_LDU + 4 * STUD,
+      ).length;
+      layers.setVisible(yard, true);
+      selectAt(editor, backend, -315, 0);
+      const selected = editor.snapshot().selection?.members.length ?? 0;
+      layers.setVisible(BASE_LAYER_ID, false);
+      layers.setVisible(yard, false);
+      const selectedHidden = editor.snapshot().selection?.members.length ?? 0;
+      const boxesHidden = backend.selectionBoxes;
+      layers.setVisible(BASE_LAYER_ID, true);
+      layers.setVisible(yard, true);
+      editor.setTableTool(true);
+      backend.aim(0, 400);
+      editor.pointerMove(0, 0);
+      const tableLabels = () => editor.snapshot().labels.length;
+      const labelsShown = tableLabels();
+      const guidesShown = backend.guides;
+      layers.setVisible(9, false);
+      const labelsHidden = tableLabels();
+      const guidesHidden = backend.guides;
+      layers.setVisible(9, true);
+      editor.setTableTool(false);
+      return {
+        envelope: eastEnvelope > 0,
+        envelopeHidden: hiddenEast > 0,
+        ghost: ghostShown > 0,
+        ghostHidden: ghostHidden < ghostShown,
+        routes: routesShown > 0,
+        routesHidden: routesHidden === 0,
+        selected: selected > 0,
+        selectedHidden,
+        boxesHidden,
+        labels: labelsShown > 0,
+        labelsHidden,
+        guides: guidesShown > 0,
+        guidesHidden,
+      };
+    };
+    const left = await leftovers();
+
+    const play = container.get(TRAIN_PLAY);
+    await play.start();
+    const runningSpanning = spanning();
+    layers.setVisible(yard, false);
+    const westBefore = [...backend.vehicles.values()].map((pose) => pose[0] ?? 0);
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+    sim.advance(SPANNING_TICKS);
+    layers.setVisible(yard, false);
+    layers.setVisible(9, false);
+    layers.setVisible(9, true);
+    const runningOn = [...backend.vehicles.values()].map((pose) => pose[0] ?? 0);
+    play.drive(-TRAIN_SPEED_LDU_PER_S);
+    sim.advance(2 * SPANNING_TICKS);
+    layers.setVisible(9, false);
+    layers.setVisible(9, true);
+    const runningBack = [...backend.vehicles.values()].map((pose) => pose[0] ?? 0);
+    const ran = play.snapshot().status;
+    play.drive(0);
+    layers.setVisible(yard, false);
+    layers.setVisible(BASE_LAYER_ID, false);
+    const runningHidden = backend.vehicles.size > 0;
+    layers.setVisible(yard, true);
+    layers.setVisible(BASE_LAYER_ID, true);
+    const runningShown = backend.vehicles.size > 0;
+    const pose = [...backend.vehicles.values()][0] ?? [0, 0, 0];
+    backend.aim(pose[0] ?? 0, pose[2] ?? 0);
+    const shownTrainClicked = play.click(0, 0);
+    layers.setVisible(BASE_LAYER_ID, false);
+    layers.setVisible(yard, false);
+    backend.aim(pose[0] ?? 0, pose[2] ?? 0);
+    const hiddenTrainClicked = play.click(0, 0);
+    const site = play.snapshot().switches[0];
+    if (!site) throw new Error("Play has no switch");
+    backend.aim(site.x, site.z);
+    const hiddenSwitchClicked = play.click(0, 0);
+    layers.setVisible(BASE_LAYER_ID, true);
+    layers.setVisible(yard, true);
+    backend.aim(site.x, site.z);
+    const shownSwitchClicked = play.click(0, 0);
+    play.stop();
+    plans.removePlan(planId);
+
+    expect(editor.snapshot().trains.length).toBe(1);
+    expect(trackLayers).toEqual([`east ${yard}`, `west ${BASE_LAYER_ID}`]);
+    expect(left).toEqual({
+      envelope: true,
+      envelopeHidden: false,
+      ghost: true,
+      ghostHidden: true,
+      routes: true,
+      routesHidden: true,
+      selected: true,
+      selectedHidden: 0,
+      boxesHidden: 0,
+      labels: true,
+      labelsHidden: 0,
+      guides: true,
+      guidesHidden: 0,
+    });
+    expect({
+      shownTrainClicked,
+      hiddenTrainClicked,
+      hiddenSwitchClicked,
+      shownSwitchClicked,
+    }).toEqual({
+      shownTrainClicked: true,
+      hiddenTrainClicked: false,
+      hiddenSwitchClicked: false,
+      shownSwitchClicked: true,
+    });
+    expect(ran).toBe("running");
+    expect(before).toEqual({ trains: true, ends: true, issues: true, tables: true });
+    expect(judgedBefore.issues.length).toBeGreaterThan(0);
+    expect(judgedBefore.world.parts).toBeGreaterThan(0);
+    expect(JSON.parse(JSON.stringify(judgedHidden))).toEqual(
+      JSON.parse(JSON.stringify(judgedBefore)),
+    );
+    const carByCar = {
+      all: { west: true, east: true },
+      kept: { west: true, east: false },
+      hidden: { west: false, east: true },
+      restored: true,
+    };
+    expect({ standingSpanning, runningSpanning }).toEqual({
+      standingSpanning: carByCar,
+      runningSpanning: carByCar,
+    });
+    expect({
+      westOnly: [...runningOn, ...runningBack].every((x) => x < BOUNDARY_LDU),
+      ranOnto: runningOn.length < westBefore.length,
+      cameBack: runningBack.length > runningOn.length,
+    }).toEqual({ westOnly: true, ranOnto: true, cameBack: true });
+    expect({
+      partsHidden,
+      allHidden,
+      pickedHidden,
+      shownAgain,
+      runningHidden,
+      runningShown,
+    }).toEqual({
+      partsHidden: { trains: false, ends: false, issues: false, tables: true },
+      allHidden: { trains: false, ends: false, issues: false, tables: false },
+      pickedHidden: null,
+      shownAgain: before,
+      runningHidden: false,
+      runningShown: true,
     });
   }, 240_000);
 
@@ -24359,6 +24666,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   const shortFit = backend.fitGhost;
   const joined = await heldAt(1600, CHAIN_ROW_Z);
   const joinedFit = backend.fitGhost;
+  const joinedTone = placementFeedback(editor.snapshot())?.tone;
   const below = await heldAt(1600, RAISED_ROW_Z);
   const belowFit = backend.fitGhost;
   const aside = await heldAt(1640, CHAIN_ROW_Z + 2 * STUD);
@@ -24377,10 +24685,11 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   expect(aside).toContain("its track stops 2 studs short");
   expect(aside).toMatch(/2 studs to its (left|right)/u);
   expect(past).toContain("its track runs 1 stud past the end of the Train Track 9V Straight");
-  expect({ short, joined, below, turned }).toEqual({
+  expect({ short, joined, joinedTone, below, turned }).toEqual({
     short:
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
-    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
+    joinedTone: "mates",
     below:
       "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
@@ -24418,7 +24727,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   }).toEqual({
     first: {
       at: [1600, CHAIN_ROW_Z],
-      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+      hint: "Magnetic · 0° · Click replaces 1 plate · track joins at 1 of 2 ends · the laid track",
     },
     firstPlaced: { placements: CHAIN_PLATE_XS.length, refusedClicks: 0, reason: null },
     second: {
@@ -26264,7 +26573,7 @@ it("says how many of a held module's track ends join, from the same exact test l
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(
         new RegExp(
-          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_STRAIGHT)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_STRAIGHT)} · track joins at 1 of 2 ends · ${literally(MY_MILS_STRAIGHT)} · ${literally(GROWS_THE_TABLE)}$`,
           "u",
         ),
       ),
@@ -26282,6 +26591,98 @@ it("says how many of a held module's track ends join, from the same exact test l
   });
 }, 120_000);
 
+const MY_MILS_SHIFTED_TRACK = "my-mils-shifted-track.ldr";
+const SHIFTED_TRACK_LDU = -6 * STUD;
+const RAISED_TRACK_LDU = 4 * 8;
+
+async function milsStraightShiftedTrack(editor: IEditor): Promise<string> {
+  const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
+  const shifted = straight
+    .split("\n")
+    .flatMap((line) => {
+      if (!TRACK_PIECE_LINE.test(line)) return [line];
+      const words = line.split(/\s+/u);
+      const x = Number(words[2]);
+      const y = Number(words[3]);
+      const z = Number(words[4]) + SHIFTED_TRACK_LDU;
+      words[3] = String(y - RAISED_TRACK_LDU);
+      words[4] = String(z);
+      const pier = (dx: number) => `1 71 ${x + dx} ${y - 8} ${z} 0 0 1 0 1 0 -1 0 0 3001.dat`;
+      return [pier(-80), pier(80), words.join(" ")];
+    })
+    .join("\n");
+  return importUserFile(
+    editor,
+    declareOutsideParts(MY_MILS_SHIFTED_TRACK, MILS_OUTSIDE_PARTS[MY_MILS_STRAIGHT] ?? []),
+    new TextEncoder().encode(shifted),
+  );
+}
+
+it("warns that my own module's track misses the track of a neighbour it pins to when the miss is farther than a near miss: my MILS straight with its track on piers 6 studs to one side and 4 plates higher, held or moved flush beside a placed copy of the original, puts both pins in and asks for a look; a copy of the original moved there names the track it joins", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const shifted = await milsStraightShiftedTrack(editor);
+  await placer(editor, backend)(module, 0, 0);
+  await chosen(editor, shifted);
+  backend.aim(MODULE_LDU, 0);
+  editor.pointerMove(0, 0);
+  await settledPins(editor, frame);
+  const feedback = placementFeedback(editor.snapshot());
+  const placement = (await settledHover(editor, frame))?.placement;
+
+  expect({
+    tone: feedback?.tone,
+    ghost: ghostVerdict(editor.snapshot())?.tone,
+    sources: (placement?.seam ?? []).map((row) => row.missSource),
+    track: (feedback?.lines ?? []).map(lineText).filter((text) => /track/u.test(text)),
+  }).toEqual({
+    tone: "warns",
+    ghost: "warns",
+    sources: ["pinned"],
+    track: [
+      "track joins at 0 of 2 ends",
+      `its track misses ${MY_MILS_STRAIGHT}'s track by 6 studs aside and 4 plates higher`,
+    ],
+  });
+
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(shifted, 5 * MODULE_LDU, 0);
+  await place(module, 3 * MODULE_LDU, MODULE_LDU);
+  const movedBeside = async (fromX: number, fromZ = 0) => {
+    const grab = 12 * STUD;
+    editor.chooseItem(null);
+    selectAt(editor, backend, fromX + grab, fromZ + grab);
+    backend.aim(fromX + grab, fromZ + grab);
+    editor.pointerMove(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(MODULE_LDU + grab, grab);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    const moved = placementFeedback(editor.snapshot());
+    const seen = {
+      tone: moved?.tone,
+      track: (moved?.lines ?? []).map(lineText).filter((text) => /track/u.test(text)),
+    };
+    editor.cancelGesture();
+    return seen;
+  };
+
+  expect({
+    movingFarMiss: await movedBeside(5 * MODULE_LDU),
+    movingJoined: await movedBeside(3 * MODULE_LDU, MODULE_LDU),
+  }).toEqual({
+    movingJoined: { tone: "mates", track: [`track joins at 1 of 2 ends · ${MY_MILS_STRAIGHT}`] },
+    movingFarMiss: {
+      tone: "warns",
+      track: [
+        "track joins at 0 of 2 ends",
+        `its track misses ${MY_MILS_STRAIGHT}'s track by 6 studs aside and 4 plates higher`,
+      ],
+    },
+  });
+}, 120_000);
+
 it("my own MILS straight without its pins, held flush beside a placed copy so its empty Technic holes face the copy's and its track meets the copy's, says both what its click adds to join the copy and how many of its track ends join", async () => {
   const { editor, backend, frame } = await startPinEditor();
   const unpinned = await milsStraightWithout(editor, MY_MILS_UNPINNED, PIN_LINE);
@@ -26296,7 +26697,7 @@ it("my own MILS straight without its pins, held flush beside a placed copy so it
     pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
     hint: expect.stringMatching(
       new RegExp(
-        `^Magnetic · 0° · Adds ${PIN_COLUMNS.length} × .+ to join ${literally(MY_MILS_UNPINNED)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+        `^Magnetic · 0° · Adds ${PIN_COLUMNS.length} × .+ to join ${literally(MY_MILS_UNPINNED)} · track joins at 1 of 2 ends · ${literally(MY_MILS_UNPINNED)} · ${literally(GROWS_THE_TABLE)}$`,
         "u",
       ),
     ),
@@ -27014,7 +27415,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       {
         held: expect.stringMatching(
           new RegExp(
-            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends$`,
+            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)}$`,
             "u",
           ),
         ),
@@ -27023,7 +27424,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
         placed: 2,
         moves: [none],
       },
@@ -45662,6 +46063,55 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
   });
 }, 180_000);
 
+it("hides a level crossing's ramp preview, parts and ticks, while the layer of its user's own track file or its user's own road plate file is hidden, and draws the same preview again once that layer is shown", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
+  const place = placer(editor, backend);
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  const run = await importUserFile(
+    editor,
+    "my-crossing-run.ldr",
+    userRoadFile("my-crossing-run.ldr", [
+      "1 72 -320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 72 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await place(road, 0, 0);
+  const trackLayer = layers.create("Track", "parts");
+  if (!trackLayer.ok) throw new Error("no track layer");
+  layers.setActiveLayer(trackLayer.value);
+  await place(run, 0, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
+  const preview = () => ({
+    parts: editor.dump().rampPreviewParts,
+    ticks: backend.markers.filter((marker) => marker.kind === "ramp").length,
+  });
+  const shown = preview();
+  layers.setVisible(trackLayer.value, false);
+  const trackHidden = preview();
+  layers.setVisible(trackLayer.value, true);
+  const trackShown = preview();
+  layers.setVisible(BASE_LAYER_ID, false);
+  const roadHidden = preview();
+  layers.setVisible(BASE_LAYER_ID, true);
+  const roadShown = preview();
+
+  expect(shown.parts).toBeGreaterThan(0);
+  expect(shown.ticks).toBeGreaterThan(0);
+  expect({ trackHidden, trackShown, roadHidden, roadShown }).toEqual({
+    trackHidden: { parts: 0, ticks: 0 },
+    trackShown: shown,
+    roadHidden: { parts: 0, ticks: 0 },
+    roadShown: shown,
+  });
+}, 180_000);
+
 it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and drew that road's ramps", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
@@ -52567,7 +53017,7 @@ it.each([
     name: "6 Studs Wide halt on 9V",
     laid: TRACK_ITEM_ID,
     parts: WIDE_HALT_PARTS,
-    chip: "Fits",
+    chip: "Joins",
     mixed: false,
   },
   {
