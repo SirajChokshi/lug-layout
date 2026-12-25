@@ -54,7 +54,7 @@ export function DeferredPanelsFallback({
           title={heading}
           className="deferred-panel"
           glance={GLANCE[status]}
-          defaultOpen={false}
+          open={false}
           data-deferred={status}
           aria-busy={status === "loading"}
         />
