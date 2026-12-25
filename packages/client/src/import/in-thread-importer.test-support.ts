@@ -52,7 +52,9 @@ const starterLibraries: ReadonlyArray<URL> = [
 const pinnedOmr = new URL("../../../../.cache/omr/", import.meta.url);
 const HTTP_NOT_FOUND = 404;
 const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
-const LEAKED_IMPORT_HELP = "await every import a test starts";
+const IMPORT_SETTLES_WITHIN_MS = 30_000;
+export const OUTSIDE_PART_CHECK_TIMEOUT_MS = 2 * IMPORT_SETTLES_WITHIN_MS;
+const STUCK_IMPORT_HELP = "cancel or finish every import a test starts";
 
 interface RunningImport {
   readonly test: unknown;
@@ -62,25 +64,42 @@ interface RunningImport {
 
 const runningImports = new Map<Promise<unknown>, RunningImport>();
 
-function leakedImports(test: unknown): Map<OutsidePartFailure, string[]> {
-  const leaked = new Map<OutsidePartFailure, string[]>();
+function importsStartedIn(test: unknown): ReadonlyArray<Promise<unknown>> {
+  return [...runningImports].flatMap(([running, { test: startedIn }]) =>
+    startedIn === test ? [running] : [],
+  );
+}
+
+async function stuckImports(test: unknown): Promise<Map<OutsidePartFailure, string[]>> {
+  const { promise: waitedLongEnough, resolve } = Promise.withResolvers<"gave up">();
+  const limit = setTimeout(() => resolve("gave up"), IMPORT_SETTLES_WITHIN_MS);
+  let waited: unknown = null;
+  for (
+    let running = importsStartedIn(test);
+    running.length > 0 && waited !== "gave up";
+    running = importsStartedIn(test)
+  ) {
+    waited = await Promise.race([Promise.allSettled(running), waitedLongEnough]);
+  }
+  clearTimeout(limit);
+  const stuck = new Map<OutsidePartFailure, string[]>();
   for (const [running, { test: startedIn, file, record }] of runningImports) {
     if (startedIn !== test) continue;
     runningImports.delete(running);
-    leaked.set(record, [
-      ...(leaked.get(record) ?? []),
-      `${file} was still importing when its test ended`,
+    stuck.set(record, [
+      ...(stuck.get(record) ?? []),
+      `${file} was still importing ${String(IMPORT_SETTLES_WITHIN_MS / 1000)} s after its test ended`,
     ]);
   }
-  return leaked;
+  return stuck;
 }
 
-export function checkOutsidePartDeclarations(): void {
-  const leaked = leakedImports(TestRunner.getCurrentTest());
-  for (const [record, issues] of leaked) record(issues, LEAKED_IMPORT_HELP);
+export async function checkOutsidePartDeclarations(): Promise<void> {
+  const stuck = await stuckImports(TestRunner.getCurrentTest());
+  for (const [record, issues] of stuck) record(issues, STUCK_IMPORT_HELP);
   const declarations = runningTestDeclarations;
   runningTestDeclarations = null;
-  if (declarations === null || leaked.size > 0) return;
+  if (declarations === null || stuck.size > 0) return;
   for (const [record, issues] of unusedDeclarations(declarations)) {
     record(issues, UNUSED_DECLARATION_HELP);
   }
