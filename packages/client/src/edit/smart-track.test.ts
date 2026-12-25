@@ -52,6 +52,7 @@ import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
   drawCorpusStroke,
+  linePoints,
   polyline,
   seeded,
   studPose,
