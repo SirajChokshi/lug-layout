@@ -1766,6 +1766,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn refuses_a_pin_pose_past_the_reach_with_the_shared_pose_out_of_reach_code_whichever_families_the_solver_holds(
+    ) {
+        const ALL: u32 = 0;
+        const PROPOSED: u32 = 2;
+        const NO_FAMILY: i32 = -59;
+        let far = 5 + (1 << 28);
+        let everyone = brick_layout::sparse::PartnerFilter::of(-1, -1);
+        let reach = crate::solver::Reach {
+            turns: 4,
+            cells: 2,
+            plates: 1,
+        };
+        for families in [&[1][..], &[0, 1]] {
+            let mut state = State::new(None);
+            let solver = new_solver(&mut state, families);
+            stage_pin_and_holes(&mut state);
+            let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+            let pin_connectors = [
+                connector(0, 0, POS_X, PIN, 0),
+                connector(0, 320, POS_X, PIN, 0),
+            ];
+            let hole_connectors = [
+                connector(0, 0, NEG_X, HOLE, 0),
+                connector(0, 320, NEG_X, HOLE, 0),
+            ];
+            load(&mut state, solver, holes, &hole_connectors, &[0, 2], false);
+            load(&mut state, solver, pins, &pin_connectors, &[0, 2], false);
+            assert_eq!(state.solver_place(solver, aim(holes, 10, 0), 7, true), 0);
+            assert_eq!(state.solver_votes(solver, aim(pins, 5, 0), PROPOSED), 2);
+
+            let asked = aim(pins, far, 0);
+            staged(&mut state, &[0, 0, 0, u32::MAX, 0, 0]);
+            let answers = [
+                state.solver_votes(solver, asked, PROPOSED),
+                state.solver_votes(solver, asked, ALL),
+                state.solver_mates(solver, asked, NO_FAMILY, true),
+                state.solver_joins(solver, asked, 0, everyone),
+                state.solver_propose(solver, asked, reach),
+                state.solver_propose_from(solver, asked, reach, 7),
+                state.solver_place(solver, asked, 9, true),
+            ];
+            assert_eq!(answers, [POSE_OUT_OF_REACH; 7], "{families:?}");
+            assert_eq!(state.out, [far as u32, 0], "{families:?}");
+            assert_eq!(state.solver_votes(solver, aim(pins, 5, 0), PROPOSED), 2);
+        }
+    }
+
+    #[test]
     fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
