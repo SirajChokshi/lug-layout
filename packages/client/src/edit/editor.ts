@@ -12877,7 +12877,19 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.elementCounts.known(placeable);
     if (known) return known;
     const result = this.realElements.checked(placeable);
-    return result && this.elementCounts.remember(placeable, result, this.realElements.standIns());
+    return (
+      result &&
+      this.elementCounts.remember(
+        placeable,
+        result,
+        this.realElements.standIns(),
+        this.officialSetOf(placeable.id),
+      )
+    );
+  }
+
+  private officialSetOf(ref: string): string | null {
+    return this.catalog.realSetOf(ref)?.set ?? null;
   }
 
   private describeElements(ref: string): RealElementsDescription | null {
@@ -12888,6 +12900,7 @@ export class Editor implements IEditor, IEditedWorld {
       result,
       (code) => this.realElements.colorName(code),
       this.realElements.standIns(),
+      this.officialSetOf(ref),
     );
   }
 

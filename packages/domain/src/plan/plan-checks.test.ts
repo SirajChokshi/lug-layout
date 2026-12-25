@@ -3,9 +3,16 @@ import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { PlanDelta, WRITE_ADD } from "./plan-delta.ts";
 import { PlanEvaluation } from "./plan-evaluation.ts";
-import type { PlacementFacts } from "./plan-facts.ts";
+import {
+  FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
+  FACT_STRIDE,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  type PlacementFacts,
+} from "./plan-facts.ts";
 import type { LduRect, PlanFootprint, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
-import { MODEL_SEGMENT, TRACK_SEGMENT } from "./plan-rows.ts";
+import { LABEL_NAMED, MODEL_SEGMENT, TRACK_SEGMENT } from "./plan-rows.ts";
 import {
   BOX_STRIDE,
   checkPlan,
@@ -94,6 +101,7 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
       unmappedRebrickable: 0,
       unmappedBrickLink: 0,
       neverProduced: 0,
+      setDrawnNeverProduced: 0,
       explainedNeverProduced: 0,
       unverifiableElements: 0,
       ...shaped.facts,
@@ -510,6 +518,7 @@ describe("measured facts on a placement", () => {
           "3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for)",
         ],
         unverifiable: [],
+        officialSet: null,
       },
     });
     const pending = placed(1, 600, 600, {
@@ -567,6 +576,123 @@ describe("measured facts on a placement", () => {
         "realElementsUnverifiable",
         "warning",
         "brick 1 has 2 part and colour pairs that can't be checked against real elements.",
+      ],
+    ]);
+  });
+});
+
+function elementIssues(issues: ReadonlyArray<PlanIssue>) {
+  return issues
+    .filter((issue) => issue.placements.length > 0)
+    .map((issue) => [issue.rule, issue.severity, issue.message]);
+}
+
+function editByEdit(plan: PlanRegion, placements: ReadonlyArray<PlanPlacement>) {
+  const delta = new PlanDelta();
+  delta.reset();
+  placements.forEach((placement, source) => {
+    const { box, anchor, facts, shape = null } = placement;
+    const { slot } = placement.key;
+    const entry = delta.write(
+      WRITE_ADD,
+      MODEL_SEGMENT,
+      source,
+      slot,
+      placement.ref,
+      LABEL_NAMED,
+      placement.label,
+    );
+    delta.chunkKey[entry] = placement.key.chunkKey;
+    delta.shape[entry] = shape;
+    delta.labelA[entry] = anchor?.x ?? 0;
+    delta.labelB[entry] = anchor?.z ?? 0;
+    delta.box.set([box.minX, 0, box.minZ, box.maxX, 0, box.maxZ], entry * BOX_STRIDE);
+    const at = entry * FACT_STRIDE;
+    delta.facts[at + FACT_NEVER_PRODUCED] = facts?.neverProduced ?? 0;
+    delta.facts[at + FACT_SET_DRAWN_NEVER_PRODUCED] = facts?.setDrawnNeverProduced ?? 0;
+    delta.facts[at + FACT_EXPLAINED_NEVER_PRODUCED] = facts?.explainedNeverProduced ?? 0;
+    delta.facts[at + FACT_UNVERIFIABLE_ELEMENTS] = facts?.unverifiableElements ?? 0;
+  });
+  const described = new Map(placements.map(({ ref, realElements }) => [ref, realElements ?? null]));
+  const evaluation = new PlanEvaluation();
+  evaluation.describeElementsWith((ref) => described.get(ref) ?? null);
+  evaluation.addRegion(plan);
+  evaluation.apply(delta);
+  return { issues: elementIssues(evaluation.issues(0)), counted: evaluation.issueCount(0) };
+}
+
+describe("a pinned official set's own file", () => {
+  const plan = region([table("A", 0, 0, 1000, 1000)]);
+  const parrotAndDog = ["2546 in Blue ×1", "92586 in Reddish Brown ×1"];
+  const signStandIn =
+    "3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for)";
+  const station = {
+    ...placed(0, 200, 200, {
+      facts: { setDrawnNeverProduced: 2, explainedNeverProduced: 1 },
+      realElements: {
+        neverProduced: parrotAndDog,
+        explained: [signStandIn],
+        unverifiable: [],
+        officialSet: "4554-1",
+      },
+    }),
+    ref: "omr:4554-1",
+    label: "4554-1 Metro Station (1991)",
+  };
+  const buildersCopy = {
+    ...placed(1, 600, 600, {
+      facts: { neverProduced: 2, explainedNeverProduced: 1 },
+      realElements: {
+        neverProduced: parrotAndDog,
+        explained: [signStandIn],
+        unverifiable: [],
+        officialSet: null,
+      },
+    }),
+    ref: "import:my-metro-station",
+    label: "my-metro-station.mpd",
+  };
+
+  it("warns that it is drawn with pairs that were never produced and says to build it from the set, where the same pairs in a builder's own file stay an error, and a pair a set's inventory explains warns in both", () => {
+    expect(elementIssues(checkPlan(plan, [station, buildersCopy]).issues)).toEqual([
+      [
+        "realElements",
+        "warning",
+        "4554-1 Metro Station (1991) is drawn with 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1. Set 4554-1 is sold with its own parts, so build it from the set.",
+      ],
+      [
+        "realElements",
+        "warning",
+        "4554-1 Metro Station (1991) uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+      [
+        "realElements",
+        "error",
+        "my-metro-station.mpd uses 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1.",
+      ],
+      [
+        "realElements",
+        "warning",
+        "my-metro-station.mpd uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+    ]);
+  });
+
+  it("lists the same rows, and counts as many, when the plan is kept edit by edit as when it is checked whole", () => {
+    const whole = checkPlan(plan, [station, buildersCopy]).issues;
+    expect(editByEdit(plan, [station, buildersCopy])).toEqual({
+      issues: elementIssues(whole),
+      counted: whole.length,
+    });
+  });
+
+  it("still warns, without the set's number or its pairs, before the plan is told which they are", () => {
+    const undescribed = placed(0, 200, 200, { facts: { setDrawnNeverProduced: 1 } });
+    expect(elementIssues(checkPlan(plan, [undescribed]).issues)).toEqual([
+      [
+        "realElements",
+        "warning",
+        "brick 0 is drawn with 1 part and colour pair that was never produced. Its set is sold with its own parts, so build it from the set.",
       ],
     ]);
   });

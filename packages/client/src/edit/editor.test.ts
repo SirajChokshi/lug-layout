@@ -12890,7 +12890,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -12921,13 +12921,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
   await place(own, 4000, 6000);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const issues = plans.issues(planId);
-  const sameIssues = [
-    [
-      "realElements",
-      "error",
-      true,
-      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
-    ],
+  const inEitherFile = [
     [
       "realElements",
       "warning",
@@ -12949,8 +12943,24 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
-    pinned: sameIssues,
-    own: sameIssues,
+    pinned: [
+      [
+        "realElements",
+        "warning",
+        false,
+        "is drawn with 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1. Set 2150-1 is sold with its own parts, so build it from the set.",
+      ],
+      ...inEitherFile,
+    ],
+    own: [
+      [
+        "realElements",
+        "error",
+        true,
+        "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+      ],
+      ...inEitherFile,
+    ],
     realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
