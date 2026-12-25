@@ -110,7 +110,7 @@ export class StarterWorlds implements IStarterWorlds {
 
   show(): void {
     this.offer = "asked";
-    this.publish({});
+    this.publish(this.state.shelf === "failed" ? { shelf: "unread", error: null } : {});
   }
 
   dismiss(): void {

@@ -10,6 +10,7 @@ import type {
   BlueBrickLayout,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  BundlePartsListener,
   ImportInput,
   ImportJob,
   ImportSources,
@@ -45,6 +46,7 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -52,6 +54,7 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   importPiece(
     fileName: string,
@@ -143,9 +146,10 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const job = { ...(await this.job(fileName, lod)), text };
-    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress);
+    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress, onBundleParts);
   }
 
   async importPiece(
@@ -178,13 +182,14 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const [job, bricklinkParts] = await Promise.all([
       this.job(fileName, lod),
       this.loader.loadBricklinkParts(lod),
     ]);
     const input = { kind: "studio", job, bytes, bricklinkParts } as const;
-    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress);
+    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress, onBundleParts);
   }
 
   async rollingDiagnostics(
@@ -306,8 +311,15 @@ export class WorkerModelImporter implements IModelImporter {
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
-    return this.workers.run({ ...this.sources(context), input }, transfer, onPlaced, onProgress);
+    return this.workers.run(
+      { ...this.sources(context), input },
+      transfer,
+      onPlaced,
+      onProgress,
+      onBundleParts,
+    );
   }
 }
