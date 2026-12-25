@@ -477,6 +477,10 @@ type LeftUnloaded = Omit<HeldMemberFile, "issues">;
 
 const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
+type SettledImport = (sha256: string, refusal: string | null) => void;
+
+const LEAVES_REFUSED_OUT: SettledImport = () => undefined;
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   loadReport(): WorldLoadReport;
@@ -2620,7 +2624,7 @@ export class WorldSession implements IWorldSession {
       (sha256) => !placedImports.has(sha256) && !this.importedFiles.has(sha256),
     );
     const opened = new OpeningModels(new Set([...placedWaiting, ...keptWaiting]));
-    const settle = (sha256: string, refusal: string | null): void => {
+    const settle: SettledImport = (sha256, refusal) => {
       if (opened.settle(sha256, refusal) && this.openingModels === opened) {
         this.update({ opening: opened.view() });
       }
@@ -2700,7 +2704,7 @@ export class WorldSession implements IWorldSession {
     stored: Pick<StoredContents, "shards" | "consists"> & Partial<Pick<StoredContents, "models">>,
     fileOf: (sha256: string) => Promise<StoredImport | undefined>,
     kept: Set<string> | null,
-    settledEach?: (sha256: string, refusal: string | null) => void,
+    settledEach?: SettledImport,
     sources: ReadonlyArray<string> = NO_SOURCES,
   ): Promise<ReadonlyArray<LibraryImport>> {
     const placed = referencedImports(stored.shards, stored.consists);
@@ -3245,6 +3249,7 @@ export class WorldSession implements IWorldSession {
           stored.value,
           (sha256) => this.repository.importedFile(sha256),
           null,
+          LEAVES_REFUSED_OUT,
         );
         await this.editedWorld().compareWith({
           version: entry.version,
@@ -3606,6 +3611,7 @@ export class WorldSession implements IWorldSession {
             unloaded = left;
             return issues;
           },
+          LEAVES_REFUSED_OUT,
         );
         const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);
         const leftBehind = leftBehindText(member, trains, unloaded);
@@ -3685,13 +3691,14 @@ export class WorldSession implements IWorldSession {
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
     place: () => Promise<ReadonlyArray<Issue>>,
+    settledEach?: SettledImport,
   ): Promise<void> {
     if (this.state.readOnly) {
       throw new Error("this world is open in another tab, so it's read-only here");
     }
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
-      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
+      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels, settledEach);
       this.update({ fileError: null });
       return place();
     });
@@ -3711,7 +3718,9 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     if (this.state.storageError !== null) return;
     try {
-      await this.storeModelFiles(imports.map((file) => this.libraryImport(file)));
+      await this.storeModelFiles(
+        imports.flatMap((file) => this.importedFiles.get(file.sha256) ?? []),
+      );
     } catch (error) {
       const unstored: Reason = {
         code: REASON.importsNotStored,

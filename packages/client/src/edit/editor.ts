@@ -2743,6 +2743,7 @@ const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates
 const PASTE_REFUSED = "Can't paste here.";
 const TRAINS_NOT_COPIED = "trains on the rails aren't copied yet";
 const KIT_REFUSED = "Can't place the kit here.";
+const HOLDS_NOTHING = "holds no parts or track";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
   "isn't joined to the kit's other models and doesn't stand on the table, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own";
@@ -3229,6 +3230,13 @@ function modelView(model: PlacedModel): PlacedModelView {
 
 function unloadedItems(items: ReadonlyArray<string>): UnloadedItems | null {
   return items.length === 0 ? null : { count: items.length, parts: countedList(items) };
+}
+
+function holdsNothingText(unloaded: ReadonlyArray<UnloadedItems | null>): string {
+  const parts = unloaded.flatMap((items) => items?.parts ?? []);
+  return parts.length === 0
+    ? HOLDS_NOTHING
+    : `${HOLDS_NOTHING} this app can load (${parts.join(", ")})`;
 }
 
 function countedList(items: ReadonlyArray<string>): string {
@@ -15249,11 +15257,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
     const stored = await this.storedMembers(laid);
-    return {
-      issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
-      unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
-      unloadedTrack: unloadedItems(unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref)))),
-    };
+    const unloaded = unloadedItems(unresolved.map((record) => this.unloadedWhat(record)));
+    const unloadedTrack = unloadedItems(
+      unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref))),
+    );
+    const issues = stored.ok
+      ? this.holdStored(name, stored.value, holdsNothingText([unloaded, unloadedTrack]))
+      : stored.issues;
+    return { issues, unloaded, unloadedTrack };
   }
 
   private withoutUnlaidTrack(shards: ReadonlyArray<WorldShardV2>): {
@@ -15286,10 +15297,9 @@ export class Editor implements IEditor, IEditedWorld {
   private holdStored(
     name: string,
     { models, pieces }: Omit<Copied, "pivot">,
+    holdsNothing = HOLDS_NOTHING,
   ): ReadonlyArray<Issue> {
-    if (models.length + pieces.length === 0) {
-      return [{ path: name, message: "holds no parts or track" }];
-    }
+    if (models.length + pieces.length === 0) return [{ path: name, message: holdsNothing }];
     if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
       return [];
