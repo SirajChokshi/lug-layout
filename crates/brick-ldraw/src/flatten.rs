@@ -7,6 +7,7 @@ use crate::library::{resolve_reference, Library, Lod};
 use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::PieceMap;
 use crate::round::{unit_round, UnitShape};
+use crate::swaps::{Closed, Swaps};
 use brick_connect::NO_PIECE;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
@@ -118,6 +119,9 @@ pub struct Flattener<'a, L: Library> {
     first_unresolved: Option<FlattenError>,
     root: String,
     malformed: Vec<MalformedGeometry>,
+    keeps_closed: bool,
+    swaps: Swaps,
+    visited: HashSet<String>,
 }
 
 struct Frame {
@@ -129,6 +133,14 @@ struct Frame {
     depth: usize,
     trail: Vec<u32>,
     exact: Exactness,
+    lod: Lod,
+    in_swap: bool,
+}
+
+struct Resolved {
+    path: String,
+    lod: Lod,
+    swap: bool,
 }
 
 #[derive(Clone)]
@@ -153,7 +165,15 @@ impl<'a, L: Library> Flattener<'a, L> {
             first_unresolved: None,
             root: String::new(),
             malformed: Vec::new(),
+            keeps_closed: false,
+            swaps: Swaps::default(),
+            visited: HashSet::new(),
         }
+    }
+
+    pub fn keeping_closed(mut self) -> Self {
+        self.keeps_closed = true;
+        self
     }
 
     pub fn recording_spans(mut self, records_span: &'a dyn Fn(&str) -> bool) -> Self {
@@ -186,14 +206,14 @@ impl<'a, L: Library> Flattener<'a, L> {
     }
 
     fn load(&mut self, path: &str, out: &mut Flattened) -> Option<Rc<LdrawFile>> {
-        if let Some(file) = self.parsed.get(path) {
-            return Some(Rc::clone(file));
-        }
         let file = self.parse(path)?;
-        out.files.push(VisitedFile {
-            path: path.to_string(),
-            header: file.header.clone(),
-        });
+        if !self.visited.contains(path) {
+            self.visited.insert(path.to_string());
+            out.files.push(VisitedFile {
+                path: path.to_string(),
+                header: file.header.clone(),
+            });
+        }
         Some(file)
     }
 
@@ -237,6 +257,26 @@ impl<'a, L: Library> Flattener<'a, L> {
     }
 
     pub fn flatten(&mut self, path: &str) -> Result<Flattened, FlattenError> {
+        if !self.keeps_closed || self.lod == Lod::Standard {
+            return self.flatten_once(path);
+        }
+        self.swaps = Swaps::refusing_all();
+        let standard = self.flatten_once(path)?;
+        let closed = Closed::of(&standard.triangles, self.swaps.found());
+        self.swaps = Swaps::default();
+        loop {
+            let mut lower = self.flatten_once(path)?;
+            let opening = closed.opened_by(&lower.triangles, self.swaps.found());
+            if !self.swaps.refuse(opening) {
+                lower.hard_edges.extend(standard.hard_edges);
+                return Ok(lower);
+            }
+        }
+    }
+
+    fn flatten_once(&mut self, path: &str) -> Result<Flattened, FlattenError> {
+        self.swaps.restart();
+        self.visited.clear();
         self.first_unresolved = None;
         self.root = path.to_string();
         self.malformed.clear();
@@ -254,6 +294,8 @@ impl<'a, L: Library> Flattener<'a, L> {
             } else {
                 Exactness::Off
             },
+            lod: self.lod,
+            in_swap: false,
         };
         let file = self
             .load(path, &mut out)
@@ -266,6 +308,26 @@ impl<'a, L: Library> Flattener<'a, L> {
             (Some(error), _) | (None, Err(error)) => Err(error),
             (None, Ok(())) => Ok(out),
         }
+    }
+
+    fn resolve_child(&self, reference: &str, frame: &Frame, trail: &[u32]) -> Option<Resolved> {
+        let path = resolve_reference(self.library, frame.lod, reference)?;
+        let standard = (self.keeps_closed && !frame.in_swap && frame.lod != Lod::Standard)
+            .then(|| resolve_reference(self.library, Lod::Standard, reference))
+            .flatten()
+            .filter(|standard| *standard != path);
+        Some(match standard {
+            Some(path) if !self.swaps.takes(trail) => Resolved {
+                path,
+                lod: Lod::Standard,
+                swap: true,
+            },
+            standard => Resolved {
+                path,
+                lod: frame.lod,
+                swap: standard.is_some(),
+            },
+        })
     }
 
     fn unresolved(&mut self, reference: &str, from: &str) {
@@ -363,7 +425,12 @@ impl<'a, L: Library> Flattener<'a, L> {
                         }
                         continue;
                     }
-                    let Some(child_path) = self.resolve(reference) else {
+                    let Some(Resolved {
+                        path: child_path,
+                        lod: child_lod,
+                        swap,
+                    }) = self.resolve_child(reference, frame, &child_trail)
+                    else {
                         self.unresolved(reference, path);
                         continue;
                     };
@@ -394,9 +461,15 @@ impl<'a, L: Library> Flattener<'a, L> {
                             }
                             _ => Exactness::Unavailable,
                         },
+                        lod: child_lod,
+                        in_swap: frame.in_swap || swap,
                     };
                     let first = out.triangles.len();
                     self.walk(&child_path, &child, &child_frame, out)?;
+                    if swap {
+                        self.swaps
+                            .record(&child_frame.trail, first..out.triangles.len());
+                    }
                     if let Some(piece) = self
                         .pieces
                         .and_then(|pieces| pieces.numbered(&child_frame.trail))
@@ -531,7 +604,7 @@ fn emit(
 mod tests {
     use std::collections::HashMap;
 
-    use super::Flattener;
+    use super::{Flattened, Flattener};
     use crate::library::{Library, Lod};
 
     struct Files(HashMap<&'static str, String>);
@@ -599,5 +672,82 @@ mod tests {
             .triangles
             .iter()
             .all(|triangle| !triangle.double_sided));
+    }
+
+    const WALL: &str = "4 16 0 0 0 10 0 10 10 10 10 0 10 0\n4 16 10 0 10 20 0 0 20 10 0 10 10 10\n";
+    const LOW_WALL: &str = "4 16 0 0 0 20 0 0 20 10 0 0 10 0\n";
+    const RIM: &str = "2 24 0 0 0 10 0 10\n2 24 10 0 10 20 0 0\n";
+    const LOW_RIM: &str = "2 24 0 0 0 20 0 0\n";
+    const FLOOR: &str = "3 16 0 0 0 10 0 10 10 0 -10\n3 16 10 0 10 20 0 0 10 0 -10\n";
+
+    fn walled(own_geometry: &str) -> Files {
+        let part = [
+            placed(16, 0, "wall.dat"),
+            placed(16, 0, "rim.dat"),
+            own_geometry.to_string(),
+        ]
+        .concat();
+        Files(HashMap::from([
+            ("parts/part.dat", part),
+            ("p/wall.dat", WALL.to_string()),
+            ("p/8/wall.dat", LOW_WALL.to_string()),
+            ("p/rim.dat", RIM.to_string()),
+            ("p/8/rim.dat", LOW_RIM.to_string()),
+        ]))
+    }
+
+    fn flattened(mut flattener: Flattener<'_, Files>) -> Flattened {
+        flattener.flatten("parts/part.dat").expect("flattens")
+    }
+
+    #[test]
+    fn a_lower_detail_primitive_is_kept_only_where_it_opens_no_edge_the_standard_one_closes() {
+        let standard = |files| flattened(Flattener::new(files, Lod::Standard, &[])).triangles;
+        let low = |files| flattened(Flattener::new(files, Lod::Low, &[])).triangles;
+        let closed =
+            |files| flattened(Flattener::new(files, Lod::Low, &[]).keeping_closed()).triangles;
+
+        let free = walled("");
+        assert_eq!(standard(&free).len(), 4);
+        assert_eq!(closed(&free), low(&free));
+        assert_eq!(closed(&free).len(), 2);
+
+        let floored = walled(FLOOR);
+        assert_eq!(low(&floored).len(), 4);
+        assert_eq!(closed(&floored), standard(&floored));
+    }
+
+    #[test]
+    fn every_flatten_lists_the_files_its_geometry_comes_from_with_the_part_first() {
+        let visited = |flattened: Flattened| -> Vec<String> {
+            flattened.files.into_iter().map(|file| file.path).collect()
+        };
+        let floored = walled(FLOOR);
+        let mut closed = Flattener::new(&floored, Lod::Low, &[]).keeping_closed();
+        let listed = ["parts/part.dat", "p/wall.dat", "p/8/rim.dat"];
+        for _ in 0..2 {
+            let flattened = closed.flatten("parts/part.dat").expect("flattens");
+            assert_eq!(visited(flattened), listed);
+        }
+        let free = walled("");
+        assert_eq!(
+            visited(flattened(
+                Flattener::new(&free, Lod::Low, &[]).keeping_closed()
+            )),
+            ["parts/part.dat", "p/8/wall.dat", "p/8/rim.dat"]
+        );
+    }
+
+    #[test]
+    fn keeping_closed_keeps_every_standard_crease_beside_the_lower_detail_ones() {
+        let floored = walled(FLOOR);
+        let standard = flattened(Flattener::new(&floored, Lod::Standard, &[])).hard_edges;
+        let low = flattened(Flattener::new(&floored, Lod::Low, &[])).hard_edges;
+        let closed = flattened(Flattener::new(&floored, Lod::Low, &[]).keeping_closed()).hard_edges;
+        assert_eq!(standard.len(), 2);
+        assert_eq!(low.len(), 1);
+        for crease in standard.iter().chain(&low) {
+            assert!(closed.contains(crease), "{crease:?}");
+        }
     }
 }

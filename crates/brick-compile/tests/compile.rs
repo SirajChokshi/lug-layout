@@ -186,6 +186,35 @@ fn a_face_after_noclip_is_drawn_from_both_sides_and_one_after_clip_from_its_fron
     assert_eq!((after.0, after.1, after.2), (4, before.1, before.2));
 }
 
+#[test]
+fn a_lower_level_keeps_a_standard_primitive_where_the_low_one_would_open_the_part() {
+    let wall = format!(
+        "0 Wall\n{CA}\n4 16 0 0 0 10 0 10 10 10 10 0 10 0\n4 16 10 0 10 20 0 0 20 10 0 10 10 10\n"
+    );
+    let low_wall = format!("0 Wall\n{CA}\n4 16 0 0 0 20 0 0 20 10 0 0 10 0\n");
+    let free = format!("0 Part\n{CA}\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 wall.dat\n");
+    let floored = format!("{free}3 16 0 0 0 10 0 10 10 0 -10\n3 16 10 0 10 20 0 0 10 0 -10\n");
+    let library = memory(&[
+        ("parts/free.dat", &free),
+        ("parts/floored.dat", &floored),
+        ("p/wall.dat", &wall),
+        ("p/8/wall.dat", &low_wall),
+    ]);
+    let faces = |part: &str, lod: Lod| {
+        let options = CompileOptions {
+            lod,
+            ..CompileOptions::default()
+        };
+        let compiled = compile_part(&library, part, &options).expect("compiles");
+        compiled.mesh.triangle_count()
+    };
+    assert!(faces("free.dat", Lod::Low) < faces("free.dat", Lod::Standard));
+    assert_eq!(
+        faces("floored.dat", Lod::Low),
+        faces("floored.dat", Lod::Standard)
+    );
+}
+
 fn table_studs() -> Vec<String> {
     let table: serde_json::Value = serde_json::from_slice(
         &fs::read(

@@ -12,5 +12,7 @@ pub mod malformed;
 pub mod model;
 pub mod pieces;
 pub mod round;
+mod swaps;
+pub mod weld;
 
 pub use library::{Library, Lod};
