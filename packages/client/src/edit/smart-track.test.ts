@@ -131,7 +131,6 @@ const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
 const BRANCHING_RIGHT = "ldraw:75541-f1";
 const CROSSING_PART = "ldraw:32087";
-const BRANCHING_LEFT = "ldraw:75542-f1";
 const CURVE_STROKE_STUDS = 14;
 const CURVE_APPROACH_STUDS = 44;
 const MIDWAY_STUDS = 48;
@@ -1256,7 +1255,7 @@ interface RecoveredBranch {
   readonly lay: (layout: TrackDrawing) => Promise<unknown>;
   readonly stroke: ReadonlyArray<StudPoint>;
   readonly side: 1 | -1;
-  readonly turnout: string;
+  readonly turnout: string | null;
 }
 
 const USERS_SHED_FILE = "my-goods-shed.ldr";
@@ -1331,7 +1330,7 @@ const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
       [80, SWITCH_BLOCKING_STUDS],
     ],
     side: 1,
-    turnout: BRANCHING_RIGHT,
+    turnout: null,
   },
   {
     layout: "a stroke aimed at an open end it can't join exactly",
@@ -1345,7 +1344,7 @@ const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
       [100, 32],
     ],
     side: 1,
-    turnout: BRANCHING_RIGHT,
+    turnout: null,
   },
   {
     layout: "a crossing partway along the line",
@@ -1394,12 +1393,12 @@ const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
       [56, -SWITCH_BLOCKING_STUDS],
     ],
     side: -1,
-    turnout: BRANCHING_LEFT,
+    turnout: null,
   },
 ];
 
 it(
-  "lays an exact switch on the stroke's side when the switch nearest the press is blocked there or the branch can't finish on the line it ends on",
+  "lays an exact switch on the stroke's side when the switch nearest the press is blocked there, and nothing when the branch can't finish where it was aimed",
   async () => {
     const observed = [];
     for (const { layout: name, open, lay, stroke: points, side } of RECOVERED_BRANCHES) {
@@ -1410,8 +1409,8 @@ it(
       const fresh = newlyLaid(before, laidViews(layout));
       observed.push({
         layout: name,
-        noFit: drawn.outcome.noFit,
         turnouts: drawn.laid.filter(isTurnout),
+        laid: drawn.laid.length > 0,
         farSide: fresh.filter((piece) => Math.sign(piece.zLdu) === -side).length,
         faults: endsJoinedOrOpen(layout, allPieces(layout)),
       });
@@ -1419,8 +1418,8 @@ it(
     expect(observed).toEqual(
       RECOVERED_BRANCHES.map(({ layout, turnout }) => ({
         layout,
-        noFit: null,
-        turnouts: [turnout],
+        turnouts: turnout === null ? [] : [turnout],
+        laid: turnout !== null,
         farSide: 0,
         faults: [],
       })),
@@ -1454,7 +1453,7 @@ it(
 );
 
 it(
-  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing lays a switch and its run on the stroke's side, stopping short of the other line",
+  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing lays nothing, saying no part fits",
   () => {
     const spacing = crossoverSpacingStuds();
     const exact = lineToLine(spacing);
@@ -1464,24 +1463,16 @@ it(
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
     expect(exact.layout.openEnds()).toHaveLength(4);
     expect(exact.faults).toEqual([]);
-    const pieces = laidViews(wider.layout);
-    const between = pieces.filter(
-      (piece) => piece.zLdu > 0 && piece.zLdu < (spacing + 8) * STUD_LDU,
-    );
-    expect(wider.drawn.view).toMatchObject({ closure: null, noFit: null });
-    expect(laidTurnouts(wider.layout)).toEqual([{ id: BRANCHING_RIGHT, zStuds: 0 }]);
-    expect(between.length).toBeGreaterThan(0);
-    expect(pieces.every((piece) => piece.zLdu >= 0 && piece.zLdu <= (spacing + 8) * STUD_LDU)).toBe(
-      true,
-    );
-    expect(wider.layout.openEnds()).toHaveLength(5);
+    expect(wider.drawn.view).toMatchObject({ closure: "blocked", noFit: "spacing", pieces: 0 });
+    expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: "spacing" });
+    expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
     expect(wider.faults).toEqual([]);
   },
   TIMEOUT_MS,
 );
 
 it(
-  "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays a switch on the stroke's side and stops short of them without a crossing",
+  "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
   () => {
     const spacing = crossoverSpacingStuds();
     const layout = drawing(true);
@@ -1505,17 +1496,8 @@ it(
     );
     const all = allPieces(layout);
 
-    expect(second.view).toMatchObject({ noFit: null, closure: null });
-    expect(second.laid).toEqual([BRANCHING_LEFT]);
-    expect(
-      laidTurnouts(layout)
-        .filter(({ zStuds }) => zStuds === 0)
-        .map(({ id }) => id)
-        .toSorted(),
-    ).toEqual([BRANCHING_RIGHT, BRANCHING_LEFT]);
-    expect(
-      laidViews(layout).every((piece) => piece.zLdu >= 0 && piece.zLdu <= spacing * STUD_LDU),
-    ).toBe(true);
+    expect(second.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
+    expect(second.outcome.change).toEqual({ lift: [], lay: [] });
     expect(second.laid.filter(isCrossing)).toEqual([]);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
   },
@@ -1781,10 +1763,10 @@ it(
 );
 
 it(
-  "a stroke that branches off one line and ends on another it can't reach exactly lays a switch on the stroke's side and stops short on that side, on generated lines and on a user's own layout",
+  "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<
-      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string]
+      readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string | null]
     > = [
       [
         (layout) => {
@@ -1797,7 +1779,7 @@ it(
           [60, 20],
           [100, 39.6],
         ],
-        BRANCHING_RIGHT,
+        "spacing",
       ],
       [
         usersYardLaid,
@@ -1806,21 +1788,56 @@ it(
           [30, -16],
           [60, -31.6],
         ],
-        BRANCHING_LEFT,
+        "no-exact",
+      ],
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          layLine(layout, [96, -48], 4, 6);
+          return Promise.resolve();
+        },
+        [
+          [20, 0.4],
+          [96, 40],
+        ],
+        "no-exact",
+      ],
+      [
+        usersYardLaid,
+        [
+          [40, 0.4],
+          [70, 16],
+          [40, 32],
+          [10, 16],
+          [40, 0.4],
+        ],
+        "no-exact",
+      ],
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, 12);
+          return Promise.resolve();
+        },
+        [
+          [60, 0.4],
+          [100, 20],
+          [60, 40],
+          [20, 20],
+          [60, 0.4],
+        ],
+        "no-exact",
       ],
     ];
-    for (const [lay, points, turnout] of layouts) {
+    for (const [lay, points, noFit] of layouts) {
       const layout = drawing(true);
       await lay(layout);
-      const before = laidViews(layout);
+      const before = layout.records();
       const branched = stroke(layout, polyline(points));
-      const side = Math.sign((points.at(-1)?.[1] ?? 0) - (points[0]?.[1] ?? 0));
-      const fresh = newlyLaid(before, laidViews(layout));
 
-      expect(branched.view).toMatchObject({ noFit: null });
-      expect(branched.laid.filter(isTurnout)).toEqual([turnout]);
-      expect(fresh.filter((piece) => Math.sign(piece.zLdu) === -side)).toEqual([]);
-      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+      expect(branched.view).toMatchObject({ pieces: 0, closure: "blocked", noFit });
+      expect(branched.outcome).toMatchObject({ refusal: "blocked", noFit });
+      expect(branched.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(layout.records()).toEqual(before);
     }
   },
   TIMEOUT_MS,
