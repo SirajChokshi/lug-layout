@@ -535,6 +535,16 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
     }
 
     pub fn extract(&mut self, path: &str) -> Extraction {
+        if self.shadow.is_path_part(path) {
+            return Extraction {
+                connectors: Vec::new(),
+                suppressed: Vec::new(),
+                off_lattice: Vec::new(),
+                curated: false,
+                issues: Vec::new(),
+                withheld: Vec::new(),
+            };
+        }
         let mut extraction = self.shadow.snaps(path);
         self.inferred
             .promote_grouped_balls(path, &mut extraction.connectors);
