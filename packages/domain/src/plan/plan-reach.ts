@@ -1,4 +1,4 @@
-import { ExactFrame, exactOverlap, exactUncovered, type ExactRect } from "./exact-rect.ts";
+import { ExactFrame, bigMax, exactOverlap, exactUncovered, type ExactRect } from "./exact-rect.ts";
 import type { LduRect } from "./plan-region.ts";
 import {
   ALONG_X,
@@ -62,10 +62,6 @@ export function reachContext(free: Float64Array, limitLdu: number): ReachContext
     }
   }
   return { limitLdu, free, strips, ends, certified };
-}
-
-function bigMax(a: bigint, b: bigint): bigint {
-  return a > b ? a : b;
 }
 
 function squaredGap(low: bigint, high: bigint, at: bigint): bigint {

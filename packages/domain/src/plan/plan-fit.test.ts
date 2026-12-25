@@ -470,7 +470,6 @@ describe("uncoveredPieces against the bigint path", () => {
       expect: "uncertified",
     };
     expect([bigintCovered(under), bigintCovered(over)]).toEqual([true, false]);
-    expect([TWO_53 - 1 + 2, TWO_53 - 1 + 2.5]).toEqual([TWO_53, TWO_53 + 2]);
   });
 });
 

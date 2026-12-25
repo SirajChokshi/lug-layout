@@ -125,11 +125,11 @@ export function exactOverlap(a: ExactRect, b: ExactRect): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
 }
 
-function bigMax(a: bigint, b: bigint): bigint {
+export function bigMax(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
 }
 
-function bigMin(a: bigint, b: bigint): bigint {
+export function bigMin(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
 }
 
