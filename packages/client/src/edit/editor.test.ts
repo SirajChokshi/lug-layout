@@ -24550,6 +24550,34 @@ it.each([
   120_000,
 );
 
+it("my own flat plate held as far from clear ground as from covering a smaller plate takes the clear ground on either side, and covers the plate from nearer to it", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const plate = (name: string, part: string) =>
+    importUserFile(
+      editor,
+      name,
+      new TextEncoder().encode(`1 4 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat\n`),
+    );
+  const small = await plate("my-2x4-plate.ldr", "3020");
+  const large = await plate("my-4x8-plate.ldr", "3035");
+  await placer(editor, backend)(small, 0, 0);
+  await chosen(editor, large);
+  const hovered = [];
+  for (const x of [80, -80, 60, -60]) {
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const shown = (await settledHover(editor, frame))?.placement;
+    hovered.push({ x: shown?.pose.x, accepted: shown?.accepted, lifts: shown?.lifts.length });
+  }
+
+  expect(hovered).toEqual([
+    { x: 120, accepted: true, lifts: 0 },
+    { x: -120, accepted: true, lifts: 0 },
+    { x: 40, accepted: true, lifts: 1 },
+    { x: -40, accepted: true, lifts: 1 },
+  ]);
+}, 120_000);
+
 it.each([
   {
     name: "the 44336 road plate",

@@ -8417,14 +8417,43 @@ export class Editor implements IEditor, IEditedWorld {
       const at = this.liftStepAt(pose, s, window);
       if (cover === "covered") {
         const swap = this.liftUnder(placeable, connected, at, this.stepLift);
-        if (swap.kind === "lifts") return this.offerOf(at, swap);
-      } else if (this.fitsClear(placeable, connected, at)) {
-        const offer = this.offerOf(at, NO_LIFT);
-        offer.clear = true;
-        return offer;
+        if (swap.kind !== "lifts") continue;
+        const clear = this.clearStepAsNear(placeable, connected, pose, window, s, steps);
+        return clear === null
+          ? this.offerOf(this.liftStepAt(pose, s, window), swap)
+          : this.clearOffer(clear);
       }
+      if (this.fitsClear(placeable, connected, at)) return this.clearOffer(at);
     }
     return this.offerOf(pose, cursorLift);
+  }
+
+  private clearStepAsNear(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    window: PlacementWindow,
+    swapStep: number,
+    steps: number,
+  ): LatticePose | null {
+    const reach = this.liftStepReach(swapStep, window);
+    for (let s = swapStep + 1; s < steps && this.liftStepReach(s, window) === reach; s++) {
+      if (this.stepCover(s + 1) !== "apart") continue;
+      const at = this.liftStepAt(pose, s, window);
+      if (this.fitsClear(placeable, connected, at)) return at;
+    }
+    return null;
+  }
+
+  private liftStepReach(s: number, window: PlacementWindow): number {
+    const across = 2 * window.cells + 1;
+    return Math.floor((this.liftSteps[s] ?? 0) / (across * across));
+  }
+
+  private clearOffer(at: LatticePose): LiftOffer {
+    const offer = this.offerOf(at, NO_LIFT);
+    offer.clear = true;
+    return offer;
   }
 
   private fitsClear(placeable: Placeable, connected: Connected, pose: LatticePose): boolean {
