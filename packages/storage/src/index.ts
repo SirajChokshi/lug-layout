@@ -22,6 +22,7 @@ export type { IPersistenceRequests } from "./persistence-requests.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves } from "./world-saves.ts";
+export { openDatabase } from "./indexed-db.ts";
 export type {
   BringProgress,
   BroughtLayouts,
