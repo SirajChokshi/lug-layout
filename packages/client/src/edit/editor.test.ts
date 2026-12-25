@@ -10341,16 +10341,24 @@ function unbuiltYardSpreadsheetRow(name: string, reason: string): string {
   return `${name},,1,,,,,,"not counted (my-unbuilt-yard.mpd): ${UNBUILT_YARD_NOT_COUNTED}: ${reason}"`;
 }
 
-async function leftOutGaps({
-  editor,
-  container,
-}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+async function leftOutGaps(
+  {
+    editor,
+    container,
+  }: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">,
+  savedPlanId?: string,
+) {
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({
-    minX: OPEN_TABLE_X - 640,
-    minZ: -640,
-    maxX: OPEN_TABLE_X + 640,
-    maxZ: 640,
+  const planId =
+    savedPlanId ??
+    plans.drawTable({
+      minX: OPEN_TABLE_X - 640,
+      minZ: -640,
+      maxX: OPEN_TABLE_X + 640,
+      maxZ: 640,
+    }).planId;
+  await vi.waitFor(() => expect(plans.plans().map(({ id }) => id)).toContain(planId), {
+    timeout: 60_000,
   });
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   return {
@@ -10408,7 +10416,8 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const opened = shownNotice(reopened.editor);
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
   const gaps = await leftOutGaps(saving);
-  const reopenedGaps = await leftOutGaps(reopened);
+  const [savedPlan] = saving.container.get(PLAN_SERVICE).plans();
+  const reopenedGaps = await leftOutGaps(reopened, savedPlan?.id);
   await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
