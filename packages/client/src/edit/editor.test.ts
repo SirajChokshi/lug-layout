@@ -44071,7 +44071,7 @@ it("keeps the road report, the road placements and the level crossings after eve
   await place(BASEPLATE_32, 640, 0);
   await place(street, 320, 1600);
   await supportChecked(session.editor);
-  const random = seededSession(0x5e55);
+  const random = seededSession(14);
   const free = [...FREE_SPOTS];
   const roadAt = (): PlanPoint | null => {
     const roads = session.editor.dump().roadPlacements.toSorted(bySpot);
