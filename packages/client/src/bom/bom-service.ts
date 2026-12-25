@@ -3,6 +3,8 @@ import { isCustomPartId, type BundleLod, type NotDrawnSection } from "@brr/schem
 import {
   brickLinkWantedListXml,
   catalogOf,
+  EXACT_PARTS_ONLY,
+  RealSetInputs,
   ownVsBuy,
   plainBomCsv,
   rebrickableCsv,
@@ -12,6 +14,7 @@ import {
   type CatalogBom,
   type Crosswalk,
   type OwnBuyLine,
+  type OwnedEquivalents,
   type OwnedParts,
   type PlacementRegion,
   type ResolvedLine,
@@ -445,7 +448,20 @@ function catalogViews(
 
 @injectable()
 export class BomService implements IBomService {
+  private readonly equivalents = new Map<BundleLod, Promise<OwnedEquivalents>>();
+
   constructor(@inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader) {}
+
+  private equivalentsOf(lod: BundleLod, crosswalk: Crosswalk): Promise<OwnedEquivalents> {
+    const known = this.equivalents.get(lod);
+    if (known) return known;
+    const loading = this.loader
+      .loadRealSetInputs(lod)
+      .then((file) => (file === null ? EXACT_PARTS_ONLY : new RealSetInputs(file, crosswalk)));
+    this.equivalents.set(lod, loading);
+    loading.catch(() => this.equivalents.delete(lod));
+    return loading;
+  }
 
   private async crosswalkOf(
     lod: BundleLod,
@@ -501,7 +517,8 @@ export class BomService implements IBomService {
 
   async ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport> {
     const { crosswalk, disclaimer } = await this.crosswalkOf(bom.lod);
-    const compared = ownVsBuy(resolveLines(bom.ldraw, crosswalk), crosswalk, owned);
+    const equivalents = await this.equivalentsOf(bom.lod, crosswalk);
+    const compared = ownVsBuy(resolveLines(bom.ldraw, crosswalk), crosswalk, owned, equivalents);
     const shortfall = catalogViews(compared.shortfall, NOTHING_UNCOUNTED, crosswalk, disclaimer);
     const buy = buyable(shortfall.rebrickable);
     return {
