@@ -15,6 +15,7 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { Vocabulary } from "./spelling.ts";
 import { WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface LibraryPartView {
@@ -55,6 +56,11 @@ interface Ranked {
 interface ColorText {
   readonly words: string;
   readonly phrase: string;
+}
+
+interface RankedParts {
+  readonly ranked: ReadonlyArray<Ranked>;
+  readonly offered: ReadonlyArray<LibraryPartHit>;
 }
 
 interface NamedColors {
@@ -248,6 +254,7 @@ export class LibraryPartIndex {
   private readonly colorText: ReadonlyMap<number, ColorText>;
   private readonly byId: ReadonlyMap<string, number>;
   private shelved: ReadonlyArray<LibraryPartShelf> | null = null;
+  private spelling: Vocabulary | null = null;
 
   static async inSlices(
     list: LibraryPartList,
@@ -306,17 +313,45 @@ export class LibraryPartIndex {
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], offered: [], total: 0 };
     const asTyped = this.ranked(query.terms, excluded);
-    const ranked = asTyped.ranked.some(({ quality }) => quality === "exact")
+    const found = asTyped.ranked.some(({ quality }) => quality === "exact")
       ? asTyped.ranked
       : this.withCompounds(query, asTyped.ranked, excluded);
+    const { ranked, offered } =
+      found.length + asTyped.offered.length > 0
+        ? { ranked: found, offered: asTyped.offered }
+        : this.respelt(query.terms, excluded);
     return {
       hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
         return view ? [{ part: view, colors, quality }] : [];
       }),
-      offered: asTyped.offered,
+      offered,
       total: ranked.length,
     };
+  }
+
+  private vocabulary(): Vocabulary {
+    const colorWords = [...this.colorText.values()].flatMap(({ words }) => words.split(SPACE));
+    this.spelling ??= new Vocabulary([
+      ...this.words.uses(),
+      ...colorWords.map((word): [string, number] => [word, 0]),
+    ]);
+    return this.spelling;
+  }
+
+  private respelt(terms: ReadonlyArray<QueryTerm>, excluded: ReadonlySet<string>): RankedParts {
+    const ranked = new Map<number, Ranked>();
+    const offered = new Map<string, LibraryPartHit>();
+    for (const respelling of this.vocabulary().respelt(terms)) {
+      const found = this.ranked(respelling, excluded);
+      for (const match of found.ranked) {
+        if (!ranked.has(match.part)) ranked.set(match.part, { ...match, quality: "fuzzy" });
+      }
+      for (const hit of found.offered) {
+        if (!offered.has(hit.part.id)) offered.set(hit.part.id, { ...hit, quality: "fuzzy" });
+      }
+    }
+    return { ranked: [...ranked.values()], offered: [...offered.values()] };
   }
 
   private withCompounds(
@@ -332,10 +367,7 @@ export class LibraryPartIndex {
     return [...found.values()];
   }
 
-  private ranked(
-    terms: ReadonlyArray<QueryTerm>,
-    excluded: ReadonlySet<string>,
-  ): { readonly ranked: ReadonlyArray<Ranked>; readonly offered: ReadonlyArray<LibraryPartHit> } {
+  private ranked(terms: ReadonlyArray<QueryTerm>, excluded: ReadonlySet<string>): RankedParts {
     const ranked: Ranked[] = [];
     const offered: LibraryPartHit[] = [];
     const named = terms.map((term) => this.namedColors(term));

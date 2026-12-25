@@ -27,6 +27,20 @@ describe("word index", () => {
     expect(index.rowsWithEvery([whole("bri")])).toEqual([]);
   });
 
+  it("counts, for each word, the rows that hold it", () => {
+    expect(new Map(index.uses())).toEqual(
+      new Map([
+        ["brick", 2],
+        ["2x4", 2],
+        ["plate", 1],
+        ["brickwork", 1],
+        ["tile", 1],
+        ["round", 2],
+        ["2x2", 1],
+      ]),
+    );
+  });
+
   it("lists a row once when several of the words asked for are in it", () => {
     expect(index.rowsWithAny([starting("round"), starting("2x2"), whole("tile")])).toEqual([2, 3]);
     expect(index.rowsWithAny([starting("glass")])).toEqual([]);

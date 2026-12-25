@@ -399,6 +399,17 @@ describe("library part search", () => {
     ]);
   });
 
+  it("respells a misspelt word only when the search as typed finds nothing, lists what the respelling finds as fuzzy matches, and leaves short words and numbers as typed", () => {
+    expect(matches("fense", PARTS)).toEqual([["3633", "fuzzy", [15, 4]]]);
+    expect(matches("red brik 2x4", PARTS)).toEqual([["3001", "fuzzy", [4]]]);
+    expect(matches("wihte fence", PARTS)).toEqual([["3633", "fuzzy", [15]]]);
+    expect(ids("flam")).toEqual(["69858"]);
+    expect(ids("fense -lattice")).toEqual([]);
+    expect(ids("fen")).toEqual(["3633"]);
+    expect(ids("fnc")).toEqual([]);
+    expect(ids("3002")).toEqual([]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);
