@@ -7,6 +7,7 @@ import {
   spaced,
   textScore,
   weaker,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
@@ -77,9 +78,13 @@ export class AssemblyIndex {
 
   constructor(private readonly assemblies: ReadonlyArray<SetAssemblyView>) {
     this.titleText = assemblies.map(({ title }) => spaced(searchWords(title)));
-    this.titleStems = assemblies.map(({ title }) => spaced(withStems(searchWords(title))));
+    this.titleStems = assemblies.map(({ title }) =>
+      spaced(withStems(withSizeForms(searchWords(title)))),
+    );
     this.setText = assemblies.map(({ setLabel }) => spaced(searchWords(setLabel)));
-    this.setStems = assemblies.map(({ setLabel }) => spaced(withStems(searchWords(setLabel))));
+    this.setStems = assemblies.map(({ setLabel }) =>
+      spaced(withStems(withSizeForms(searchWords(setLabel)))),
+    );
   }
 
   search(query: LibraryQuery): ReadonlyArray<SetAssemblyHit> {

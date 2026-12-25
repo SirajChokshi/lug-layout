@@ -356,6 +356,32 @@ describe("palette search", () => {
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
   });
 
+  it("lists a placed copy and a set's assembly named with a size and a height above a set that only mentions it, whether the size is typed whole, turned or as the footprint alone", () => {
+    const placed = [copyOf("ldraw:3867@2", 1, 0, 0, "Yard 48 x 96 x 12")];
+    const assemblies = new AssemblyIndex([
+      {
+        item: "import:shed#1",
+        set: "import:shed",
+        setLabel: "Goods shed",
+        name: "shed 48 x 96 x 12",
+        title: "Shed 48 x 96 x 12",
+        parts: 9,
+      },
+    ]);
+    const mentioned = [modelledSet("48-1", "Bridge", "exact")];
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, NO_PARTS, placed, {
+        laidParts: new Map(),
+        assemblies,
+        sets: { query, hits: mentioned },
+      }).map(name);
+
+    for (const query of ["48x96x12", "96x48x12", "48x96"]) {
+      expect(found(query)).toHaveLength(3);
+      expect([query, found(query).at(-1)]).toEqual([query, "set:48-1"]);
+    }
+  });
+
   it("lists a picked library part once, as a part, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant or, when the parts library lists the part, for the picked file", () => {
     const tree: CatalogItemView = {
       ...baseplate("3470", 4, 2, "Green", "#00852B"),

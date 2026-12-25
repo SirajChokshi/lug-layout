@@ -23,6 +23,7 @@ import {
   spaced,
   stem,
   textScore,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
@@ -249,7 +250,7 @@ function nameQuality(query: LibraryQuery, name: string): MatchQuality | null {
   if (!query.includesAnything) return null;
   const words = searchWords(name);
   const typed = spaced(words);
-  const stemmed = spaced(withStems(words));
+  const stemmed = spaced(withStems(withSizeForms(words)));
   let quality: MatchQuality = "filed";
   for (const term of query.terms) {
     const score =
