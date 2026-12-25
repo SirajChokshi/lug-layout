@@ -51,6 +51,7 @@ export interface IStarterWorlds {
   subscribe(listener: () => void): () => void;
   show(): void;
   dismiss(): void;
+  prepare(): void;
   open(id: string): Promise<boolean>;
   discardUnsavedAndOpen(): Promise<boolean>;
 }
@@ -89,7 +90,8 @@ export class StarterWorlds implements IStarterWorlds {
   private worldId: string | null = null;
 
   constructor(
-    @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
+    @inject(EDITOR)
+    private readonly editor: Pick<IEditor, "snapshot" | "subscribe" | "warmModelImports">,
     @inject(WORLD_SESSION)
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
@@ -119,9 +121,14 @@ export class StarterWorlds implements IStarterWorlds {
     this.publish({ error: null, blockedByUnsaved: null });
   }
 
+  prepare(): void {
+    this.editor.warmModelImports();
+  }
+
   async open(id: string): Promise<boolean> {
     if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
+    this.prepare();
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
