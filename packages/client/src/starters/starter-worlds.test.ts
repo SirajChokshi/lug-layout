@@ -773,6 +773,45 @@ it("reads the starter list again for the next empty world after its first read f
   expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
 }, 120_000);
 
+it.each<[string, boolean, { opened: boolean; world: string }]>([
+  ["opens the starter they refused", false, { opened: true, world: "Loop and brick" }],
+  [
+    "opens no starter when the card is closed before they're discarded",
+    true,
+    { opened: false, world: "World 1" },
+  ],
+])(
+  "discards the unsaved edits and %s",
+  async (_then, closes, outcome) => {
+    const { editor, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    repository.failSaves = true;
+    editor.setAllowThirdParty(true);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+    await starters.open(LOOP);
+    const refused = starters.view().blockedByUnsaved;
+    repository.failSaves = false;
+
+    const discarding = starters.discardUnsavedAndOpen();
+    if (closes) starters.dismiss();
+    const opened = await discarding;
+
+    expect({
+      refused,
+      card: starters.view().open,
+      unsaved: editor.snapshot().unsavedEdits,
+      opened,
+      world: editor.snapshot().world?.name,
+    }).toEqual({
+      refused: { starter: LOOP, world: "World 1" },
+      card: false,
+      unsaved: false,
+      ...outcome,
+    });
+  },
+  120_000,
+);
+
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
 it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([

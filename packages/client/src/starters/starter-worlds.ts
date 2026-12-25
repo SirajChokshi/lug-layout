@@ -152,7 +152,9 @@ export class StarterWorlds implements IStarterWorlds {
   async discardUnsavedAndOpen(): Promise<boolean> {
     const blocked = this.state.blockedByUnsaved;
     if (blocked === null || this.state.opening !== null) return false;
-    if (!(await this.session.discardUnsavedEdits())) {
+    const discarded = await this.session.discardUnsavedEdits();
+    if (this.state.blockedByUnsaved !== blocked) return false;
+    if (!discarded) {
       this.publish({
         error: this.editor.snapshot().fileError ?? "the unsaved edits can't be discarded",
       });
