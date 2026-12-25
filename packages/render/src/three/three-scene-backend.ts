@@ -3968,6 +3968,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.reachBands = [];
     const tables = overlays.flatMap((overlay) => overlay.tables);
     this.planObjects = overlays.map((overlay) => this.planGroup(overlay, tables));
+    this.ground.showRoom(overlays.some((overlay) => overlay.active && overlay.floors.length > 0));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);

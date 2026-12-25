@@ -12,9 +12,17 @@ import { inject, injectable } from "inversify";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 
+export interface DisplayStyle {
+  readonly showStage: boolean;
+  readonly skirtSrgb: number | null;
+}
+
 export interface GroundView {
   readonly showGrid: boolean;
+  readonly display: DisplayStyle;
 }
+
+export const DEFAULT_DISPLAY: DisplayStyle = { showStage: true, skirtSrgb: null };
 
 export interface ITableGround {
   view(): GroundView;
@@ -22,6 +30,7 @@ export interface ITableGround {
   lay(tablePlane: TablePlane): void;
   holdEmpty(footprints: ReadonlyArray<GroundRect>): void;
   setShowGrid(show: boolean): void;
+  setDisplay(display: DisplayStyle): void;
   setUnderlay(underlay: GroundUnderlay | null): void;
   topHit(ray: Float64Array): number;
   stage(): GroundRect | null;
@@ -90,17 +99,19 @@ function sameSettings(a: GroundSettings, b: GroundSettings | null): boolean {
     a.floorYLdu === b.floorYLdu &&
     a.grid === b.grid &&
     a.underlay === b.underlay &&
-    sameRect(a.table, b.table)
+    sameRect(a.table, b.table) &&
+    a.skirtSrgb === b.skirtSrgb
   );
 }
 
 @injectable()
 export class TableGround implements ITableGround {
   private readonly listeners = new Set<() => void>();
-  private state: GroundView = { showGrid: true };
+  private state: GroundView = { showGrid: true, display: DEFAULT_DISPLAY };
   private topYLdu: number | null = null;
   private shown: GroundSettings | null = null;
   private emptyStage: GroundRect = TWO_CHUNKS_SQUARE;
+  private stageRectShown: GroundRect | null = null;
   private underlay: GroundUnderlay | null = null;
 
   constructor(
@@ -129,9 +140,17 @@ export class TableGround implements ITableGround {
     this.draw();
   }
 
+  setDisplay(display: DisplayStyle): void {
+    const held = this.state.display;
+    if (display.showStage === held.showStage && display.skirtSrgb === held.skirtSrgb) return;
+    this.state = { ...this.state, display };
+    this.draw();
+    for (const listener of this.listeners) listener();
+  }
+
   setShowGrid(show: boolean): void {
     if (show === this.state.showGrid) return;
-    this.state = { showGrid: show };
+    this.state = { ...this.state, showGrid: show };
     this.draw();
   }
 
@@ -152,12 +171,12 @@ export class TableGround implements ITableGround {
   }
 
   private topCovers(x: number, z: number): boolean {
-    const table = this.shown?.table;
+    const table = this.stageRectShown;
     return table ? covers(table, x, z) : false;
   }
 
   stage(): GroundRect | null {
-    return this.shown?.table ?? null;
+    return this.stageRectShown;
   }
 
   emptyWorldStage(): GroundRect {
@@ -190,11 +209,15 @@ export class TableGround implements ITableGround {
   private draw(): void {
     const topYLdu = this.topYLdu;
     if (topYLdu === null) return;
+    const stage = this.stageRect();
+    this.stageRectShown = stage;
+    const { display } = this.state;
     const ground: GroundSettings = {
       topYLdu,
       floorYLdu: topYLdu - lduFromMm(this.planTableHeightMm() ?? DEFAULT_TABLE_HEIGHT_MM),
       grid: this.state.showGrid,
-      table: this.stageRect(),
+      table: display.showStage ? stage : null,
+      ...(display.skirtSrgb === null ? {} : { skirtSrgb: display.skirtSrgb }),
     };
     const settings: GroundSettings =
       this.underlay === null ? ground : { ...ground, underlay: this.underlay };

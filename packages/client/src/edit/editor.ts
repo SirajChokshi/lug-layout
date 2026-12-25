@@ -728,7 +728,12 @@ import type { IBuilderColours } from "../contributors/builder-colours.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
-import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import {
+  DEFAULT_DISPLAY,
+  type DisplayStyle,
+  type GroundView,
+  type ITableGround,
+} from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { INoteEditSession, NoteEditView, NoteToolView } from "../notes/note-edit-session.ts";
 import {
@@ -1545,6 +1550,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
   setShowGrid(show: boolean): void;
+  setDisplay(display: DisplayStyle): void;
   setSnapRoads(snap: boolean): void;
   setPlacementMode(mode: PlacementMode): void;
   setPlacementModeOverride(held: boolean): void;
@@ -4137,6 +4143,7 @@ export class Editor implements IEditor, IEditedWorld {
     thirdPartyCatalog: [],
     thirdPartyRefusal: null,
     showGrid: true,
+    display: DEFAULT_DISPLAY,
     snapRoads: true,
     placementMode: "assist",
     placementModeOverride: false,
@@ -5539,6 +5546,8 @@ export class Editor implements IEditor, IEditedWorld {
         attempt === 0 ? firstIndexLoad : this.loader.loadIndex(EDITOR_LOD),
       );
       if (!(await this.installLayoutModule(layoutInstall))) return;
+      const display = this.viewPreferences.load().display;
+      if (display) this.ground.setDisplay(display);
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.guideY = -index.tablePlane.depthBelowTopLdu;
@@ -14394,6 +14403,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.ground.setShowGrid(show);
   }
 
+  setDisplay(display: DisplayStyle): void {
+    this.ground.setDisplay(display);
+    this.viewPreferences.save({
+      ...this.viewPreferences.load(),
+      display: this.ground.view().display,
+    });
+  }
+
   setMeasuring(on: boolean): void {
     if (on === (this.state.mode === "measure")) return;
     if (!on) {
@@ -15444,7 +15461,7 @@ export class Editor implements IEditor, IEditedWorld {
   setShadows(on: boolean): void {
     if (on === this.state.shadows) return;
     this.backend.setShadows(on);
-    this.viewPreferences.save({ shadows: on });
+    this.viewPreferences.save({ ...this.viewPreferences.load(), shadows: on });
     this.update({ shadows: on });
   }
 
