@@ -1,3 +1,4 @@
+import { env } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
 import { commitOf, filesChanged, git, mergedTree, succeeds, treeOf } from "./git.ts";
@@ -28,8 +29,10 @@ export interface Flake {
 }
 
 const GROUP_PREFIX = "land-group/";
-const GROUP_BRANCH = `${GROUP_PREFIX}queue`;
-const RETRY_BRANCH = `${RETRY_BRANCH_PREFIX}queue`;
+const LINE_VARIABLE = "LAND_LINE";
+const LINE_FORMAT = /^[a-z0-9-]+$/u;
+const GROUP_BRANCH = `${GROUP_PREFIX}${line()}`;
+const RETRY_BRANCH = `${RETRY_BRANCH_PREFIX}${line()}`;
 const WORKFLOW_FILE = ".github/workflows/pr.yml";
 const JOBS_AROUND_THE_LANES = ["plan", "inputs", "check"];
 const LANDING_LABEL = "landing";
@@ -62,6 +65,14 @@ function failure(jobs: ReadonlyArray<Job>, url: string, done: boolean): GroupRun
   );
   const restPassed = done && lanes.length > 0 && aroundPassed && othersPassed;
   return { passed: false, failed: lanes.length > 0 ? lanes : broken, url, restPassed };
+}
+
+function line(): string {
+  const named = env[LINE_VARIABLE] ?? "queue";
+  if (!LINE_FORMAT.test(named)) {
+    throw new Error(`${LINE_VARIABLE} is ${named}, not lowercase letters, digits and dashes`);
+  }
+  return named;
 }
 
 async function finished(
