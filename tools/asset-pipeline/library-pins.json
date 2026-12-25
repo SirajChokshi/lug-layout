@@ -1,4 +1,5 @@
 {
+  "rule": "a library part is listed when its connector faces all lie on one line with a male face at each end and it seats, fully in, in two pin holes face to face, for some pair of the pin holes the pinned library's parts have",
   "joining": [
     "11214",
     "13670",
@@ -142,6 +143,5 @@
     "u9010",
     "u9011",
     "u9421"
-  ],
-  "rule": "a library part is listed when its connector faces all lie on one line with a male face at each end and it seats, fully in, in two pin holes face to face, for some pair of the pin holes the pinned library's parts have"
+  ]
 }
