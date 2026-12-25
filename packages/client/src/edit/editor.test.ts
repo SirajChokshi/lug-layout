@@ -27249,6 +27249,7 @@ const SUB_CELL_OFFSETS_PX: ReadonlyArray<readonly [number, number]> = [
   [2, 2],
   [-2, -2],
 ];
+const NEXT_CELL_OFFSET_PX = 20;
 const NDC_PER_PX_X = 2 / 640;
 const NDC_PER_PX_Y = 2 / 480;
 
@@ -27266,7 +27267,7 @@ function orbitCameraAt(x: number, z: number, zoomLog: number): ViewCamera {
   return camera;
 }
 
-it("keeps the hover and never restarts its search while the pointer moves within one stud cell at a fixed zoom", async () => {
+it("keeps the hover and never restarts its search while the pointer moves within one stud cell at a fixed zoom, and restarts it in the next cell", async () => {
   const scene = await setTwoStudsIntoSet();
   const { editor, backend, frame } = scene;
   backend.camera = orbitCameraAt(scene.twoStudsIn, 320, ZOOM_INSIDE_THE_ASSIST_CLAMP_LOG);
@@ -27276,6 +27277,7 @@ it("keeps the hover and never restarts its search while the pointer moves within
   const settled = start?.placement ?? null;
   const published = publishedHovers(editor);
   const cells = new Set<string>([`${start?.x},${start?.z}`]);
+  let withinTheCell = 0;
   const clock = slowClock();
   try {
     for (const [rightPx, upPx] of SUB_CELL_OFFSETS_PX) {
@@ -27284,6 +27286,8 @@ it("keeps the hover and never restarts its search while the pointer moves within
       cells.add(`${hover?.x},${hover?.z}`);
       await frame();
     }
+    withinTheCell = published.length;
+    editor.pointerMove(NEXT_CELL_OFFSET_PX * NDC_PER_PX_X, 0);
   } finally {
     clock.mockRestore();
   }
@@ -27294,9 +27298,9 @@ it("keeps the hover and never restarts its search while the pointer moves within
     insideTheClamp: true,
   });
   expect({
-    published: published.length > 0,
-    allTheSettledHover: published.every((hover) => hover === settled),
-  }).toEqual({ published: true, allTheSettledHover: true });
+    allTheSettledHover: published.slice(0, withinTheCell).every((hover) => hover === settled),
+    restartedInTheNextCell: published.slice(withinTheCell).some((hover) => hover !== settled),
+  }).toEqual({ allTheSettledHover: true, restartedInTheNextCell: true });
 }, 240_000);
 
 it("counts Technic, side-stud and track votes only where those finders propose a pose, over real modulars, a module and a set with track", async () => {
