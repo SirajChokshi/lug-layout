@@ -384,7 +384,7 @@ import {
   planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
-import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
+import { FIXTURE_LOD, fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
@@ -583,11 +583,12 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   async loadIndex(lod: BundleLod): Promise<BundleIndex> {
     const index = await this.loader.loadIndex(lod);
-    const imported = this.userLoader
-      ? (await this.userLoader.loadIndex(lod)).models
-          .filter((m) => this.userModels.includes(m.name))
-          .map(importedByUser)
-      : [];
+    const imported =
+      this.userLoader && lod === FIXTURE_LOD
+        ? (await this.userLoader.loadIndex(lod)).models
+            .filter((m) => this.userModels.includes(m.name))
+            .map(importedByUser)
+        : [];
     return {
       ...index,
       models: [...index.models.filter((m) => this.models.includes(m.name)), ...imported],
