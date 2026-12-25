@@ -28,6 +28,7 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type AssemblePartFilesRequest,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
   type StudioSource,
@@ -45,6 +46,7 @@ import {
   type PartPalette,
   type RebaseEvent,
 } from "@brr/render";
+import type { AssembledFileText } from "@brr/schema/bundle";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
@@ -421,6 +423,12 @@ class InProcessImportPool implements IImportWorkerPool {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  async assemblePartFiles({
+    files,
+  }: Omit<AssemblePartFilesRequest, "kind">): Promise<ReadonlyArray<AssembledFileText>> {
+    return new BrickCompiler(this.bundle.compiler).assemblePartFiles(files);
   }
 
   async layoutParts({

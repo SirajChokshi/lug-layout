@@ -1,6 +1,7 @@
 export interface ChosenFile {
   readonly name: string;
   readonly folder?: boolean;
+  readonly assembled?: boolean;
   read(): Promise<Uint8Array>;
 }
 
@@ -12,10 +13,10 @@ export interface ImportedFiles {
   readonly reported: Promise<void>;
 }
 
-export const MODEL_FILE_ACCEPT = ".io,.ldr,.mpd";
+export const MODEL_FILE_ACCEPT = ".io,.ldr,.mpd,.dat";
 export const LAYOUT_FILE_ACCEPT = ".ldr,.mpd";
 
-const MODEL_FILE = /\.(?:io|ldr|mpd)$/iu;
+const MODEL_FILE = /\.(?:dat|io|ldr|mpd)$/iu;
 const WORLD_FILE = /\.zip$/iu;
 export const BLUEBRICK_MAP_FILE = /\.bbm$/iu;
 

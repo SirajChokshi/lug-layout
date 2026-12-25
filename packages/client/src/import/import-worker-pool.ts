@@ -1,4 +1,5 @@
 import type {
+  AssemblePartFilesRequest,
   BlueBrickLayout,
   BlueBrickLayoutRequest,
   BlueBrickPartPlacements,
@@ -26,6 +27,7 @@ import type {
   UseCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import type { AssembledFileText } from "@brr/schema/bundle";
 import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -68,6 +70,9 @@ export interface IImportWorkerPool {
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
+  assemblePartFiles(
+    request: Omit<AssemblePartFilesRequest, "kind">,
+  ): Promise<ReadonlyArray<AssembledFileText>>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   blueBrickLayout(request: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout>;
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
@@ -89,6 +94,7 @@ interface Primary {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | AssemblePartFilesRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
     | BlueBrickPartsRequest
@@ -108,6 +114,7 @@ type PrimaryRequest =
   | ImportWorkerRequest
   | RollingDiagnosticsRequest
   | LayoutPartsRequest
+  | AssemblePartFilesRequest
   | StudioSourceRequest
   | BlueBrickLayoutRequest
   | BlueBrickPartsRequest
@@ -216,6 +223,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
           );
         case "rollingDiagnostics":
         case "layoutParts":
+        case "assemblePartFiles":
         case "studioSource":
         case "blueBrickLayout":
         case "blueBrickParts":
@@ -252,6 +260,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "progress":
       case "bundleParts":
       case "layoutParts":
+      case "assemblePartFiles":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
@@ -279,11 +288,40 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "progress":
       case "bundleParts":
       case "rollingDiagnostics":
+      case "assemblePartFiles":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
       case "thumbnail":
         throw new Error(`the import worker answered a layout request with ${response.kind}`);
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled import worker response ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async assemblePartFiles(
+    request: Omit<AssemblePartFilesRequest, "kind">,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    const { primary } = await this.withCompiler();
+    const response = await this.ask(primary, { ...request, kind: "assemblePartFiles" }, []);
+    switch (response.kind) {
+      case "assemblePartFiles":
+        return response.files;
+      case "failed":
+        throw failureFrom(response);
+      case "imported":
+      case "placed":
+      case "progress":
+      case "rollingDiagnostics":
+      case "layoutParts":
+      case "studioSource":
+      case "blueBrickLayout":
+      case "blueBrickParts":
+      case "bundleParts":
+      case "thumbnail":
+        throw new Error(`the import worker answered a part file request with ${response.kind}`);
       default: {
         const unhandled: never = response;
         throw new Error(`unhandled import worker response ${String(unhandled)}`);
@@ -305,6 +343,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
+      case "assemblePartFiles":
       case "blueBrickLayout":
       case "blueBrickParts":
       case "thumbnail":
@@ -330,6 +369,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
+      case "assemblePartFiles":
       case "studioSource":
       case "blueBrickParts":
       case "thumbnail":
@@ -359,6 +399,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
+      case "assemblePartFiles":
       case "studioSource":
       case "blueBrickLayout":
       case "thumbnail":
@@ -389,6 +430,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
+      case "assemblePartFiles":
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":

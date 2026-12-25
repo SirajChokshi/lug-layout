@@ -1,5 +1,6 @@
 import { isRot90, type Pose16 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import type { LayoutExports } from "./layout-exports.ts";
 import type { RoadSurface } from "./road-joins.ts";
 import {
   PROBE_RAYS,
@@ -10,7 +11,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 31;
+export const LAYOUT_PROTOCOL = 33;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -375,6 +376,7 @@ export interface KernelFitMiss {
   readonly nearer: boolean;
 }
 const WORD_SHIFT = 2;
+const FLOAT_SHIFT = 3;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -404,498 +406,6 @@ const GUIDE_AXLE = 0;
 const GUIDE_BOGIE = 1;
 const WITNESS_WORDS = 3;
 const WITNESS_REACHED_COUNT = 2;
-
-type Call = (...args: number[]) => number;
-
-export interface LayoutExports {
-  readonly memory: { readonly buffer: ArrayBuffer };
-  readonly brr_layout_protocol: Call;
-  readonly brr_layout_words: Call;
-  readonly brr_layout_text: Call;
-  readonly brr_layout_floats: Call;
-  readonly brr_layout_detail: Call;
-  readonly brr_layout_plugins: Call;
-  readonly brr_layout_plugin_id: Call;
-  readonly brr_layout_plugin_format: Call;
-  readonly brr_layout_shapes: Call;
-  readonly brr_layout_out: Call;
-  readonly brr_layout_part_load: Call;
-  readonly brr_layout_part_unload: Call;
-  readonly brr_layout_place_part: Call;
-  readonly brr_layout_unplace_part: Call;
-  readonly brr_layout_propose: Call;
-  readonly brr_layout_propose_held: Call;
-  readonly brr_layout_count_held: Call;
-  readonly brr_layout_tip_held: Call;
-  readonly brr_layout_clearance_new: Call;
-  readonly brr_layout_clearance_drop: Call;
-  readonly brr_layout_clearance_count: Call;
-  readonly brr_layout_clearance_truncate: Call;
-  readonly brr_layout_clearance_add: Call;
-  readonly brr_layout_track_studded_rest: Call;
-  readonly brr_layout_track_kit_new: Call;
-  readonly brr_layout_track_kit_drop: Call;
-  readonly brr_layout_track_end_miss: Call;
-  readonly brr_layout_track_fit_miss: Call;
-  readonly brr_layout_track_ladder: Call;
-  readonly brr_layout_closure_begin: Call;
-  readonly brr_layout_closure_advance: Call;
-  readonly brr_layout_closure_answer: Call;
-  readonly brr_layout_closure_drop: Call;
-  readonly brr_layout_out_floats: Call;
-  readonly brr_layout_guideway_new: Call;
-  readonly brr_layout_guideway_refused: Call;
-  readonly brr_layout_guideway_drop: Call;
-  readonly brr_layout_envelope_new: Call;
-  readonly brr_layout_envelope_size: Call;
-  readonly brr_layout_envelope_check: Call;
-  readonly brr_layout_envelope_resume: Call;
-  readonly brr_layout_envelope_outline: Call;
-  readonly brr_layout_envelope_drop: Call;
-  readonly brr_layout_solver_new: Call;
-  readonly brr_layout_solver_reach: Call;
-  readonly brr_layout_solver_load: Call;
-  readonly brr_layout_solver_unload: Call;
-  readonly brr_layout_solver_pin: Call;
-  readonly brr_layout_solver_insert: Call;
-  readonly brr_layout_solver_remove: Call;
-  readonly brr_layout_solver_clear: Call;
-  readonly brr_layout_solver_withdraw: Call;
-  readonly brr_layout_solver_withdrawn: Call;
-  readonly brr_layout_solver_restore: Call;
-  readonly brr_layout_solver_revision: Call;
-  readonly brr_layout_solver_votes: Call;
-  readonly brr_layout_solver_mates: Call;
-  readonly brr_layout_solver_joins: Call;
-  readonly brr_layout_solver_seam: Call;
-  readonly brr_layout_solver_propose: Call;
-  readonly brr_layout_solver_rank: Call;
-  readonly brr_layout_solver_propose_from: Call;
-  readonly brr_layout_rest_new: Call;
-  readonly brr_layout_rest_drop: Call;
-  readonly brr_layout_rest_load: Call;
-  readonly brr_layout_rest_unload: Call;
-  readonly brr_layout_rest_insert: Call;
-  readonly brr_layout_rest_remove: Call;
-  readonly brr_layout_rest_clear: Call;
-  readonly brr_layout_rest_query: Call;
-  readonly brr_layout_rest_levels: Call;
-  readonly brr_layout_support_set: Call;
-  readonly brr_layout_support_remove: Call;
-  readonly brr_layout_support_clear: Call;
-  readonly brr_layout_support_holdees: Call;
-  readonly brr_layout_support_settle: Call;
-  readonly brr_layout_volumes_new: Call;
-  readonly brr_layout_volumes_drop: Call;
-  readonly brr_layout_volumes_load: Call;
-  readonly brr_layout_volumes_unload: Call;
-  readonly brr_layout_volumes_body: Call;
-  readonly brr_layout_volumes_body_unload: Call;
-  readonly brr_layout_volumes_item: Call;
-  readonly brr_layout_volumes_add: Call;
-  readonly brr_layout_volumes_remove: Call;
-  readonly brr_layout_volumes_clear: Call;
-  readonly brr_layout_volumes_withhold: Call;
-  readonly brr_layout_volumes_resting_on: Call;
-  readonly brr_layout_volumes_standing_cell: Call;
-  readonly brr_layout_network_clear: Call;
-  readonly brr_layout_network_insert: Call;
-  readonly brr_layout_network_remove: Call;
-  readonly brr_layout_network_remove_owner: Call;
-  readonly brr_layout_network_hold: Call;
-  readonly brr_layout_network_propose: Call;
-  readonly brr_layout_network_count: Call;
-  readonly brr_layout_network_mates: Call;
-  readonly brr_layout_network_joins_part: Call;
-  readonly brr_layout_network_open_ends: Call;
-  readonly brr_layout_network_partner: Call;
-  readonly brr_layout_network_point: Call;
-  readonly brr_layout_network_joins: Call;
-  readonly brr_layout_network_members: Call;
-  readonly brr_layout_network_among: Call;
-  readonly brr_layout_kind: Call;
-  readonly brr_layout_lattice: Call;
-  readonly brr_layout_place: Call;
-  readonly brr_layout_unplace: Call;
-  readonly brr_layout_clear: Call;
-  readonly brr_layout_hold: Call;
-  readonly brr_layout_release: Call;
-  readonly brr_layout_snap: Call;
-  readonly brr_layout_snap_joins: Call;
-  readonly brr_layout_candidates: Call;
-  readonly brr_layout_solids_reset: Call;
-  readonly brr_layout_part_solid: Call;
-  readonly brr_layout_solids_cross: Call;
-  readonly brr_layout_roads_new: Call;
-  readonly brr_layout_roads_drop: Call;
-  readonly brr_layout_roads_surface: Call;
-  readonly brr_layout_roads_parts: Call;
-  readonly brr_layout_roads_surface_unload: Call;
-  readonly brr_layout_roads_street_sides: Call;
-  readonly brr_layout_roads_body: Call;
-  readonly brr_layout_roads_body_unload: Call;
-  readonly brr_layout_roads_cells: Call;
-  readonly brr_layout_roads_cells_unload: Call;
-  readonly brr_layout_roads_place: Call;
-  readonly brr_layout_roads_unplace: Call;
-  readonly brr_layout_roads_unplace_all: Call;
-  readonly brr_layout_roads_add: Call;
-  readonly brr_layout_roads_remove: Call;
-  readonly brr_layout_roads_clear: Call;
-  readonly brr_layout_roads_touch: Call;
-  readonly brr_layout_roads_report: Call;
-  readonly brr_layout_roads_view: Call;
-  readonly brr_layout_roads_view_drop: Call;
-  readonly brr_layout_roads_fit: Call;
-  readonly brr_layout_roads_clean: Call;
-  readonly brr_layout_roads_overlap: Call;
-  readonly brr_layout_roads_describe: Call;
-  readonly brr_layout_roads_snaps: Call;
-  readonly brr_layout_roads_resting: Call;
-  readonly brr_layout_roads_lift: Call;
-  readonly brr_layout_roads_refill: Call;
-  readonly brr_layout_check: Call;
-  readonly brr_layout_search_new: Call;
-  readonly brr_layout_search_drop: Call;
-  readonly brr_layout_search_aim: Call;
-  readonly brr_layout_search_advance: Call;
-}
-
-export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
-
-export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
-  "brr_layout_protocol",
-  "brr_layout_words",
-  "brr_layout_text",
-  "brr_layout_floats",
-  "brr_layout_detail",
-  "brr_layout_plugins",
-  "brr_layout_plugin_id",
-  "brr_layout_plugin_format",
-  "brr_layout_shapes",
-  "brr_layout_out",
-  "brr_layout_part_load",
-  "brr_layout_part_unload",
-  "brr_layout_place_part",
-  "brr_layout_unplace_part",
-  "brr_layout_propose",
-  "brr_layout_propose_held",
-  "brr_layout_count_held",
-  "brr_layout_tip_held",
-  "brr_layout_clearance_new",
-  "brr_layout_clearance_drop",
-  "brr_layout_clearance_count",
-  "brr_layout_clearance_truncate",
-  "brr_layout_clearance_add",
-  "brr_layout_track_studded_rest",
-  "brr_layout_track_kit_new",
-  "brr_layout_track_kit_drop",
-  "brr_layout_track_end_miss",
-  "brr_layout_track_fit_miss",
-  "brr_layout_track_ladder",
-  "brr_layout_closure_begin",
-  "brr_layout_closure_advance",
-  "brr_layout_closure_answer",
-  "brr_layout_closure_drop",
-  "brr_layout_out_floats",
-  "brr_layout_guideway_new",
-  "brr_layout_guideway_refused",
-  "brr_layout_guideway_drop",
-  "brr_layout_envelope_new",
-  "brr_layout_envelope_size",
-  "brr_layout_envelope_check",
-  "brr_layout_envelope_resume",
-  "brr_layout_envelope_outline",
-  "brr_layout_envelope_drop",
-  "brr_layout_solver_new",
-  "brr_layout_solver_reach",
-  "brr_layout_solver_load",
-  "brr_layout_solver_unload",
-  "brr_layout_solver_pin",
-  "brr_layout_solver_insert",
-  "brr_layout_solver_remove",
-  "brr_layout_solver_clear",
-  "brr_layout_solver_withdraw",
-  "brr_layout_solver_withdrawn",
-  "brr_layout_solver_restore",
-  "brr_layout_solver_revision",
-  "brr_layout_solver_votes",
-  "brr_layout_solver_mates",
-  "brr_layout_solver_joins",
-  "brr_layout_solver_seam",
-  "brr_layout_solver_propose",
-  "brr_layout_solver_rank",
-  "brr_layout_solver_propose_from",
-  "brr_layout_rest_new",
-  "brr_layout_rest_drop",
-  "brr_layout_rest_load",
-  "brr_layout_rest_unload",
-  "brr_layout_rest_insert",
-  "brr_layout_rest_remove",
-  "brr_layout_rest_clear",
-  "brr_layout_rest_query",
-  "brr_layout_rest_levels",
-  "brr_layout_support_set",
-  "brr_layout_support_remove",
-  "brr_layout_support_clear",
-  "brr_layout_support_holdees",
-  "brr_layout_support_settle",
-  "brr_layout_volumes_new",
-  "brr_layout_volumes_drop",
-  "brr_layout_volumes_load",
-  "brr_layout_volumes_unload",
-  "brr_layout_volumes_body",
-  "brr_layout_volumes_body_unload",
-  "brr_layout_volumes_item",
-  "brr_layout_volumes_add",
-  "brr_layout_volumes_remove",
-  "brr_layout_volumes_clear",
-  "brr_layout_volumes_withhold",
-  "brr_layout_volumes_resting_on",
-  "brr_layout_volumes_standing_cell",
-  "brr_layout_network_clear",
-  "brr_layout_network_insert",
-  "brr_layout_network_remove",
-  "brr_layout_network_remove_owner",
-  "brr_layout_network_hold",
-  "brr_layout_network_propose",
-  "brr_layout_network_count",
-  "brr_layout_network_mates",
-  "brr_layout_network_joins_part",
-  "brr_layout_network_open_ends",
-  "brr_layout_network_partner",
-  "brr_layout_network_point",
-  "brr_layout_network_joins",
-  "brr_layout_network_members",
-  "brr_layout_network_among",
-  "brr_layout_kind",
-  "brr_layout_lattice",
-  "brr_layout_place",
-  "brr_layout_unplace",
-  "brr_layout_clear",
-  "brr_layout_hold",
-  "brr_layout_release",
-  "brr_layout_snap",
-  "brr_layout_snap_joins",
-  "brr_layout_candidates",
-  "brr_layout_solids_reset",
-  "brr_layout_part_solid",
-  "brr_layout_solids_cross",
-  "brr_layout_roads_new",
-  "brr_layout_roads_drop",
-  "brr_layout_roads_surface",
-  "brr_layout_roads_parts",
-  "brr_layout_roads_surface_unload",
-  "brr_layout_roads_street_sides",
-  "brr_layout_roads_body",
-  "brr_layout_roads_body_unload",
-  "brr_layout_roads_cells",
-  "brr_layout_roads_cells_unload",
-  "brr_layout_roads_place",
-  "brr_layout_roads_unplace",
-  "brr_layout_roads_unplace_all",
-  "brr_layout_roads_add",
-  "brr_layout_roads_remove",
-  "brr_layout_roads_clear",
-  "brr_layout_roads_touch",
-  "brr_layout_roads_report",
-  "brr_layout_roads_view",
-  "brr_layout_roads_view_drop",
-  "brr_layout_roads_fit",
-  "brr_layout_roads_clean",
-  "brr_layout_roads_overlap",
-  "brr_layout_roads_describe",
-  "brr_layout_roads_snaps",
-  "brr_layout_roads_resting",
-  "brr_layout_roads_lift",
-  "brr_layout_roads_refill",
-  "brr_layout_check",
-  "brr_layout_search_new",
-  "brr_layout_search_drop",
-  "brr_layout_search_aim",
-  "brr_layout_search_advance",
-];
-
-type ExportedCall = (...args: number[]) => number;
-
-function isExportedMemory(value: unknown): value is { readonly buffer: ArrayBuffer } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "buffer" in value &&
-    value.buffer instanceof ArrayBuffer
-  );
-}
-
-function isExportedCall(value: unknown): value is ExportedCall {
-  return typeof value === "function";
-}
-
-export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): LayoutExports {
-  const memory = instance["memory"];
-  if (!isExportedMemory(memory))
-    throw new Error("module is not the brick-layout module (no memory)");
-  const take = (name: LayoutExportName): ExportedCall => {
-    const call = instance[name];
-    if (!isExportedCall(call))
-      throw new Error(`module is not the brick-layout module (no ${name})`);
-    return call;
-  };
-  const exports: LayoutExports = {
-    memory,
-    brr_layout_protocol: take("brr_layout_protocol"),
-    brr_layout_words: take("brr_layout_words"),
-    brr_layout_text: take("brr_layout_text"),
-    brr_layout_floats: take("brr_layout_floats"),
-    brr_layout_detail: take("brr_layout_detail"),
-    brr_layout_plugins: take("brr_layout_plugins"),
-    brr_layout_plugin_id: take("brr_layout_plugin_id"),
-    brr_layout_plugin_format: take("brr_layout_plugin_format"),
-    brr_layout_shapes: take("brr_layout_shapes"),
-    brr_layout_out: take("brr_layout_out"),
-    brr_layout_part_load: take("brr_layout_part_load"),
-    brr_layout_part_unload: take("brr_layout_part_unload"),
-    brr_layout_place_part: take("brr_layout_place_part"),
-    brr_layout_unplace_part: take("brr_layout_unplace_part"),
-    brr_layout_propose: take("brr_layout_propose"),
-    brr_layout_propose_held: take("brr_layout_propose_held"),
-    brr_layout_count_held: take("brr_layout_count_held"),
-    brr_layout_tip_held: take("brr_layout_tip_held"),
-    brr_layout_clearance_new: take("brr_layout_clearance_new"),
-    brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
-    brr_layout_clearance_count: take("brr_layout_clearance_count"),
-    brr_layout_clearance_truncate: take("brr_layout_clearance_truncate"),
-    brr_layout_clearance_add: take("brr_layout_clearance_add"),
-    brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
-    brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
-    brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
-    brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
-    brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
-    brr_layout_track_ladder: take("brr_layout_track_ladder"),
-    brr_layout_closure_begin: take("brr_layout_closure_begin"),
-    brr_layout_closure_advance: take("brr_layout_closure_advance"),
-    brr_layout_closure_answer: take("brr_layout_closure_answer"),
-    brr_layout_closure_drop: take("brr_layout_closure_drop"),
-    brr_layout_out_floats: take("brr_layout_out_floats"),
-    brr_layout_guideway_new: take("brr_layout_guideway_new"),
-    brr_layout_guideway_refused: take("brr_layout_guideway_refused"),
-    brr_layout_guideway_drop: take("brr_layout_guideway_drop"),
-    brr_layout_envelope_new: take("brr_layout_envelope_new"),
-    brr_layout_envelope_size: take("brr_layout_envelope_size"),
-    brr_layout_envelope_check: take("brr_layout_envelope_check"),
-    brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
-    brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
-    brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
-    brr_layout_volumes_new: take("brr_layout_volumes_new"),
-    brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
-    brr_layout_volumes_load: take("brr_layout_volumes_load"),
-    brr_layout_volumes_unload: take("brr_layout_volumes_unload"),
-    brr_layout_volumes_body: take("brr_layout_volumes_body"),
-    brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload"),
-    brr_layout_volumes_item: take("brr_layout_volumes_item"),
-    brr_layout_volumes_add: take("brr_layout_volumes_add"),
-    brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
-    brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
-    brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
-    brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
-    brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
-    brr_layout_solver_new: take("brr_layout_solver_new"),
-    brr_layout_solver_reach: take("brr_layout_solver_reach"),
-    brr_layout_solver_load: take("brr_layout_solver_load"),
-    brr_layout_solver_unload: take("brr_layout_solver_unload"),
-    brr_layout_solver_pin: take("brr_layout_solver_pin"),
-    brr_layout_solver_insert: take("brr_layout_solver_insert"),
-    brr_layout_solver_remove: take("brr_layout_solver_remove"),
-    brr_layout_solver_clear: take("brr_layout_solver_clear"),
-    brr_layout_solver_withdraw: take("brr_layout_solver_withdraw"),
-    brr_layout_solver_withdrawn: take("brr_layout_solver_withdrawn"),
-    brr_layout_solver_restore: take("brr_layout_solver_restore"),
-    brr_layout_solver_revision: take("brr_layout_solver_revision"),
-    brr_layout_solver_votes: take("brr_layout_solver_votes"),
-    brr_layout_solver_mates: take("brr_layout_solver_mates"),
-    brr_layout_solver_joins: take("brr_layout_solver_joins"),
-    brr_layout_solver_seam: take("brr_layout_solver_seam"),
-    brr_layout_solver_propose: take("brr_layout_solver_propose"),
-    brr_layout_solver_rank: take("brr_layout_solver_rank"),
-    brr_layout_solver_propose_from: take("brr_layout_solver_propose_from"),
-    brr_layout_rest_new: take("brr_layout_rest_new"),
-    brr_layout_rest_drop: take("brr_layout_rest_drop"),
-    brr_layout_rest_load: take("brr_layout_rest_load"),
-    brr_layout_rest_unload: take("brr_layout_rest_unload"),
-    brr_layout_rest_insert: take("brr_layout_rest_insert"),
-    brr_layout_rest_remove: take("brr_layout_rest_remove"),
-    brr_layout_rest_clear: take("brr_layout_rest_clear"),
-    brr_layout_rest_query: take("brr_layout_rest_query"),
-    brr_layout_rest_levels: take("brr_layout_rest_levels"),
-    brr_layout_support_set: take("brr_layout_support_set"),
-    brr_layout_support_remove: take("brr_layout_support_remove"),
-    brr_layout_support_clear: take("brr_layout_support_clear"),
-    brr_layout_support_holdees: take("brr_layout_support_holdees"),
-    brr_layout_support_settle: take("brr_layout_support_settle"),
-    brr_layout_network_clear: take("brr_layout_network_clear"),
-    brr_layout_network_insert: take("brr_layout_network_insert"),
-    brr_layout_network_remove: take("brr_layout_network_remove"),
-    brr_layout_network_remove_owner: take("brr_layout_network_remove_owner"),
-    brr_layout_network_hold: take("brr_layout_network_hold"),
-    brr_layout_network_propose: take("brr_layout_network_propose"),
-    brr_layout_network_count: take("brr_layout_network_count"),
-    brr_layout_network_mates: take("brr_layout_network_mates"),
-    brr_layout_network_joins_part: take("brr_layout_network_joins_part"),
-    brr_layout_network_open_ends: take("brr_layout_network_open_ends"),
-    brr_layout_network_partner: take("brr_layout_network_partner"),
-    brr_layout_network_point: take("brr_layout_network_point"),
-    brr_layout_network_joins: take("brr_layout_network_joins"),
-    brr_layout_network_members: take("brr_layout_network_members"),
-    brr_layout_network_among: take("brr_layout_network_among"),
-    brr_layout_kind: take("brr_layout_kind"),
-    brr_layout_lattice: take("brr_layout_lattice"),
-    brr_layout_place: take("brr_layout_place"),
-    brr_layout_unplace: take("brr_layout_unplace"),
-    brr_layout_clear: take("brr_layout_clear"),
-    brr_layout_hold: take("brr_layout_hold"),
-    brr_layout_release: take("brr_layout_release"),
-    brr_layout_snap: take("brr_layout_snap"),
-    brr_layout_snap_joins: take("brr_layout_snap_joins"),
-    brr_layout_candidates: take("brr_layout_candidates"),
-    brr_layout_solids_reset: take("brr_layout_solids_reset"),
-    brr_layout_part_solid: take("brr_layout_part_solid"),
-    brr_layout_solids_cross: take("brr_layout_solids_cross"),
-    brr_layout_roads_new: take("brr_layout_roads_new"),
-    brr_layout_roads_drop: take("brr_layout_roads_drop"),
-    brr_layout_roads_surface: take("brr_layout_roads_surface"),
-    brr_layout_roads_parts: take("brr_layout_roads_parts"),
-    brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload"),
-    brr_layout_roads_street_sides: take("brr_layout_roads_street_sides"),
-    brr_layout_roads_body: take("brr_layout_roads_body"),
-    brr_layout_roads_body_unload: take("brr_layout_roads_body_unload"),
-    brr_layout_roads_cells: take("brr_layout_roads_cells"),
-    brr_layout_roads_cells_unload: take("brr_layout_roads_cells_unload"),
-    brr_layout_roads_place: take("brr_layout_roads_place"),
-    brr_layout_roads_unplace: take("brr_layout_roads_unplace"),
-    brr_layout_roads_unplace_all: take("brr_layout_roads_unplace_all"),
-    brr_layout_roads_add: take("brr_layout_roads_add"),
-    brr_layout_roads_remove: take("brr_layout_roads_remove"),
-    brr_layout_roads_clear: take("brr_layout_roads_clear"),
-    brr_layout_roads_touch: take("brr_layout_roads_touch"),
-    brr_layout_roads_report: take("brr_layout_roads_report"),
-    brr_layout_roads_view: take("brr_layout_roads_view"),
-    brr_layout_roads_view_drop: take("brr_layout_roads_view_drop"),
-    brr_layout_roads_fit: take("brr_layout_roads_fit"),
-    brr_layout_roads_clean: take("brr_layout_roads_clean"),
-    brr_layout_roads_overlap: take("brr_layout_roads_overlap"),
-    brr_layout_roads_describe: take("brr_layout_roads_describe"),
-    brr_layout_roads_snaps: take("brr_layout_roads_snaps"),
-    brr_layout_roads_resting: take("brr_layout_roads_resting"),
-    brr_layout_roads_lift: take("brr_layout_roads_lift"),
-    brr_layout_roads_refill: take("brr_layout_roads_refill"),
-    brr_layout_check: take("brr_layout_check"),
-    brr_layout_search_new: take("brr_layout_search_new"),
-    brr_layout_search_drop: take("brr_layout_search_drop"),
-    brr_layout_search_aim: take("brr_layout_search_aim"),
-    brr_layout_search_advance: take("brr_layout_search_advance"),
-  };
-  return exports;
-}
 
 export interface LayoutPluginInfo {
   readonly id: string;
@@ -1378,6 +888,16 @@ export interface KernelProposals {
 
 const ALREADY_LOADED: PartLoad = { kind: "already-loaded" };
 
+export type SnapOverAim = Pick<
+  SnapAim,
+  "xSixteenths" | "zSixteenths" | "heightSixteenths" | "heading" | "anchor"
+>;
+
+export interface HeldBody {
+  readonly points: Float64Array;
+  readonly lengths: Uint32Array;
+}
+
 export interface SnapAim {
   xSixteenths: number;
   zSixteenths: number;
@@ -1532,6 +1052,13 @@ export class LayoutKernel {
     return this.proposals(completions);
   }
 
+  builtStudsUp(part: number): boolean | "unknown-part" {
+    const found = this.exports.brr_layout_built_studs_up(lowHalf(part), highHalf(part));
+    if (found === UNKNOWN_PART) return "unknown-part";
+    if (found < 0) throw this.failure(found);
+    return found === 1;
+  }
+
   tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
     const found = this.exports.brr_layout_tip_held(
       lowHalf(part),
@@ -1630,6 +1157,24 @@ export class LayoutKernel {
       aim.riseSixteenths,
       aim.targetPlacement,
       aim.target,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  trackSnapOver(aim: SnapOverAim, { points, lengths }: HeldBody): number {
+    const at = this.exports.brr_layout_floats(points.length) >>> FLOAT_SHIFT;
+    const floats = this.memoryFloats();
+    for (let f = 0; f < points.length; f++) floats[at + f] = points[f] ?? 0;
+    this.stageLeadingWords(lengths, lengths.length);
+    const count = this.exports.brr_layout_track_snap_over(
+      aim.xSixteenths,
+      aim.zSixteenths,
+      aim.heightSixteenths,
+      aim.heading,
+      aim.anchor,
+      lengths.length,
+      points.length,
     );
     if (count < 0) throw this.failure(count);
     return count;

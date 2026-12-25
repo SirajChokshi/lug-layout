@@ -1,4 +1,4 @@
-export const CHECK_PHASES = ["records", "end-faces", "moves", "seats"] as const;
+export const CHECK_PHASES = ["records", "end-faces", "moves", "seats", "pins"] as const;
 
 export type CheckPhase = (typeof CHECK_PHASES)[number];
 
@@ -6,13 +6,14 @@ export const ONLY_FLAG = "--only";
 const CHECK_FLAG = "--check";
 const PHASE_SEPARATOR = ",";
 const RECORDS_PHASE: CheckPhase = "records";
-const PHASES_READING_RECORDS: ReadonlyArray<CheckPhase> = ["seats"];
+const PHASES_READING_RECORDS: ReadonlyArray<CheckPhase> = ["seats", "pins"];
 
 const PHASE_BINARY: Readonly<Record<CheckPhase, string>> = {
   records: "library-connectors",
   "end-faces": "track-geometry",
   moves: "track-geometry",
   seats: "library-seats",
+  pins: "library-pins",
 };
 
 export interface PhaseRun {

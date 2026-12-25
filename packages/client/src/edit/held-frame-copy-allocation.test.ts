@@ -11,7 +11,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { AssembledFileText, BundleLod, ChosenFileText } from "@brr/schema/bundle";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -116,6 +116,12 @@ class RestCopyImporter implements IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
