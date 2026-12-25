@@ -141,6 +141,15 @@ export async function bundleClosure(
   return { files, connectivity: pins.files };
 }
 
+const NO_CONNECTIVITY: LdrawFiles = { read: async () => new Map() };
+
+export async function geometryClosure(
+  references: ReadonlyArray<string>,
+  library: LdrawFiles,
+): Promise<ReadonlyMap<string, Uint8Array>> {
+  return (await bundleClosure({ config: [], references }, library, NO_CONNECTIVITY)).files;
+}
+
 export async function auditClosure(
   seeds: ReadonlyArray<string>,
   vocabularySnaps: ReadonlyArray<string>,
