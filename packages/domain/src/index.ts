@@ -105,6 +105,7 @@ export {
   groupingChange,
   relabellingChange,
   ungroupingChange,
+  type AdoptedGroups,
   type GroupAction,
   type GroupMembers,
   type GroupRetag,
