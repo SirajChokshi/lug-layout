@@ -1122,6 +1122,14 @@ new RuleTester().run("engine-in-rust", engineInRust, {
       errors: [{ messageId: "selfModification" }],
     },
     {
+      ...at(PANEL, 'export const x = {}["__defineSetter__"]("k", () => 0);\n'),
+      errors: [{ messageId: "selfModification" }],
+    },
+    {
+      ...at(PANEL, "export const x = {}[`__defineGetter__`]('k', () => 0);\n"),
+      errors: [{ messageId: "selfModification" }],
+    },
+    {
       ...at(PANEL, "export const r = () => globalThis.Reflect.ownKeys({});\n"),
       errors: [{ messageId: "selfModification" }],
     },

@@ -54,7 +54,8 @@ export const REFLECTION_SELECTOR = "Identifier[name=/^(?:Object|Reflect|process)
 export const PROTOTYPE_GETTER_SELECTOR = "CallExpression[callee.property.name='getPrototypeOf']";
 export const GLOBAL_MEMBER_SELECTOR =
   "MemberExpression[object.type='Identifier'][property.name=/^(?:Object|Reflect|process)$/], MemberExpression[object.type='Identifier'][computed=true][property.value=/^(?:Object|Reflect|process)$/]";
-export const LEGACY_DEFINER_SELECTOR = "MemberExpression[property.name=/^__define[GS]etter__$/]";
+export const LEGACY_DEFINER_SELECTOR =
+  "MemberExpression[property.name=/^__define[GS]etter__$/], MemberExpression[computed=true]";
 
 function unwrapped(node: ESTree.Node): ESTree.Node {
   switch (node.type) {
