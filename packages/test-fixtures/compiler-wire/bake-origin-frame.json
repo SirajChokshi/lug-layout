@@ -7,11 +7,17 @@
       "footingCell": [104,32],
       "footingInstance": [72,32],
       "footprint": [0,32],
+      "partAims": [980,0],
       "partBoxes": [344,624],
       "partCell": [136,104],
       "partInstance": [240,104],
+      "partSurfaceIndices": [968,0],
+      "partSurfaceInstanceMatrix": [980,0],
+      "partSurfaceInstanceMesh": [968,12],
+      "partSurfaceMeshes": [968,0],
+      "partSurfaceVertices": [968,0],
       "unenclosed": [32,0],
-      "visibleBits": [968,4]
+      "visibleBits": [980,4]
     },
     "cover": {
       "cells": {"bottomY":0.0,"fieldStuds":[4,2],"origin":[-40.0,-20.0],"size":[5,2]},
