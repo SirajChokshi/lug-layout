@@ -13,6 +13,7 @@ import {
   type TextStyle,
 } from "./draw-list.ts";
 import { scaleText, studGridText } from "./drawing-scale.ts";
+import type { PageSize } from "./paper.ts";
 import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -184,7 +185,7 @@ export interface LegendEntry {
 export const PAPER_COMMENT_LINES = 4;
 const COMMENT_TITLE = "Notes, continued";
 const COMMENT_POINTER = `(more under "${COMMENT_TITLE}")`;
-const COMMENT_ON_FIRST_POINTER = `(more under "${COMMENT_TITLE}", with the first sheet)`;
+const COMMENT_ON_FIRST_POINTER = "(the rest is with the first sheet)";
 const SHOWN_PROBLEMS = 8;
 const NOTE_INDENT = "  ";
 const LEFT_OFF_TITLE = "Left off this sheet";
@@ -213,6 +214,15 @@ const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOff
       "no-clear-spot": "no clear spot where it's placed",
     },
   };
+
+export interface Legend extends Block {
+  readonly continued: Legend | null;
+}
+
+const UNBOUNDED: PageSize = {
+  widthMm: Number.POSITIVE_INFINITY,
+  heightMm: Number.POSITIVE_INFINITY,
+};
 
 export class SheetBlocks {
   private readonly titleStyle: TextStyle;
@@ -371,7 +381,11 @@ export class SheetBlocks {
     };
   }
 
-  legend(entries: ReadonlyArray<LegendEntry>, mostHeightMm = Number.POSITIVE_INFINITY): Block {
+  legend(
+    entries: ReadonlyArray<LegendEntry>,
+    most: PageSize = UNBOUNDED,
+    title = "Legend",
+  ): Legend {
     const { type } = this;
     const swatchWidth = type.mm(LEGEND_SWATCH_MM);
     const swatchHeight = type.mm(LEGEND_SWATCH_HEIGHT_MM);
@@ -380,28 +394,37 @@ export class SheetBlocks {
     const padding = type.mm(BLOCK_PADDING_MM);
     const rows = Math.min(
       entries.length,
-      Math.max(1, Math.floor((mostHeightMm - titleHeight - padding) / row)),
+      Math.max(1, Math.floor((most.heightMm - titleHeight - padding) / row)),
     );
-    const items: DrawItem[] = [text([0, type.textMm], "Legend", this.textBold)];
-    let width = this.typeface.widthMm("Legend", type.textMm);
-    let left = 0;
-    entries.forEach((entry, i) => {
-      if (i > 0 && i % rows === 0) left = width + type.mm(LEGEND_COLUMN_GAP_MM);
+    const items: DrawItem[] = [text([0, type.textMm], title, this.textBold)];
+    let width = this.typeface.widthMm(title, type.textMm);
+    let from = 0;
+    while (from < entries.length) {
+      const column = entries.slice(from, from + rows);
+      const left = from === 0 ? 0 : width + type.mm(LEGEND_COLUMN_GAP_MM);
       const labelX = left + swatchWidth + type.mm(LEGEND_LABEL_GAP_MM);
-      const top = titleHeight + (i % rows) * row + type.mm(1);
-      items.push(
-        group(
-          "legend-swatch",
-          entry.swatch({ x: left, y: top, width: swatchWidth, height: swatchHeight }),
-        ),
-        text([labelX, top + swatchHeight - type.mm(0.5)], entry.label, this.small, "legend"),
-      );
-      width = Math.max(width, labelX + this.typeface.widthMm(entry.label, type.smallMm));
-    });
+      const right =
+        labelX + Math.max(...column.map(({ label }) => this.typeface.widthMm(label, type.smallMm)));
+      if (from > 0 && right > most.widthMm) break;
+      column.forEach((entry, i) => {
+        const top = titleHeight + i * row + type.mm(1);
+        items.push(
+          group(
+            "legend-swatch",
+            entry.swatch({ x: left, y: top, width: swatchWidth, height: swatchHeight }),
+          ),
+          text([labelX, top + swatchHeight - type.mm(0.5)], entry.label, this.small, "legend"),
+        );
+      });
+      width = Math.max(width, right);
+      from += column.length;
+    }
+    const rest = entries.slice(from);
     return {
       width,
       height: titleHeight + rows * row + padding,
       items,
+      continued: rest.length === 0 ? null : this.legend(rest, most, "Legend, continued"),
     };
   }
 
