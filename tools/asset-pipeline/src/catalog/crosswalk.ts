@@ -16,6 +16,7 @@ const OBSOLETE_PREFIX = "~";
 const OBSOLETE_TITLE_SUFFIX = /\s*\(Obsolete\)\s*$/u;
 const OBSOLETE_CATEGORY = "Obsolete";
 const LEADING_NUMBER = /^\d+/u;
+const MOULD_DETAIL = / with(?:out)? .*$/u;
 const VARIANT_LETTER = /^[a-z]$/u;
 const MIN_AGREEING_VARIANTS = 2;
 const BRICKLINK_KEYWORD = "BrickLink";
@@ -111,6 +112,15 @@ function replacementTitle(title: string): string {
 function replacementKey(id: string, title: string): string | undefined {
   const number = LEADING_NUMBER.exec(id)?.[0];
   return number === undefined ? undefined : `${number}\u0000${replacementTitle(title)}`;
+}
+
+function withoutVariantLetter(id: string): string {
+  return VARIANT_LETTER.test(id.slice(-1)) ? id.slice(0, -1) : id;
+}
+
+function describesSameShape(obsoleteTitle: string, currentTitle: string): boolean {
+  const shape = replacementTitle(obsoleteTitle).replace(MOULD_DETAIL, "");
+  return `${replacementTitle(currentTitle)} `.startsWith(`${shape} `);
 }
 
 const SHOP_KEYWORDS = [REBRICKABLE_KEYWORD, BRICKLINK_KEYWORD] as const;
@@ -376,15 +386,38 @@ class PartResolver {
   private resolveFile(id: string): CrosswalkPart {
     const direct = this.resolveDirect(id);
     if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
-    return this.fromReplacement(id) ?? this.fromAgreeingVariants(id) ?? direct;
+    return (
+      this.fromReplacement(id, this.sameTitleReplacement(id)) ??
+      this.fromReplacement(id, this.sameNumberReplacement(id)) ??
+      this.fromAgreeingVariants(id) ??
+      direct
+    );
   }
 
-  private fromReplacement(id: string): CrosswalkPart | null {
+  private sameTitleReplacement(id: string): string | undefined {
     const facts = this.inputs.ldrawParts.get(id);
     const key = facts === undefined ? undefined : replacementKey(id, facts.title);
     const candidates = key === undefined ? [] : (this.replacementsByTitle.get(key) ?? []);
-    const [replacement] = candidates;
-    if (candidates.length !== 1 || replacement === undefined) return null;
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  private sameNumberReplacement(id: string): string | undefined {
+    const title = this.inputs.ldrawParts.get(id)?.title ?? "";
+    const number = withoutVariantLetter(id);
+    const sold = sortedUnique(this.variantsByName.get(number) ?? []).flatMap((variant) => {
+      const { rebrickable } = this.resolveDirect(variant);
+      return rebrickable === null ? [] : [{ variant, rebrickable }];
+    });
+    const agree = sold.every(
+      ({ variant, rebrickable }) =>
+        rebrickable === number &&
+        describesSameShape(title, this.inputs.ldrawParts.get(variant)?.title ?? ""),
+    );
+    return agree ? sold[0]?.variant : undefined;
+  }
+
+  private fromReplacement(id: string, replacement: string | undefined): CrosswalkPart | null {
+    if (replacement === undefined) return null;
     const { rebrickable, bricklink } = this.resolveDirect(replacement);
     if (rebrickable === null && bricklink === null) return null;
     const rejections = new AssemblyRejections(id, this.assemblyIds);

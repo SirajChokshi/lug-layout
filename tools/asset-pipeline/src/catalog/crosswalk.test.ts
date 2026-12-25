@@ -32,6 +32,9 @@ const inputs: CrosswalkInputs = {
     { r: "3815", b: ["970"], l: ["3815b"] },
     { r: "2454a", b: ["2454"], l: ["2454a"] },
     { r: "2454b", b: ["2454"], l: ["2454b"] },
+    { r: "3660", b: ["3660"], l: ["3660b", "3660c"] },
+    { r: "3660a", b: ["3660old"], l: ["3660e"] },
+    { r: "80394", b: ["80394"], l: ["80394a"] },
   ],
   apiColors: [
     {
@@ -137,6 +140,11 @@ const inputs: CrosswalkInputs = {
     ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
     ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
     ["2454b", facts("Brick  1 x  2 x  5 with Blocked Open Studs", "BrickLink 2454")],
+    ["3660", facts("~Moved to 3660a")],
+    ["3660a", facts("~Slope Brick 45  2 x  2 Inverted without Inner Stopper Ring (Obsolete)")],
+    ["3660b", facts("Slope Brick 45  2 x  2 Inverted with Flat Bottom Pin")],
+    ["80394", facts("~_Container Box  2 x  2 x  2 Door with Fire Logo Pattern White (Obsolete)")],
+    ["80394a", facts("Cockpit  6 x  4 x  4.667")],
     ["6190", facts("~Bar  1 x  3 (Obsolete)")],
     ["6190a", facts("Bar  1 x  3 Round", "BrickLink 6190")],
     ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
@@ -296,6 +304,19 @@ describe("crosswalk derivation", () => {
   it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {
     expect(crosswalk.parts["ldraw:3741"]).toBeUndefined();
     expect(crosswalk.parts["ldraw:4343"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file, and a file moved to it, the Rebrickable part of their number when a current variant of the same shape is that part, and never when the number now names another shape", () => {
+    expect(
+      ["3660", "3660a", "80394"].map((id) => {
+        const part = crosswalk.parts[`ldraw:${id}`];
+        return [part?.rebrickable, part?.bricklink];
+      }),
+    ).toEqual([
+      ["3660", "3660"],
+      ["3660", "3660"],
+      [undefined, undefined],
+    ]);
   });
 
   it("gives an obsolete file only the BrickLink id its variants' own keywords all name, with their Rebrickable ids as alternatives", () => {
