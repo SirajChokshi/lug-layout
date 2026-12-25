@@ -86,6 +86,7 @@ import {
   type KitPart,
   type ModelMeets,
   type LowClearance,
+  type LaidTrackPose,
   type PlacedTrackPiece,
   type PlayTrack,
   type TrackBlock,
@@ -266,6 +267,7 @@ export interface ITrackWorld extends PlanTrackSource {
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
   adoptRestored(): void;
   records(): TrackRecordV2[];
+  laidPoses(): ReadonlyArray<LaidTrackPose>;
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
   closedCircuits(): number;
@@ -1076,6 +1078,10 @@ export class TrackWorld implements ITrackWorld {
     return this.track?.records() ?? [];
   }
 
+  laidPoses(): ReadonlyArray<LaidTrackPose> {
+    return this.track?.laidPoses() ?? [];
+  }
+
   routes(): ReadonlyArray<TrackRouteView> {
     return this.track?.routes() ?? [];
   }
@@ -1201,6 +1207,7 @@ export class TrackWorld implements ITrackWorld {
     band: readonly [number, number],
   ): TrackClearance {
     const clearance = new TrackClearance();
+    track.serveClearances(clearance);
     const rects = solidRectsIn(models, band, (model) => this.carriedParts(model.placeable));
     for (let r = 0; r < rects.length; r += OBSTACLE_RECT_FLOATS) {
       clearance.addRect(rects[r] ?? 0, rects[r + 1] ?? 0, rects[r + 2] ?? 0, rects[r + 3] ?? 0);
