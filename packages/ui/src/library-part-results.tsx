@@ -3,12 +3,14 @@ import {
   libraryPartItem,
   UNSEATED_REASON,
   type ILibraryPartPlacer,
+  type IPaletteDrag,
   type LibraryPartHit,
   type LibraryPartShelf,
   type LibraryPlacementView,
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { pickDragProps } from "./palette-drag.ts";
 
 const SWATCHES_SHOWN = 16;
 const SHELF_ROWS_SHOWN = 30;
@@ -70,6 +72,7 @@ function usePrepareOnHover(
 export function LibraryPartRow({
   hit,
   placer,
+  drag,
   placement,
   preferredColor,
   held,
@@ -78,6 +81,7 @@ export function LibraryPartRow({
 }: {
   readonly hit: Pick<LibraryPartHit, "part" | "colors">;
   readonly placer: ILibraryPartPlacer;
+  readonly drag: IPaletteDrag;
   readonly placement: LibraryPlacementView;
   readonly preferredColor: number | null;
   readonly held: string | null;
@@ -97,6 +101,8 @@ export function LibraryPartRow({
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
+  const dragged = (color: HitColor | undefined) =>
+    color && !readOnly ? pickDragProps(drag, part.id, () => placer.place(part, color)) : {};
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
@@ -120,6 +126,7 @@ export function LibraryPartRow({
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}
+        {...dragged(chosen)}
       >
         <span className="palette-result-title">
           <span className="palette-number">{part.id}</span>
@@ -153,6 +160,7 @@ export function LibraryPartRow({
             disabled={readOnly || busy}
             onClick={() => place(color)}
             {...(readOnly ? {} : prepare(color))}
+            {...dragged(color)}
           />
         ))}
         {hit.colors.length > shown.length && (
@@ -181,6 +189,7 @@ export function LibraryPartRow({
 
 interface ShelfProps {
   readonly placer: ILibraryPartPlacer;
+  readonly drag: IPaletteDrag;
   readonly placement: LibraryPlacementView;
   readonly preferredColor: number | null;
   readonly held: string | null;
@@ -225,12 +234,14 @@ function PartShelf({ shelf, ...props }: ShelfProps & { readonly shelf: LibraryPa
 export function PartShelves({
   library,
   placer,
+  drag,
   preferredColor,
   held,
   readOnly,
 }: {
   readonly library: LibrarySearchView;
   readonly placer: ILibraryPartPlacer;
+  readonly drag: IPaletteDrag;
   readonly preferredColor: number | null;
   readonly held: string | null;
   readonly readOnly: boolean;
@@ -269,6 +280,7 @@ export function PartShelves({
           key={shelf.group ?? ""}
           shelf={shelf}
           placer={placer}
+          drag={drag}
           placement={placement}
           preferredColor={preferredColor}
           held={held}
