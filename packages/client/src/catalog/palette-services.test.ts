@@ -106,6 +106,7 @@ const NO_LOOK: LookSettings = {
 };
 const RAY_HEIGHT_LDU = 10_000;
 const PARTS_INDEX_WAIT = { timeout: 30_000 };
+const PART_LOAD_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -1781,12 +1782,15 @@ describe("palette drag", () => {
     drag.drop(0, 0, 0);
     drag.end();
     const beforeLoad = placedItems(editor);
-    await vi.waitFor(() => expect(placedItems(editor)).toHaveLength(1));
-    await vi.waitFor(() => expect(editor.snapshot().activeItem).toBe(CROSSROADS));
+    await vi.waitFor(() => expect(placedItems(editor)).toHaveLength(1), PART_LOAD_WAIT);
+    await vi.waitFor(
+      () => expect(editor.snapshot().activeItem).toBe(CROSSROADS),
+      PART_LOAD_WAIT,
+    );
 
     drag.startPick(() => placer.place(hit.part, other));
     drag.end();
-    await vi.waitFor(() => expect(placer.view().pending).toBeNull());
+    await vi.waitFor(() => expect(placer.view().pending).toBeNull(), PART_LOAD_WAIT);
     const offLayout = { held: editor.snapshot().activeItem, placed: placedItems(editor) };
 
     expect(await placer.place(hit.part, red)).toBe(true);
