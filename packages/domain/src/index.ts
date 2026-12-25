@@ -130,6 +130,9 @@ export {
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
 export {
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
