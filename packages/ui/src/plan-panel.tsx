@@ -1,5 +1,6 @@
 import {
   fillGridText,
+  freeFloorSpot,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -999,7 +1000,11 @@ function VenueEditors({
         title="Obstacles"
         noun="Obstacle"
         nouns="obstacles"
-        newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
+        newItem={(name) => ({
+          name,
+          rect: freeFloorSpot(plan, DEFAULT_OBSTACLE) ?? DEFAULT_OBSTACLE,
+          kind: UNSTATED_OBSTACLE_KIND,
+        })}
         choice={{
           label: "Kind",
           options: OBSTACLE_KINDS,

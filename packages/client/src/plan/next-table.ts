@@ -1,6 +1,7 @@
 import {
   floorRects,
   isMarker,
+  mmRectFromWorld,
   mmRectInWorld,
   rectContains,
   rectsOverlap,
@@ -37,6 +38,21 @@ function* gridSpots(floors: ReadonlyArray<LduRect>, size: TableSize): Generator<
       }
     }
   }
+}
+
+export function freeFloorSpot(
+  region: PlanRegion,
+  sizeMm: Pick<MmRect, "width" | "depth">,
+): MmRect | null {
+  const { tables, obstacles, aisles } = region.footprint;
+  const taken = [...tables, ...aisles, ...obstacles].map((item) =>
+    mmRectInWorld(region, item.rect),
+  );
+  const size = { width: lduFromMm(sizeMm.width), depth: lduFromMm(sizeMm.depth) };
+  for (const spot of gridSpots(floorRects(region), size)) {
+    if (!taken.some((other) => rectsOverlap(other, spot))) return mmRectFromWorld(region, spot);
+  }
+  return null;
 }
 
 export function nextTableRect(
