@@ -82,6 +82,7 @@ export interface IModelImporter {
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  compilerIdentity?(): Promise<string | null>;
   prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
 }
@@ -261,6 +262,10 @@ export class WorkerModelImporter implements IModelImporter {
     const { fileName: _, ...job } = await this.job("", lod);
     const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
     await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return this.workers.compilerIdentity();
   }
 
   private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
