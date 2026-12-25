@@ -38,11 +38,12 @@ it(
     const solver = container.get(CONNECTION_SOLVER);
     const placeable = await catalog.load(catalog.itemRefId(OFFICIAL_BRICK) ?? -1);
     const { tables: parts } = await container.get(CONNECTOR_TABLES).load(placeable);
-    const boxes = partBoxes(placeable.partBoxes);
     const brickModel = (): ModelConnectors => search.model(parts, placeable.partTransforms, []);
+    const first = brickModel();
+    const boxes = partBoxes(placeable.partBoxes, solver.engine.kernel);
     const brick = {
-      model: brickModel(),
-      volumes: FrozenVolumes.ofPlaceable(placeable),
+      model: first,
+      volumes: FrozenVolumes.ofPlaceable(placeable, solver.engine.kernel),
       boxes,
       technic: FrozenTechnic.ofParts(
         catalog.parts().map((part) => part.technic),
@@ -50,6 +51,7 @@ it(
         boxes,
       ),
       studs: StudSolids.of({
+        kernel: solver.engine.kernel,
         instances: NO_INSTANCES,
         parts: [],
         tables: [],

@@ -311,6 +311,7 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
+  MODEL_TABLES,
   TRACK_END_FINDER,
   CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
@@ -326,6 +327,7 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
+import type { IModelTables } from "../layout/model-tables.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
@@ -4905,6 +4907,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(HOLE_PINS) private readonly holePins: IHolePins,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(MODEL_TABLES) private readonly modelTables: Pick<IModelTables, "prebuilt">,
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -4920,7 +4923,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
-    this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
+    this.placed = new PlacedChunks(backend, plan, this.carriedTrack, null, modelTables.prebuilt);
     this.placed.listen(this.kernelRoads);
     this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
@@ -5437,6 +5440,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshTrains();
     kernel.mirror(this.mating.shapes);
     this.flushSlanted(kernel);
+    this.placed.useLayoutKernel(kernel);
+    this.heldPlan.useLayoutKernel(kernel);
+    this.heldGroupPlan.useLayoutKernel(kernel);
     return true;
   }
 
@@ -5657,9 +5663,13 @@ export class Editor implements IEditor, IEditedWorld {
           announced ? checking : null,
         );
         if (announced) void this.reportRealElements(outcome.pending);
-        const landed = outcome.checked.then((checked) =>
-          this.studsChecked(outcome.pending, checked),
-        );
+        const landed = outcome.checked.then(async (checked) => {
+          try {
+            if (checked.kind === "checked") await this.trackWorld.loadModelTrack(checked.placeable);
+          } finally {
+            this.studsChecked(outcome.pending, checked);
+          }
+        });
         const skips = outcome.checked.then(checkedSkips);
         this.studsLanding.set(outcome.item.id, landed);
         this.pendingChecks.set(outcome.item.id, { announced, skips });
@@ -19311,7 +19321,7 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.connectorTables.loaded(placeable);
       if (!tables) throw new Error(`${placeable.id} has no connector tables loaded yet`);
       const parts = this.catalog.parts();
-      const boxes = partBoxes(placeable.partBoxes);
+      const boxes = partBoxes(placeable.partBoxes, this.layoutKernel.kernel);
       const track = this.trackWorld.modelTrack(placeable);
       const model = this.search.model(
         tables.tables,
@@ -19330,6 +19340,8 @@ export class Editor implements IEditor, IEditedWorld {
           boxes,
         ),
         studs: StudSolids.of({
+          prebuilt: this.modelTables.prebuilt.of(placeable)?.studs,
+          kernel: this.layoutKernel.kernel,
           instances: placeable.partTransforms,
           parts,
           tables: tables.tables,
@@ -19359,7 +19371,10 @@ export class Editor implements IEditor, IEditedWorld {
   private volumesOf(placeable: Placeable): FrozenVolumes {
     let volumes = this.frozenVolumes.get(placeable.id);
     if (!volumes) {
-      volumes = FrozenVolumes.ofPlaceable(placeable);
+      volumes = FrozenVolumes.ofPlaceable(
+        placeable,
+        this.modelTables.prebuilt.of(placeable)?.volumes ?? this.layoutKernel.kernel,
+      );
       this.frozenVolumes.set(placeable.id, volumes);
     }
     return volumes;
@@ -20044,6 +20059,13 @@ export class Editor implements IEditor, IEditedWorld {
     return target;
   }
 
+  private keepModelTablesOfWorld(): void {
+    const ids = new Set(this.placed.models().map((model) => model.placeable.id));
+    if (this.active) ids.add(this.active.id);
+    this.modelTables.prebuilt.keepOnly(ids);
+    this.trackWorld.keepStagedTracksOf(ids);
+  }
+
   onWorldClosed(listener: () => void): void {
     this.worldClosedListeners.push(listener);
   }
@@ -20096,6 +20118,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
+    this.keepModelTablesOfWorld();
     this.syncLaidTrack();
     this.bridgedPieces.clear();
     this.syncedSeatPieces = null;

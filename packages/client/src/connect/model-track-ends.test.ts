@@ -401,7 +401,7 @@ describe("modelTrackEnds", () => {
     expect(ends.uncertified).toEqual([{ partId: CURVE_PART, reason: "noAnchor" }]);
   });
 
-  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses", () => {
+  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses, in a window that holds its true origin", () => {
     const circle = turnedCircle();
     const ends = modelTrackEnds(
       kernel,
@@ -426,6 +426,13 @@ describe("modelTrackEnds", () => {
     const rootStuds = zeta16ToStuds(root.position);
     expect(Math.abs(run.originStuds.x - rootStuds.x)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
     expect(Math.abs(run.originStuds.z - rootStuds.z)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
+    const { lowX, highX, lowZ, highZ } = run.originStuds;
+    expect([
+      lowX <= rootStuds.x,
+      rootStuds.x <= highX,
+      lowZ <= rootStuds.z,
+      rootStuds.z <= highZ,
+    ]).toEqual([true, true, true, true]);
     const drawing = inRunFrames(ends);
     expect([drawing.joinedPairs(), drawing.openEnds().length]).toEqual([CIRCLE_CURVES, 0]);
   });

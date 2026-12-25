@@ -13,12 +13,13 @@ const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 export const BARE_MATING = new SnapMating(new SnapShapes());
 
 export function bareBody(volumes: CellVolumes): SearchBody {
-  const boxes = partBoxes([]);
+  const boxes = partBoxes([], tableKernel);
   return {
     volumes,
     boxes,
     technic: FrozenTechnic.ofParts([], NO_INSTANCES, boxes),
     studs: StudSolids.of({
+      kernel: tableKernel,
       instances: NO_INSTANCES,
       parts: [],
       tables: [],

@@ -7,7 +7,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
+import {
+  CONNECTION_SOLVER,
+  CONNECTOR_TABLES,
+  PLACEABLE_CATALOG,
+  PLACEMENT_SEARCH,
+} from "../tokens.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
 import { partBoxes } from "./part-boxes.ts";
 import { FrozenVolumes } from "./placeable-volumes.ts";
@@ -54,11 +59,11 @@ async function liftScene() {
   const piece = async (item: string) => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
-    const boxes = partBoxes(placeable.partBoxes);
     const model = search.model(parts, placeable.partTransforms, []);
+    const boxes = partBoxes(placeable.partBoxes, container.get(CONNECTION_SOLVER).engine.kernel);
     return {
       model,
-      volumes: FrozenVolumes.ofPlaceable(placeable),
+      volumes: FrozenVolumes.ofPlaceable(placeable, container.get(CONNECTION_SOLVER).engine.kernel),
       boxes,
       technic: FrozenTechnic.ofParts(
         catalog.parts().map((part) => part.technic),
@@ -66,6 +71,7 @@ async function liftScene() {
         boxes,
       ),
       studs: StudSolids.of({
+        kernel: container.get(CONNECTION_SOLVER).engine.kernel,
         instances: NO_INSTANCES,
         parts: [],
         tables: [],

@@ -100,6 +100,7 @@ import {
   type TrackNetworkIndex,
   worldPlacements,
   LAYOUT_IMPORTS,
+  MODEL_TRACK,
   LAYOUT_PROTOCOL,
   LayoutKernel,
   TRACK_SEGMENT,
@@ -275,6 +276,7 @@ import {
   LAYER_SERVICE,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
+  MODEL_TABLES,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   PLAN_TRACK_HEIGHTS,
@@ -3177,6 +3179,33 @@ async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array):
   if (!item) throw new Error(`${name} didn't import`);
   return item;
 }
+
+it("drops a model's worker-built tables when a world closes with the model neither placed nor held", async () => {
+  const { editor, container } = await startImportingEditor();
+  const prebuilt = container.get(MODEL_TABLES).prebuilt;
+  const sign = await importUserFile(
+    editor,
+    "my-two-plates.ldr",
+    usersBricks("my-two-plates.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 2 80 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  const bed = await importUserFile(
+    editor,
+    "my-plate-and-brick.ldr",
+    usersBricks("my-plate-and-brick.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  expect(prebuilt.of({ id: sign })).toBeDefined();
+  expect(prebuilt.of({ id: bed })).toBeDefined();
+
+  expect(await editor.newWorld("Second")).toBe(true);
+  expect(prebuilt.of({ id: sign })).toBeUndefined();
+  expect(prebuilt.of({ id: bed })).toBeUndefined();
+}, 120_000);
 
 const GLOW_IN_DARK_OPAQUE = 21;
 const TRANS_DARK_PINK = 37;
@@ -20551,6 +20580,128 @@ it.each<CheckLanding>(["hovered before", "placed before", "dragged when"])(
   240_000,
 );
 
+const MY_TWIN_LINE_YARD = new URL(
+  "../../../import/test-data/my-twin-line-yard.ldr",
+  import.meta.url,
+);
+
+function trackShape(ends: ReturnType<ITrackWorld["modelTrack"]>) {
+  return ends && { pieces: ends.pieces.length, openEnds: ends.openEnds.length };
+}
+
+async function heldThroughItsCheck(file: URL, name: string) {
+  const importer = new GatedModelImporter();
+  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      captured.network = bound.get(TRACK_NETWORK);
+    },
+  );
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (!kernel) throw new Error("the editor loaded no layout module");
+  let inTable = 0;
+  let builtOnMainThread = 0;
+  const table = kernel.modelTable.bind(kernel);
+  const call = kernel.modelCall.bind(kernel);
+  kernel.modelTable = (staged) => {
+    inTable++;
+    try {
+      return table(staged);
+    } finally {
+      inTable--;
+    }
+  };
+  kernel.modelCall = (op, a, b, c) => {
+    if (op === MODEL_TRACK && inTable === 0) builtOnMainThread++;
+    return call(op, a, b, c);
+  };
+  const world = container.get(TRACK_WORLD);
+  let landed = false;
+  const handedOutAfterLanding: Array<ReturnType<ITrackWorld["modelTrack"]>> = [];
+  const modelTrack = world.modelTrack.bind(world);
+  world.modelTrack = (placeable) => {
+    const ends = modelTrack(placeable);
+    if (landed && placeable.id === item) handedOutAfterLanding.push(ends);
+    return ends;
+  };
+  const text = await readFile(file, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText(name, text));
+  await editor.importModelFile({ name, bytes: new TextEncoder().encode(text) });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const modelOf = () => {
+    const found = container
+      .get(PLACEABLE_CATALOG)
+      .placeables()
+      .find((placeable) => placeable?.id === item);
+    if (!found) throw new Error(`${name} left the catalog`);
+    return found;
+  };
+  await chosen(editor, item);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const pending = modelOf();
+  const pendingEnds = modelTrack(pending);
+  const during = editor.snapshot().modelImport?.status;
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  landed = true;
+  backend.aim(STUD, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const checked = modelOf();
+  const checkedEnds = modelTrack(checked);
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const network = captured.network;
+  if (!network) throw new Error("the editor has no track network");
+  return {
+    during,
+    swapped: checked !== pending,
+    pendingEnds,
+    checkedEnds,
+    handedOutAfterLanding,
+    builtOnMainThread,
+    open: network.openEnds().length,
+    joins: network.joins(),
+  };
+}
+
+it.each([
+  ["my-metal-railed-oval.mpd", MY_METAL_RAILED_OVAL],
+  ["my-twin-line-yard.ldr", MY_TWIN_LINE_YARD],
+])(
+  "builds the track ends of %s, held while its stud check lands, only in table runs, never on the main thread",
+  async (name, file) => {
+    const { during, swapped, checkedEnds, builtOnMainThread } = await heldThroughItsCheck(
+      file,
+      name,
+    );
+
+    expect({ during, swapped }).toEqual({ during: "checking", swapped: true });
+    expect(checkedEnds?.pieces.length).toBeGreaterThan(0);
+    expect(builtOnMainThread).toBe(0);
+  },
+  240_000,
+);
+
+it("swaps a held user's oval of custom 9V straights to its checked track ends once its stud check lands, never showing the pending ends again, and joins with the checked ends", async () => {
+  const landed = await heldThroughItsCheck(MY_METAL_RAILED_OVAL, "my-metal-railed-oval.mpd");
+  const { pendingEnds, checkedEnds, handedOutAfterLanding } = landed;
+  expect(trackShape(pendingEnds)).toEqual({ pieces: 16, openEnds: 4 });
+  expect(trackShape(checkedEnds)).toEqual({ pieces: 20, openEnds: 0 });
+  expect(handedOutAfterLanding.length).toBeGreaterThan(0);
+  expect(new Set(handedOutAfterLanding.map((ends) => JSON.stringify(trackShape(ends))))).toEqual(
+    new Set([JSON.stringify(trackShape(checkedEnds))]),
+  );
+  expect({ open: landed.open, joins: landed.joins }).toEqual({ open: 0, joins: 20 });
+}, 240_000);
+
 it("counts a kept, unplaced import once across a fill drag of several copies while its reopen stud check is still running, keeping the count through undo and redo", async () => {
   const repository = new MemoryRepository();
   const first = await pierEditor(repository);
@@ -24160,10 +24311,10 @@ async function heldSearchInputs(container: Container, item: string) {
   const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
   const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
   const parts = catalog.parts();
-  const boxes = partBoxes(placeable.partBoxes);
+  const boxes = partBoxes(placeable.partBoxes, container.get(CONNECTION_SOLVER).engine.kernel);
   return {
     model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
+    volumes: FrozenVolumes.ofPlaceable(placeable, container.get(CONNECTION_SOLVER).engine.kernel),
     boxes,
     technic: FrozenTechnic.ofParts(
       parts.map((part) => part.technic),
@@ -24171,6 +24322,7 @@ async function heldSearchInputs(container: Container, item: string) {
       boxes,
     ),
     studs: StudSolids.of({
+      kernel: container.get(CONNECTION_SOLVER).engine.kernel,
       instances: placeable.partTransforms,
       parts,
       tables: loaded.tables,
@@ -38740,6 +38892,7 @@ it("gives a user's MILS module whose track reaches past its baseplate the same v
   const held = new HeldPlanCheck(
     (model, at) => trackWorld.carriedTrackAt(model, at),
     (model) => trackWorld.carriedInstances(model),
+    container.get(CONNECTION_SOLVER).engine.kernel,
   );
 
   expect({
