@@ -73,6 +73,9 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
   expect(module.status, module.text).toBe("placeable");
   await editor.placeAt(module.item, { x: 480, z: 480 });
   await editor.placeAt(module.item, { x: 1120, z: 480 });
+  await expect
+    .poll(async () => (await editor.footprints()).filter(({ ref }) => ref === module.item).length)
+    .toBe(2);
   await editor.escape();
   const chained = await editor.planRows();
   await shot(page, "mils-chain-open-ends");
