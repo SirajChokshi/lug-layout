@@ -1,7 +1,6 @@
 import { simTrackFromGraph } from "@brr/domain";
 import type { SimLoad, SimLoaded } from "./protocol.ts";
 import type { SimScenario, SimSession, SimSessionFactory } from "./sim-session.ts";
-import { SIM_TICK_HZ } from "./simulation.ts";
 
 export interface LoadedSession {
   readonly session: SimSession;
@@ -21,11 +20,6 @@ export function loadSession(createSession: SimSessionFactory, load: SimLoad): Lo
   const session = createSession(scenario);
   return {
     session,
-    loaded: {
-      layout: session.layout,
-      tickHz: SIM_TICK_HZ,
-      maxEndResidualLdu: built.maxEndResidualLdu,
-      maxEndHeadingResidualRadians: built.maxEndHeadingResidualRadians,
-    },
+    loaded: { layout: session.layout },
   };
 }
