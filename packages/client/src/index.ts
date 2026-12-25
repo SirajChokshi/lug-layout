@@ -16,6 +16,7 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
+export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
@@ -386,6 +387,7 @@ export {
   OWNED_PARTS,
   CATALOG_SEARCH,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   IMPORT_WORKER_POOL,

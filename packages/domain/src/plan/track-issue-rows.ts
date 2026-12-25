@@ -397,6 +397,7 @@ export function trackIssue(
           rows.headingOffset[issue] ?? NO_HEADING_OFFSET,
         ),
         ...fit,
+        end: endPoint(rows, issue),
       };
     case TRACK_UNVERIFIED:
       return {

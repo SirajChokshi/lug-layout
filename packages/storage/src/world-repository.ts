@@ -52,11 +52,11 @@ import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
 
 export const WORLD_INDEX_DATABASE = "brr-worlds";
-const WORLD_DATABASE_PREFIX = "brr-world-";
+export const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
-const KIT_DATABASE = "brr-kits";
-const DELETED_WORLDS_DATABASE = "brr-deleted-worlds";
+export const KIT_DATABASE = "brr-kits";
+export const DELETED_WORLDS_DATABASE = "brr-deleted-worlds";
 const DELETED_WORLDS_STORE = "deleted";
 export const IMPORT_STORE = "files";
 const IMPORT_NAME_INDEX = "name";
