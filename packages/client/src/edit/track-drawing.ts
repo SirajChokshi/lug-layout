@@ -143,6 +143,12 @@ import {
   type RunHeights,
   KernelClearClosure,
   type LayoutKernel,
+  type KernelPlanOutline,
+  PLAN_ASK_FINDINGS,
+  PLAN_MEETS_TABLE,
+  PLAN_PIECE_FLOATS,
+  PLAN_PIECE_WORDS,
+  writeNetworkPose,
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
@@ -492,6 +498,15 @@ const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const PIECE_BOX_FLOATS = 6;
 const MAX_Y_IN_BOX = 4;
 const PLAN_POINT_FLOATS = 2;
+const PLAN_BOX_X_ALONG = 0;
+const PLAN_BOX_X_ACROSS = 1;
+const PLAN_BOX_Z_ALONG = 2;
+const PLAN_BOX_Z_ACROSS = 3;
+const PLAN_BOX_MIN_X = 4;
+const PLAN_BOX_MIN_Z = 5;
+const PLAN_BOX_MAX_X = 6;
+const PLAN_BOX_MAX_Z = 7;
+const PLAN_BOX_FLOATS = 8;
 
 interface SkippedIds {
   readonly moving: ReadonlySet<number>;
@@ -1818,6 +1833,11 @@ export class CarriedRails {
   }
 }
 
+export interface PlanPieceSource {
+  catalogIndex(index: number): number;
+  pose(index: number): Pose16;
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -1966,6 +1986,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly crossingShapes = new Map<number, CrossingShape>();
   private readonly planEdges = new Map<number, OutlineEdges>();
   private readonly runSources = new Map<number, RunPieceSource>();
+  private readonly planOutlines: Array<KernelPlanOutline | undefined> = [];
+  private readonly planBoxes = new Map<number, Float64Array>();
+  private readonly planStuds = new Float64Array(8);
   private readonly supportPartList: SupportPart[] = [];
   private crossingOutlines = new Map<string, PlacedOutline>();
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
@@ -2083,6 +2106,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
   private readonly blockSkips = new ObstacleSkips();
+  private readonly extraSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
   private readonly heldSkips = new ObstacleSkips();
@@ -4826,7 +4850,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ): number {
     const cleared = this.heldSkips;
     cleared.clear();
+    const first = field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped, skipped.length);
+    if (!field.isTrack(first) || !joined.has(first)) return first;
+    if (!this.heldClearOf(field.placementOf(first) ?? NO_OBSTACLE, meets)) return first;
     cleared.pushAll(skipped);
+    cleared.push(first);
     for (;;) {
       const hit = field.clearance.blockerExcept(
         rect,
@@ -5219,10 +5247,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     skipping: ArrayLike<number>,
   ): number {
     const skips = this.blockSkips;
-    skips.clear();
-    skips.pushAll(skipping);
     const x = xStuds * STUD_LDU;
     const z = zStuds * STUD_LDU;
+    const first = field.clearance.blockerExcept(
+      outline,
+      box,
+      x,
+      z,
+      joined,
+      skipping,
+      skipping.length,
+    );
+    const extra = this.extraSkips;
+    extra.clear();
+    if (!this.clearsModel(field, first, part, xStuds, zStuds, heading, yPlates, extra))
+      return first;
+    skips.clear();
+    skips.pushAll(skipping);
+    skips.pushAll(extra.ids.subarray(0, extra.length));
     for (;;) {
       const blocker = field.clearance.blockerExcept(
         outline,
@@ -7995,6 +8037,109 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const source = { vertices, edges: links, ends: connectors.map((connector) => connector.pose) };
     this.runSources.set(catalogIndex, source);
     return source;
+  }
+
+  private planOutlineOf(catalogIndex: number): KernelPlanOutline {
+    const known = this.planOutlines[catalogIndex];
+    if (known !== undefined) return known;
+    const edges = this.planEdges.get(catalogIndex);
+    const connectors = this.pieces[catalogIndex]?.connectors;
+    if (!edges || !connectors) {
+      throw new Error(`track catalog piece ${catalogIndex} has no plan outline`);
+    }
+    const outline: KernelPlanOutline = {
+      x: edges.x,
+      z: edges.z,
+      from: edges.from,
+      to: edges.to,
+      weight: edges.weight,
+      ends: connectors.map((connector) => connector.pose),
+    };
+    this.planOutlines[catalogIndex] = outline;
+    return outline;
+  }
+
+  movedPlanFindings(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): number {
+    if (count === 0 || regions.length === 0) return 0;
+    const outlines = this.planOutlines;
+    let outlineCount = 0;
+    for (let i = 0; i < count; i++) {
+      const catalogIndex = pieces.catalogIndex(i);
+      outlines[catalogIndex] = this.planOutlineOf(catalogIndex);
+      if (catalogIndex >= outlineCount) outlineCount = catalogIndex + 1;
+    }
+    for (let k = 0; k < outlineCount; k++) {
+      if (outlines[k] === undefined && this.planEdges.has(k)) {
+        outlines[k] = this.planOutlineOf(k);
+      }
+    }
+    const kernel = this.kernel();
+    kernel.trackPlanOpen(outlines, outlineCount, count, regions, PLAN_ASK_FINDINGS);
+    const words = kernel.trackPlanWords;
+    const floats = kernel.trackPlanFloats;
+    let wordAt = kernel.trackPlanPieceWord;
+    let floatAt = kernel.trackPlanPieceFloat;
+    const studs = this.planStuds;
+    for (let i = 0; i < count; i++) {
+      const catalogIndex = pieces.catalogIndex(i);
+      const pose = pieces.pose(i);
+      words[wordAt] = catalogIndex;
+      writeNetworkPose(words, wordAt + 1, pose);
+      wordAt += PLAN_PIECE_WORDS;
+      if (writeZeta16Numbers(pose.position, studs, 0)) {
+        writeZeta16NumberStuds(studs, 0, 0, 0, studs);
+      } else {
+        const exact = zeta16ToStuds(pose.position);
+        studs[0] = exact.x;
+        studs[1] = exact.z;
+      }
+      const box = this.planBoxOffsets(catalogIndex);
+      const o = normalizeHeading16(pose.heading) * PLAN_BOX_FLOATS;
+      const x =
+        (studs[0] ?? 0) * STUD_LDU +
+        (box[o + PLAN_BOX_X_ALONG] ?? 0) -
+        (box[o + PLAN_BOX_X_ACROSS] ?? 0);
+      const z =
+        (studs[1] ?? 0) * STUD_LDU +
+        (box[o + PLAN_BOX_Z_ALONG] ?? 0) +
+        (box[o + PLAN_BOX_Z_ACROSS] ?? 0);
+      floats[floatAt] = x + (box[o + PLAN_BOX_MIN_X] ?? 0);
+      floats[floatAt + 1] = z + (box[o + PLAN_BOX_MIN_Z] ?? 0);
+      floats[floatAt + 2] = x + (box[o + PLAN_BOX_MAX_X] ?? 0);
+      floats[floatAt + 3] = z + (box[o + PLAN_BOX_MAX_Z] ?? 0);
+      floatAt += PLAN_PIECE_FLOATS;
+    }
+    const found = kernel.trackPlanRun();
+    let all = 0;
+    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
+    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private planBoxOffsets(catalogIndex: number): Float64Array {
+    const known = this.planBoxes.get(catalogIndex);
+    if (known !== undefined) return known;
+    const part = this.pieceByIndex(catalogIndex);
+    const frame = part.piece.partFrame;
+    const offsets = new Float64Array(16 * PLAN_BOX_FLOATS);
+    for (let heading = 0; heading < 16; heading++) {
+      const { x: cosTheta, z: sinTheta } = zeta16Direction(heading);
+      const f = heading * FOOTPRINT_FLOATS;
+      const o = heading * PLAN_BOX_FLOATS;
+      offsets[o + PLAN_BOX_X_ALONG] = cosTheta * frame.xLdu;
+      offsets[o + PLAN_BOX_X_ACROSS] = sinTheta * frame.zLdu;
+      offsets[o + PLAN_BOX_Z_ALONG] = sinTheta * frame.xLdu;
+      offsets[o + PLAN_BOX_Z_ACROSS] = cosTheta * frame.zLdu;
+      offsets[o + PLAN_BOX_MIN_X] = part.footprints[f] ?? 0;
+      offsets[o + PLAN_BOX_MIN_Z] = part.footprints[f + 1] ?? 0;
+      offsets[o + PLAN_BOX_MAX_X] = part.footprints[f + 2] ?? 0;
+      offsets[o + PLAN_BOX_MAX_Z] = part.footprints[f + 3] ?? 0;
+    }
+    this.planBoxes.set(catalogIndex, offsets);
+    return offsets;
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {

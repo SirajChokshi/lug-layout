@@ -227,7 +227,6 @@ interface EditWrites {
 
 interface EditFits {
   deltaFits: Uint8Array;
-  deltaOutlines: boolean;
 }
 
 export function prefetchDeltaFits(
@@ -268,13 +267,11 @@ export function prefetchDeltaFits(
   let answers = coverBytes(coverage);
   let from = stagedByteAt(coverage);
   let footings = 0;
-  let outlines = 0;
   for (let e = 0; e < count; e++) {
     const shape = delta.shape[e] ?? null;
     const outline = delta.outline[e] ?? null;
     const carried = delta.carried[e] ?? null;
-    if (outline !== null) outlines++;
-    else if (shape !== null && shape.footing.length > 0)
+    if (outline === null && shape !== null && shape.footing.length > 0)
       footings += shape.footing.length / RECT_FLOATS;
     fits[base + e] =
       outline !== null || carried !== null || (shape !== null && shape.footing.length > 0)
@@ -324,25 +321,5 @@ export function prefetchDeltaFits(
       from += span;
     }
   }
-  if (outlines > 0) {
-    let into = stageSubjects(coverage, outlines);
-    const floats = coverFloats(coverage);
-    for (let e = 0; e < count; e++) {
-      const outline = delta.outline[e] ?? null;
-      if (outline === null) continue;
-      floats[into++] = outline.minX;
-      floats[into++] = outline.minZ;
-      floats[into++] = outline.maxX;
-      floats[into++] = outline.maxZ;
-    }
-    coverEach(coverage, outlines, coverage.reachLdu);
-    answers = coverBytes(coverage);
-    from = stagedByteAt(coverage);
-    for (let e = 0; e < count; e++) {
-      if ((delta.outline[e] ?? null) === null) continue;
-      fits[base + e] = answers[from++] === 1 ? 2 : 1;
-    }
-  }
-  if (outlines > 0) scratch.deltaOutlines = true;
   return true;
 }
