@@ -1,0 +1,10 @@
+name: Kani
+description: Installs the Kani model checker that `pnpm prove` runs, at the version tools/prove.sh asks for.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        version=$(sed -n 's/^kani_version=//p' tools/prove.sh)
+        cargo install --locked kani-verifier --version "$version"
+        cargo kani setup

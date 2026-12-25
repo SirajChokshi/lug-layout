@@ -1,0 +1,121 @@
+name: PR
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      early: ${{ steps.plan.outputs.early }}
+      built: ${{ steps.plan.outputs.built }}
+      ready: ${{ steps.inputs.outputs.ready }}
+      turbo-key: ${{ steps.inputs.outputs.turbo-key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: plan
+        run: node tools/verify/src/cli.ts plan
+      - id: inputs
+        if: ${{ steps.plan.outputs.built != '[]' }}
+        uses: ./.github/actions/lane-inputs
+        with:
+          look-only: "true"
+
+  inputs:
+    needs: plan
+    if: ${{ needs.plan.outputs.built != '[]' && needs.plan.outputs.ready != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/lane-inputs
+      - if: ${{ contains(fromJSON(needs.plan.outputs.built).*.bake, true) }}
+        uses: ./.github/actions/library-prebuild
+
+  early:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: ${{ needs.plan.outputs.early != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.early) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - if: ${{ matrix.terraform }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - if: ${{ matrix.rust }}
+        uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.kani }}
+        uses: ./.github/actions/kani
+      - uses: ./.github/actions/test-lane
+        with:
+          lane: ${{ matrix.lane }}
+
+  built:
+    name: ${{ matrix.name }}
+    needs: [plan, inputs]
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.built != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.built) }}
+    env:
+      TEST_SHARD: ${{ matrix.shard }}
+      E2E_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - if: ${{ matrix.rust }}
+        uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.vulkan }}
+        uses: ./.github/actions/lavapipe
+      - if: ${{ matrix.bake }}
+        uses: ./.github/actions/library-bake
+      - uses: ./.github/actions/test-lane
+        with:
+          lane: ${{ matrix.lane }}
+          turbo-key: ${{ needs.plan.outputs.turbo-key }}
+
+  check:
+    needs: [plan, inputs, early, built]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Every job this change needs passed, and no commit credits Claude
+        run: node tools/verify/src/cli.ts check
+        env:
+          NEEDS: ${{ toJSON(needs) }}
