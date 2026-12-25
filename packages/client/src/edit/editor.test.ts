@@ -25397,6 +25397,23 @@ it.each([
   240_000,
 );
 
+function twoTablePlan(plans: IPlanService): string {
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
+  }
+  return planId;
+}
+
 it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
@@ -25408,23 +25425,7 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   const brick = `omr:${userModel}`;
   await loadCatalogItem(catalog, brick);
   const place = placer(editor, backend);
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 3000,
-    roomDepthMm: 3000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  plans.addTable(planId, {
-    name: "A",
-    rect: { x: 0, z: 0, width: 1000, depth: 2000 },
-    heightMm: 750,
-  });
-  plans.addTable(planId, {
-    name: "B",
-    rect: { x: 1000, z: 0, width: 1000, depth: 2000 },
-    heightMm: 750,
-  });
+  const planId = twoTablePlan(plans);
 
   await place(brick, 2500, 1000);
   await place(brick, 300, 300);
@@ -25548,23 +25549,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   const plans = container.get(PLAN_SERVICE);
   const brick = `omr:${userModel}`;
   await loadCatalogItem(catalog, brick);
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 3000,
-    roomDepthMm: 3000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  plans.addTable(planId, {
-    name: "A",
-    rect: { x: 0, z: 0, width: 1000, depth: 2000 },
-    heightMm: 750,
-  });
-  plans.addTable(planId, {
-    name: "B",
-    rect: { x: 1000, z: 0, width: 1000, depth: 2000 },
-    heightMm: 750,
-  });
+  const planId = twoTablePlan(plans);
   const shown = () => {
     const snapshot = editor.snapshot();
     const { tone, detail } = toolHints(snapshot);
@@ -25644,19 +25629,7 @@ it("reads my own model held, moved or pasted over a table's back edge as a place
       "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 3000,
-    roomDepthMm: 3000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [name, x] of [
-    ["A", 0],
-    ["B", 1000],
-  ] as const) {
-    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
-  }
+  twoTablePlan(plans);
   const read = () => {
     const snapshot = editor.snapshot();
     const feedback = placementFeedback(snapshot);
