@@ -1821,7 +1821,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly exactSkipped = new OwnerList();
   private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
   private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
-  private studLayersVersion = -1;
+  private studLayerSurfaces: Float64Array | null = null;
+  private studLayerSupport: TrackSupport | null = null;
   private studPoints = new Float64Array(0);
   private readonly studExcused = new OwnerList();
   private readonly studSkipped = new OwnerList();
@@ -4281,9 +4282,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
-    if (this.studLayersVersion !== this.bands.version) {
+    if (this.studLayerSurfaces !== this.spanSurface || this.studLayerSupport !== this.support) {
       this.studLayerBands.clear();
-      this.studLayersVersion = this.bands.version;
+      this.studLayerSurfaces = this.spanSurface;
+      this.studLayerSupport = this.support;
     }
     const known = this.studLayerBands.get(lowPlates, highPlates);
     if (known) return known;
