@@ -109,14 +109,6 @@ pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<Measu
     rails
 }
 
-pub(crate) fn absolute(value: &ExactRational) -> ExactRational {
-    if value.sign() == Ordering::Less {
-        value.neg()
-    } else {
-        value.clone()
-    }
-}
-
 fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
     let inward = face.outward + PI;
     let direction = PlanPoint {
@@ -257,7 +249,7 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         .flat_map(|band| [&band.from, &band.to])
         .enumerate()
         .fold(ExactRational::integer(0), |largest, (at, end)| {
-            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
+            let deviation = end.sub(rail.band_ends.get(at).unwrap_or(end)).abs();
             if deviation.compare(&largest) == Ordering::Greater {
                 deviation
             } else {
