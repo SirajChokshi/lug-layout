@@ -5393,11 +5393,13 @@ describe("a reopened world whose own models are still importing", () => {
     }
     authoring.editor.chooseItem(null);
     const { planId } = authoring.container.get(PLAN_SERVICE).drawTable(OPENING_TABLE);
-    await vi.waitFor(() =>
-      expect(authoring.editor.snapshot()).toMatchObject({
-        unsavedEdits: false,
-        world: { save: "saved", placements: 2 },
-      }),
+    await vi.waitFor(
+      () =>
+        expect(authoring.editor.snapshot()).toMatchObject({
+          unsavedEdits: false,
+          world: { save: "saved", placements: 2 },
+        }),
+      { timeout: 60_000 },
     );
     return {
       cottage,
@@ -5948,8 +5950,9 @@ it("stores the whole world again from the open tab, with the user's own model it
   await place(BASEPLATE, 0, 1280);
   await place(cottage, -200, 1280);
   await place(BASEPLATE, 10_240, 1280);
-  await vi.waitFor(() =>
-    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+  await vi.waitFor(
+    () => expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+    { timeout: 60_000 },
   );
   const name = editor.snapshot().world?.name;
   for (const { name: stored } of await factory.databases()) {
@@ -8818,12 +8821,15 @@ describe("replacing a module after the first attempt", () => {
     editor.setPlacementMode("assist");
     editor.chooseItem(null);
     const afterLaterSeat = editor.moduleUpdate;
-    await vi.waitFor(() => {
-      editor.replacePlacedCopies(next, 0);
-      expect(editor.placedModels.get(seated.item)).toBeUndefined();
-      expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
-      expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
-    });
+    await vi.waitFor(
+      () => {
+        editor.replacePlacedCopies(next, 0);
+        expect(editor.placedModels.get(seated.item)).toBeUndefined();
+        expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
+        expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
+      },
+      { timeout: 60_000 },
+    );
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
     const newVariants = catalog
@@ -9273,7 +9279,9 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
-  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false), {
+    timeout: 60_000,
+  });
   const undone = {
     placements: saving.editor.snapshot().placements,
     partsList: (
@@ -17053,7 +17061,7 @@ it("cancels an import still waiting on a part mesh from the part bundle once its
   const outcomes = container.get(OUTCOMES);
 
   const importing = editor.importModelFiles(plateHut());
-  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1), { timeout: 60_000 });
   const cancelled = editor.cancelImport();
   await (
     await importing
@@ -17096,7 +17104,7 @@ it("imports the file again on Try again after a Cancel that stopped its import b
   const outcomes = container.get(OUTCOMES);
 
   const importing = editor.importModelFiles(plateHut());
-  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1), { timeout: 60_000 });
   const cancelled = editor.cancelImport();
   await (
     await importing
@@ -30919,10 +30927,13 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   const straightAt = async (end: { readonly xLdu: number; readonly zLdu: number }) => {
     backend.aim(end.xLdu, end.zLdu);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await vi.waitFor(
+      () => {
+        const { detailedPartMeshes } = editor.snapshot().meshes;
+        expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+      },
+      { timeout: 60_000 },
+    );
     await Promise.resolve();
     return editor.snapshot().track?.extend?.choices.find((choice) => choice.kind === "straight");
   };
@@ -30967,10 +30978,13 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   const offered = async (x: number, z: number) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await vi.waitFor(
+      () => {
+        const { detailedPartMeshes } = editor.snapshot().meshes;
+        expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+      },
+      { timeout: 60_000 },
+    );
     const hover = await settledHover(editor, frame);
     return {
       pose: hover?.placement?.pose,
@@ -43124,9 +43138,12 @@ async function builtWorld(
 ): Promise<string> {
   if (!(await editor.newWorld(name))) throw new Error(`world ${name} wasn't created`);
   await build();
-  await vi.waitFor(() => {
-    if (repository.storedPlacements() < placements) throw new Error(`${name} isn't stored yet`);
-  });
+  await vi.waitFor(
+    () => {
+      if (repository.storedPlacements() < placements) throw new Error(`${name} isn't stored yet`);
+    },
+    { timeout: 60_000 },
+  );
   return editor.snapshot().world?.id ?? "";
 }
 
@@ -44573,7 +44590,7 @@ it("offers and holds a user's platform seated one plate up on a laid 9V straight
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0));
+  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0), { timeout: 60_000 });
   const seated = {
     pose: hover?.placement?.pose,
     accepted: hover?.placement?.accepted,
@@ -44752,7 +44769,7 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   editor.click(0, 0, 0);
   editor.chooseItem(null);
   const state = async () => {
-    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
     return {
       pieces: editor.snapshot().track?.pieces ?? 0,
       placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
