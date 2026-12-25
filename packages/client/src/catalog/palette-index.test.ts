@@ -285,6 +285,31 @@ it("finds a model by the shelf it is filed on and by its set's theme, and puts s
   expect(found("station -train")).toEqual([]);
 });
 
+it("finds a baseplate typed as two words as exactly as the one word", () => {
+  const [first] = index.search(LibraryQuery.parse("base plate"), "all");
+
+  expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "exact" });
+});
+
+it("finds a switch by the names railway builders use for it, and lists track before a road that names the same word", () => {
+  const railway = new PaletteIndex([
+    ...plate("44342p02", "Baseplate 32 x 32 Road 6-Stud Curve", "road-plate", 32, [DARK_GREY]),
+    trackPiece("75541", "Train Track 9V Switch Right"),
+    trackPiece("74747", "Train Track 9V Curved"),
+  ]);
+  const found = (query: string) =>
+    railway.search(LibraryQuery.parse(query), "all").map((hit) => [hit.entry.key, hit.quality]);
+  const switches = [["track-piece:ldraw:75541", "exact"]];
+
+  expect(found("turnout")).toEqual(switches);
+  expect(found("points")).toEqual(switches);
+  expect(found('"switch right"')).toEqual(switches);
+  expect(found("curve")).toEqual([
+    ["track-piece:ldraw:74747", "exact"],
+    ["ldraw:44342p02", "exact"],
+  ]);
+});
+
 it("searches only the chosen category", () => {
   expect(keys("32", "road")).toEqual(["ldraw:44336p03"]);
   expect(keys("straight", "baseplates")).toEqual([]);

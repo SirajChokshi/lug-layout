@@ -509,6 +509,13 @@ export function rigidLift(poses: ArrayLike<number>, vehicleAt: number, rigid: nu
   return poses[vehicleAt + VEHICLE_LIFT_START + rigid * RIGID_LIFT_FLOATS] ?? 0;
 }
 
+export function raiseVehicle(poses: Float64Array, vehicleAt: number, liftLdu: number): void {
+  const end = vehicleAt + VEHICLE_POSE_FLOATS;
+  for (let lift = vehicleAt + VEHICLE_LIFT_START; lift < end; lift += RIGID_LIFT_FLOATS) {
+    poses[lift] = (poses[lift] ?? 0) + liftLdu;
+  }
+}
+
 export function rigidPitch(poses: ArrayLike<number>, vehicleAt: number, rigid: number): number {
   return poses[vehicleAt + VEHICLE_LIFT_START + rigid * RIGID_LIFT_FLOATS + 1] ?? 0;
 }
