@@ -113,6 +113,57 @@ function span(
   return [far - count * pitch, count];
 }
 
+function boundsOf(rects: ReadonlyArray<LduRect>): LduRect {
+  return {
+    minX: Math.min(...rects.map((rect) => rect.minX)),
+    minZ: Math.min(...rects.map((rect) => rect.minZ)),
+    maxX: Math.max(...rects.map((rect) => rect.maxX)),
+    maxZ: Math.max(...rects.map((rect) => rect.maxZ)),
+  };
+}
+
+function grownBy(rect: LduRect, by: number): LduRect {
+  return {
+    minX: rect.minX - by,
+    minZ: rect.minZ - by,
+    maxX: rect.maxX + by,
+    maxZ: rect.maxZ + by,
+  };
+}
+
+function overlaps(a: LduRect, b: LduRect): boolean {
+  return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
+}
+
+function cutsBetween(from: number, to: number, edges: ReadonlyArray<number>): number[] {
+  const inside = edges.filter((edge) => edge > from && edge < to);
+  return [...new Set([from, ...inside, to])].toSorted((a, b) => a - b);
+}
+
+function coveredBy(tile: LduRect, rects: ReadonlyArray<LduRect>): boolean {
+  const xs = cutsBetween(
+    tile.minX,
+    tile.maxX,
+    rects.flatMap((rect) => [rect.minX, rect.maxX]),
+  );
+  const zs = cutsBetween(
+    tile.minZ,
+    tile.maxZ,
+    rects.flatMap((rect) => [rect.minZ, rect.maxZ]),
+  );
+  for (let i = 1; i < xs.length; i++) {
+    const x = ((xs[i - 1] ?? 0) + (xs[i] ?? 0)) / 2;
+    for (let k = 1; k < zs.length; k++) {
+      const z = ((zs[k - 1] ?? 0) + (zs[k] ?? 0)) / 2;
+      const held = rects.some(
+        (rect) => x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ,
+      );
+      if (!held) return false;
+    }
+  }
+  return true;
+}
+
 function sameGrid(a: TileGrid | undefined, b: TileGrid): boolean {
   return (
     a !== undefined &&
@@ -263,7 +314,8 @@ export class FillTool {
     footprint: FillFootprint,
     rot: number,
     gridLdu: number,
-    tables: ReadonlyArray<LduRect>,
+    tops: ReadonlyArray<ReadonlyArray<LduRect>>,
+    overhangLdu: number,
   ): void {
     const frame = tileFrame(footprint, rot, gridLdu);
     this.frame = frame;
@@ -272,18 +324,26 @@ export class FillTool {
     this.moved = false;
     this.dropped = false;
     this.clear();
-    const grids: TileGrid[] = [];
-    for (const table of tables) {
-      const cornerX = latticeCeil(table.minX);
-      const cornerZ = latticeCeil(table.minZ);
-      const columns = Math.floor((table.maxX - cornerX) / frame.pitchX);
-      const rows = Math.floor((table.maxZ - cornerZ) / frame.pitchZ);
-      if (columns <= 0 || rows <= 0) continue;
-      const grid = { cornerX, cornerZ, columns, rows };
-      grids.push(grid);
-      this.lay(frame, grid);
-    }
-    this.grids = grids;
+    tops.forEach((top, at) => {
+      if (top.length === 0) return;
+      const others = tops.flatMap((other, i) => (i === at ? [] : other));
+      const reach = top.map((table) => grownBy(table, overhangLdu));
+      const bounds = boundsOf(top);
+      const cornerX = latticeCeil(bounds.minX);
+      const cornerZ = latticeCeil(bounds.minZ);
+      const columns = Math.floor((bounds.maxX + overhangLdu - cornerX) / frame.pitchX);
+      const rows = Math.floor((bounds.maxZ + overhangLdu - cornerZ) / frame.pitchZ);
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+          const minX = cornerX + column * frame.pitchX;
+          const minZ = cornerZ + row * frame.pitchZ;
+          const tile = { minX, minZ, maxX: minX + frame.pitchX, maxZ: minZ + frame.pitchZ };
+          if (!coveredBy(tile, reach) || others.some((other) => overlaps(tile, other))) continue;
+          this.wantedTiles += 1;
+          this.layTile(frame, minX, minZ);
+        }
+      }
+    });
   }
 
   settle(tile: number, yPlates: number, state: FillTileState): void {
@@ -424,14 +484,23 @@ export class FillTool {
     this.wantedTiles += grid.columns * grid.rows;
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        const tile = this.laidTiles;
-        if (tile >= MAX_FILL_TILES) return;
-        this.tileX[tile] = grid.cornerX + column * frame.pitchX + frame.offsetX;
-        this.tileZ[tile] = grid.cornerZ + row * frame.pitchZ + frame.offsetZ;
-        this.tileY[tile] = 0;
-        this.stateAt[tile] = FREE_TILE;
-        this.laidTiles = tile + 1;
+        if (this.laidTiles >= MAX_FILL_TILES) return;
+        this.layTile(
+          frame,
+          grid.cornerX + column * frame.pitchX,
+          grid.cornerZ + row * frame.pitchZ,
+        );
       }
     }
+  }
+
+  private layTile(frame: TileFrame, cornerX: number, cornerZ: number): void {
+    const tile = this.laidTiles;
+    if (tile >= MAX_FILL_TILES) return;
+    this.tileX[tile] = cornerX + frame.offsetX;
+    this.tileZ[tile] = cornerZ + frame.offsetZ;
+    this.tileY[tile] = 0;
+    this.stateAt[tile] = FREE_TILE;
+    this.laidTiles = tile + 1;
   }
 }

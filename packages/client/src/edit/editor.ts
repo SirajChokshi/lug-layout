@@ -147,6 +147,7 @@ import {
   CANDIDATE_WORDS,
   NO_REFILL,
   RefillTiles,
+  topOfEachTable,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -179,6 +180,7 @@ import {
   planeHypotInto,
   writeZeta16NumberStuds,
   writeZeta16Numbers,
+  lduFromMm,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -12469,9 +12471,24 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     const planId = this.plans.activePlanId();
     if (!fill || !placeable || this.state.readOnly || this.state.mode !== "place") return;
-    if (planId === null || fill.drafting) return;
-    const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
-    fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    const region = this.plans.plans().find((plan) => plan.id === planId);
+    if (planId === null || !region || fill.drafting) return;
+    const { tables } = this.plans.regionView(planId);
+    const oneTop = this.plans.tableJoints(planId).filter((joint) => joint.oneTop);
+    const topOf = topOfEachTable(
+      tables,
+      oneTop.map((joint) => [joint.low, joint.high] as const),
+    );
+    const tops = tables.map((_, top) =>
+      tables.filter((_table, at) => topOf[at] === top).map((table) => table.surface),
+    );
+    fill.layTables(
+      placeable.cells,
+      this.ghostRot,
+      this.state.fillGridStuds * STUD_LDU,
+      tops,
+      lduFromMm(region.maxOverhangMm),
+    );
     this.commitFill(fill, placeable, eventTimeMs);
   }
 

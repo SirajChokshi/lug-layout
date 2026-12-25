@@ -30462,6 +30462,43 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   ]);
 }, 120_000);
 
+it("fills two club tables with 32 × 32 baseplates two rows each while their tops are separate and nothing may overhang, and six rows across the joint once they are one top and 15 mm may overhang, with no plate off a table or across a seam", async () => {
+  const { editor, catalog, container } = await startEditor([]);
+  const refId = catalog.itemRefId(BASEPLATE) ?? -1;
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1829);
+  const deep = lduFromMm(762);
+  const plate = 32 * STUD_LDU;
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep });
+  await chosen(editor, BASEPLATE);
+  const filled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const poses = placedPoses(editor, refId);
+    return {
+      plates: poses.length,
+      rows: [...new Set(poses.map(([, z]) => (z - plate / 2) / plate))].toSorted((a, b) => a - b),
+      offOrAcross: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .filter((rule) => rule === "fit" || rule === "seam"),
+    };
+  };
+
+  editor.fillTables(0);
+  const separate = await filled();
+  editor.undo(0);
+  plans.updatePlan(planId, { maxOverhangMm: 15 });
+  plans.joinTables(planId, 1, 2, true);
+  editor.fillTables(0);
+  const oneTop = await filled();
+
+  expect({ separate, oneTop }).toEqual({
+    separate: { plates: 28, rows: [0, 1, 3, 4], offOrAcross: [] },
+    oneTop: { plates: 42, rows: [0, 1, 2, 3, 4, 5], offOrAcross: [] },
+  });
+}, 240_000);
+
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";
   const { editor, catalog, container } = await startEditor([], new BundleDirectoryFetcher(), [
