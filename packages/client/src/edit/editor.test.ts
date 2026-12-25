@@ -19247,6 +19247,44 @@ it("places an import while its studs are checked, offers none of them to the sta
   expect(posesOf(editor)).toEqual(posesPending);
 }, 120_000);
 
+it("keeps start() pending until Play runs when an imported model's studs are still being checked", async () => {
+  let importer: StudsLandLaterImporter | null = null;
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(loader, servedConnectors(loader)),
+      );
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const importing = editor.importModelFile({
+    name: MY_SHED_FILE,
+    bytes: await shedWithEmbeddedCopy(),
+  });
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 1);
+  const play = container.get(TRAIN_PLAY);
+
+  const starting = play.start();
+  expect(play.snapshot().status).toBe("waiting");
+  (importer as StudsLandLaterImporter | null)?.release();
+  await starting;
+  const { status } = play.snapshot();
+  await importing;
+  play.stop();
+
+  expect(status).toBe("running");
+}, 120_000);
+
 const MY_METAL_RAILED_OVAL = new URL(
   "../../../import/test-data/my-metal-railed-oval.mpd",
   import.meta.url,
