@@ -273,6 +273,12 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   setLayer(id: number): void {
+    const entry = this.selectedEntry();
+    if (entry) {
+      const { index: _index, ...body } = entry.note;
+      this.updateSelected({ ...body, layer: id });
+      return;
+    }
     this.chosenLayer = id;
     this.publish();
   }
@@ -548,12 +554,13 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     const tool = this.active();
     if (this.tool === null || !tool) return null;
     const layer = this.targetLayer();
+    const selected = this.selectedView();
     return {
       tool: this.tool,
-      layer,
+      layer: selected?.note.layer ?? layer,
       layers: this.noteLayers(),
       style: this.style,
-      selected: this.selectedView(),
+      selected,
       draft: tool.draft(),
       detail: tool.detail(),
       refusal: this.refusal ?? (layer === null ? this.layerRefusal() : null),
