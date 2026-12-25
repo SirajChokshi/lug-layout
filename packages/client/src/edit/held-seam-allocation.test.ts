@@ -1,7 +1,7 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { measureSteady } from "@brr/config/allocation";
 import type { KernelSeam, LatticePose } from "@brr/domain";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -20,6 +20,7 @@ import {
   PLACEMENT_SEARCH,
   TRACK_END_FINDER,
 } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -47,14 +48,6 @@ const AXLE_THROUGH_A_HOLE = [
   "1 0 0 -14 0 0 0 1 0 1 0 -1 0 0 3705.dat",
   "",
 ].join("\n");
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 interface SeamRow {
   readonly owner: number;

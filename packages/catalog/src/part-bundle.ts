@@ -14,6 +14,7 @@ import {
   type CatalogPart,
   type CompilerColor,
   type BundleSource,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type ElementExistenceFile,
   type LibraryBakeIndexRef,
@@ -26,6 +27,7 @@ import {
   type ManifestPart,
   type ModelSection,
   type ModelVehicle,
+  type MeasuredPierCourse,
   type PartRole,
   type PartRolling,
   type PartTechnic,
@@ -166,6 +168,14 @@ interface PartModelSubmodels {
   readonly names: ReadonlyArray<string>;
 }
 
+export interface PartModelLsynth {
+  readonly label: string;
+  readonly color: number;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
+  readonly instances: ReadonlyArray<number>;
+}
+
 export interface PartModel {
   readonly sections: ReadonlyArray<ModelSection>;
   readonly lattice: PartModelLattice | null;
@@ -179,6 +189,7 @@ export interface PartModel {
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly vehicleIssue?: string;
+  readonly lsynth?: ReadonlyArray<PartModelLsynth>;
   readonly glyph?: Uint8Array;
 }
 
@@ -225,6 +236,11 @@ export interface ImportTrackRail {
   readonly heads: ReadonlyArray<readonly [string, string]>;
 }
 
+export interface ImportPierCourses {
+  readonly courses: ReadonlyArray<MeasuredPierCourse>;
+  readonly caps: ReadonlyArray<MeasuredPierCourse>;
+}
+
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
   readonly contactColors: ReadonlyArray<number>;
@@ -236,6 +252,7 @@ export interface ImportTrackContext {
   readonly interlock: TrackInterlock;
   readonly endFaceParts: ReadonlyArray<string>;
   readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
+  readonly pierCourses?: ImportPierCourses;
 }
 
 export interface ImportContext {
@@ -247,6 +264,7 @@ export interface ImportContext {
   readonly studPrimitiveNames: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: PinnedSectionVocabulary;
+  readonly flexibleDonors: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;

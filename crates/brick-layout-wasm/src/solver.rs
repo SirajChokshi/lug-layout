@@ -94,7 +94,10 @@ fn connector_of(words: &[u32; CONNECTOR_WORDS], gender: Gender) -> SolverConnect
     let [x, y, z, axis, _, source, status, instance, shape] = *words;
     SolverConnector {
         origin: [x as i32, y as i32, z as i32],
-        axis: u8::try_from(axis).unwrap_or(u8::MAX),
+        axis: u8::try_from(axis)
+            .ok()
+            .and_then(brick_layout::Axis::from_code)
+            .map_or(u8::MAX, brick_layout::Axis::code),
         gender,
         source: source as u8,
         status: status as u8,

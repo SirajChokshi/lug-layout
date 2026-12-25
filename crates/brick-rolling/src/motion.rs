@@ -149,6 +149,7 @@ impl Trail {
 pub trait TrailOwner {
     fn point_behind(&self, trail: &Trail, distance: f64) -> [f64; 2];
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64;
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32;
 }
 
 impl TrailOwner for Track {
@@ -160,6 +161,10 @@ impl TrailOwner for Track {
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64 {
         let (edge, s) = trail.behind(self, distance);
         self.lift(edge, s)
+    }
+
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32 {
+        trail.behind(self, distance).0 as i32
     }
 }
 
@@ -248,6 +253,7 @@ pub struct Railway {
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
+    pub vehicle_edges: Vec<i32>,
     upcoming: Vec<HeldEdge>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
@@ -293,6 +299,7 @@ impl Railway {
             pivots: vec![0.0; vehicles * PIVOT_POINT_FLOATS],
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
+            vehicle_edges: vec![0; vehicles],
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
             upcoming: Vec::with_capacity(PATH_CAPACITY),
@@ -547,6 +554,11 @@ impl Railway {
             },
             if poses {
                 Some(&mut self.poses[..])
+            } else {
+                None
+            },
+            if poses {
+                Some(&mut self.vehicle_edges[..])
             } else {
                 None
             },

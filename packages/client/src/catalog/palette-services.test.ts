@@ -76,6 +76,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -261,6 +262,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -505,6 +507,14 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async layoutFrames(): Promise<never> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
+  }
+
   async blueBrickLayout(): Promise<BlueBrickLayout> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -549,6 +559,14 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
+    return this.importer.layoutFrames(pieces);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.importer.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1817,6 +1835,27 @@ describe("parts library", () => {
     expect(search.snapshot().library).toBeNull();
   }, 120_000);
 
+  it("shows each typed letter once, with the parts, the sets and the counts all for the same text", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("tr");
+    await untilNotified(
+      search,
+      () =>
+        search.snapshot().library?.status === "ready" &&
+        search.snapshot().omrSets?.status === "ready",
+    );
+    const shown: Array<ReadonlyArray<string | undefined>> = [];
+    const stop = search.subscribe(() => {
+      const { query, library, omrSets } = search.snapshot();
+      shown.push([query, library?.query, omrSets?.query]);
+    });
+    for (const typed of ["tra", "trai", "train"]) search.setQuery(typed);
+    stop();
+
+    expect(shown).toEqual(["tra", "trai", "train"].map((typed) => [typed, typed, typed]));
+  }, 120_000);
+
   it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
@@ -2447,6 +2486,17 @@ describe("on-demand sets", () => {
         sha256: [sha256],
         bytes: [bytes.length],
         set: [0],
+        shape: [null],
+      },
+      palette: {
+        file: [],
+        variant: [],
+        set: [],
+        sha256: [],
+        shape: [],
+        name: [],
+        year: [],
+        theme: [],
       },
     };
     const { container, editor } = await startEditor((loading) => {
