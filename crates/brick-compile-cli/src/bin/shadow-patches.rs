@@ -432,6 +432,18 @@ fn upstream_snaps(part: &str, shadow: &LazyLibrary) -> Result<Vec<String>, Strin
         .collect())
 }
 
+fn patched_text(
+    mut lines: Vec<String>,
+    upstream: &[String],
+    snap: usize,
+    corrected: &str,
+) -> String {
+    for (index, line) in upstream.iter().enumerate() {
+        lines.push(if index == snap { corrected } else { line }.to_string());
+    }
+    lines.join("\n") + "\n"
+}
+
 fn secs_value(line: &str) -> Option<&str> {
     let start = line.find(SECS_KEY)? + SECS_KEY.len();
     let length = line[start..].find(']')?;
@@ -702,19 +714,12 @@ fn measure_caps(
     let title = title(library, &path)?;
     let mut lines = header(&title, &entry.added, source);
     lines.push("0 !LDCAD SNAP_CLEAR".to_string());
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(CapsPatch {
         title,
         replaced,
         caps,
         ends: readings,
-        text: lines.join("\n") + "\n",
+        text: patched_text(lines, upstream, snap, &corrected),
     })
 }
 
@@ -884,20 +889,13 @@ fn measure_position(
     let title = title(library, &path)?;
     let mut lines = header(&title, &entry.added, source);
     lines.push("0 !LDCAD SNAP_CLEAR".to_string());
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(PositionPatch {
+        text: patched_text(lines, upstream, snap, &corrected),
         title,
         replaced,
         corrected,
         position,
         walls,
-        text: lines.join("\n") + "\n",
     })
 }
 
@@ -1006,18 +1004,11 @@ fn measure_gender(
                 ),
             })?,
     );
-    for (index, line) in upstream.iter().enumerate() {
-        lines.push(if index == snap {
-            corrected.clone()
-        } else {
-            line.clone()
-        });
-    }
     Ok(GenderMeasurement::Contradicted(GenderPatch {
         title,
         replaced: target.clone(),
         positions,
-        text: lines.join("\n") + "\n",
+        text: patched_text(lines, upstream, snap, &corrected),
     }))
 }
 
