@@ -4,6 +4,12 @@ export class MemoryKits {
   private readonly stored = new Map<string, { kit: KitIndexEntry; archive: Uint8Array }>();
   private readonly sets = new Map<string, unknown>();
 
+  async relist(): Promise<null> {
+    return null;
+  }
+
+  async relistStored(): Promise<void> {}
+
   async sheetSets(id: string): Promise<unknown> {
     return this.sets.get(id);
   }
