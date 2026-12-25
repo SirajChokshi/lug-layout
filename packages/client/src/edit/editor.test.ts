@@ -176,6 +176,7 @@ import {
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
+  worldDatabaseName,
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
@@ -33111,6 +33112,78 @@ it("refuses to ungroup a group that also holds a part this app couldn't load, so
 
   expect((await repository.read(id)).ok).toBe(true);
   expect(refusal).toContain("couldn't be loaded here");
+}, 120_000);
+
+function storedShardTexts(factory: IDBFactory, id: string): Promise<ReadonlyArray<string>> {
+  return new Promise((resolve, reject) => {
+    const opening = factory.open(worldDatabaseName(id));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const reading = db.transaction("shards").objectStore("shards").getAll();
+      reading.addEventListener("success", () => {
+        db.close();
+        resolve(reading.result);
+      });
+      reading.addEventListener("error", () => reject(reading.error));
+    });
+    opening.addEventListener("error", () => reject(opening.error));
+  });
+}
+
+it("opens a layout an old ungroup left with a lost group, leaves its stored copy alone until an edit, and then never lets a new group claim the loose part", async () => {
+  const factory = new IDBFactory();
+  const { editor, backend, container } = await storingEditor(factory);
+  const repository = container.get(WORLD_REPOSITORY);
+  const place = placer(editor, backend);
+  const far = 640 * 20;
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 1280, 0);
+  await place(BASEPLATE, far, 0);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards, notes } = archive.value;
+  const grouped = shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) =>
+      placement.x === far ? { ...placement, ref: "ldraw:3811zz", group: 0 } : placement,
+    ),
+  }));
+  const header = { ...worldHeader(manifest), name: "Club yard" };
+  const { id } = await repository.create(
+    { ...header, groups: [{ id: 0, name: "Group 0" }] },
+    grouped,
+    notes,
+  );
+  await repository.save(id, { header, put: [], drop: [], putNotes: [], dropNotes: [] });
+  const storedText = async () => JSON.stringify(await storedShardTexts(factory, id));
+  const broken = await storedText();
+  const brokenFile = repository.packArchive({ ...archive.value, shards: grouped });
+
+  const opened = await editor.openWorld(id);
+  const untouched = (await storedText()) === broken && !editor.snapshot().unsavedEdits;
+  const warned = unloadedWarning(editor);
+  selectAt(editor, backend, 0, 0);
+  toggleAt(editor, backend, [1280, 0]);
+  editor.groupSelection(0);
+  await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+  const saved = await repository.read(id);
+  if (!saved.ok) throw new Error(issueText(saved.issues));
+
+  expect({ opened, untouched }).toEqual({ opened: true, untouched: true });
+  expect(warned).toContain("3811zz");
+  expect(saved.value.manifest.groups?.map((group) => group.id)).toEqual([0]);
+  expect(
+    saved.value.shards
+      .flatMap((shard) => shard.placements)
+      .map(({ x, group }) => ({ x, group }))
+      .toSorted((a, b) => a.x - b.x),
+  ).toEqual([
+    { x: 0, group: 0 },
+    { x: 1280, group: 0 },
+    { x: far, group: undefined },
+  ]);
+  expect(await editor.importWorld(brokenFile)).toBe(true);
+  expect(editor.snapshot().storageWarnings.join(" ")).toContain("so they opened ungrouped");
 }, 120_000);
 
 it("opens a stored world whose rulers name an older part number or a part that isn't placed: the first follows its part, the other keeps its spot", async () => {

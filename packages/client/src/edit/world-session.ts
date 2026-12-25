@@ -72,6 +72,7 @@ import {
   type WorldIndexEntry,
   type WorldManifestV2,
   type WorldShardV2,
+  type SuperChunk,
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
@@ -807,6 +808,10 @@ class OpeningModels {
   }
 }
 
+function lostGroupsText(name: string): string {
+  return `Some parts in "${name}" belonged to a group the file no longer lists, so they opened ungrouped.`;
+}
+
 function withoutRulersOn(stored: StoredContents, notIn: ReadonlySet<string>): StoredContents {
   const onOneNotIn = (ref: string): boolean => {
     const sha256 = importedSha256(ref);
@@ -1204,6 +1209,7 @@ export class WorldSession implements IWorldSession {
   private readonly refusedFiles = new Map<string, LibraryImport>();
   private readonly unstoredFiles = new Set<string>();
   private readonly refusedStorage = new Set<string>();
+  private ungrouped: ReadonlyArray<SuperChunk> = [];
   private savesDuringAction: Promise<void> | null = null;
   private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
@@ -1687,6 +1693,8 @@ export class WorldSession implements IWorldSession {
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
     this.contentSaving = this.unsavedContent();
+    const mended = this.contentSaving ? this.ungrouped : [];
+    this.dirty.touchShards(mended);
     const contents = this.editedWorld().contents();
     const change = this.dirty.take(
       contents.world,
@@ -1733,6 +1741,7 @@ export class WorldSession implements IWorldSession {
           this.contentSaving = false;
         });
       this.savedNotes.accept(noteChange);
+      if (this.ungrouped === mended) this.ungrouped = [];
       void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -2491,6 +2500,7 @@ export class WorldSession implements IWorldSession {
     }
     this.layers.reset(openedLayers(stored.document));
     this.roster.restore(stored.document.contributors ?? []);
+    this.ungrouped = [];
   }
 
   private async loadShards(
@@ -2512,6 +2522,7 @@ export class WorldSession implements IWorldSession {
       document: documentTables(worldDocument(manifest)),
       underlay,
     };
+    this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
     if (opening === "opened") this.restoreView(manifest.view);
     this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
     this.setWorldView(opened, {
@@ -3818,6 +3829,7 @@ export class WorldSession implements IWorldSession {
       await this.loadShards(null, archive.value, stored, started, "opened", null, underlay);
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
+      this.warnOfLostGroups(archive.value);
       this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
         reasonFor(REASON.historyPerWorld),
       ]);
@@ -3841,6 +3853,7 @@ export class WorldSession implements IWorldSession {
       const others = listed.filter((world) => world.id !== replaced);
       firstWorldNote = await this.replaceFirstWorld(replaced, unusedWorldName(header.name, others));
     }
+    this.warnOfLostGroups(archive.value);
     await this.refreshWorlds();
     this.noteKept(kept);
     this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
@@ -3850,6 +3863,10 @@ export class WorldSession implements IWorldSession {
         ? []
         : [{ code: REASON.explained, subjects: [], detail: firstWorldNote }]),
     ]);
+  }
+
+  private warnOfLostGroups({ manifest, ungrouped = [] }: WorldFiles): void {
+    if (ungrouped.length > 0) this.warnWhileOpen(lostGroupsText(manifest.name));
   }
 
   private async untouchedFirstWorld(): Promise<string | null> {
