@@ -5504,6 +5504,7 @@ describe("a reopened world whose own models are still importing", () => {
       planId,
       authored: layeredPoses(authoring.editor),
       editor: authoring.editor,
+      backend: authoring.backend,
       container: authoring.container,
     };
   }
@@ -5860,7 +5861,7 @@ describe("a reopened world whose own models are still importing", () => {
 
     expect({ world: world?.name, readOnly, shown: layeredPoses(stopped.editor) }).toEqual({
       world: "World 1",
-      readOnly: true,
+      readOnly: false,
       shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
     });
     expect(fileError).toContain("my-cottage.mpd: the import worker stopped");
@@ -5872,6 +5873,63 @@ describe("a reopened world whose own models are still importing", () => {
     });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
     expect(reopened.editor.snapshot().worlds.map(({ name }) => name)).toEqual(["World 1"]);
+  }, 240_000);
+
+  it("opens a world for editing when one model's import breaks off, places the models after it, saves and exports the broken one's placement and file, and places it on the next open", async () => {
+    const factory = new IDBFactory();
+    const { cottage, editor: authoring, backend } = await authoredWorld(factory);
+    const shed = await importUserFile(
+      authoring,
+      "my-shed.mpd",
+      userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+    );
+    await placer(authoring, backend)(shed, 400, 1280);
+    authoring.chooseItem(null);
+    await vi.waitFor(() =>
+      expect(authoring.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 3 },
+      }),
+    );
+    const broken = Promise.reject(new Error("the import worker stopped"));
+    broken.catch(() => undefined);
+    const partly = await heldEditor(factory, broken, (fileName) => fileName === "my-cottage.mpd");
+    await modelsIn(partly.editor);
+    const { readOnly, fileError, unloaded } = partly.editor.snapshot();
+    const shown = layeredPoses(partly.editor).length;
+    await placer(partly.editor, partly.backend)(BASEPLATE, 1280, 1280);
+    partly.editor.chooseItem(null);
+    await vi.waitFor(() =>
+      expect(partly.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved" },
+      }),
+    );
+    const archive = await partly.container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await partly.editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const reopened = await storingEditor(factory);
+    await modelsIn(reopened.editor);
+
+    expect({
+      readOnly,
+      shown,
+      notLoaded: unloaded.map(({ what }) => what),
+      exported: archive.value.shards.flatMap((shard) => shard.placements).length,
+      files: archive.value.imports.map((file) => `import:${file.sha256}`).toSorted(),
+      reopened: layeredPoses(reopened.editor).length,
+      missing: reopened.editor.snapshot().unloaded.length,
+    }).toEqual({
+      readOnly: false,
+      shown: 2,
+      notLoaded: [expect.stringContaining("my-cottage.mpd")],
+      exported: 4,
+      files: [cottage, shed].toSorted(),
+      reopened: 4,
+      missing: 0,
+    });
+    expect(fileError).toContain("my-cottage.mpd: the import worker stopped");
   }, 240_000);
 
   async function ruledWorld(factory: IDBFactory, ruled: "cottage" | "baseplate") {
@@ -6103,17 +6161,25 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
-  it("reports a world that can't finish opening, because a model's import fails while it opens, as the reopen's outcome", async () => {
+  it("reports a world that can't finish opening, because a model's stored file can't be read while it opens, as the reopen's outcome", async () => {
     const factory = new IDBFactory();
     await authoredWorld(factory);
-    const imports = Promise.withResolvers<void>();
-    const { editor, container } = await heldEditor(factory, imports.promise);
+    const read = Promise.withResolvers<undefined>();
+    const { editor, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        vi.spyOn(bound.get(WORLD_REPOSITORY), "importedFile").mockReturnValue(read.promise);
+      },
+    );
     const outcomes = container.get(OUTCOMES);
     const notices = container.get(NOTICES);
     const refusedNow = () =>
       outcomes.recent().filter(({ outcome }) => outcome.status === "refused");
     const atStart = { opening: editor.snapshot().opening, refused: refusedNow().length };
-    imports.reject(new Error("the import worker stopped"));
+    read.reject(new Error("the browser's storage didn't answer"));
     await vi.waitFor(() => expect(refusedNow()).toHaveLength(1), { timeout: 60_000 });
     const [told] = refusedNow();
 
@@ -6135,7 +6201,7 @@ describe("a reopened world whose own models are still importing", () => {
         surface: "document",
         headline: "Reopen the world",
         why: [
-          '"World 1" couldn\'t finish opening once its models were in (my-cottage.mpd: the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
+          "\"World 1\" couldn't finish opening once its models were in (the browser's storage didn't answer), so it stays read-only here and nothing in it changes. Reload the page to open it again.",
         ],
       },
       noticed: 1,

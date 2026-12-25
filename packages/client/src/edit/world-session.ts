@@ -2565,7 +2565,7 @@ export class WorldSession implements IWorldSession {
         this.update({ opening: opened.view() });
       }
     };
-    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models);
+    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models, "settled");
     const imported = importing.then(
       () => true,
       () => false,
@@ -2597,6 +2597,8 @@ export class WorldSession implements IWorldSession {
           fileOf,
           kept,
           settle,
+          NO_SOURCES,
+          "settled",
         );
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
         if (lost > 0 && this.openingModels === opened) {
@@ -2647,6 +2649,7 @@ export class WorldSession implements IWorldSession {
     kept: Set<string> | null,
     settledEach?: (sha256: string, refusal: string | null) => void,
     sources: ReadonlyArray<string> = NO_SOURCES,
+    failures: "thrown" | "settled" = "thrown",
   ): Promise<ReadonlyArray<LibraryImport>> {
     const placed = referencedImports(stored.shards, stored.consists);
     const found: StoredImport[] = [];
@@ -2683,8 +2686,15 @@ export class WorldSession implements IWorldSession {
     if (queue.length > 1) this.editedWorld().prefetchImportedModels(queue.map(({ file }) => file));
     for (const { file: each, forPlacement } of queue) {
       const file = this.numberedImport(each, storedNumbers);
-      if ((await this.addWorldModel(file, forPlacement)).kind === "refused") {
-        const refusal = `the imported file ${file.name} can't be placed any more`;
+      const refusal = await this.addWorldModel(file, forPlacement).then(
+        ({ kind }) =>
+          kind === "refused" ? `the imported file ${file.name} can't be placed any more` : null,
+        (error: unknown) => {
+          if (failures === "thrown") throw error;
+          return `${errorText(error)} (tried again the next time it opens)`;
+        },
+      );
+      if (refusal !== null) {
         if (!settledEach && forPlacement) throw new Error(refusal);
         this.refusedFiles.set(file.sha256, file);
         if (!forPlacement) kept?.add(file.sha256);
