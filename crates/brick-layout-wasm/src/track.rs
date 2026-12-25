@@ -10,18 +10,24 @@ use lug_engine::track::plan_track::{
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    beside_sites, cut_in_survey, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
-    rests_on_studded_top, run_clear, yard_ladder, Algebraic, BesideCandidate, BesideEnd,
-    BesidePiece, BesideRole, BesideRoute, BesideSite, ClearClosure, Clearance, ClosureEnds, CutIn,
-    DescentError, DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames,
-    LaidAt, LaidEnds, ModelAt, Outcome, PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step,
-    StraightThrough, SupportQuery, Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    beside_sites, branch_end, cut_in_survey, descent_count, end_fit, fit_miss, plan_descent,
+    rail_meetings, rests_on_studded_top, run_clear, yard_ladder, Algebraic, BesideCandidate,
+    BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite, BranchAim, BranchEnd,
+    ClearClosure, Clearance, ClosureEnds, CutIn, DescentError, DescentStart, EndAt, EndRail, Entry,
+    Exchange, Frame, HeldBlueprint, KitFrames, LaidAt, LaidEnds, ModelAt, Outcome, PieceMove,
+    Placed, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery, Turnout, WidePose,
+    DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
 use crate::state::State;
 use crate::STATE;
 
+pub const AIM_OPEN_GROUND: u32 = 0;
+pub const AIM_LAID_TRACK: u32 = 1;
+pub const AIM_OPEN_END: u32 = 2;
+pub const BRANCH_KEEP: i32 = 0;
+pub const BRANCH_DROP: i32 = 1;
 pub const END_FIT_NONE: i32 = 0;
 pub const FIT_MISS_NONE: i32 = 0;
 pub const FIT_MISS_FOUND: i32 = 1;
@@ -1738,6 +1744,21 @@ pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_rail_meetings(rails: usize, text: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_rail_meetings(rails, text))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_branch_end(branched: u32, aim: u32, finished: u32) -> i32 {
+    let aim = match aim {
+        AIM_OPEN_GROUND => BranchAim::OpenGround,
+        AIM_LAID_TRACK => BranchAim::LaidTrack,
+        AIM_OPEN_END => BranchAim::OpenEnd,
+        _ => return BAD_TRACK_STAGING,
+    };
+    match branch_end(branched != 0, aim, finished != 0) {
+        BranchEnd::Keep => BRANCH_KEEP,
+        BranchEnd::Drop => BRANCH_DROP,
+    }
 }
 
 #[allow(unsafe_code)]
