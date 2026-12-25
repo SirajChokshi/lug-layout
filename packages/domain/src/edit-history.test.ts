@@ -18,6 +18,7 @@ import {
 import { LayerTable } from "./layers/layer-table.ts";
 import { ConsistLayout, namedConsist } from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
+import { lcg } from "./random.test-support.ts";
 
 function livePlacements(world: World): string[] {
   const rows: string[] = [];
@@ -58,6 +59,8 @@ function liveConsists(layout: ConsistLayout): string[] {
     .toSorted();
 }
 
+const POSE = { refId: 1, colorId: 0, x: 0, z: 0, yPlates: 0, rot: 0, layer: 0, group: null };
+
 const TEXT_NOTE: NoteRecordV2 = {
   kind: "text",
   index: 0,
@@ -69,14 +72,6 @@ const TEXT_NOTE: NoteRecordV2 = {
   heightStuds: 2,
   color: "#000000",
 };
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
 
 function straightAt(index: number, x: bigint): TrackPieceAt {
   return {
@@ -271,16 +266,7 @@ describe("EditHistory", () => {
   it("reports what each step removed and added so a view can follow the placement", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placed = history.place({
-      refId: 3,
-      colorId: 2,
-      x: 40,
-      z: -60,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    const placed = history.place({ ...POSE, refId: 3, colorId: 2, x: 40, z: -60 });
     const placement = placed.changes[0]?.placement;
     if (!placement) throw new Error("place reported no change");
     const firstHandle = placement.handle;
@@ -497,16 +483,7 @@ describe("EditHistory", () => {
     const history = new EditHistory(world, new ConsistLayout(), {
       follow: (changes) => (changes.some((change) => change.before !== null) ? followed : null),
     });
-    const placed = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    const placed = history.place(POSE);
     const placement = placed.changes[0]?.placement ?? null;
 
     const moved = history.commit("move", [
@@ -553,27 +530,9 @@ describe("EditHistory", () => {
     const world = new World();
     const history = new EditHistory(world);
     history.place({ refId: 1, colorId: 0, x: 0, z: 0, yPlates: 0, rot: 0, layer: 0, group: null });
-    history.place({
-      refId: 2,
-      colorId: 0,
-      x: 640,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    history.place({ ...POSE, refId: 2, x: 640 });
     history.undo();
-    history.place({
-      refId: 3,
-      colorId: 0,
-      x: 0,
-      z: 640,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    });
+    history.place({ ...POSE, refId: 3, z: 640 });
 
     expect(history.redoDepth).toBe(0);
     expect(history.redo()).toBeNull();
@@ -583,16 +542,7 @@ describe("EditHistory", () => {
   it("refuses an edit with an invalid pose without touching the world or the history", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placement = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
+    const placement = history.place(POSE).changes[0]?.placement;
     if (!placement) throw new Error("place reported no change");
     const before = livePlacements(world);
 
@@ -663,26 +613,8 @@ describe("EditHistory", () => {
   it("refuses placements it does not hold in the world", () => {
     const world = new World();
     const history = new EditHistory(world);
-    const placement = history.place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
-    const foreign = new EditHistory(new World()).place({
-      refId: 1,
-      colorId: 0,
-      x: 0,
-      z: 0,
-      yPlates: 0,
-      rot: 0,
-      layer: 0,
-      group: null,
-    }).changes[0]?.placement;
+    const placement = history.place(POSE).changes[0]?.placement;
+    const foreign = new EditHistory(new World()).place(POSE).changes[0]?.placement;
     if (!placement || !foreign) throw new Error("place reported no change");
 
     expect(() => history.rotate(foreign)).toThrow(/another edit history/u);
@@ -694,16 +626,7 @@ describe("EditHistory", () => {
   });
 });
 
-const STRAIGHT = {
-  refId: 1,
-  colorId: 0,
-  x: 40,
-  z: -60,
-  yPlates: 0,
-  rot: 1,
-  layer: 0,
-  group: null,
-};
+const STRAIGHT = { ...POSE, x: 40, z: -60, rot: 1 };
 const labelled = (world: World) =>
   [...world.chunks()].flatMap((view) => {
     const name = world.nameIn(view);
