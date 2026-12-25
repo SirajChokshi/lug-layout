@@ -261,6 +261,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -1815,6 +1816,27 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("shows each typed letter once, with the parts, the sets and the counts all for the same text", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("tr");
+    await untilNotified(
+      search,
+      () =>
+        search.snapshot().library?.status === "ready" &&
+        search.snapshot().omrSets?.status === "ready",
+    );
+    const shown: Array<ReadonlyArray<string | undefined>> = [];
+    const stop = search.subscribe(() => {
+      const { query, library, omrSets } = search.snapshot();
+      shown.push([query, library?.query, omrSets?.query]);
+    });
+    for (const typed of ["tra", "trai", "train"]) search.setQuery(typed);
+    stop();
+
+    expect(shown).toEqual(["tra", "trai", "train"].map((typed) => [typed, typed, typed]));
   }, 120_000);
 
   it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
