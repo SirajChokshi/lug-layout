@@ -1,5 +1,9 @@
-use brick_connect::{axial_offset, FacePose, Mate};
-use rustc_hash::FxHashMap;
+mod fits;
+mod matching;
+mod runs;
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 use crate::axis::Axis;
 use crate::face::{Face, Gender};
@@ -8,8 +12,11 @@ use crate::orientation::Orientation;
 use crate::placed::{PlacedFace, Region};
 use crate::shapes::ShapeSet;
 use crate::world::{World, WorldError};
+use fits::Fits;
+use matching::{Matching, Row, Tally};
+use runs::{gcd, reach, spacing, Runs, Side, Socket, DIMENSIONS};
 
-const MOST_FACE_PAIRS: usize = 1 << 22;
+const SIDES: usize = 2 * Axis::ALL.len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tip {
@@ -17,77 +24,195 @@ pub struct Tip {
     pub joins: u32,
 }
 
-fn tipped(orientation: Orientation, face: &Face, origin: [i32; 3]) -> ([i32; 3], Axis) {
-    let (x, y, z) = orientation.apply((face.origin[0], face.origin[1], face.origin[2]));
-    (
-        [origin[0] + x, origin[1] + y, origin[2] + z],
-        orientation.axis(face.axis),
-    )
-}
-
-fn mates(shapes: &ShapeSet, held: (Gender, [i32; 3], Axis, &Face), placed: &PlacedFace) -> bool {
-    let (gender, at, axis, face) = held;
-    if gender == placed.gender || axis != placed.axis.opposite() {
-        return false;
-    }
-    let (Some(held_shape), Some(placed_shape)) = (shapes.get(face.shape), shapes.get(placed.shape))
-    else {
-        return false;
-    };
-    let held_pose = FacePose {
-        sixteenths: at,
-        direction: axis.code(),
-    };
-    let placed_pose = FacePose {
-        sixteenths: placed.origin,
-        direction: placed.axis.code(),
-    };
-    let (male, female, male_pose, female_pose) = match gender {
-        Gender::Male => (held_shape, placed_shape, held_pose, placed_pose),
-        Gender::Female => (placed_shape, held_shape, placed_pose, held_pose),
-    };
-    axial_offset(male_pose, female_pose)
-        .and_then(|offset| i32::try_from(offset).ok())
-        .is_some_and(|offset| Mate::new(male, female).offsets().contains(offset))
-}
-
-type Line = (u8, i32, i32);
-
-fn line_of(at: [i32; 3], axis: Axis) -> Line {
-    match axis.unit() {
-        (0, 0, _) => (2, at[0], at[1]),
-        (0, _, _) => (1, at[0], at[2]),
-        _ => (0, at[1], at[2]),
-    }
-}
-
 struct Tried {
     tip: Tip,
-    upright: bool,
     behind: usize,
 }
 
 impl Tried {
-    fn beats(&self, held: &Tried) -> bool {
-        (self.tip.joins, self.upright, held.behind) > (held.tip.joins, held.upright, self.behind)
+    fn rank(&self) -> impl Ord {
+        let Tip { orientation, joins } = self.tip;
+        (
+            joins,
+            upright(orientation),
+            Reverse((self.behind, orientation)),
+        )
+    }
+
+    fn wins(&self, best: &Option<Tried>) -> bool {
+        self.tip.joins > 0 && best.as_ref().is_none_or(|best| self.rank() > best.rank())
     }
 }
 
-fn behind(
-    faces: &[Face],
-    orientation: Orientation,
-    origin: [i32; 3],
-    against: &PlacedFace,
-) -> usize {
-    let (x, y, z) = against.axis.unit();
-    faces
+fn per_side(sockets: &[Socket]) -> [usize; SIDES] {
+    let mut counts = [0; SIDES];
+    for socket in sockets {
+        counts[socket.side.index()] += 1;
+    }
+    counts
+}
+
+fn turned(orientation: Orientation, sockets: &[Socket]) -> Vec<Socket> {
+    let mut turned: Vec<Socket> = sockets
         .iter()
-        .filter(|face| {
-            let (at, _) = tipped(orientation, face, origin);
-            let from = [0, 1, 2].map(|k| at[k] - against.origin[k]);
-            from[0] * x + from[1] * y + from[2] * z < 0
+        .map(|socket| {
+            let [x, y, z] = socket.at;
+            Socket {
+                side: socket.side.turned(orientation),
+                at: orientation.apply((x, y, z)).into(),
+                shape: socket.shape,
+            }
         })
-        .count()
+        .collect();
+    let corner: [i32; DIMENSIONS] = std::array::from_fn(|along| reach(&turned, along)[0]);
+    for socket in &mut turned {
+        socket.at = std::array::from_fn(|along| socket.at[along] - corner[along]);
+    }
+    turned
+}
+
+fn depths(sockets: &[Socket]) -> [Vec<i32>; DIMENSIONS] {
+    std::array::from_fn(|along| {
+        let mut depths: Vec<i32> = sockets.iter().map(|socket| socket.at[along]).collect();
+        depths.sort_unstable();
+        depths
+    })
+}
+
+fn upright(orientation: Orientation) -> bool {
+    orientation.axis(Axis::PosY) == Axis::PosY
+}
+
+fn ceiling(
+    orientation: Orientation,
+    held: &[usize; SIDES],
+    placed: &[usize; SIDES],
+    stacked: usize,
+) -> u32 {
+    let joins: usize = Side::all()
+        .map(|side| {
+            let facing = side.turned(orientation).facing();
+            held[side.index()].min(placed[facing.index()] * stacked)
+        })
+        .sum();
+    joins as u32
+}
+
+struct Lines {
+    low: i32,
+    high: i32,
+    pitch: i32,
+    runs: Runs,
+}
+
+fn best_tip(shapes: &ShapeSet, held: &[Face], placed: &[PlacedFace]) -> (Option<Tip>, usize) {
+    let fits = Fits::new(shapes, held, placed);
+    let held: Vec<Socket> = held
+        .iter()
+        .map(|face| Socket {
+            side: Side::of(face.gender, face.axis),
+            at: face.origin,
+            shape: fits.held(face.gender, face.shape),
+        })
+        .collect();
+    let placed: Vec<Socket> = placed
+        .iter()
+        .map(|face| Socket {
+            side: Side::of(face.gender, face.axis),
+            at: face.origin,
+            shape: fits.placed(face.gender, face.shape),
+        })
+        .collect();
+
+    let (held_sides, placed_sides) = (per_side(&held), per_side(&placed));
+    let held_runs: [Runs; DIMENSIONS] = std::array::from_fn(|along| Runs::of(&held, along, 0, 1));
+    let stacked = held_runs.iter().map(Runs::longest_line).max().unwrap_or(0);
+    let held_spacing = (0..DIMENSIONS).fold(0, |all, along| gcd(all, spacing(&held, along)));
+    let lines: [Lines; DIMENSIONS] = std::array::from_fn(|along| {
+        let [low, high] = reach(&placed, along);
+        let pitch = gcd(held_spacing, spacing(&placed, along)).max(1);
+        let runs = Runs::of(&placed, along, low, pitch);
+        Lines {
+            low,
+            high,
+            pitch,
+            runs,
+        }
+    });
+    let mut counted: Vec<Runs> = Vec::new();
+    let mut rows_counted = 0;
+    let mut best: Option<Tried> = None;
+    let mut orientations: BinaryHeap<(u32, bool, Reverse<Orientation>)> = Orientation::ALL
+        .into_iter()
+        .map(|orientation| {
+            let most = ceiling(orientation, &held_sides, &placed_sides, stacked);
+            (most, upright(orientation), Reverse(orientation))
+        })
+        .collect();
+    while let Some((most, _, Reverse(orientation))) = orientations.pop() {
+        let hoped = |joins: u32, behind: usize| Tried {
+            tip: Tip { orientation, joins },
+            behind,
+        };
+        if !hoped(most, 0).wins(&best) {
+            continue;
+        }
+        let along = (0..DIMENSIONS)
+            .map(|along| {
+                let world = orientation.axis(Axis::ALL[2 * along]).dimension();
+                (
+                    held_runs[along].runs.len() * lines[world].runs.runs.len(),
+                    world,
+                )
+            })
+            .min()
+            .map_or(0, |(_, world)| world);
+        let Lines {
+            low,
+            high,
+            pitch,
+            ref runs,
+        } = lines[along];
+        let turned = turned(orientation, &held);
+        let [_, last] = reach(&turned, along);
+        let held_runs = Runs::of(&turned, along, last, -pitch);
+        let tied = best.as_ref().map_or(0, |best| best.tip.joins);
+        if !hoped(tied, 0).wins(&best) && counted.iter().any(|runs| runs.same_sockets(&held_runs)) {
+            continue;
+        }
+        let depths = depths(&turned);
+        let matching = Matching {
+            fits: &fits,
+            held: &held_runs,
+            placed: runs,
+            against: &placed,
+            depths: &depths,
+            pitch,
+            first: low - last,
+            last,
+        };
+        let mut tally = Tally::over(((high - low + last) / pitch) as usize + 1);
+        let mut rows: BinaryHeap<Row> = matching
+            .rows()
+            .filter(|&(most, Reverse(behind), _)| hoped(most, behind).wins(&best))
+            .collect();
+        while let Some((most, Reverse(behind), origin)) = rows.pop() {
+            if !hoped(most, behind).wins(&best) {
+                break;
+            }
+            rows_counted += 1;
+            let joins = matching.count(origin, &mut tally);
+            if !hoped(joins, behind).wins(&best) {
+                continue;
+            }
+            let tried = hoped(joins, matching.fewest_behind(origin, &tally, joins));
+            if tried.wins(&best) {
+                best = Some(tried);
+            }
+        }
+        counted.push(held_runs);
+    }
+    (best.map(|tried| tried.tip), rows_counted)
 }
 
 impl World {
@@ -113,6 +238,19 @@ impl World {
         Ok(socket_down || nothing_under_its_studs)
     }
 
+    fn tip_search(
+        &self,
+        part: PartKey,
+        onto: PlacementId,
+        near: Region,
+        placed: &mut Vec<PlacedFace>,
+    ) -> Result<(Option<Tip>, usize), WorldError> {
+        let faces = self.part_faces(part)?;
+        self.connectors().in_region(&near, placed);
+        placed.retain(|face| face.placement == onto);
+        Ok(best_tip(self.shapes(), faces, placed))
+    }
+
     pub fn tip_held(
         &self,
         part: PartKey,
@@ -120,71 +258,8 @@ impl World {
         near: Region,
         placed: &mut Vec<PlacedFace>,
     ) -> Result<Option<Tip>, WorldError> {
-        let faces = self.part_faces(part)?;
-        let shapes = self.shapes();
-        self.connectors().in_region(&near, placed);
-        placed.retain(|face| face.placement == onto);
-        if faces.len().saturating_mul(placed.len()) > MOST_FACE_PAIRS {
-            return Ok(None);
-        }
-        let mut lines: FxHashMap<Line, Vec<usize>> = FxHashMap::default();
-        for (index, face) in placed.iter().enumerate() {
-            lines
-                .entry(line_of(face.origin, face.axis))
-                .or_default()
-                .push(index);
-        }
-        let mut origins: Vec<[i32; 3]> = Vec::new();
-        let mut best: Option<Tried> = None;
-        for orientation in Orientation::ALL {
-            origins.clear();
-            for anchor in faces {
-                let (turned, axis) = tipped(orientation, anchor, [0; 3]);
-                for target in placed.iter() {
-                    if anchor.gender != target.gender && axis == target.axis.opposite() {
-                        origins.push([0, 1, 2].map(|k| target.origin[k] - turned[k]));
-                    }
-                }
-            }
-            origins.sort_unstable();
-            origins.dedup();
-            if origins.len().saturating_mul(faces.len()) > MOST_FACE_PAIRS {
-                continue;
-            }
-            let upright = orientation.axis(Axis::PosY) == Axis::PosY;
-            for &origin in &origins {
-                let mut joins = 0;
-                let mut against: Option<&PlacedFace> = None;
-                for face in faces {
-                    let (at, axis) = tipped(orientation, face, origin);
-                    let mated = lines.get(&line_of(at, axis)).and_then(|on_line| {
-                        on_line
-                            .iter()
-                            .map(|&index| &placed[index])
-                            .find(|target| mates(shapes, (face.gender, at, axis, face), target))
-                    });
-                    if mated.is_some() {
-                        joins += 1;
-                        against = against.or(mated);
-                    }
-                }
-                let Some(against) = against else {
-                    continue;
-                };
-                if best.as_ref().is_some_and(|tried| joins < tried.tip.joins) {
-                    continue;
-                }
-                let tried = Tried {
-                    tip: Tip { orientation, joins },
-                    upright,
-                    behind: behind(faces, orientation, origin, against),
-                };
-                if best.as_ref().is_none_or(|held| tried.beats(held)) {
-                    best = Some(tried);
-                }
-            }
-        }
-        Ok(best.map(|tried| tried.tip))
+        let (tip, _) = self.tip_search(part, onto, near, placed)?;
+        Ok(tip)
     }
 }
 
@@ -196,7 +271,7 @@ mod tests {
     use crate::pose::LatticePose;
     use crate::turn::QuarterTurn;
     use crate::units::SIXTEENTHS_PER_LDU;
-    use brick_connect::{FaceSection, SnapShape, CAP_ROOT, ROUND};
+    use brick_connect::{axial_offset, FacePose, FaceSection, Mate, SnapShape, CAP_ROOT, ROUND};
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
     const MAST: PartKey = PartKey(1);
@@ -596,19 +671,30 @@ mod tests {
     }
 
     #[test]
-    fn a_model_with_more_face_pairs_than_a_hover_can_try_keeps_upright() {
-        let holes: Vec<RecordFace> = (0..(MOST_FACE_PAIRS / 3 + 1))
+    fn a_bar_of_over_a_million_holes_takes_every_stud_after_counting_two_rows_of_meeting_points() {
+        let holes: Vec<RecordFace> = (0..(1 << 22) / 3 + 1)
             .map(|n| {
                 face(
                     n as u32,
                     Gender::Female,
                     Axis::NegY,
-                    [n as i32 * 20, 0, 0],
+                    [n * 20, 0, 0],
                     round(0, 8.0),
                 )
             })
             .collect();
-        assert_eq!(held(&holes), (false, None));
+        let mut world = world();
+        world.load_part(PartKey(11), &holes).expect("the bar loads");
+        assert_eq!(world.built_studs_up(PartKey(11)), Ok(false));
+        let (tip, rows_counted) = world
+            .tip_search(PartKey(11), STAND_PLACED, around_stand(), &mut Vec::new())
+            .expect("the bar is loaded");
+        let tip = tip.expect("the bar tips onto the stand");
+        assert_eq!(
+            (tip.joins, tip.orientation.axis(Axis::NegY)),
+            (3, Axis::NegZ)
+        );
+        assert_eq!(rows_counted, 2);
     }
 
     #[test]
@@ -631,5 +717,147 @@ mod tests {
                 .expect("the mast tips onto the stand");
             assert_eq!((tip.joins, tip.orientation.axis(side)), (3, Axis::PosZ));
         }
+    }
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self, below: u32) -> i32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % u64::from(below)) as i32
+        }
+
+        fn faces(&mut self, most: u32) -> Vec<RecordFace> {
+            let shapes = [
+                round(0, 4.0),
+                round(0, 8.0),
+                round(CAP_ROOT, 4.0),
+                round(CAP_ROOT, 6.0),
+            ];
+            let main = self.next(6);
+            (0..1 + self.next(most) as u32)
+                .map(|connector| {
+                    let axis = if self.next(3) == 0 {
+                        self.next(6)
+                    } else {
+                        main
+                    };
+                    face(
+                        connector,
+                        [Gender::Male, Gender::Female][self.next(2) as usize],
+                        Axis::ALL[axis as usize],
+                        [0; 3].map(|_| 2 * self.next(5)),
+                        shapes[self.next(4) as usize].clone(),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    fn mates(shapes: &ShapeSet, face: &Face, at: [i32; 3], axis: Axis, other: &PlacedFace) -> bool {
+        let ours = FacePose {
+            sixteenths: at,
+            direction: axis.code(),
+        };
+        let theirs = FacePose {
+            sixteenths: other.origin,
+            direction: other.axis.code(),
+        };
+        let (male, female, shape, hole) = match (face.gender, other.gender) {
+            (Gender::Male, Gender::Female) => (ours, theirs, face.shape, other.shape),
+            (Gender::Female, Gender::Male) => (theirs, ours, other.shape, face.shape),
+            _ => return false,
+        };
+        let mate = Mate::new(
+            shapes.get(shape).expect("a loaded shape"),
+            shapes.get(hole).expect("a loaded shape"),
+        );
+        axial_offset(male, female).is_some_and(|at| mate.offsets().contains(at as i32))
+    }
+
+    fn joins_and_behind(
+        shapes: &ShapeSet,
+        held: &[(&Face, [i32; 3], Axis)],
+        origin: [i32; 3],
+        placed: &[PlacedFace],
+    ) -> Option<(u32, usize)> {
+        let at = |turned: [i32; 3]| std::array::from_fn(|along| origin[along] + turned[along]);
+        let mated: Vec<&PlacedFace> = held
+            .iter()
+            .filter_map(|&(face, turned, axis)| {
+                placed
+                    .iter()
+                    .find(|other| mates(shapes, face, at(turned), axis, other))
+            })
+            .collect();
+        let against = mated.first()?;
+        let (x, y, z) = against.axis.unit();
+        let behind = held
+            .iter()
+            .map(|&(_, turned, _)| at(turned))
+            .filter(|at: &[i32; 3]| {
+                let from: [i32; 3] = std::array::from_fn(|along| at[along] - against.origin[along]);
+                from[0] * x + from[1] * y + from[2] * z < 0
+            })
+            .count();
+        Some((mated.len() as u32, behind))
+    }
+
+    #[test]
+    fn answers_as_ranking_every_way_two_opposed_connectors_can_meet_would() {
+        let mut random = Seeded(9);
+        let mut tipped = 0;
+        for case in 0..300 {
+            let mut world = World::default();
+            let held = random.faces(8);
+            let onto = random.faces(16);
+            world.load_part(MAST, &held).expect("the held part loads");
+            world.load_part(STAND, &onto).expect("the model loads");
+            world
+                .place(
+                    STAND_PLACED,
+                    STAND,
+                    LatticePose::new(0, 0, 0, QuarterTurn::R90),
+                )
+                .expect("the model is placed");
+            let mut placed = Vec::new();
+            let found = world
+                .tip_held(MAST, STAND_PLACED, around_stand(), &mut placed)
+                .expect("the held part is loaded");
+            let faces = world.faces(MAST).expect("the held part is loaded");
+            let every_way = Orientation::ALL.into_iter().flat_map(|orientation| {
+                let turned: Vec<_> = faces
+                    .iter()
+                    .map(|face| {
+                        let at: [i32; 3] = orientation.apply(face.origin.into()).into();
+                        (face, at, orientation.axis(face.axis))
+                    })
+                    .collect();
+                let mut ways = Vec::new();
+                for &(face, at, axis) in &turned {
+                    for other in &placed {
+                        if face.gender != other.gender && axis == other.axis.opposite() {
+                            let origin =
+                                std::array::from_fn(|along| other.origin[along] - at[along]);
+                            ways.extend(joins_and_behind(world.shapes(), &turned, origin, &placed));
+                        }
+                    }
+                }
+                ways.into_iter().map(move |(joins, behind)| {
+                    let upright = orientation.axis(Axis::PosY) == Axis::PosY;
+                    let tip = Tip { orientation, joins };
+                    (
+                        (joins, upright, Reverse((behind, orientation.index()))),
+                        tip,
+                    )
+                })
+            });
+            let best = every_way.max_by_key(|&(rank, _)| rank).map(|(_, tip)| tip);
+            tipped += u32::from(best.is_some_and(|tip| tip.orientation.quarter_turn().is_none()));
+            assert_eq!(found, best, "case {case}");
+        }
+        assert!(tipped > 0);
     }
 }
