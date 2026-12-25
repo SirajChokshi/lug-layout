@@ -19,7 +19,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 57;
+export const LAYOUT_PROTOCOL = 58;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -454,6 +454,30 @@ export interface KernelEndPose {
   readonly heading: number;
 }
 
+export interface KernelTableSeam {
+  readonly axis: number;
+  readonly line: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface KernelSeamPose {
+  readonly position: ArrayLike<bigint | number>;
+  readonly heading: number;
+}
+
+function writeSeamPose(floats: Float64Array, at: number, pose: KernelSeamPose): void {
+  const position = pose.position;
+  for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at + k] = position[k] as number;
+  floats[at + ZETA_COEFFICIENTS] = pose.heading;
+}
+
+export interface KernelSeamFrame {
+  readonly entry: KernelSeamPose;
+  readonly exit: KernelSeamPose;
+  readonly outline: KernelPlanOutline;
+}
+
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
@@ -834,6 +858,9 @@ export interface LayoutExports {
   readonly brr_layout_track_cut_in: Call;
   readonly brr_layout_track_beside: Call;
   readonly brr_layout_track_room: Call;
+  readonly brr_layout_track_seam_runs: Call;
+  readonly brr_layout_track_seam_kit_new: Call;
+  readonly brr_layout_track_seams_set: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -1013,6 +1040,9 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_cut_in",
   "brr_layout_track_beside",
   "brr_layout_track_room",
+  "brr_layout_track_seam_runs",
+  "brr_layout_track_seam_kit_new",
+  "brr_layout_track_seams_set",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -1216,6 +1246,9 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_cut_in: take("brr_layout_track_cut_in"),
     brr_layout_track_beside: take("brr_layout_track_beside"),
     brr_layout_track_room: take("brr_layout_track_room"),
+    brr_layout_track_seam_runs: take("brr_layout_track_seam_runs"),
+    brr_layout_track_seam_kit_new: take("brr_layout_track_seam_kit_new"),
+    brr_layout_track_seams_set: take("brr_layout_track_seams_set"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -3366,6 +3399,64 @@ export class LayoutKernel {
       bits[1] = (words[at + 1] ?? 0) >>> 0;
       sizes[k] = this.planRoomValue[0] ?? Number.NaN;
     }
+  }
+
+  trackSeamKitNew(kit: number, frames: ReadonlyArray<KernelSeamFrame>): number {
+    const out: number[] = [frames.length];
+    const pose = ({ position, heading }: KernelSeamPose) => {
+      for (let k = 0; k < ZETA_COEFFICIENTS; k++) out.push(Number(position[k] ?? 0));
+      out.push(heading);
+    };
+    for (const frame of frames) {
+      pose(frame.entry);
+      pose(frame.exit);
+      const { outline } = frame;
+      out.push(OUTLINE_UNITS_PER_LDU, outline.x.length, outline.from.length, outline.ends.length);
+      for (let p = 0; p < outline.x.length; p++) out.push(outline.x[p] ?? 0, outline.z[p] ?? 0);
+      for (let e = 0; e < outline.from.length; e++) {
+        out.push(outline.from[e] ?? 0, outline.to[e] ?? 0, outline.weight[e] ?? 0);
+      }
+      for (const end of outline.ends) pose(end);
+    }
+    this.floatsView(out.length).set(out);
+    const handle = this.exports.brr_layout_track_seam_kit_new(kit, out.length);
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  trackSeamsSet(seams: ReadonlyArray<KernelTableSeam>): void {
+    const floats = this.floatsView(seams.length * 4);
+    seams.forEach((seam, s) => {
+      floats[4 * s] = seam.axis;
+      floats[4 * s + 1] = seam.line;
+      floats[4 * s + 2] = seam.from;
+      floats[4 * s + 3] = seam.to;
+    });
+    const count = this.exports.brr_layout_track_seams_set(seams.length * 4);
+    if (count < 0) throw this.failure(count);
+  }
+
+  trackSeamRuns(
+    kit: number,
+    start: KernelSeamPose,
+    goal: KernelSeamPose | null,
+    run: ArrayLike<number>,
+    length: number,
+  ): number {
+    const at = this.exports.brr_layout_words(length + 1) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    words[at] = length;
+    for (let k = 0; k < length; k++) words[at + 1 + k] = run[k] ?? 0;
+    const poseFloats = ZETA_COEFFICIENTS + 1;
+    const staged = goal === null ? poseFloats : 2 * poseFloats;
+    const floatAt = (this.exports.brr_layout_floats(staged) >>> 0) / 8;
+    const floats = this.memoryFloats();
+    writeSeamPose(floats, floatAt, start);
+    if (goal !== null) writeSeamPose(floats, floatAt + poseFloats, goal);
+    const count = this.exports.brr_layout_track_seam_runs(kit, staged, length + 1);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    return this.memoryInts()[out + 1] ?? 0;
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {

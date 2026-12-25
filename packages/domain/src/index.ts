@@ -376,6 +376,7 @@ export {
   EDGE_FROM,
   EDGE_LINE,
   EDGE_TO,
+  SEAM_FLOATS,
   freeTableEdges,
 } from "./plan/plan-table-edges.ts";
 export {
@@ -458,7 +459,8 @@ export {
 } from "./track/closure.ts";
 export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
-export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
+export { bindSeamKit } from "./kernel-track-drag.ts";
+export { BASIS_X, BASIS_Z, KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
   PROJECTED_ARC,
   PROJECTED_DISTANCE,
@@ -747,6 +749,8 @@ export {
   CHECK_ANSWER,
   type CheckOp,
   type KernelCheckQuery,
+  type KernelTableSeam,
+  type KernelSeamFrame,
   type KernelHeldPins,
   type KernelPluginMates,
   SEARCH_ANSWER,
