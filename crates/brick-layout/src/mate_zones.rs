@@ -8,7 +8,6 @@ const AXES: usize = 3;
 const X: usize = 0;
 const Y: usize = 1;
 const Z: usize = 2;
-const TURNS: u8 = 4;
 const SIXTEENTHS: f64 = SIXTEENTHS_PER_LDU as f64;
 const CELL_SIXTEENTHS: f64 = (STUD_LDU * SIXTEENTHS_PER_LDU) as f64;
 const NO_ZONE: i32 = -1;
@@ -54,9 +53,7 @@ impl PosedParts<'_> {
 }
 
 pub fn posed_box(local: [i32; BOX_INTS], pose: VolumePose) -> [i32; BOX_INTS] {
-    let rot = if pose.rot < TURNS { pose.rot } else { 0 };
-    let cos = [1, 0, -1, 0][usize::from(rot)];
-    let sin = [0, 1, 0, -1][usize::from(rot)];
+    let (cos, sin) = (pose.rot.cos(), pose.rot.sin());
     let [lo_x, lo_y, lo_z, hi_x, hi_y, hi_z] = local;
     let (x, z) = (pose.x * SIXTEENTHS_PER_LDU, pose.z * SIXTEENTHS_PER_LDU);
     let y = pose.y_plates * PLATE_LDU * SIXTEENTHS_PER_LDU;
@@ -395,6 +392,7 @@ impl MateZones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::turn::QuarterTurn;
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
     static NONE: TechnicSet = TechnicSet {
@@ -411,7 +409,7 @@ mod tests {
             x,
             z,
             y_plates,
-            rot: 0,
+            rot: QuarterTurn::R0,
         }
     }
 

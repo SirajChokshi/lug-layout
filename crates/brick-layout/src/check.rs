@@ -258,7 +258,7 @@ pub(crate) fn volume_pose(pose: LatticePose) -> VolumePose {
         x: pose.x,
         z: pose.z,
         y_plates: pose.y_plates,
-        rot: pose.turn.index(),
+        rot: pose.turn,
     }
 }
 
