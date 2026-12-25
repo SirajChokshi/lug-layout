@@ -9,9 +9,7 @@ import {
 } from "@brr/domain";
 import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { readZip } from "@brr/storage/zip";
-import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
 import {
   PDF_SHEET_WRITER,
@@ -22,6 +20,7 @@ import {
 } from "../tokens.ts";
 import {
   boxesOverlap,
+  insetBox,
   composed,
   IDENTITY,
   type Box,
@@ -41,16 +40,18 @@ import { DrawBounds } from "./draw-bounds.ts";
 import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
+import {
+  DISCLAIMER,
+  placement,
+  planSheet,
+  sheetServices,
+  tableTops,
+  times,
+  type Matrix,
+} from "./sheet-fixtures.test-support.ts";
 import { SheetType } from "./sheet-type.ts";
 
-const container = new Container();
-container.load(
-  ...mainThreadModules({
-    bundleBaseUrl: "unused",
-    disclaimer: "Not affiliated with any brick maker.",
-    startSimWorker: () => new MessageChannel().port1,
-  }),
-);
+const container = sheetServices(DISCLAIMER);
 const composer = container.get(SHEET_COMPOSER);
 const PARTS_CREDIT =
   "Parts from the LDraw library (ldraw.org). Model credits are in the plan file.";
@@ -91,26 +92,8 @@ function at(x: number, z: number, width: number, depth: number): LduRect {
   return mmRectInWorld(REGION, { x, z, width, depth });
 }
 
-function tableTops(region: PlanRegion): TableTop[] {
-  return region.footprint.tables.map((table) => ({
-    id: table.id,
-    name: table.name,
-    number: table.number,
-    heightMm: table.heightMm,
-    surface: mmRectInWorld(region, table.rect),
-    studs: studsInside(region, table.rect),
-  }));
-}
-
 function square(x: number, z: number, side: number): SheetPlacement["rings"] {
-  return [
-    [
-      [x, z],
-      [x + side, z],
-      [x + side, z + side],
-      [x, z + side],
-    ],
-  ];
+  return rectangle(x, z, side, side);
 }
 
 function rectangle(x: number, z: number, width: number, depth: number): SheetPlacement["rings"] {
@@ -125,44 +108,20 @@ function rectangle(x: number, z: number, width: number, depth: number): SheetPla
 }
 
 function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
-  return {
-    name: REGION.name,
-    event: null,
-    originX: 0,
-    originZ: 0,
-    room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
-    tables: tableTops(REGION),
-    obstacles: [],
-    aisles: [],
-    roadway: [],
-    ramps: [],
+  return planSheet(REGION, {
     placements,
-    notes: [],
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
-    verdict: {
-      buildable: true,
-      issues: { errors: 0, warnings: 0 },
-      unmeasured: 0,
-      notChecked: [],
-      unchecked: null,
-      problems: [],
-    },
-    tableShortfalls: [],
-    disclaimer: "Not affiliated with any brick maker.",
-  };
+  });
 }
 
-const COTTAGE: SheetPlacement = {
+const COTTAGE = placement({
   number: 1,
   name: "my-cottage.ldr at 6800, 3400",
   label: "my-cottage.ldr at 6800, 3400",
   parts: 13,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: square(6800, 3400, 160),
-  issue: null,
-};
+});
 
 const SHEET = sheetWith([COTTAGE]);
 
@@ -229,19 +188,15 @@ function marksOn(page: SheetPage): Point[] {
   );
 }
 
-function tablesOn(page: SheetPage): Box[] {
-  return walk(page.items).flatMap(({ item, transform }) => {
+function tableBoxes(items: ReadonlyArray<Drawn>): Box[] {
+  return items.flatMap(({ item, transform }) => {
     if (item.kind !== "rect" || item.role !== "table") return [];
-    const [x, y] = onPage([item.box.x, item.box.y], transform);
-    return [
-      {
-        x,
-        y,
-        width: item.box.width * transform.scale,
-        height: item.box.height * transform.scale,
-      },
-    ];
+    return [pageBoxOf(item.box, transform)];
   });
+}
+
+function tablesOn(page: SheetPage): Box[] {
+  return tableBoxes(walk(page.items));
 }
 
 function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
@@ -250,25 +205,12 @@ function tilePages(layout: SheetLayout, sheet: PlanSheet = SHEET): SheetPage[] {
     .pages.filter((page) => /^[A-Z]+\d+$/u.test(page.name));
 }
 
-type Matrix = readonly [number, number, number, number, number, number];
-
 const PDF_POINTS_PER_MM = 72 / 25.4;
 const COURIER_ADVANCE_EM = 0.6;
 const COURIER_DESCENT_EM = 0.25;
 const COURIER_ASCENT_EM = 0.8;
 const PDF_TEXT_TOKEN = /\((?:\\.|[^\\)])*\)|\[[^\]]*\]|\/\S+|-?\d*\.?\d+|[A-Za-z*']+/gu;
 const PDF_NUMBER = /^-?\d*\.?\d+$/u;
-
-function times(a: Matrix, b: Matrix): Matrix {
-  return [
-    a[0] * b[0] + a[1] * b[2],
-    a[0] * b[1] + a[1] * b[3],
-    a[2] * b[0] + a[3] * b[2],
-    a[2] * b[1] + a[3] * b[3],
-    a[4] * b[0] + a[5] * b[2] + b[4],
-    a[4] * b[1] + a[5] * b[3] + b[5],
-  ];
-}
 
 function matrixOf(numbers: ReadonlyArray<number>): Matrix {
   const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = numbers.slice(-6);
@@ -368,9 +310,7 @@ function keyRows(column: DrawItem): string[] {
 }
 
 function titleLines(page: SheetPage): string[] {
-  return walk(page.items).flatMap(({ item, roles }) =>
-    item.kind === "text" && roles.includes("title-block") ? [item.text] : [],
-  );
+  return textsIn(page, "title-block");
 }
 
 function sharedMarks(from: SheetPage, to: SheetPage, dx: number, dy: number): number {
@@ -612,17 +552,16 @@ describe("a sheet's description", () => {
 describe("every page", () => {
   it("carries the trademark disclaimer and the parts credit, wholly on the page, on every layout and every kind of page", () => {
     const longKey = sheetWith(
-      Array.from({ length: 150 }, (_, i): SheetPlacement => ({
-        number: i + 1,
-        name: `Train Track 9V Straight #${i + 1}`,
-        label: `Train Track 9V Straight #${i + 1}`,
-        parts: 1,
-        segment: "track",
-        top: 0,
-        colours: [],
-        rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
-        issue: null,
-      })),
+      Array.from({ length: 150 }, (_, i) =>
+        placement({
+          number: i + 1,
+          name: `Train Track 9V Straight #${i + 1}`,
+          label: `Train Track 9V Straight #${i + 1}`,
+          parts: 1,
+          segment: "track",
+          rings: square(400 + (i % 30) * 160, 800 + Math.floor(i / 30) * 160, 160),
+        }),
+      ),
     );
     const layouts: ReadonlyArray<readonly [string, PlanSheet, SheetLayout]> = [
       ["whole", SHEET, { kind: "whole" }],
@@ -785,17 +724,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
-    const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
-      label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
-      parts: 1,
-      segment: "model",
-      top: 0,
-      colours: [],
-      rings: square(i * 40, 0, 40),
-      issue: null,
-    }));
+    const placements = Array.from({ length: 24 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
+        label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
+        parts: 1,
+        segment: "model",
+        rings: square(i * 40, 0, 40),
+      }),
+    );
     const squareRoom: PlanSheet = {
       ...sheetWith(placements),
       room: at(0, 0, 1200, 1200),
@@ -824,17 +762,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("continues a key in its next column at a whole row, repeating the column header and the table it's listing, and never ends a column on a table's title", () => {
-    const placements = Array.from({ length: 90 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
-      label: `Train Track 9V Straight #${i + 1}`,
-      parts: 1,
-      segment: "track",
-      top: 0,
-      colours: [],
-      rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
-      issue: null,
-    }));
+    const placements = Array.from({ length: 90 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}, a piece named at enough length to wrap onto a second line`,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        rings: square(400 + (i % 40) * 160, 800 + Math.floor(i / 40) * 160, 160),
+      }),
+    );
     const columns = composer
       .compose(
         sheetWith(placements),
@@ -871,17 +808,16 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("puts a key too long for the plan's page whole on pages of its own, listing every placement once and in order", () => {
-    const many = Array.from({ length: 150 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `Train Track 9V Straight #${i + 1}`,
-      label: `Train Track 9V Straight #${i + 1}`,
-      parts: 1,
-      segment: "track",
-      top: 0,
-      colours: [],
-      rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
-      issue: null,
-    }));
+    const many = Array.from({ length: 150 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `Train Track 9V Straight #${i + 1}`,
+        label: `Train Track 9V Straight #${i + 1}`,
+        parts: 1,
+        segment: "track",
+        rings: square(600 + (i % 30) * 80, 600 + Math.floor(i / 30) * 80, 80),
+      }),
+    );
     const pages = composer.compose(
       sheetWith(many),
       { kind: "fit", paper: "a4", orientation: "portrait" },
@@ -901,7 +837,7 @@ describe("a sheet fitted to one page", () => {
     const [plan] = pages;
     expect(pages.length).toBeGreaterThan(1);
     expect(plan?.items.some((item) => item.role === "key")).toBe(false);
-    expect(listed).toEqual(many.map((placement) => placement.number));
+    expect(listed).toEqual(many.map(({ number }) => number));
   });
   it("states the check bar's length and scale in full on a portrait page, wrapping the label rather than cutting it off, at 1:20 and at a hall's smaller scale", () => {
     const club = sheetWith([MY_MODULE, MY_STRAIGHT, MY_COTTAGE]);
@@ -934,6 +870,31 @@ function noteLabel(
   heightLdu: number,
 ): PlanSheet["notes"][number] {
   return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
+}
+
+function printedNotes(page: SheetPage, bounds: DrawBounds): PrintedItem[] {
+  const within = (
+    items: ReadonlyArray<DrawItem>,
+    transform: Similarity,
+    clip: Box | null,
+    noted: boolean,
+  ): PrintedItem[] =>
+    items.flatMap((item): PrintedItem[] => {
+      if (item.kind === "group") {
+        const inner = composed(transform, item.transform);
+        return within(
+          item.items,
+          inner,
+          item.clip === null ? clip : pageBoxOf(item.clip, inner),
+          noted || item.role === "layer-notes",
+        );
+      }
+      const box = noted ? bounds.boxOf(item, transform) : null;
+      return box === null
+        ? []
+        : [{ layer: "notes", text: item.kind === "text" ? item.text : null, box, clip }];
+    });
+  return within(page.items, IDENTITY, null, false);
 }
 
 function pageBoxOf(box: Box, transform: Similarity): Box {
@@ -1018,6 +979,226 @@ describe("print notes on a table's own sheet", () => {
   });
 });
 
+function noteZone(name: string, rect: LduRect): PlanSheet["notes"][number] {
+  return {
+    kind: "zone",
+    name,
+    owner: null,
+    color: "#d9822b",
+    outline: [
+      [rect.minX, rect.minZ],
+      [rect.maxX, rect.minZ],
+      [rect.maxX, rect.maxZ],
+      [rect.minX, rect.maxZ],
+    ],
+  };
+}
+
+describe("print notes on the room's sheet", () => {
+  const drawings = container.get(PLAN_DRAWING);
+  const { room } = SHEET;
+  const printedBounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+  const beyond = (left: number, right: number): LduRect => ({
+    minX: room.maxX + left,
+    minZ: room.minZ + 400,
+    maxX: room.maxX + right,
+    maxZ: room.minZ + 1000,
+  });
+
+  const drawnBox = (notes: PlanSheet["notes"], text: string | null): Box => {
+    const { layers } = drawings.draw({ ...SHEET, notes }, 10, new Set(["notes"]));
+    const found = walk(layers.flatMap(({ items }) => items)).find(
+      ({ item }) => item.kind !== "group" && (item.kind === "text" ? item.text : null) === text,
+    );
+    const box = found ? printedBounds.boxOf(found.item, found.transform) : null;
+    if (box === null) throw new Error(`${text ?? "the zone"} is drawn`);
+    return box;
+  };
+
+  it("draws a zone through the wall only up to the wall with its name and a label by the wall whole on the page, and leaves out a zone and a label of another hall", () => {
+    const sheet: PlanSheet = {
+      ...SHEET,
+      notes: [
+        noteZone("Loading bay", beyond(-400, 3000)),
+        noteZone("Next hall's yard", beyond(2000, 5000)),
+        noteLabel("Next hall", room.maxX + 3000, room.minZ + 600, 200),
+        noteLabel("Fire exit, keep this clear", room.maxX - 20, room.minZ + 1400, 200),
+      ],
+    };
+    const [page] = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      WHOLE_PLAN_SELECTION,
+    ).pages;
+    if (!page) throw new Error("a fitted sheet has a page");
+    const drawn = printedNotes(page, printedBounds);
+    const wall = walk(page.items).flatMap(({ item, transform }) =>
+      item.kind === "rect" && item.role === "room" ? [pageBoxOf(item.box, transform)] : [],
+    )[0];
+    if (!wall) throw new Error("the room is drawn");
+    const onPaper = { x: 0, y: 0, width: page.size.widthMm, height: page.size.heightMm };
+
+    expect(drawn.filter(({ text }) => text !== null).map(({ text }) => text)).toEqual([
+      "Loading bay",
+      "Fire exit, keep this clear",
+    ]);
+    expect(drawn.every(({ box }) => boxWithin(onPaper, box))).toBe(true);
+    expect(
+      drawn.filter(({ text }) => text === null).map(({ clip }) => clip && boxWithin(wall, clip)),
+    ).toEqual([true]);
+  });
+
+  it("moves a zone's name off a label written at the zone's middle, keeping the label on its stud and the name in its zone", () => {
+    const [left, back] = [room.minX + 3000, room.minZ + 1000];
+    const zone: LduRect = { minX: left, minZ: back, maxX: left + 2400, maxZ: back + 1200 };
+    const label = noteLabel("CASTLE", left + 1200, back + 600, 200);
+    const both = [noteZone("Castle goes here", zone), label];
+    const name = drawnBox(both, "Castle goes here");
+    const written = drawnBox(both, "CASTLE");
+
+    expect({
+      apart: !boxesOverlap(name, insetBox(written, 0.001)),
+      inZone: boxWithin(drawnBox(both, null), name),
+      labelAt: written,
+    }).toEqual({ apart: true, inZone: true, labelAt: drawnBox([label], "CASTLE") });
+  });
+
+  it("centres each label on its stud, as the canvas does, level or turned upright, at its own size or raised to the smallest readable one", () => {
+    const middle: Point = [room.minX + 3600, room.minZ + 1500];
+    const spots: ReadonlyArray<readonly [number, number]> = [
+      [0, 160],
+      [0, 20],
+      [1, 160],
+      [3, 20],
+    ];
+    const centres = spots.flatMap(([rot, heightLdu]) => {
+      const { layers } = drawings.draw(
+        {
+          ...SHEET,
+          notes: [
+            {
+              kind: "text",
+              text: "STATION",
+              color: "#aa0000",
+              x: middle[0],
+              z: middle[1],
+              rot,
+              heightLdu,
+            },
+          ],
+        },
+        10,
+        new Set(["notes"]),
+      );
+      return walk(layers.flatMap(({ items }) => items))
+        .flatMap(({ item }) => printedBounds.boxOf(item) ?? [])
+        .map((box) => [box.x + box.width / 2, box.y + box.height / 2].map((mm) => mm.toFixed(6)));
+    });
+    const stud = [middle[0] - room.minX, middle[1] - room.minZ].map((ldu) =>
+      (ldu * (mmFromLdu(1) / 10)).toFixed(6),
+    );
+
+    expect(centres).toEqual(spots.map(() => stud));
+  });
+});
+
+async function pdfOf(sheet: PlanSheet, layout: SheetLayout) {
+  const document = composer.compose(sheet, layout, WHOLE_PLAN_SELECTION);
+  const file = await container.get(PDF_SHEET_WRITER).write(document, "words");
+  const pages = pdfTextBoxes(
+    Buffer.from(file.bytes).toString("latin1"),
+    document.pages.map((page) => page.size.heightMm),
+  );
+  return { document, pages, notes: file.notes };
+}
+
+describe("a user's own words in a PDF", () => {
+  it("breaks a comment and a label where the user broke them, a label's lines one under the other round its stud", async () => {
+    const sheet: PlanSheet = {
+      ...SHEET,
+      event: { comment: "Doors open 8am\nLoad in by dock B\r\nBring clamps" },
+      notes: [noteLabel("Yard\nlead", 5000, 1200, 200)],
+    };
+    const { pages, notes } = await pdfOf(sheet, { kind: "whole" });
+    const texts = new Set((pages[0] ?? []).map(({ text }) => text));
+    const boxOf = (line: string) => pages[0]?.find(({ text }) => text === line)?.box;
+    const [yard, lead] = [boxOf("Yard"), boxOf("lead")];
+
+    expect({
+      comment: ["Notes: Doors open 8am", "Load in by dock B", "Bring clamps"].filter((line) =>
+        texts.has(line),
+      ).length,
+      sameMiddle: yard !== undefined && yard.x.toFixed(3) === lead?.x.toFixed(3),
+      leadBelow: yard !== undefined && lead !== undefined && lead.y > yard.y,
+      notes,
+    }).toEqual({ comment: 3, sameMiddle: true, leadBelow: true, notes: [] });
+  });
+
+  it("prints a name typed with separate accents, as macOS files have, exactly as the same name with its letters whole", async () => {
+    const name = "bahnhof-münchen-café.ldr";
+    const [apart, whole] = await Promise.all(
+      (["NFD", "NFC"] as const).map((form) =>
+        pdfOf(sheetWith([{ ...COTTAGE, name: name.normalize(form) }]), {
+          kind: "fit",
+          paper: "a4",
+          orientation: "auto",
+        }),
+      ),
+    );
+
+    expect(apart?.notes).toEqual([]);
+    expect(apart?.pages).toEqual(whole?.pages);
+  });
+
+  it("prints the longest comment the app takes whole, in order and inside the margins, on every paper, with the plan drawn no smaller than one step below a short comment's", () => {
+    const prose = Array.from({ length: 666 }, (_, i) => `w${i + 100}`)
+      .join(" ")
+      .slice(0, 4000);
+    const lined = Array.from({ length: 800 }, (_, i) => `n${i + 100}`).join("\n");
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const layouts = (["a4", "letter", "a3"] as const).flatMap((paper): SheetLayout[] => [
+      { kind: "fit", paper, orientation: "portrait" },
+      { kind: "fit", paper, orientation: "landscape" },
+      { kind: "tiled", paper, orientation: "auto", denominator: 5, overlapMm: 10 },
+    ]);
+    for (const layout of layouts) {
+      const composedWith = (comment: string) =>
+        composer.compose({ ...SHEET, event: { comment } }, layout, WHOLE_PLAN_SELECTION).pages;
+      const [short] = composedWith("Bring clamps");
+      for (const comment of [prose, lined]) {
+        const pages = composedWith(comment);
+        const [first] = pages;
+        if (!short || !first) throw new Error("a sheet has a page");
+        const texts = pages.flatMap((page) =>
+          walk(page.items).flatMap(({ item, transform, roles }) => {
+            const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+            if (item.kind !== "text" || box === null) return [];
+            const margins = {
+              x: 10,
+              y: 10,
+              width: page.size.widthMm - 20,
+              height: page.size.heightMm - 20,
+            };
+            const comments = roles.includes("title-block") || roles.includes("notes");
+            return comments ? [{ text: item.text, inside: boxWithin(margins, box) }] : [];
+          }),
+        );
+        const words = texts.flatMap(({ text }) => text.split(" "));
+        const said = new Set(comment.split(/\s/u));
+        expect({
+          words: [...new Set(words.filter((word) => said.has(word)))].join(" "),
+          outside: texts.filter(({ inside }) => !inside).length,
+          readable: scaleOf(first) <= 2.5 * scaleOf(short),
+        }).toEqual({
+          words: [...said].join(" "),
+          outside: 0,
+          readable: true,
+        });
+      }
+    }
+  });
+});
+
 describe("a table's notes on the plan", () => {
   const drawings = container.get(PLAN_DRAWING);
   const typeface = container.get(SHEET_TYPEFACE);
@@ -1029,18 +1210,7 @@ describe("a table's notes on the plan", () => {
         .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
         .layers.flatMap((layer) => layer.items),
     );
-    const [table] = items.flatMap(({ item, transform }): Box[] => {
-      if (item.kind !== "rect" || item.role !== "table") return [];
-      const [x, y] = onPage([item.box.x, item.box.y], transform);
-      return [
-        {
-          x,
-          y,
-          width: item.box.width * transform.scale,
-          height: item.box.height * transform.scale,
-        },
-      ];
-    });
+    const [table] = tableBoxes(items);
     if (!table) throw new Error("the plan draws the front table");
     const notes = items.flatMap(({ item }): Box[] =>
       item.kind === "text" &&
@@ -1078,17 +1248,14 @@ describe("a table's notes on the plan", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const cottage: SheetPlacement = {
+    const cottage = placement({
       number: 1,
       name: "my-cottage.ldr at stud 20, 30",
       label: "my-cottage.ldr at stud 20, 30",
       parts: 21,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(surface.minX + 400, surface.maxZ - 240, 160),
-      issue: null,
-    };
+    });
     const bare = drawn([]);
     const numbered = drawn([cottage]);
     const [number] = numbered.numbers;
@@ -1116,50 +1283,39 @@ describe("a table's notes on the plan", () => {
 describe("placement markers on the plan", () => {
   const drawings = container.get(PLAN_DRAWING);
   const placements: ReadonlyArray<SheetPlacement> = [
-    {
+    placement({
       number: 1,
       name: "module.mpd",
       label: "module.mpd",
       parts: 120,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(1000, 800, 640),
-      issue: null,
-    },
-    {
+    }),
+    placement({
       number: 2,
       name: "module.mpd (2)",
       label: "module.mpd (2)",
       parts: 96,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: square(1000, 1440, 640),
       issue: { severity: "error", rules: ["open end"] },
-    },
-    {
+    }),
+    placement({
       number: 3,
       name: "2150-1 Train Station",
       label: "2150-1 Train Station",
       parts: 400,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(2200, 700, 1280, 960),
-      issue: null,
-    },
-    {
+    }),
+    placement({
       number: 4,
       name: "Train Track 9V Straight",
       label: "Train Track 9V Straight",
       parts: 1,
       segment: "track",
-      top: 0,
-      colours: [],
       rings: rectangle(1700, 900, 320, 160),
-      issue: null,
-    },
+    }),
   ];
 
   function measured(denominator: number) {
@@ -1205,17 +1361,16 @@ describe("placement markers on the plan", () => {
 
   it("never drops a marker on a table tiled with footprints smaller than it, and draws every marker that leaves its own centre on a leader", () => {
     const side = 640;
-    const tiles = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `plate ${i + 1}`,
-      label: `plate ${i + 1}`,
-      parts: 1,
-      segment: "model",
-      top: 0,
-      colours: [],
-      rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
-      issue: null,
-    }));
+    const tiles = Array.from({ length: 16 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `plate ${i + 1}`,
+        label: `plate ${i + 1}`,
+        parts: 1,
+        segment: "model",
+        rings: square((i % 4) * side, Math.floor(i / 4) * side, side),
+      }),
+    );
     const room = mmRectInWorld(REGION, { x: 0, z: 0, width: 1024, depth: 1024 });
     const sheet: PlanSheet = {
       ...sheetWith(tiles),
@@ -1245,17 +1400,17 @@ describe("placement markers on the plan", () => {
 
   it("keeps the markers of a dense cluster of footprints smaller than a marker from touching, issue markers among them, by moving a marker whose own centre would touch another onto a leader", () => {
     const side = 320;
-    const cluster = Array.from({ length: 16 }, (_, i): SheetPlacement => ({
-      number: i + 1,
-      name: `module ${i + 1}`,
-      label: `module ${i + 1}`,
-      parts: 1,
-      segment: "model",
-      rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
-      top: 0,
-      colours: [],
-      issue: i % 2 === 0 ? { severity: "error", rules: ["open end"] } : null,
-    }));
+    const cluster = Array.from({ length: 16 }, (_, i) =>
+      placement({
+        number: i + 1,
+        name: `module ${i + 1}`,
+        label: `module ${i + 1}`,
+        parts: 1,
+        segment: "model",
+        rings: square(1500 + (i % 4) * side, 600 + Math.floor(i / 4) * side, side),
+        issue: i % 2 === 0 ? { severity: "error", rules: ["open end"] } : null,
+      }),
+    );
     const sheet = sheetWith(cluster);
     const items = walk(
       drawings
@@ -1389,17 +1544,14 @@ const SHOW: PlanRegion = {
   },
 };
 
-const TRACK_PIECE: SheetPlacement = {
+const TRACK_PIECE = placement({
   number: 2,
   name: "Train Track 9V Straight #1",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
-  top: 0,
-  colours: [],
   rings: square(4000, 2000, 160),
-  issue: null,
-};
+});
 
 const TABLE_PLAN: SheetSelection = {
   name: "Table plan",
@@ -1539,6 +1691,10 @@ describe("table numbers", () => {
   });
 });
 
+function withoutSpaces(words: string): string {
+  return words.replaceAll(/\s/gu, "");
+}
+
 describe("sheet sets", () => {
   it("draw a table plan: tables coloured by height and numbered at their centres, a schedule of each table, and a legend of heights", () => {
     const sheet = { ...sheetWith([COTTAGE, TRACK_PIECE]), tables: tableTops(SHOW) };
@@ -1599,35 +1755,7 @@ describe("sheet sets", () => {
   });
 
   it("keep a table plan's summary in its schedule's title line, so seven club tables in a U fit one page with no page left for the summary alone", () => {
-    const club = { width: 1800, depth: 750, heightMm: 750 };
-    const hall: PlanRegion = {
-      ...REGION,
-      footprint: {
-        ...REGION.footprint,
-        roomWidthMm: 9000,
-        roomDepthMm: 7000,
-        tables: [
-          [1472, 1472, club.width, club.depth],
-          [3272, 1472, club.width, club.depth],
-          [5072, 1472, club.width, club.depth],
-          [1472, 2222, club.depth, club.width],
-          [1472, 4022, club.depth, club.width],
-          [6122, 2222, club.depth, club.width],
-          [6122, 4022, club.depth, club.width],
-        ].map(([x = 0, z = 0, width = 0, depth = 0], i) => ({
-          id: `t${i + 1}`,
-          name: `Table ${i + 1}`,
-          number: i + 1,
-          rect: { x, z, width, depth },
-          heightMm: club.heightMm,
-        })),
-      },
-    };
-    const sheet = {
-      ...sheetWith([]),
-      room: mmRectInWorld(hall, { x: 0, z: 0, width: 9000, depth: 7000 }),
-      tables: tableTops(hall),
-    };
+    const sheet: PlanSheet = { ...HALL_SHEET, placements: [], obstacles: [], aisles: [] };
     const { pages } = composer.compose(
       sheet,
       { kind: "fit", paper: "a3", orientation: "auto" },
@@ -1639,6 +1767,65 @@ describe("sheet sets", () => {
       pages: 1,
       title: "Tables: numbers on the plan · 7 tables at 1 height",
     });
+  });
+
+  it("print every table's name and every table still to get whole in the schedule, inside the margins, on every paper either way up", () => {
+    const names = Array.from({ length: 12 }, (_, i) =>
+      i % 3 === 0
+        ? `Riverside Community Hall folding trestle by the main stage and kitchen door number ${i + 1}`
+        : `Station approach ${i + 1}`,
+    );
+    const shortfall =
+      "Six foot folding trestle from the Riverside Community Hall store room: 12 placed, 8 owned, 4 to borrow or buy before the doors open on Saturday";
+    const hall: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 12_000,
+        roomDepthMm: 8000,
+        tables: names.map((name, i) => ({
+          id: `t${i + 1}`,
+          name,
+          number: i + 1,
+          rect: {
+            x: 200 + (i % 4) * 2900,
+            z: 200 + Math.floor(i / 4) * 2600,
+            width: 1800,
+            depth: 750,
+          },
+          heightMm: 750,
+        })),
+      },
+    };
+    const sheet: PlanSheet = {
+      ...sheetWith([]),
+      room: mmRectInWorld(hall, { x: 0, z: 0, width: 12_000, depth: 8000 }),
+      tables: tableTops(hall),
+      tableShortfalls: [shortfall],
+    };
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+
+    for (const paper of ["a4", "letter", "a3"] as const) {
+      for (const orientation of ["portrait", "landscape", "auto"] as const) {
+        const { pages } = composer.compose(sheet, { kind: "fit", paper, orientation }, TABLE_PLAN);
+        const key = pages.flatMap((page) =>
+          walk(page.items)
+            .filter(({ roles }) => roles.includes("key"))
+            .flatMap(({ item, transform }) => {
+              const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+              return box && item.kind === "text"
+                ? [{ text: item.text, right: page.size.widthMm - (box.x + box.width) }]
+                : [];
+            }),
+        );
+        const printed = withoutSpaces(key.map(({ text }) => text).join(" "));
+        expect({
+          layout: `${paper} ${orientation}`,
+          cut: [...names, shortfall].filter((words) => !printed.includes(withoutSpaces(words))),
+          pastTheMargin: key.filter(({ right }) => right < 10 - WITHIN_MM).length,
+        }).toEqual({ layout: `${paper} ${orientation}`, cut: [], pastTheMargin: 0 });
+      }
+    }
   });
 
   it("draw each obstacle by its kind and each aisle by its side: only obstacles that block are hatched, a power point is a filled marker, the public aisle is dashed, every aisle is labelled with its side, and the legend lists the kinds and sides shown", () => {
@@ -1850,26 +2037,19 @@ function modelAt(
   widthMm: number,
   depthMm: number,
 ): SheetPlacement {
-  const [x, z] = [lduFromMm(centreMm[0] - widthMm / 2), lduFromMm(centreMm[1] - depthMm / 2)];
-  const [right, bottom] = [x + lduFromMm(widthMm), z + lduFromMm(depthMm)];
-  return {
+  return placement({
     number,
     name: label,
     label,
     parts: 1,
     segment: "model",
-    top: 0,
-    colours: [],
-    rings: [
-      [
-        [x, z],
-        [right, z],
-        [right, bottom],
-        [x, bottom],
-      ],
-    ],
-    issue: null,
-  };
+    rings: rectangle(
+      lduFromMm(centreMm[0] - widthMm / 2),
+      lduFromMm(centreMm[1] - depthMm / 2),
+      lduFromMm(widthMm),
+      lduFromMm(depthMm),
+    ),
+  });
 }
 
 const HALL_SHEET: PlanSheet = {
@@ -1957,41 +2137,32 @@ describe("the labels on a club hall's main plan at 1:100", () => {
   });
 });
 
-const MY_MODULE: SheetPlacement = {
+const MY_MODULE = placement({
   number: 1,
   name: "my-mils-straight.ldr",
   label: "my-mils-straight.ldr at stud 27, 25",
   parts: 29,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: rectangle(540, 500, 1280, 640),
-  issue: null,
-};
+});
 
-const MY_STRAIGHT: SheetPlacement = {
+const MY_STRAIGHT = placement({
   number: 2,
   name: "Train Track 9V Straight",
   label: "Train Track 9V Straight #1",
   parts: 1,
   segment: "track",
-  top: 0,
-  colours: [],
   rings: square(2000, 1400, 160),
-  issue: null,
-};
+});
 
-const MY_COTTAGE: SheetPlacement = {
+const MY_COTTAGE = placement({
   number: 3,
   name: "my-cottage.ldr",
   label: "my-cottage.ldr at stud 200, 30",
   parts: 13,
   segment: "model",
-  top: 0,
-  colours: [],
   rings: square(4000, 600, 160),
-  issue: null,
-};
+});
 
 function selection(area: SheetSelection["area"]): SheetSelection {
   return { name: "Table setup sheets", content: "placements", area, layers: MAIN_PLAN_LAYERS };
@@ -2018,6 +2189,22 @@ function textSizes(paper: "a4" | "a3"): number[] {
 
 function keyTexts(pages: ReadonlyArray<SheetPage>): string[] {
   return pages.flatMap((page) => textsIn(page, "key"));
+}
+
+function textsAt1to5(placements: ReadonlyArray<SheetPlacement>) {
+  const drawings = container.get(PLAN_DRAWING);
+  const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+  const sheet = sheetWith(placements);
+  return walk(
+    drawings
+      .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
+      .layers.flatMap((layer) => layer.items),
+  ).flatMap(({ item, transform, roles }) => {
+    const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+    return box && item.kind === "text"
+      ? [{ text: item.text, role: item.role, sizeMm: item.style.sizeMm, box, roles }]
+      : [];
+  });
 }
 
 describe("table setup sheets", () => {
@@ -2135,30 +2322,14 @@ describe("table setup sheets", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const signalBox: SheetPlacement = {
+    const signalBox = placement({
       number: 1,
       name: "my-signal-box.ldr",
       label: "my-signal-box.ldr at stud 10, 52",
       parts: 40,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(surface.minX, surface.maxZ - 200, 500, 200),
-      issue: null,
-    };
-    const drawings = container.get(PLAN_DRAWING);
-    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
-    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
-      const sheet = sheetWith(placements);
-      return walk(
-        drawings
-          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
-          .layers.flatMap((layer) => layer.items),
-      ).flatMap(({ item, transform, roles }) => {
-        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
-        return box && item.kind === "text" ? [{ text: item.text, box, roles }] : [];
-      });
-    };
+    });
     const tableNames = (texts: ReturnType<typeof textsAt1to5>) =>
       texts.filter(
         ({ text, roles }) =>
@@ -2182,32 +2353,14 @@ describe("table setup sheets", () => {
     const front = tableTops(REGION)[0];
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const relayBox: SheetPlacement = {
+    const relayBox = placement({
       number: 1,
       name: "my-signal-box.ldr",
       label: "my-signal-box.ldr at stud 10, 45",
       parts: 52,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: rectangle(surface.minX, surface.maxZ - 300, 400, 300),
-      issue: null,
-    };
-    const drawings = container.get(PLAN_DRAWING);
-    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
-    const textsAt1to5 = (placements: ReadonlyArray<SheetPlacement>) => {
-      const sheet = sheetWith(placements);
-      return walk(
-        drawings
-          .draw(sheet, 5, new Set(drawings.layersOf(sheet)))
-          .layers.flatMap((layer) => layer.items),
-      ).flatMap(({ item, transform }) => {
-        const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
-        return box && item.kind === "text"
-          ? [{ text: item.text, role: item.role, sizeMm: item.style.sizeMm, box }]
-          : [];
-      });
-    };
+    });
     const tableLabel = (texts: ReturnType<typeof textsAt1to5>) =>
       texts
         .filter(({ text }) => text.startsWith("Front · ") || text.startsWith("from the left wall "))

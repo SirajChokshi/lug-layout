@@ -367,16 +367,6 @@ export function trainLabel(members: ReadonlyArray<TrainMember>): string {
   return trainOf(members)?.pose.name ?? consistLabel(members.map((member) => member.model.label));
 }
 
-function joinedBoxes(parts: ReadonlyArray<Float64Array>): Float64Array {
-  const out = new Float64Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-}
-
 export function vehicleBoxes(
   model: PlayModel,
   vehicles: ReadonlyArray<ConsistVehicle>,
@@ -1230,7 +1220,7 @@ export class RailYard implements IRailYard {
               geometry,
               geometryAt,
               straightLdu,
-              boxes: joinedBoxes(boxes),
+              boxes: Float64Array.from(boxes.flatMap((part) => [...part])),
               tops: Float64Array.from(tops),
               solids: vehicleSolids(vehicles, vehicleModels, rails.railTopY),
               remainders,

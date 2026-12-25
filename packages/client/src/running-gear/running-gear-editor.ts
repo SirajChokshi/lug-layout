@@ -4,11 +4,15 @@ import { inject, injectable } from "inversify";
 import { vehicleSpec } from "../sim/consist.ts";
 import { RUNNING_GEAR_OVERRIDES } from "../tokens.ts";
 import {
+  boxInFrame,
   detectedBogies,
   effectiveVehicle,
+  frameOf,
   inVehicleFrame,
+  toFrame,
   toModelFrame,
   type EffectiveVehicle,
+  type PlanFrame,
 } from "./override.ts";
 import {
   RUNNING_GEAR_OVERRIDE_VERSION,
@@ -50,7 +54,6 @@ export interface GearCoupler {
   readonly instance: number;
   readonly face: Vec3;
   readonly bogie: number | null;
-  readonly obsoleteSources: ReadonlyArray<string>;
 }
 
 export type RunningGearSource = "detected" | "override" | "override refused";
@@ -119,18 +122,6 @@ function detectedFace(vehicle: PartVehicle, instance: number): Vec3 | null {
     if (coupler?.instance === instance) return coupler.face;
   }
   return null;
-}
-
-export function exactLduText(value: number): string {
-  return String(value);
-}
-
-function toDetected(vehicle: PartVehicle, model: Vec3): Vec3 {
-  const cos = Math.cos(vehicle.yaw);
-  const sin = Math.sin(vehicle.yaw);
-  const dx = model[0] - vehicle.origin[0];
-  const dz = model[2] - vehicle.origin[1];
-  return [dx * cos + dz * sin, model[1], -dx * sin + dz * cos];
 }
 
 @injectable()
@@ -386,7 +377,8 @@ export class RunningGearEditor implements IRunningGear {
     );
     const saved = this.savedResult(source.sha256, detected, selected.vehicle);
     const shown = result.vehicle;
-    const local = (p: Vec3): Vec3 => (shown ? toDetected(detected, toModelFrame(shown, p)) : p);
+    const frame = frameOf(detected);
+    const local = (p: Vec3): Vec3 => (shown ? toFrame(frame, toModelFrame(shown, p)) : p);
     const draftBogies = this.draft?.bogies ?? detectedBogies(detected);
     const owner = new Map<number, number>();
     draftBogies.forEach((bogie, b) => {
@@ -398,7 +390,7 @@ export class RunningGearEditor implements IRunningGear {
     );
     const members = [...detected.body, ...detected.bogies.flatMap((b) => [...b.instances])];
     const boxes = members.map((instance) =>
-      this.box(source, detected, instance, owner, wheelsets, couplerInstances),
+      this.box(source, frame, instance, owner, wheelsets, couplerInstances),
     );
     const draftFaces = new Map((this.draft?.couplers ?? []).map((c) => [c.instance, c.face]));
     const ends: ReadonlyArray<readonly [CouplerEnd, PartVehicle["frontCoupler"]]> = [
@@ -413,7 +405,6 @@ export class RunningGearEditor implements IRunningGear {
           instance: c.instance,
           face: draftFaces.get(c.instance) ?? c.face,
           bogie: owner.get(c.instance) ?? null,
-          obsoleteSources: c.obsoleteSources,
         },
       ];
     });
@@ -448,7 +439,7 @@ export class RunningGearEditor implements IRunningGear {
 
   private box(
     source: GearModelSource,
-    detected: PartVehicle,
+    frame: PlanFrame,
     instance: number,
     owner: ReadonlyMap<number, number>,
     wheelsets: ReadonlySet<number>,
@@ -456,27 +447,16 @@ export class RunningGearEditor implements IRunningGear {
   ): GearBox {
     const b = source.instanceBoxes;
     const o = instance * BOX_FLOATS;
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minZ = Number.POSITIVE_INFINITY;
-    let maxZ = Number.NEGATIVE_INFINITY;
-    for (const x of [b[o] ?? 0, b[o + 3] ?? 0]) {
-      for (const z of [b[o + 2] ?? 0, b[o + 5] ?? 0]) {
-        const p = toDetected(detected, [x, 0, z]);
-        minX = Math.min(minX, p[0]);
-        maxX = Math.max(maxX, p[0]);
-        minZ = Math.min(minZ, p[2]);
-        maxZ = Math.max(maxZ, p[2]);
-      }
-    }
     return {
       instance,
-      minX,
-      maxX,
+      ...boxInFrame(frame, {
+        minX: b[o] ?? 0,
+        minZ: b[o + 2] ?? 0,
+        maxX: b[o + 3] ?? 0,
+        maxZ: b[o + 5] ?? 0,
+      }),
       minY: b[o + 1] ?? 0,
       maxY: b[o + 4] ?? 0,
-      minZ,
-      maxZ,
       bogie: owner.get(instance) ?? null,
       wheelset: wheelsets.has(instance),
       coupler: couplers.has(instance),

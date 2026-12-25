@@ -1,5 +1,6 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -37,7 +38,7 @@ import {
   pinnedArchive,
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
-import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
+import { importJob, blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -482,6 +483,8 @@ export class InThreadModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   private readonly listings = new Map<string, PinnedLibraryListing>();
 
   cancelImports(): void {
@@ -585,7 +588,7 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      this.cancellable(this.imported(fileName, ldrawFileText(bytes), lod, job)),
       fileName,
       this.recordFailure,
     );
@@ -677,21 +680,8 @@ export class InThreadModelImporter implements IModelImporter {
       null,
     );
     const result = await engine.importText({
-      fileName,
+      ...importJob(context, fileName, lod),
       text,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      colors: context.compilerColors,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
       ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };

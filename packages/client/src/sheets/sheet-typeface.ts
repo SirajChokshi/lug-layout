@@ -17,8 +17,15 @@ const COURIER_ASCENDER_EM = 0.629;
 const COURIER_DESCENDER_EM = 0.157;
 const ELLIPSIS = "…";
 
-function characters(text: string): string[] {
-  return [...text];
+const LINE_BREAK = /\r\n?|\n/u;
+const WORD_SPACE = /[ \t]/u;
+
+export function textLines(text: string): ReadonlyArray<string> {
+  return text.split(LINE_BREAK);
+}
+
+export function characters(text: string): string[] {
+  return [...text.normalize("NFC")];
 }
 
 @injectable()
@@ -55,9 +62,13 @@ export class CourierTypeface implements ISheetTypeface {
 
   wrapped(text: string, sizeMm: number, widthMm: number): ReadonlyArray<string> {
     const fits = Math.max(1, this.capacity(sizeMm, widthMm));
+    return textLines(text).flatMap((line) => this.wrappedLine(line, fits));
+  }
+
+  private wrappedLine(text: string, fits: number): ReadonlyArray<string> {
     const lines: string[] = [];
     let line: string[] = [];
-    for (const word of text.split(" ")) {
+    for (const word of text.split(WORD_SPACE)) {
       const letters = characters(word);
       const joined = line.length === 0 ? letters : [...line, " ", ...letters];
       if (joined.length <= fits) {

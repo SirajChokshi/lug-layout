@@ -1,28 +1,27 @@
-import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import { planEditOutcome } from "../outcomes/plan-outcome.ts";
-import { BASE_LAYER } from "@brr/schema/world";
+import { decode } from "@brr/schema/decode";
+import { BASE_LAYER, SheetSetRecordV2 } from "@brr/schema/world";
 import { NO_PLANS, planStateOf, tableIdOf, withPlanState } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
-import type { StoredSheetSets } from "./sheet-sets.ts";
-
-function container(): Container {
-  const services = new Container();
-  services.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  return services;
-}
+import { sheetServices } from "./sheet-fixtures.test-support.ts";
+import type { ISheetSets, StoredSheetSets } from "./sheet-sets.ts";
 
 function sheetSets() {
-  return container().get(SHEET_SETS);
+  return sheetServices().get(SHEET_SETS);
+}
+
+async function openStored(sets: ISheetSets, stored: unknown): Promise<StoredSheetSets[]> {
+  const saved: StoredSheetSets[] = [];
+  sets.showWorld({
+    load: () => Promise.resolve(stored),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  return saved;
 }
 
 const NEW_PLAN = { roomWidthMm: 1000, roomDepthMm: 1000, originChunkX: 0, originChunkZ: 0 };
@@ -135,14 +134,8 @@ it("adds, renames, re-layers and removes a plan's sheets without touching anothe
 });
 
 it("brings a world's stored sheet sets back with the area each one prints, and gives a set stored before sheets had areas the area its kind of sheet starts with", async () => {
-  const saved: StoredSheetSets[] = [];
   const first = sheetSets();
-  first.showWorld({
-    load: () => Promise.resolve(null),
-    save: (record) => saved.push(record),
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  const saved = await openStored(first, null);
   const [, perTable] = first.sets("plan-0");
   if (!perTable) throw new Error("the defaults are there");
   first.update("plan-0", perTable.id, { name: "Crew sheets" });
@@ -157,13 +150,7 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
     .filter((set) => set.name === "Main plan" || set.name === "Table plan")
     .map(({ area: _area, ...set }) => set);
   const second = sheetSets();
-  second.showWorld({
-    load: () =>
-      Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": storedBeforeAreas } }),
-    save: () => undefined,
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  await openStored(second, { ...stored, plans: { ...stored.plans, "plan-1": storedBeforeAreas } });
   const areas = (planId: string) => second.sets(planId).map(({ name, area }) => ({ name, area }));
 
   expect({ "plan-0": areas("plan-0"), "plan-1": areas("plan-1") }).toEqual({
@@ -181,17 +168,11 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
 });
 
 it("keeps a world's sheets in view, each with its own id, while another tab's save reloads that world, and then shows the sheets it saved", async () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
-  const saved: StoredSheetSets[] = [];
-  sets.showWorld({
-    load: () => Promise.resolve(null),
-    save: (record) => saved.push(record),
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const saved = await openStored(sets, null);
   sets.update(planId, sets.add(planId).id, { name: "Yard sheet" });
   const stored = saved.at(-1);
   const yard = stored?.plans[planId]?.at(-1);
@@ -230,7 +211,7 @@ it("keeps a world's sheets in view, each with its own id, while another tab's sa
 });
 
 it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const changes: Array<PlanChange> = [];
@@ -272,7 +253,7 @@ it("keeps each plan's sheets with it when an earlier plan is deleted, the delete
 });
 
 it("saves a plan's changed sheets with it when an earlier plan is deleted, when it is deleted itself, and when each delete is undone, and saves none once a world's plans are opened", () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const changes: Array<PlanChange> = [];
@@ -324,7 +305,7 @@ it("saves a plan's changed sheets with it when an earlier plan is deleted, when 
 });
 
 it("writes each sheet's area into its plan's record, the room left out and one table by its place in the plan's list, and gives a plan restored from the record the same areas on its own tables", () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const threeTables = (name: string) => {
@@ -375,20 +356,36 @@ it("writes each sheet's area into its plan's record, the room left out and one t
   });
 });
 
+it("saves no sheet sets over the stored ones when reading them failed, and says why at each change", async () => {
+  const services = sheetServices();
+  const planId = services.get(PLAN_SERVICE).createPlan({ name: "Hall", ...NEW_PLAN });
+  const sets = services.get(SHEET_SETS);
+  const saved: StoredSheetSets[] = [];
+  const failure = new Error("the disk failed");
+  const refusals: unknown[] = [];
+  sets.showWorld({
+    load: () => Promise.reject(failure),
+    save: (record) => saved.push(record),
+    refused: (unreadable) => refusals.push(unreadable),
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+
+  sets.add(planId);
+
+  expect({ saved, refusals }).toEqual({
+    saved: [],
+    refusals: [{ error: failure }, { error: failure }],
+  });
+});
+
 it("a table's own sheet set still names that table after it is renamed, saved and reopened", async () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
   const first = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 }).tableId;
   plans.drawTable({ minX: 1280, minZ: 0, maxX: 1920, maxZ: 320 });
-  const saved: StoredSheetSets[] = [];
-  sets.showWorld({
-    load: () => Promise.resolve(null),
-    save: (record) => saved.push(record),
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const saved = await openStored(sets, null);
   sets.update(planId, sets.add(planId).id, {
     name: "First table",
     area: { kind: "table", tableId: first },
@@ -405,7 +402,7 @@ it("a table's own sheet set still names that table after it is renamed, saved an
   const state = planStateOf(document);
   if (!records || !stored || !state.ok) throw new Error("the plan and its sheets were saved");
 
-  const fresh = container();
+  const fresh = sheetServices();
   const freshPlans = fresh.get(PLAN_SERVICE);
   const freshSets = fresh.get(SHEET_SETS);
   freshPlans.open(state.value);
@@ -421,15 +418,10 @@ it("a table's own sheet set still names that table after it is renamed, saved an
   };
   const fromWorld = areaOf(freshSets);
 
-  const reopened = container();
+  const reopened = sheetServices();
   const reopenedSets = reopened.get(SHEET_SETS);
   reopened.get(PLAN_SERVICE).open(state.value);
-  reopenedSets.showWorld({
-    load: () => Promise.resolve(stored),
-    save: () => undefined,
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(reopenedSets.loading()).toBe(false));
+  await openStored(reopenedSets, stored);
   const storedArea = reopenedSets.sets(planId).find((set) => set.name === "First table")?.area;
   const fromBrowser = storedArea?.kind === "table" ? named(storedArea.tableId) : storedArea?.kind;
 
@@ -437,7 +429,7 @@ it("a table's own sheet set still names that table after it is renamed, saved an
 });
 
 it("a sheet set stored beside a world by table number before tables took their names' numbers still names the same table when that world opens", async () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
   plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
@@ -477,16 +469,11 @@ it("a sheet set stored beside a world by table number before tables took their n
     },
   };
 
-  const opened = container();
+  const opened = sheetServices();
   const openedPlans = opened.get(PLAN_SERVICE);
   const sets = opened.get(SHEET_SETS);
   openedPlans.open(state.value);
-  sets.showWorld({
-    load: () => Promise.resolve(legacy),
-    save: () => undefined,
-    refused: () => undefined,
-  });
-  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  await openStored(sets, legacy);
   const area = sets.sets(planId)[0]?.area;
   const table =
     area?.kind === "table"
@@ -497,7 +484,7 @@ it("a sheet set stored beside a world by table number before tables took their n
 });
 
 it("a table's sheet set stays on that table when removing or adding another table renumbers it, and when its plan is removed and brought back", () => {
-  const services = container();
+  const services = sheetServices();
   const plans = services.get(PLAN_SERVICE);
   const sets = services.get(SHEET_SETS);
   const changes: Array<PlanChange> = [];
@@ -590,4 +577,48 @@ it("a table's sheet set stays on that table when removing or adding another tabl
     afterRedo: "Yard@0",
     afterPlanUndo: "Table 1@512",
   });
+});
+
+it("keeps a sheet left with a half-typed overlap or pixel size through a reload, and exports it as a world file can hold it", async () => {
+  const services = sheetServices();
+  const planId = services.get(PLAN_SERVICE).createPlan({ name: "Hall", ...NEW_PLAN });
+  const sets = services.get(SHEET_SETS);
+  const saved: StoredSheetSets[] = [];
+  const world = (stored: StoredSheetSets | null) => ({
+    load: () => Promise.resolve(stored),
+    save: (record: StoredSheetSets) => saved.push(record),
+    refused: () => undefined,
+  });
+  sets.showWorld(world(null));
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const [tiled, image] = sets.sets(planId);
+  if (!tiled || !image) throw new Error("the defaults are there");
+  sets.update(planId, tiled.id, {
+    name: `  ${"Yard ".repeat(60)}`,
+    layout: { kind: "tiled", paper: "a4", orientation: "auto", denominator: 1, overlapMm: -5 },
+  });
+  sets.update(planId, image.id, {
+    name: "Poster",
+    layout: { kind: "image", pixelsPerStud: 2.5 },
+  });
+
+  const exported = sets.records(planId)?.map((record) => decode(SheetSetRecordV2, record).ok);
+  sets.showWorld(world(saved.at(-1) ?? null));
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const reopened = sets.sets(planId).map(({ name, layout }) => ({ name: name.trim(), layout }));
+
+  expect(exported).toEqual([true, true, true]);
+  expect(reopened.slice(0, 2)).toEqual([
+    {
+      name: "Yard ".repeat(60).trim(),
+      layout: {
+        kind: "tiled",
+        paper: "a4",
+        orientation: "auto",
+        denominator: 1,
+        overlapMm: DEFAULT_OVERLAP_MM,
+      },
+    },
+    { name: "Poster", layout: { kind: "image", pixelsPerStud: "auto" } },
+  ]);
 });

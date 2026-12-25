@@ -39,18 +39,14 @@ function pointsBox(points: ReadonlyArray<Point>, marginMm: number): Box | null {
   };
 }
 
-function circleLocalBox(cx: number, cy: number, radius: number, marginMm: number): Box | null {
-  const minX = Math.min(cx - radius, cx + radius);
-  const minY = Math.min(cy - radius, cy + radius);
-  const maxX = Math.max(cx - radius, cx + radius);
-  const maxY = Math.max(cy - radius, cy + radius);
-  if (!(minX <= maxX && minY <= maxY)) return null;
-  return {
-    x: minX - marginMm,
-    y: minY - marginMm,
-    width: maxX - minX + 2 * marginMm,
-    height: maxY - minY + 2 * marginMm,
-  };
+function circleLocalBox([cx, cy]: Point, radius: number, marginMm: number): Box | null {
+  return pointsBox(
+    [
+      [cx - radius, cy - radius],
+      [cx + radius, cy + radius],
+    ],
+    marginMm,
+  );
 }
 
 function mapped(box: Box, transform: Similarity): Box {
@@ -81,7 +77,7 @@ export class DrawBounds {
   }
 
   circleBox(center: Point, radius: number, paint: Paint): Box | null {
-    const local = circleLocalBox(center[0], center[1], radius, paint.strokeMm / 2);
+    const local = circleLocalBox(center, radius, paint.strokeMm / 2);
     return local ? mapped(local, IDENTITY) : null;
   }
 
@@ -115,12 +111,7 @@ export class DrawBounds {
       case "line":
         return pointsBox([item.from, item.to], item.paint.strokeMm / scale / 2);
       case "circle":
-        return circleLocalBox(
-          item.center[0],
-          item.center[1],
-          item.radius,
-          item.paint.strokeMm / scale / 2,
-        );
+        return circleLocalBox(item.center, item.radius, item.paint.strokeMm / scale / 2);
       case "text":
         return this.textBox(item, scale);
       default: {

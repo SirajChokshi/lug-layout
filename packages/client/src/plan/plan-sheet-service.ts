@@ -8,9 +8,7 @@ import {
   type LduRect,
   type OutlineRing,
   type PlanIssue,
-  type PlanRuleId,
 } from "@brr/domain";
-import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
@@ -47,7 +45,6 @@ import {
 } from "../tokens.ts";
 import type {
   PlanSheet,
-  SheetEvent,
   SheetPartsList,
   SheetNote,
   SheetPlacement,
@@ -57,7 +54,7 @@ import type {
 import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
 import { notMadeRows, notMadeText } from "./plan-coverage.ts";
-import { buildableAsPlanned, planTally } from "./plan-verdict.ts";
+import { buildableAsPlanned, planTally, waitingChecks } from "./plan-verdict.ts";
 
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
@@ -89,20 +86,6 @@ export interface IPlanSheetService {
   ): Promise<SheetDownload>;
 }
 
-const SEAM_RULES: ReadonlySet<PlanRuleId> = new Set<PlanRuleId>(["seam", "trackSeam"]);
-
-function flaggedKeys(
-  issues: ReadonlyArray<PlanIssue>,
-  rules: ReadonlySet<PlanRuleId>,
-): ReadonlySet<string> {
-  const flagged = new Set<string>();
-  for (const issue of issues) {
-    if (!rules.has(issue.rule)) continue;
-    for (const key of issue.placements) flagged.add(placementKeyText(key));
-  }
-  return flagged;
-}
-
 function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineRing> {
   const minX = rows.minX(row);
   const minZ = rows.minZ(row);
@@ -116,21 +99,6 @@ function boxRings(rows: PlanPlacementsView, row: number): ReadonlyArray<OutlineR
       [minX, maxZ],
     ],
   ];
-}
-
-function sheetEvent(event: EventRecordV2 | null): SheetEvent | null {
-  if (event === null) return null;
-  const { title, author, club, venue, startDate, endDate, comment } = event;
-  return {
-    title: title ?? null,
-    author: author ?? null,
-    club: club ?? null,
-    event: event.event ?? null,
-    venue: venue ?? null,
-    startDate: startDate ?? null,
-    endDate: endDate ?? null,
-    comment: comment ?? null,
-  };
 }
 
 function escapedForPattern(text: string): string {
@@ -338,7 +306,6 @@ export class PlanSheetService implements IPlanSheetService {
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
     const marked = placementIssues(issues, placementKeyText);
-    const straddling = flaggedKeys(issues, SEAM_RULES);
     const rows = plans.placements();
     const placements: SheetPlacement[] = [];
     const roadway: LduRect[] = [];
@@ -377,6 +344,7 @@ export class PlanSheetService implements IPlanSheetService {
         onSheet: `${number} · ${rows.nameOf(row)}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
+      const tablesUnder = plans.tablesUnder(planId, row);
       placements.push({
         number,
         name: rows.nameOf(row),
@@ -387,17 +355,18 @@ export class PlanSheetService implements IPlanSheetService {
         top: rows.maxY(row),
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
-        ...(straddling.has(placementKeyText(rows.keyOf(row))) ? { straddles: true } : {}),
+        ...(tablesUnder.length > 1 ? { acrossTables: tablesUnder } : {}),
       });
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
     return {
       name: region.name,
-      event: sheetEvent(this.events.event()),
+      event: this.events.event(),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
       room: view.room,
+      rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
       tables: view.tables,
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
         name,
@@ -433,6 +402,7 @@ export class PlanSheetService implements IPlanSheetService {
       buildable: buildableAsPlanned(plans, planId),
       issues: planTally(plans, planId),
       unmeasured: plans.unmeasuredCount(planId),
+      waitingChecks: waitingChecks(plans.contents(planId)),
       notChecked: notMadeRows(plans.contents(planId)).map(notMadeText),
       unchecked,
       problems,

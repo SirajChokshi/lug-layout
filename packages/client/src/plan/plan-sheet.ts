@@ -1,5 +1,5 @@
 import type { IssueSeverity, LduRect, OutlineRing, TableTop } from "@brr/domain";
-import type { AisleSide, ObstacleKind } from "@brr/schema/world";
+import type { AisleSide, EventRecordV2, ObstacleKind } from "@brr/schema/world";
 import type { PlanRowSegment } from "./plan-service.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { PlacementIssue } from "./issue-labels.ts";
@@ -15,7 +15,7 @@ export interface SheetPlacement {
   readonly top: number;
   readonly colours: ReadonlyArray<SheetColourPatch>;
   readonly issue: PlacementIssue | null;
-  readonly straddles?: boolean;
+  readonly acrossTables?: ReadonlyArray<string>;
 }
 
 interface SheetObstacle {
@@ -47,20 +47,10 @@ export interface SheetVerdict {
   readonly buildable: boolean;
   readonly issues: IssueTally;
   readonly unmeasured: number;
+  readonly waitingChecks: number;
   readonly notChecked: ReadonlyArray<string>;
   readonly unchecked: string | null;
   readonly problems: ReadonlyArray<SheetProblem>;
-}
-
-export interface SheetEvent {
-  readonly title: string | null;
-  readonly author: string | null;
-  readonly club: string | null;
-  readonly event: string | null;
-  readonly venue: string | null;
-  readonly startDate: string | null;
-  readonly endDate: string | null;
-  readonly comment: string | null;
 }
 
 interface SheetZone {
@@ -104,10 +94,11 @@ export type SheetNote = SheetZone | SheetLabel | SheetRuler | SheetLegend;
 
 export interface PlanSheet {
   readonly name: string;
-  readonly event: SheetEvent | null;
+  readonly event: EventRecordV2 | null;
   readonly originX: number;
   readonly originZ: number;
   readonly room: LduRect;
+  readonly rooms: ReadonlyArray<LduRect>;
   readonly tables: ReadonlyArray<TableTop>;
   readonly obstacles: ReadonlyArray<SheetObstacle>;
   readonly aisles: ReadonlyArray<SheetAisle>;

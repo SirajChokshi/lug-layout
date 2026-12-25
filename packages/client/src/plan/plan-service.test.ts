@@ -1,16 +1,12 @@
-import {
-  SCENE_BACKEND,
-  type BufferMemory,
-  type ISceneBackend,
-  type PlanOverlay,
-  type RebaseEvent,
-  type WorldBox,
-} from "@brr/render";
+import { SCENE_BACKEND, type WorldBox } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
   emptyFacts,
+  FACT_FLAGS,
   FACT_NEVER_PRODUCED,
+  FLAG_ROAD_PART_SKIPPED,
+  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -21,69 +17,16 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { planCoverage } from "./plan-coverage.ts";
+import { notMadeReach, planCoverage } from "./plan-coverage.ts";
+import { buildableAsPlanned } from "./plan-verdict.ts";
 import { planRecord } from "./plan-document.ts";
-
-class IssueBoxBackend implements ISceneBackend {
-  issueBoxes: ReadonlyArray<WorldBox> = [];
-  overlays: ReadonlyArray<PlanOverlay> = [];
-  async init(): Promise<never> {
-    throw new Error("not used");
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
-    this.overlays = overlays;
-  }
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
-    this.issueBoxes = boxes;
-  }
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  rayThroughNdc(): void {}
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
+import type { IPlanService } from "./plan-service.ts";
+import { RecordingBackend } from "./plan-sync.test-support.ts";
 
 function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const backend = new IssueBoxBackend();
+  const backend = new RecordingBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   return { plans: container.get(PLAN_SERVICE), backend };
 }
@@ -145,7 +88,7 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   expect(dump.checks[0]?.issues.map((i) => [i.rule, i.message])).toEqual([
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
-  expect(backend.issueBoxes).toEqual([]);
+  expect(backend.boxes).toEqual([]);
 });
 
 function carrier(id: number, x: number, minY: number) {
@@ -163,10 +106,7 @@ function carrier(id: number, x: number, minY: number) {
 }
 
 it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const planId = plans.createPlan({
     name: "Room",
     roomWidthMm: 4000,
@@ -209,11 +149,88 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
   });
 });
 
+const MODULE_LDU = 640;
+
+function myModule(id: number, minX: number, flags = 0): PlanModelSource {
+  const facts = emptyFacts();
+  facts[FACT_FLAGS] = flags;
+  const square = Float64Array.of(0, 0, MODULE_LDU, MODULE_LDU);
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 1, slot: id, x: minX, z: 0, name: null },
+    placeable: { id: "my-module.ldr", label: "my-module.ldr" },
+    box: { minX, minY: -24, minZ: 0, maxX: minX + MODULE_LDU, maxY: 0, maxZ: MODULE_LDU },
+    shape: { footing: square, occupancy: square },
+    carried: null,
+    facts,
+    meetings: NO_MEETINGS,
+  };
+}
+
+function onATable(
+  models: ReadonlyArray<PlanModelSource>,
+  prepare: (plans: IPlanService) => void = () => {},
+) {
+  const { plans } = planService();
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 3 * MODULE_LDU, maxZ: MODULE_LDU });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, models, null);
+  plans.apply(delta);
+  prepare(plans);
+  return {
+    buildable: buildableAsPlanned(plans, planId),
+    notMade: planCoverage(plans, planId)
+      .notMade.filter((row) => notMadeReach(row) === "applies")
+      .map((row) => row.id),
+  };
+}
+
+const NO_TRACK: ReadonlySet<number> = new Set();
+
+function raiseTrack(plans: IPlanService): void {
+  plans.setRaisedTrack(new Map(), new Map([[1, 3]]));
+}
+
+it("reads a user's modules on a table as buildable as planned with the aisle width and parallel track spacing listed as not checked, and holds it back while any other check that applies to them isn't made", () => {
+  const modules = [myModule(1, 0), myModule(2, MODULE_LDU)];
+  const checking = { kind: "checking" } as const;
+
+  expect({
+    modules: onATable(modules),
+    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
+    skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
+    raisedWithNoTrain: onATable(modules, raiseTrack),
+    raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
+      raiseTrack(plans);
+      plans.setLowClearance(new Map(), new Map(), "my-train.ldr");
+    }),
+    trainsBeingChecked: onATable(modules, (plans) => {
+      plans.setTrainClearance(new Map(), checking);
+      plans.setTrains(1);
+    }),
+    noTrainsToCheck: onATable(modules, (plans) => plans.setTrainClearance(new Map(), checking)),
+    trackOverRoad: onATable(modules, (plans) => plans.setTrackOverRoad(NO_TRACK, new Set([1]))),
+    trackOverRoadElsewhere: onATable(modules, (plans) =>
+      plans.setTrackOverRoad(NO_TRACK, new Set([3])),
+    ),
+    ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
+  }).toEqual({
+    modules: { buildable: true, notMade: ["aisleWidth"] },
+    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
+    skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
+    raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
+    raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },
+    trainsBeingChecked: { buildable: false, notMade: ["trainsPastModels", "aisleWidth"] },
+    noTrainsToCheck: { buildable: true, notMade: ["aisleWidth"] },
+    trackOverRoad: { buildable: false, notMade: ["crossingParts", "aisleWidth"] },
+    trackOverRoadElsewhere: { buildable: true, notMade: ["aisleWidth"] },
+    ownTrack: { buildable: true, notMade: ["aisleWidth", "parallelTrack"] },
+  });
+});
+
 it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const drawn = [0, 1, 2].map((i) => {
     plans.activatePlan(null);
     return plans.drawTable({ minX: i * 6400, minZ: 0, maxX: i * 6400 + 1280, maxZ: 640 }).planId;
@@ -557,10 +574,7 @@ function tableRectAt(x: number) {
 }
 
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const { planId } = plans.drawTable(tableRectAt(0));
   const { tableId: middle } = plans.drawTable(tableRectAt(1280));
   plans.drawTable(tableRectAt(2560));
@@ -584,10 +598,7 @@ it("a plan file reopened after a table was removed numbers each table by the num
 });
 
 it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const { planId, tableId } = plans.drawTable(tableRectAt(0));
 
   plans.updateTable(planId, tableId, { name: "Table 5" });
@@ -601,10 +612,7 @@ it("a table renamed to another number keeps an id of its own when another table 
 });
 
 it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const { planId, tableId: first } = plans.drawTable(tableRectAt(0));
   plans.drawTable(tableRectAt(640));
   const { tableId: third } = plans.drawTable(tableRectAt(1280));
@@ -628,10 +636,7 @@ it("a renamed table takes the number its new name carries, a custom name keeps a
 });
 
 it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  const plans = container.get(PLAN_SERVICE);
+  const { plans } = planService();
   const { planId } = plans.drawTable(tableRectAt(0));
   const facts = emptyFacts();
   facts[FACT_NEVER_PRODUCED] = 2;

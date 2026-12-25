@@ -1,4 +1,4 @@
-import type { LduRect, TableTop } from "@brr/domain";
+import type { TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { inject, injectable } from "inversify";
 import { areaText, cmText, lengthText } from "../edit/size-labels.ts";
@@ -22,6 +22,7 @@ import {
   type PaperSize,
 } from "./paper.ts";
 import {
+  isFiniteRect,
   GEOMETRY_LAYERS,
   drawsStudGrid,
   segmentLayer,
@@ -37,6 +38,7 @@ import {
   CHECK_BAR_MM,
   eventLines,
   eventText,
+  PAPER_COMMENT_LINES,
   partsListText,
   placed,
   plural,
@@ -303,8 +305,9 @@ function fits(extent: Box, area: Box): boolean {
   return extent.width <= area.width && extent.height <= area.height;
 }
 
-function finiteRect(rect: LduRect): boolean {
-  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
+function remainingBelow({ page, box }: KeyRegion, usedMm: number): KeyRegion {
+  const used = usedMm + GAP_MM;
+  return { page, box: { ...box, y: box.y + used, height: box.height - used } };
 }
 
 function columnEnd(key: KeyTable, from: number, limit: number): number {
@@ -337,7 +340,7 @@ function tableLine(sheet: PlanSheet, table: TableTop): string {
   const size = `${cmText(surface.maxX - surface.minX)} × ${cmText(surface.maxZ - surface.minZ)} cm`;
   const studs = `${table.studs.studsWide} × ${table.studs.studsDeep} studs`;
   const high = `${cmText(lduFromMm(table.heightMm))} cm high`;
-  const walls = finiteRect(sheet.room)
+  const walls = isFiniteRect(sheet.room)
     ? ` · from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`
     : "";
   return `${size} · ${studs} · ${high}${walls}`;
@@ -830,7 +833,8 @@ export class SheetComposer implements ISheetComposer {
   ): Box {
     const titleHeight = Math.max(
       ...[LONGEST_SCALE, ...GRID_SCALES].map(
-        (denominator) => job.blocks.title(title(denominator), page.content.width).height,
+        (denominator) =>
+          job.blocks.title(title(denominator), page.content.width, PAPER_COMMENT_LINES).height,
       ),
     );
     const { content } = page;
@@ -876,7 +880,10 @@ export class SheetComposer implements ISheetComposer {
       ? [content.x + content.width - legend.width, area.y]
       : [content.x, area.y + area.height + GAP_MM];
     draft.items.push(
-      placed("title-block", job.blocks.title(titleContent, content.width), [content.x, content.y]),
+      placed("title-block", job.blocks.title(titleContent, content.width, PAPER_COMMENT_LINES), [
+        content.x,
+        content.y,
+      ]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
       placed("legend", legend, legendAt),
     );
@@ -913,7 +920,7 @@ export class SheetComposer implements ISheetComposer {
       page: draft,
       box,
     }));
-    return { draft, regions, keyWidthMm: area.width };
+    return { draft, regions, keyWidthMm: job.heights ? content.width : area.width };
   }
 
   private keyTable(job: SheetJob, maxWidthMm: number): KeyTable {
@@ -935,12 +942,8 @@ export class SheetComposer implements ISheetComposer {
       const block = key.column(0, key.rowCount, false);
       if (key.widthMm > region.box.width || block.height > region.box.height) continue;
       region.page.items.push(placed("key", block, [region.box.x, region.box.y]));
-      const used = block.height + GAP_MM;
       return [
-        {
-          page: region.page,
-          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
-        },
+        remainingBelow(region, block.height),
         ...first.regions.filter((_, other) => other !== at),
       ];
     }
@@ -1027,11 +1030,7 @@ export class SheetComposer implements ISheetComposer {
         next = to;
       }
       if (next >= key.rowCount) {
-        const used = tallest + GAP_MM;
-        left.push({
-          page: region.page,
-          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
-        });
+        left.push(remainingBelow(region, tallest));
       }
     }
     return { placements, next, left };
@@ -1069,11 +1068,7 @@ export class SheetComposer implements ISheetComposer {
         const block = make(region.box.width);
         if (block === null || block.height > region.box.height) continue;
         region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
-        const used = block.height + GAP_MM;
-        regions[at] = {
-          page: region.page,
-          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
-        };
+        regions[at] = remainingBelow(region, block.height);
         placedHere = true;
       }
       if (placedHere) continue;
@@ -1081,11 +1076,33 @@ export class SheetComposer implements ISheetComposer {
       const block = make(region.box.width);
       if (block === null) continue;
       region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
-      const used = block.height + GAP_MM;
-      regions.push({
-        page: region.page,
-        box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
-      });
+      regions.push(remainingBelow(region, block.height));
+    }
+    this.placeComment(job, page, pages, regions);
+  }
+
+  private placeComment(
+    job: SheetJob,
+    page: PaperPage,
+    pages: PageDraft[],
+    regions: ReadonlyArray<KeyRegion>,
+  ): void {
+    const { blocks } = job;
+    let rest = blocks.commentRest(job.sheet, page.content.width);
+    if (rest === "") return;
+    const leastWidthMm = blocks.commentLeastWidth(rest);
+    for (const { page: draft, box } of regions) {
+      if (box.width < leastWidthMm) continue;
+      const part = blocks.commentNotes(rest, box.width, box.height);
+      if (part.rest !== "" || part.block.height > box.height) continue;
+      draft.items.push(placed("notes", part.block, [box.x, box.y]));
+      return;
+    }
+    while (rest !== "") {
+      const { page: draft, box } = this.keyPage(job, pages, page, "notes");
+      const part = blocks.commentNotes(rest, box.width, box.height);
+      draft.items.push(placed("notes", part.block, [box.x, box.y]));
+      rest = part.rest;
     }
   }
 
@@ -1233,7 +1250,7 @@ export class SheetComposer implements ISheetComposer {
   ): TitleContent {
     const { sheet, table } = job;
     const { room } = sheet;
-    const roomText = finiteRect(room)
+    const roomText = isFiniteRect(room)
       ? `Room ${areaText(room.maxX - room.minX, room.maxZ - room.minZ)}`
       : "No room drawn";
     const event = eventText(sheet);

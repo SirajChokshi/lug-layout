@@ -1,7 +1,7 @@
 import { catalogView } from "../catalog/catalog-listing.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { sizeText, type ItemSize } from "../edit/size-labels.ts";
+import { sizeText } from "../edit/size-labels.ts";
 import { canPin, hotbarInCatalog, type Hotbar } from "./hotbar.ts";
 
 export interface HotbarFootprint {
@@ -25,17 +25,6 @@ export interface HotbarSlotView {
   readonly pinnable: boolean;
 }
 
-interface SlotItem {
-  readonly label: string;
-  readonly caption: string;
-  readonly captionNumber: number | null;
-  readonly studsWide: number;
-  readonly studsDeep: number;
-  readonly size: ItemSize;
-  readonly color: string | null;
-  readonly sketch: string | null;
-}
-
 export interface ItemCaption {
   readonly text: string;
   readonly number: number | null;
@@ -48,32 +37,8 @@ export function itemCaption(item: Pick<CatalogItemView, "shortLabel" | "numbered
     : { text: item.shortLabel, number: null };
 }
 
-function catalogSlot(item: CatalogItemView): SlotItem {
-  const caption = itemCaption(item);
-  return {
-    label: item.label,
-    caption: caption.text,
-    captionNumber: caption.number,
-    studsWide: item.studsWide,
-    studsDeep: item.studsDeep,
-    size: item.size,
-    color: item.color?.rgb ?? null,
-    sketch: item.planSketch ?? null,
-  };
-}
-
-function longestSide(item: SlotItem | undefined): number {
-  return item && item.studsWide > 0 && item.studsDeep > 0
-    ? Math.max(item.studsWide, item.studsDeep)
-    : 0;
-}
-
-function slotItem(
-  { item: id, pick }: Hotbar["slots"][number],
-  catalog: ReadonlyArray<CatalogItemView>,
-): SlotItem | undefined {
-  const item = catalogView(catalog, id, pick);
-  return item ? catalogSlot(item) : undefined;
+function longestSide(item: CatalogItemView): number {
+  return item.studsWide > 0 && item.studsDeep > 0 ? Math.max(item.studsWide, item.studsDeep) : 0;
 }
 
 export function hotbarView(
@@ -81,29 +46,35 @@ export function hotbarView(
   catalog: ReadonlyArray<CatalogItemView>,
 ): ReadonlyArray<HotbarSlotView> {
   const hotbar = hotbarInCatalog(kept, catalog);
-  const items = hotbar.slots.map((slot) => slotItem(slot, catalog));
-  const longest = Math.max(0, ...items.map((item) => (item?.sketch ? 0 : longestSide(item))));
+  const slots = hotbar.slots.flatMap((slot) => {
+    const view = catalogView(catalog, slot.item, slot.pick);
+    return view ? [{ ...slot, view }] : [];
+  });
+  const longest = Math.max(
+    0,
+    ...slots.map(({ view }) => (view.planSketch ? 0 : longestSide(view))),
+  );
   const pinsLeft = canPin(hotbar);
-  return hotbar.slots.map(({ item: id, pick, pinned }, slot) => {
-    const item = items[slot];
+  return slots.map(({ item, pick, pinned, view }) => {
+    const caption = itemCaption(view);
     return {
-      item: id,
+      item,
       pick,
-      label: (item?.label ?? id).replaceAll("_", " "),
-      caption: item?.caption ?? id,
-      captionNumber: item?.captionNumber ?? null,
+      label: view.label.replaceAll("_", " "),
+      caption: caption.text,
+      captionNumber: caption.number,
       footprint:
-        item && longestSide(item) > 0
+        longestSide(view) > 0
           ? {
-              studsWide: item.studsWide,
-              studsDeep: item.studsDeep,
-              sizeLabel: sizeText(item.size, "compact"),
-              wideShare: item.studsWide / longest,
-              deepShare: item.studsDeep / longest,
+              studsWide: view.studsWide,
+              studsDeep: view.studsDeep,
+              sizeLabel: sizeText(view.size, "compact"),
+              wideShare: view.studsWide / longest,
+              deepShare: view.studsDeep / longest,
             }
           : null,
-      color: item?.color ?? null,
-      sketch: item?.sketch ?? null,
+      color: view.color?.rgb ?? null,
+      sketch: view.planSketch ?? null,
       pinned,
       pinnable: pinned || pinsLeft,
     };

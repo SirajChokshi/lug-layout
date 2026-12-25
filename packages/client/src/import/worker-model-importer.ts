@@ -12,6 +12,7 @@ import type {
   BlueBrickPartTarget,
   ImportInput,
   ImportJob,
+  ImportSources,
   ImportResult,
   ImportProgressListener,
   LayoutPart,
@@ -21,6 +22,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import { inject, injectable } from "inversify";
 import {
   IMPORT_WORKER_POOL,
@@ -30,6 +32,11 @@ import {
   SHADOW_LIBRARY_BASE_URL,
 } from "../tokens.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
+
+export interface ModelFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+}
 
 export interface IModelImporter {
   importText(
@@ -65,6 +72,7 @@ export interface IModelImporter {
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
 }
 
@@ -91,6 +99,29 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
     bricklinkParts,
     aliases,
     track: { trackCatalog: index.trackCatalog, trackShapes: index.trackShapes },
+  };
+}
+
+export function importJob(
+  context: ImportContext,
+  fileName: string,
+  lod: BundleLod,
+): Omit<ImportJob, "text"> {
+  return {
+    fileName,
+    lod,
+    source: context.source,
+    studPrimitives: context.studPrimitiveNames,
+    unofficialAllowlist: context.unofficialAllowlist,
+    primitives: context.primitives,
+    sectionVocabulary: context.sectionVocabulary.vocabulary,
+    cavityProbe: context.cavityProbe,
+    bundlePartIds: context.partIds,
+    ldconfigCodes: context.ldconfigCodes,
+    colors: context.compilerColors,
+    tableDepthLdu: context.tableDepthLdu,
+    vehicles: context.vehicles,
+    track: context.track,
   };
 }
 
@@ -134,7 +165,7 @@ export class WorkerModelImporter implements IModelImporter {
     }
     const job = {
       ...(await this.job(fileName, lod)),
-      text: new TextDecoder().decode(bytes),
+      text: ldrawFileText(bytes),
       piece,
       ...recordedJob(recorded),
     };
@@ -215,6 +246,19 @@ export class WorkerModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {
     this.workers.warmCompiler();
+    await this.prefetchRecords([]);
+  }
+
+  async prefetchRecords(
+    files: ReadonlyArray<ModelFile>,
+    lod: BundleLod = "standard",
+  ): Promise<void> {
+    const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
+    if (files.length > 0 && readable.length === 0) return;
+    const context = await this.loader.importContext(lod);
+    const { fileName: _, ...job } = await this.job("", lod);
+    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
+    await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
   }
 
   private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
@@ -223,28 +267,37 @@ export class WorkerModelImporter implements IModelImporter {
       : { libraryFiles: { url: this.bundleBase().href, pin: context.libraryFiles } };
   }
 
+  private sources(context: ImportContext): ImportSources {
+    return {
+      bundleBaseUrl: this.bundleBase().href,
+      connectorIndexes: context.connectorIndexes,
+      ...(context.connectorPacks === null ? {} : { connectorPacks: context.connectorPacks }),
+      connectorVocabulary: context.sectionVocabulary.sha256,
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...(this.libraryBakeBaseUrl === null || context.libraryBake === null
+        ? {}
+        : { libraryBake: { url: this.libraryBakeBaseUrl, pin: context.libraryBake } }),
+      ...(this.libraryConnectorsBaseUrl === null || context.libraryConnectors === null
+        ? {}
+        : {
+            libraryConnectors: {
+              url: this.libraryConnectorsBaseUrl,
+              pin: context.libraryConnectors,
+            },
+          }),
+      ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
+        ? {}
+        : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
+      ...this.libraryFiles(context),
+    };
+  }
+
   private bundleBase(): URL {
     return new URL(this.bundleBaseUrl.replace(/\/?$/u, "/"));
   }
 
   private async job(fileName: string, lod: BundleLod): Promise<Omit<ImportJob, "text">> {
-    const context = await this.loader.importContext(lod);
-    return {
-      fileName,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      colors: context.compilerColors,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
-    };
+    return importJob(await this.loader.importContext(lod), fileName, lod);
   }
 
   private async request(
@@ -255,32 +308,6 @@ export class WorkerModelImporter implements IModelImporter {
     onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
-    return this.workers.run(
-      {
-        bundleBaseUrl: this.bundleBase().href,
-        connectorIndexes: context.connectorIndexes,
-        connectorVocabulary: context.sectionVocabulary.sha256,
-        ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
-        ...(this.libraryBakeBaseUrl === null || context.libraryBake === null
-          ? {}
-          : { libraryBake: { url: this.libraryBakeBaseUrl, pin: context.libraryBake } }),
-        ...(this.libraryConnectorsBaseUrl === null || context.libraryConnectors === null
-          ? {}
-          : {
-              libraryConnectors: {
-                url: this.libraryConnectorsBaseUrl,
-                pin: context.libraryConnectors,
-              },
-            }),
-        ...(this.shadowLibraryBaseUrl === null || context.shadowLibrary === null
-          ? {}
-          : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
-        ...this.libraryFiles(context),
-        input,
-      },
-      transfer,
-      onPlaced,
-      onProgress,
-    );
+    return this.workers.run({ ...this.sources(context), input }, transfer, onPlaced, onProgress);
   }
 }

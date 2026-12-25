@@ -208,6 +208,7 @@ export interface IPlanService {
   seamTally(planId: string): SeamTally;
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
+  tablesUnder(planId: string, row: number): ReadonlyArray<string>;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
@@ -229,6 +230,7 @@ export interface IPlanService {
     train: string,
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
+  setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   setTrains(count: number): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
@@ -396,11 +398,18 @@ function addedTableId(planId: string, tables: ReadonlyArray<PlanTable>): string 
   return `${planId}-added-${at}`;
 }
 
-function withDrawnTable(
-  plan: PlanRegion,
-  rect: LduRect,
-  type: TableType | undefined,
-): { readonly region: PlanRegion } {
+function boxAt(values: Float64Array, at: number): WorldBox {
+  return {
+    minX: values[at + BOX_MIN_X] ?? Number.NaN,
+    minY: values[at + BOX_MIN_Y] ?? Number.NaN,
+    minZ: values[at + BOX_MIN_Z] ?? Number.NaN,
+    maxX: values[at + BOX_MAX_X] ?? Number.NaN,
+    maxY: values[at + BOX_MAX_Y] ?? Number.NaN,
+    maxZ: values[at + BOX_MAX_Z] ?? Number.NaN,
+  };
+}
+
+function withDrawnTable(plan: PlanRegion, rect: LduRect, type: TableType | undefined): PlanRegion {
   const grown = regionAround(plan, rect);
   const { tables } = grown.footprint;
   const number = lowestFreeTableNumber(tables);
@@ -413,9 +422,7 @@ function withDrawnTable(
     ...(type ? { typeId: type.id } : {}),
   };
   const drawn = withTypeKept(table, type ? [type] : []);
-  return {
-    region: { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } },
-  };
+  return { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } };
 }
 
 function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
@@ -699,6 +706,10 @@ export class PlanService implements IPlanService {
     return !this.evaluation.unchecked() && this.evaluation.isInside(index, row);
   }
 
+  tablesUnder(planId: string, row: number): ReadonlyArray<string> {
+    return this.evaluation.tablesUnder(this.indexOf(planId), row);
+  }
+
   containsBox(planId: string, box: WorldBox): boolean {
     const index = this.indexOf(planId);
     if (this.evaluation.unchecked()) return false;
@@ -862,6 +873,14 @@ export class PlanService implements IPlanService {
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
+  setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const trackChanged = evaluation.setTrackOverRoad(TRACK_SEGMENT, track);
+    const modelsChanged = evaluation.setTrackOverRoad(MODEL_SEGMENT, models);
+    if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
@@ -908,15 +927,7 @@ export class PlanService implements IPlanService {
       const original = this.unreadable.get(row);
       if (original) return original.box;
     }
-    const at = row * BOX_STRIDE;
-    return {
-      minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
-      minY: rows.box[at + BOX_MIN_Y] ?? Number.NaN,
-      minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
-      maxX: rows.box[at + BOX_MAX_X] ?? Number.NaN,
-      maxY: rows.box[at + BOX_MAX_Y] ?? Number.NaN,
-      maxZ: rows.box[at + BOX_MAX_Z] ?? Number.NaN,
-    };
+    return boxAt(rows.box, row * BOX_STRIDE);
   }
 
   private uncheckedReason(): string {
@@ -1257,7 +1268,7 @@ export class PlanService implements IPlanService {
       (region) => {
         const typeId = region.footprint.tables.at(-1)?.typeId;
         const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        return withDrawnTable(region, rect, type).region;
+        return withDrawnTable(region, rect, type);
       },
       true,
     );
@@ -1360,11 +1371,11 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const drawn = numberedByName(withDrawnTable(region, rect, type).region);
+      const drawn = numberedByName(withDrawnTable(region, rect, type));
       this.insertRegion(drawn);
       return { planId: drawn.id, tableId: drawn.footprint.tables.at(-1)?.id ?? "" };
     }
-    this.editRegion(active, (plan) => withDrawnTable(plan, rect, type).region, true);
+    this.editRegion(active, (plan) => withDrawnTable(plan, rect, type), true);
     return {
       planId: active,
       tableId: this.regionOf(active)?.footprint.tables.at(-1)?.id ?? "",
@@ -1495,15 +1506,7 @@ export class PlanService implements IPlanService {
       if (!evaluation.trackIssueInRegions(issue)) continue;
       const last = track.ownerStart[issue + 1] ?? 0;
       for (let owner = track.ownerStart[issue] ?? 0; owner < last; owner++) {
-        const at = owner * BOX_STRIDE;
-        boxes.push({
-          minX: track.ownerBox[at + BOX_MIN_X] ?? Number.NaN,
-          minY: track.ownerBox[at + BOX_MIN_Y] ?? Number.NaN,
-          minZ: track.ownerBox[at + BOX_MIN_Z] ?? Number.NaN,
-          maxX: track.ownerBox[at + BOX_MAX_X] ?? Number.NaN,
-          maxY: track.ownerBox[at + BOX_MAX_Y] ?? Number.NaN,
-          maxZ: track.ownerBox[at + BOX_MAX_Z] ?? Number.NaN,
-        });
+        boxes.push(boxAt(track.ownerBox, owner * BOX_STRIDE));
       }
     }
     this.backend.setIssueBoxes(boxes);

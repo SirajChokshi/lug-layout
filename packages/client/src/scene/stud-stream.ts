@@ -38,38 +38,13 @@ function composeInto(
   }
 }
 
-export function studPartOf(
-  base: ChunkPartInstances,
-  parts: ReadonlyArray<PartShapeAsset>,
-  bakedCover?: ModelStudCover,
-): Uint16Array {
-  let totalStuds = 0;
-  for (let i = 0; i < base.count; i++) {
-    totalStuds += parts[base.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
-  }
-  const owners = new Uint16Array(totalStuds);
-  let stud = 0;
-  let count = 0;
-  for (let i = 0; i < base.count; i++) {
-    const index = base.partIndex[i] ?? 0;
-    const part = parts[index];
-    if (!part) continue;
-    for (let s = 0; s < part.studPrimitiveIndex.length; s++, stud++) {
-      if (bakedVisible(bakedCover, stud)) owners[count++] = index;
-    }
-  }
-  return owners.slice(0, count);
-}
-
 export function withStuds(
   base: ChunkPartInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   bakedCover?: ModelStudCover,
 ): ChunkInstances {
-  const studs = studStream(parts, colors, base, bakedCover);
-  STUD_PARTS.set(studs, studPartOf(base, parts, bakedCover));
-  return { ...base, studs };
+  return { ...base, studs: studStream(parts, colors, base, bakedCover) };
 }
 
 const STUD_PARTS = new WeakMap<StudInstances, Uint16Array>();
@@ -124,10 +99,12 @@ function studStream(
   let stud = 0;
   const primitiveIndex = new Uint8Array(totalStuds);
   const colorIndex = new Uint16Array(totalStuds);
+  const owners = new Uint16Array(totalStuds);
   const matrices = new Float32Array(totalStuds * INSTANCE_MATRIX_FLOATS);
   let count = 0;
   for (let i = 0; i < instances.count; i++) {
-    const part = parts[instances.partIndex[i] ?? 0];
+    const index = instances.partIndex[i] ?? 0;
+    const part = parts[index];
     if (!part) continue;
     const o = i * INSTANCE_MATRIX_FLOATS;
     for (let s = 0; s < part.studPrimitiveIndex.length; s++, stud++) {
@@ -145,13 +122,16 @@ function studStream(
       primitiveIndex[count] = part.studPrimitiveIndex[s] ?? 0;
       colorIndex[count] =
         code === INHERIT_COLOR ? (instances.colorIndex[i] ?? 0) : colors.indexOfCode(code);
+      owners[count] = index;
       count++;
     }
   }
-  return {
+  const studs = {
     count,
     primitiveIndex: primitiveIndex.slice(0, count),
     colorIndex: colorIndex.slice(0, count),
     matrices: matrices.slice(0, count * INSTANCE_MATRIX_FLOATS),
   };
+  STUD_PARTS.set(studs, owners.slice(0, count));
+  return studs;
 }

@@ -1,10 +1,13 @@
+import type { PartAsset } from "@brr/catalog";
 import {
   RAY_NDC_X,
   RAY_NDC_Y,
   type BackendInfo,
   type BufferMemory,
+  type ChunkInstances,
   type ISceneBackend,
   type LookSettings,
+  type PartPalette,
   type RebaseEvent,
 } from "@brr/render";
 
@@ -34,14 +37,14 @@ export class AimedBackend implements ISceneBackend {
       shadows: false,
     };
   }
-  setPalette(): void {}
-  addParts(): void {}
+  setPalette(_palette: PartPalette): void {}
+  addParts(_parts: ReadonlyArray<PartAsset>): void {}
   setPartMeshes(): void {}
   setFarStuds(): void {}
   setFarModelMesh(): void {}
   setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
+  setChunk(_key: number, _chunk: ChunkInstances): void {}
+  deleteChunk(_key: number): void {}
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
@@ -53,9 +56,17 @@ export class AimedBackend implements ISceneBackend {
   setTrackEnds(): void {}
   setShadows(): void {}
   setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
+  setVehicle(_vehicle: number, _model: ChunkInstances): void {}
+  setVehiclePose(
+    _vehicle: number,
+    _x: number,
+    _y: number,
+    _z: number,
+    _yaw: number,
+    _pitch?: number,
+    _roll?: number,
+  ): void {}
+  deleteVehicle(_vehicle: number): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}

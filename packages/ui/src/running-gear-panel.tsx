@@ -1,6 +1,5 @@
 import {
   STUD_LDU,
-  exactLduText,
   type CouplerEnd,
   type GearBox,
   type GearSnapshot,
@@ -187,8 +186,8 @@ function NumberField({
       <input
         type="number"
         step="any"
-        value={typing ?? exactLduText(value)}
-        onFocus={() => setTyping(exactLduText(value))}
+        value={typing ?? String(value)}
+        onFocus={() => setTyping(String(value))}
         onBlur={() => setTyping(null)}
         onChange={(event) => {
           const text = event.target.value;

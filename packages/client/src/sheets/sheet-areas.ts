@@ -1,6 +1,14 @@
-import type { LduRect, TableTop } from "@brr/domain";
+import { rectContains, type LduRect, type TableTop } from "@brr/domain";
 import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
-import { drawableRings, legendOutline, noteBounds, ringsBounds } from "./plan-drawing.ts";
+import {
+  drawableRings,
+  isFiniteRect,
+  legendOutline,
+  noteBounds,
+  rectMiddle,
+  ringsBounds,
+  unionRect,
+} from "./plan-drawing.ts";
 
 export type SheetArea =
   | { readonly kind: "room" }
@@ -18,30 +26,14 @@ export interface AreaView {
   readonly table: TableTop | null;
 }
 
-function finite(rect: LduRect): boolean {
-  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
-}
-
 function overlapArea(a: LduRect, b: LduRect): number {
   const width = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
   const depth = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
   return width > 0 && depth > 0 ? width * depth : 0;
 }
 
-function union(rects: ReadonlyArray<LduRect>): LduRect | null {
-  const shown = rects.filter(finite);
-  const [first] = shown;
-  if (first === undefined) return null;
-  return shown.reduce((all, rect) => ({
-    minX: Math.min(all.minX, rect.minX),
-    minZ: Math.min(all.minZ, rect.minZ),
-    maxX: Math.max(all.maxX, rect.maxX),
-    maxZ: Math.max(all.maxZ, rect.maxZ),
-  }));
-}
-
 export function placementsBox(placements: ReadonlyArray<SheetPlacement>): LduRect | null {
-  return union(
+  return unionRect(
     placements
       .filter((placement) => drawableRings(placement.rings))
       .map((placement) => ringsBounds(placement.rings)),
@@ -52,7 +44,7 @@ export function homeTable(box: LduRect, tables: ReadonlyArray<TableTop>): TableT
   let home: TableTop | null = null;
   let most = 0;
   for (const table of tables) {
-    if (!finite(table.surface)) continue;
+    if (!isFiniteRect(table.surface)) continue;
     const shared = overlapArea(box, table.surface);
     if (shared > most) {
       home = table;
@@ -73,10 +65,9 @@ function standsOn(
   tables: ReadonlyArray<TableTop>,
 ): boolean {
   if (!drawableRings(placement.rings)) return false;
-  const box = ringsBounds(placement.rings);
-  return placement.straddles === true
-    ? overlapArea(box, table.surface) > 0
-    : homeTable(box, tables)?.id === table.id;
+  return placement.acrossTables === undefined
+    ? homeTable(ringsBounds(placement.rings), tables)?.id === table.id
+    : placement.acrossTables.includes(table.id);
 }
 
 function onTable(
@@ -91,15 +82,6 @@ type Spot = readonly [number, number];
 
 function strictlyInside([x, z]: Spot, rect: LduRect): boolean {
   return x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ;
-}
-
-function whollyOn(inner: LduRect, rect: LduRect): boolean {
-  return (
-    inner.minX >= rect.minX &&
-    inner.maxX <= rect.maxX &&
-    inner.minZ >= rect.minZ &&
-    inner.maxZ <= rect.maxZ
-  );
 }
 
 function onOrInside([x, z]: Spot, rect: LduRect): boolean {
@@ -193,10 +175,8 @@ function overlapsInside(note: SheetNote, rect: LduRect): boolean {
 
 function anchorOf(note: SheetNote): Spot {
   switch (note.kind) {
-    case "zone": {
-      const bounds = noteBounds(note);
-      return [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
-    }
+    case "zone":
+      return rectMiddle(noteBounds(note));
     case "text":
     case "legend":
       return [note.x, note.z];
@@ -212,7 +192,7 @@ function anchorOf(note: SheetNote): Spot {
 function tablesOfNote(note: SheetNote, tables: ReadonlyArray<TableTop>): ReadonlyArray<TableTop> {
   const inside = tables.filter((table) => overlapsInside(note, table.surface));
   if (inside.length > 0) return inside;
-  const lying = tables.find((table) => whollyOn(noteBounds(note), table.surface));
+  const lying = tables.find((table) => rectContains(table.surface, noteBounds(note)));
   return lying ? [lying] : [];
 }
 
@@ -244,7 +224,7 @@ function notesOnTable(
 function notesOver(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   if (crop === null) return sheet.notes;
   return sheet.notes.filter(
-    (note) => overlapsInside(note, crop) || whollyOn(noteBounds(note), crop),
+    (note) => overlapsInside(note, crop) || rectContains(crop, noteBounds(note)),
   );
 }
 
@@ -252,7 +232,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
   const numbers = new Set(placements.map((placement) => placement.number));
-  const crop = union([table.surface, ...(placed ? [placed] : [])]);
+  const crop = unionRect([table.surface, ...(placed ? [placed] : [])]);
   return {
     sheet: {
       ...sheet,
@@ -272,13 +252,17 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
 
 function tablesView(sheet: PlanSheet): AreaView {
   const placed = placementsBox(sheet.placements);
-  const crop = union([...sheet.tables.map((table) => table.surface), ...(placed ? [placed] : [])]);
+  const crop = unionRect([
+    ...sheet.tables.map((table) => table.surface),
+    ...(placed ? [placed] : []),
+  ]);
   return { sheet: { ...sheet, notes: notesOver(sheet, crop) }, crop, table: null };
 }
 
 export function areaViews(sheet: PlanSheet, area: SheetArea): ReadonlyArray<AreaView> {
-  const tables = sheet.tables.filter((table) => finite(table.surface));
-  const whole: AreaView = { sheet, crop: null, table: null };
+  const tables = sheet.tables.filter((table) => isFiniteRect(table.surface));
+  const inRoom = notesOver(sheet, isFiniteRect(sheet.room) ? sheet.room : null);
+  const whole: AreaView = { sheet: { ...sheet, notes: inRoom }, crop: null, table: null };
   switch (area.kind) {
     case "room":
       return [whole];

@@ -1,5 +1,5 @@
 import { survivingTables, type PlanRegion, type PlanTable } from "@brr/domain";
-import type { SheetAreaV2, SheetSetRecordV2 } from "@brr/schema/world";
+import { LABEL_MAX_LENGTH, type SheetAreaV2, type SheetSetRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -46,10 +46,9 @@ export interface SheetSetStore {
   refused(unreadable: UnreadableSheetSets): void;
 }
 
-export interface UnreadableSheetSets {
-  readonly version: unknown;
-  readonly newest: number;
-}
+export type UnreadableSheetSets =
+  | { readonly version: unknown; readonly newest: number }
+  | { readonly error: unknown };
 
 export interface StoredSheetSets {
   readonly version: number;
@@ -76,15 +75,15 @@ export interface ISheetSets {
   restore(planId: string, records: ReadonlyArray<SheetSetRecordV2>): void;
 }
 
-const KNOWN_LAYERS: ReadonlySet<string> = new Set(SHEET_LAYER_IDS);
+const KNOWN_LAYERS: ReadonlySet<unknown> = new Set(SHEET_LAYER_IDS);
 
-function isSheetLayer(id: string): id is SheetLayerId {
+function isSheetLayer(id: unknown): id is SheetLayerId {
   return KNOWN_LAYERS.has(id);
 }
 
 function recordName(name: string, position: number): string {
   const trimmed = name.trim();
-  return trimmed === "" ? `Sheet ${position + 1}` : trimmed;
+  return trimmed === "" ? `Sheet ${position + 1}` : trimmed.slice(0, LABEL_MAX_LENGTH).trimEnd();
 }
 
 export const MAIN_PLAN_LAYERS: ReadonlyArray<SheetLayerId> = SHEET_LAYER_IDS.filter((id) =>
@@ -123,6 +122,16 @@ export function layoutIn(kind: SheetLayout["kind"], choices: SheetLayoutChoices)
       throw new Error(`unhandled sheet layout ${String(unhandled)}`);
     }
   }
+}
+
+function printableLayout(layout: SheetLayout): SheetLayout {
+  if (sheetLayoutProblems(layout).length === 0) return layout;
+  return layoutIn(layout.kind, {
+    ...choicesKept(A3_CHOICES, layout),
+    denominator: A3_CHOICES.denominator,
+    overlapMm: A3_CHOICES.overlapMm,
+    pixelsPerStud: A3_CHOICES.pixelsPerStud,
+  });
 }
 
 function choicesKept(choices: SheetLayoutChoices, layout: SheetLayout): SheetLayoutChoices {
@@ -212,7 +221,6 @@ const ORIENTATIONS: ReadonlySet<unknown> = new Set(["portrait", "landscape", "au
 const CONTENTS: ReadonlySet<unknown> = new Set(["placements", "tables"]);
 const FORMATS: ReadonlySet<unknown> = new Set(["svg", "pdf", "png"]);
 const LAYOUT_KINDS: ReadonlySet<unknown> = new Set(["whole", "fit", "tiled", "image"]);
-const LAYER_IDS: ReadonlySet<unknown> = new Set(SHEET_LAYER_IDS);
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -236,10 +244,6 @@ function isFormat(value: unknown): value is SheetFormat {
 
 function isLayoutKind(value: unknown): value is SheetLayout["kind"] {
   return LAYOUT_KINDS.has(value);
-}
-
-function isLayer(value: unknown): value is SheetLayerId {
-  return LAYER_IDS.has(value);
 }
 
 function storedChoices(value: unknown): SheetLayoutChoices | null {
@@ -273,7 +277,7 @@ function storedLayers(
   version: unknown,
 ): ReadonlyArray<SheetLayerId> {
   if (version === STORED_BEFORE_NOTES && isMainPlanListBeforeNotes(layers)) return MAIN_PLAN_LAYERS;
-  return canonicalLayers(layers.filter(isLayer));
+  return canonicalLayers(layers.filter(isSheetLayer));
 }
 
 const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
@@ -324,15 +328,14 @@ function storedSet(
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
   const area = storedArea(field(value, "area"), content, tables, storedIds);
   if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
-  const layout = layoutIn(kind, choices);
-  if (sheetLayoutProblems(layout).length > 0) return null;
+  const layout = printableLayout(layoutIn(kind, choices));
   return {
     name,
     content,
     area,
     layers: storedLayers(layers, version),
     layout,
-    choices,
+    choices: choicesKept(choices, layout),
     format,
   };
 }
@@ -448,11 +451,7 @@ export class SheetSets implements ISheetSets {
     }
     if (renames.opened) {
       this.shownThroughReload = false;
-      this.store = null;
-      this.unread = null;
-      this.renamedWhileUnread = [];
-      this.restoredWhileUnread = new Map();
-      this.refused = null;
+      this.showWorld(null);
       this.byPlan.clear();
       this.customised.clear();
       this.ofDroppedPlan = new WeakMap();
@@ -502,11 +501,7 @@ export class SheetSets implements ISheetSets {
 
   private keepShownThroughReload(): void {
     this.shownThroughReload = true;
-    this.store = null;
-    this.unread = null;
-    this.renamedWhileUnread = [];
-    this.restoredWhileUnread = new Map();
-    this.refused = null;
+    this.showWorld(null);
   }
 
   showWorld(store: SheetSetStore | null): void {
@@ -518,8 +513,8 @@ export class SheetSets implements ISheetSets {
     if (!store) return;
     this.told();
     store.load().then(
-      (record) => this.landed(store, record),
-      () => this.landed(store, null),
+      (record) => this.landed(store, record, unreadableRecord(record)),
+      (error: unknown) => this.landed(store, null, { error }),
     );
   }
 
@@ -531,7 +526,11 @@ export class SheetSets implements ISheetSets {
     return this.shownThroughReload;
   }
 
-  private landed(store: SheetSetStore, record: unknown): void {
+  private landed(
+    store: SheetSetStore,
+    record: unknown,
+    unreadable: UnreadableSheetSets | null,
+  ): void {
     if (this.unread !== store) return;
     this.unread = null;
     const shown = this.shownThroughReload
@@ -547,7 +546,6 @@ export class SheetSets implements ISheetSets {
     this.renamedWhileUnread = [];
     const restored = this.restoredWhileUnread;
     this.restoredWhileUnread = new Map();
-    const unreadable = unreadableRecord(record);
     if (unreadable) {
       for (const [planId, sets] of restored) {
         this.byPlan.set(planId, sets);
@@ -713,7 +711,7 @@ export class SheetSets implements ISheetSets {
       content: set.content,
       ...areaRecord(set.area, tables),
       layers: [...set.layers],
-      layout: set.layout,
+      layout: printableLayout(set.layout),
       format: set.format,
     }));
   }

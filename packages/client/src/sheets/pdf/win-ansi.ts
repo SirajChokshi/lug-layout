@@ -27,7 +27,7 @@ export interface WinAnsiText {
 export function winAnsi(text: string): WinAnsiText {
   const bytes: number[] = [];
   const missing: string[] = [];
-  for (const character of text) {
+  for (const character of text.normalize("NFC")) {
     const byte = WIN_ANSI.get(character.codePointAt(0) ?? 0);
     if (byte === undefined) {
       missing.push(character);

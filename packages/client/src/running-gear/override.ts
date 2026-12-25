@@ -24,14 +24,14 @@ export interface EffectiveVehicle {
   readonly issues: ReadonlyArray<string>;
 }
 
-interface PlanFrame {
+export interface PlanFrame {
   readonly x: number;
   readonly z: number;
   readonly cos: number;
   readonly sin: number;
 }
 
-function frameOf(vehicle: PartVehicle): PlanFrame {
+export function frameOf(vehicle: PartVehicle): PlanFrame {
   return {
     x: vehicle.origin[0],
     z: vehicle.origin[1],
@@ -49,7 +49,7 @@ export function toModelFrame(vehicle: PartVehicle, local: Vec3): Vec3 {
   ];
 }
 
-function toFrame(f: PlanFrame, model: Vec3): Vec3 {
+export function toFrame(f: PlanFrame, model: Vec3): Vec3 {
   const dx = model[0] - f.x;
   const dz = model[2] - f.z;
   return [dx * f.cos + dz * f.sin, model[1], -dx * f.sin + dz * f.cos];
@@ -256,7 +256,7 @@ function ldu(value: number): string {
   return `${Number(value.toPrecision(3))} LDU`;
 }
 
-function boxInFrame(f: PlanFrame, box: PlanBox): PlanBox {
+export function boxInFrame(f: PlanFrame, box: PlanBox): PlanBox {
   const corners = [
     toFrame(f, [box.minX, 0, box.minZ]),
     toFrame(f, [box.minX, 0, box.maxZ]),

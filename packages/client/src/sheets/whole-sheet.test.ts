@@ -1,33 +1,14 @@
-import { mmRectInWorld, studsInside, type PlanRegion, type TableTop } from "@brr/domain";
-import { Container } from "inversify";
+import type { PlanRegion } from "@brr/domain";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import type { PlanSheet, SheetEvent } from "../plan/plan-sheet.ts";
+import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PDF_SHEET_WRITER, SHEET_COMPOSER, SVG_SHEET_WRITER } from "../tokens.ts";
+import { placement, planSheet, sheetServices } from "./sheet-fixtures.test-support.ts";
 import { WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 
-const container = new Container();
-container.load(
-  ...mainThreadModules({
-    bundleBaseUrl: "unused",
-    disclaimer: "unused",
-    startSimWorker: () => new MessageChannel().port1,
-  }),
-);
+const container = sheetServices();
 const composer = container.get(SHEET_COMPOSER);
 const writer = container.get(SVG_SHEET_WRITER);
 const pdfWriter = container.get(PDF_SHEET_WRITER);
-
-const NO_EVENT: SheetEvent = {
-  title: null,
-  author: null,
-  club: null,
-  event: null,
-  venue: null,
-  startDate: null,
-  endDate: null,
-  comment: null,
-};
 
 function planSheetSvg(sheet: PlanSheet): string {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
@@ -64,39 +45,16 @@ const REGION: PlanRegion = {
   maxReachMm: 700,
 };
 
-function tableTop(): TableTop {
-  const table = REGION.footprint.tables[0];
-  if (!table) throw new Error("the region has a table");
-  return {
-    id: table.id,
-    number: table.number,
-    name: table.name,
-    heightMm: table.heightMm,
-    surface: mmRectInWorld(REGION, table.rect),
-    studs: studsInside(REGION, table.rect),
-  };
-}
-
-const SHEET: PlanSheet = {
-  name: REGION.name,
-  event: null,
+const SHEET = planSheet(REGION, {
   originX: ORIGIN_X,
   originZ: ORIGIN_Z,
-  room: mmRectInWorld(REGION, { x: 0, z: 0, width: 2999, depth: 1801 }),
-  tables: [tableTop()],
-  obstacles: [],
-  aisles: [],
-  roadway: [],
-  ramps: [],
   placements: [
-    {
+    placement({
       number: 1,
       name: "my-cottage.ldr",
       label: "my-cottage.ldr at -1000, 900",
       parts: 13,
       segment: "model",
-      top: 0,
-      colours: [],
       rings: [
         [
           [-1060, 840],
@@ -105,16 +63,13 @@ const SHEET: PlanSheet = {
           [-1060, 960],
         ],
       ],
-      issue: null,
-    },
-    {
+    }),
+    placement({
       number: 2,
       name: "Train Track 9V Curve #1",
       label: "Train Track 9V Curve #1",
       parts: 1,
       segment: "track",
-      top: 0,
-      colours: [],
       rings: [
         [
           [-700.1234567, 1000],
@@ -123,21 +78,19 @@ const SHEET: PlanSheet = {
         ],
       ],
       issue: { severity: "error", rules: ["open end"] },
-    },
+    }),
   ],
-  notes: [],
   partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
   verdict: {
     buildable: false,
     issues: { errors: 1, warnings: 0 },
     unmeasured: 2,
+    waitingChecks: 1,
     notChecked: ["Open and unjoined track ends (#47)"],
     unchecked: null,
     problems: [],
   },
-  tableShortfalls: [],
-  disclaimer: "Not affiliated with any brick maker.",
-};
+});
 
 async function planSheetPdf(sheet: PlanSheet): Promise<string> {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
@@ -150,9 +103,9 @@ const OPEN_END = { severity: "error", rules: ["open end"] } as const;
 function flagging(number: number): PlanSheet {
   return {
     ...SHEET,
-    placements: SHEET.placements.map((placement) => ({
-      ...placement,
-      issue: placement.number === number ? OPEN_END : null,
+    placements: SHEET.placements.map((shown) => ({
+      ...shown,
+      issue: shown.number === number ? OPEN_END : null,
     })),
   };
 }
@@ -238,12 +191,8 @@ function attribute(element: string, name: string): string {
   return value;
 }
 
-function eventLine(
-  title: string | null,
-  startDate: string | null,
-  endDate: string | null,
-): string | undefined {
-  return texts(planSheetSvg({ ...SHEET, event: { ...NO_EVENT, title, startDate, endDate } }))[1];
+function eventLine(event: NonNullable<PlanSheet["event"]>): string | undefined {
+  return texts(planSheetSvg({ ...SHEET, event }))[1];
 }
 
 describe("the whole plan sheet", () => {
@@ -296,12 +245,12 @@ describe("the whole plan sheet", () => {
 
   it("puts the event's title and dates under the sheet's name: one day, days in one month, across months, across years, and either alone", () => {
     expect([
-      eventLine("Spring Train Show", "2027-03-14", null),
-      eventLine("Spring Train Show", "2027-03-14", "2027-03-15"),
-      eventLine("Spring Train Show", "2027-04-30", "2027-05-02"),
-      eventLine("Spring Train Show", "2026-12-31", "2027-01-02"),
-      eventLine("Spring Train Show", null, null),
-      eventLine(null, "2027-03-14", "2027-03-14"),
+      eventLine({ title: "Spring Train Show", startDate: "2027-03-14" }),
+      eventLine({ title: "Spring Train Show", startDate: "2027-03-14", endDate: "2027-03-15" }),
+      eventLine({ title: "Spring Train Show", startDate: "2027-04-30", endDate: "2027-05-02" }),
+      eventLine({ title: "Spring Train Show", startDate: "2026-12-31", endDate: "2027-01-02" }),
+      eventLine({ title: "Spring Train Show" }),
+      eventLine({ startDate: "2027-03-14", endDate: "2027-03-14" }),
     ]).toEqual([
       "Spring Train Show · 14 March 2027",
       "Spring Train Show · 14–15 March 2027",
@@ -413,7 +362,15 @@ describe("the whole plan sheet", () => {
       }),
     );
     const buildable = texts(
-      planSheetSvg({ ...SHEET, verdict: { ...SHEET.verdict, buildable: true, notChecked: [] } }),
+      planSheetSvg({
+        ...SHEET,
+        verdict: {
+          ...SHEET.verdict,
+          buildable: true,
+          issues: { errors: 0, warnings: 0 },
+          waitingChecks: 0,
+        },
+      }),
     );
     const unchecked = texts(
       planSheetSvg({
@@ -433,7 +390,7 @@ describe("the whole plan sheet", () => {
       notChecked: all.slice(all.indexOf("Not checked yet"), all.indexOf("Not checked yet") + 2),
       buildable:
         buildable.includes("Buildable as planned") &&
-        !buildable.includes("Not checked yet") &&
+        buildable.includes("Not checked yet") &&
         !buildable.includes("Plan issues"),
       unchecked: unchecked.filter((line) => /^(Plan rules|Parts list)/u.test(line)),
     }).toEqual({
