@@ -26,6 +26,7 @@ import {
   migrateWorldV1,
   noteShardReferenceIssues,
   shardReferenceIssues,
+  withoutLostGroups,
   worldTrack,
   type WorldContentsV2,
 } from "./v2.ts";
@@ -359,10 +360,11 @@ function readWorldFilesV2(
   const read = readShardFiles(files, manifest.value.shards, decodeShard);
   const notes = readNoteShardFiles(files, manifest.value.noteShards);
   const index = new WorldDocumentIndex(manifest.value);
+  const mended = withoutLostGroups(index, read.shards);
   const issues = [
     ...read.issues,
     ...notes.issues,
-    ...read.shards.flatMap((shard) =>
+    ...mended.shards.flatMap((shard) =>
       shardReferenceIssues(index, shard, shardPath(shard.superChunk)),
     ),
     ...notes.shards.flatMap((shard) =>
@@ -377,7 +379,7 @@ function readWorldFilesV2(
   if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
-    value: { manifest: manifest.value, shards: read.shards, notes: notes.shards },
+    value: { manifest: manifest.value, ...mended, notes: notes.shards },
   };
 }
 
