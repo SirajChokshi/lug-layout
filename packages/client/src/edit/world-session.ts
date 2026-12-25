@@ -556,6 +556,7 @@ export interface IWorldFiles {
   discardUnsavedEdits(): Promise<boolean>;
   saveVersion(name: string): Promise<boolean>;
   compareWithVersion(version: number | null): Promise<boolean>;
+  openVersion(version: number): Promise<boolean>;
   removeVersion(version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   ldrawExported(outcome: LdrawExportOutcome): void;
@@ -740,6 +741,7 @@ const FILE_ACTIONS = {
   },
   "saving the version": { name: "Save the version", done: "Saved version" },
   "comparing versions": { name: "Compare versions", done: "Compared" },
+  "opening the version": { name: "Open the version", done: "Opened version" },
   "deleting the version": { name: "Delete the version", done: "Deleted version" },
   "opening the starter": { name: "Open the starter world", done: "Opened starter world" },
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
@@ -901,6 +903,7 @@ const UNSAVED_REFUSED_ACTIONS: ReadonlyMap<string, string> = new Map([
   ["import", "import a world"],
   [STARTER_ACTION, "open a starter world"],
   ["reopen", "reopen this world"],
+  ["opening the version", "open a version"],
 ]);
 
 function unsavedRefusalText(action: FileActionName, refusal: Reason): string {
@@ -912,6 +915,12 @@ function unusedWorldName(
   worlds: ReadonlyArray<Pick<WorldIndexEntry, "name">>,
 ): string {
   return unusedName(name, new Set(worlds.map((world) => world.name)), WORLD_NAME_MAX_LENGTH);
+}
+
+function versionWorldName(world: string, version: string): string {
+  const suffix = `, ${version}`;
+  const room = WORLD_NAME_MAX_LENGTH - suffix.length;
+  return room > 0 ? `${world.slice(0, room).trimEnd()}${suffix}` : version;
 }
 
 function firstFreeWorldName(worlds: ReadonlyArray<Pick<WorldIndexEntry, "name">>): string {
@@ -3321,6 +3330,37 @@ export class WorldSession implements IWorldSession {
       true,
       false,
     );
+  }
+
+  async openVersion(version: number): Promise<boolean> {
+    const opened = await this.fileAction("opening the version", async () => {
+      const current = this.current;
+      const entry = this.savedVersions.find((saved) => saved.version === version);
+      if (current === null || current.id === null || !entry) {
+        throw new Error(`version ${version} isn't saved`);
+      }
+      const read = await this.repository.readVersion(current.id, entry.version);
+      if (!read.ok) throw new Error(issueText(read.issues));
+      const { manifest, shards, notes } = read.value;
+      const kept = await this.keepOpenWorld();
+      const name = unusedWorldName(
+        versionWorldName(current.name, entry.name),
+        await this.repository.list(),
+      );
+      const summary = await this.withRoomToStore(() =>
+        this.repository.create({ ...worldHeader(manifest), name }, shards, notes),
+      );
+      await this.openStored(summary.id);
+      await this.refreshWorlds();
+      this.noteKept(kept);
+      this.reportOpened(
+        FILE_ACTIONS["opening the version"],
+        `${quotedName(entry.name)} as ${quotedName(name)}`,
+        [reasonFor(REASON.historyPerWorld), ...this.keptReasons(kept)],
+      );
+    });
+    await this.modelsIn;
+    return opened;
   }
 
   compareWithVersion(version: number | null): Promise<boolean> {

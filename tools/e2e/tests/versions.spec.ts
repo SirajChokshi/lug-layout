@@ -31,7 +31,7 @@ async function changes(legend: Locator) {
   };
 }
 
-test("a named version compared in the 2D plan marks a user's own model moved, a track piece removed and a baseplate added, survives a reload, follows undo back to no change, and Stop clears it", async ({
+test("a named version compared in the 2D plan marks a user's own model moved, a track piece removed and a baseplate added, survives a reload, follows undo back to no change, Stop clears it, and the version opens as a new world", async ({
   page,
 }) => {
   const file = test.info().outputPath("my-signal-box.ldr");
@@ -81,6 +81,19 @@ test("a named version compared in the 2D plan marks a user's own model moved, a 
 
   await legend.getByRole("button", { name: "Stop" }).click();
   await expect(legend).toHaveCount(0);
+
+  const shownWorld = page.locator(".world-title-name");
+  const world = await shownWorld.innerText();
+  const worldId = await page.locator(".world-title").getAttribute("data-world-id");
+  await chooseFromFileMenu(page, "world-versions");
+  await dialog.getByRole("button", { name: "Open version BW 2027 v1 as a new world" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(shownWorld).toHaveText(`${world}, BW 2027 v1`);
+  expect(await editor.select(SIGNAL_BOX_AT)).toBe(signalBox.item);
+  await editor.escape();
+  await chooseFromFileMenu(page, "open-world");
+  await page.locator(`[data-world-row="${worldId}"]`).getByRole("button", { name: "Open" }).click();
+  await expect(shownWorld).toHaveText(world);
 
   page.once("dialog", (confirm) => void confirm.accept());
   await chooseFromFileMenu(page, "world-versions");
