@@ -14,6 +14,8 @@ pub mod mate_zones;
 pub mod mating;
 mod model_cache;
 pub mod model_connectors;
+pub mod model_studs;
+pub mod model_volumes;
 pub mod orientation;
 pub mod placed;
 pub mod plugin;

@@ -13,6 +13,8 @@ pub mod ladder;
 pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
+pub mod model_ends;
+#[cfg(feature = "layout")]
 pub mod network;
 #[cfg(feature = "facts")]
 pub mod pier_course;

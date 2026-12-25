@@ -423,6 +423,21 @@ impl<'s> Mate<'s> {
                 || (self.male.group_only() && self.female.group_only()))
     }
 
+    pub fn freedom(&self, offset_sixteenths: i32) -> (bool, bool) {
+        let offset = f64::from(offset_sixteenths) / f64::from(SIXTEENTHS_PER_LDU);
+        let mut locked = false;
+        let mut inserted = false;
+        self.overlaps(offset, |male, female, shared| {
+            if shared == 0.0 {
+                return true;
+            }
+            inserted = true;
+            locked |= male.male.code == female.female.code && male.male.code != ROUND;
+            true
+        });
+        (!locked, !inserted)
+    }
+
     fn events(&self, low: i64, high: i64) -> Vec<i64> {
         let per_ldu = f64::from(SIXTEENTHS_PER_LDU);
         let mut events = vec![low, high];

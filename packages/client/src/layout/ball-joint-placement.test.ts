@@ -19,6 +19,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTOR_TABLES,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
@@ -65,10 +66,11 @@ async function scene() {
     const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
     const model = search.model(tables, placeable.partTransforms, [], []);
     const parts = catalog.parts();
-    const boxes = partBoxes(placeable.partBoxes);
+    const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+    const boxes = partBoxes(placeable.partBoxes, kernel);
     return {
       model,
-      volumes: FrozenVolumes.ofPlaceable(placeable),
+      volumes: FrozenVolumes.ofPlaceable(placeable, kernel),
       boxes,
       technic: FrozenTechnic.ofParts(
         parts.map((part) => part.technic),
@@ -81,6 +83,7 @@ async function scene() {
         tables,
         primitiveBoxes: catalog.studPrimitiveBoxes(),
         model,
+        kernel,
       }),
     };
   };
