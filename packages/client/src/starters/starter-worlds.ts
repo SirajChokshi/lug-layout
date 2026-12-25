@@ -187,6 +187,7 @@ export class StarterWorlds implements IStarterWorlds {
         this.offer = empty && !readOnly ? "emptyWorld" : "none";
         this.abandonDownload();
         this.publish(NO_REFUSAL);
+        if (this.state.shelf === "failed") this.publish({ shelf: "unread" });
       } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }

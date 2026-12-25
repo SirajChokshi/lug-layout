@@ -756,6 +756,23 @@ it("forgets the starter that unsaved edits refused once the starters are asked f
   });
 }, 120_000);
 
+it("reads the starter list again for the next empty world after its first read failed", async () => {
+  const unreachable = new Set([STARTER_SHELF_FILE]);
+  const { editor, starters } = await startEditor(starterFiles, unreachable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  starters.dismiss();
+  unreachable.clear();
+
+  expect(await editor.newWorld("Blank")).toBe(true);
+
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect({ open: starters.view().open, error: starters.view().error }).toEqual({
+    open: true,
+    error: null,
+  });
+  expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
 it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
