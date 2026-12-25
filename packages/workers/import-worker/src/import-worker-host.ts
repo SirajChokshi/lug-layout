@@ -6,6 +6,7 @@ import {
   type BlueBrickPartsRequest,
   type FlushBakesRequest,
   type ImportWorkerPlaced,
+  type ImportWorkerBundleParts,
   type ImportWorkerProgress,
   type ImportWorkerRequest,
   type ImportProgressListener,
@@ -64,7 +65,7 @@ function failureOf(error: unknown): FailedReply {
 @injectable()
 export class ImportWorkerHost {
   private readonly endpoint: RpcEndpoint<
-    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
+    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
@@ -124,6 +125,8 @@ export class ImportWorkerHost {
               message,
               (placed) => this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
               progress.report,
+              (partIds) =>
+                this.endpoint.post({ kind: "bundleParts", ticket: message.ticket, partIds }),
             )
             .then(
               (model) => {
