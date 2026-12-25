@@ -319,6 +319,7 @@ export class TrainPlay implements ITrainPlay {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.editor.onWorldClosed(() => this.stop());
   }
 
   subscribe(listener: () => void): () => void {

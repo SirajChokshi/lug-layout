@@ -28,7 +28,10 @@ const BASEPLATES_DEEP = 2;
 const BASE_CENTRE_X_LDU = 960;
 const BASE_CENTRE_Z_LDU = 320;
 
-export async function startAimedEditor(): Promise<{
+export async function startAimedEditor(
+  rebind: (container: Container) => void = () => undefined,
+): Promise<{
+  container: Container;
   editor: IEditor;
   backend: AimedBackend;
   solver: ConnectionSolver;
@@ -49,6 +52,7 @@ export async function startAimedEditor(): Promise<{
   container
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  rebind(container);
   const editor = container.get(EDITOR);
   const canvas = {
     clientWidth: 640,
@@ -57,6 +61,7 @@ export async function startAimedEditor(): Promise<{
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   return {
+    container,
     editor,
     backend,
     solver: container.get(CONNECTION_SOLVER),
