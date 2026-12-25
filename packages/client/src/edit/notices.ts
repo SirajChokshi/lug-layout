@@ -104,19 +104,14 @@ function statusText(view: ModelImportView): string {
 
 const TRY_AGAIN = "Try again";
 
-type OutcomeOffer = { readonly kind: "retry-import" } | { readonly kind: "retry-world" };
+type OutcomeOffer = "retry-import" | "retry-world";
 
 function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
   const { modelImport, importRetry, worldRetry } = snapshot;
-  if (worldRetry !== null && worldRetry.outcome === serial) return { kind: "retry-world" };
+  if (worldRetry !== null && worldRetry.outcome === serial) return "retry-world";
   if (modelImport?.outcome?.serial !== serial) return null;
-  if (importRetry !== null) return { kind: "retry-import" };
+  if (importRetry !== null) return "retry-import";
   return null;
-}
-
-function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
-  if (a === null || b === null) return a === b;
-  return a.kind === b.kind;
 }
 
 function openingText({ file, model }: WorldFileOpeningView): string {
@@ -340,7 +335,7 @@ export class NoticeService implements INotices {
     const offer = this.outcomeOffer;
     if (offer === null) return {};
     const { editor } = this;
-    switch (offer.kind) {
+    switch (offer) {
       case "retry-import":
         return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
       case "retry-world":
@@ -354,7 +349,7 @@ export class NoticeService implements INotices {
 
   private refreshOffer(snapshot: EditorSnapshot): void {
     const offer = outcomeOffer(snapshot, this.shownOutcome);
-    if (sameOffer(offer, this.outcomeOffer)) return;
+    if (offer === this.outcomeOffer) return;
     this.outcomeOffer = offer;
     const action = this.offeredAction();
     this.shown = this.shown.map((notice) => {
@@ -423,7 +418,7 @@ export class NoticeService implements INotices {
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     this.refreshOffer(snapshot);
-    this.refreshModuleUpdate(snapshot.moduleUpdate, snapshot.readOnly);
+    this.refreshModuleUpdate(this.editor.moduleUpdate, snapshot.readOnly);
     if (this.shown !== before) this.changed();
   }
 

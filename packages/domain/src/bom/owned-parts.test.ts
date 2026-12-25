@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { catalogOf, resolveLines, type Crosswalk } from "./catalog-ids.ts";
 import { rebrickableCsv } from "./export-formats.ts";
-import { ownVsBuy, readOwnedPartsCsv, type OwnedParts } from "./owned-parts.ts";
+import {
+  EXACT_PARTS_ONLY,
+  ownVsBuy,
+  readOwnedPartsCsv,
+  type OwnedEquivalents,
+  type OwnedParts,
+} from "./owned-parts.ts";
 
 const CUSTOM_BRICK = "custom:0f3a9c/my-brick.dat";
 
@@ -14,7 +20,7 @@ const crosswalk: Crosswalk = {
     [
       "ldraw:hose",
       {
-        rebrickable: "hose-assembly",
+        rebrickable: null,
         bricklink: null,
         components: [
           { part: "ldraw:hose-end", color: 16 },
@@ -23,6 +29,7 @@ const crosswalk: Crosswalk = {
       },
     ],
     ["ldraw:hose-end", { rebrickable: "end", bricklink: "end" }],
+    ["ldraw:hose-moulded", { rebrickable: "hose-assembly", bricklink: null }],
   ]),
   colors: new Map([
     [0, { rebrickable: 0, bricklink: 11 }],
@@ -39,6 +46,34 @@ function owning(csv: string): OwnedParts {
 }
 
 describe("readOwnedPartsCsv", () => {
+  it.each([
+    ["semicolons", ";"],
+    ["tabs", "\t"],
+  ])("reads a list a spreadsheet saved again with %s", (_name, delimiter) => {
+    const rows = [
+      ["Part", "Color", "Quantity", "Note"],
+      ["3001", "4", "6", "red, bright"],
+    ];
+    expect(owning(rows.map((row) => row.join(delimiter)).join("\n")).parts).toEqual([
+      { part: "3001", color: 4, quantity: 6 },
+    ]);
+  });
+
+  it("reads every row after a cell with an inch mark in it", () => {
+    const owned = owning('Part,Color,Quantity,Note\n3001,4,6,Box 12" wide\n3811,2,3,Shelf\n');
+    expect([owned.total, owned.rejected]).toEqual([9, []]);
+  });
+
+  it("refuses a file with a quote that never closes instead of losing the rows after it", () => {
+    expect(
+      readOwnedPartsCsv("mine.csv", 'Part,Color,Quantity,Note\n3001,4,6,"Box\n3811,2,3,Shelf\n'),
+    ).toEqual({
+      ok: false,
+      problem:
+        "mine.csv: line 2 opens a quote that is never closed, so the rows after it can't be read",
+    });
+  });
+
   it("reads Part, Color and Quantity in any column order and case, sums repeated rows and lists the rows it can't read by line", () => {
     const read = readOwnedPartsCsv(
       "mine.csv",
@@ -117,7 +152,7 @@ describe("ownVsBuy", () => {
       ].join("\n"),
     );
 
-    const result = ownVsBuy(lines, crosswalk, owned);
+    const result = ownVsBuy(lines, crosswalk, owned, EXACT_PARTS_ONLY);
 
     expect(
       result.lines.map((line) => [line.part, line.ldrawColor, line.quantity, line.own, line.buy]),
@@ -171,7 +206,7 @@ describe("ownVsBuy", () => {
       stickers,
     );
     const compared = (csv: string) => {
-      const result = ownVsBuy(lines, stickers, owning(csv));
+      const result = ownVsBuy(lines, stickers, owning(csv), EXACT_PARTS_ONLY);
       return {
         lines: result.lines.map((line) => [line.part, line.own, line.buy]),
         unknown: result.unknown,
@@ -199,5 +234,63 @@ describe("ownVsBuy", () => {
       unknown: [],
       shortfall: "Part,Color,Quantity\r\n43822,9999,1\r\n",
     });
+  });
+
+  it("owns a part in another mould of the same colour, and the parts of an owned assembly no line takes whole, each owned piece once", () => {
+    const minifig: Crosswalk = {
+      ...crosswalk,
+      parts: new Map(
+        ["hips", "leg", "tile-a", "hips-and-legs"].map((part) => [
+          `ldraw:${part}`,
+          { rebrickable: part, bricklink: part },
+        ]),
+      ),
+    };
+    const equivalents: OwnedEquivalents = {
+      mouldOf: (part) => (part === "tile-b" ? "tile-a" : part),
+      compositionOf: (part) =>
+        part === "hips-and-legs"
+          ? [
+              { part: "hips", color: null, quantity: 1 },
+              { part: "leg", color: 0, quantity: 2 },
+            ]
+          : undefined,
+    };
+    const lines = resolveLines(
+      [
+        { part: "ldraw:hips-and-legs", ldrawColor: 4, quantity: 1 },
+        { part: "ldraw:hips", ldrawColor: 4, quantity: 3 },
+        { part: "ldraw:leg", ldrawColor: 0, quantity: 5 },
+        { part: "ldraw:leg", ldrawColor: 4, quantity: 1 },
+        { part: "ldraw:tile-a", ldrawColor: 2, quantity: 6 },
+        { part: "ldraw:tile-a", ldrawColor: 14, quantity: 1 },
+      ],
+      minifig,
+    );
+
+    const result = ownVsBuy(
+      lines,
+      minifig,
+      owning("Part,Color,Quantity\nhips-and-legs,4,3\ntile-a,2,1\ntile-b,2,3"),
+      equivalents,
+    );
+
+    expect(
+      result.lines.map(({ part, ldrawColor, own, buy, inOtherMoulds }) => [
+        part,
+        ldrawColor,
+        own,
+        buy,
+        inOtherMoulds,
+      ]),
+    ).toEqual([
+      ["ldraw:hips-and-legs", 4, 1, 0, []],
+      ["ldraw:hips", 4, 2, 1, []],
+      ["ldraw:leg", 0, 4, 1, []],
+      ["ldraw:leg", 4, 0, 1, []],
+      ["ldraw:tile-a", 2, 4, 2, [{ part: "tile-b", quantity: 3 }]],
+      ["ldraw:tile-a", 14, 0, 1, []],
+    ]);
+    expect(result.unknown).toEqual([]);
   });
 });

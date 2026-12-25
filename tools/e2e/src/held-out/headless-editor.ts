@@ -1,3 +1,4 @@
+import { inProcessPlanWorker } from "@brr/client/run-frame-judge";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
@@ -16,6 +17,7 @@ import {
   blueBrickParts,
   BrickCompiler,
   importStudioFile,
+  framedLayoutParts,
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
@@ -28,10 +30,13 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
   type StudioSource,
   type StudioSourceRequest,
+  type WriteLayoutRequest,
 } from "@brr/import";
 import {
   RAY_NDC_X,
@@ -58,13 +63,16 @@ import {
   type WorldFiles,
   type WorldHeader,
   type WorldIndexEntry,
+  type WorldVersionEntry,
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type ImportName,
   type LibraryImport,
   type StoredImport,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -137,6 +145,7 @@ export class AimedBackend implements ISceneBackend {
   setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -239,6 +248,13 @@ class MemoryWorldRepository implements IWorldRepository {
     };
   }
 
+  async relist(id: string): Promise<WorldIndexEntry | null> {
+    const world = this.worlds.get(id);
+    return world === undefined ? null : this.entry(id, world);
+  }
+
+  async relistStored(): Promise<void> {}
+
   watchStored(): () => void {
     return UNWATCHED;
   }
@@ -271,6 +287,38 @@ class MemoryWorldRepository implements IWorldRepository {
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
     return { ok: true, value: { id, manifest, shards, notes } };
+  }
+
+  private readonly savedVersions = new Map<
+    string,
+    Array<{ entry: WorldVersionEntry; world: StoredWorld }>
+  >();
+
+  async saveVersion(id: string, name: string): Promise<WorldVersionEntry> {
+    const world = await this.read(id);
+    if (!world.ok) throw new Error("the version wasn't saved");
+    const versions = this.savedVersions.get(id) ?? [];
+    const entry = { version: (versions.at(-1)?.entry.version ?? 0) + 1, name, savedAt: 0 };
+    this.savedVersions.set(id, [...versions, { entry, world: world.value }]);
+    return entry;
+  }
+
+  async removeVersion(id: string, version: number): Promise<void> {
+    this.savedVersions.set(
+      id,
+      (this.savedVersions.get(id) ?? []).filter(({ entry }) => entry.version !== version),
+    );
+  }
+
+  async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
+    return (this.savedVersions.get(id) ?? []).map(({ entry }) => entry);
+  }
+
+  async readVersion(id: string, version: number): Promise<Decoded<StoredWorld>> {
+    const found = this.savedVersions.get(id)?.find(({ entry }) => entry.version === version);
+    return found
+      ? { ok: true, value: found.world }
+      : { ok: false, issues: [{ path: `version ${version}`, message: "is not stored" }] };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -336,16 +384,24 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.files.get(sha256);
   }
 
-  async importNumbers(
-    names: ReadonlyArray<string>,
-  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    const files = [...this.files.values()];
-    return new Map(
-      names.map((name) => [
-        name,
-        files.flatMap((file) => (file.name === name ? [file.number] : [])),
-      ]),
+  async importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames> {
+    const stored = new Map(
+      files.flatMap(({ sha256 }) => {
+        const file = this.files.get(sha256);
+        return file ? [[sha256, file] as const] : [];
+      }),
     );
+    const names = new Set([...files, ...stored.values()].map(({ name }) => name));
+    const all = [...this.files.values()];
+    return {
+      stored,
+      taken: new Map(
+        [...names].map((name) => [
+          name,
+          all.flatMap((file) => (file.name === name ? [file.number] : [])),
+        ]),
+      ),
+    };
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
@@ -416,7 +472,16 @@ class InProcessImportPool implements IImportWorkerPool {
     fileName,
     text,
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+    const compiler = new BrickCompiler(this.bundle.compiler);
+    return framedLayoutParts(compiler, layoutParts(compiler, fileName, text));
+  }
+
+  async writeLayout({ layout }: Omit<WriteLayoutRequest, "kind">): Promise<string> {
+    return new BrickCompiler(this.bundle.compiler).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return new BrickCompiler(this.bundle.compiler).layoutFrames(pieces);
   }
 
   studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
@@ -451,6 +516,8 @@ class InProcessImportPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {}
+
+  async prefetchRecords(): Promise<void> {}
 }
 
 export interface HeadlessEditor {
@@ -500,7 +567,8 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      startPlanWorker: inProcessPlanWorker,
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));

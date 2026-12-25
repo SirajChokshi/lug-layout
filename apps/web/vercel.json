@@ -3,7 +3,7 @@
   "framework": "vite",
   "git": { "deploymentEnabled": false },
   "installCommand": "pnpm install --frozen-lockfile --filter @brr/web...",
-  "buildCommand": "sh vercel-build.sh",
+  "buildCommand": "VITE_MOVED_TO=https://brickrailroad.chokshi.org/ sh production-build.sh",
   "outputDirectory": "dist",
   "headers": [
     {

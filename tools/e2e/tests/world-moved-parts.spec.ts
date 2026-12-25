@@ -91,9 +91,9 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   expect((await noticesWhenOpening).filter((text) => text.startsWith("Exported"))).toEqual([]);
   await expect(root).not.toHaveAttribute("data-world", open);
   const imported = await page.locator(".world-title-name").textContent();
-  await expect(page.locator(".toast p", { hasText: "Imported world" })).toHaveText(
+  await expect(page.locator(".toast p")).toHaveText([
     `Imported world "${imported}": Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
-  );
+  ]);
   expect(await editor.poses()).toEqual(placed);
   expect(await editor.laidTrack()).toEqual(laid);
 });
