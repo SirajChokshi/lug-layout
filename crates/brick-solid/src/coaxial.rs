@@ -3,8 +3,7 @@ use std::rc::Rc;
 use crate::pose::inverse;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::{Affine, TRANSLATION_ENTRIES};
-use brick_math::identify::{identifies, sixteenths};
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::identify::{identifies, ldu, sixteenths};
 use brick_math::vec3::{axis_unit, dot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,13 +96,13 @@ pub fn aligned(frame: &Affine, member: &Affine, axis: usize, at: [i32; 2]) -> Op
         m[v1 * 4 + u1] = -1.0;
     }
     let mut point = [0.0; 3];
-    point[u0] = f64::from(at[0]) / f64::from(SIXTEENTHS_PER_LDU);
-    point[u1] = f64::from(at[1]) / f64::from(SIXTEENTHS_PER_LDU);
+    point[u0] = ldu(at[0]);
+    point[u1] = ldu(at[1]);
     let [p, q] = across(line.axis);
     let mut target = [0.0; 3];
-    target[line.axis] = f64::from(line.shift) / f64::from(SIXTEENTHS_PER_LDU);
-    target[p] = f64::from(line.at[0]) / f64::from(SIXTEENTHS_PER_LDU);
-    target[q] = f64::from(line.at[1]) / f64::from(SIXTEENTHS_PER_LDU);
+    target[line.axis] = ldu(line.shift);
+    target[p] = ldu(line.at[0]);
+    target[q] = ldu(line.at[1]);
     let turned = Affine { m }.rotate(point);
     for (k, &entry) in TRANSLATION_ENTRIES.iter().enumerate() {
         m[entry] = target[k] - turned[k];
@@ -127,7 +126,7 @@ pub fn map_line(from: &Affine, to: &Affine, axis: usize, at: [i32; 2]) -> Option
     }
     let mut point = [0.0; 3];
     for (k, &a) in across(axis).iter().enumerate() {
-        point[a] = f64::from(at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+        point[a] = ldu(at[k]);
     }
     let image = pose.apply(point);
     let [p, q] = across(target);

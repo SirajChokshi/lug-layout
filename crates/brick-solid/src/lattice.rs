@@ -5,7 +5,7 @@ use brick_connect::{Gender, SnapShape};
 use brick_extract::{published_faces, Extraction};
 use brick_math::affine::{Affine, Vec3};
 pub use brick_math::identify::IDENTIFY_LDU;
-use brick_math::identify::{identifies, sixteenths};
+use brick_math::identify::{identifies, ldu, sixteenths};
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
@@ -38,7 +38,7 @@ impl AxisPose {
             -1.0
         };
         Some(AxisPose {
-            origin: sixteenths.map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
+            origin: sixteenths.map(ldu),
             axis,
         })
     }

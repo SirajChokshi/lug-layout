@@ -21,7 +21,7 @@ use brick_ldraw::model::ModelInstance;
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
-use brick_math::identify::sixteenths;
+use brick_math::identify::{ldu, sixteenths};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{
@@ -680,7 +680,7 @@ impl AxleLine {
     fn onto(&self, point: Vec3) -> Vec3 {
         let mut projected = point;
         for (k, &axis) in across(self.axis).iter().enumerate() {
-            let at = f64::from(self.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            let at = ldu(self.at[k]);
             if projected[axis] != at {
                 projected[axis] = at;
             }
@@ -1318,7 +1318,7 @@ fn axle_heights<'l>(
     lines.iter().map(|line| {
         let mut point = [0.0; 3];
         for (k, &axis) in across(line.axis).iter().enumerate() {
-            point[axis] = f64::from(line.at[k]) / f64::from(SIXTEENTHS_PER_LDU);
+            point[axis] = ldu(line.at[k]);
         }
         (placed.matrix.apply(point)[UP], line.reach)
     })
@@ -1574,13 +1574,7 @@ fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
             top
         }
     })?;
-    Some(
-        placed.matrix.apply(
-            top.face
-                .origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        ),
-    )
+    Some(placed.matrix.apply(top.face.origin.map(ldu)))
 }
 
 struct Framed {
@@ -1668,10 +1662,7 @@ impl SeenFace {
     }
 
     fn seen(pose: &Affine, face: &PartFace) -> Option<SeenFace> {
-        let origin = pose.apply(
-            face.origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        );
+        let origin = pose.apply(face.origin.map(ldu));
         Some(SeenFace {
             origin: [
                 sixteenths(origin[0])?,
@@ -1737,7 +1728,6 @@ fn face_lines<'f>(
     part: usize,
     placed: &[PlacedFace<'f>],
 ) -> Vec<FaceLine<'f>> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let mut lines = Vec::new();
     for placed_face in placed {
         let Some(direction) = placed_face.direction else {
@@ -1746,7 +1736,7 @@ fn face_lines<'f>(
         let axis = usize::from(direction / 2);
         let face = placed_face.face;
         let origin = instances[part].matrix.apply(face.origin.map(ldu));
-        let length: f64 = face.sections.iter().map(|section| section.length).sum();
+        let length = face_reach(face);
         let outward = f64::from(direction_sign(direction)) * length;
         let end = origin[axis]
             + if face.gender == Gender::Male {
@@ -2439,7 +2429,6 @@ fn explained(
 }
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
-    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let own = (a.face.origin.map(ldu), a.face.direction);
     let seen = (
         pose.apply(b.face.origin.map(ldu)),
@@ -2471,7 +2460,7 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
         .iter()
         .map(|section| section.size)
         .reduce(f64::max)?;
-    let reach: f64 = male.sections.iter().map(|section| section.length).sum();
+    let reach = face_reach(male);
     (across < bore && along < reach && across + along > 0.0).then_some((across, along))
 }
 
