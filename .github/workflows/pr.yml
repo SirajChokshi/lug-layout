@@ -58,6 +58,8 @@ jobs:
           terraform_wrapper: false
       - if: ${{ matrix.rust }}
         uses: ./.github/actions/rust-tools
+      - if: ${{ matrix.vulkan }}
+        uses: ./.github/actions/lavapipe
       - if: ${{ matrix.bake }}
         uses: ./.github/actions/library-bake
       - uses: ./.github/actions/test-lane

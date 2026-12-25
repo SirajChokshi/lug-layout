@@ -15,14 +15,15 @@ interface LaneSetup {
   readonly rust?: boolean;
   readonly terraform?: boolean;
   readonly bake?: boolean;
+  readonly vulkan?: boolean;
 }
 
 const BROWSER_SECONDS_A_SHARD = 80;
 const MOST_BROWSER_SHARDS = 10;
 const BROWSER_TEST_SPEC = /^[\w.-]+\.spec\.ts/;
 
-function browserShards({ files, specs }: Change): number {
-  const chosen = new Set(e2eSpecs(files, specs));
+function browserShards(change: Change): number {
+  const chosen = new Set(webglSpecs(change));
   const seconds = Object.entries(browserSeconds)
     .filter(([test]) => chosen.has(BROWSER_TEST_SPEC.exec(test)?.[0] ?? ""))
     .reduce((total, [, spent]) => total + spent, 0);
@@ -35,6 +36,7 @@ const LANES = {
   models: {},
   client: { shards: 8 },
   browser: { shards: browserShards, bake: true },
+  webgpu: { bake: true, vulkan: true },
   "rust-lints": { rust: true },
   "rust-compiler": { rust: true },
   "rust-crates": { rust: true },
@@ -54,6 +56,7 @@ export interface LaneJob {
   readonly rust: boolean;
   readonly terraform: boolean;
   readonly bake: boolean;
+  readonly vulkan: boolean;
 }
 
 export interface Step {
@@ -86,7 +89,11 @@ const COMMON_WORDS = new Set(
   ),
 );
 const E2E_WORKERS = 3;
-const LAVAPIPE_SPECS = ["webgpu-plan-ghosts.spec.ts", "transparent-order-webgpu.spec.ts"];
+const WEBGPU_SPECS = [
+  "plan-issue-outlines-webgpu.spec.ts",
+  "transparent-order-webgpu.spec.ts",
+  "webgpu-plan-ghosts.spec.ts",
+];
 const SMOKE_SPECS = [
   "engine-modules.spec.ts",
   "hotbar.spec.ts",
@@ -134,9 +141,15 @@ export function e2eSpecs(
   const changed = files.flatMap((file) => E2E_SPEC.exec(file)?.[1] ?? []);
   const areas = areasOf(files);
   const touched = specs.filter((spec) => wordsOf(spec).some((word) => areas.has(word)));
-  return [...new Set([...SMOKE_SPECS, ...changed, ...touched])]
-    .filter((spec) => !LAVAPIPE_SPECS.includes(spec))
-    .toSorted();
+  return [...new Set([...SMOKE_SPECS, ...changed, ...touched])].toSorted();
+}
+
+function webgpuSpecs({ files, specs }: Change): ReadonlyArray<string> {
+  return e2eSpecs(files, specs).filter((spec) => WEBGPU_SPECS.includes(spec));
+}
+
+function webglSpecs({ files, specs }: Change): ReadonlyArray<string> {
+  return e2eSpecs(files, specs).filter((spec) => !WEBGPU_SPECS.includes(spec));
 }
 
 function clientTests({ base, scope }: Change): string {
@@ -322,9 +335,17 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   {
     id: "e2e",
     lane: "browser",
-    command: ({ files, specs }) =>
-      `pnpm --filter @brr/e2e e2e --workers=${E2E_WORKERS} ${e2eSpecs(files, specs).join(" ")}`,
+    command: (change) =>
+      `pnpm --filter @brr/e2e e2e --workers=${E2E_WORKERS} ${webglSpecs(change).join(" ")}`,
     when: browser,
+    readBy: "e2e",
+  },
+  {
+    id: "e2e-webgpu",
+    lane: "webgpu",
+    command: (change) =>
+      `pnpm turbo run build --filter=@brr/web && pnpm --filter @brr/e2e e2e ${webgpuSpecs(change).join(" ")}`,
+    when: (change) => browser(change) && webgpuSpecs(change).length > 0,
     readBy: "e2e",
   },
 ];
@@ -364,6 +385,7 @@ export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
       rust: setup.rust ?? false,
       terraform: setup.terraform ?? false,
       bake: setup.bake ?? false,
+      vulkan: setup.vulkan ?? false,
     }));
   });
 }
