@@ -289,6 +289,10 @@ function importedFileStoreFailure(file: string, error: unknown): string {
   return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
+function swappedNamesStoreFailure(file: string, error: unknown): string {
+  return `The two versions of ${file} swapped names, but that couldn't be stored on this device (${errorText(error)}), so they have their old names again after a reload.`;
+}
+
 function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
@@ -3944,7 +3948,9 @@ export class WorldSession implements IWorldSession {
     ];
     for (const file of swapped) this.importedFiles.set(file.sha256, file);
     const stored = swapped.filter((file) => !this.unstoredOffers.has(file.sha256));
-    if (this.state.storageError === null) this.storeImportedFiles(stored, first.name);
+    if (this.state.storageError === null) {
+      this.storeImportedFiles(stored, first.name, swappedNamesStoreFailure);
+    }
     return new Map(swapped.map((file) => [`${IMPORT_REF_PREFIX}${file.sha256}`, file.number]));
   }
 
@@ -3964,20 +3970,24 @@ export class WorldSession implements IWorldSession {
     this.storeImportedFiles([file], name);
   }
 
-  private storeImportedFiles(files: ReadonlyArray<LibraryImport>, name: string): void {
+  private storeImportedFiles(
+    files: ReadonlyArray<LibraryImport>,
+    name: string,
+    failureText: (name: string, error: unknown) => string = importedFileStoreFailure,
+  ): void {
     void this.backgroundFileAction(
       "model import",
       async () => {
         try {
           await this.repository.putImportedFiles(files);
         } catch (error) {
-          this.warnWhileOpen(importedFileStoreFailure(name, error));
+          this.warnWhileOpen(failureText(name, error));
           throw error;
         }
       },
       true,
       false,
-      (error) => importedFileStoreFailure(name, error),
+      (error) => failureText(name, error),
       modelImportFailureKey(name),
       SAVE,
     );
