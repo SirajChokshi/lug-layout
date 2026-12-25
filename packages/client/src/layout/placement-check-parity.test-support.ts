@@ -361,7 +361,18 @@ async function bodyOf(container: Container, placeable: Placeable): Promise<Place
     .model(tables, placeable.partTransforms, track?.openEnds ?? [], track?.modelPieces ?? []);
   return {
     model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
+    volumes: FrozenVolumes.ofPlaceable({
+      ...placeable,
+      cells: {
+        ...placeable.cells,
+        parts: {
+          start: placeable.cells.parts.start,
+          instance: placeable.cells.parts.instance,
+          cellBox: placeable.cells.parts.cellBox,
+          heightBox: placeable.cells.parts.heightBox,
+        },
+      },
+    }),
     boxes,
     technic: FrozenTechnic.ofParts(
       parts.map((part) => part.technic),

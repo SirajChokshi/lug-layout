@@ -1,4 +1,4 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
+import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog";
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
@@ -750,6 +750,8 @@ function closedAround(
   return true;
 }
 
+const AIM_SCRATCH = new Float64Array(2);
+
 class PlacedEntry implements PlacedModel {
   readonly chunks = new TouchedChunks();
   columnsIndexedIn = -1;
@@ -1177,7 +1179,12 @@ class PlacedEntry implements PlacedModel {
       const t = rayRange[0] ?? 0;
       if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
-      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      AIM_SCRATCH[AIM_X] = cos * (groundX - this.x) - sin * (groundZ - this.z);
+      AIM_SCRATCH[AIM_Z] = sin * (groundX - this.x) + cos * (groundZ - this.z);
+      const aim = bakedAim(this.placeable.cells, instance, AIM_SCRATCH);
+      out[1] =
+        this.yLdu +
+        this.restTop(aim === NO_BAKED_AIM ? (boxes[b + 4] ?? 0) : aim / SIXTEENTHS_PER_LDU);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;

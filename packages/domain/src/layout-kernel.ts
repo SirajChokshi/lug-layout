@@ -13,7 +13,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 47;
+export const LAYOUT_PROTOCOL = 48;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -1354,12 +1354,73 @@ export interface KernelCandidates {
   setVotes(index: number, votes: number): void;
 }
 
+const SURFACES_MARK = 0x53555246;
+
+interface VolumeSurfaces {
+  readonly surfaces?: {
+    readonly vertices: Float32Array;
+    readonly indices: Uint32Array;
+    readonly meshes: Uint32Array;
+    readonly instanceMesh: Uint32Array;
+    readonly instanceMatrix: Float32Array;
+    readonly width: number;
+  };
+}
+
 export interface KernelVolumesShape {
   readonly cells: number;
   readonly groups: number;
   readonly entries: number;
   readonly turn: number;
   readonly sixteenthsUp: number;
+  readonly parts?: object;
+}
+
+const SURFACE_TAILS = new WeakMap<object, Uint32Array>();
+const NO_TAIL = new Uint32Array(0);
+
+function surfaceTail(carrier: object | undefined): Uint32Array {
+  if (!carrier) return NO_TAIL;
+  const known = SURFACE_TAILS.get(carrier);
+  if (known) return known;
+  const shared = (carrier as VolumeSurfaces).surfaces;
+  if (
+    !shared ||
+    shared.meshes.length === 0 ||
+    shared.instanceMesh.length === 0 ||
+    shared.width <= 0
+  ) {
+    SURFACE_TAILS.set(carrier, NO_TAIL);
+    return NO_TAIL;
+  }
+  const { vertices, indices, meshes, instanceMesh, instanceMatrix } = shared;
+  const words = new Uint32Array(
+    6 +
+      vertices.length +
+      indices.length +
+      meshes.length +
+      instanceMesh.length +
+      instanceMatrix.length,
+  );
+  const floats = new Float32Array(words.buffer);
+  words[0] = SURFACES_MARK;
+  words[1] = shared.width;
+  words[2] = vertices.length;
+  words[3] = indices.length;
+  words[4] = meshes.length;
+  words[5] = instanceMesh.length;
+  let at = 6;
+  floats.set(vertices, at);
+  at += vertices.length;
+  words.set(indices, at);
+  at += indices.length;
+  words.set(meshes, at);
+  at += meshes.length;
+  words.set(instanceMesh, at);
+  at += instanceMesh.length;
+  floats.set(instanceMatrix, at);
+  SURFACE_TAILS.set(carrier, words);
+  return words;
 }
 
 export interface KernelSnapWindow extends KernelPose {
@@ -3894,7 +3955,11 @@ export class LayoutKernel {
   }
 
   volumesLoad(world: number, key: number, staged: Uint32Array, shape: KernelVolumesShape): void {
-    this.stageWords(staged);
+    const tail = surfaceTail(shape.parts);
+    const at = this.exports.brr_layout_words(staged.length + tail.length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory.set(staged, at);
+    memory.set(tail, at + staged.length);
     this.volumes(
       this.exports.brr_layout_volumes_load(
         world,

@@ -44,7 +44,7 @@
     "packages/client/src/edit/track-piers.ts": 391,
     "packages/client/src/edit/track-studs.ts": 146,
     "packages/client/src/edit/track-support.ts": 541,
-    "packages/client/src/layout/kernel-body-index.ts": 261,
+    "packages/client/src/layout/kernel-body-index.ts": 257,
     "packages/client/src/layout/track-network.ts": 165,
     "packages/client/src/play/play-obstacles.ts": 268,
     "packages/client/src/running-gear/instance-boxes.ts": 184,

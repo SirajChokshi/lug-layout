@@ -41,7 +41,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
-import { modelPartCells } from "./model-part-cells.ts";
+import { modelPartCells, packedSurfaces } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
@@ -142,6 +142,8 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           cells.partCells.boxes,
           width * depth,
           label,
+          packedSurfaces(cells.partCells, width),
+          cells.partCells.aims ?? [],
         )
       : null,
     fieldStuds: cells.fieldStuds,

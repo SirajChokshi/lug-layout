@@ -178,3 +178,72 @@ fn the_instances_footing_cells_together_are_the_footprint_cells() {
         "listed once each, by instance and then by cell"
     );
 }
+
+#[test]
+fn a_users_bush_and_bush_base_keep_their_surfaces_and_the_base_bakes_its_seat() {
+    let baked = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/test-fixtures/user-files")
+            .join(name);
+        baked_cells(&fs::read_to_string(path).expect("the user's file is readable"))
+    };
+    for name in ["my-bush.ldr", "my-old-bush.ldr"] {
+        let cells = baked(name);
+        assert!(cells
+            .part_cells
+            .surface_meshes
+            .instance_mesh
+            .iter()
+            .all(|&mesh| mesh != u32::MAX));
+    }
+    let bed = baked("my-bush-bed.ldr").part_cells;
+    assert_eq!(bed.surface_meshes.instance_mesh[0], u32::MAX);
+    assert_ne!(bed.surface_meshes.instance_mesh[1], u32::MAX);
+    assert_eq!(bed.surface_meshes.instance_matrix.len(), 12);
+    let seats: Vec<i32> = bed
+        .aims
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| pair[1])
+        .collect();
+    assert!(!seats.is_empty());
+    assert!(seats.iter().all(|&aim| aim == 640));
+}
+
+#[test]
+fn an_ordinary_slope_and_a_round_plate_stay_box_only() {
+    let source = "0 My slope and round plate
+0 Name: my-slope-and-round-plate.ldr
+0 Author: lug-layout tests
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3039.dat
+1 4 60 0 0 1 0 0 0 1 0 0 0 1 6141.dat
+1 4 100 0 0 1 0 0 0 1 0 0 0 1 54200.dat
+";
+    let cells = baked_cells(source).part_cells;
+    assert_eq!(cells.surface_meshes.instance_mesh, vec![u32::MAX; 3]);
+    assert!(cells.surface_meshes.instance_matrix.is_empty());
+    assert!(cells.surface_meshes.meshes.is_empty());
+    assert!(cells.aims.is_empty());
+}
+
+#[test]
+fn only_the_bush_of_a_users_mixed_file_carries_a_surface() {
+    let source = "0 My mixed yard
+0 Name: my-mixed-yard.ldr
+0 Author: lug-layout tests
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3039.dat
+1 288 80 0 0 1 0 0 0 1 0 0 0 1 6065.dat
+1 4 200 0 0 1 0 0 0 1 0 0 0 1 6141.dat
+1 4 260 0 0 1 0 0 0 1 0 0 0 1 4589.dat
+";
+    let cells = baked_cells(source).part_cells;
+    let meshed: Vec<bool> = cells
+        .surface_meshes
+        .instance_mesh
+        .iter()
+        .map(|&mesh| mesh != u32::MAX)
+        .collect();
+    assert_eq!(meshed, vec![false, true, false, false]);
+    assert_eq!(cells.surface_meshes.instance_matrix.len(), 12);
+}
