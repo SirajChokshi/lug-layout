@@ -11,4 +11,6 @@ terraform {
   backend "s3" {}
 }
 
-provider "cloudflare" {}
+provider "cloudflare" {
+  api_token = var.cloudflare_api_token
+}

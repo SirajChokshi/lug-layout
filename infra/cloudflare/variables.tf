@@ -8,6 +8,13 @@ variable "account_id" {
   }
 }
 
+variable "cloudflare_api_token" {
+  description = "API token. Leave null to read CLOUDFLARE_API_TOKEN from the environment."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "r2_location" {
   description = "R2 location hint for the release bucket (apac, eeur, enam, weur, wnam, oc). Only honored when the bucket is created."
   type        = string
