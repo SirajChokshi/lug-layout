@@ -956,3 +956,6 @@ fn propose_into(
     }
     Ok(())
 }
+
+#[cfg(kani)]
+mod proofs;

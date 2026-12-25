@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
+use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
+use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
@@ -360,6 +361,7 @@ pub struct BakedModel {
     pub submodels: Vec<SubmodelInstance>,
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
+    pub damaged_lines: Vec<usize>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -513,7 +515,7 @@ struct Section {
     header: Header,
     lines: Vec<Line>,
     foreign: usize,
-    damaged: usize,
+    damaged: Vec<usize>,
     source_lines: Vec<usize>,
     first_line: usize,
     colours: Vec<ColourDefinition>,
@@ -622,7 +624,15 @@ fn file_meta_name(line: &str) -> Option<String> {
         return None;
     }
     let name = tokens.collect::<Vec<_>>().join(" ");
-    (!name.is_empty()).then(|| ldraw::normalize_reference(&name))
+    (!name.is_empty()).then(|| ldraw::normalize_file_name(&name))
+}
+
+fn ends_file(line: &str) -> bool {
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("0")
+        && tokens
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("NOFILE"))
 }
 
 struct SplitSections {
@@ -635,11 +645,13 @@ fn split_sections(source: &str) -> SplitSections {
     let mut names = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     let mut first_lines = Vec::new();
+    let mut in_file = true;
     for (index, line) in source.lines().enumerate() {
         if let Some(name) = file_meta_name(line) {
             names.push(name);
             bodies.push(String::new());
             first_lines.push(index + 1);
+            in_file = true;
             continue;
         }
         if bodies.is_empty() {
@@ -648,13 +660,16 @@ fn split_sections(source: &str) -> SplitSections {
             first_lines.push(index);
         }
         if let Some(body) = bodies.last_mut() {
-            body.push_str(line);
+            if in_file {
+                body.push_str(line);
+            }
             body.push('\n');
         }
+        in_file &= !ends_file(line);
     }
     SplitSections {
         names,
-        bodies,
+        bodies: bodies.into_iter().map(without_step_previews).collect(),
         first_lines,
     }
 }
@@ -757,6 +772,19 @@ fn carry(
     Ok(())
 }
 
+fn damaged_lines(sections: &[Section], reached: &BTreeSet<usize>) -> Vec<usize> {
+    reached
+        .iter()
+        .flat_map(|&index| {
+            let section = &sections[index];
+            section
+                .damaged
+                .iter()
+                .map(|line| section.first_line + line + 1)
+        })
+        .collect()
+}
+
 fn bake_identified(
     source: &str,
     options: BakeOptions,
@@ -766,7 +794,7 @@ fn bake_identified(
         return Err(ModelError::Empty);
     }
     let draws_nothing = |sections: &[Section]| {
-        let damaged: usize = sections.iter().map(|section| section.damaged).sum();
+        let damaged: usize = sections.iter().map(|section| section.damaged.len()).sum();
         let foreign: usize = sections.iter().map(|section| section.foreign).sum();
         if damaged > 0 {
             ModelError::DamagedLines { count: damaged }
@@ -876,6 +904,7 @@ fn bake_identified(
             .into_iter()
             .map(|(inline, official)| InlinePart { inline, official })
             .collect(),
+        damaged_lines: damaged_lines(&sections, &reached),
         loose_geometry: loose
             .into_iter()
             .map(|(index, occurrences)| {
@@ -1059,7 +1088,7 @@ impl WalkOutput<'_> {
         let Some(authored) = self.authored.as_mut() else {
             return Ok(*line_matrix);
         };
-        if !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])) {
+        if !is_quarter_turn(line_matrix) {
             authored.excluded_rotated.push((kind, line));
             return Ok(*line_matrix);
         }
@@ -1115,7 +1144,7 @@ impl WalkOutput<'_> {
         kind: AuthoredLineKind,
         line: usize,
     ) -> Result<Affine, ModelError> {
-        let rotated = !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry]));
+        let rotated = !is_quarter_turn(line_matrix);
         let mut identified = *line_matrix;
         for (axis, (&entry, &decimal)) in (0u8..).zip(TRANSLATION_ENTRIES.iter().zip(printed)) {
             let Some(row) = recorded.rows.get(&(kind, line, axis)) else {
@@ -1148,6 +1177,10 @@ impl WalkOutput<'_> {
         }
         Ok(identified)
     }
+}
+
+fn is_quarter_turn(line_matrix: &Affine) -> bool {
+    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])).is_some()
 }
 
 const ROTATED_LINE: &str = "a rotated line";
@@ -1488,6 +1521,45 @@ mod tests {
     }
 
     #[test]
+    fn text_after_the_end_of_a_file_is_not_part_of_it() {
+        let source = "0 FILE hall.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 porch.ldr
+0 NOFILE
+-- 
+1 4 900 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE porch.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat
+";
+        let baked = bake_model(source).unwrap();
+        let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
+        assert_eq!(parts, ["3003.dat"]);
+        assert_eq!(model_part_uses(source).unwrap()[0].lines, [7]);
+    }
+
+    #[test]
+    fn a_reference_through_the_parts_directory_names_the_same_part_or_section() {
+        let source = "0 FILE hall.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 Parts\\3001.DAT
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 parts/mine.dat
+0 FILE mine.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat
+";
+        let parts: Vec<(String, Option<String>)> = bake_model(source)
+            .unwrap()
+            .instances
+            .into_iter()
+            .map(|i| (i.part, i.inline))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("3001.dat".to_string(), None),
+                ("mine.dat".to_string(), Some("mine.dat".to_string())),
+            ]
+        );
+    }
+
+    #[test]
     fn part_uses_count_every_placement_and_name_only_the_lines_that_give_their_own_colour() {
         let source = "0 FILE main.ldr\r
 0 !LDRAW_ORG Model\r
@@ -1686,6 +1758,34 @@ mod tests {
             (columns.excluded_line, columns.excluded_line_kind),
             (vec![1], vec!["instance"])
         );
+    }
+
+    #[test]
+    fn a_damaged_line_is_named_by_its_place_in_the_file_when_the_rest_still_draws() {
+        let source = "0 FILE main.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 40 0 0 1 0 0 0 1 0 0 0 1,0 3001.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 roof.ldr
+0 FILE roof.ldr
+1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 0 -48 0 1 0 0 0 1 0 0 3001.dat
+0 FILE unused.ldr
+1 4 0 -48 0 1 0 0 3001.dat
+";
+        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(baked.instances.len(), 2);
+        assert_eq!(baked.damaged_lines, [3, 7]);
+    }
+
+    #[test]
+    fn a_line_whose_turn_identifies_to_a_quarter_turn_is_identified_like_one_printed_exactly() {
+        let source = "1 15 90.00052 -24 50 1.000005 0 0 0 1 0 0 0 1.000005 3024.dat
+1 15 90.00052 -24 50 0 0 0.999999 0 1 0 -0.999999 0 0 3024.dat
+1 15 90.00052 -24 50 1 0 0.0006 0 1 0 -0.0006 0 1 3024.dat
+";
+        let baked = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let across: Vec<f64> = baked.instances.iter().map(|i| i.matrix.m[3]).collect();
+        assert_eq!(across, [90.0, 90.0, 90.00052]);
     }
 
     #[test]
