@@ -268,8 +268,19 @@ export interface ImportPierCourses {
   readonly caps: ReadonlyArray<MeasuredPierCourse>;
 }
 
+export interface ImportTrackCarrier {
+  readonly part: string;
+  readonly kind: string;
+  readonly radiusStuds: number | null;
+  readonly turnSteps: number | null;
+  readonly straightStuds: number | null;
+  readonly railColors: ReadonlyArray<number | null>;
+  readonly railJoint?: true;
+}
+
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
+  readonly catalogCarriers: ReadonlyArray<ImportTrackCarrier>;
   readonly contactColors: ReadonlyArray<number>;
   readonly rails: ReadonlyArray<ImportTrackRail>;
   readonly railwayWheelsets: ReadonlyArray<{
@@ -280,6 +291,8 @@ export interface ImportTrackContext {
   readonly endFaceParts: ReadonlyArray<string>;
   readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
   readonly pierCourses?: ImportPierCourses;
+  readonly subplacements: ReadonlyArray<unknown>;
+  readonly looseRails: ReadonlyArray<string>;
 }
 
 export interface ImportContext {
