@@ -98,7 +98,10 @@ import {
   type PlacementContents,
   type PlacementPose,
   type PlacementRegion,
+  TILING_TILE_WORDS,
+  type LduRect,
   type PlacementRequest,
+  type TilingCover,
   type PlateHeights,
   type RoadEdgeSegment,
   type RoadJoinReport,
@@ -721,6 +724,7 @@ import {
   FillTool,
   DEFAULT_FILL_GRID_STUDS,
   MAX_FILL_TILES,
+  OWN_SIZE_FILL_STUDS,
   nextFillGrid,
   type FillAnchor,
   type FillView,
@@ -933,6 +937,62 @@ export interface FillResult {
   readonly refused: number;
   readonly alreadyThere: number;
   readonly reason: string | null;
+  readonly leftovers?: FillLeftovers;
+}
+
+const QUARTER_TURN_COUNT = 4;
+
+interface TilingPlate {
+  readonly refId: number;
+  readonly placeable: Placeable;
+  readonly rot: number;
+  readonly wide: number;
+  readonly deep: number;
+  readonly offsetX: number;
+  readonly offsetZ: number;
+  readonly preference: number;
+}
+
+function isGroundPlate(placeable: Placeable): boolean {
+  const { cells } = placeable;
+  if (placeable.road !== null || placeable.cells.heightPlates > THINNEST_PLATES) return false;
+  if (placeable.parts.count !== 1 || cells.width < 1 || cells.depth < 1) return false;
+  return cells.footprintCells === cells.width * cells.depth;
+}
+
+function tilingPlate(
+  refId: number,
+  placeable: Placeable,
+  rot: number,
+  preference: number,
+): TilingPlate {
+  const { cellX0, cellZ0, width, depth } = placeable.cells;
+  const turned = posedBox(
+    {
+      min: [cellX0 * STUD_LDU, 0, cellZ0 * STUD_LDU],
+      max: [(cellX0 + width) * STUD_LDU, 0, (cellZ0 + depth) * STUD_LDU],
+    },
+    0,
+    0,
+    0,
+    rot,
+  );
+  return {
+    refId,
+    placeable,
+    rot,
+    wide: Math.round((turned.maxX - turned.minX) / STUD_LDU),
+    deep: Math.round((turned.maxZ - turned.minZ) / STUD_LDU),
+    offsetX: -turned.minX + 0,
+    offsetZ: -turned.minZ + 0,
+    preference,
+  };
+}
+
+export interface FillLeftovers {
+  readonly held: number;
+  readonly other: number;
+  readonly bareStuds: number;
 }
 
 export interface QueuedPlacement {
@@ -3277,6 +3337,23 @@ function withLoopClosed(extra: EditExtra | null): EditExtra {
   };
 }
 
+function blockedStudsInTables(
+  blocks: ReadonlyArray<number>,
+  tables: ReadonlyArray<LduRect>,
+): number {
+  const blockedStuds = new Set<string>();
+  for (let b = 0; b < blocks.length; b += 4) {
+    const left = blocks[b] ?? 0;
+    const top = blocks[b + 1] ?? 0;
+    const inTable = tables.some(
+      (t) =>
+        left >= t.minX && top >= t.minZ && left + STUD_LDU <= t.maxX && top + STUD_LDU <= t.maxZ,
+    );
+    if (inTable) blockedStuds.add(`${left},${top}`);
+  }
+  return blockedStuds.size;
+}
+
 function fillSkips(
   { refused, alreadyThere, reason: refusal }: FillResult,
   cause: Reason | null,
@@ -3848,6 +3925,8 @@ export class Editor implements IEditor, IEditedWorld {
   private placed: PlacedChunks;
   private active: Placeable | null = null;
   private activeRefId = -1;
+  private readonly tableCover: TilingCover = { bare: 0, tiles: new Int32Array(0) };
+  private fillAwaited: { readonly planId: string } | null = null;
   private readonly selection = new Selection();
   private readonly movedEnds = new MovedTrackEnds();
   private readonly grouping = new GroupSelection({
@@ -7862,6 +7941,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (placeable) {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
@@ -8872,6 +8952,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private refillLoaded(): void {
+    const awaited = this.fillAwaited;
+    if (awaited !== null) {
+      this.fillAwaited = null;
+      if (this.plans.activePlanId() === awaited.planId) {
+        this.fillTables(performance.now());
+      }
+    }
     if (!this.refillAwaited) return;
     this.refillAwaited = false;
     const gesture = this.gesture;
@@ -12964,8 +13051,37 @@ export class Editor implements IEditor, IEditedWorld {
     if (!fill || !placeable || this.state.readOnly || this.state.mode !== "place") return;
     if (planId === null || fill.drafting) return;
     const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
+    const plates = this.tablePlates(placeable);
+    if (plates === null) return;
+    if (plates.length > 0) {
+      this.commitTableFill(tables, plates, placeable, eventTimeMs);
+      return;
+    }
     fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
     this.commitFill(fill, placeable, eventTimeMs);
+  }
+
+  private tablePlates(held: Placeable): ReadonlyArray<TilingPlate> | null {
+    if (this.state.fillGridStuds !== OWN_SIZE_FILL_STUDS || !isGroundPlate(held)) return [];
+    const gathered = this.refillPlatesOf(held);
+    if (gathered === null) {
+      this.fillAwaited = { planId: this.plans.activePlanId() ?? "" };
+      return null;
+    }
+    const plates: TilingPlate[] = [];
+    const add = (refId: number, placeable: Placeable, rank: number) => {
+      for (const turn of [0, 1]) {
+        const rot = (this.ghostRot + turn) % QUARTER_TURN_COUNT;
+        plates.push(tilingPlate(refId, placeable, rot, rank + turn));
+      }
+    };
+    add(this.activeRefId, held, 0);
+    for (const placeable of gathered.placeables) {
+      const refId = this.catalog.itemRefId(placeable.id);
+      if (refId === null || refId === this.activeRefId || !isGroundPlate(placeable)) continue;
+      add(refId, placeable, importedSha256(placeable.id) === null ? 4 : 2);
+    }
+    return plates;
   }
 
   private fillDragStart(ndcX: number, ndcY: number): boolean {
@@ -13047,6 +13163,183 @@ export class Editor implements IEditor, IEditedWorld {
     this.showGuides();
     if (this.hovering) this.resettleAtCursor();
     else this.placeGhost();
+  }
+
+  private commitTableFill(
+    tables: ReadonlyArray<LduRect>,
+    plates: ReadonlyArray<TilingPlate>,
+    held: Placeable,
+    eventTimeMs: number,
+  ): void {
+    const kernel = this.layoutKernel.kernel;
+    const layerReason = this.layers.activeLayerReason();
+    if (!kernel || layerReason !== null) {
+      const why = layerReason ?? explained(layoutModuleError(this.layoutKernel.status));
+      this.update({
+        fillDraft: null,
+        lastFill: {
+          item: held.id,
+          placed: 0,
+          refused: 0,
+          alreadyThere: 0,
+          reason: reasonLine(why),
+        },
+      });
+      reportRefused(this.outcomes, FILL, why);
+      return;
+    }
+    const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
+    const blocked: number[] = [];
+    for (const model of this.placed.models()) {
+      if (model.handle.yPlates > RESTS_ON_TABLE_Y_PLATES + 1) continue;
+      const { minX, minZ, maxX, maxZ } = model.box;
+      blocked.push(minX, minZ, maxX, maxZ);
+    }
+    const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
+    const excluded: number[] = [];
+    const layer = this.layers.activeLayer();
+    const cover = this.tableCover;
+    let requests: PlacementRequest[] = [];
+    let heldCount = 0;
+    let other = 0;
+    let refused = 0;
+    let dropped = 0;
+    let cause: Reason | null = null;
+    let refusal: string | null = null;
+    let blockedBare = 0;
+    for (let retrying = false; ; retrying = true) {
+      kernel.tilingFill(
+        {
+          held: [held.cells.width, held.cells.depth],
+          regions,
+          blocked,
+          plates: sizes,
+          excluded,
+          limit: MAX_FILL_TILES,
+        },
+        cover,
+      );
+      requests = [];
+      heldCount = 0;
+      other = 0;
+      refused = 0;
+      dropped = 0;
+      const rejects: number[] = [];
+      const blocks: number[] = [];
+      for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
+        const plate = plates[cover.tiles[t] ?? -1];
+        if (!plate) continue;
+        const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
+        const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
+        const check = this.checkPlacement(
+          plate.placeable,
+          x,
+          z,
+          plate.rot,
+          this.downRayAt(x, z),
+          this.placedRoads,
+        );
+        if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
+          refused++;
+          if (refusal === null) {
+            const why = placementRefusal(check, "refused");
+            cause =
+              why !== null && typeof why !== "string"
+                ? ledBy(why, memberSubject(plate.placeable.label))
+                : null;
+            refusal = cause
+              ? reasonText(cause)
+              : typeof why === "string"
+                ? why
+                : "it doesn't fit there";
+          }
+          const left = x - plate.offsetX;
+          const top = z - plate.offsetZ;
+          dropped += plate.wide * plate.deep;
+          if (!retrying && !this.banRefusedAt(plates, plate, left, top, rejects)) {
+            blocks.push(left, top, left + STUD_LDU, top + STUD_LDU);
+          }
+          continue;
+        }
+        if (plate.refId === this.activeRefId) heldCount++;
+        else other++;
+        requests.push({
+          placement: null,
+          to: {
+            refId: plate.refId,
+            colorId: plate.placeable.worldColor,
+            x,
+            z,
+            yPlates: check.yPlates,
+            rot: plate.rot,
+            layer,
+            group: null,
+          },
+        });
+      }
+      if (retrying || (rejects.length === 0 && blocks.length === 0)) break;
+      for (const word of rejects) excluded.push(word);
+      for (const word of blocks) blocked.push(word);
+      blockedBare += blockedStudsInTables(blocks, tables);
+    }
+    const there = this.platesAlreadyOn(tables);
+    const result: FillResult = {
+      item: held.id,
+      placed: requests.length,
+      refused,
+      alreadyThere: there,
+      reason:
+        requests.length === 0 && there === 0
+          ? (refusal ?? `No whole ${held.label} fits there.`)
+          : refusal,
+      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped + blockedBare },
+    };
+    const extra = fillSkips(result, cause);
+    if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
+    else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    this.update({ fillDraft: null, lastFill: result });
+  }
+
+  private banRefusedAt(
+    plates: ReadonlyArray<TilingPlate>,
+    refusedPlate: TilingPlate,
+    left: number,
+    top: number,
+    bans: number[],
+  ): boolean {
+    let open = false;
+    for (let k = 0; k < plates.length; k++) {
+      const plate = plates[k];
+      if (!plate || plate.wide > refusedPlate.wide || plate.deep > refusedPlate.deep) continue;
+      const x = left + plate.offsetX;
+      const z = top + plate.offsetZ;
+      const check = this.checkPlacement(
+        plate.placeable,
+        x,
+        z,
+        plate.rot,
+        this.downRayAt(x, z),
+        this.placedRoads,
+      );
+      if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
+        bans.push(left, top, k);
+      } else {
+        open = true;
+      }
+    }
+    return open;
+  }
+
+  private platesAlreadyOn(tables: ReadonlyArray<LduRect>): number {
+    let there = 0;
+    for (const model of this.placed.models()) {
+      if (!isGroundPlate(model.placeable) || model.handle.yPlates !== RESTS_ON_TABLE_Y_PLATES)
+        continue;
+      const { minX, minZ, maxX, maxZ } = model.box;
+      if (tables.some((t) => minX >= t.minX && maxX <= t.maxX && minZ >= t.minZ && maxZ <= t.maxZ))
+        there++;
+    }
+    return there;
   }
 
   private commitFill(fill: FillTool, placeable: Placeable, eventTimeMs: number): void {
@@ -15052,6 +15345,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cancelGesture(): void {
+    this.fillAwaited = null;
     this.railDragging = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);

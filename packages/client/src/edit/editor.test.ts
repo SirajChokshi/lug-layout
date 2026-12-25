@@ -30596,6 +30596,388 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   ]);
 }, 120_000);
 
+function tableCover(
+  editor: IEditor,
+  catalog: Pick<IPlaceableCatalog, "placeables">,
+  tables: ReadonlyArray<{
+    readonly minX: number;
+    readonly minZ: number;
+    readonly maxX: number;
+    readonly maxZ: number;
+  }>,
+) {
+  const dump = editor.dump();
+  const { refId, x, z, rot, yPlates, colorId } = dump.placements;
+  let bare = 0;
+  let doubled = 0;
+  let outside = 0;
+  for (const table of tables) {
+    for (let cx = table.minX + STUD_LDU / 2; cx < table.maxX; cx += STUD_LDU) {
+      for (let cz = table.minZ + STUD_LDU / 2; cz < table.maxZ; cz += STUD_LDU) {
+        let covers = 0;
+        for (let i = 0; i < refId.length; i++) {
+          const placeable = catalog.placeables()[refId[i] ?? -1];
+          if (!placeable) continue;
+          const box = posedBox(placeable.box, x[i] ?? 0, z[i] ?? 0, 0, rot[i] ?? 0);
+          if (cx > box.minX && cx < box.maxX && cz > box.minZ && cz < box.maxZ) covers++;
+        }
+        if (covers === 0) bare++;
+        if (covers > 1) doubled++;
+      }
+    }
+  }
+  for (let i = 0; i < refId.length; i++) {
+    const placeable = catalog.placeables()[refId[i] ?? -1];
+    if (!placeable) continue;
+    const box = posedBox(placeable.box, x[i] ?? 0, z[i] ?? 0, 0, rot[i] ?? 0);
+    const inside = tables.some(
+      (t) => box.minX >= t.minX && box.maxX <= t.maxX && box.minZ >= t.minZ && box.maxZ <= t.maxZ,
+    );
+    if (!inside) outside++;
+  }
+  return {
+    bare,
+    doubled,
+    outside,
+    heights: [...new Set(yPlates)],
+    colors: [...new Set(colorId)],
+    refs: [...new Set(refId.map((r) => dump.refs[r] ?? ""))].toSorted(),
+  };
+}
+
+function usersBaseplate(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      "0 my-baseplate.ldr, a user's own baseplate",
+      "0 Name: my-baseplate.ldr",
+      "0 Author: lug-layout test",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+it("fills tables that aren't a whole number of the held baseplate edge to edge, laying smaller plates of its colour in the strips it leaves", async () => {
+  const { editor, catalog, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const tables = [
+    { minX: -1280, minZ: -480, maxX: 0, maxZ: 480 },
+    { minX: 0, minZ: -480, maxX: 1600, maxZ: 1120 },
+  ];
+  for (const table of tables) plans.drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const cover = tableCover(editor, catalog, tables);
+  const lastFill = editor.snapshot().lastFill;
+  editor.undo(0);
+
+  expect(cover).toEqual({
+    bare: 0,
+    doubled: 0,
+    outside: 0,
+    heights: [0],
+    colors: [2],
+    refs: expect.arrayContaining([BASEPLATE, "ldraw:3857@2"]),
+  });
+  expect(lastFill?.leftovers).toMatchObject({ bareStuds: 0 });
+  expect(lastFill?.leftovers?.other).toBeGreaterThan(0);
+  expect(editor.snapshot().placements).toBe(0);
+}, 120_000);
+
+it("fills what smaller plates and an earlier offset plate leave on a table, and covers them the same for a user's own baseplate", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const table = { minX: 0, minZ: 0, maxX: 1440, maxZ: 1120 };
+  plans.drawTable(table);
+  await chosen(editor, "ldraw:3865@2");
+  await placer(editor, backend)("ldraw:3865@2", 160, 240);
+  await editor.importModelFile({ name: "my-baseplate.ldr", bytes: usersBaseplate() });
+  const own = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, own);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const cover = tableCover(editor, catalog, [table]);
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill?.placed).toBe(0));
+
+  expect({ ...cover, colors: [], refs: cover.refs.filter((ref) => !ref.endsWith("@2")) }).toEqual({
+    bare: 0,
+    doubled: 0,
+    outside: 0,
+    heights: [0],
+    colors: [],
+    refs: [own],
+  });
+  expect(cover.refs).toContain("ldraw:3865@2");
+  expect(editor.snapshot().lastFill?.placed).toBe(0);
+}, 120_000);
+
+it.each([
+  { wide: 40, deep: 40 },
+  { wide: 40, deep: 8 },
+])(
+  "covers a $wide × $deep-stud table whose strips leave a corner no single smaller plate fills",
+  async ({ wide, deep }) => {
+    const { editor, catalog, container } = await startEditor([]);
+    const table = { minX: 0, minZ: 0, maxX: wide * STUD_LDU, maxZ: deep * STUD_LDU };
+    container.get(PLAN_SERVICE).drawTable(table);
+    await chosen(editor, BASEPLATE);
+
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+    expect(tableCover(editor, catalog, [table])).toMatchObject({ bare: 0, doubled: 0, outside: 0 });
+    expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(0);
+  },
+  120_000,
+);
+
+async function tableUnderOverhang() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [USER_BRICK]);
+  const { editor, backend, catalog, container } = started;
+  const table = { minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU };
+  container.get(PLAN_SERVICE).drawTable(table);
+  await loadCatalogItem(catalog, HELD_BRICK);
+  const place = placer(editor, backend);
+  await place(HELD_BRICK, -60, 320);
+  await place(HELD_BRICK, -60, 320);
+  for (let x = -40; x <= 320; x += 20) await place(HELD_BRICK, x, 320);
+  return { ...started, table };
+}
+
+function platesOnTable(editor: IEditor) {
+  const dump = editor.dump();
+  const { refId, x, z } = dump.placements;
+  return refId
+    .map((r, i) => ({ ref: dump.refs[r] ?? "", x: x[i] ?? 0, z: z[i] ?? 0 }))
+    .filter((pose) => pose.ref.startsWith("ldraw:"));
+}
+
+it("lays a baseplate refused at one table corner at the other corner, fills around the refused spot with smaller plates, and says why", async () => {
+  const { editor, catalog, table } = await tableUnderOverhang();
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const plates = platesOnTable(editor);
+  const cover = tableCover(editor, catalog, [table]);
+  const lastFill = editor.snapshot().lastFill;
+
+  expect(plates.filter((p) => p.ref === BASEPLATE)).toEqual([{ ref: BASEPLATE, x: 960, z: 320 }]);
+  expect(plates.filter((p) => p.x < 640).map((p) => p.ref)).toEqual([
+    "ldraw:3857@2",
+    "ldraw:3857@2",
+  ]);
+  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
+  expect(lastFill?.leftovers?.bareStuds).toBe(cover.bare);
+}, 120_000);
+
+it("counts the stud a refused spot blocks among the studs left bare when no plate fits there", async () => {
+  const { editor, catalog, table } = await tableUnderOverhang();
+  await loadCatalogItem(catalog, "ldraw:3811@4");
+  await chosen(editor, "ldraw:3811@4");
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const lastFill = editor.snapshot().lastFill;
+  const laid = platesOnTable(editor);
+
+  expect(laid).toEqual([]);
+  expect(lastFill?.leftovers?.bareStuds).toBe(
+    ((table.maxX - table.minX) / STUD_LDU) * ((table.maxZ - table.minZ) / STUD_LDU),
+  );
+  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
+}, 120_000);
+
+it("covers two overlapping tables once each", async () => {
+  const { editor, catalog, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const tables = [
+    { minX: 0, minZ: 0, maxX: 40 * STUD_LDU, maxZ: 40 * STUD_LDU },
+    { minX: 16 * STUD_LDU, minZ: 8 * STUD_LDU, maxX: 56 * STUD_LDU, maxZ: 48 * STUD_LDU },
+  ];
+  for (const table of tables) plans.drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const cover = tableCover(editor, catalog, tables);
+
+  expect(cover.doubled).toBe(0);
+  expect(cover.outside).toBe(0);
+  expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(cover.bare);
+}, 120_000);
+
+it("says Nothing filled when no plate fits a table too small for any baseplate", async () => {
+  const { editor, container } = await startEditor([]);
+  container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 0, minZ: 0, maxX: 4 * STUD_LDU, maxZ: 4 * STUD_LDU });
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(editor.snapshot().placements).toBe(0);
+  expect(toolHints(editor.snapshot())).toMatchObject({
+    title: "Nothing filled",
+    detail: `${4 * 4} studs left bare`,
+  });
+}, 120_000);
+
+it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"] as const)(
+  "runs a Fill tables held back while plates load only for the same item and plan: %s",
+  async (after) => {
+    let holding = false;
+    const gate = new HeldText(
+      new PerPartConnectorBundle(),
+      (path) =>
+        holding &&
+        path.includes("/connectivity-") &&
+        !path.includes("/connectivity-3811.") &&
+        !path.includes("/connectivity-3857."),
+    );
+    const { editor, backend, container } = await startEditor([], gate);
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU });
+    await chosen(editor, BASEPLATE);
+    holding = true;
+    await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
+    if (after === "undone") await placer(editor, backend)(BASEPLATE, -640, 0);
+    expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
+
+    editor.fillTables(0);
+    expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
+    switch (after) {
+      case "kept":
+        break;
+      case "cancelled":
+        editor.cancelGesture();
+        break;
+      case "undone":
+        editor.undo(0);
+        break;
+      case "redone":
+        editor.undo(0);
+        editor.redo(0);
+        break;
+      case "another item":
+        editor.chooseItem("ldraw:3857@2");
+        break;
+      case "another plan": {
+        const other = plans.createPlan({
+          name: "Yard",
+          roomWidthMm: 2000,
+          roomDepthMm: 1000,
+          originChunkX: 8,
+          originChunkZ: 8,
+        });
+        plans.activatePlan(other);
+        break;
+      }
+      default: {
+        const unhandled: never = after;
+        throw new Error(`unhandled case ${String(unhandled)}`);
+      }
+    }
+    gate.open();
+    await settledChoice(editor);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const deadline = Date.now() + (after === "kept" ? 5000 : 0);
+    while (editor.snapshot().placements === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const filled = editor.snapshot().placements > 0;
+    expect({
+      filled,
+      reported: editor.snapshot().lastFill !== null,
+      held: editor.snapshot().activeItem,
+    }).toEqual({
+      filled: after === "kept",
+      reported: after === "kept",
+      held: after === "another item" ? "ldraw:3857@2" : BASEPLATE,
+    });
+  },
+  120_000,
+);
+
+it("says how many studs stay bare on a 35 × 32-stud table whose 3-stud strip no baseplate fits", async () => {
+  const { editor, container } = await startEditor([]);
+  container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 0, minZ: 0, maxX: 35 * STUD_LDU, maxZ: 32 * STUD_LDU });
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const { title, detail } = toolHints(editor.snapshot());
+
+  expect({ title, detail }).toEqual({
+    title: expect.stringMatching(/^Filled 1 × 3811 /u),
+    detail: `${3 * 32} studs left bare`,
+  });
+}, 120_000);
+
+it("fills a table's strips with a builder's own smaller baseplate from an imported file", async () => {
+  const { editor, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const table = { minX: 0, minZ: 0, maxX: 32 * STUD_LDU, maxZ: 48 * STUD_LDU };
+  container.get(PLAN_SERVICE).drawTable(table);
+  const half = new TextEncoder().encode(
+    [
+      "0 my-half-baseplate.ldr",
+      "0 Name: my-half-baseplate.ldr",
+      "0 Author: lug-layout test",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3857.dat",
+      "",
+    ].join("\n"),
+  );
+  await editor.importModelFile({ name: "my-half-baseplate.ldr", bytes: half });
+  const own = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, own);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(tableCover(editor, catalog, [table])).toMatchObject({
+    bare: 0,
+    doubled: 0,
+    refs: [BASEPLATE, own].toSorted(),
+  });
+}, 120_000);
+
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";
   const { editor, catalog, container } = await startEditor([], new BundleDirectoryFetcher(), [
