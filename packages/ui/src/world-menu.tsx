@@ -219,7 +219,10 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   if (!reports) return null;
 
   const onDiscard = (): void => {
-    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
+    const question = snapshot.savedElsewhere
+      ? `Open the newer copy of "${world?.name ?? ""}"? The edits this tab couldn't save will be dropped.`
+      : `Discard the edits made since "${world?.name ?? ""}" was last saved?`;
+    if (window.confirm(question)) {
       void editor.discardUnsavedEdits();
     }
   };
@@ -248,7 +251,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
               data-action="discard-unsaved"
               onClick={onDiscard}
             >
-              Discard unsaved edits
+              {snapshot.savedElsewhere ? "Open newer save" : "Discard unsaved edits"}
             </button>
           )}
         </p>

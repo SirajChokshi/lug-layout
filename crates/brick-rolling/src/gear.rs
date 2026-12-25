@@ -126,9 +126,11 @@ impl Poser {
         count: usize,
         pivots: Option<&mut [f64]>,
         poses: Option<&mut [f64]>,
+        edges: Option<&mut [i32]>,
     ) -> f64 {
         let mut pivots = pivots;
         let mut poses = poses;
+        let mut edges = edges;
         self.front_coupler_distance = 0.0;
         for k in 0..count {
             let v = if mirrored {
@@ -145,6 +147,10 @@ impl Poser {
             }
             if poses.is_some() {
                 self.lift(owner, trail);
+            }
+            if let Some(edges) = edges.as_deref_mut() {
+                let [front, rear] = self.rig.guides;
+                edges[v] = owner.edge_behind(trail, (front.lead_at + rear.trail_at) / 2.0);
             }
             self.emit(v, mirrored, pivots.as_deref_mut(), poses.as_deref_mut());
             self.ahead = [
@@ -334,6 +340,7 @@ impl Poser {
         let (pivot, yaw) = if g[at + G_PIVOTS] == 0.0 {
             let behind = front - pivot_x + spread_shift;
             self.rig.guides[side].lead_at = behind;
+            self.rig.guides[side].trail_at = behind;
             (owner.point_behind(trail, behind), None)
         } else {
             let lead = g[at + G_LEAD];

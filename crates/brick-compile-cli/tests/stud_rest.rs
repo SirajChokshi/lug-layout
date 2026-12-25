@@ -161,6 +161,7 @@ fn baked_volumes(library: &PinnedLibrary, compiled: &mut Compiled, source: &str)
             .map(|b| [b[BOX_X0], b[BOX_Z0], b[BOX_X1], b[BOX_Z1]])
             .collect(),
         height_box: boxes.iter().map(|b| [b[BOX_BOTTOM], b[BOX_TOP]]).collect(),
+        ..CellParts::default()
     };
     let mut volumes = LocalVolumes {
         cell_x: Vec::new(),
@@ -363,6 +364,7 @@ fn verdicts(
                 rests: &mut rests,
                 bodies: &bodies,
                 joints: &mut joints,
+                shapes: &[],
             },
             &mut chains,
             &asked,

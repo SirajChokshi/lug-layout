@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
   EDITOR,
   EDITOR_CAMERA,
@@ -24,6 +25,8 @@ import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
+const useTestEngine = await preloadedLayoutEngine();
+
 afterEach(cleanup);
 
 const CANVAS_OPTIONS: EditorOptions = {
@@ -42,6 +45,7 @@ function services() {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return {
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),

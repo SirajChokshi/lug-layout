@@ -1,5 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
+import { CUE_FITS_SRGB } from "../design-tokens.ts";
+import { setQuarterTurns } from "./quarter-turn.ts";
 import {
   AlwaysDepth,
   BackSide,
@@ -58,6 +60,7 @@ import {
   INSTANCE_MATRIX_FLOATS,
   type ChunkInstances,
   type EdgeMarker,
+  type FitGhostPose,
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostTone,
@@ -576,6 +579,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
+  private readonly fitHeld = fitHeldOutline();
   private heldSprite: number | null = null;
   private heldModel: ChunkInstances | null = null;
   private heldGlyphs: GhostGlyphs | null = null;
@@ -604,6 +608,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.worldMarkerGroup,
       this.trackJoins.group,
       this.held.group,
+      this.fitHeld,
     );
     this.root.add(this.overlays);
   }
@@ -640,6 +645,37 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   placeHeld(x: number, yLdu: number, z: number, rot: number): void {
     if (this.held.place(x, yLdu, z, rot)) this.source.changed();
+  }
+
+  placeFitHeld(fit: FitGhostPose | null, bounds: Float64Array): void {
+    const group = this.fitHeld;
+    if (!fit) {
+      if (group.visible) {
+        group.visible = false;
+        this.source.changed();
+      }
+      return;
+    }
+    const x0 = bounds[0] ?? 0;
+    const z0 = bounds[2] ?? 0;
+    const x1 = bounds[3] ?? 0;
+    const z1 = bounds[5] ?? 0;
+    const outline = group.children[0];
+    if (outline) {
+      outline.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+      outline.scale.set(x1 - x0, 1, z1 - z0);
+      outline.updateMatrix();
+    }
+    group.position.set(
+      fit.x - this.renderOriginX,
+      fit.yLdu + FIT_HELD_LIFT_LDU,
+      fit.z - this.renderOriginZ,
+    );
+    setQuarterTurns(group, fit.rot);
+    group.updateMatrix();
+    group.updateMatrixWorld(true);
+    group.visible = true;
+    this.source.changed();
   }
 
   setHeldTone(tone: GhostTone | null): void {
@@ -856,6 +892,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
     this.placeGroup(this.worldMarkerGroup, 0, 0);
     this.held.rebase(renderOriginX, renderOriginZ);
+    this.fitHeld.visible = false;
     this.trackJoins.rebase(renderOriginX, renderOriginZ);
   }
 
@@ -1656,4 +1693,29 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }
+}
+
+const FIT_HELD_LIFT_LDU = 1;
+const HALF_UNIT = 0.5;
+
+function fitHeldOutline(): Group {
+  const h = HALF_UNIT;
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new Float32BufferAttribute(
+      [-h, 0, -h, h, 0, -h, h, 0, -h, h, 0, h, h, 0, h, -h, 0, h, -h, 0, h, -h, 0, -h],
+      3,
+    ),
+  );
+  const outline = new LineSegments(
+    geometry,
+    new LineBasicNodeMaterial({ color: CUE_FITS_SRGB, depthTest: false }),
+  );
+  outline.matrixAutoUpdate = false;
+  const group = new Group();
+  group.matrixAutoUpdate = false;
+  group.visible = false;
+  group.add(outline);
+  return group;
 }

@@ -171,6 +171,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -613,6 +614,25 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
   });
 }, 120_000);
 
+it("keeps the welcome card up, showing the starter opening, until the starter's world is open and framed, not from the moment its world first shows", async () => {
+  const { editor, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const cardWhileOpening: boolean[] = [];
+  const stop = editor.subscribe(() => {
+    if (editor.snapshot().world?.name !== "Loop and brick") return;
+    if (starters.view().opening !== null) cardWhileOpening.push(starters.view().open);
+  });
+
+  const opened = await starters.open(LOOP);
+  stop();
+
+  expect({
+    opened,
+    cardWhileItsWorldShowed: [...new Set(cardWhileOpening)],
+    cardOnceOpened: starters.view().open,
+  }).toEqual({ opened: true, cardWhileItsWorldShowed: [true], cardOnceOpened: false });
+}, 120_000);
+
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
   const manifest = starterFilePath(LOOP, MANIFEST_FILE);
   const { container, starters } = await startEditor(starterFiles);
@@ -831,6 +851,7 @@ interface ModelSource {
   readonly partIds: ReadonlyArray<string>;
   readonly model: PartModel;
   readonly source: ReadonlyArray<SourceInstance>;
+  readonly placedSource: ReadonlyArray<SourceInstance>;
 }
 
 interface RigidBodySource {
@@ -961,8 +982,10 @@ function movedRigidly(drawn: ReadonlyArray<Orientation>, source: RigidBodySource
   );
 }
 
+const CUSTOM_DIGEST = /^custom:[^/]+\//u;
+
 function orientationKey(partId: string, orientation: Orientation): string {
-  return `${partId} ${orientation.map((value) => String(value + 0)).join(" ")}`;
+  return `${partId.replace(CUSTOM_DIGEST, "custom:")} ${orientation.map((value) => String(value + 0)).join(" ")}`;
 }
 
 function tally(keys: ReadonlyArray<string>): Map<string, number> {
@@ -988,7 +1011,7 @@ async function modelSource(container: Container, name: string): Promise<ModelSou
   if (walked.join(" ") !== partIds.join(" ")) {
     throw new Error(`walking ${name}'s source file doesn't give the parts its bake draws`);
   }
-  return { partIds, model, source };
+  return { partIds, model, source, placedSource: await sourceInstances(entry, "carried") };
 }
 
 function omrModelName(ref: string): string | null {
@@ -1012,8 +1035,8 @@ async function sourcePlacedParts(
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
     } else if (name !== null) {
-      const { source } = await modelSource(container, name);
-      for (const instance of source) {
+      const { placedSource } = await modelSource(container, name);
+      for (const instance of placedSource) {
         const stored = instance.orientation.map((value) => Math.fround(value));
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
@@ -1123,7 +1146,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
     grew: (after?.pieces ?? 0) > (before?.pieces ?? 0),
     trains: trainsOf(editor),
   }).toEqual({
-    held: "replaces 8 pieces",
+    held: "replaces 8 straights",
     openEnds: [0, 0],
     grew: true,
     trains: [`${LOCOMOTIVE} on rails true`],

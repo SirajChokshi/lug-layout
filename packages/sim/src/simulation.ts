@@ -1,6 +1,10 @@
 import {
   GEOMETRY_FIELDS,
   NO_EDGE,
+  ROUTE_MOTION_HOLD,
+  ROUTE_MOTION_LOST,
+  ROUTE_MOTION_RUN,
+  ROUTE_MOTION_TURN,
   packGeometry,
   packSpecOnlyGeometry,
   runningGearSpanProblem,
@@ -12,7 +16,10 @@ import type { Autopilot } from "./blocks/autopilot.ts";
 import { NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
 import { NO_BLOCK } from "./blocks/block-map.ts";
 import { ENGINE_PATH_SHORT, SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
+import { MANUAL_ROUTE, type TrainRoutes } from "./routing/train-routes.ts";
 import { obstacleWords, type SimObstacles } from "./train-clearance.ts";
+
+const ROUTE_SPEED_SHARE = 1 / 2;
 
 export const SIM_TICK_HZ = 60;
 export const SIM_TICK_SECONDS = 1 / SIM_TICK_HZ;
@@ -70,6 +77,7 @@ export class Simulation {
   readonly track: SimTrack;
   readonly capacity: SimCapacity;
   readonly keeper: BlockKeeper | null;
+  routes: TrainRoutes | null = null;
   private readonly autopilot: Autopilot | null;
   readonly separationCounters = Float64Array.of(0, Number.POSITIVE_INFINITY, 0);
   private openEndRule: OpenEndRule;
@@ -208,17 +216,101 @@ export class Simulation {
     return train;
   }
 
+  attachRoutes(routes: TrainRoutes): void {
+    this.routes = routes;
+    this.keeper?.followLines(routes);
+  }
+
+  route(train: number, route: number): boolean {
+    this.assertTrain(train);
+    const routes = this.routes;
+    const keeper = this.keeper;
+    if (!routes || !keeper || this.derailed(train)) return false;
+    if (!routes.assign(train, route, this.trainEdge[train] ?? 0)) return false;
+    this.settleRoute(train);
+    return true;
+  }
+
+  dispatchRoutes(): boolean {
+    const routes = this.routes;
+    if (!routes || !this.keeper) return false;
+    const fronts = this.trainEdge.slice(0, this.trainCount);
+    for (let t = 0; t < this.trainCount; t++) {
+      if (this.derailed(t)) fronts[t] = NO_EDGE;
+    }
+    routes.dispatch(fronts);
+    for (let t = 0; t < this.trainCount; t++) this.settleRoute(t);
+    return true;
+  }
+
+  private settleRoute(train: number): void {
+    const keeper = this.keeper;
+    if (!keeper || !this.routes) return;
+    this.engine.cancelTurn(train);
+    if (this.routes.route(train) === MANUAL_ROUTE) {
+      keeper.drive(train);
+      return;
+    }
+    keeper.followLine(train);
+    this.engine.pushSwitches(this.switchStates);
+    this.engine.unblock(train);
+    this.pull();
+  }
+
+  private runRoute(train: number): void {
+    const routes = this.routes;
+    if (!routes || routes.route(train) === MANUAL_ROUTE || this.derailed(train)) return;
+    if ((this.trainBlockedBy[train] ?? NOT_BLOCKED) !== NOT_BLOCKED) return;
+    const front = this.trainEdge[train] ?? 0;
+    const motion = routes.motion(
+      train,
+      front,
+      this.trainOffset[train] ?? 0,
+      (this.trainSpeed[train] ?? 0) === 0,
+    );
+    if (motion === ROUTE_MOTION_RUN) {
+      this.throttleShare(train, ROUTE_SPEED_SHARE);
+    } else if (motion === ROUTE_MOTION_HOLD) {
+      this.throttleShare(train, 0);
+    } else if (motion === ROUTE_MOTION_LOST) {
+      this.throttleShare(train, 0);
+      this.releaseRoute(train);
+      this.keeper?.drive(train);
+    } else if (motion === ROUTE_MOTION_TURN) {
+      this.throttleShare(train, 0);
+      if (this.reverse(train)) {
+        routes.turned(train, this.trainEdge[train] ?? 0);
+        this.keeper?.followLine(train);
+      }
+    }
+  }
+
+  private throttleShare(train: number, share: number): void {
+    this.engine.pushSwitches(this.switchStates);
+    this.engine.throttleShare(train, share);
+    this.engine.pullTrain(train, this.switchStates, this.mirrors);
+  }
+
   setThrottle(train: number, speedLduPerS: number): void {
     this.assertTrain(train);
+    this.releaseRoute(train);
     this.keeper?.drive(train);
     this.engine.pushSwitches(this.switchStates);
     this.engine.throttle(train, speedLduPerS);
     this.pull();
   }
 
+  private releaseRoute(train: number): void {
+    const routes = this.routes;
+    if (routes && routes.route(train) !== MANUAL_ROUTE) {
+      routes.assign(train, MANUAL_ROUTE, this.trainEdge[train] ?? 0);
+    }
+  }
+
   drive(train: number, signedSpeedLduPerS: number): boolean {
     this.assertTrain(train);
     if (this.derailed(train)) return false;
+    this.releaseRoute(train);
     this.keeper?.drive(train);
     this.engine.pushSwitches(this.switchStates);
     this.engine.drive(train, signedSpeedLduPerS);
@@ -266,6 +358,7 @@ export class Simulation {
     const map = keeper.blocks;
     const block = map.placementBlock[placement] ?? NO_BLOCK;
     if (block === NO_BLOCK || map.blockIsJunction[block] === 1) return false;
+    this.releaseRoute(train);
     keeper.goTo(train, block);
     this.engine.pushSwitches(this.switchStates);
     this.engine.cancelTurn(train);
@@ -317,6 +410,7 @@ export class Simulation {
     }
     for (let t = 0; t < this.trainCount; t++) {
       if (this.engine.turnPending(t)) this.completeTurn(t);
+      this.runRoute(t);
       this.advanceTrain(t);
     }
     this.engine.pushSwitches(this.switchStates);
@@ -337,6 +431,11 @@ export class Simulation {
 
   writeVehiclePoses(out: Float64Array): void {
     this.writePoses(out, 0, null, 0);
+  }
+
+  writeVehicleEdges(out: Float64Array, start: number): void {
+    this.posed();
+    this.engine.copyVehicleEdges(out, start, this.vehicleCount);
   }
 
   writeCoupledVehiclePoses(out: Float64Array, start: number): void {

@@ -150,6 +150,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   const play: PlayOffer[] = [];
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
+    await serveLdrawLibrary(page.context());
     await welcome.locator(`[data-starter="${starter.id}"]`).click();
     const worldName = page.locator(".world-title-name");
     const refusal = welcome.locator(".error");
@@ -158,7 +159,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     });
     expect(await refusal.allTextContents(), `opening ${starter.id}`).toEqual([]);
     await expect(worldName).toHaveText(starter.name);
-    await expect(welcome).toHaveCount(0);
+    await expect(welcome).toHaveCount(0, { timeout: OPEN_TIMEOUT_MS });
     const world = await openedWorld(page);
     process.stdout.write(`opened starter ${starter.id}: ${JSON.stringify(world)}\n`);
     opened.push(world);

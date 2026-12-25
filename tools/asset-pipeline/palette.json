@@ -859,6 +859,13 @@
       }
     },
     {
+      "id": "3229bc01",
+      "displayColor": {
+        "ldraw": 7,
+        "source": "3229bc01: its main-colour parts 3230b, 3229b are held in Light Grey in the inventories of the 5 sets that hold a whole copy of it; Rebrickable database export (inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25); an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in"
+      }
+    },
+    {
       "id": "3240bc01",
       "displayColor": {
         "ldraw": 7,
@@ -1562,6 +1569,16 @@
               "sets": 3
             }
           ]
+        },
+        {
+          "system": "ldraw:3229bc01",
+          "evidence": [
+            {
+              "piece": "ldraw:3229bc01",
+              "rebrickable": "3230b + 3229b + 767",
+              "sets": 3
+            }
+          ]
         }
       ],
       "colors": [
@@ -1571,6 +1588,10 @@
             {
               "piece": "ldraw:3228bc01",
               "elements": ["322802"]
+            },
+            {
+              "piece": "ldraw:3229bc01",
+              "elements": []
             }
           ]
         }

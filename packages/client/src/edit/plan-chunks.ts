@@ -30,6 +30,7 @@ export function standInOwner(id: number): number {
 interface PlanSpriteRef {
   readonly id: number;
   readonly topLdu: number;
+  readonly placeable: Placeable;
 }
 
 function bodyTop(placeable: Placeable): number {
@@ -150,14 +151,14 @@ export class PlanChunks {
 
   private spriteOf(placeable: Placeable & FileColored): PlanSpriteRef | null {
     const known = this.sprites.get(placeable.id);
-    if (known) return known;
+    if (known?.placeable === placeable) return known;
     if (!placeable.glyph) return null;
     const decoded = decodePlanGlyph(placeable.glyph);
     if (!decoded.ok) {
       const reasons = decoded.issues.map((issue) => issue.message).join("; ");
       throw new Error(`${placeable.label}'s plan glyph doesn't decode: ${reasons}`);
     }
-    const ref = { id: this.sprites.size, topLdu: bodyTop(placeable) };
+    const ref = { id: known?.id ?? this.sprites.size, topLdu: bodyTop(placeable), placeable };
     this.plan.setSprite(ref.id, {
       glyph: recoloredGlyph(decoded.value, placeable.fileColorCodes),
       inheritedColor: inheritedColorOf(placeable),
