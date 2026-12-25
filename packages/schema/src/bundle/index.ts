@@ -582,12 +582,37 @@ const ModelFilePartCells = v.pipe(
     cell: v.array(Count),
     instance: v.array(Count),
     boxes: v.array(Integer),
+    surfaceVertices: v.optional(v.string()),
+    surfaceIndices: v.optional(v.string()),
+    surfaceMeshes: v.optional(v.string()),
+    surfaceInstanceMesh: v.optional(v.string()),
+    surfaceInstanceMatrix: v.optional(v.string()),
+    aims: v.optional(v.array(Integer)),
   }),
+  v.check(
+    ({ cell, aims }) =>
+      aims === undefined ||
+      (aims.length % 2 === 0 &&
+        aims.every((value, k) => k % 2 === 1 || (value >= 0 && value < cell.length))),
+    "the part aims are not entry and level pairs",
+  ),
   v.check(
     ({ cell, instance, boxes }) =>
       instance.length === cell.length && boxes.length === cell.length * PART_CELL_BOX_INTS,
     "the part cell arrays disagree on their entry count",
   ),
+  v.check((cells) => {
+    const packed = [
+      cells.surfaceVertices,
+      cells.surfaceIndices,
+      cells.surfaceMeshes,
+      cells.surfaceInstanceMesh,
+      cells.surfaceInstanceMatrix,
+    ];
+    return (
+      packed.every((field) => field === undefined) || packed.every((field) => field !== undefined)
+    );
+  }, "the part surfaces are only partly given"),
   v.check(
     ({ boxes }) =>
       Array.from({ length: boxes.length / PART_CELL_BOX_INTS }, (_, k) => k).every((k) => {

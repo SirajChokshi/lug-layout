@@ -195,6 +195,14 @@ export function bakeTransferables(bake: ModelBake): Transferable[] {
                 bake.cells.partCells.instance.buffer,
                 bake.cells.partCells.cellBox.buffer,
                 bake.cells.partCells.heightBox.buffer,
+                ...[
+                  bake.cells.partCells.surfaces?.vertices.buffer,
+                  bake.cells.partCells.surfaces?.indices.buffer,
+                  bake.cells.partCells.surfaces?.meshes.buffer,
+                  bake.cells.partCells.surfaces?.instanceMesh.buffer,
+                  bake.cells.partCells.surfaces?.instanceMatrix.buffer,
+                  bake.cells.partCells.aims?.buffer,
+                ].filter((buffer): buffer is ArrayBuffer => buffer !== undefined),
               ]
             : []),
         ]

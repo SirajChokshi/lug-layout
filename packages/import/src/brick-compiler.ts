@@ -435,6 +435,17 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
               new Int32Array(bytesOf(body, blobs, BLOB.partBoxes)),
               cells.size[0] * cells.size[1],
               "the imported model",
+              {
+                vertices: new Float32Array(bytesOf(body, blobs, BLOB.partSurfaceVertices)),
+                indices: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceIndices)),
+                meshes: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceMeshes)),
+                instanceMesh: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceInstanceMesh)),
+                instanceMatrix: new Float32Array(
+                  bytesOf(body, blobs, BLOB.partSurfaceInstanceMatrix),
+                ),
+                width: cells.size[0],
+              },
+              new Int32Array(bytesOf(body, blobs, BLOB.partAims)),
             ),
             fieldStuds: cells.fieldStuds,
           },
