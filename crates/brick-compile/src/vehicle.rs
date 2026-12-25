@@ -1629,32 +1629,30 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .collect()
 }
 
-fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
-    let upward: Vec<&PlacedFace> = faces.iter().filter(|face| face.pivots()).collect();
-    let first = upward.first()?;
-    let along = usize::from(first.face.direction / 2);
-    let [p, q] = across(along);
-    let line = [first.face.origin[p], first.face.origin[q]];
-    if upward
+fn pivot_pin<'f>(faces: &[PlacedFace<'f>]) -> Option<&'f PartFace> {
+    let pin = faces
         .iter()
-        .any(|face| [face.face.origin[p], face.face.origin[q]] != line)
-    {
-        return None;
-    }
-    let sign = direction_sign(first.face.direction);
-    let top = upward.iter().copied().reduce(|top, face| {
-        if face.face.origin[along] * sign > top.face.origin[along] * sign {
-            face
-        } else {
-            top
-        }
-    })?;
+        .filter(|face| face.pivots())
+        .map(|face| face.face)
+        .max_by_key(|face| face.origin[UP])?;
+    faces
+        .iter()
+        .filter(|face| face.pivots() && face.face.origin[UP] == pin.origin[UP])
+        .all(|face| on_pin(face.face, pin))
+        .then_some(pin)
+}
+
+fn on_pin(face: &PartFace, pin: &PartFace) -> bool {
+    let [p, q] = across(usize::from(pin.direction / 2));
+    [face.origin[p], face.origin[q]] == [pin.origin[p], pin.origin[q]]
+}
+
+fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
+    let pin = pivot_pin(faces)?.origin;
     Some(
-        placed.matrix.apply(
-            top.face
-                .origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        ),
+        placed
+            .matrix
+            .apply(pin.map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU))),
     )
 }
 
@@ -1916,9 +1914,12 @@ fn joint_of<L: Library>(
         .filter(|face| face.part == part && face.upward)
         .collect();
     if let Some(pivot) = pivot_of(&poses.instances[part], own) {
+        let pin = pivot_pin(own);
         let turning: Vec<&&FaceLine> = upward
             .iter()
-            .filter(|face| face.face.spins_freely())
+            .filter(|face| {
+                face.face.spins_freely() && pin.is_some_and(|pin| on_pin(face.face, pin))
+            })
             .collect();
         let receivers = sorted_parts(vertical.iter().copied().filter(|other| {
             other.part != part && turning.iter().any(|face| engages(poses, face, other))

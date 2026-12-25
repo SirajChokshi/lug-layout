@@ -325,6 +325,38 @@ fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_whe
     }
 }
 
+const STUDDED_BOGIE_PLATE: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 16 30 0 0 1 0 0 0 1 0 0 0 1 stud.dat
+1 16 -30 0 0 1 0 0 0 1 0 0 0 1 stud.dat
+";
+
+#[test]
+fn a_bogie_plate_with_studs_beside_its_pin_still_turns_on_that_pin() {
+    let text = FIRST_WAGON.replace("4092a.dat", "my-studded-bogie-plate.dat");
+    let vehicles = Pipeline::new()
+        .with_part(
+            "parts/my-studded-bogie-plate.dat",
+            &part("my-studded-bogie-plate.dat", STUDDED_BOGIE_PLATE),
+        )
+        .vehicles(&text)
+        .expect("the wagon is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (
+                vehicle
+                    .bogies
+                    .iter()
+                    .map(|bogie| (bogie.pivot[0], bogie.axles.len()))
+                    .collect::<Vec<_>>(),
+                vehicle.fixed_axles.len()
+            ))
+            .collect::<Vec<_>>(),
+        vec![(vec![(140.0, 2), (-140.0, 2)], 0)]
+    );
+}
+
 #[test]
 fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
     let text = format!(
