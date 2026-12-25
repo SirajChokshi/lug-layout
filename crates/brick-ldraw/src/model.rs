@@ -10,6 +10,7 @@ use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
+pub const MAX_PLACEMENTS: usize = 2_000_000;
 const EDGE_COLOR: u32 = 24;
 const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
@@ -406,6 +407,7 @@ pub enum ModelError {
     SubmodelTooDeep {
         file: String,
     },
+    TooManyPlacements,
     StaleIdentification {
         model: String,
         kind: AuthoredLineKind,
@@ -466,6 +468,10 @@ impl std::fmt::Display for ModelError {
             ModelError::SubmodelTooDeep { file } => write!(
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
+            ModelError::TooManyPlacements => write!(
+                f,
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
             ),
             ModelError::CarriedInstanceMissing {
                 instance,
@@ -799,6 +805,15 @@ fn bake_identified(
     }
     let index = section_index(&names);
     let main = main_section(&sections);
+    let placed = Walk {
+        sections: &sections,
+        index: &index,
+        names: &names,
+    }
+    .placements(main, 0, &mut vec![None; sections.len()]);
+    if placed > MAX_PLACEMENTS {
+        return Err(ModelError::TooManyPlacements);
+    }
     let mut out = WalkOutput {
         authored: options
             .omr_authoring_identification
@@ -1192,6 +1207,34 @@ impl Walk<'_> {
         }
         open.push(section);
         Ok(())
+    }
+
+    fn placements(&self, section: usize, depth: usize, known: &mut [Option<usize>]) -> usize {
+        let Some(current) = self.sections.get(section) else {
+            return 0;
+        };
+        if let Some(count) = known[section] {
+            return count;
+        }
+        if depth > MAX_SUBMODEL_DEPTH {
+            return 0;
+        }
+        known[section] = Some(0);
+        let mut count = 0usize;
+        for line in &current.lines {
+            let Line::Subfile { reference, .. } = line else {
+                continue;
+            };
+            let below = match self.index.get(reference.as_str()) {
+                Some(&child) if !self.sections[child].is_part() => {
+                    self.placements(child, depth + 1, known)
+                }
+                _ => 0,
+            };
+            count = count.saturating_add(1).saturating_add(below);
+        }
+        known[section] = Some(count);
+        count
     }
 
     fn refuse_loop(&self, open: &[usize], child: usize) -> Result<(), ModelError> {
@@ -2203,6 +2246,32 @@ mod tests {
             Err(format!(
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at level{}.ldr",
                 MAX_SUBMODEL_DEPTH + 1
+            ))
+        );
+    }
+
+    #[test]
+    fn submodels_that_multiply_past_the_placement_limit_are_refused_before_they_are_expanded() {
+        let levels = 20;
+        let source: String = (0..=levels)
+            .map(|level| {
+                let child = format!("level{}.ldr", level + 1);
+                let children: &[&str] = if level < levels {
+                    &[&child, &child]
+                } else {
+                    &[]
+                };
+                placing(&format!("level{level}.ldr"), children)
+            })
+            .collect();
+        assert!(source.len() < 4096);
+        let refused = bake_model(&source)
+            .map(|baked| baked.instances.len())
+            .map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
             ))
         );
     }
