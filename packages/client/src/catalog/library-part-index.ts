@@ -1,4 +1,5 @@
 import type { LibraryPartList } from "@brr/catalog";
+import { joinedAfterWhole } from "./joined-matches.ts";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
@@ -7,7 +8,6 @@ import {
   normalizedSearchText,
   ownOrFiledQuality,
   phraseScore,
-  qualityRank,
   searchWords,
   spaced,
   textScore,
@@ -82,7 +82,6 @@ const PRODUCED_COLOR: Pick<MatchScores, "exact" | "prefix"> = {
 };
 const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
-const WHOLE_WORDS = qualityRank("exact");
 const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
@@ -373,14 +372,8 @@ export class LibraryPartIndex {
     asTyped: ReadonlyArray<Ranked>,
     excluded: ReadonlySet<string>,
   ): ReadonlyArray<Ranked> {
-    const found = new Map<number, Ranked>();
-    const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded).ranked);
-    if (compounded.length === 0) return asTyped;
-    const whole = asTyped.filter(({ quality }) => qualityRank(quality) >= WHOLE_WORDS);
-    for (const match of [...whole, ...compounded, ...asTyped]) {
-      if (!found.has(match.part)) found.set(match.part, match);
-    }
-    return [...found.values()];
+    const joined = query.compounds.flatMap((terms) => this.ranked(terms, excluded).ranked);
+    return joinedAfterWhole(asTyped, joined, ({ part }) => part);
   }
 
   private ranked(terms: ReadonlyArray<QueryTerm>, excluded: ReadonlySet<string>): RankedParts {
