@@ -33,6 +33,10 @@ runs:
         path: .cache/library-bake
         key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
         lookup-only: true
+    - if: ${{ inputs.look-only != 'true' }}
+      uses: ./.github/actions/ldraw-inputs
+      with:
+        share: "true"
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       id: bundle
       uses: ./.github/actions/part-bundle-build
