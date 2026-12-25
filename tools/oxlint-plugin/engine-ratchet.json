@@ -379,26 +379,6 @@
       "packages/math/src/zeta16.ts#ZETA16_ORDER",
       "packages/math/src/zeta16.ts#normalizeHeading16"
     ],
-    "packages/client/src/edit/table-fit.ts": [
-      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
-      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
-      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
-      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
-      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
-      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
-      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
-      "packages/domain/src/plan/plan-rules.ts#CoverageScratch",
-      "packages/domain/src/plan/plan-rules.ts#boundsMeetSeam",
-      "packages/domain/src/plan/plan-rules.ts#placementInside",
-      "packages/domain/src/plan/plan-rules.ts#trackCrossesSeam",
-      "packages/domain/src/plan/plan-rules.ts#trackOffTables",
-      "packages/domain/src/plan/plan-rules.ts#uncoveredPieces",
-      "packages/math/src/pose16.ts#POSE16_IDENTITY",
-      "packages/math/src/pose16.ts#pose16",
-      "packages/math/src/zeta16.ts#ZETA16_ORDER",
-      "packages/math/src/zeta16.ts#normalizeHeading16",
-      "packages/math/src/zeta16.ts#zeta16ToStuds"
-    ],
     "packages/client/src/edit/track-bands.ts": [
       "packages/client/src/edit/track-obstacles.ts#NO_TRACK_OBSTACLES",
       "packages/client/src/edit/track-obstacles.ts#sameNumbers",

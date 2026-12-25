@@ -147,6 +147,17 @@ import {
   type LayoutKernel,
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
+  PLAN_ASK_ONE_TABLE,
+  PLAN_ROOM_DEEP,
+  PLAN_ROOM_FLOATS,
+  PLAN_ROOM_TABLE_DEEP,
+  PLAN_ROOM_TABLE_WIDE,
+  PLAN_ROOM_UNPLANNED,
+  PLAN_ROOM_BRANCHING,
+  PLAN_ROOM_WIDE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVERHANGS,
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
@@ -312,7 +323,10 @@ import {
   type SmartFit,
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
-import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
+const NO_PLAN_FOUND = new Int32Array(0);
+const FITS_TABLES = 0;
+const OVERHANGS = 1;
+const CROSSES_SEAM = 2;
 import { TRACK_REASON, type TrackBlock, type TrackReasonCode } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { MixedRails, mixedRailText } from "./mixed-rails.ts";
@@ -1282,6 +1296,80 @@ export interface PreviewGhost {
   readonly overhangs: number;
   readonly seams: number;
   readonly fitCopy: boolean;
+  readonly room: TrackRoom;
+}
+
+const NO_ROOM: TrackRoom = {
+  pieces: 0,
+  branching: false,
+  labelled: false,
+  wideLdu: 0,
+  deepLdu: 0,
+  fit: "unplanned",
+  tableWideLdu: 0,
+  tableDeepLdu: 0,
+  tables: 0,
+};
+
+export type TrackRoomFit = "unplanned" | "fits" | "offHere" | "turned" | "tooBig";
+
+export interface TrackRoom {
+  readonly pieces: number;
+  readonly branching: boolean;
+  readonly labelled: boolean;
+  readonly wideLdu: number;
+  readonly deepLdu: number;
+  readonly fit: TrackRoomFit;
+  readonly tableWideLdu: number;
+  readonly tableDeepLdu: number;
+  readonly tables: number;
+}
+
+const ROOM_FITS: ReadonlyArray<TrackRoomFit> = ["unplanned", "fits", "offHere", "turned", "tooBig"];
+
+export function trackRoomOf(
+  kernel: LayoutKernel,
+  found: Int32Array,
+  pieces: number,
+  sizes: Float64Array,
+  known: TrackRoom | null,
+): TrackRoom {
+  if (pieces === 0) return NO_ROOM;
+  kernel.trackPlanRoom(pieces, sizes);
+  const fit = ROOM_FITS[found[pieces] ?? PLAN_ROOM_UNPLANNED] ?? "unplanned";
+  const branching = found[pieces + PLAN_ROOM_BRANCHING] === 1;
+  if (
+    known !== null &&
+    !known.labelled &&
+    known.pieces === pieces &&
+    known.branching === branching &&
+    known.fit === fit &&
+    known.wideLdu === sizes[PLAN_ROOM_WIDE] &&
+    known.deepLdu === sizes[PLAN_ROOM_DEEP] &&
+    known.tableWideLdu === sizes[PLAN_ROOM_TABLE_WIDE] &&
+    known.tableDeepLdu === sizes[PLAN_ROOM_TABLE_DEEP] &&
+    known.tables === found[pieces + 1]
+  ) {
+    return known;
+  }
+  return {
+    pieces,
+    branching,
+    labelled: false,
+    wideLdu: sizes[PLAN_ROOM_WIDE] ?? 0,
+    deepLdu: sizes[PLAN_ROOM_DEEP] ?? 0,
+    fit,
+    tableWideLdu: sizes[PLAN_ROOM_TABLE_WIDE] ?? 0,
+    tableDeepLdu: sizes[PLAN_ROOM_TABLE_DEEP] ?? 0,
+    tables: found[pieces + 1] ?? 0,
+  };
+}
+
+function planVerdict(found: number): number {
+  return (
+    ((found & (PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES)) !== 0 ? OVERHANGS : 0) |
+    ((found & PLAN_TRACK_CROSSES_SEAM) !== 0 ? CROSSES_SEAM : 0)
+  );
 }
 
 interface GhostSlots {
@@ -1924,6 +2012,11 @@ export interface PlanPieceSource {
 }
 const ALL_LAYERS_SHOWN: Pick<LayerTable, "isHidden"> = { isHidden: () => false };
 
+interface PlanBatch extends PlanPieceSource {
+  readonly catalogs: number[];
+  readonly poses: Pose16[];
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -2104,12 +2197,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly overhangColor: number;
   private readonly fittingColor: number;
   private readonly liftedColor: number;
-  private readonly tableFit = new TableFit((catalogIndex, pose) =>
-    this.outlineAt(catalogIndex, pose),
-  );
-  private fitStart: Pose16 | null = null;
-  private fitMoves: ReadonlyArray<TrackMove> = [];
-  private fitTables = -1;
+  private tableRegions: ReadonlyArray<PlanRegionContext> = [];
+  private tablesChanged = 0;
+  private readonly planBatch: PlanBatch = {
+    catalogs: [],
+    poses: [],
+    catalogIndex(index: number) {
+      return this.catalogs[index] ?? 0;
+    },
+    pose(index: number) {
+      return this.poses[index] ?? POSE16_IDENTITY;
+    },
+  };
+  private readonly planSizes = new Float64Array(PLAN_ROOM_FLOATS);
+  private lastRoom: TrackRoom | null = null;
   private fitVerdicts = new Uint8Array(0);
   private selectedBody: ReadonlyArray<number> = NO_BODY;
   private runScratch = new Int32Array(0);
@@ -3764,7 +3865,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (
       this.smartFitsVersion === this.changes &&
       this.smartFitsBands === this.bandsVersion &&
-      this.smartFitsTables === this.tableFit.version
+      this.smartFitsTables === this.tablesChanged
     ) {
       return;
     }
@@ -3775,7 +3876,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.besideFits.clear();
     this.smartFitsVersion = this.changes;
     this.smartFitsBands = this.bandsVersion;
-    this.smartFitsTables = this.tableFit.version;
+    this.smartFitsTables = this.tablesChanged;
   }
 
   private fitsNear(
@@ -4022,9 +4123,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
               NO_OWNERS,
               frame,
             ),
-            onOneTable: this.tableFit.onOneTable(
-              partBox({ part: kit, placement, yPlates, rise: 0 }),
-            ),
+            onOneTable: this.onOneTable(catalogIndex, placement),
             standing: false,
           },
         ];
@@ -4074,7 +4173,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           centreX: centre.x,
           centreZ: centre.z,
           block: this.pieceBlock(catalogIndex, placement, yPlates, 0, replaces),
-          onOneTable: this.tableFit.onOneTable(partBox({ part, placement, yPlates, rise: 0 })),
+          onOneTable: this.onOneTable(catalogIndex, placement),
           standing: false,
           frame: WORLD_TRACK_FRAME,
         });
@@ -6084,7 +6183,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   ghost(): PreviewGhost | null {
     const preview = this.previewLaid();
-    const tables = this.tableFit.version;
+    const tables = this.tablesChanged;
     if (this.ghostComputed && preview === this.ghostSource && tables === this.ghostTables) {
       return this.lastGhost;
     }
@@ -6096,62 +6195,76 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   aimTables(regions: ReadonlyArray<PlanRegionContext>): boolean {
-    return this.tableFit.aim(regions);
+    if (regions === this.tableRegions) return false;
+    this.tableRegions = regions;
+    this.tablesChanged++;
+    return true;
+  }
+
+  private get tablesActive(): boolean {
+    return this.tableRegions.length > 0;
+  }
+
+  private batchPiece(index: number, catalogIndex: number, pose: Pose16): void {
+    this.planBatch.catalogs[index] = catalogIndex;
+    this.planBatch.poses[index] = pose;
+  }
+
+  private onOneTable(catalogIndex: number, pose: Pose16): boolean {
+    if (!this.tablesActive) return true;
+    this.batchPiece(0, catalogIndex, pose);
+    return (this.planRun(1, this.planBatch, this.tableRegions, PLAN_ASK_ONE_TABLE)[0] ?? 0) === 1;
   }
 
   overhangingLaid({ lay }: TrackChange): number {
-    if (!this.tableFit.active) return 0;
+    if (!this.tablesActive || lay.length === 0) return 0;
+    for (let i = 0; i < lay.length; i++) {
+      const laid = lay[i];
+      if (laid) this.batchPiece(i, laid.piece, laid.pose);
+    }
+    const found = this.planRun(lay.length, this.planBatch, this.tableRegions, PLAN_ASK_FINDINGS);
     let overhangs = 0;
-    for (const { piece, pose, yPlates, rise } of lay) {
-      const box = partBox({ part: this.pieceByIndex(piece), placement: pose, yPlates, rise });
-      if ((this.tableFit.verdict(box, piece, pose) & OVERHANGS) !== 0) overhangs++;
+    for (let i = 0; i < lay.length; i++) {
+      if ((planVerdict(found[i] ?? 0) & OVERHANGS) !== 0) overhangs++;
     }
     return overhangs;
   }
 
   get tablesVersion(): number {
-    return this.tableFit.version;
+    return this.tablesChanged;
   }
 
   private tableFitAlong(
-    { start, moves: laying, heights }: PreviewRun,
-    moves: ReadonlyArray<TrackMove>,
+    { moves: laying }: PreviewRun,
     placed: ReadonlyArray<PlacedPiece>,
-  ): Uint8Array {
-    const tables = this.tableFit.version;
+  ): TrackRoom {
     const count = laying.length;
-    let kept = 0;
-    if (start === this.fitStart && tables === this.fitTables) {
-      const known = this.fitMoves;
-      const most = Math.min(known.length, count);
-      while (kept < most && known[kept] === moves[kept]) kept++;
-    }
     if (this.fitVerdicts.length < count) {
-      const grown = new Uint8Array(Math.max(count, this.fitVerdicts.length * 2));
-      grown.set(this.fitVerdicts.subarray(0, kept));
-      this.fitVerdicts = grown;
+      this.fitVerdicts = new Uint8Array(Math.max(count, this.fitVerdicts.length * 2));
     }
     const verdicts = this.fitVerdicts;
-    for (let i = kept; i < count; i++) {
-      const move = moves[i];
+    let batched = 0;
+    for (let i = 0; i < count; i++) {
+      const move = laying[i];
       const piece = placed[i];
-      if (!move || !piece || !this.tableFit.active) {
+      if (!move || !piece) continue;
+      this.batchPiece(batched++, this.movePart(move).catalogIndex, piece.placement);
+    }
+    if (batched === 0) return NO_ROOM;
+    const found = this.roomRun(batched, this.planBatch, this.tableRegions, false);
+    batched = 0;
+    for (let i = 0; i < count; i++) {
+      const move = laying[i];
+      const piece = placed[i];
+      if (!move || !piece) {
         verdicts[i] = FITS_TABLES;
         continue;
       }
-      const part = this.movePart(move);
-      const box = partBox({
-        part,
-        placement: piece.placement,
-        yPlates: heights.yPlates[i] ?? GROUND_PLATES,
-        rise: heights.rise[i] ?? 0,
-      });
-      verdicts[i] = this.tableFit.verdict(box, part.catalogIndex, piece.placement);
+      verdicts[i] = this.tablesActive ? planVerdict(found[batched] ?? 0) : FITS_TABLES;
+      batched++;
     }
-    this.fitStart = start;
-    this.fitMoves = laying;
-    this.fitTables = tables;
-    return verdicts;
+    this.lastRoom = trackRoomOf(this.kernel(), found, batched, this.planSizes, this.lastRoom);
+    return this.lastRoom;
   }
 
   private previewLaid(): LaidPreview | null {
@@ -6220,7 +6333,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const frame = this.drag?.route().frame ?? WORLD_TRACK_FRAME;
     const originX = origin.x * STUD_LDU;
     const originZ = origin.z * STUD_LDU;
-    const fit = this.tableFitAlong(route, moves, placed);
+    const room = this.tableFitAlong(route, placed);
+    const fit = this.fitVerdicts;
     let overhangs = 0;
     let seams = 0;
     for (let i = 0; i < placed.length; i++) {
@@ -6288,6 +6402,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       overhangs,
       seams,
       fitCopy: fitGhost !== null,
+      room,
     };
   }
 
@@ -7463,7 +7578,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     lifted: ReadonlySet<number> = NO_PLACEMENTS,
   ): PreviewGhost {
     const last = this.lastPieceGhost;
-    const tables = this.tableFit.version;
+    const tables = this.tablesChanged;
     if (
       last &&
       arrangement === this.pieceGhostArrangement &&
@@ -7485,17 +7600,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const colorIndex = new Uint16Array(count);
     const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
+    for (let slot = 0; slot < pieces.length; slot++) {
+      const heldPiece = pieces[slot];
+      if (heldPiece)
+        this.batchPiece(slot, heldPiece.piece, composePose16(placement, heldPiece.placement));
+    }
+    const found =
+      pieces.length === 0
+        ? NO_PLAN_FOUND
+        : this.roomRun(pieces.length, this.planBatch, this.tableRegions, true);
+    this.lastRoom = trackRoomOf(this.kernel(), found, pieces.length, this.planSizes, this.lastRoom);
+    const room = this.lastRoom;
     let overhangs = 0;
     let seams = 0;
-    pieces.forEach(({ piece, placement: local }, slot) => {
+    pieces.forEach(({ piece }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
-      const pose = composePose16(placement, local);
-      const verdict =
-        !refused && this.tableFit.active
-          ? this.tableFit.verdict(partBox({ part, placement: pose, yPlates, rise: 0 }), piece, pose)
-          : FITS_TABLES;
+      const pose = this.planBatch.pose(slot);
+      const verdict = !refused && this.tablesActive ? planVerdict(found[slot] ?? 0) : FITS_TABLES;
       const over = (verdict & OVERHANGS) !== 0;
       if (over) overhangs++;
       if ((verdict & CROSSES_SEAM) !== 0) seams++;
@@ -7538,6 +7661,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       overhangs,
       seams,
       fitCopy: false,
+      room,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
@@ -8705,6 +8829,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     regions: ReadonlyArray<PlanRegionContext>,
   ): number {
     if (count === 0 || regions.length === 0) return 0;
+    const found = this.planRun(count, pieces, regions, PLAN_ASK_FINDINGS);
+    let all = 0;
+    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
+    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private planRun(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    ask: number,
+  ): Int32Array {
+    this.stagePlan(count, pieces, regions, ask);
+    return this.kernel().trackPlanRun();
+  }
+
+  private stagePlan(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    ask: number,
+  ): void {
     const outlines = this.planOutlines;
     let outlineCount = 0;
     for (let i = 0; i < count; i++) {
@@ -8718,7 +8864,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     const kernel = this.kernel();
-    kernel.trackPlanOpen(outlines, outlineCount, count, regions, PLAN_ASK_FINDINGS);
+    kernel.trackPlanOpen(outlines, outlineCount, count, regions, ask);
     const words = kernel.trackPlanWords;
     const floats = kernel.trackPlanFloats;
     let wordAt = kernel.trackPlanPieceWord;
@@ -8753,10 +8899,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       floats[floatAt + 3] = z + (box[o + PLAN_BOX_MAX_Z] ?? 0);
       floatAt += PLAN_PIECE_FLOATS;
     }
-    const found = kernel.trackPlanRun();
-    let all = 0;
-    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
-    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private roomRun(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+    turnable: boolean,
+  ): Int32Array {
+    this.stagePlan(count, pieces, regions, PLAN_ASK_FINDINGS);
+    return this.kernel().trackRoomRun(turnable);
+  }
+
+  carriedRoom(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom {
+    if (count === 0) return NO_ROOM;
+    const found = this.roomRun(count, pieces, regions, true);
+    this.lastRoom = trackRoomOf(this.kernel(), found, count, this.planSizes, this.lastRoom);
+    return this.lastRoom;
   }
 
   private planBoxOffsets(catalogIndex: number): Float64Array {
