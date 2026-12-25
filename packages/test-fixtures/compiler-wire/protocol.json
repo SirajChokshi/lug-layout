@@ -14,12 +14,24 @@
     "bake baked reply.blobs.footingInstance[]: number",
     "bake baked reply.blobs.footprint: array",
     "bake baked reply.blobs.footprint[]: number",
+    "bake baked reply.blobs.partAims: array",
+    "bake baked reply.blobs.partAims[]: number",
     "bake baked reply.blobs.partBoxes: array",
     "bake baked reply.blobs.partBoxes[]: number",
     "bake baked reply.blobs.partCell: array",
     "bake baked reply.blobs.partCell[]: number",
     "bake baked reply.blobs.partInstance: array",
     "bake baked reply.blobs.partInstance[]: number",
+    "bake baked reply.blobs.partSurfaceIndices: array",
+    "bake baked reply.blobs.partSurfaceIndices[]: number",
+    "bake baked reply.blobs.partSurfaceInstanceMatrix: array",
+    "bake baked reply.blobs.partSurfaceInstanceMatrix[]: number",
+    "bake baked reply.blobs.partSurfaceInstanceMesh: array",
+    "bake baked reply.blobs.partSurfaceInstanceMesh[]: number",
+    "bake baked reply.blobs.partSurfaceMeshes: array",
+    "bake baked reply.blobs.partSurfaceMeshes[]: number",
+    "bake baked reply.blobs.partSurfaceVertices: array",
+    "bake baked reply.blobs.partSurfaceVertices[]: number",
     "bake baked reply.blobs.unenclosed: array",
     "bake baked reply.blobs.unenclosed[]: number",
     "bake baked reply.blobs.vehicleBody: array",
@@ -1647,5 +1659,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 27
+  "protocol": 28
 }

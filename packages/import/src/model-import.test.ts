@@ -2,7 +2,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
 import { importTrackContext } from "@brr/catalog/import-track-context";
-import { modelPartCells } from "@brr/catalog/model-part-cells";
+import { modelPartCells, packedSurfaces } from "@brr/catalog/model-part-cells";
 import {
   BundleIndex,
   CONNECTOR_SOURCE,
@@ -175,6 +175,12 @@ interface BundledModel {
         readonly cell: ReadonlyArray<number>;
         readonly instance: ReadonlyArray<number>;
         readonly boxes: ReadonlyArray<number>;
+        readonly surfaceVertices?: string;
+        readonly surfaceIndices?: string;
+        readonly surfaceMeshes?: string;
+        readonly surfaceInstanceMesh?: string;
+        readonly surfaceInstanceMatrix?: string;
+        readonly aims?: ReadonlyArray<number>;
       };
       readonly fieldStuds: readonly [number, number] | null;
     } | null;
@@ -2520,6 +2526,7 @@ it.each([0, 2])(
         fieldStuds: bake.cells.fieldStuds,
       },
     ).toEqual(columns);
+    expect(partCells?.surfaceVertices).toBeDefined();
     expect(bake?.cells?.partCells).toEqual(
       partCells &&
         modelPartCells(
@@ -2528,6 +2535,8 @@ it.each([0, 2])(
           partCells.boxes,
           cells.size[0] * cells.size[1],
           "the bundled model",
+          packedSurfaces(partCells, cells.size[0]),
+          partCells.aims ?? [],
         ),
     );
   },
