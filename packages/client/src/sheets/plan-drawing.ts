@@ -707,6 +707,10 @@ function drawnFootprints(
     });
 }
 
+function trackBoxes(footprints: ReadonlyArray<NumberedPlacement>): Box[] {
+  return footprints.flatMap(({ placement, box }) => (placement.segment === "track" ? [box] : []));
+}
+
 function markedFootprint(run: ReadonlyArray<NumberedPlacement>): NumberedPlacement | null {
   const [first] = run;
   if (first === undefined || run.length === 1) return first ?? null;
@@ -986,7 +990,7 @@ export class PlanDrawing implements IPlanDrawing {
     ];
     return (window) => {
       const near = keptClear.filter((box) => boxesOverlap(box, window));
-      const items = this.dimensionItems(sheet, frame, near, window);
+      const items = this.dimensionItems(sheet, frame, layers, near, window);
       return items.length === 0 ? [] : [group("layer-dimensions", items)];
     };
   }
@@ -1215,6 +1219,7 @@ export class PlanDrawing implements IPlanDrawing {
       ? this.dimensionItems(
           sheet,
           frame,
+          layers,
           [...this.badgeBoxes(sheet, frame, layers, markers), ...legends],
           null,
           this.boxesOf(fitted.flatMap((note) => note.lines ?? [])),
@@ -1345,6 +1350,7 @@ export class PlanDrawing implements IPlanDrawing {
   private dimensionItems(
     sheet: PlanSheet,
     frame: DrawingFrame,
+    layers: ReadonlySet<SheetLayerId>,
     keptClear: ReadonlyArray<Box>,
     window: Box | null = null,
     yielding: ReadonlyArray<Box> = [],
@@ -1361,17 +1367,17 @@ export class PlanDrawing implements IPlanDrawing {
     const venueInset = frame.type.mm(VENUE_TEXT_INSET_MM);
     const tables = sheet.tables.filter((table) => frame.shows(table.surface));
     const tableBoxes = tables.map(({ surface }) => frame.box(surface));
+    const track = trackBoxes(drawnFootprints(sheet, frame, layers));
     const offOtherTables = (own: number): ((spot: LabelSpot) => boolean) => {
       const others = tableBoxes
         .filter((_, other) => other !== own)
         .map((other) => insetBox(other, PAINTS.dimension.strokeMm));
-      return (spot) =>
-        this.boxesOf(spot.items).every((drawn) => !others.some((o) => boxesOverlap(drawn, o)));
+      return (spot) => this.offEvery(spot, others);
     };
     for (const [at, table] of tables.entries()) {
       const box = shown(frame.box(table.surface));
       if (box === null) continue;
-      const spots = this.tableSpots(sheet, table, box, frame);
+      const spots = this.tableSpots(sheet, table, box, frame, track);
       add(spots.filter((spot) => spot.inside !== null || offOtherTables(at)(spot)));
     }
     for (const { rect, name, side } of sheet.aisles) {
@@ -1412,6 +1418,12 @@ export class PlanDrawing implements IPlanDrawing {
     return items;
   }
 
+  private offEvery(spot: LabelSpot, taken: ReadonlyArray<Box>): boolean {
+    return this.boxesOf(spot.items).every(
+      (drawn) => !taken.some((other) => boxesOverlap(drawn, other)),
+    );
+  }
+
   private labelWithin(spot: LabelSpot, length: number): boolean {
     return this.boxesOf(spot.items.filter((item) => item.kind === "text")).every(
       (label) => Math.max(label.width, label.height) <= length,
@@ -1441,6 +1453,7 @@ export class PlanDrawing implements IPlanDrawing {
     table: SheetTable,
     box: Box,
     frame: DrawingFrame,
+    track: ReadonlyArray<Box>,
   ): LabelSpot[] {
     const { surface, studs, name, broughtBy } = table;
     const inset = frame.type.mm(TABLE_TEXT_INSET_MM);
@@ -1453,7 +1466,11 @@ export class PlanDrawing implements IPlanDrawing {
         [details, walls],
         [details],
         [name],
-      ].flatMap((lines) => this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST)),
+      ].flatMap((lines) => {
+        const ends = this.insideSpots(frame, box, lines, inset, BOTTOM_FIRST);
+        const clear = ends.filter((end) => this.offEvery(end, track));
+        return [...clear, ...ends.filter((end) => !clear.includes(end))];
+      }),
       ...this.outsideSpots(frame, box, name),
     ];
   }
@@ -1638,7 +1655,10 @@ export class PlanDrawing implements IPlanDrawing {
       .filter((footprint) => !this.markerFits(frame, footprint))
       .map(({ box }) => box);
     const legends = this.legendBoxes(sheet, frame, layers);
-    const reserved = this.reservedTableNames(sheet, frame, [...small, ...legends]);
+    const reserved = this.reservedTableNames(sheet, frame, trackBoxes(footprints), [
+      ...small,
+      ...legends,
+    ]);
     const placer = new LabelPlacer(this.bounds, frame.extent, small);
     placer.reserve(legends);
     const besides = new LabelPlacer(this.bounds, frame.extent, [...small, ...reserved]);
@@ -1688,6 +1708,7 @@ export class PlanDrawing implements IPlanDrawing {
   private reservedTableNames(
     sheet: PlanSheet,
     frame: DrawingFrame,
+    track: ReadonlyArray<Box>,
     small: ReadonlyArray<Box>,
   ): ReadonlyArray<Box> {
     const placer = new LabelPlacer(this.bounds, frame.extent, small);
@@ -1695,7 +1716,7 @@ export class PlanDrawing implements IPlanDrawing {
       .filter((table) => frame.shows(table.surface))
       .flatMap((table) =>
         placer
-          .place(this.tableSpots(sheet, table, frame.box(table.surface), frame))
+          .place(this.tableSpots(sheet, table, frame.box(table.surface), frame, track))
           .flatMap((item) => this.bounds.boxOf(item) ?? []),
       );
   }

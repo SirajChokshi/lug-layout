@@ -3124,6 +3124,72 @@ describe("table setup sheets", () => {
     });
   });
 
+  it("writes a table's label along the table's far end when a line of track runs under its usual end, and leaves it where it was when track runs under both ends or only the far one, at 1:10", () => {
+    const front = tableTops(REGION)[0];
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const line = (first: number, z: number): SheetPlacement[] =>
+      Array.from({ length: 9 }, (_, piece) => ({
+        ...MY_STRAIGHT,
+        number: first + piece,
+        rings: rectangle(surface.minX + piece * 320, z, 320, 160),
+      }));
+    const near = line(1, surface.maxZ - 160);
+    const far = line(10, surface.minZ);
+    const drawings = container.get(PLAN_DRAWING);
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const labelAt1to10 = (placements: ReadonlyArray<SheetPlacement>) => {
+      const sheet = sheetWith(placements);
+      const drawn = walk(
+        drawings
+          .draw(sheet, 10, new Set(drawings.layersOf(sheet)))
+          .layers.flatMap((layer) => layer.items),
+      ).flatMap(({ item, transform, roles }) => {
+        const box = bounds.boxOf(item, transform);
+        return box ? [{ item, box, roles }] : [];
+      });
+      const track = drawn.filter(
+        ({ item, roles }) => item.kind === "path" && roles.includes("layer-track"),
+      );
+      const label = drawn.flatMap(({ item, box, roles }) =>
+        item.kind === "text" &&
+        roles.includes("layer-dimensions") &&
+        item.text.startsWith("Front · ")
+          ? [{ text: item.text, box }]
+          : [],
+      );
+      return {
+        texts: label.map(({ text }) => text),
+        top: Math.min(...label.map(({ box }) => box.y)).toFixed(3),
+        bottom: Math.max(...label.map(({ box }) => box.y + box.height)).toFixed(3),
+        overTrack: label.some(({ box }) => track.some((piece) => boxesOverlap(box, piece.box))),
+      };
+    };
+    const bare = labelAt1to10([]);
+    const underUsualEnd = labelAt1to10(near);
+    const underBothEnds = labelAt1to10([...near, ...far]);
+
+    expect({
+      bare: { texts: bare.texts, overTrack: bare.overTrack },
+      underUsualEnd: {
+        texts: underUsualEnd.texts,
+        overTrack: underUsualEnd.overTrack,
+        nearerTheFarEnd: Number(underUsualEnd.top) < Number(bare.top),
+      },
+      underBothEnds: {
+        texts: underBothEnds.texts,
+        bottom: underBothEnds.bottom,
+        overTrack: underBothEnds.overTrack,
+      },
+      underFarEnd: labelAt1to10(far),
+    }).toEqual({
+      bare: { texts: ["Front · 80 cm high · 154 × 75 studs on the lattice"], overTrack: false },
+      underUsualEnd: { texts: bare.texts, overTrack: false, nearerTheFarEnd: true },
+      underBothEnds: { texts: bare.texts, bottom: bare.bottom, overTrack: true },
+      underFarEnd: bare,
+    });
+  });
+
   it("set A3 type larger than A4 type, and no A4 text below 3.5 mm (10 pt)", () => {
     const a4 = textSizes("a4");
     const a3 = textSizes("a3");
