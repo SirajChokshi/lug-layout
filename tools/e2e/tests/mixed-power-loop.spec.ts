@@ -130,7 +130,7 @@ test("a user's own loop of 9V curves and 6-wide plastic straights, joined exactl
   expect(warning?.severity).toBe("warning");
   expect(warning?.message).toMatch(
     new RegExp(
-      `^Powered and unpowered rails in one loop through ${modelLabel(name)}, \\(-?\\d+ mm, -?\\d+ mm\\)$`,
+      `^Powered and unpowered rails in one loop through ${modelLabel(name)}, stud -?[\\d.]+, -?[\\d.]+$`,
       "u",
     ),
   );

@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import type { WheelInput } from "../camera/editor-camera.ts";
 import { safeInsets, type ScreenRect } from "../camera/safe-insets.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -49,6 +52,7 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const backend = container.get(SCENE_BACKEND);
   backend.resize(viewport.widthPx, viewport.heightPx);
   const camera = container.get(EDITOR_CAMERA);

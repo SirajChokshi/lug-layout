@@ -20,7 +20,7 @@ function indexHtml(manifestUrl: string | null): string {
 it("passes only when the live app pins the bundle the pointer names and every LOD manifest of it is served, and says which of those fails otherwise", async () => {
   const objects = new Map<string, Uint8Array>();
   const read = async (key: string) => objects.get(key);
-  const pointer = partBundlePointer();
+  const pointer = partBundlePointer(async () => []);
   const live = manifestFile("live");
   const newer = manifestFile("newer");
   for (const version of [live, newer]) {
@@ -32,7 +32,7 @@ it("passes only when the live app pins the bundle the pointer names and every LO
   expect(await liveAppProblems(APP, pinning, BUCKET, read)).toEqual([]);
 
   expect(await liveAppProblems(APP, indexHtml(null), BUCKET, read)).toEqual([
-    `${APP} pins no part bundle under ${BUCKET}: its app predates pinned bundles and loads whatever current/latest.json names, ${live} today, a bundle no gate tested it against. Deploy main.`,
+    `${APP} pins no part bundle under ${BUCKET}: its app predates pinned bundles and loads whatever current/app.json names, ${live} today, a bundle no gate tested it against. Deploy main.`,
   ]);
   expect(
     await liveAppProblems(
@@ -45,7 +45,7 @@ it("passes only when the live app pins the bundle the pointer names and every LO
 
   objects.set(pointer.key, pointer.encode({ current: newer, previous: live }));
   expect(await liveAppProblems(APP, pinning, BUCKET, read)).toEqual([
-    `current/latest.json names ${newer}, but the app ${APP} serves pins ${live}`,
+    `current/app.json names ${newer}, but the app ${APP} serves pins ${live}`,
   ]);
 
   objects.set(pointer.key, pointer.encode({ current: live, previous: null }));
