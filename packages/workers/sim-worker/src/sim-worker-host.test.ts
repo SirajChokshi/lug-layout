@@ -8,7 +8,13 @@ import {
 import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/math";
 import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import type { SimLoad, SimReply, SimRequest } from "@brr/sim";
+import {
+  ROUTE_AUTOPILOT_DWELLING,
+  ROUTE_AUTOPILOT_RUNNING,
+  type SimLoad,
+  type SimReply,
+  type SimRequest,
+} from "@brr/sim";
 import { Container } from "inversify";
 import { afterEach, expect, it } from "vitest";
 import type { ISimClock } from "./sim-worker-host.ts";
@@ -142,4 +148,34 @@ it("streams fixed ticks over the port", async () => {
   expect(last?.kind).toBe("frame");
   if (last?.kind !== "frame") return;
   expect(last.frame.tick).toBe(150);
+});
+
+it("runs a train on a route the layout module finds for it", async () => {
+  const { client, clock, frames } = connect();
+  const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
+  const loaded = await client.request({
+    kind: "load",
+    load: { ...straightLine(), layout },
+    engine: simEngine,
+  });
+  expect(loaded.kind).toBe("loaded");
+  if (loaded.kind !== "loaded") return;
+  expect(loaded.loaded.routes.map((routes) => routes.map((route) => route.kind))).toEqual([
+    ["shuttle"],
+  ]);
+  const dispatched = await client.request({ kind: "command", command: { kind: "dispatch" } });
+  expect(dispatched).toEqual({ kind: "commanded", accepted: true, tick: 0 });
+  client.post({ kind: "run", running: true });
+  await settle();
+  for (let i = 0; i < 300; i++) clock.advance(TICK_MS / 2);
+  await settle();
+  const last = frames.at(-1);
+  expect(last?.kind).toBe("frame");
+  if (last?.kind !== "frame") return;
+  const { routeStateStart, trainRouteStart, trainSpeedStart } = loaded.loaded.layout;
+  expect(last.frame.data[trainRouteStart]).toBe(0);
+  expect(last.frame.data[trainSpeedStart]).toBeGreaterThan(0);
+  const routeState = last.frame.data[routeStateStart];
+  expect(routeState).toBe(7);
+  expect([ROUTE_AUTOPILOT_RUNNING, ROUTE_AUTOPILOT_DWELLING]).not.toContain(routeState);
 });
