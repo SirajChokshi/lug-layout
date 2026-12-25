@@ -127,7 +127,7 @@ const SHEET: PlanSheet = {
     },
   ],
   notes: [],
-  partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
+  partsList: { placements: 2, vehicles: 0, parts: 14, lines: 3, uncounted: 1 },
   verdict: {
     buildable: false,
     issues: { errors: 1, warnings: 0 },
@@ -435,7 +435,7 @@ describe("the whole plan sheet", () => {
     const onePart = texts(
       planSheetSvg({
         ...SHEET,
-        partsList: { parts: 1, lines: 1, placements: 1, uncounted: 0 },
+        partsList: { parts: 1, lines: 1, placements: 1, vehicles: 0, uncounted: 0 },
       }),
     );
     expect(onePart).toContain("Parts list: 1 part in 1 part and colour line, from 1 placement");
