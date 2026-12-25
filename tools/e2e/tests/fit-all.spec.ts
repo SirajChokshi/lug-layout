@@ -1,6 +1,6 @@
 import type { EditorSnapshot } from "@brr/client";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseShellMode, editStateText, openMinimap } from "./editor-page.ts";
+import { chooseShellMode, editStateText, openMinimap, serveLdrawLibrary } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const THROTTLE_PRESSES = 3;
@@ -129,6 +129,7 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
 }
 
 async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
+  await serveLdrawLibrary(page.context());
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
