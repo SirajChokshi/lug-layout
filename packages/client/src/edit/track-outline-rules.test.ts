@@ -12,6 +12,7 @@ import {
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
   emptyFacts,
+  type LayoutKernel,
   type PlanIssue,
   type TrackOutline,
 } from "@brr/domain";
@@ -19,7 +20,7 @@ import { chunkKey, mmFromLdu, pose16, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
@@ -27,7 +28,7 @@ import { writeTrackChange, writeViewUpdate, type PlanModelSource } from "../plan
 import type { IPlanService } from "../plan/plan-service.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { PLAN_SERVICE } from "../tokens.ts";
+import { LAYOUT_KERNEL_INSTALLER, PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
@@ -85,10 +86,7 @@ function studPose(x: bigint, z: bigint, heading: number): Pose16 {
   return pose16(zeta16([x, 0n, 0n, 0n, z, 0n, 0n, 0n]), heading);
 }
 
-function planOf(
-  tables: ReadonlyArray<LduTable>,
-  overhangMm: number,
-): { readonly plans: IPlanService; readonly planId: string } {
+function planOf(tables: ReadonlyArray<LduTable>, overhangMm: number): Omit<LaidPlan, "drawing"> {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   useTestEngine(container);
@@ -114,10 +112,13 @@ function planOf(
       heightMm: 750,
     });
   }
-  return { plans, planId };
+  const engine = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (engine === null) throw new Error("the layout engine didn't load for this test");
+  return { plans, planId, engine };
 }
 
 interface LaidPlan {
+  readonly engine: LayoutKernel;
   readonly plans: IPlanService;
   readonly planId: string;
   readonly drawing: TrackDrawing;
@@ -128,7 +129,7 @@ function piecesLaidIn(
   pieces: ReadonlyArray<readonly [string, Pose16]>,
   overhangMm = 0,
 ): LaidPlan {
-  const { plans, planId } = planOf(tables, overhangMm);
+  const { plans, planId, engine } = planOf(tables, overhangMm);
   const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const change = {
     lift: [],
@@ -147,7 +148,7 @@ function piecesLaidIn(
   const delta = new PlanDelta();
   writeTrackChange(delta, drawing, change);
   plans.apply(delta);
-  return { plans, planId, drawing };
+  return { plans, planId, drawing, engine };
 }
 
 function laidIn(
@@ -238,6 +239,28 @@ function threeTablesFrom(widthLdu: number, x: bigint): ReadonlyArray<string> {
     maxZ: 2000,
   }));
   return outlineRows(laidIn(tables, studPose(x, 50n, EAST), ELEVEN_STRAIGHTS));
+}
+
+const TABLE_OF_SEVEN_STRAIGHTS_LDU = 7 * 320;
+
+function checksAcrossTables(tableCount: number): {
+  readonly seams: number;
+  readonly checks: number;
+} {
+  const tables = Array.from({ length: tableCount }, (_, i) => ({
+    name: `T${i + 1}`,
+    minX: i * TABLE_OF_SEVEN_STRAIGHTS_LDU,
+    minZ: 0,
+    maxX: (i + 1) * TABLE_OF_SEVEN_STRAIGHTS_LDU,
+    maxZ: 2000,
+  }));
+  const run = Array.from({ length: tableCount * 7 - 1 }, () => STRAIGHT);
+  const plan = laidIn(tables, studPose(3n, 50n, EAST), run);
+  const asked = vi.spyOn(plan.engine, "trackPlanOpen");
+  const seams = outlineRows(plan).length;
+  const checks = asked.mock.calls.length;
+  asked.mockRestore();
+  return { seams, checks };
 }
 
 describe("how far track across a seam must move to put a joint on it, from its ends' exact poses", () => {
@@ -364,6 +387,13 @@ describe("how far track across a seam must move to put a joint on it, from its e
         ),
       ],
     ]);
+  });
+
+  it("a run four times as long, across four times the tables, takes about four times the outline checks, not sixteen", () => {
+    const short = checksAcrossTables(2);
+    const long = checksAcrossTables(8);
+    expect([short.seams, long.seams]).toEqual([1, 7]);
+    expect(long.checks).toBeLessThan(short.checks * 6);
   });
 
   it("between tables whose seam is off the stud grid, no move puts a joint on it", () => {
@@ -511,6 +541,15 @@ function wallAt(minX: number): LduTable {
   return { name: "wall", minX, minZ: 980, maxX: minX + 20, maxZ: 1000 };
 }
 
+function trackSeamRowsOfModuleMoved(studs: number): ReadonlyArray<string> {
+  const maxX = SEAM_LDU + (10 + studs) * 20;
+  const module: LduTable = { name: "module", minX: maxX - 680, minZ: 900, maxX, maxZ: 1100 };
+  const start = studPose(SEAM_STUDS - 24n + BigInt(studs), 50n, EAST);
+  const model = { label: "my-run.ldr", start, track: [STRAIGHT, STRAIGHT] };
+  const plan = carriedIn(ABUTTING, { ...model, body: module, footing: module }, 16);
+  return outlineRows(plan).filter((row) => row.startsWith("trackSeam"));
+}
+
 function userRunFrom(x: bigint): ReadonlyArray<string> {
   return outlineRows(
     carriedIn([EDGE_TABLE], {
@@ -630,6 +669,14 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       footing: wall,
     });
     expect(outlineRows(plan)).toEqual([carriedAcross('Move 8 studs toward "B".')]);
+  });
+
+  it("a move that leaves the model's own footing past the seam by no more than the plan's allowed overhang is offered, and lands its track clear of it", () => {
+    expect([0, -8, 24].map(trackSeamRowsOfModuleMoved)).toEqual([
+      [carriedAcross('Move 8 studs toward "A" or 24 toward "B".')],
+      [],
+      [],
+    ]);
   });
 
   it("a wall standing past the run's end, in the cell its joiner reaches into, is judged by its own footing", () => {
