@@ -9,9 +9,15 @@ default = ["layout", "pins", "roads", "track", "rolling"]
 layout = ["dep:brick-layout"]
 pins = ["layout", "dep:brick-pins"]
 roads = ["layout", "dep:brick-roads"]
-track = ["layout", "dep:brick-track", "brick-track/layout", "brick-track/facts"]
+track = [
+  "layout",
+  "dep:brick-track",
+  "brick-track/layout",
+  "brick-track/facts",
+  "brick-track/joints",
+]
 rolling = ["track", "dep:brick-rolling"]
-track-facts = ["dep:brick-track", "brick-track/facts"]
+track-facts = ["dep:brick-track", "brick-track/facts", "brick-track/joints"]
 
 [dependencies]
 brick-layout = { workspace = true, optional = true }

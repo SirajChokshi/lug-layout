@@ -150,6 +150,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   const play: PlayOffer[] = [];
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
+    await serveLdrawLibrary(page.context());
     await welcome.locator(`[data-starter="${starter.id}"]`).click();
     const worldName = page.locator(".world-title-name");
     const refusal = welcome.locator(".error");
