@@ -1530,12 +1530,13 @@ function nearestMoves(
   axis: number,
   body: MovingBody,
   candidates: ReadonlyArray<number>,
+  everyJoin: boolean,
   clears: (move: number) => boolean,
 ): NearestMoves {
   let towardLow = Number.NEGATIVE_INFINITY;
   let towardHigh = Number.POSITIVE_INFINITY;
   let offTables = false;
-  let disconnects = false;
+  const breaks = new Set<number>();
   let now: TablesNow | null = null;
   const ordered = [...new Set(candidates)].toSorted((a, b) => Math.abs(a) - Math.abs(b));
   for (const move of ordered) {
@@ -1543,21 +1544,17 @@ function nearestMoves(
       move < 0
         ? towardLow === Number.NEGATIVE_INFINITY
         : move > 0 && towardHigh === Number.POSITIVE_INFINITY;
-    if (!open || !clears(move)) continue;
+    if (!open || breaks.has(Math.sign(move)) || !clears(move)) continue;
     now ??= offTablesNow(ctx.coverage, body);
     if (!staysOnTables(ctx.coverage, axis, body, now, move)) {
       offTables = true;
-      continue;
-    }
-    if (!keepsConnectionsMoved(body, axis, move)) {
-      disconnects = true;
-      continue;
-    }
-    if (move < 0) towardLow = move;
+    } else if (!keepsConnectionsMoved(body, axis, move)) {
+      breaks.add(everyJoin ? 0 : Math.sign(move));
+    } else if (move < 0) towardLow = move;
     else towardHigh = move;
     if (Number.isFinite(towardLow) && Number.isFinite(towardHigh)) break;
   }
-  return { towardLow, towardHigh, offTables, disconnects };
+  return { towardLow, towardHigh, offTables, disconnects: breaks.size > 0 };
 }
 
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
@@ -1584,7 +1581,7 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
     under: under.length,
     apartStuds,
     pitchStuds,
-    ...nearestMoves(ctx, axis, body, candidates, (move) =>
+    ...nearestMoves(ctx, axis, body, candidates, true, (move) =>
       clearedByMove(edges, axis, outlines, move),
     ),
   };
@@ -1613,14 +1610,14 @@ function footingClearances(
 ): ReadonlyArray<number> {
   const near = axis === ALONG_X ? 1 : 0;
   const { surfaceEdges, reachLdu } = coverage;
+  const lows = new Set(footing.filter((_, i) => i % RECT_FLOATS === near));
+  const highs = new Set(footing.filter((_, i) => i % RECT_FLOATS === near + 2));
   const moves = new Set<number>();
   for (let t = near; t < surfaceEdges.length; t += 2) {
     const line = surfaceEdges[t] ?? Number.NaN;
     for (const edge of [line - reachLdu, line, line + reachLdu]) {
-      for (let r = near; r < footing.length; r += RECT_FLOATS) {
-        moves.add(Math.floor((edge - (footing[r + 2] ?? Number.NaN)) / STUD_LDU) * STUD_LDU);
-        moves.add(Math.ceil((edge - (footing[r] ?? Number.NaN)) / STUD_LDU) * STUD_LDU);
-      }
+      for (const high of highs) moves.add(Math.floor((edge - high) / STUD_LDU) * STUD_LDU);
+      for (const low of lows) moves.add(Math.ceil((edge - low) / STUD_LDU) * STUD_LDU);
     }
   }
   return [...moves];
@@ -1628,7 +1625,8 @@ function footingClearances(
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
   const footing = body.footing ?? new Float64Array(0);
-  return nearestMoves(ctx, axis, body, footingClearances(ctx.coverage, axis, footing), (move) =>
+  const candidates = footingClearances(ctx.coverage, axis, footing);
+  return nearestMoves(ctx, axis, body, candidates, false, (move) =>
     footingClearedByMove(ctx.seams.edges, axis, footing, move),
   );
 }
