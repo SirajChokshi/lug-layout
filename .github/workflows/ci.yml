@@ -329,6 +329,19 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-connectors != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [records, end-faces, seats]
+        include:
+          - part: records
+            phases: records
+            shadow-patches: true
+          - part: end-faces
+            phases: end-faces,moves
+          - part: seats
+            phases: seats
+            glyph-parity: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -345,7 +358,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ env.SAVE_CACHES == 'true' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' && matrix.glyph-parity == true }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/pnpm-install
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
@@ -355,31 +368,38 @@ jobs:
           path: .cache/catalog
           key: library-connector-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-connector-inputs-
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        name: Restore the pinned records the seats phase reads, which it computes and checks against the pin itself on a miss
+        uses: actions/cache/restore@v4
+        with:
+          path: tools/asset-pipeline/dist/library-connectors
+          key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        run: pnpm --filter @brr/asset-pipeline library-connectors --check
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
+        name: Check this part's phases of library-connectors --check, which the parts together run once each
+        run: pnpm --filter @brr/asset-pipeline library-connectors --check --only ${{ matrix.phases }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') }}
         id: records-cache
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
           lookup-only: true
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.records-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') && steps.records-cache.outputs.cache-hit != 'true' }}
         name: Save the checked records for the e2e shards and the held-out models to restore
         uses: actions/cache/save@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: ${{ steps.records-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.glyph-parity }}
         uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.glyph-parity }}
         name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
         run: pnpm glyph-parity
 
