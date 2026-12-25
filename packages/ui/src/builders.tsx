@@ -2,6 +2,7 @@ import { LAYER_NAME_MAX_LENGTH, type IContributorRoster } from "@brr/client";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { InspectorSection } from "./inspector-section.tsx";
+import { useDraftText } from "./use-draft-text.ts";
 
 const NO_OWNER = "";
 const NEW_BUILDER = "new";
@@ -119,7 +120,9 @@ interface BuilderRowProps {
 }
 
 function BuilderRow({ builder, roster, disabled }: BuilderRowProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const name = useDraftText(builder.name, (draft) => {
+    if (draft.trim() !== "") roster.update(builder.id, { name: draft });
+  });
   return (
     <li className="builder-row" data-builder={builder.id}>
       <input
@@ -133,17 +136,8 @@ function BuilderRow({ builder, roster, disabled }: BuilderRowProps) {
         type="text"
         aria-label={`Name of builder ${builder.name}`}
         maxLength={LAYER_NAME_MAX_LENGTH}
-        value={draft ?? builder.name}
         disabled={disabled}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={() => {
-          if (draft !== null && draft.trim() !== "") roster.update(builder.id, { name: draft });
-          setDraft(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setDraft(builder.name);
-          if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
-        }}
+        {...name}
       />
     </li>
   );

@@ -4,10 +4,12 @@ import type {
   BlueBrickLayoutRequest,
   BlueBrickPartPlacements,
   BlueBrickPartsRequest,
+  BundlePartsListener,
   FlushBakesRequest,
   ImportResult,
   ImportProgressListener,
   ImportWorkerPlaced,
+  ImportWorkerBundleParts,
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
@@ -61,6 +63,7 @@ export interface IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   rollingDiagnostics(
     libraryBake: LibraryBakeSource,
@@ -79,6 +82,12 @@ export interface IImportWorkerPool {
   cancelImports(): void;
 }
 
+type ImportWorkerMessage =
+  | ImportWorkerResponse
+  | ImportWorkerPlaced
+  | ImportWorkerProgress
+  | ImportWorkerBundleParts;
+
 interface Primary {
   readonly worker: Worker;
   readonly endpoint: RpcEndpoint<
@@ -94,7 +103,7 @@ interface Primary {
     | FlushBakesRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff,
-    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress
+    ImportWorkerMessage
   >;
   readonly lost: Promise<never>;
   lose(reason: Error): void;
@@ -115,6 +124,7 @@ interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
   readonly onProgress: ImportProgressListener | undefined;
+  readonly onBundleParts: BundlePartsListener | undefined;
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
@@ -144,12 +154,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     this.waiting++;
     const generation = this.generation;
     const result = this.queue.then(() =>
       generation === this.generation
-        ? this.runAlone(request, transfer, { onPlaced, onProgress })
+        ? this.runAlone(request, transfer, { onPlaced, onProgress, onBundleParts })
         : Promise.reject(new ImportCancelled()),
     );
     const settled = (): void => this.importSettled();
@@ -181,7 +192,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary: Primary,
     request: PrimaryRequest,
     transfer: Transferable[],
-  ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
+  ): Promise<ImportWorkerMessage> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
@@ -206,6 +217,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
           throw failureFrom(response);
         case "placed":
         case "progress":
+        case "bundleParts":
           throw new Error(
             `the import worker replied with a ${response.kind} notice instead of a result`,
           );
@@ -246,6 +258,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "layoutParts":
       case "assemblePartFiles":
       case "studioSource":
@@ -273,6 +286,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "assemblePartFiles":
       case "studioSource":
@@ -305,6 +319,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "bundleParts":
       case "thumbnail":
         throw new Error(`the import worker answered a part file request with ${response.kind}`);
       default: {
@@ -325,6 +340,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -350,6 +366,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -379,6 +396,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -409,6 +427,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "imported":
       case "placed":
       case "progress":
+      case "bundleParts":
       case "rollingDiagnostics":
       case "layoutParts":
       case "assemblePartFiles":
@@ -464,15 +483,16 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return { module, key };
   }
 
-  private notified(
-    message: ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
-  ): void {
+  private notified(message: ImportWorkerMessage): void {
     const listening = this.listening;
     if (message.kind === "placed" && listening?.ticket === message.ticket) {
       listening.onPlaced?.(message.placed);
     }
     if (message.kind === "progress" && listening?.ticket === message.ticket) {
       listening.onProgress?.(message.resolved, message.total);
+    }
+    if (message.kind === "bundleParts" && listening?.ticket === message.ticket) {
+      listening.onBundleParts?.(message.partIds);
     }
   }
 

@@ -263,12 +263,43 @@ export class LibraryPartIndex {
 
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], offered: [], total: 0 };
+    const asTyped = this.ranked(query.terms, excluded);
+    const ranked = asTyped.ranked.some(({ quality }) => quality === "exact")
+      ? asTyped.ranked
+      : this.withCompounds(query, asTyped.ranked, excluded);
+    return {
+      hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
+        const view = this.parts[part];
+        return view ? [{ part: view, colors, quality }] : [];
+      }),
+      offered: asTyped.offered,
+      total: ranked.length,
+    };
+  }
+
+  private withCompounds(
+    query: LibraryQuery,
+    asTyped: ReadonlyArray<Ranked>,
+    excluded: ReadonlySet<string>,
+  ): ReadonlyArray<Ranked> {
+    const found = new Map<number, Ranked>();
+    const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded).ranked);
+    for (const match of [...compounded, ...asTyped]) {
+      if (!found.has(match.part)) found.set(match.part, match);
+    }
+    return [...found.values()];
+  }
+
+  private ranked(
+    terms: ReadonlyArray<QueryTerm>,
+    excluded: ReadonlySet<string>,
+  ): { readonly ranked: ReadonlyArray<Ranked>; readonly offered: ReadonlyArray<LibraryPartHit> } {
     const ranked: Ranked[] = [];
     const offered: LibraryPartHit[] = [];
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i];
       if (part === undefined) continue;
-      const match = this.match(i, part, query.terms);
+      const match = this.match(i, part, terms);
       if (match === null) continue;
       if (excluded.has(part.id)) {
         offered.push({ part, colors: match.colors, quality: match.quality });
@@ -286,14 +317,7 @@ export class LibraryPartIndex {
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
         a.part - b.part,
     );
-    return {
-      hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
-        const view = this.parts[part];
-        return view ? [{ part: view, colors, quality }] : [];
-      }),
-      offered,
-      total: ranked.length,
-    };
+    return { ranked, offered };
   }
 
   private termScore(index: number, term: QueryTerm): OwnAndFiledScore {

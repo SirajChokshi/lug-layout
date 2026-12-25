@@ -39,6 +39,7 @@ import type {
   PlacedImport,
   PlacementBake,
   ImportProgressListener,
+  BundlePartsListener,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -1127,6 +1128,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     file: ImportedFile,
     onPlaced: PlacementListener,
     onProgress: ImportProgressListener,
+    onBundleParts: BundlePartsListener,
   ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(
@@ -1135,10 +1137,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         this.lod,
         onPlaced,
         onProgress,
+        onBundleParts,
       );
     }
     const text = ldrawFileText(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress, onBundleParts);
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1331,7 +1334,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       announce = resolve;
     });
     const progress = new ImportProgressRelay();
-    const imported = this.importedResult(file, (placed) => announce?.(placed), progress.report);
+    const imported = this.importedResult(
+      file,
+      (placed) => announce?.(placed),
+      progress.report,
+      (partIds) => void this.loader.loadPartSet(this.lod, partIds, []).catch(() => undefined),
+    );
     return { placement, imported, progress };
   }
 
@@ -1398,6 +1406,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const { placement, imported } = started;
     const naming = this.importNaming(file).then((named) => {
       this.shortNamesById.set(importRef(file.sha256), named.shortName);
+      void this.realSetInputsFor(named);
       return named;
     });
     this.importing.add(file.sha256);
