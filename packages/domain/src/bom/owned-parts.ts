@@ -417,9 +417,26 @@ interface Usage {
   quantity: number;
 }
 
-interface UsedStock {
+interface StockRun {
+  readonly needed: ReadonlyArray<NeededLine>;
+  readonly unsplit: OwnedStock;
   readonly stock: OwnedStock;
-  readonly sheetsToBuy: ReadonlySet<string>;
+}
+
+function stockRun(
+  lines: ReadonlyArray<ResolvedLine>,
+  crosswalk: Crosswalk,
+  owned: OwnedParts,
+  equivalents: OwnedEquivalents,
+): StockRun {
+  const needed = lines.map((line) => neededLine(line, crosswalk));
+  const wanted = sheetsWanted(ONE_OF_EACH_SHEET, crosswalk, "rebrickable");
+  const stock = new OwnedStock(owned, equivalents, wanted);
+  takeSameAndOtherMoulds(needed, stock, equivalents);
+  const unsplit = stock.copy();
+  stock.splitAssemblies();
+  takeSameAndOtherMoulds(needed, stock, equivalents);
+  return { needed, unsplit, stock };
 }
 
 function sheetsToBuy(needed: ReadonlyArray<NeededLine>): Set<string> {
@@ -432,42 +449,41 @@ function sheetsToBuy(needed: ReadonlyArray<NeededLine>): Set<string> {
   return keys;
 }
 
-function usedStock(
-  lines: ReadonlyArray<ResolvedLine>,
-  crosswalk: Crosswalk,
-  owned: OwnedParts,
-  equivalents: OwnedEquivalents,
-): UsedStock {
-  const needed = lines.map((line) => neededLine(line, crosswalk));
-  const wanted = sheetsWanted(ONE_OF_EACH_SHEET, crosswalk, "rebrickable");
-  const stock = new OwnedStock(owned, equivalents, wanted);
-  takeSameAndOtherMoulds(needed, stock, equivalents);
-  stock.splitAssemblies();
-  takeSameAndOtherMoulds(needed, stock, equivalents);
-  return { stock, sheetsToBuy: sheetsToBuy(needed) };
-}
-
-function stillToBuy(
-  used: UsedStock,
-  candidate: ReadonlyArray<ResolvedLine>,
-  crosswalk: Crosswalk,
-  equivalents: OwnedEquivalents,
-): number {
-  const needed = candidate.map((line) => neededLine(line, crosswalk));
-  const rest = used.stock.copy();
-  takeSameAndOtherMoulds(needed, rest, equivalents);
+function plainToBuy(needed: ReadonlyArray<NeededLine>): number {
   let toBuy = 0;
   for (const { rebrickable, sheet, buy } of needed) {
     if (rebrickable === null || !sheet) toBuy += buy;
   }
-  for (const key of sheetsToBuy(needed)) {
-    if (!used.sheetsToBuy.has(key)) toBuy += ONE_SHEET;
-  }
   return toBuy;
 }
 
-function leftOf(stock: OwnedStock, line: ResolvedLine, crosswalk: Crosswalk): number | null {
-  const { rebrickable, sheet } = neededLine(line, crosswalk);
+function toBuyOf({ needed }: StockRun): number {
+  return plainToBuy(needed) + sheetsToBuy(needed).size * ONE_SHEET;
+}
+
+function stillToBuy(
+  used: StockRun,
+  usedSheets: ReadonlySet<string>,
+  needed: ReadonlyArray<NeededLine>,
+  equivalents: OwnedEquivalents,
+): number {
+  takeSameAndOtherMoulds(needed, used.stock.copy(), equivalents);
+  let sheets = 0;
+  for (const key of sheetsToBuy(needed)) if (!usedSheets.has(key)) sheets += ONE_SHEET;
+  return plainToBuy(needed) + sheets;
+}
+
+function ownedAssemblies(owned: OwnedParts, equivalents: OwnedEquivalents): Set<string> {
+  const assemblies = new Set<string>();
+  for (const { part, color } of owned.parts) {
+    if (equivalents.compositionOf(part) !== undefined) {
+      assemblies.add(ownedKey(equivalents.mouldOf(part), color));
+    }
+  }
+  return assemblies;
+}
+
+function leftOf(stock: OwnedStock, { rebrickable, sheet }: NeededLine): number | null {
   if (rebrickable === null) return null;
   const { part, color } = rebrickable;
   if (sheet) return stock.holdsSheets(part, color) ? null : stock.countOf(part, color);
@@ -480,6 +496,10 @@ export function partsLedger(
   equivalents: OwnedEquivalents,
 ): PartsLedger {
   const usage = new Map<string, Usage>();
+  const assemblies = ownedAssemblies(owned, equivalents);
+  const takesAnOwnedAssembly = ({ rebrickable }: NeededLine): boolean =>
+    rebrickable !== null &&
+    assemblies.has(ownedKey(equivalents.mouldOf(rebrickable.part), rebrickable.color));
   return {
     use(lines, times) {
       for (const line of lines) {
@@ -492,7 +512,14 @@ export function partsLedger(
     },
     budget() {
       const lines = [...usage.values()].map(({ line, quantity }) => ({ ...line, quantity }));
-      const used = usedStock(lines, crosswalk, owned, equivalents);
+      const used = stockRun(lines, crosswalk, owned, equivalents);
+      const usedSheets = sheetsToBuy(used.needed);
+      let usedToBuy: number | null = null;
+      const exactlyToBuy = (buying: ReadonlyArray<ResolvedLine>): number => {
+        usedToBuy ??= toBuyOf(used);
+        const together = stockRun([...lines, ...buying], crosswalk, owned, equivalents);
+        return Math.max(0, toBuyOf(together) - usedToBuy);
+      };
       return {
         costOf(candidate, unresolved, singlePart) {
           let parts = 0;
@@ -507,17 +534,17 @@ export function partsLedger(
             buying.push(line);
           }
           if (parts === 0 && unbuyable === 0) return null;
-          const [single] = candidate;
+          const needed = buying.map((line) => neededLine(line, crosswalk));
+          const exact = needed.some(takesAnOwnedAssembly);
+          const [single] = needed;
           const left =
             singlePart && unbuyable === 0 && single !== undefined
-              ? leftOf(used.stock, single, crosswalk)
+              ? leftOf(exact ? used.unsplit : used.stock, single)
               : null;
-          return {
-            parts,
-            toBuy: stillToBuy(used, buying, crosswalk, equivalents),
-            unbuyable,
-            left,
-          };
+          const toBuy = exact
+            ? exactlyToBuy(buying)
+            : stillToBuy(used, usedSheets, needed, equivalents);
+          return { parts, toBuy, unbuyable, left };
         },
       };
     },
