@@ -3,6 +3,7 @@ import {
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -29,7 +30,7 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
 } from "@brr/client";
-import { AboutPage, CreditsPage, EditorApp } from "@brr/ui";
+import { AboutPage, ArrivalsPage, CreditsPage, EditorApp, MovedPage } from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -105,15 +106,35 @@ container.load(
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
+const newAddress = import.meta.env.VITE_MOVED_TO;
+const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
 
 function root(): ReactNode {
-  const page = readSitePage(location.search);
+  const page = readSitePage(location.search, newAddress === undefined ? "app" : "moved");
   switch (page) {
     case "credits":
       return <CreditsPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
     case "about":
       return <AboutPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
+    case "moved":
+      if (newAddress === undefined) break;
+      return (
+        <MovedPage
+          move={container.get(LAYOUT_MOVE)}
+          newAddress={newAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
+    case "arrivals":
+      if (formerAddress === undefined) break;
+      return (
+        <ArrivalsPage
+          move={container.get(LAYOUT_MOVE)}
+          formerAddress={formerAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
     case "app":
       break;
     default: {

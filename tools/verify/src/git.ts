@@ -1,14 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Commit } from "./attribution.ts";
 import { parseScope, type Scope } from "./scope.ts";
-import type { Change } from "./steps.ts";
+import type { Change, Step } from "./steps.ts";
 
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const OUTPUT_LIMIT_BYTES = 1 << 28;
+const RUN_SCOPE_CLI = "tools/asset-pipeline/src/run-scope/cli.ts";
+const SPEC_DIRECTORY = "tools/e2e/tests";
 const WORKFLOW_FILE = ".github/workflows/ci.yml";
 
 export function output(command: string, args: ReadonlyArray<string>): string {
@@ -56,22 +59,50 @@ function runScope(files: ReadonlyArray<string>, base: string): Scope {
     writeFileSync(listed, `${files.join("\n")}\n`);
     writeFileSync(before, output("git", ["show", `${base}:${WORKFLOW_FILE}`]));
     return parseScope(
-      output("node", [
-        "tools/asset-pipeline/src/run-scope/cli.ts",
-        "--files",
-        listed,
-        "--workflow-before",
-        before,
-      ]),
+      output("node", [RUN_SCOPE_CLI, "--files", listed, "--workflow-before", before]),
     );
   } finally {
     rmSync(directory, { recursive: true });
   }
 }
 
+function specsAt(commit: string): ReadonlyArray<string> {
+  return output("git", ["ls-tree", "--name-only", commit, `${SPEC_DIRECTORY}/`])
+    .split("\n")
+    .filter((file) => file.endsWith(".spec.ts"))
+    .map((file) => file.slice(SPEC_DIRECTORY.length + 1));
+}
+
+export function inputHashes(commit: string): (step: Step) => string {
+  const entries = new Map(
+    output("git", ["ls-tree", "-r", "-z", commit])
+      .split("\0")
+      .filter((entry) => entry !== "")
+      .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry] as const),
+  );
+  const directory = mkdtempSync(join(tmpdir(), "verify-inputs-"));
+  let byCheck: Readonly<Record<string, ReadonlyArray<string>>>;
+  try {
+    const listed = join(directory, "files");
+    writeFileSync(listed, `${[...entries.keys()].join("\n")}\n`);
+    byCheck = JSON.parse(output("node", [RUN_SCOPE_CLI, "--by-check", listed])) as typeof byCheck;
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+  const whole = `tree ${treeOf(commit)}`;
+  return ({ readBy }) => {
+    if (readBy === undefined) return whole;
+    const files = byCheck[readBy];
+    if (files === undefined) throw new Error(`run-scope lists no files for ${readBy}`);
+    const hash = createHash("sha256");
+    for (const file of files) hash.update(`${entries.get(file)}\0`);
+    return `${readBy} ${hash.digest("hex")}`;
+  };
+}
+
 export function changeBetween(base: string, head: string): Change {
   const files = output("git", ["diff", "--name-only", "--no-renames", "-z", base, head])
     .split("\0")
     .filter((file) => file !== "");
-  return { base, files, scope: runScope(files, base) };
+  return { base, files, scope: runScope(files, base), specs: specsAt(head) };
 }
