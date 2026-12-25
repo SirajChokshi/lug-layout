@@ -48092,8 +48092,8 @@ describe("names and owners", () => {
 
     expect({ pasted, note: editor.snapshot().selectionNote }).toEqual({
       pasted: [
-        expect.objectContaining({ target: "model", owner }),
-        expect.objectContaining({ target: "model", owner }),
+        expect.objectContaining({ target: "group", name: "Street", owner }),
+        expect.objectContaining({ target: "group", name: "Street", owner }),
       ],
       note: "Street was Maria's. Set the owner again if the models still are.",
     });
