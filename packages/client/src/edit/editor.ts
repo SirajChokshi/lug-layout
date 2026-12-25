@@ -706,6 +706,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
+import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { catalogItemOf } from "../catalog/catalog-listing.ts";
@@ -734,6 +735,7 @@ import {
 import type {
   ExportedWorld,
   HeldMemberFile,
+  LdrawExportOutcome,
   UnloadedItems,
   IEditedWorld,
   WorldLoadReport,
@@ -1312,6 +1314,7 @@ export interface EditorOptions {
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   readonly comparison: VersionComparison | null;
+  exportLdraw(): Promise<ExportedWorld>;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
@@ -18830,6 +18833,46 @@ export class Editor implements IEditor, IEditedWorld {
 
   exportWorld(): Promise<ReportedWorldExport> {
     return this.session.exportWorld();
+  }
+
+  ldrawExported(outcome: LdrawExportOutcome): void {
+    this.session.ldrawExported(outcome);
+  }
+
+  async exportLdraw(): Promise<ExportedWorld> {
+    try {
+      const exported = await this.writeLdrawLayout();
+      this.session.ldrawExported({ fileName: exported.fileName, failure: null });
+      return exported;
+    } catch (error) {
+      this.session.ldrawExported({ fileName: "", failure: errorText(error) });
+      throw error;
+    }
+  }
+
+  private async writeLdrawLayout(): Promise<ExportedWorld> {
+    const source = snapshotLayoutLdrawSource({
+      models: this.placed.models(),
+      track: this.trackWorld.laidPoses(),
+      layers: this.layers.table(),
+      trains: this.consists.consists().length,
+      unloaded: this.unresolved.length + this.unresolvedTrack.length,
+    });
+    const [header, catalog] = await Promise.all([
+      this.session.ldrawExportHeader(),
+      this.catalog.ldrawCatalog(),
+    ]);
+    const stem = exportFileStem(header.worldName);
+    const input = await layoutLdrawInput(
+      header,
+      source,
+      catalog,
+      this.catalog.parts(),
+      this.catalog.colors(),
+      stem,
+    );
+    const text = await this.catalog.writeLayout(input);
+    return { fileName: `${stem}.mpd`, bytes: new TextEncoder().encode(text) };
   }
 
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean> {

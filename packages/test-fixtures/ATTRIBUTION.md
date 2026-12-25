@@ -2550,6 +2550,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
 | `packages/test-fixtures/compiler-wire/host.json` |
+| `packages/test-fixtures/compiler-wire/lift-layout-frames.json` |
 | `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
@@ -2570,6 +2571,8 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+| `packages/test-fixtures/compiler-wire/write-layout-error.json` |
+| `packages/test-fixtures/compiler-wire/write-layout.json` |
 
 ## Excuse cases
 
