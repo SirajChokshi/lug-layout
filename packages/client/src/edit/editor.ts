@@ -7270,6 +7270,7 @@ export class Editor implements IEditor, IEditedWorld {
       },
       (error: unknown) => {
         this.tracks.setPiering(false);
+        this.tracks.refuseWithoutPiers();
         this.update({
           ...this.tracks.view(),
           catalogError: `track piers can't be built: ${errorText(error)}`,
