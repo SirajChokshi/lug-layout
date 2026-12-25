@@ -16654,9 +16654,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
     if (!edit) return;
+    const heldTable = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     this.cancelGesture();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const { added } = this.show(edit, eventTimeMs);
+    if (heldTable) this.holdTableTypeAgain(heldTable);
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
     const restored = restoredMembers(
@@ -16670,6 +16672,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
     if (restored.length > 0) this.select(restored, pivot);
     else this.followSelection(edit.track);
+  }
+
+  private holdTableTypeAgain(held: ArmedTable): void {
+    const tables = this.tables;
+    if (!tables || this.state.mode !== "table") return;
+    if (!this.plans.tableTypes().some((type) => type.id === held.typeId)) return;
+    tables.arm(held.typeId, held.turn);
+    this.showGuides();
   }
 
   private followSelection(track: TrackChange): void {
