@@ -91,6 +91,7 @@ export {
   LongText,
   OBSTACLE_KINDS,
   OPACITY_PERCENT_MAX,
+  PixelPoint,
   PlanFootprintV2,
   PlanListV2,
   PlanRecordV2,
@@ -103,6 +104,7 @@ export {
   TableTypeRecordV2,
   TableTypeTableV2,
   UNSTATED_OBSTACLE_KIND,
+  UnderlayRecordV2,
   WorldDocument,
   WorldDocumentEntries,
   WorldDocumentIndex,
@@ -161,6 +163,7 @@ export {
   noteShardReferenceIssues,
   shardEntry,
   shardReferenceIssues,
+  withoutLostGroups,
   worldHeader,
   worldManifest,
   worldShard,
@@ -223,7 +226,12 @@ export {
   type WorldArchive,
   type WorldFiles,
 } from "./archive.ts";
-export { KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
+export {
+  KitIndexEntry,
+  WorldIndexEntry,
+  WorldVersionEntry,
+  type KitLibrary,
+} from "./world-index.ts";
 export {
   PlanSheetsListV2,
   PlanSheetsV2,

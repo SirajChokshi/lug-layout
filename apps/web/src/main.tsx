@@ -3,9 +3,11 @@ import {
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
   CREDITS,
+  LAYOUT_MOVE,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   HOTBAR,
   INPUT_CONTROLLER,
   LAYER_SERVICE,
@@ -20,6 +22,7 @@ import {
   PANEL_LAYOUT,
   RUNNING_GEAR,
   SCALE_BAR,
+  BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
@@ -29,7 +32,7 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
 } from "@brr/client";
-import { AboutPage, CreditsPage, EditorApp } from "@brr/ui";
+import { AboutPage, ArrivalsPage, CreditsPage, EditorApp, MovedPage } from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -57,11 +60,14 @@ const shadowLibraryBaseUrl =
   import.meta.env.VITE_SHADOW_LIBRARY_BASE_URL ?? new URL("shadow-library/", bundleBucketUrl).href;
 const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
+const startPlanWorker = (): Worker =>
+  new Worker(new URL("@brr/sim-worker/plan-entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
+  sim: { url: new URL("@brr/engine-wasm/brick-sim.wasm", import.meta.url).href },
 };
 const IMPORT_BAKE_HELPERS_MAX = 3;
 const THREADS_KEPT_FOR_EDITOR = 3;
@@ -85,6 +91,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl,
     startSimWorker,
+    startPlanWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined
@@ -104,15 +111,35 @@ container.load(
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
+const newAddress = import.meta.env.VITE_MOVED_TO;
+const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
 
 function root(): ReactNode {
-  const page = readSitePage(location.search);
+  const page = readSitePage(location.search, newAddress === undefined ? "app" : "moved");
   switch (page) {
     case "credits":
       return <CreditsPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
     case "about":
       return <AboutPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
+    case "moved":
+      if (newAddress === undefined) break;
+      return (
+        <MovedPage
+          move={container.get(LAYOUT_MOVE)}
+          newAddress={newAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
+    case "arrivals":
+      if (formerAddress === undefined) break;
+      return (
+        <ArrivalsPage
+          move={container.get(LAYOUT_MOVE)}
+          formerAddress={formerAddress}
+          disclaimer={TRADEMARK_DISCLAIMER}
+        />
+      );
     case "app":
       break;
     default: {
@@ -126,6 +153,7 @@ function root(): ReactNode {
       camera={container.get(EDITOR_CAMERA)}
       scaleBar={container.get(SCALE_BAR)}
       trackHeights={container.get(PLAN_TRACK_HEIGHTS)}
+      builderColours={container.get(BUILDER_COLOURS)}
       plans={container.get(PLAN_SERVICE)}
       annotations={container.get(ANNOTATION_SERVICE)}
       notes={container.get(NOTE_EDIT_SESSION)}
@@ -134,6 +162,7 @@ function root(): ReactNode {
       sheets={container.get(PLAN_SHEET_SERVICE)}
       sheetSets={container.get(SHEET_SETS)}
       events={container.get(EVENT_DETAILS)}
+      underlay={container.get(UNDERLAY_SERVICE)}
       layoutSize={container.get(LAYOUT_SIZE)}
       bomService={container.get(BOM_SERVICE)}
       ownedParts={container.get(OWNED_PARTS)}

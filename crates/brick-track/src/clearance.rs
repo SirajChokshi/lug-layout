@@ -4,7 +4,7 @@ use brick_math::units::CHUNK_LDU;
 use rustc_hash::FxHashMap;
 
 use crate::polygon::{
-    boxes_overlap, edge_normals, outline_box, overlaps_outside, polygons_overlap, Polygon,
+    boxes_overlap, contains, edge_normals, outline_box, overlaps_outside, polygons_overlap, Polygon,
 };
 
 pub const NO_OBSTACLE: i32 = -1;
@@ -63,6 +63,7 @@ struct Scratch {
     generation: u32,
     placed: Vec<f64>,
     beyond: Vec<f64>,
+    shifted: Vec<f64>,
 }
 
 #[derive(Default)]
@@ -76,6 +77,24 @@ pub struct Clearance {
 }
 
 impl Clearance {
+    pub fn with_room() -> Self {
+        const ROOM: usize = 1 << 8;
+        Clearance {
+            points: Vec::with_capacity(ROOM * 8),
+            normals: Vec::with_capacity(ROOM * 8),
+            starts: Vec::with_capacity(ROOM),
+            boxes: Vec::with_capacity(ROOM),
+            cells: FxHashMap::default(),
+            scratch: RefCell::new(Scratch {
+                visit: Vec::with_capacity(ROOM),
+                generation: 0,
+                placed: Vec::with_capacity(ROOM),
+                beyond: Vec::with_capacity(ROOM),
+                shifted: Vec::with_capacity(ROOM),
+            }),
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.boxes.len()
     }
@@ -91,6 +110,23 @@ impl Clearance {
             points: &self.points[start..end],
             normals: &self.normals[start..end],
         }
+    }
+
+    pub fn add_shifted(
+        &mut self,
+        outline: &[f64],
+        x: f64,
+        z: f64,
+    ) -> Result<usize, ClearanceError> {
+        let mut shifted = std::mem::take(&mut self.scratch.borrow_mut().shifted);
+        shifted.clear();
+        for &[px, pz] in outline.as_chunks::<2>().0 {
+            shifted.push(x + px);
+            shifted.push(z + pz);
+        }
+        let added = self.add(&shifted);
+        self.scratch.borrow_mut().shifted = shifted;
+        added
     }
 
     pub fn add(&mut self, outline: &[f64]) -> Result<usize, ClearanceError> {
@@ -131,7 +167,16 @@ impl Clearance {
     }
 
     pub fn blocker(&self, placed: Placed<'_>, joined: [i32; 2]) -> Result<i32, ClearanceError> {
-        self.first_overlap(placed, self, joined, true)
+        self.blocker_except(placed, &joined, &[])
+    }
+
+    pub fn blocker_except(
+        &self,
+        placed: Placed<'_>,
+        joined: &[i32],
+        skipped: &[i32],
+    ) -> Result<i32, ClearanceError> {
+        self.first_overlap(placed, self, joined, skipped, true)
     }
 
     pub fn blocker_beside_joins(
@@ -140,14 +185,34 @@ impl Clearance {
         joined_in: &Clearance,
         joined: [i32; 2],
     ) -> Result<i32, ClearanceError> {
-        self.first_overlap(placed, joined_in, joined, false)
+        self.first_overlap(placed, joined_in, &joined, &[], false)
+    }
+
+    pub fn covering(&self, x: f64, z: f64, out: &mut Vec<i32>) -> Result<(), ClearanceError> {
+        out.clear();
+        let range = cell_range(&[x, z, x, z], 0.0, 0.0)?;
+        for cx in range.x0..=range.x1 {
+            for cz in range.z0..=range.z1 {
+                let Some(members) = self.cells.get(&(cx, cz)) else {
+                    continue;
+                };
+                for &member in members {
+                    let id = member as i32;
+                    if contains(self.outline(member as usize).points, x, z) && !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn first_overlap(
         &self,
         placed: Placed<'_>,
         joined_in: &Clearance,
-        joined: [i32; 2],
+        joined: &[i32],
+        skipped: &[i32],
         joined_here: bool,
     ) -> Result<i32, ClearanceError> {
         let Placed {
@@ -168,11 +233,10 @@ impl Clearance {
                 scratch.generation = 1;
             }
             let generation = scratch.generation;
-            if joined_here {
-                for id in joined {
-                    if id >= 0 && (id as usize) < self.boxes.len() {
-                        scratch.visit[id as usize] = generation;
-                    }
+            let here: &[i32] = if joined_here { joined } else { &[] };
+            for &id in here.iter().chain(skipped) {
+                if id >= 0 && (id as usize) < self.boxes.len() {
+                    scratch.visit[id as usize] = generation;
                 }
             }
             generation
@@ -214,17 +278,12 @@ impl Clearance {
         Ok(found)
     }
 
-    fn inside_joined(
-        &self,
-        placed_piece: Placed<'_>,
-        other: Polygon<'_>,
-        joined: [i32; 2],
-    ) -> bool {
+    fn inside_joined(&self, placed_piece: Placed<'_>, other: Polygon<'_>, joined: &[i32]) -> bool {
         let Placed { outline, x, z, .. } = placed_piece;
         let mut scratch = self.scratch.borrow_mut();
         let Scratch { placed, beyond, .. } = &mut *scratch;
         let mut is_placed = false;
-        for id in joined {
+        for &id in joined {
             if id < 0 || id as usize >= self.boxes.len() {
                 continue;
             }
@@ -320,6 +379,34 @@ mod tests {
             blocker_at(&clearance, 5.0, 5.0, [joined, inside]),
             NO_OBSTACLE
         );
+    }
+
+    #[test]
+    fn a_skipped_outline_lets_the_next_one_block() {
+        let mut clearance = Clearance::default();
+        clearance.add(&square(0.0, 0.0)).unwrap();
+        clearance.add(&square(5.0, 5.0)).unwrap();
+        let outline = square(0.0, 0.0);
+        let mut normals = Vec::new();
+        edge_normals(&outline, &mut normals);
+        let bounds = outline_box(&outline);
+        let placed = Placed {
+            outline: Polygon {
+                points: &outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 2.0,
+            z: 2.0,
+        };
+        let joined = [NO_OBSTACLE; 2];
+        assert_eq!(clearance.blocker_except(placed, &joined, &[]), Ok(0));
+        assert_eq!(clearance.blocker_except(placed, &joined, &[0]), Ok(1));
+        assert_eq!(
+            clearance.blocker_except(placed, &joined, &[0, 1]),
+            Ok(NO_OBSTACLE)
+        );
+        assert_eq!(clearance.blocker_except(placed, &joined, &[1]), Ok(0));
     }
 
     #[test]

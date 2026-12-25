@@ -10,6 +10,7 @@ export {
   OWNED_PARTS_REPOSITORY,
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
+  STORED_DATA,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
@@ -22,15 +23,29 @@ export type { IPersistenceRequests } from "./persistence-requests.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves } from "./world-saves.ts";
+export type {
+  BringProgress,
+  BroughtLayouts,
+  IStoredData,
+  StoredDatabase,
+  StoredDataSource,
+  StoredPage,
+  StoredPosition,
+  StoredSettings,
+} from "./stored-data.ts";
 export {
   contentSha256,
   IMPORT_DATABASE,
+  MOST_VERSIONS,
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
   WorldNotStored,
+  type ImportName,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,
+  type StoredName,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,

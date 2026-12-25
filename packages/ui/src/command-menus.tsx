@@ -12,7 +12,7 @@ import { shortcutText } from "./keys.tsx";
 import { Menu } from "./menu.tsx";
 
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
-  ["new-world", "open-world", "show-starters"],
+  ["new-world", "open-world", "world-versions", "show-starters"],
   [
     "import-model",
     "import-layout",
@@ -21,7 +21,7 @@ const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
     "add-to-world",
     "import-world",
   ],
-  ["export-world", "print-sheets", "save-picture", "save-picture-2x"],
+  ["export-world", "export-ldraw", "print-sheets", "save-picture", "save-picture-2x"],
 ];
 
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
