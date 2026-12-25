@@ -83,6 +83,7 @@ function aimOf(reachLdu: number, anchor: number): ConnectorAim {
     risePlates: Number.POSITIVE_INFINITY,
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
+    screen: null,
   };
 }
 
@@ -110,7 +111,7 @@ async function switchHeldBesideACurve(): Promise<Laid> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

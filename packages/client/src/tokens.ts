@@ -31,6 +31,7 @@ import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { RestFaces } from "./connect/rest-faces.ts";
 import type { BodyIndex } from "./connect/body-index.ts";
+import type { ILayoutMove } from "./move/layout-move.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -42,6 +43,7 @@ import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
 import type { ITrackWorld } from "./edit/track-world.ts";
 import type { IWorldSession } from "./edit/world-session.ts";
 import type { IEventDetails } from "./event/event-details.ts";
+import type { IUnderlayService } from "./underlay/underlay-service.ts";
 import type { ILayoutSize } from "./event/layout-size.ts";
 import type { ITableGround } from "./ground/table-ground.ts";
 import type { IImportWorkerPool, ImportWorkerFactory } from "./import/import-worker-pool.ts";
@@ -78,6 +80,7 @@ import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
+import type { IBuilderColours } from "./contributors/builder-colours.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
 import type { IShowcase } from "./showcase/showcase.ts";
 
@@ -103,7 +106,11 @@ export const SCALE_BAR: ServiceIdentifier<IScaleBar> = Symbol.for("brr.client.Sc
 export const PLAN_TRACK_HEIGHTS: ServiceIdentifier<IPlanTrackHeights> = Symbol.for(
   "brr.client.PlanTrackHeights",
 );
+export const BUILDER_COLOURS: ServiceIdentifier<IBuilderColours> = Symbol.for(
+  "brr.client.BuilderColours",
+);
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
+export const LAYOUT_MOVE: ServiceIdentifier<ILayoutMove> = Symbol.for("brr.client.LayoutMove");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
 export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
   "brr.client.CatalogSearch",
@@ -221,6 +228,9 @@ export const NEXT_TASK: ServiceIdentifier<NextTask> = Symbol.for("brr.client.Nex
 export const SHEET_SETS: ServiceIdentifier<ISheetSets> = Symbol.for("brr.client.SheetSets");
 export const EVENT_DETAILS: ServiceIdentifier<IEventDetails> =
   Symbol.for("brr.client.EventDetails");
+export const UNDERLAY_SERVICE: ServiceIdentifier<IUnderlayService> = Symbol.for(
+  "brr.client.UnderlayService",
+);
 export const LAYOUT_SIZE: ServiceIdentifier<ILayoutSize> = Symbol.for("brr.client.LayoutSize");
 export const CONTRIBUTOR_ROSTER: ServiceIdentifier<IContributorRoster> = Symbol.for(
   "brr.client.ContributorRoster",
