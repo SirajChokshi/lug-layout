@@ -444,6 +444,18 @@ describe("library part search", () => {
     expect(ids("bg brick")).toEqual([]);
   });
 
+  it("finds a part by its number without the letter that marks its version, ahead of longer numbers, and not by the number of its print", () => {
+    const jumpers: ReadonlyArray<Part> = [
+      { id: "37940", title: "Bracket", category: "Bracket", uses: 900, colors: [15] },
+      { id: "3794a", title: "Plate  1 x  2 Jumper", category: "Plate", uses: 10, colors: [15] },
+      { id: "3794b", title: "Plate  1 x  2 Jumper", category: "Plate", uses: 500, colors: [15] },
+      { id: "3794ap01", title: "Plate Printed", category: "Plate", uses: 700, colors: [15] },
+    ];
+    expect(ids("3794", NOTHING, jumpers)).toEqual(["3794b", "3794a", "3794ap01", "37940"]);
+    expect(ids("#3794", NOTHING, jumpers)).toEqual(["3794b", "3794a", "3794ap01", "37940"]);
+    expect(ids("3794a", NOTHING, jumpers)).toEqual(["3794a", "3794ap01"]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);
