@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import {
   Count,
   FiniteNumber,
@@ -224,15 +225,15 @@ export const EventRecordV2 = v.pipe(
     strictMessage,
   ),
   v.check((event) => Object.keys(event).length > 0, "is empty: leave it out instead"),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["startDate"], ["endDate"]],
       (event) => event.endDate === undefined || event.startDate !== undefined,
       "needs a start date",
     ),
-    ["endDate"],
+    "endDate",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["startDate"], ["endDate"]],
       (event) =>
@@ -241,7 +242,7 @@ export const EventRecordV2 = v.pipe(
         event.startDate <= event.endDate,
       "comes before the start date",
     ),
-    ["endDate"],
+    "endDate",
   ),
 );
 export type EventRecordV2 = v.InferOutput<typeof EventRecordV2>;
@@ -486,14 +487,14 @@ export const PlanFootprintV2 = v.pipe(
     },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["tables"], ["joinedTables"]],
       (footprint) =>
         pairsAmong(footprint.joinedTables, new Set(footprint.tables.map((t) => t.number))),
       UNLISTED_JOINED_TABLE,
     ),
-    ["joinedTables"],
+    "joinedTables",
   ),
 );
 
@@ -505,14 +506,14 @@ export const PlanRecordV2 = v.strictObject(
         { ...PlanFootprintV1.entries, ...PlanVenueEntries, ...PlanMarkEntries },
         strictMessage,
       ),
-      v.forward(
+      forwardedTo(
         v.partialCheck(
           [["tables"], ["joinedTables"]],
           (footprint) =>
             pairsAmong(footprint.joinedTables, tablePositions(footprint.tables.length)),
           UNLISTED_JOINED_TABLE,
         ),
-        ["joinedTables"],
+        "joinedTables",
       ),
     ),
   },
@@ -568,13 +569,13 @@ export const UnderlayRecordV2 = v.pipe(
     },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["from"], ["to"]],
       ({ from, to }) => from[0] !== to[0] || from[1] !== to[1],
       "is the same pixel as from: two points must differ to set a scale",
     ),
-    ["to"],
+    "to",
   ),
 );
 export type UnderlayRecordV2 = v.InferOutput<typeof UnderlayRecordV2>;

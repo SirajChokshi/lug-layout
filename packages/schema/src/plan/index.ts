@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { decode, type Decoded, type Issue } from "../decode/index.ts";
+import { decode, forwardedTo, type Decoded, type Issue } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   Count,
@@ -103,46 +103,46 @@ function writtenSince(
 
 export const PlanManifestV3 = v.pipe(
   PlanManifestFields,
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["schemaVersion"], ["event"]],
       (manifest) => writtenSince(manifest, manifest.event, EVENT_AND_SHEETS_SCHEMA),
       NEW_IN_EVENT_AND_SHEETS_SCHEMA,
     ),
-    ["event"],
+    "event",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["schemaVersion"], ["sheets"]],
       (manifest) => writtenSince(manifest, manifest.sheets, EVENT_AND_SHEETS_SCHEMA),
       NEW_IN_EVENT_AND_SHEETS_SCHEMA,
     ),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["sheets"], ["plan"]],
       (manifest) => tableAreasListed(manifest.sheets ?? [], manifest.plan.footprint.tables),
       SHEETS_OF_UNLISTED_TABLES,
     ),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["placements"], ["shards"]],
       (manifest) =>
         manifest.placements === manifest.shards.reduce((sum, entry) => sum + entry.placements, 0),
       "must equal the sum of the shards' placements",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["track"], ["shards"]],
       (manifest) => manifest.track === manifest.shards.reduce((sum, entry) => sum + entry.track, 0),
       "must equal the sum of the shards' track pieces",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type PlanManifestV3 = v.InferOutput<typeof PlanManifestV3>;
