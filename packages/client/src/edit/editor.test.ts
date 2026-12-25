@@ -24652,119 +24652,84 @@ const MY_PINNED_BRICK = "my-pinned-technic-brick.ldr";
 const MY_PINNED_BRICK_AT = 80;
 const OFF_THE_PINS_AXIS_LDU = 12;
 
-it("takes the table mate a stud along when a user's held 1 x 2 brick is aimed at the table beside a user's Technic brick so only the pin sticking out of its hole pokes into the held brick's side, rather than stacking on the Technic brick", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const pinned = await importUserFile(
-    editor,
-    MY_PINNED_BRICK,
-    usersBricks(MY_PINNED_BRICK, [
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
-      "1 0 0 -14 10 0 0 -1 0 1 0 1 0 0 2780.dat",
-    ]),
-  );
-  const brick = await importUserFile(
-    editor,
-    MY_BRICK,
-    usersBricks(MY_BRICK, ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
-  );
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(pinned, MY_PINNED_BRICK_AT, 0);
-  await chosen(editor, brick);
-  const hoverIn = (mode: PlacementMode) =>
-    aimedHover(
-      editor,
-      backend,
-      frame,
-      mode,
-      MY_PINNED_BRICK_AT - OFF_THE_PINS_AXIS_LDU,
-      -1.5 * STUD_LDU,
-    );
-  const preciseAtTheAim = await hoverIn("precise");
-  const hit = editor.snapshot().hover?.placement?.hit;
-
-  expect({
-    preciseAtTheAim,
-    overlap: hit && {
-      part: hit.part,
-      heldBottomLdu: hit.heldBottomLdu,
-      startsAboveTheHeldBottom: hit.placedBottomLdu > hit.heldBottomLdu,
-    },
-    assistAtTheAim: await hoverIn("assist"),
-  }).toEqual({
-    preciseAtTheAim: {
-      pose: { x: MY_PINNED_BRICK_AT - STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
-      accepted: false,
-      joints: 2,
-      hits: true,
-    },
+it.each([
+  {
+    name: "1 x 2 brick is aimed at the table beside a user's Technic brick so only the pin sticking out of its hole pokes into the held brick's side, rather than stacking on the Technic brick",
+    held: MY_BRICK,
+    heldBricks: ["1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3004.dat"],
+    plateALevelUp: false,
     overlap: { part: "ldraw:2780", heldBottomLdu: 0, startsAboveTheHeldBottom: true },
-    assistAtTheAim: {
-      pose: { x: MY_PINNED_BRICK_AT - 2 * STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
-      accepted: true,
-      joints: 2,
-      hits: false,
-    },
-  });
-}, 240_000);
-
-it("takes the table mate a stud along when a user's held brick on its own plate is aimed at the table beside a user's Technic brick so only its pin pokes into the held model, from just below the held brick's bottom, rather than rising to a user's plate a level up 2 studs away", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
-  const pinned = await importUserFile(
-    editor,
-    MY_PINNED_BRICK,
-    usersBricks(MY_PINNED_BRICK, [
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
-      "1 0 0 -14 10 0 0 -1 0 1 0 1 0 0 2780.dat",
-    ]),
-  );
-  const shelf = await importUserFile(
-    editor,
-    MY_PLATE,
-    usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
-  );
-  const stack = await importUserFile(
-    editor,
-    MY_STACK,
-    usersBricks(MY_STACK, [MY_STACKS_PLATE, MY_STACKS_BRICK]),
-  );
-  const place = placer(editor, backend);
-  await place(BASEPLATE, 0, 0);
-  await place(pinned, MY_PINNED_BRICK_AT, 0);
-  await place(shelf, MY_PINNED_BRICK_AT - STUD_LDU, -3 * STUD_LDU);
-  await chosen(editor, stack);
-  const hoverIn = (mode: PlacementMode) =>
-    aimedHover(
+  },
+  {
+    name: "brick on its own plate is aimed at the table beside a user's Technic brick so only its pin pokes into the held model, from just below the held brick's bottom, rather than rising to a user's plate a level up 2 studs away",
+    held: MY_STACK,
+    heldBricks: [MY_STACKS_PLATE, MY_STACKS_BRICK],
+    plateALevelUp: true,
+    overlap: expect.objectContaining({ part: "ldraw:2780" }),
+  },
+])(
+  "takes the table mate a stud along when a user's held $name",
+  async ({ held, heldBricks, plateALevelUp, overlap }) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const pinned = await importUserFile(
       editor,
-      backend,
-      frame,
-      mode,
-      MY_PINNED_BRICK_AT - OFF_THE_PINS_AXIS_LDU,
-      -1.5 * STUD_LDU,
+      MY_PINNED_BRICK,
+      usersBricks(MY_PINNED_BRICK, [
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+        "1 0 0 -14 10 0 0 -1 0 1 0 1 0 0 2780.dat",
+      ]),
     );
-  const preciseAtTheAim = await hoverIn("precise");
-  const hit = editor.snapshot().hover?.placement?.hit;
+    const shelf = plateALevelUp
+      ? await importUserFile(
+          editor,
+          MY_PLATE,
+          usersBricks(MY_PLATE, ["1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3023.dat"]),
+        )
+      : null;
+    const heldModel = await importUserFile(editor, held, usersBricks(held, heldBricks));
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(pinned, MY_PINNED_BRICK_AT, 0);
+    if (shelf !== null) await place(shelf, MY_PINNED_BRICK_AT - STUD_LDU, -3 * STUD_LDU);
+    await chosen(editor, heldModel);
+    const hoverIn = (mode: PlacementMode) =>
+      aimedHover(
+        editor,
+        backend,
+        frame,
+        mode,
+        MY_PINNED_BRICK_AT - OFF_THE_PINS_AXIS_LDU,
+        -1.5 * STUD_LDU,
+      );
+    const preciseAtTheAim = await hoverIn("precise");
+    const hit = editor.snapshot().hover?.placement?.hit;
 
-  expect({
-    preciseAtTheAim,
-    overlap: hit?.part,
-    assistAtTheAim: await hoverIn("assist"),
-  }).toEqual({
-    preciseAtTheAim: {
-      pose: { x: MY_PINNED_BRICK_AT - STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
-      accepted: false,
-      joints: 2,
-      hits: true,
-    },
-    overlap: "ldraw:2780",
-    assistAtTheAim: {
-      pose: { x: MY_PINNED_BRICK_AT - 2 * STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
-      accepted: true,
-      joints: 2,
-      hits: false,
-    },
-  });
-}, 240_000);
+    expect({
+      preciseAtTheAim,
+      overlap: hit && {
+        part: hit.part,
+        heldBottomLdu: hit.heldBottomLdu,
+        startsAboveTheHeldBottom: hit.placedBottomLdu > hit.heldBottomLdu,
+      },
+      assistAtTheAim: await hoverIn("assist"),
+    }).toEqual({
+      preciseAtTheAim: {
+        pose: { x: MY_PINNED_BRICK_AT - STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+        accepted: false,
+        joints: 2,
+        hits: true,
+      },
+      overlap,
+      assistAtTheAim: {
+        pose: { x: MY_PINNED_BRICK_AT - 2 * STUD_LDU, z: -STUD_LDU, yPlates: 0, rot: 0 },
+        accepted: true,
+        joints: 2,
+        hits: false,
+      },
+    });
+  },
+  240_000,
+);
 
 it("offers no seam move that would pull a pinned model's pins out: my MILS corner across a seam gets its move alone, none while my own module is pinned to it, and the move again once that module is lifted", async () => {
   const { editor, backend, container, frame } = await startMilsEditor();
