@@ -2406,6 +2406,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-fraction-yard.mpd` | `bench.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fuel-pump.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-goods-shed.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-halt-with-switch.ldr` | `` | Brick Railroad tests, a user's own 9V halt line holding a switch and a crossing, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-hose-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-curved-hose.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
 | `packages/import/test-data/my-hose-yard.mpd` | `my-cable.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Synthetic LDCad path model built from official LDraw parts |
@@ -2421,6 +2422,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-off-grid-siding.ldr` | `` | Brick Railroad tests, a user's own 9V siding turned off the stud grid, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2480,6 +2482,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-bush-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-bush.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-club-oval.ldr` | `` | lug-layout e2e | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `my-cv-joint-female.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt | 2024-08-26 [OrionP] Official Update 2024-07; 2025-12-14 [MagFors] Shaped axleend; 2026-04-27 [OrionP] Official Update 2026-04 |
 | `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt | 2020-09-05 [PTadmin] Official Update 2020-02 |

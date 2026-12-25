@@ -382,6 +382,7 @@ import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
   blueprintId,
+  replacedKindsOf,
   trackToolId,
 } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
@@ -16446,7 +16447,7 @@ it("names my own wagons standing on the piece a Smart stroke would replace, stop
   expect({ held, block: editor.snapshot().track?.lastBlock }).toEqual({
     held: {
       detail:
-        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace · move it off to unlock this track",
+        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace · move it off to unlock this track; takes 8 × 33 studs",
       outlined: 2,
     },
     block: {
@@ -16503,7 +16504,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   });
 }, 120_000);
 
-it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr stops short without cutting into it", async () => {
+it("with Smart track on, a stroke from one laid line to a parallel one composes a crossover of two switches as one undo step, and a stroke ending on the track of a user's own layout imported from their .ldr joins it exactly at an open end without cutting into it", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
     bound
@@ -16534,6 +16535,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
   const before = laidRefs(editor).length;
+  const yardEnds = editor.dump().trackEnds.filter((end) => end.zLdu < -1600);
   dragTrack(
     editor,
     backend,
@@ -16541,6 +16543,12 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
     [west.xLdu + 60 * STUD, west.zLdu + 8],
   );
   const ontoYard = { laid: laidRefs(editor), track: editor.snapshot().track };
+  const endsAfter = editor.dump().trackEnds;
+  const yardStillOpen = yardEnds.filter((end) =>
+    endsAfter.some(
+      (now) => now.xLdu === end.xLdu && now.zLdu === end.zLdu && now.heading === end.heading,
+    ),
+  );
 
   expect(lines.laidTrack).toHaveLength(16);
   expect(crossover.refs.filter((ref) => SWITCHES.has(ref))).toHaveLength(2);
@@ -16553,11 +16561,9 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(undone).toEqual(lines);
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
-  expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({
-    lastBlock: { code: TRACK_REASON.crossesPiece },
-    lastNoFit: null,
-  });
+  expect(ontoYard.laid.length).toBeGreaterThan(before);
+  expect(ontoYard.track).toMatchObject({ lastBlock: null, lastNoFit: null });
+  expect(yardStillOpen.length).toBeLessThan(yardEnds.length);
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -16593,11 +16599,8 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const after = editor.snapshot().track;
   const laid = laidRefs(editor);
 
-  expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({
-    lastBlock: { code: TRACK_REASON.crossesPiece },
-    lastNoFit: null,
-  });
+  expect(acrossYard.laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(acrossYard.track).toMatchObject({ lastBlock: null, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -16606,7 +16609,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
 }, 240_000);
 
 const SMART_OFF_REFUSAL =
-  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)$/u;
+  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)(?:; takes \d+ × \d+ studs)?$/u;
 
 function strokeHints(
   editor: IEditor,
@@ -16716,7 +16719,7 @@ it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart trac
   ]);
 }, 120_000);
 
-it("with Smart track on, names the user's own .ldr whose track, placed as a model, stops a stroke across or pressed on it, and with it off names neither the file nor Smart track", async () => {
+it("with Smart track on, lays a crossing or a switch joined exactly to the track of a user's own .ldr placed as a model, names that file only when nothing joins exactly, and with it off names neither the file nor Smart track", async () => {
   const store = new MemorySmartTrackStore(true);
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(SMART_TRACK_STORE).toConstantValue(store);
@@ -16732,9 +16735,9 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
   await placer(editor, backend)(yard, 0, 0);
-  const west = editor
-    .dump()
-    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+  const modelEnds = editor.dump().trackEnds;
+  const west = modelEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
     .toSorted((a, b) => b.zLdu - a.zLdu)[0];
   if (!west) throw new Error("the user's yard has no open end facing west");
   editor.chooseItem(TRACK_ITEM_ID);
@@ -16743,6 +16746,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     [west.xLdu + 40 * STUD, west.zLdu + 24 * STUD],
   ] as const;
   const across = strokeHints(editor, backend, ...crossing);
+  const crossed = editor.dump();
   editor.undo(0);
   const pressed = strokeHints(
     editor,
@@ -16750,20 +16754,94 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     [west.xLdu + 40 * STUD, west.zLdu],
     [west.xLdu + 60 * STUD, west.zLdu - 20 * STUD],
   );
+  const branched = editor.dump();
+  editor.undo(0);
   editor.setSmartTrack(false);
   const off = strokeHints(editor, backend, ...crossing);
-  const named = /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it$/u;
+  const named =
+    /; this track is part of my-twin-line-yard\.ldr, so Smart track won't cut it(?:; takes \d+ × \d+ studs)?$/u;
+  const modelOpen = (ends: typeof modelEnds) =>
+    modelEnds.filter((end) =>
+      ends.some(
+        (now) => now.xLdu === end.xLdu && now.zLdu === end.zLdu && now.heading === end.heading,
+      ),
+    ).length;
 
-  expect(across).toEqual({
-    during: expect.stringMatching(named),
-    released: expect.stringMatching(named),
-  });
-  expect(pressed.during).toMatch(named);
+  expect(across.during ?? "").not.toMatch(named);
+  expect(crossed.laidTrack.filter(({ ref }) => ref === "ldraw:32087")).toHaveLength(1);
+  expect(modelOpen(crossed.trackEnds)).toBe(modelEnds.length - 1);
+  expect(pressed.during ?? "").not.toMatch(named);
+  expect(
+    branched.laidTrack.filter(({ ref }) => ref === "ldraw:75541-f1" || ref === "ldraw:75542-f1"),
+  ).toHaveLength(1);
+  expect(modelOpen(branched.trackEnds)).toBe(modelEnds.length - 1);
   expect(off).toEqual({
     during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
     released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
   });
   expect(off.released).toContain("crosses the Train Track 9V Straight laid there");
+}, 240_000);
+
+const USERS_HALT = new URL("../../../import/test-data/my-halt-with-switch.ldr", import.meta.url);
+
+it("with Smart track on, branches from and crosses a user's own halt line that holds a switch and a crossing, joining it exactly without moving it", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const place = placer(editor, backend);
+  for (const x of [-1440, -480, 480, 1440]) {
+    for (const z of [-1440, -480, 480, 1440]) await place(BASEPLATE, x, z);
+  }
+  const halt = await importUserFile(editor, "my-halt-with-switch.ldr", await readFile(USERS_HALT));
+  editor.setPlacementMode("precise");
+  await place(halt, 0, 0);
+  const haltEnds = editor.dump().trackEnds;
+  const placements = editor.dump().placements.x.length;
+  const switchLine = haltEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  const crossingLine = haltEnds
+    .filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => a.zLdu - b.zLdu)[0];
+  if (!switchLine || !crossingLine) throw new Error("the user's halt has no open ends facing west");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stillOpen = () => {
+    const now = editor.dump().trackEnds;
+    return haltEnds.filter((end) =>
+      now.some((at) => at.xLdu === end.xLdu && at.zLdu === end.zLdu && at.heading === end.heading),
+    ).length;
+  };
+  dragTrack(
+    editor,
+    backend,
+    [switchLine.xLdu + 13 * STUD, switchLine.zLdu],
+    [switchLine.xLdu + 73 * STUD, switchLine.zLdu + 33 * STUD],
+  );
+  const branched = laidRefs(editor);
+  const branchOpen = stillOpen();
+  editor.undo(0);
+  dragTrack(
+    editor,
+    backend,
+    [crossingLine.xLdu + 58 * STUD, crossingLine.zLdu + 20 * STUD],
+    [crossingLine.xLdu + 58 * STUD, crossingLine.zLdu - 30 * STUD],
+  );
+  const crossed = laidRefs(editor);
+  const crossOpen = stillOpen();
+
+  expect(branched.length).toBeGreaterThan(0);
+  expect(branchOpen).toBe(haltEnds.length - 1);
+  expect(crossed).toContain(NINE_VOLT_CROSSING);
+  expect(crossOpen).toBeLessThan(haltEnds.length);
+  expect(editor.dump().placements.x.length).toBe(placements);
 }, 240_000);
 
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
@@ -16846,7 +16924,7 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
   expect({ crossing, branch }).toEqual({
     crossing: {
       title: "Laying crossing 32087 and 4 straights",
-      detail: `replaces 1 straight; ${crossingInSixWide}`,
+      detail: `replaces 1 straight; ${crossingInSixWide}; takes 17 × 81 studs`,
       released: { title: "Laid", detail: crossingInSixWide },
       lifted: [liftedStraight],
       added: new Map([
@@ -16857,7 +16935,7 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     },
     branch: {
       title: "Laying switch 75541, 1 straight and 2 curves",
-      detail: `replaces 2 straights; ${switchInSixWide}`,
+      detail: `replaces 2 straights; ${switchInSixWide}; takes 75 × 44 studs`,
       released: { title: "Laid", detail: switchInSixWide },
       lifted: [liftedStraight, liftedStraight],
       added: new Map([
@@ -27187,7 +27265,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       {
         held: expect.stringMatching(
           new RegExp(
-            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)}$`,
+            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends · ${literally(MY_MILS_CORNER)} · takes \\d+ × \\d+ studs and fits on the .*$`,
             "u",
           ),
         ),
@@ -27196,7 +27274,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends · its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower · takes 33 × 8 studs and fits on the tables (160 × 128 studs together)",
         placed: 2,
         moves: [none],
       },
@@ -32543,6 +32621,7 @@ it.each([
     centre: [160, 80],
     offCentre: [30, 20],
     pastTheField: [1080, 250],
+    besidePlaced: 8,
   },
   {
     file: "my-brick-pair.ldr",
@@ -32551,10 +32630,11 @@ it.each([
     centre: [160, 40],
     offCentre: [30, 10],
     pastTheField: [1080, 130],
+    besidePlaced: 4,
   },
 ] as const)(
-  "a fill pressed on a laid tile of a user's own $file, at its centre or off it, and dragged past the field continues that tile's lattice at its own height, counting the field's tiles already there and stacking none on them",
-  async ({ file, parts, pitch, centre, offCentre, pastTheField }) => {
+  "a fill of a user's own $file pressed on a laid tile at its centre or off it, or beside the field off its lattice, and dragged past the field continues the field's lattice at its own height, counting the field's tiles already there and stacking none on them",
+  async ({ file, parts, pitch, centre, offCentre, pastTheField, besidePlaced }) => {
     const { editor, backend, catalog } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -32593,6 +32673,7 @@ it.each([
       field,
       centre: fillAgain(centre),
       offCentre: fillAgain(offCentre),
+      besideOffItsLattice: fillAgain([3 * pitch[0] + 70, pitch[1] + 50]),
     }).toEqual({
       field: [0, 1, 2].flatMap((row) =>
         [0, 1, 2].map((column) => [column * pitch[0], row * pitch[1], 0]),
@@ -32615,7 +32696,71 @@ it.each([
         offTheFieldLattice: 0,
         fieldAfterUndo: 9,
       },
+      besideOffItsLattice: {
+        placed: besidePlaced,
+        alreadyThere: 0,
+        refused: 0,
+        tiles: 9 + besidePlaced,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
     });
+  },
+  120_000,
+);
+
+it.each(["assist", "precise"] as const)(
+  "a fill of a user's own brick pair in %s mode, aimed a stud over the edge of a user's own patio, butts against the patio and keeps its rows",
+  async (mode) => {
+    const { editor, backend, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      },
+    );
+    const patioFile = "my-patio.ldr";
+    const patio = await importUserFile(
+      editor,
+      patioFile,
+      usersBricks(patioFile, [
+        "1 72 -40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+        "1 72 40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+      ]),
+    );
+    const pairFile = "my-brick-pair.ldr";
+    const pair = await importUserFile(
+      editor,
+      pairFile,
+      usersBricks(pairFile, [
+        "1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    const patioRef = catalog.itemRefId(patio) ?? -1;
+    const pairRef = catalog.itemRefId(pair) ?? -1;
+    editor.setPlacementMode(mode);
+    await placer(editor, backend)(patio, 0, 0);
+    const [laid] = placedPoses(editor, patioRef);
+    await chosen(editor, pair);
+    dragFill(editor, backend, [140, 20], [500, 140]);
+    const lastFill = editor.snapshot().lastFill;
+    const filled = placedPoses(editor, pairRef);
+
+    expect({
+      laid,
+      first: filled[0],
+      offThePatiosRows: filled.filter(([x, z]) => (x - 160) % 160 !== 0 || (z + 20) % 40 !== 0)
+        .length,
+      refused: lastFill?.refused,
+    }).toEqual({ laid: [0, 0, 0], first: [160, 20, 0], offThePatiosRows: 0, refused: 0 });
+    expect(filled.length).toBeGreaterThan(1);
   },
   120_000,
 );
@@ -33497,7 +33642,7 @@ function outwardFrom(
   return [end.xLdu + reach * Math.cos(radians), end.zLdu + reach * Math.sin(radians)] as const;
 }
 
-it("lets a run start from or close onto the open end of a user's track model and stops one short at its track", async () => {
+it("lets a run start from or close onto the open end of a user's track model and crosses its track with a crossing joined exactly to it", async () => {
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
     USER_TRACK,
   ]);
@@ -33527,7 +33672,9 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(stillOpen).not.toContainEqual(
     expect.objectContaining({ xLdu: onto.xLdu, zLdu: onto.zLdu }),
   );
-  expect(crossing.lastBlock).toMatchObject({ code: TRACK_REASON.crossesPiece });
+  expect(crossing.lastBlock).toBeNull();
+  expect(crossing.pieces).toBeGreaterThan(closed.pieces + 1);
+  expect(editor.dump().laidTrack.map(({ ref }) => ref)).toContain("ldraw:32087");
 }, 120_000);
 
 describe("laid track and a held model's own track in one track network, on the layout module's track network", () => {
@@ -35597,7 +35744,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   editor.renameTrain(0, "Santa Fe", 0);
   const underTrain = holdAndClick(editor, backend, RIGHT_SWITCH, at.apart);
 
-  expect(hud.detail).toBe("replaces 2 pieces · 1 end open");
+  expect(hud.detail).toBe("replaces 2 straights · 1 end open; takes 35 × 21 studs");
   expect(dropped).toEqual({
     pieces: laid.length - 1,
     ends: ends.length + 1,
@@ -37326,8 +37473,8 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
 
   expect(keys).toEqual({ longer: true, extend: false });
   expect({ shorter, longer, onEnd, onGround }).toEqual({
-    shorter: "replaces 8 pieces",
-    longer: "replaces 9 pieces",
+    shorter: "replaces 8 straights",
+    longer: "replaces 9 straights",
     onEnd: "attaches exactly",
     onGround: null,
   });
@@ -37517,7 +37664,7 @@ it("turns a passing siding or a switch held over a user's own track end for end 
   if (!held || !otherHand) throw new Error("the held switch laid nothing");
 
   expect(new Set([sidingAsHeld, sidingTurned, sidingMirrored].map((laid) => laid.detail))).toEqual(
-    new Set(["replaces 8 pieces"]),
+    new Set(["replaces 8 straights"]),
   );
   expect(sidingAsHeld.side).not.toBe(0);
   expect({
@@ -37592,8 +37739,10 @@ it("drops a yard ladder into a run laid off a user's own track file as one undo 
   const mirrored = dropped("mirror");
   const [spacing = 0] = held.across;
 
-  expect(held.title).toMatch(/^Holding Yard ladder · 3 sidings · \d+ studs long$/u);
-  expect(held.detail).toBe("replaces 2 pieces · 3 ends open");
+  expect(held.title).toMatch(
+    /^Holding Yard ladder · 3 sidings · \d+ studs long · \d+ × \d+ studs$/u,
+  );
+  expect(held.detail).toBe("replaces 2 straights · 3 ends open");
   expect(held.undo).toMatch(/^lay \d+ pieces in place of 2$/u);
   expect(Math.abs(spacing) % STUD).toBe(0);
   expect(spacing).not.toBe(0);
@@ -37682,8 +37831,8 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   editor.undo(0);
 
   expect({ title, detail }).toEqual({
-    title: "Holding Crossover, tracks 32 studs apart · 96 studs long",
-    detail: "replaces 4 pieces",
+    title: "Holding Crossover, tracks 32 studs apart · 96 studs long · 97 × 40 studs",
+    detail: "replaces 4 straights",
   });
   expect(crossed).toEqual({
     laid: runs.laid,
@@ -37691,6 +37840,64 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
     undo: "lay 4 pieces in place of 4",
   });
   expect(laidState(editor)).toMatchObject({ laid: runs.laid, ends: runs.ends });
+}, 120_000);
+
+it("cuts a passing siding into a closed loop that runs through a user's own track file with two switches, names and outlines the straights it replaces, keeps the user's file whole and closes the loop again as one undo step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-platform-run.ldr",
+    userRoadFile("my-platform-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const modelPlaced = editor.dump().placements.refId.length;
+  const east = editor.dump().trackEnds.find((end) => end.heading === 0);
+  if (!east) throw new Error("the user's platform run has no open end facing east");
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(east.xLdu, east.zLdu);
+  editor.pointerMove(0, 0);
+  const turns: ReadonlyArray<ExtensionTurn> = [
+    ...Array<ExtensionTurn>(BLUEPRINT_RUN_STRAIGHTS).fill("straight"),
+    ...Array<ExtensionTurn>(HALF_TURN_CURVES).fill("left"),
+    ...Array<ExtensionTurn>(BLUEPRINT_RUN_STRAIGHTS + 2).fill("straight"),
+    ...Array<ExtensionTurn>(HALF_TURN_CURVES / 2).fill("left"),
+  ];
+  for (const turn of turns) editor.extendTrack(turn, 0);
+  editor.extendTrack(null, 0);
+  const loop = laidState(editor);
+  const before = editor.dump().laidTrack;
+  const farSide = before.filter((piece) => piece.ref === TRACK_SYSTEM && piece.heading === 8);
+  const farZ = farSide.map((piece) => Number(piece.position[4]) * STUD_LDU);
+  const farX = farSide
+    .map((piece) => Number(piece.position[0]) * STUD_LDU)
+    .toSorted((a, b) => a - b);
+  const onFar: PlanPoint = [farX[Math.floor(farX.length / 2)] ?? 0, farZ[0] ?? 0];
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const overModel = heldDetail(editor, backend, [east.xLdu - ONE_STRAIGHT_LDU / 2, east.zLdu]);
+  const modelOutline = backend.ghostReplacedOutline.length;
+  const detail = heldDetail(editor, backend, onFar);
+  const heldView = editor.snapshot().track?.held;
+  const replaced = heldView ? replacedKindsOf(heldView) : undefined;
+  const outlined = backend.ghostReplacedOutline;
+  editor.click(0, 0, 0);
+  const cut = laidState(editor);
+  const switches = editor
+    .dump()
+    .laidTrack.filter((piece) => /^ldraw:7554[12]-/u.test(piece.ref)).length;
+  const modelAfter = editor.dump().placements.refId.length;
+  editor.undo(0);
+
+  expect(loop.ends).toBe(0);
+  expect(overModel ?? "").not.toContain("replaces");
+  expect(modelOutline).toBe(0);
+  expect(detail).toBe("replaces 8 straights");
+  expect(replaced).toEqual([{ kind: "straight", count: 8 }]);
+  expect(outlined.length).toBeGreaterThan(0);
+  expect(outlined.length % 4).toBe(0);
+  expect(switches).toBe(2);
+  expect(cut).toEqual({ laid: loop.laid + 2, ends: 0, undo: "lay 10 pieces in place of 8" });
+  expect(modelAfter).toBe(modelPlaced);
+  expect(editor.dump().laidTrack).toEqual(before);
 }, 120_000);
 
 const LINES_APART_LDU = 640;
@@ -37750,7 +37957,7 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
   const outOfStepCrossover = heldDetail(outOfStep.editor, outOfStep.backend, outOfStep.between);
 
   expect({ crossover, undo }).toEqual({
-    crossover: "replaces 4 pieces",
+    crossover: "replaces 4 straights",
     undo: "lay 4 pieces in place of 4",
   });
   expect(outOfStepCrossover).toMatch(
@@ -37780,9 +37987,9 @@ it("refuses a crossover held on a run drawn off a user's own double-track file w
       "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
     opened: 0,
   });
-  expect(meeting).toBe("replaces 2 pieces · 1 end open");
+  expect(meeting).toBe("replaces 2 straights · 1 end open");
   expect({ offset, laid: laidState(short.editor) }).toEqual({
-    offset: "replaces 4 pieces",
+    offset: "replaces 4 straights",
     laid: { laid: shortBefore.laid, ends: shortBefore.ends, undo: "lay 4 pieces in place of 4" },
   });
 }, 120_000);
@@ -37861,7 +38068,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
 
   expect(offPlan).toEqual({
     title: `Laying ${STROKE_STRAIGHTS} pieces`,
-    detail: null,
+    detail: expect.stringMatching(/^takes \d+ × \d+ studs$/u),
     marked: 0,
     laid: STROKE_STRAIGHTS,
   });
@@ -37869,22 +38076,29 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect({ title, laid }).toEqual({ title: offPlan.title, laid: offPlan.laid });
   expect(marked).toBeGreaterThan(0);
   expect(marked).toBeLessThan(laid);
-  expect(detail).toBe(`${marked} pieces would overhang the tables`);
+  expect(detail).toMatch(/^\d+ pieces would overhang the tables; takes \d+ × \d+ studs and /u);
+  expect(detail).toContain(`${marked} pieces would overhang the tables`);
   expect(listedAfterDrag).toHaveLength(marked);
   expect(OUT_OF_THE_ROOM[1]).toBeGreaterThan(roomFront);
   expect(leftTheRoom.marked).toBeGreaterThan(0);
   expect(leftTheRoom.marked).toBeLessThan(leftTheRoom.laid);
-  expect(leftTheRoom.detail).toBe(`${leftTheRoom.marked} pieces would overhang the tables`);
+  expect(leftTheRoom.detail).toContain(
+    `${leftTheRoom.marked} pieces would overhang the tables; takes `,
+  );
   expect(listedLeavingTheRoom).toHaveLength(leftTheRoom.marked);
   expect({ nextPiece, held }).toEqual({
     nextPiece: {
       title: "Next piece: straight",
-      detail: "1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
       marked: 1,
     },
     held: {
       title: expect.stringMatching(/^Holding /u),
-      detail: "attaches exactly; 1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^attaches exactly; 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
       marked: 1,
     },
   });
@@ -37899,13 +38113,74 @@ it("warns while track is drawn on from a user's own track file, extended or held
   }).toEqual({
     stopping: {
       title: "Laying 1 piece",
-      detail:
-        "stops short: crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece would overhang the tables",
+      detail: expect.stringMatching(
+        /^stops short: crosses the Train Track 9V Straight laid there; Smart track is off \(S\); 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+      ),
     },
     stopTitle: "Stopped short",
     stopDetail:
       "crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece overhangs the tables",
     listedByStop: 1,
+  });
+}, 120_000);
+
+const SMALL_TABLE: LduRect = { minX: -1280, minZ: -960, maxX: 1280, maxZ: 960 };
+const MY_CLUB_OVAL = new URL(
+  "../../../../packages/test-fixtures/user-files/my-club-oval.ldr",
+  import.meta.url,
+);
+
+it("says before laying whether the track a builder holds or draws fits the table: a double oval too big for it, an oval that fits in its middle and runs off at its edge, a siding's whole footprint, a drawn run's footprint, and a user's own oval file", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(SMALL_TABLE);
+  const heldAt = (item: string, at: PlanPoint) => {
+    editor.chooseItem(item);
+    const detail = heldDetail(editor, backend, at);
+    return { title: toolHints(editor.snapshot()).title, detail };
+  };
+  const doubleOval = heldAt(blueprintId("double-oval", TRACK_SYSTEM), [0, 0]);
+  const ovalMiddle = heldAt(blueprintId("oval", TRACK_SYSTEM), [0, 0]);
+  const ovalEdge = heldAt(blueprintId("oval", TRACK_SYSTEM), [1100, 0]);
+  const siding = heldAt(blueprintId("passing-siding", TRACK_SYSTEM), [0, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  let drawn: string | null = null;
+  trackDrawer(editor, backend)([-400, 0], [1600, 0], () => {
+    drawn = toolHints(editor.snapshot()).detail;
+  });
+  editor.undo(0);
+  const file = await importUserFile(editor, "my-club-oval.ldr", await readFile(MY_CLUB_OVAL));
+  await chosen(editor, file);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const model = placementFeedback(editor.snapshot())?.lines.map((line) => line.text) ?? [];
+
+  expect({ doubleOval, ovalMiddle, ovalEdge, siding, drawn, model }).toEqual({
+    doubleOval: {
+      title:
+        "Holding Double oval · inner 6 straights a side · lines 32 studs apart · 248 × 152 studs",
+      detail: expect.stringMatching(
+        /^\d+ pieces would overhang the tables; too big for the 128 × 96-stud table$/u,
+      ),
+    },
+    ovalMiddle: {
+      title: "Holding Oval · 2 straights a side · 120 × 88 studs",
+      detail: "fits on the 128 × 96-stud table",
+    },
+    ovalEdge: {
+      title: "Holding Oval · 2 straights a side · 120 × 88 studs",
+      detail: expect.stringMatching(
+        /^\d+ pieces would overhang the tables; fits on the 128 × 96-stud table if you move it in$/u,
+      ),
+    },
+    siding: {
+      title: expect.stringMatching(/^Holding Passing siding · \d+ studs long · \d+ × \d+ studs$/u),
+      detail: expect.stringMatching(/the 128 × 96-stud table/u),
+    },
+    drawn: expect.stringMatching(
+      /^\d+ pieces? would overhang the tables; takes \d+ × \d+ studs and fits on the 128 × 96-stud table if you move it in$/u,
+    ),
+    model: expect.arrayContaining(["takes 216 × 88 studs, too big for the 128 × 96-stud table"]),
   });
 }, 120_000);
 
@@ -37958,12 +38233,17 @@ it("warns while track is drawn on from a user's own track file, or a switch is h
   editor.click(0, 0, 0);
 
   expect({ drawing, acrossAfterDrawing }).toEqual({
-    drawing: "1 piece would cross a seam",
+    drawing:
+      "1 piece would cross a seam; takes 129 × 8 studs and fits on the tables (208 × 64 studs together)",
     acrossAfterDrawing: [expect.stringMatching(/^Train Track 9V Straight #/u)],
   });
   expect({ clearOfSeam, onSeam }).toEqual({
-    clearOfSeam: "replaces 2 pieces · 1 end open",
-    onSeam: "replaces 2 pieces · 1 end open; 1 piece would cross a seam",
+    clearOfSeam: expect.stringMatching(
+      /^replaces 2 straights · 1 end open; takes \d+ × \d+ studs and fits on the tables/u,
+    ),
+    onSeam: expect.stringMatching(
+      /^replaces 2 straights · 1 end open; 1 piece would cross a seam; takes \d+ × \d+ studs and fits on the tables/u,
+    ),
   });
   expect(acrossTheSeam()).toEqual([expect.stringMatching(/^Train Track 9V Switch Right /u)]);
 }, 120_000);
@@ -37988,8 +38268,9 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
-    detail:
-      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
+    detail: expect.stringMatching(
+      /^replaces 1 straight; 9V Crossing 32087 in a 9V run \(rails 7 vs 6.25 LDU wide\); 1 piece would overhang the tables; 3 pieces would cross a seam; takes 17 × 65 studs, too big for the tables \(208 × 64 studs together\)$/u,
+    ),
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
@@ -38084,13 +38365,15 @@ it("tells a track warning that still lays from a refusal: a straight held over a
 
   expect(overTheEdge).toMatchObject({
     tone: "caution",
-    detail: "attaches exactly; 1 piece would overhang the tables",
+    detail: expect.stringMatching(
+      /^attaches exactly; 1 piece would overhang the tables; takes \d+ × \d+ studs and /u,
+    ),
     ghost: "warns",
     marks: [GHOST_PART_WARNED],
   });
   expect(clear).toMatchObject({
     tone: "place",
-    detail: null,
+    detail: expect.stringMatching(/^takes \d+ × \d+ studs and fits on the /u),
     ghost: null,
     marks: [GHOST_PART_PLAIN],
   });
@@ -38371,7 +38654,7 @@ function straightSides(editor: IEditor): ReadonlyArray<readonly [number, PlanPoi
     .map(([z, xs]) => [z, [(xs.reduce((sum, x) => sum + x, 0) / xs.length) * STUD, z * STUD]]);
 }
 
-it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding is too long for the inner loop until ',' shortens it; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
+it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding shortens itself to fit the inner loop; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
   const { editor, backend, container, catalog } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
@@ -38424,7 +38707,7 @@ it("lays the default double oval on a user's own table of baseplates as one undo
   const onTheCrossover = heldDetail(editor, backend, innerNear);
   editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
   const sidingOnInner = heldDetail(editor, backend, innerFar);
-  const refusedGhost = ghostCodes();
+  const fittedGhost = ghostCodes();
   for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
     runEditorAction(editor, camera, "previous-track-choice", 0);
   }
@@ -38453,7 +38736,7 @@ it("lays the default double oval on a user's own table of baseplates as one undo
     sides: 4,
   });
   expect({ crossing, crossingGhost, onTheCrossover }).toEqual({
-    crossing: "replaces 4 pieces",
+    crossing: "replaces 4 straights",
     crossingGhost: { fitting: 4, lifted: 4 },
     onTheCrossover: "move off it to lay another",
   });
@@ -38463,12 +38746,11 @@ it("lays the default double oval on a user's own table of baseplates as one undo
     lastCommit: "joined",
     undoLabel: "lay 4 pieces in place of 4",
   });
-  expect({ sidingOnInner, refusedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
-    sidingOnInner:
-      "too long for this straight: it's 96 studs and this passing siding spans 128; press , for a shorter one",
-    refusedGhost: { fitting: 0, lifted: 0 },
-    shortSidingOnInner: "replaces 6 pieces",
-    sidingOnOuter: "replaces 8 pieces",
+  expect({ sidingOnInner, fittedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
+    sidingOnInner: "replaces 6 straights",
+    fittedGhost: { fitting: 6, lifted: 6 },
+    shortSidingOnInner: "replaces 6 straights",
+    sidingOnOuter: "replaces 8 straights",
   });
   expect(sided).toMatchObject({
     openEnds: 0,
@@ -38576,7 +38858,7 @@ it("names only what was laid as laid: '.' over a double oval just laid on a user
   });
 }, 120_000);
 
-const SPAN_IN_LABEL = /· (\d+) studs long$/u;
+const SPAN_IN_LABEL = /· (\d+) studs long/u;
 const SPAN_IN_REASON = /that spans (\d+)$/u;
 const RAMP_PLATES_A_STEP = 2;
 const RAMP_TOP_PLATES = 8;
@@ -38722,8 +39004,8 @@ it("offers a siding held over an oval near the edge of a user's own baseplates i
   holdShortSiding();
   const onGround = heldDetail(editor, backend, [groundTop[0], groundTop[1] - OUTER_HALF_LDU]);
 
-  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 pieces", sidingOnYard: true });
-  expect(turned.detail).toMatch(/^replaces 6 pieces; \d+ /u);
+  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 straights", sidingOnYard: true });
+  expect(turned.detail).toMatch(/^replaces 6 straights; \d+ /u);
   expect(turned.detail).toMatch(HANGS_OFF);
   expect(turned.hints[0]?.text).toBe("lay it");
   expect({ turnedOnYard, turnedUndo }).toEqual({
@@ -38735,7 +39017,7 @@ it("offers a siding held over an oval near the edge of a user's own baseplates i
       "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
     crossoverLaid: ovalLaid,
   });
-  expect(onGround).toBe("replaces 6 pieces");
+  expect(onGround).toBe("replaces 6 straights");
 }, 120_000);
 
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
@@ -38769,7 +39051,7 @@ it("says how far out of step the other run of a user's own staggered double-trac
   const outOfStep = `; the other track is ${Math.abs(farStart - nearStart) / STUD_LDU} studs out of step, so it can't join both`;
 
   expect(details.filter((detail) => !detail?.endsWith(outOfStep))).toEqual([]);
-  expect(details.some((detail) => detail?.startsWith("replaces 4 pieces"))).toBe(false);
+  expect(details.some((detail) => detail?.startsWith("replaces 4 straights"))).toBe(false);
 }, 120_000);
 
 const PASSING_LOOP_SCENE = new URL(
