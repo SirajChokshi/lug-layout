@@ -30,7 +30,7 @@ export default defineConfig({
   timeout: 600_000,
   expect: { timeout: 30_000 },
   fullyParallel: true,
-  ...(process.env["CI"] ? { workers: 2 } : {}),
+  ...(process.env["CI"] ? { workers: 3 } : {}),
   retries: 0,
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"]
