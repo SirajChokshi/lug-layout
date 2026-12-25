@@ -1,0 +1,23 @@
+{
+  "@brr/asset-pipeline": 78,
+  "@brr/catalog": 2,
+  "@brr/catalog-api": 11,
+  "@brr/config": 10,
+  "@brr/domain": 49,
+  "@brr/e2e": 1,
+  "@brr/engine-wasm": 1,
+  "@brr/import": 37,
+  "@brr/import-worker": 8,
+  "@brr/math": 2,
+  "@brr/oxlint-plugin": 2,
+  "@brr/render": 15,
+  "@brr/rust-boundary-check": 12,
+  "@brr/rust-comment-check": 1,
+  "@brr/schema": 2,
+  "@brr/sim": 2,
+  "@brr/sim-worker": 2,
+  "@brr/storage": 4,
+  "@brr/strip-only": 2,
+  "@brr/ui": 21,
+  "@brr/verify": 1
+}

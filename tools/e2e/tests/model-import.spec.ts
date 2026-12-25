@@ -6,6 +6,7 @@ import {
   EditorPage,
   byPosition,
   chooseFromFileMenu,
+  fileChooserOpenedBy,
   openWorldSection,
   type LatticePoint,
 } from "./editor-page.ts";
@@ -184,7 +185,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await editor.escape();
   await expect(page.locator(".toast")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("custom-module-placed.png") });
-  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
+  await editor.saved();
 
   const reopened = await EditorPage.open(page);
   await expect
@@ -369,20 +370,18 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   const welcome = page.locator(".welcome");
   await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
 
-  const [fromWelcome] = await Promise.all([
-    page.waitForEvent("filechooser"),
+  const fromWelcome = await fileChooserOpenedBy(page, () =>
     welcome.locator('[data-action="import-model"]').click(),
-  ]);
+  );
   expect(fromWelcome.isMultiple()).toBe(true);
   await expect(welcome).toHaveCount(0);
 
   await editor.press("Control+K");
   await page.locator(".cmdk input").fill("import");
   await expect(page.locator(".cmdk [data-index]").first()).toContainText("Import a model file…");
-  const [fromFind] = await Promise.all([
-    page.waitForEvent("filechooser"),
+  const fromFind = await fileChooserOpenedBy(page, () =>
     page.locator(".cmdk input").press("Enter"),
-  ]);
+  );
   expect(fromFind.isMultiple()).toBe(true);
 });
 

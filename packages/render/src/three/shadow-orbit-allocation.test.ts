@@ -1,7 +1,5 @@
-import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CHUNK_LDU } from "@brr/math";
-import type { WebGPURenderer } from "three/webgpu";
 import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import {
@@ -15,9 +13,10 @@ import {
   VIEW_FLOATS,
   VIEW_PLAN_HALF_HEIGHT,
   type ChunkInstances,
-  type FrameStats,
   type PartPalette,
 } from "../scene-backend.ts";
+import { frameStats, stubRenderer } from "./drawn-frame.test-support.ts";
+import { part } from "./part-asset.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const CANVAS_WIDTH_PX = 640;
@@ -47,30 +46,6 @@ const MEASURED_WINDOWS = 5;
 const NOTHING_ALLOCATED: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const ORBIT_MEASUREMENT_TIMEOUT_MS = 120_000;
 
-function brick(): PartAsset {
-  return {
-    id: "brick",
-    title: "brick",
-    role: "detail",
-    boundsMin: [0, 0, 0],
-    boundsMax: [PART_SIZE_LDU, PART_SIZE_LDU, 0],
-    producedColor: undefined,
-    producedColors: undefined,
-    mesh: {
-      positions: Float32Array.of(0, 0, 0, PART_SIZE_LDU, 0, 0, 0, PART_SIZE_LDU, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-    studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
-    studMatrices: new Float32Array(0),
-    technic: null,
-    rolling: null,
-    topSurface: null,
-    outline: null,
-  };
-}
-
 function chunkAt(originX: number, originZ: number): ChunkInstances {
   return {
     originX,
@@ -88,34 +63,16 @@ function chunkAt(originX: number, originZ: number): ChunkInstances {
   };
 }
 
-function frameStats(): FrameStats {
-  return {
-    drawCalls: 0,
-    triangles: 0,
-    nearChunks: 0,
-    midChunks: 0,
-    farChunks: 0,
-    nearestStudPitchPx: 0,
-    renderOriginChunkX: 0,
-    renderOriginChunkZ: 0,
-    rebaseCount: 0,
-  };
-}
-
 function shadowedTown(): ThreeSceneBackend {
   const backend = new ThreeSceneBackend();
   backend.resize(CANVAS_WIDTH_PX, CANVAS_HEIGHT_PX);
   const palette: PartPalette = {
-    detailed: { parts: [brick()], studPrimitives: [] },
+    detailed: { parts: [part("brick", PART_SIZE_LDU)], studPrimitives: [] },
     colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(255)),
     ldrawColors: new Map(),
   };
   backend.setPalette(palette);
-  const renderer = {
-    shadowMap: { enabled: false },
-    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
-    render: () => undefined,
-  } as unknown as WebGPURenderer;
+  const renderer = stubRenderer();
   backend["renderer"] = renderer;
   backend["light"](renderer, SHADOWS_ONLY, SOFTWARE_RASTERIZER);
   for (let across = 0; across < TOWN_CHUNKS_ACROSS; across++) {
