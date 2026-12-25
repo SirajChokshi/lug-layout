@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
@@ -72,6 +73,7 @@ impl ZipEntry {
 pub struct ZipArchive<'a> {
     bytes: &'a [u8],
     entries: Vec<ZipEntry>,
+    entry_by_name: BTreeMap<String, usize>,
     unpacked_left: Cell<usize>,
 }
 
@@ -143,9 +145,16 @@ impl<'a> ZipArchive<'a> {
                 comment_length,
             )?;
         }
+        let mut entry_by_name = BTreeMap::new();
+        for (index, entry) in entries.iter().enumerate() {
+            entry_by_name
+                .entry(entry.name.to_ascii_lowercase())
+                .or_insert(index);
+        }
         Ok(ZipArchive {
             bytes,
             entries,
+            entry_by_name,
             unpacked_left: Cell::new(MAX_UNPACKED_BYTES),
         })
     }
@@ -155,9 +164,8 @@ impl<'a> ZipArchive<'a> {
     }
 
     pub fn entry(&self, name: &str) -> Option<&ZipEntry> {
-        self.entries
-            .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+        let index = self.entry_by_name.get(&name.to_ascii_lowercase())?;
+        self.entries.get(*index)
     }
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>, ZipError> {

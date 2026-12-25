@@ -220,10 +220,11 @@ fn custom_files(archive: &ZipArchive) -> Result<Vec<CustomFile>, StudioError> {
         let Some(name) = custom_reference(&entry.name) else {
             continue;
         };
+        if files.contains_key(&name) {
+            continue;
+        }
         let text = text(archive, &entry.name).map_err(StudioError::NotZip)?;
-        files
-            .entry(name.clone())
-            .or_insert(CustomFile { name, text });
+        files.insert(name.clone(), CustomFile { name, text });
     }
     Ok(files.into_values().collect())
 }
@@ -417,6 +418,26 @@ mod tests {
         let read = read_io(&huge_metadata).unwrap();
         assert_eq!(read.ldraw, "0 x\n");
         assert!(read.bricklink_ids.is_empty());
+    }
+
+    #[test]
+    fn a_custom_part_the_archive_lists_again_is_unpacked_once() {
+        let mut listed_twice = archive(
+            &[
+                ("model.ldr", "0 x\n"),
+                ("CustomParts/a.dat", "0 first\n"),
+                ("CustomParts/A.DAT", "0 second\n"),
+            ],
+            0,
+        );
+        say_entry_unpacks_to(&mut listed_twice, 1, MAX_UNPACKED_BYTES / 2);
+        assert_eq!(
+            read_io(&listed_twice).unwrap().custom_files,
+            vec![CustomFile {
+                name: "a.dat".to_string(),
+                text: "0 first\n".to_string()
+            }]
+        );
     }
 
     #[test]
