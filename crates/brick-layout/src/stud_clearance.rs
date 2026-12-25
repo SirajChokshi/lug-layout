@@ -6,12 +6,11 @@ use crate::axis::Axis;
 use crate::mate_zones::posed_box;
 use crate::stud_lattice::MateClassTable;
 use crate::turn::QuarterTurn;
-use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
+use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 use crate::volume::{CellParts, LocalVolumes, VolumePose};
 
 pub const SOLID_INTS: usize = 6;
 const AXES: usize = 3;
-const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 const TURNS: u8 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,18 +89,18 @@ impl ReachCells {
         let [x0, bottom, z0, x1, top, z1] = *solid;
         let lo = bottom.div_euclid(SIXTEENTHS_PER_LDU);
         let hi = ceil_div(top, SIXTEENTHS_PER_LDU);
-        for z in z0.div_euclid(CELL_SIXTEENTHS)..ceil_div(z1, CELL_SIXTEENTHS) {
-            for x in x0.div_euclid(CELL_SIXTEENTHS)..ceil_div(x1, CELL_SIXTEENTHS) {
+        for z in z0.div_euclid(STUD_SIXTEENTHS)..ceil_div(z1, STUD_SIXTEENTHS) {
+            for x in x0.div_euclid(STUD_SIXTEENTHS)..ceil_div(x1, STUD_SIXTEENTHS) {
                 let entry = self.entry(x, z, lo, hi);
                 self.bottom[entry] = self.bottom[entry].min(lo);
                 self.top[entry] = self.top[entry].max(hi);
                 self.members[entry].push(Member {
                     stud,
                     cell_box: [
-                        (x0 - x * CELL_SIXTEENTHS).max(0),
-                        (z0 - z * CELL_SIXTEENTHS).max(0),
-                        (x1 - x * CELL_SIXTEENTHS).min(CELL_SIXTEENTHS),
-                        (z1 - z * CELL_SIXTEENTHS).min(CELL_SIXTEENTHS),
+                        (x0 - x * STUD_SIXTEENTHS).max(0),
+                        (z0 - z * STUD_SIXTEENTHS).max(0),
+                        (x1 - x * STUD_SIXTEENTHS).min(STUD_SIXTEENTHS),
+                        (z1 - z * STUD_SIXTEENTHS).min(STUD_SIXTEENTHS),
                     ],
                     height_box: [bottom, top],
                 });
