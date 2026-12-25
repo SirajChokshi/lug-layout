@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 38;
+export const LAYOUT_PROTOCOL = 39;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -192,6 +192,25 @@ export const ROAD_FOOTPRINT_WORDS = 5;
 export const ROAD_STEP_WORDS = 2;
 export const ROAD_PLATE_WORDS = 2;
 export const ROAD_REFILL_TILE_WORDS = 4;
+export const TILING_HELD_WORDS = 2;
+export const TILING_BOX_WORDS = 4;
+export const TILING_PLATE_WORDS = 3;
+export const TILING_EXCLUDED_WORDS = 3;
+export const TILING_TILE_WORDS = 3;
+
+export interface TilingInput {
+  readonly held: ArrayLike<number>;
+  readonly regions: ArrayLike<number>;
+  readonly blocked: ArrayLike<number>;
+  readonly plates: ArrayLike<number>;
+  readonly excluded: ArrayLike<number>;
+  readonly limit: number;
+}
+
+export interface TilingCover {
+  bare: number;
+  tiles: Int32Array;
+}
 export const ROAD_REPORT_HEADER_WORDS = 7;
 export const ROAD_SEGMENT_WORDS = 8;
 export const ROAD_STREET_SIDE_WORDS = 6;
@@ -674,6 +693,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_resting: Call;
   readonly brr_layout_roads_lift: Call;
   readonly brr_layout_roads_refill: Call;
+  readonly brr_layout_tiling_fill: Call;
   readonly brr_layout_check: Call;
   readonly brr_layout_search_new: Call;
   readonly brr_layout_search_drop: Call;
@@ -839,6 +859,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_resting",
   "brr_layout_roads_lift",
   "brr_layout_roads_refill",
+  "brr_layout_tiling_fill",
   "brr_layout_check",
   "brr_layout_search_new",
   "brr_layout_search_drop",
@@ -1028,6 +1049,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_resting: take("brr_layout_roads_resting"),
     brr_layout_roads_lift: take("brr_layout_roads_lift"),
     brr_layout_roads_refill: take("brr_layout_roads_refill"),
+    brr_layout_tiling_fill: take("brr_layout_tiling_fill"),
     brr_layout_check: take("brr_layout_check"),
     brr_layout_search_new: take("brr_layout_search_new"),
     brr_layout_search_drop: take("brr_layout_search_drop"),
@@ -4285,6 +4307,36 @@ export class LayoutKernel {
         stepCount,
       ),
     );
+  }
+
+  tilingFill(input: TilingInput, into: TilingCover): void {
+    const { held, regions, blocked, plates, excluded, limit } = input;
+    const regionCount = regions.length / TILING_BOX_WORDS;
+    const blockedCount = blocked.length / TILING_BOX_WORDS;
+    const plateCount = plates.length / TILING_PLATE_WORDS;
+    const excludedCount = excluded.length / TILING_EXCLUDED_WORDS;
+    const at = this.reserveWords(
+      TILING_HELD_WORDS + regions.length + blocked.length + plates.length + excluded.length,
+    );
+    const words = this.wordView;
+    let w = at;
+    for (const list of [held, regions, blocked, plates, excluded]) {
+      for (let i = 0; i < list.length; i++) words[w++] = list[i] ?? 0;
+    }
+    const count = this.roads(
+      this.exports.brr_layout_tiling_fill(
+        regionCount,
+        blockedCount,
+        plateCount,
+        excludedCount,
+        limit,
+      ),
+    );
+    const out = this.outSignedWords();
+    const first = this.outAt();
+    into.bare = out[first] ?? 0;
+    const tiles = (count - 1) / TILING_TILE_WORDS;
+    into.tiles = Int32Array.from(out.subarray(first + 1, first + 1 + tiles * TILING_TILE_WORDS));
   }
 
   private roads(status: number): number {
