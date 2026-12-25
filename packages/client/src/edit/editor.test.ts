@@ -46844,7 +46844,7 @@ it("names the selection by the keys the plan's issues use, and follows a placeme
   editor.selectPlacements(after);
 
   expect({ before: selectedBefore, after: selectedAfter }).toEqual({ before, after });
-  expect(editor.snapshot().selectionRefusal).toBe("1 model on hidden layers left out.");
+  expect(editor.snapshot().selectionRefusal).toBe("1 part on hidden layers left out.");
   expect(editor.placementsBox(after)).not.toBeNull();
   expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
 });
