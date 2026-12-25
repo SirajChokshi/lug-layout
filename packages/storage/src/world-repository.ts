@@ -122,6 +122,8 @@ export interface StoredWorldCheck {
 export interface IWorldRepository {
   list(): Promise<ReadonlyArray<WorldIndexEntry>>;
   checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck>;
+  relist(id: string): Promise<WorldIndexEntry | null>;
+  relistStored(): Promise<void>;
   watchStored(id: string, lost: () => void): () => void;
   create(
     header: WorldHeader,
@@ -494,6 +496,24 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return { listed, manifest, missingImports };
   }
 
+  async relist(id: string): Promise<WorldIndexEntry | null> {
+    const { manifest: text } = await this.readTexts(id);
+    if (typeof text !== "string") return null;
+    const json = parseJsonText(text, "manifest");
+    const manifest = json.ok ? decodeWorldManifest(json.value, "manifest") : json;
+    return manifest.ok ? this.writeSummary(id, manifest.value) : null;
+  }
+
+  async relistStored(): Promise<void> {
+    if (typeof this.factory.databases !== "function") return;
+    const deleted = await this.tombstonedIds();
+    for (const { name } of await this.factory.databases()) {
+      if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
+      const id = name.slice(WORLD_DATABASE_PREFIX.length);
+      if (!deleted.has(id)) await this.relist(id);
+    }
+  }
+
   watchStored(id: string, lost: () => void): () => void {
     const held: IDBDatabase[] = [];
     let watching = true;
@@ -650,7 +670,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   private async readTexts(
     id: string,
   ): Promise<{ manifest: unknown; shards: ReadonlyMap<string, unknown> }> {
-    return this.withWorld(id, async (db) => {
+    const texts = await this.withExistingWorld(id, async (db) => {
       const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE]);
       const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
       const store = transaction.objectStore(SHARD_STORE);
@@ -662,6 +682,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       keys.forEach((key, i) => shards.set(String(key), values[i]));
       return { manifest: await manifest, shards };
     });
+    return texts ?? { manifest: undefined, shards: new Map() };
   }
 
   private async listed(id: string): Promise<boolean> {
