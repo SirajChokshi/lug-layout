@@ -1,6 +1,13 @@
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { describe, expect, it } from "vitest";
-import { FOOTPRINT_FLOATS, ViewCamera, type CameraTarget, type ViewMode } from "./view-camera.ts";
+import {
+  FOOTPRINT_FLOATS,
+  ViewCamera,
+  ZOOM_REQUEST_FLOATS,
+  ZOOM_REQUEST_LOG_SCALE,
+  type CameraTarget,
+  type ViewMode,
+} from "./view-camera.ts";
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -55,6 +62,25 @@ function stepsUntilGlideSettled(camera: ViewCamera, startMs: number) {
     glideSettled: camera.glideSettled(),
     stillAfterSettling: view() === settled,
   };
+}
+
+type WheelGlide = (camera: ViewCamera, request: Float64Array) => void;
+
+const wheelAboutPoint: WheelGlide = (camera, request) =>
+  camera.glideZoomAboutRequest(Float64Array.of(1_280, 96, -640), request);
+
+const wheelAboutTarget: WheelGlide = (camera, request) => camera.glideZoomAtTargetRequest(request);
+
+function glideHeard(mode: ViewMode, wheel: WheelGlide, logScale: number) {
+  const camera = settledCamera(mode);
+  let told = 0;
+  camera.onGlideStart(() => {
+    told++;
+  });
+  const request = new Float64Array(ZOOM_REQUEST_FLOATS);
+  request[ZOOM_REQUEST_LOG_SCALE] = logScale;
+  wheel(camera, request);
+  return { told, gliding: !camera.glideSettled() };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -175,6 +201,20 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
       targetMoved: true,
       distanceHeld: true,
       told: 1,
+    });
+  });
+
+  it("tells its listener the moment a wheel zoom about a picked point or about the view's target starts to glide, and nothing for a wheel move of no distance", () => {
+    expect({
+      aboutPoint: glideHeard(mode, wheelAboutPoint, 1.3),
+      aboutTarget: glideHeard(mode, wheelAboutTarget, 1.3),
+      aboutPointStill: glideHeard(mode, wheelAboutPoint, 0),
+      aboutTargetStill: glideHeard(mode, wheelAboutTarget, 0),
+    }).toEqual({
+      aboutPoint: { told: 1, gliding: true },
+      aboutTarget: { told: 1, gliding: true },
+      aboutPointStill: { told: 0, gliding: false },
+      aboutTargetStill: { told: 0, gliding: false },
     });
   });
 
