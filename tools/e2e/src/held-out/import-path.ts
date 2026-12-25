@@ -12,12 +12,23 @@ import type { StudioRejection } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Bundle } from "./bundle.ts";
 import type { InputFormat } from "./corpus.ts";
 
 const HTTP_NOT_FOUND = 404;
 const NO_BAKE_HELPERS: ReadonlyArray<IBakeHelper> = [];
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_FIRST_SERVER_ERROR = 500;
+const FETCH_ATTEMPTS = 10;
+const FIRST_RETRY_DELAY_MS = 1000;
+const LONGEST_RETRY_DELAY_MS = 30_000;
 const NOT_FOUND_MARKER = ".absent";
+const LDRAW_PATH = /\/ldraw\/(?<path>.+)$/u;
+const PINNED_LDRAW: ReadonlyArray<URL> = [
+  new URL("../../../../.cache/ldraw/", import.meta.url),
+  new URL("../../../../.cache/ldraw-audit/", import.meta.url),
+];
 
 export interface HeldOutInput {
   readonly name: string;
@@ -38,15 +49,37 @@ function keyOf(url: string): string {
   return createHash("sha256").update(url).digest("hex");
 }
 
+async function pinnedFile(url: string): Promise<Uint8Array<ArrayBuffer> | null> {
+  const path = LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+  if (path === undefined) return null;
+  for (const root of PINNED_LDRAW) {
+    const bytes = await readFile(new URL(path, root)).catch(() => null);
+    if (bytes !== null) return bytes;
+  }
+  return null;
+}
+
+async function fetchUnlessRefused(url: string): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url);
+    const refused =
+      response.status === HTTP_TOO_MANY_REQUESTS || response.status >= HTTP_FIRST_SERVER_ERROR;
+    if (!refused || attempt + 1 === FETCH_ATTEMPTS) return response;
+    await sleep(Math.min(FIRST_RETRY_DELAY_MS * 2 ** attempt, LONGEST_RETRY_DELAY_MS));
+  }
+}
+
 export function cachingFetch(directory: string): FetchFunction {
   return async (url) => {
+    const pinned = await pinnedFile(url);
+    if (pinned) return new Response(pinned);
     const path = join(directory, keyOf(url));
     const hit = await readFile(path).catch(() => null);
     if (hit) return new Response(hit);
     if (await readFile(path + NOT_FOUND_MARKER).catch(() => null)) {
       return new Response(null, { status: HTTP_NOT_FOUND });
     }
-    const response = await fetch(url);
+    const response = await fetchUnlessRefused(url);
     await mkdir(directory, { recursive: true });
     if (response.status === HTTP_NOT_FOUND) {
       await writeFile(path + NOT_FOUND_MARKER, url);
