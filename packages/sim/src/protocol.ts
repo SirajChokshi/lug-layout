@@ -17,9 +17,6 @@ export interface SimLoad {
 
 export interface SimLoaded {
   readonly layout: SimFrameLayout;
-  readonly tickHz: number;
-  readonly maxEndResidualLdu: number;
-  readonly maxEndHeadingResidualRadians: number;
 }
 
 export interface SimFrameMessage {

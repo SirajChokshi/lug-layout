@@ -4,7 +4,8 @@ use std::process::ExitCode;
 use std::thread;
 
 use brick_compile::compile::{required_stud_roundness, stud_primitives_from_table, RollingMode};
-use brick_compile::track_gate::{outward_heads, railway_rides, EndRefusal, HeadBand};
+use brick_compile::track_gate::{outward_heads, railway_rides, EndRefusal, HeadBand, RailwayRide};
+use brick_compile::vehicle::wheelset_rides;
 use brick_compile::wheelset::wheelsets;
 use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::{library_parts, read_json, DirectoryLibrary, Flags, LazyLibrary};
@@ -17,6 +18,7 @@ const LDRAW_NAMESPACE: &str = "ldraw";
 
 struct Args {
     ldraw: PathBuf,
+    ride_library: PathBuf,
     palette: PathBuf,
     primitives: PathBuf,
     candidates: PathBuf,
@@ -56,6 +58,7 @@ fn parse_args() -> Result<Args, String> {
     let flags = Flags::read()?;
     Ok(Args {
         ldraw: flags.path("--ldraw")?,
+        ride_library: flags.path("--ride-library")?,
         palette: flags.path("--palette")?,
         primitives: flags.path("--primitives")?,
         candidates: flags.path("--candidates")?,
@@ -73,6 +76,7 @@ fn pool_of(
     options: &CompileOptions,
     files: &[String],
     heads: &[Vec<HeadBand>],
+    every_wheelset: bool,
 ) -> Pool {
     let library = LazyLibrary::new(root.to_path_buf());
     let mut pool = Pool::empty(heads.len());
@@ -90,7 +94,19 @@ fn pool_of(
             continue;
         };
         pool.wheelsets += wheelsets(&rolling.surfaces).len();
-        for ride in railway_rides(&rolling.surfaces, heads) {
+        let rides = if every_wheelset {
+            wheelset_rides(&rolling.surfaces, heads)
+                .into_iter()
+                .enumerate()
+                .map(|(wheelset, ride)| RailwayRide {
+                    wheelset,
+                    contacts: ride.contacts,
+                })
+                .collect()
+        } else {
+            railway_rides(&rolling.surfaces, heads)
+        };
+        for ride in rides {
             let name = format!("{}#{}", part_id(file), ride.wheelset);
             for (riders, contact) in pool.riders.iter_mut().zip(&ride.contacts) {
                 if contact.is_some() {
@@ -103,7 +119,12 @@ fn pool_of(
     pool
 }
 
-fn ride(args: &Args, heads: &[Vec<HeadBand>]) -> Result<Pool, String> {
+fn ride(
+    args: &Args,
+    root: &Path,
+    heads: &[Vec<HeadBand>],
+    every_wheelset: bool,
+) -> Result<Pool, String> {
     let palette = read_json(&args.palette)?;
     let unofficial_allowlist: Vec<String> = palette["unofficialAllowlist"]
         .as_array()
@@ -116,7 +137,7 @@ fn ride(args: &Args, heads: &[Vec<HeadBand>]) -> Result<Pool, String> {
     let table = read_json(&args.primitives)?;
     let stud_primitives = stud_primitives_from_table(&table)?;
     let roundness =
-        required_stud_roundness(&LazyLibrary::new(args.ldraw.clone()), &stud_primitives)?;
+        required_stud_roundness(&LazyLibrary::new(root.to_path_buf()), &stud_primitives)?;
     let options = CompileOptions {
         lod: Lod::Standard,
         stud_primitives,
@@ -124,13 +145,13 @@ fn ride(args: &Args, heads: &[Vec<HeadBand>]) -> Result<Pool, String> {
         technic: TechnicPrimitives::from_table(&table)?,
         rolling_mode: RollingMode::ReadBy(roundness),
     };
-    let files = library_parts(&DirectoryLibrary::new(&args.ldraw)?);
+    let files = library_parts(&DirectoryLibrary::new(root)?);
     let shards = thread::available_parallelism().map_or(1, usize::from);
     let chunk = files.len().div_ceil(shards).max(1);
     thread::scope(|scope| {
         let handles: Vec<_> = files
             .chunks(chunk)
-            .map(|slice| scope.spawn(|| pool_of(&args.ldraw, &options, slice, heads)))
+            .map(|slice| scope.spawn(|| pool_of(root, &options, slice, heads, every_wheelset)))
             .collect();
         handles
             .into_iter()
@@ -201,7 +222,8 @@ fn run(args: &Args) -> Result<(), String> {
             });
         }
     }
-    let pool = ride(args, &heads)?;
+    let pool = ride(args, &args.ldraw, &heads, false)?;
+    let library = ride(args, &args.ride_library, &heads, true)?;
     let mut parts: Vec<Value> = names
         .iter()
         .map(|part| json!({ "part": part, "ends": [] }))
@@ -211,13 +233,23 @@ fn run(args: &Args) -> Result<(), String> {
             Ok(index) => &pool.riders[index],
             Err(_) => &[],
         };
+        let mut library_riders: Vec<String> = match end.heads {
+            Ok(index) => library.riders[index].clone(),
+            Err(_) => Vec::new(),
+        };
+        library_riders.sort();
         let reason = match end.heads {
             Err(refusal) => refusal.reason().to_string(),
             Ok(_) if riders.is_empty() => "no railway wheelset rides its rail heads".to_string(),
             Ok(_) => format!("{} railway wheelsets ride its rail heads", riders.len()),
         };
         if let Some(list) = parts[end.part]["ends"].as_array_mut() {
-            list.push(json!({ "bands": end.bands, "riders": riders, "reason": reason }));
+            list.push(json!({
+                "bands": end.bands,
+                "riders": riders,
+                "libraryRiders": library_riders,
+                "reason": reason,
+            }));
         }
     }
     let report = json!({
