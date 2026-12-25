@@ -20,7 +20,6 @@ use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, STUD_LDU};
 
 pub const FREE_AXIS: u8 = u8::MAX;
-pub const NO_INSTANCE: i32 = -1;
 const SOURCE_KINDS: u8 = 4;
 const STATUS_KINDS: u8 = 2;
 const PROVENANCES: u8 = SOURCE_KINDS * STATUS_KINDS;
