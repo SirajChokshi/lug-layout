@@ -5,15 +5,20 @@ import {
   regionOriginX,
   regionOriginZ,
   rectsOverlap,
+  studPointText,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
+  type PlanRegion,
+  type TableTop,
+  type TrackEndPoint,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { BillOfMaterials, IBomService, IBomSource } from "../bom/bom-service.ts";
+import { cmText } from "../edit/size-labels.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
@@ -32,9 +37,11 @@ import {
 } from "../sheets/sheet-document.ts";
 import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
+import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
   BOM_SERVICE,
+  CONTRIBUTOR_ROSTER,
   EVENT_DETAILS,
   NEXT_TASK,
   PDF_SHEET_WRITER,
@@ -51,6 +58,7 @@ import type {
   SheetNote,
   SheetPlacement,
   SheetProblem,
+  SheetTable,
   SheetVerdict,
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
@@ -63,6 +71,7 @@ export interface PlanSheetShapes {
   roadwayOf(model: number): ReadonlyArray<LduRect>;
   coloursOf(model: number): ReadonlyArray<SheetColourPatch>;
   trackOutlineOf(piece: number): ReadonlyArray<OutlineRing>;
+  trackNameOf(piece: number): string;
   trackRuns(pieces: ReadonlyArray<number>): Int32Array;
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
@@ -129,13 +138,24 @@ interface SheetName {
 
 const NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT = "(?![\\p{L}\\p{N}])";
 
-function onSheetNames(issue: PlanIssue, sheetNameOf: ReadonlyMap<string, SheetName>): string {
+function fromWalls({ x, z }: TrackEndPoint, room: LduRect): string {
+  if (!Number.isFinite(room.minX) || !Number.isFinite(room.minZ)) return "";
+  return ` ${cmText(x - room.minX)} cm from the left wall, ${cmText(z - room.minZ)} cm from the back wall`;
+}
+
+function onSheetNames(
+  issue: PlanIssue,
+  sheetNameOf: ReadonlyMap<string, SheetName>,
+  room: LduRect,
+): string {
   const onSheet = new Map(
     issue.placements.flatMap((key) => {
       const name = sheetNameOf.get(placementKeyText(key));
       return name ? [[name.label, name.onSheet] as const] : [];
     }),
   );
+  const { end } = issue;
+  if (end) onSheet.set(` at ${studPointText(end.x, end.z)}`, fromWalls(end, room));
   if (onSheet.size === 0) return issue.message;
   const labels = [...onSheet.keys()].toSorted((a, b) => b.length - a.length);
   const pattern = new RegExp(
@@ -149,12 +169,13 @@ function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
   numberOf: ReadonlyMap<string, number>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
+  room: LduRect,
 ): ReadonlyArray<SheetProblem> {
   return issues
     .filter((issue) => issue.rule !== "unchecked")
     .map((issue) => ({
       severity: issue.severity,
-      message: onSheetNames(issue, sheetNameOf),
+      message: onSheetNames(issue, sheetNameOf, room),
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
@@ -174,7 +195,8 @@ function sheetPartsList(planId: string, bom: BillOfMaterials): SheetPartsList {
     throw new Error(`plan ${planId}'s sheet was given another scope's parts list`);
   }
   return {
-    placements: bom.placements,
+    placements: bom.placements - bom.vehicles,
+    vehicles: bom.vehicles,
     parts: bom.listed.parts,
     lines: bom.listed.lines,
     uncounted: bom.notCounted.length,
@@ -199,6 +221,20 @@ function ringsOf(
   }
 }
 
+function nameOf(shapes: PlanSheetShapes, rows: PlanPlacementsView, row: number): string {
+  const segment = rows.segmentOf(row);
+  switch (segment) {
+    case "model":
+      return rows.nameOf(row);
+    case "track":
+      return shapes.trackNameOf(rows.sourceOf(row));
+    default: {
+      const unhandled: never = segment;
+      throw new Error(`unhandled plan segment ${String(unhandled)}`);
+    }
+  }
+}
+
 @injectable()
 export class PlanSheetService implements IPlanSheetService {
   constructor(
@@ -211,7 +247,14 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(NEXT_TASK) private readonly nextTask: NextTask,
+    @inject(CONTRIBUTOR_ROSTER) private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {}
+
+  private sheetTable(region: PlanRegion, table: TableTop): SheetTable {
+    const owner = region.footprint.tables.find(({ id }) => id === table.id)?.owner;
+    const builder = owner === undefined ? undefined : this.roster.contributor(owner);
+    return builder ? { ...table, broughtBy: builder.name } : table;
+  }
 
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string {
     const sheet = this.sheetOf(source, planId, this.checked(planId) ? partsList : null);
@@ -355,16 +398,17 @@ export class PlanSheetService implements IPlanSheetService {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
+      const name = nameOf(shapes, rows, row);
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: rows.labelOf(row),
-        onSheet: `${number} · ${rows.nameOf(row)}`,
+        onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = plans.tablesUnder(planId, row);
       placements.push({
         number,
-        name: rows.nameOf(row),
+        name,
         label: rows.labelOf(row),
         parts: shapes.partsOf(segment, id),
         segment,
@@ -384,7 +428,7 @@ export class PlanSheetService implements IPlanSheetService {
       originZ: regionOriginZ(region),
       room: view.room,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
-      tables: view.tables,
+      tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
         name,
         rect: mmRectInWorld(region, rect),
@@ -401,7 +445,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, [
-        ...sheetProblems(issues, numberOf, sheetNameOf),
+        ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,
