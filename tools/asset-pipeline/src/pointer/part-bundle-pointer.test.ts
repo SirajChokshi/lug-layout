@@ -8,34 +8,9 @@ import { decode } from "@brr/schema/decode";
 import { expect, it } from "vitest";
 import { movePointer, pruneUnreferenced } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
-import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
+import { manifestFile, MemoryStore } from "../r2.test-support.ts";
+import { sha256Hex } from "../r2.ts";
 import { formerAppManifests, liveAppManifests, partBundlePointer } from "./part-bundle-pointer.ts";
-
-class MemoryStore implements PrunableStore {
-  readonly objects = new Map<string, Uint8Array>();
-
-  async has(key: string): Promise<boolean> {
-    return this.objects.has(key);
-  }
-
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
-  }
-
-  async get(key: string): Promise<Uint8Array | undefined> {
-    return this.objects.get(key);
-  }
-
-  async list(prefix: string): Promise<ReadonlyArray<StoredObject>> {
-    return [...this.objects]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, body]) => ({ key, size: body.length }));
-  }
-
-  async delete(keys: ReadonlyArray<string>): Promise<void> {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
 
 const encoder = new TextEncoder();
 
@@ -43,10 +18,6 @@ function store(objects: MemoryStore, lod: string, file: string, text: string): s
   const name = contentAddressedName(file, sha256Hex(text));
   objects.objects.set(`${lod}/${name}`, encoder.encode(text));
   return name;
-}
-
-function manifestFile(version: string): string {
-  return `manifest.${sha256Hex(version).slice(0, 16)}.json`;
 }
 
 const TOP_SURFACE_44343P02 = {

@@ -2,35 +2,10 @@ import { BundleLod, type GithubMirror } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
 import { movePointer, pruneUnreferenced } from "../publication/pinned-publication.ts";
-import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
+import { manifestFile, MemoryStore } from "../r2.test-support.ts";
+import { sha256Hex } from "../r2.ts";
 import { libraryIndexKey, libraryObjectKey } from "./ldraw-library.ts";
 import { ldrawLibraryPointer, liveBundleSources } from "./library-pointer.ts";
-
-class MemoryStore implements PrunableStore {
-  readonly objects = new Map<string, Uint8Array>();
-
-  async has(key: string): Promise<boolean> {
-    return this.objects.has(key);
-  }
-
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
-  }
-
-  async get(key: string): Promise<Uint8Array | undefined> {
-    return this.objects.get(key);
-  }
-
-  async list(prefix: string): Promise<ReadonlyArray<StoredObject>> {
-    return [...this.objects]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, body]) => ({ key, size: body.length }));
-  }
-
-  async delete(keys: ReadonlyArray<string>): Promise<void> {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
 
 const encoder = new TextEncoder();
 
@@ -58,10 +33,6 @@ function publishLibrary(objects: MemoryStore, commit: string, parts: ReadonlyArr
   objects.objects.set(libraryIndexKey(source), encoder.encode(JSON.stringify(index)));
   keys.push(libraryIndexKey(source));
   return keys;
-}
-
-function manifestFile(version: string): string {
-  return `manifest.${sha256Hex(version).slice(0, 16)}.json`;
 }
 
 function publishBundle(bundles: MemoryStore, version: string, commit: string): void {

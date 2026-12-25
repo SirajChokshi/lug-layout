@@ -1,15 +1,11 @@
 import { BundleLod } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
-import { sha256Hex } from "../r2.ts";
+import { manifestFile } from "../r2.test-support.ts";
 import { liveAppProblems } from "./live-app.ts";
 import { partBundlePointer } from "./part-bundle-pointer.ts";
 
 const APP = "https://app.example/";
 const BUCKET = "https://bucket.example/";
-
-function manifestFile(version: string): string {
-  return `manifest.${sha256Hex(version).slice(0, 16)}.json`;
-}
 
 function indexHtml(manifestUrl: string | null): string {
   const warmUp =

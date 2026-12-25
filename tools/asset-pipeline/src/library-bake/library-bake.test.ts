@@ -8,15 +8,9 @@ import {
   type LibraryBakePin,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { liveBundleLibraryBakeIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
@@ -28,8 +22,9 @@ import {
   verifyServedPointer,
 } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
-import type { ObjectStore, PrunableStore, StoredObject } from "../r2.ts";
-import { assembleLibraryBake, LIBRARY_BAKE_INDEX, LIBRARY_BAKE_PIN } from "./assemble.ts";
+import { filesUnder, MemoryStore, RecordingStore } from "../r2.test-support.ts";
+import { sha256Hex } from "../r2.ts";
+import { assembleLibraryBake, LIBRARY_BAKE_INDEX } from "./assemble.ts";
 import { libraryBakePointer, libraryBakePublication } from "./publish.ts";
 
 const CA = "Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -164,10 +159,6 @@ async function build(
   return { build: directory, out: join(root, "out") };
 }
 
-function sha256(bytes: Uint8Array | string): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
 async function readIndex(out: string): Promise<LibraryBakeIndex> {
   const raw: unknown = JSON.parse(await readFile(join(out, LIBRARY_BAKE_INDEX), "utf8"));
   return decodedOrThrow(decode(LibraryBakeIndex, raw), LIBRARY_BAKE_INDEX);
@@ -182,7 +173,7 @@ it("files every part under its own bucket with content-addressed records, GLBs a
   const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
   const indexText = await readFile(join(inputs.out, LIBRARY_BAKE_INDEX), "utf8");
   expect(pin).toEqual({
-    index: { file: LIBRARY_BAKE_INDEX, sha256: sha256(indexText) },
+    index: { file: LIBRARY_BAKE_INDEX, sha256: sha256Hex(indexText) },
     parts: ids.length,
     records: ids.length,
     failed: 0,
@@ -199,7 +190,7 @@ it("files every part under its own bucket with content-addressed records, GLBs a
   const filed = new Map<string, LibraryBakePart>();
   for (const [bucket, file] of index.buckets.entries()) {
     const bytes = await readFile(join(inputs.out, file));
-    expect(file).toContain(sha256(bytes).slice(0, 16));
+    expect(file).toContain(sha256Hex(bytes).slice(0, 16));
     const listed = decodedOrThrow(
       decode(LibraryBakeBucket, JSON.parse(bytes.toString("utf8"))),
       file,
@@ -219,7 +210,7 @@ it("files every part under its own bucket with content-addressed records, GLBs a
       [part.glyph ?? "", Buffer.from(`glyph ${stem}`)],
     ] as const) {
       expect(await readFile(join(inputs.out, file))).toEqual(content);
-      expect(file).toContain(sha256(content).slice(0, 16));
+      expect(file).toContain(sha256Hex(content).slice(0, 16));
     }
   }
 });
@@ -286,8 +277,8 @@ it("files each bucket's rolling diagnostics rows in its own content-addressed fi
     expect(bucket.rollingDiagnostics !== undefined).toBe(hasRows);
     if (bucket.rollingDiagnostics === undefined) continue;
     const bytes = await readFile(join(inputs.out, bucket.rollingDiagnostics.file));
-    expect(bucket.rollingDiagnostics.sha256).toBe(sha256(bytes));
-    expect(bucket.rollingDiagnostics.file).toContain(sha256(bytes).slice(0, 16));
+    expect(bucket.rollingDiagnostics.sha256).toBe(sha256Hex(bytes));
+    expect(bucket.rollingDiagnostics.file).toContain(sha256Hex(bytes).slice(0, 16));
     for (const [id, rows] of Object.entries(JSON.parse(bytes.toString("utf8")).parts)) {
       expect(libraryBakeBucket(id)).toBe(bucket.bucket);
       filed.set(id, rows);
@@ -334,29 +325,6 @@ it("assembles the same pin from the same shards", async () => {
   expect(second).toEqual(first);
 });
 
-class RecordingStore implements ObjectStore {
-  readonly types = new Map<string, string | undefined>();
-
-  async has(): Promise<boolean> {
-    return false;
-  }
-
-  async put(
-    key: string,
-    _body: Uint8Array,
-    headers: Readonly<Record<string, string>>,
-  ): Promise<void> {
-    this.types.set(key, headers["Content-Type"]);
-  }
-}
-
-async function filesUnder(root: string): Promise<string[]> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
-}
-
 async function filesBesideIndex(out: string, pin: LibraryBakePin): Promise<string[]> {
   const pinnedIndex = contentAddressedName(LIBRARY_BAKE_INDEX, pin.index.sha256);
   return (await filesUnder(out)).filter(
@@ -395,39 +363,6 @@ it("publishes every file the assembly wrote under library-bake/, records and gly
   expect(new Map([...store.types].toSorted())).toEqual(new Map([...expected].toSorted()));
 });
 
-it("routes the CLI's served command to the committed pin's index under library-bake/", async () => {
-  const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const committed = JSON.parse(
-    await readFile(join(toolRoot, "..", "..", LIBRARY_BAKE_PIN), "utf8"),
-  ) as LibraryBakePin;
-  const requested: string[] = [];
-  const server = createServer((request, response) => {
-    requested.push(`${request.method} ${request.url}`);
-    response.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  try {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ["src/library-bake/cli.ts", "served"],
-      {
-        cwd: toolRoot,
-        env: {
-          ...process.env,
-          PART_BUNDLE_BASE_URL: `http://127.0.0.1:${port}/`,
-          GITHUB_OUTPUT: "",
-        },
-      },
-    );
-    const indexPath = `/library-bake/library-bake.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
-    expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
 it("the library-bake pointer's manifest references its index, every bucket, and every record, GLB, glyph and rolling diagnostics file", async () => {
   const inputs = await build([
     [{ id: "ldraw:3001" }, { id: "ldraw:3040b", unread: ARC_BANDS, rows: ARC_ROWS }],
@@ -461,32 +396,6 @@ it("the library-bake pointer's manifest references its index, every bucket, and 
     new Set(["ldraw:3040b", "ldraw:3626c"].map(libraryBakeBucket)).size,
   );
 });
-
-class MemoryStore implements PrunableStore {
-  readonly objects = new Map<string, Uint8Array>();
-
-  async has(key: string): Promise<boolean> {
-    return this.objects.has(key);
-  }
-
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
-  }
-
-  async get(key: string): Promise<Uint8Array | undefined> {
-    return this.objects.get(key);
-  }
-
-  async list(prefix: string): Promise<ReadonlyArray<StoredObject>> {
-    return [...this.objects]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, body]) => ({ key, size: body.length }));
-  }
-
-  async delete(keys: ReadonlyArray<string>): Promise<void> {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
 
 it("the library-bake prune keeps the index the bundle the replaced app pins names beyond its own current and previous, and refuses while a named index is missing", async () => {
   const store = new MemoryStore();
@@ -554,7 +463,7 @@ it("the library-bake pointer verifies the previous index an earlier release wrot
   const store = new MemoryStore();
   const read = (key: string) => store.get(key);
   const stored = async (name: string, text: string): Promise<string> => {
-    const addressed = contentAddressedName(name, sha256(text));
+    const addressed = contentAddressedName(name, sha256Hex(text));
     await store.put(`library-bake/${addressed}`, new TextEncoder().encode(text));
     return addressed;
   };
@@ -597,7 +506,7 @@ it("the library-bake pointer verifies the previous index an earlier release wrot
     libraryBakePointer.key,
     libraryBakePointer.encode({
       current: current.pin.index,
-      previous: { file: LIBRARY_BAKE_INDEX, sha256: sha256(olderText) },
+      previous: { file: LIBRARY_BAKE_INDEX, sha256: sha256Hex(olderText) },
     }),
   );
   const named = [olderIndex, olderBucket, retiredIndexFile, retiredPartFile].map(

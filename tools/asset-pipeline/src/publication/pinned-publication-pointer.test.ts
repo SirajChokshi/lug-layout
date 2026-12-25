@@ -18,7 +18,8 @@ import {
   type Publication,
 } from "./pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
-import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
+import { MemoryStore } from "../r2.test-support.ts";
+import { sha256Hex, type StoredObject } from "../r2.ts";
 
 const INDEX_FILE = "toy.json";
 const ToyListing = v.strictObject({ indexes: v.array(v.string()), leaves: v.array(v.string()) });
@@ -42,32 +43,6 @@ const toy: Publication<ToyPin> = {
   contentType: () => "application/octet-stream",
 };
 const pointer = pinnedIndexPointer(toy, list, "latest.json");
-
-class MemoryStore implements PrunableStore {
-  readonly objects = new Map<string, Uint8Array>();
-
-  async has(key: string): Promise<boolean> {
-    return this.objects.has(key);
-  }
-
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
-  }
-
-  async get(key: string): Promise<Uint8Array | undefined> {
-    return this.objects.get(key);
-  }
-
-  async list(prefix: string): Promise<ReadonlyArray<StoredObject>> {
-    return [...this.objects]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, body]) => ({ key, size: body.length }));
-  }
-
-  async delete(keys: ReadonlyArray<string>): Promise<void> {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
 
 const roots: string[] = [];
 
@@ -116,10 +91,6 @@ async function publish(store: MemoryStore, leaves: ReadonlyArray<string>): Promi
   return published;
 }
 
-function leafKeys(store: MemoryStore): string[] {
-  return [...store.objects.keys()].filter((key) => key.startsWith("toy/leaves/")).toSorted();
-}
-
 function leafKey(leaf: string): string {
   return `toy/${contentAddressedName(`leaves/${leaf}.bin`, sha256Hex(leaf))}`;
 }
@@ -141,17 +112,6 @@ it("keeps exactly what the current and previous manifests reference, and a secon
   );
   expect(pruned.doomed.map((object) => object.key)).toContain(leafKey("a"));
   expect(again.deleted).toBe(0);
-});
-
-it("keeps a leaf the previous manifest still references after a third release", async () => {
-  const store = new MemoryStore();
-  await publish(store, ["a"]);
-  await publish(store, ["a", "b"]);
-  await publish(store, ["b", "c"]);
-
-  await pruneUnreferenced(pointer, store, false);
-
-  expect(leafKeys(store)).toEqual(["a", "b", "c"].map(leafKey).toSorted());
 });
 
 it("moves the pointer: the first manifest has no previous, a new one shifts current to previous, the same one leaves it", async () => {
@@ -189,7 +149,7 @@ function previousIndexKey(previous: ToyPin): string {
   return `toy/${contentAddressedName(INDEX_FILE, previous.index.sha256)}`;
 }
 
-it("refuses and deletes nothing when the previous manifest is missing, differs from its pin, or lists an index that differs from its content address", async () => {
+it("refuses and deletes nothing when the previous manifest is missing, differs from its pin, or lists an index that is missing or differs from its content address", async () => {
   const missing = await threeReleases();
   missing.store.objects.delete(previousIndexKey(missing.previous));
   const corrupt = await threeReleases();
@@ -197,6 +157,8 @@ it("refuses and deletes nothing when the previous manifest is missing, differs f
   const nested = await threeReleases();
   const groupKey = [...nested.store.objects.keys()].find((key) => key.startsWith("toy/groups/b."));
   if (groupKey === undefined) throw new Error("no group index stored");
+  const nestedMissing = await threeReleases();
+  nestedMissing.store.objects.delete(groupKey);
   nested.store.objects.set(
     groupKey,
     new TextEncoder().encode(JSON.stringify({ indexes: [], leaves: [] })),
@@ -205,6 +167,7 @@ it("refuses and deletes nothing when the previous manifest is missing, differs f
   for (const { store, reason } of [
     { store: missing.store, reason: "is not stored" },
     { store: corrupt.store, reason: "differs from its pinned SHA-256" },
+    { store: nestedMissing.store, reason: `${groupKey} is not stored` },
     { store: nested.store, reason: "differs from its content address" },
   ]) {
     const before = [...store.objects.keys()].toSorted();

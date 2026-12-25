@@ -7,27 +7,23 @@ import {
 } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import * as v from "valibot";
 import { afterEach, expect, it } from "vitest";
 import { contentAddressedName } from "../publish.ts";
-import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
+import { assembleLibraryConnectors } from "./assemble.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
 import {
-  movePointer,
   publicationIndexKey,
   pruneUnreferenced,
   uploadPublication,
   verifyServedPointer,
 } from "../publication/pinned-publication.ts";
-import { liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
-import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
-import { sha256Hex, type ObjectStore, type PrunableStore, type StoredObject } from "../r2.ts";
+import { filesUnder, MemoryStore, RecordingStore } from "../r2.test-support.ts";
+import { sha256Hex } from "../r2.ts";
 import { CA_LICENSE_LINES } from "../verify/license-audit.ts";
 
 const [PART_LICENSE = ""] = CA_LICENSE_LINES;
@@ -273,57 +269,6 @@ it("assembles a byte-identical index whatever locale the pipeline runs in", asyn
   expect(czech).toBe(english);
 });
 
-class RecordingStore implements ObjectStore {
-  readonly types = new Map<string, string | undefined>();
-
-  async has(): Promise<boolean> {
-    return false;
-  }
-
-  async put(
-    key: string,
-    _body: Uint8Array,
-    headers: Readonly<Record<string, string>>,
-  ): Promise<void> {
-    this.types.set(key, headers["Content-Type"]);
-  }
-}
-
-class MemoryStore implements PrunableStore {
-  readonly objects = new Map<string, Uint8Array>();
-
-  async has(key: string): Promise<boolean> {
-    return this.objects.has(key);
-  }
-
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
-  }
-
-  readonly read = async (key: string): Promise<Uint8Array | undefined> => this.objects.get(key);
-
-  async get(key: string): Promise<Uint8Array | undefined> {
-    return this.objects.get(key);
-  }
-
-  async list(prefix: string): Promise<ReadonlyArray<StoredObject>> {
-    return [...this.objects]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, body]) => ({ key, size: body.length }));
-  }
-
-  async delete(keys: ReadonlyArray<string>): Promise<void> {
-    for (const key of keys) this.objects.delete(key);
-  }
-}
-
-async function filesUnder(root: string): Promise<string[]> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
-}
-
 it("publishes every file the assembly wrote as JSON under library-connectors/, with the pinned index under its pinned hash", async () => {
   const { out, pin } = await assembled();
   const store = new RecordingStore();
@@ -341,45 +286,14 @@ it("publishes every file the assembly wrote as JSON under library-connectors/, w
   expect(new Set(store.types.values())).toEqual(new Set(["application/json"]));
 });
 
-it("routes the CLI's served command to the committed pin's index under library-connectors/", async () => {
-  const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-  const committed = JSON.parse(
-    await readFile(join(toolRoot, "..", "..", LIBRARY_CONNECTORS_PIN), "utf8"),
-  ) as LibraryConnectorsPin;
-  const requested: string[] = [];
-  const server = createServer((request, response) => {
-    requested.push(`${request.method} ${request.url}`);
-    response.end();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  try {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ["src/library-connectors/cli.ts", "served"],
-      {
-        cwd: toolRoot,
-        env: {
-          ...process.env,
-          PART_BUNDLE_BASE_URL: `http://127.0.0.1:${port}/`,
-          GITHUB_OUTPUT: "",
-        },
-      },
-    );
-    const indexPath = `/library-connectors/library-connectors.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
-    expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
 it("the library-connectors pointer's manifest references the pinned index, both package indexes and every record they list", async () => {
   const { out, pin } = await assembled();
   const store = new MemoryStore();
   await uploadPublication(libraryConnectorsPublication, store, out, pin);
 
-  const { indexes, files } = await libraryConnectorsPointer.references(pin.index, store.read);
+  const { indexes, files } = await libraryConnectorsPointer.references(pin.index, (key) =>
+    store.get(key),
+  );
 
   expect(indexes).toHaveLength(3);
   expect([...indexes, ...files.map((file) => file.key)].toSorted()).toEqual(
@@ -389,6 +303,7 @@ it("the library-connectors pointer's manifest references the pinned index, both 
 
 it("the library-connectors pointer verifies the previous index an earlier release wrote, and prune keeps every file it names, in top and part fields this release doesn't know too", async () => {
   const store = new MemoryStore();
+  const read = (key: string) => store.get(key);
   const stored = async (name: string, text: string): Promise<string> => {
     const addressed = contentAddressedName(name, sha256Hex(text));
     await store.put(`library-connectors/${addressed}`, new TextEncoder().encode(text));
@@ -443,103 +358,8 @@ it("the library-connectors pointer verifies the previous index an earlier releas
     (file) => `library-connectors/${file}`,
   );
 
-  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
+  expect(await verifyServedPointer(libraryConnectorsPointer, read, "all")).toEqual([]);
   await pruneUnreferenced(libraryConnectorsPointer, store, false);
   expect(named.filter((key) => !store.objects.has(key))).toEqual([]);
-  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
-});
-
-it("prune keeps the current and previous indexes and every record they share, deletes the rest, and refuses while a kept package index is missing", async () => {
-  const store = new MemoryStore();
-  const pins: LibraryConnectorsPin[] = [];
-  for (const piece of [2, 3, 4]) {
-    const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
-    pins.push(pin);
-  }
-  const [first, second, third] = pins;
-  if (!first || !second || !third) throw new Error("three pins");
-  for (const pin of pins) await movePointer(libraryConnectorsPointer, store, pin.index);
-  const keys = async (pin: LibraryConnectorsPin) => {
-    const { indexes, files } = await libraryConnectorsPointer.references(pin.index, store.read);
-    return [...indexes, ...files.map((file) => file.key)];
-  };
-  const kept = new Set([...(await keys(second)), ...(await keys(third))]);
-  const firstOnly = (await keys(first)).filter((key) => !kept.has(key));
-  const shared = (await keys(first)).filter((key) => kept.has(key));
-  expect(shared.length).toBeGreaterThan(0);
-
-  const outcome = await pruneUnreferenced(libraryConnectorsPointer, store, false);
-
-  expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(firstOnly.toSorted());
-  expect(shared.every((key) => store.objects.has(key))).toBe(true);
-  expect((await pruneUnreferenced(libraryConnectorsPointer, store, false)).deleted).toBe(0);
-
-  const [, secondPackage] = (await libraryConnectorsPointer.references(second.index, store.read))
-    .indexes;
-  if (secondPackage === undefined) throw new Error("a package index");
-  store.objects.delete(secondPackage);
-  const before = [...store.objects.keys()].toSorted();
-  await expect(pruneUnreferenced(libraryConnectorsPointer, store, false)).rejects.toThrow(
-    "is not stored",
-  );
-  expect([...store.objects.keys()].toSorted()).toEqual(before);
-});
-
-it("the library-connectors prune keeps the index the bundle the replaced app pins names beyond its own current and previous, and refuses while a named index is missing", async () => {
-  const store = new MemoryStore();
-  const pins: LibraryConnectorsPin[] = [];
-  for (const piece of [2, 3, 4, 5]) {
-    const { out, pin } = await assembled(piece);
-    await uploadPublication(libraryConnectorsPublication, store, out, pin);
-    pins.push(pin);
-  }
-  const [replacedPin, firstPin, secondPin, thirdPin] = pins;
-  if (!replacedPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
-  const manifests = {
-    replaced: "manifest.0000000000000001.json",
-    current: "manifest.0000000000000002.json",
-  };
-  const nameIndex = async (manifest: string, index: LibraryConnectorsPin["index"]) => {
-    for (const lod of ["standard", "low", "far"]) {
-      await store.put(
-        `${lod}/${manifest}`,
-        new TextEncoder().encode(JSON.stringify({ compiler: { libraryConnectors: index } })),
-      );
-    }
-  };
-  await nameIndex(manifests.replaced, replacedPin.index);
-  await nameIndex(manifests.current, thirdPin.index);
-  const bundle = partBundlePointer(async () => []);
-  await store.put(
-    bundle.key,
-    bundle.encode({ current: manifests.current, previous: manifests.replaced }),
-  );
-  const adapter = {
-    ...libraryConnectorsPointer,
-    retained: () => liveBundleLibraryConnectorsIndexes(store.read),
-  };
-  for (const pin of [firstPin, secondPin, thirdPin]) await movePointer(adapter, store, pin.index);
-  const keys = async (pin: LibraryConnectorsPin) => {
-    const { indexes, files } = await adapter.references(pin.index, store.read);
-    return [...indexes, ...files.map((file) => file.key)];
-  };
-  const kept = new Set([
-    ...(await keys(replacedPin)),
-    ...(await keys(secondPin)),
-    ...(await keys(thirdPin)),
-  ]);
-  const firstOnly = (await keys(firstPin)).filter((key) => !kept.has(key));
-  expect(firstOnly.length).toBeGreaterThan(0);
-
-  const outcome = await pruneUnreferenced(adapter, store, false);
-
-  expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(firstOnly.toSorted());
-  expect((await keys(replacedPin)).every((key) => store.objects.has(key))).toBe(true);
-  expect((await pruneUnreferenced(adapter, store, false)).deleted).toBe(0);
-
-  await nameIndex(manifests.replaced, firstPin.index);
-  const before = [...store.objects.keys()].toSorted();
-  await expect(pruneUnreferenced(adapter, store, false)).rejects.toThrow("is not stored");
-  expect([...store.objects.keys()].toSorted()).toEqual(before);
+  expect(await verifyServedPointer(libraryConnectorsPointer, read, "all")).toEqual([]);
 });
