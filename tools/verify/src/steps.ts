@@ -35,7 +35,7 @@ const LANES = {
   lint: { early: true, terraform: true },
   build: {},
   packages: {},
-  client: { shards: 8 },
+  client: { shards: 12 },
   browser: { shards: browserShards, bake: true },
   webgpu: { bake: true, vulkan: true },
   "rust-lints": { early: true, rust: true },
