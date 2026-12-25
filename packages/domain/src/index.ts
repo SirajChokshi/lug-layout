@@ -282,6 +282,7 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
+  lowestFreeName,
   lowestFreePlanName,
   lowestFreeTableNumber,
   numberedByName,

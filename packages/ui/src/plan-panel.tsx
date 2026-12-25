@@ -14,6 +14,7 @@ import {
   planTally,
   lduFromMm,
   loopKey,
+  lowestFreeName,
   lowestFreePlanName,
   notMadeReach,
   notMadeSummary,
@@ -932,9 +933,7 @@ function VenueSection<L extends VenueList, T extends string>({
           <button
             type="button"
             data-action={`add-${list}`}
-            onClick={() =>
-              plans.addVenueItem(plan.id, list, newItem(`${noun} ${items.length + 1}`))
-            }
+            onClick={() => plans.addVenueItem(plan.id, list, newItem(lowestFreeName(noun, items)))}
           >
             Add {noun.toLowerCase()}
           </button>

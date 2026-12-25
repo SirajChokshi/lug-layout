@@ -184,6 +184,7 @@ export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   loopKey,
+  lowestFreeName,
   lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
