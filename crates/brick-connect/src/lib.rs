@@ -13,8 +13,8 @@ pub use faces::{
     FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 pub use mating::{
-    axial_offset, engaged_offset, EngagedOffsets, FacePose, Mate, PosedFace, ShapeError, SnapShape,
-    TwinProfile,
+    axial_offset, engaged_offset, separate_receptors, EngagedOffsets, FacePose, Mate, PosedFace,
+    ShapeError, SnapShape, TwinProfile,
 };
 pub use model::{
     column, direction_code, joined_pieces, same_connector, Bounding, Caps, Connector, Gender,

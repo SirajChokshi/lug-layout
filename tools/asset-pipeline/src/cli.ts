@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  LibraryPins,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -374,6 +375,7 @@ async function closureRoots(
       [
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
+        ...(await joiningParts()).map((part) => `${part}.dat`),
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -1396,6 +1398,12 @@ interface SharedBuild {
   readonly outlines: CatalogOutlines;
 }
 
+async function joiningParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.libraryPins);
+  return decodedOrThrow(decode(LibraryPins, JSON.parse(await readFile(path, "utf8"))), path)
+    .joining;
+}
+
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
@@ -1454,6 +1462,8 @@ async function buildLod(
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
     "--part-roles",
     partRolesPath,
+    "--joining-parts",
+    join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),

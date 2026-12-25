@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brick_connect::{Gender, SnapShape};
 use brick_extract::{published_faces, Extraction};
@@ -210,6 +210,30 @@ fn lowest_upright_stud_phases(instances: &[LatticeInstance]) -> Option<Vec<[f64;
     layers.into_values().next()
 }
 
+fn standing_spots(instances: &[LatticeInstance], underside: i64) -> Vec<Vec3> {
+    let mut taken = BTreeSet::new();
+    let mut spots = Vec::new();
+    for instance in instances {
+        for receptor in instance.receptors {
+            if !downward(instance.matrix.rotate(receptor.axis)) {
+                continue;
+            }
+            let p = instance.matrix.apply(receptor.origin);
+            if sixteenths(p[1]) != Some(underside) {
+                continue;
+            }
+            let shared = matches!(
+                (sixteenths(p[0]), sixteenths(p[2])),
+                (Some(x), Some(z)) if !taken.insert([x, z])
+            );
+            if !shared {
+                spots.push(p);
+            }
+        }
+    }
+    spots
+}
+
 fn standing_receptor_phases(instances: &[LatticeInstance]) -> Vec<[f64; 2]> {
     let mut floor_y = f64::INFINITY;
     for instance in instances {
@@ -220,16 +244,9 @@ fn standing_receptor_phases(instances: &[LatticeInstance]) -> Vec<[f64; 2]> {
     let Some(underside) = sixteenths(floor_y) else {
         return Vec::new();
     };
-    instances
-        .iter()
-        .flat_map(|instance| {
-            instance.receptors.iter().filter_map(move |receptor| {
-                let p = instance.matrix.apply(receptor.origin);
-                (downward(instance.matrix.rotate(receptor.axis))
-                    && sixteenths(p[1]) == Some(underside))
-                .then(|| plan_phase(p))
-            })
-        })
+    standing_spots(instances, underside)
+        .into_iter()
+        .map(plan_phase)
         .collect()
 }
 
@@ -349,23 +366,10 @@ fn every_part_at_underside_faces_down(instances: &[LatticeInstance], underside: 
 
 fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
     let mut phases: BTreeMap<[u32; 2], usize> = BTreeMap::new();
-    for instance in instances {
-        for receptor in instance.receptors {
-            if !downward(instance.matrix.rotate(receptor.axis)) {
-                continue;
-            }
-            let p = instance.matrix.apply(receptor.origin);
-            let (Some(x), Some(y), Some(z)) =
-                (sixteenths(p[0]), sixteenths(p[1]), sixteenths(p[2]))
-            else {
-                continue;
-            };
-            if y != underside {
-                continue;
-            }
-            if let (Some(px), Some(pz)) = (sixteenth_phase(x), sixteenth_phase(z)) {
-                *phases.entry([px, pz]).or_default() += 1;
-            }
+    for p in standing_spots(instances, underside) {
+        let phase = |along: f64| sixteenths(along).and_then(sixteenth_phase);
+        if let (Some(px), Some(pz)) = (phase(p[0]), phase(p[2])) {
+            *phases.entry([px, pz]).or_default() += 1;
         }
     }
     let phase = majority(&phases).ok()?;
@@ -916,6 +920,41 @@ mod tests {
         assert_eq!(
             model_lattice(&[instance], no_collision),
             Err(LatticeError::NoIntegerPhase)
+        );
+    }
+
+    #[test]
+    fn receptors_that_share_a_spot_stand_on_one_stud_and_vote_once() {
+        const A_SOCKET_AROUND_A_BORE_BESIDE_TWO_RECEPTORS: [AxisPose; 4] = [
+            AxisPose {
+                origin: [-10.0, 0.0, 0.0],
+                axis: DOWN,
+            },
+            AxisPose {
+                origin: [10.0, 0.0, 0.0],
+                axis: DOWN,
+            },
+            AxisPose {
+                origin: [0.0, 0.0, 10.0],
+                axis: DOWN,
+            },
+            AxisPose {
+                origin: [0.0, 0.0, 10.0],
+                axis: DOWN,
+            },
+        ];
+        let tile = at(0.0, 0.0, 0.0);
+        let instances = [one_by_two(
+            &tile,
+            &NONE,
+            &A_SOCKET_AROUND_A_BORE_BESIDE_TWO_RECEPTORS,
+        )];
+        let lattice = model_lattice(&instances, no_collision)
+            .expect("two spots outvote the one spot two receptors share");
+        assert_eq!(lattice.phase, [10, 0]);
+        assert_eq!(
+            (lattice.phase_layer_votes, lattice.phase_layer_agreeing),
+            (3, 2)
         );
     }
 
