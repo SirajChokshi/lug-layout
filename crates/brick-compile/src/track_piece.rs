@@ -216,7 +216,7 @@ pub fn help_rotation_point(source: &str) -> Option<RotationPoint> {
             continue;
         }
         let text = tokens[2..].join(" ");
-        let lower = text.to_lowercase();
+        let lower = text.to_ascii_lowercase();
         let Some(at) = lower.find(KEY) else {
             continue;
         };
@@ -567,4 +567,18 @@ pub fn build_track_piece(
         rail_top_y: heads.top_y.canonical(),
         checks,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rotation_point_is_read_after_letters_whose_lowercase_is_longer() {
+        for letters in ["", "\u{130}\u{130}", &"\u{130}".repeat(12)] {
+            let source = format!("0 Part\n0 !HELP {letters} Rotation Point is at 1/0/-800\n");
+            let point = help_rotation_point(&source).unwrap();
+            assert_eq!((point.x, point.z, point.line), (1.0, -800.0, 2));
+        }
+    }
 }
