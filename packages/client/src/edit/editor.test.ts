@@ -311,7 +311,7 @@ import {
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
-import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import { TWO_CHUNKS_SQUARE, type GroundView, type ITableGround } from "../ground/table-ground.ts";
 import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
 import type {
   IInputController,
@@ -12193,7 +12193,6 @@ async function checkedPlan(plans: IPlanService) {
   };
 }
 
-const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
 const STAGE_BORDER_LDU = 8 * STUD;
 
 interface FlatRect {
@@ -12224,6 +12223,7 @@ class StagelessGround implements ITableGround {
     return () => {};
   }
   lay(): void {}
+  holdEmpty(): void {}
   setShowGrid(): void {}
   setUnderlay(): void {}
   topHit(): number {
@@ -12231,6 +12231,9 @@ class StagelessGround implements ITableGround {
   }
   stage(): null {
     return null;
+  }
+  emptyWorldStage(): typeof TWO_CHUNKS_SQUARE {
+    return TWO_CHUNKS_SQUARE;
   }
 }
 
@@ -12257,11 +12260,50 @@ async function reopenedHere(editor: IEditor): Promise<void> {
 }
 
 describe("display stage", () => {
-  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; two baseplates square round the origin while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; square round the origin and holding the default oval while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
     const empty = backend.ground;
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const oval = laidTrackStuds(editor);
+    const ovalBoxes = plans.materialize().placements.map(({ box }) => box);
+    const ovalHalf =
+      Math.max(
+        Math.max(...ovalBoxes.map((box) => box.maxX)) -
+          Math.min(...ovalBoxes.map((box) => box.minX)),
+        Math.max(...ovalBoxes.map((box) => box.maxZ)) -
+          Math.min(...ovalBoxes.map((box) => box.minZ)),
+      ) / 2;
+    const ovalReach = Math.max(
+      TWO_CHUNKS_SQUARE.maxX,
+      roundOnWholeStuds([{ minX: -ovalHalf, minZ: -ovalHalf, maxX: ovalHalf, maxZ: ovalHalf }])
+        .maxX,
+    );
+    const EMPTY_WORLD_STAGE = {
+      minX: -ovalReach,
+      minZ: -ovalReach,
+      maxX: ovalReach,
+      maxZ: ovalReach,
+    };
+    const ovalOnEmptyStage =
+      oval.length > 0 &&
+      ovalBoxes.every(
+        (box) =>
+          box.minX >= EMPTY_WORLD_STAGE.minX &&
+          box.maxX <= EMPTY_WORLD_STAGE.maxX &&
+          box.minZ >= EMPTY_WORLD_STAGE.minZ &&
+          box.maxZ <= EMPTY_WORLD_STAGE.maxZ,
+      );
+    editor.undo(0);
+    editor.chooseItem(null);
+    expect({ ovalOnEmptyStage, undone: backend.ground }).toEqual({
+      ovalOnEmptyStage: true,
+      undone: empty,
+    });
     const place = placer(editor, backend);
     await place(baseplate, 0, 0);
     const one = backend.ground;
@@ -53835,7 +53877,7 @@ it("keeps the zoom-out cap on the layout as it is: after placing, moving and del
   const pose = camera.savedView();
   let fitsPlan = false;
   const caps = (): { readonly kept: number; readonly fresh: number } => {
-    const fresh = new EditorCamera(still, plans);
+    const fresh = new EditorCamera(still, plans, container.get(TABLE_GROUND));
     fresh.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
     fresh.setFitsPlan(fitsPlan);
     return { kept: zoomedOutToCap(camera, pose), fresh: zoomedOutToCap(fresh, pose) };
@@ -54297,7 +54339,8 @@ for (const seed of ROAD_PARITY_SEEDS) {
     async () => {
       const recorded = await recordedRun("road", seed);
       const span = recorded.span ?? 0;
-      const { editor, backend, frame } = await startImportingEditor();
+      const { editor, backend, frame, container } = await startImportingEditor();
+      container.get(TABLE_GROUND).holdEmpty([]);
       const rand = parityRandom(seed);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const userL = await importUserFile(
