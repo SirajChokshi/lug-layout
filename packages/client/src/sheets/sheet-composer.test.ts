@@ -22,6 +22,7 @@ import {
 } from "../tokens.ts";
 import {
   boxesOverlap,
+  insetBox,
   composed,
   IDENTITY,
   type Box,
@@ -131,6 +132,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     originX: 0,
     originZ: 0,
     room: mmRectInWorld(REGION, { x: 0, z: 0, width: 3000, depth: 1200 }),
+    rooms: [],
     tables: tableTops(REGION),
     obstacles: [],
     aisles: [],
@@ -143,6 +145,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
       buildable: true,
       issues: { errors: 0, warnings: 0 },
       unmeasured: 0,
+      waitingChecks: 0,
       notChecked: [],
       unchecked: null,
       problems: [],
@@ -936,6 +939,31 @@ function noteLabel(
   return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
 }
 
+function printedNotes(page: SheetPage, bounds: DrawBounds): PrintedItem[] {
+  const within = (
+    items: ReadonlyArray<DrawItem>,
+    transform: Similarity,
+    clip: Box | null,
+    noted: boolean,
+  ): PrintedItem[] =>
+    items.flatMap((item): PrintedItem[] => {
+      if (item.kind === "group") {
+        const inner = composed(transform, item.transform);
+        return within(
+          item.items,
+          inner,
+          item.clip === null ? clip : pageBoxOf(item.clip, inner),
+          noted || item.role === "layer-notes",
+        );
+      }
+      const box = noted ? bounds.boxOf(item, transform) : null;
+      return box === null
+        ? []
+        : [{ layer: "notes", text: item.kind === "text" ? item.text : null, box, clip }];
+    });
+  return within(page.items, IDENTITY, null, false);
+}
+
 function pageBoxOf(box: Box, transform: Similarity): Box {
   const [x, y] = onPage([box.x, box.y], transform);
   return { x, y, width: box.width * transform.scale, height: box.height * transform.scale };
@@ -1015,6 +1043,238 @@ describe("print notes on a table's own sheet", () => {
       onTheSpot: noted.some((box) => boxesOverlap(box, spot)),
       nameClear: name !== undefined && !noted.some((box) => boxesOverlap(box, name)),
     }).toEqual({ noted: 1, onTheSpot: true, nameClear: true });
+  });
+});
+
+function noteZone(name: string, rect: LduRect): PlanSheet["notes"][number] {
+  return {
+    kind: "zone",
+    name,
+    owner: null,
+    color: "#d9822b",
+    outline: [
+      [rect.minX, rect.minZ],
+      [rect.maxX, rect.minZ],
+      [rect.maxX, rect.maxZ],
+      [rect.minX, rect.maxZ],
+    ],
+  };
+}
+
+describe("print notes on the room's sheet", () => {
+  const drawings = container.get(PLAN_DRAWING);
+  const { room } = SHEET;
+  const printedBounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+  const beyond = (left: number, right: number): LduRect => ({
+    minX: room.maxX + left,
+    minZ: room.minZ + 400,
+    maxX: room.maxX + right,
+    maxZ: room.minZ + 1000,
+  });
+
+  const drawnBox = (notes: PlanSheet["notes"], text: string | null): Box => {
+    const { layers } = drawings.draw({ ...SHEET, notes }, 10, new Set(["notes"]));
+    const found = walk(layers.flatMap(({ items }) => items)).find(
+      ({ item }) => item.kind !== "group" && (item.kind === "text" ? item.text : null) === text,
+    );
+    const box = found ? printedBounds.boxOf(found.item, found.transform) : null;
+    if (box === null) throw new Error(`${text ?? "the zone"} is drawn`);
+    return box;
+  };
+
+  it("draws a zone through the wall only up to the wall with its name and a label by the wall whole on the page, and leaves out a zone and a label of another hall", () => {
+    const sheet: PlanSheet = {
+      ...SHEET,
+      notes: [
+        noteZone("Loading bay", beyond(-400, 3000)),
+        noteZone("Next hall's yard", beyond(2000, 5000)),
+        noteLabel("Next hall", room.maxX + 3000, room.minZ + 600, 200),
+        noteLabel("Fire exit, keep this clear", room.maxX - 20, room.minZ + 1400, 200),
+      ],
+    };
+    const [page] = composer.compose(
+      sheet,
+      { kind: "fit", paper: "a4", orientation: "auto" },
+      WHOLE_PLAN_SELECTION,
+    ).pages;
+    if (!page) throw new Error("a fitted sheet has a page");
+    const drawn = printedNotes(page, printedBounds);
+    const wall = walk(page.items).flatMap(({ item, transform }) =>
+      item.kind === "rect" && item.role === "room" ? [pageBoxOf(item.box, transform)] : [],
+    )[0];
+    if (!wall) throw new Error("the room is drawn");
+    const onPaper = { x: 0, y: 0, width: page.size.widthMm, height: page.size.heightMm };
+
+    expect(drawn.filter(({ text }) => text !== null).map(({ text }) => text)).toEqual([
+      "Loading bay",
+      "Fire exit, keep this clear",
+    ]);
+    expect(drawn.every(({ box }) => boxWithin(onPaper, box))).toBe(true);
+    expect(
+      drawn.filter(({ text }) => text === null).map(({ clip }) => clip && boxWithin(wall, clip)),
+    ).toEqual([true]);
+  });
+
+  it("moves a zone's name off a label written at the zone's middle, keeping the label on its stud and the name in its zone", () => {
+    const [left, back] = [room.minX + 3000, room.minZ + 1000];
+    const zone: LduRect = { minX: left, minZ: back, maxX: left + 2400, maxZ: back + 1200 };
+    const label = noteLabel("CASTLE", left + 1200, back + 600, 200);
+    const both = [noteZone("Castle goes here", zone), label];
+    const name = drawnBox(both, "Castle goes here");
+    const written = drawnBox(both, "CASTLE");
+
+    expect({
+      apart: !boxesOverlap(name, insetBox(written, 0.001)),
+      inZone: boxWithin(drawnBox(both, null), name),
+      labelAt: written,
+    }).toEqual({ apart: true, inZone: true, labelAt: drawnBox([label], "CASTLE") });
+  });
+
+  it("centres each label on its stud, as the canvas does, level or turned upright, at its own size or raised to the smallest readable one", () => {
+    const middle: Point = [room.minX + 3600, room.minZ + 1500];
+    const spots: ReadonlyArray<readonly [number, number]> = [
+      [0, 160],
+      [0, 20],
+      [1, 160],
+      [3, 20],
+    ];
+    const centres = spots.flatMap(([rot, heightLdu]) => {
+      const { layers } = drawings.draw(
+        {
+          ...SHEET,
+          notes: [
+            {
+              kind: "text",
+              text: "STATION",
+              color: "#aa0000",
+              x: middle[0],
+              z: middle[1],
+              rot,
+              heightLdu,
+            },
+          ],
+        },
+        10,
+        new Set(["notes"]),
+      );
+      return walk(layers.flatMap(({ items }) => items))
+        .flatMap(({ item }) => printedBounds.boxOf(item) ?? [])
+        .map((box) => [box.x + box.width / 2, box.y + box.height / 2].map((mm) => mm.toFixed(6)));
+    });
+    const stud = [middle[0] - room.minX, middle[1] - room.minZ].map((ldu) =>
+      (ldu * (mmFromLdu(1) / 10)).toFixed(6),
+    );
+
+    expect(centres).toEqual(spots.map(() => stud));
+  });
+});
+
+const NOBODY = {
+  title: null,
+  author: null,
+  club: null,
+  event: null,
+  venue: null,
+  startDate: null,
+  endDate: null,
+  comment: null,
+};
+
+async function pdfOf(sheet: PlanSheet, layout: SheetLayout) {
+  const document = composer.compose(sheet, layout, WHOLE_PLAN_SELECTION);
+  const file = await container.get(PDF_SHEET_WRITER).write(document, "words");
+  const pages = pdfTextBoxes(
+    Buffer.from(file.bytes).toString("latin1"),
+    document.pages.map((page) => page.size.heightMm),
+  );
+  return { document, pages, notes: file.notes };
+}
+
+describe("a user's own words in a PDF", () => {
+  it("breaks a comment and a label where the user broke them, a label's lines one under the other round its stud", async () => {
+    const sheet: PlanSheet = {
+      ...SHEET,
+      event: { ...NOBODY, comment: "Doors open 8am\nLoad in by dock B\r\nBring clamps" },
+      notes: [noteLabel("Yard\nlead", 5000, 1200, 200)],
+    };
+    const { pages, notes } = await pdfOf(sheet, { kind: "whole" });
+    const texts = new Set((pages[0] ?? []).map(({ text }) => text));
+    const boxOf = (line: string) => pages[0]?.find(({ text }) => text === line)?.box;
+    const [yard, lead] = [boxOf("Yard"), boxOf("lead")];
+
+    expect({
+      comment: ["Notes: Doors open 8am", "Load in by dock B", "Bring clamps"].filter((line) =>
+        texts.has(line),
+      ).length,
+      sameMiddle: yard !== undefined && yard.x.toFixed(3) === lead?.x.toFixed(3),
+      leadBelow: yard !== undefined && lead !== undefined && lead.y > yard.y,
+      notes,
+    }).toEqual({ comment: 3, sameMiddle: true, leadBelow: true, notes: [] });
+  });
+
+  it("prints a name typed with separate accents, as macOS files have, exactly as the same name with its letters whole", async () => {
+    const name = "bahnhof-münchen-café.ldr";
+    const [apart, whole] = await Promise.all(
+      (["NFD", "NFC"] as const).map((form) =>
+        pdfOf(sheetWith([{ ...COTTAGE, name: name.normalize(form) }]), {
+          kind: "fit",
+          paper: "a4",
+          orientation: "auto",
+        }),
+      ),
+    );
+
+    expect(apart?.notes).toEqual([]);
+    expect(apart?.pages).toEqual(whole?.pages);
+  });
+
+  it("prints the longest comment the app takes whole, in order and inside the margins, on every paper, with the plan drawn no smaller than one step below a short comment's", () => {
+    const prose = Array.from({ length: 666 }, (_, i) => `w${i + 100}`)
+      .join(" ")
+      .slice(0, 4000);
+    const lined = Array.from({ length: 800 }, (_, i) => `n${i + 100}`).join("\n");
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const layouts = (["a4", "letter", "a3"] as const).flatMap((paper): SheetLayout[] => [
+      { kind: "fit", paper, orientation: "portrait" },
+      { kind: "fit", paper, orientation: "landscape" },
+      { kind: "tiled", paper, orientation: "auto", denominator: 5, overlapMm: 10 },
+    ]);
+    for (const layout of layouts) {
+      const composedWith = (comment: string) =>
+        composer.compose({ ...SHEET, event: { ...NOBODY, comment } }, layout, WHOLE_PLAN_SELECTION)
+          .pages;
+      const [short] = composedWith("Bring clamps");
+      for (const comment of [prose, lined]) {
+        const pages = composedWith(comment);
+        const [first] = pages;
+        if (!short || !first) throw new Error("a sheet has a page");
+        const texts = pages.flatMap((page) =>
+          walk(page.items).flatMap(({ item, transform, roles }) => {
+            const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+            if (item.kind !== "text" || box === null) return [];
+            const margins = {
+              x: 10,
+              y: 10,
+              width: page.size.widthMm - 20,
+              height: page.size.heightMm - 20,
+            };
+            const comments = roles.includes("title-block") || roles.includes("notes");
+            return comments ? [{ text: item.text, inside: boxWithin(margins, box) }] : [];
+          }),
+        );
+        const words = texts.flatMap(({ text }) => text.split(" "));
+        const said = new Set(comment.split(/\s/u));
+        expect({
+          words: [...new Set(words.filter((word) => said.has(word)))].join(" "),
+          outside: texts.filter(({ inside }) => !inside).length,
+          readable: scaleOf(first) <= 2.5 * scaleOf(short),
+        }).toEqual({
+          words: [...said].join(" "),
+          outside: 0,
+          readable: true,
+        });
+      }
+    }
   });
 });
 
@@ -1539,6 +1799,10 @@ describe("table numbers", () => {
   });
 });
 
+function withoutSpaces(words: string): string {
+  return words.replaceAll(/\s/gu, "");
+}
+
 describe("sheet sets", () => {
   it("draw a table plan: tables coloured by height and numbered at their centres, a schedule of each table, and a legend of heights", () => {
     const sheet = { ...sheetWith([COTTAGE, TRACK_PIECE]), tables: tableTops(SHOW) };
@@ -1639,6 +1903,65 @@ describe("sheet sets", () => {
       pages: 1,
       title: "Tables: numbers on the plan · 7 tables at 1 height",
     });
+  });
+
+  it("print every table's name and every table still to get whole in the schedule, inside the margins, on every paper either way up", () => {
+    const names = Array.from({ length: 12 }, (_, i) =>
+      i % 3 === 0
+        ? `Riverside Community Hall folding trestle by the main stage and kitchen door number ${i + 1}`
+        : `Station approach ${i + 1}`,
+    );
+    const shortfall =
+      "Six foot folding trestle from the Riverside Community Hall store room: 12 placed, 8 owned, 4 to borrow or buy before the doors open on Saturday";
+    const hall: PlanRegion = {
+      ...REGION,
+      footprint: {
+        ...REGION.footprint,
+        roomWidthMm: 12_000,
+        roomDepthMm: 8000,
+        tables: names.map((name, i) => ({
+          id: `t${i + 1}`,
+          name,
+          number: i + 1,
+          rect: {
+            x: 200 + (i % 4) * 2900,
+            z: 200 + Math.floor(i / 4) * 2600,
+            width: 1800,
+            depth: 750,
+          },
+          heightMm: 750,
+        })),
+      },
+    };
+    const sheet: PlanSheet = {
+      ...sheetWith([]),
+      room: mmRectInWorld(hall, { x: 0, z: 0, width: 12_000, depth: 8000 }),
+      tables: tableTops(hall),
+      tableShortfalls: [shortfall],
+    };
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+
+    for (const paper of ["a4", "letter", "a3"] as const) {
+      for (const orientation of ["portrait", "landscape", "auto"] as const) {
+        const { pages } = composer.compose(sheet, { kind: "fit", paper, orientation }, TABLE_PLAN);
+        const key = pages.flatMap((page) =>
+          walk(page.items)
+            .filter(({ roles }) => roles.includes("key"))
+            .flatMap(({ item, transform }) => {
+              const box = item.kind === "text" ? bounds.boxOf(item, transform) : null;
+              return box && item.kind === "text"
+                ? [{ text: item.text, right: page.size.widthMm - (box.x + box.width) }]
+                : [];
+            }),
+        );
+        const printed = withoutSpaces(key.map(({ text }) => text).join(" "));
+        expect({
+          layout: `${paper} ${orientation}`,
+          cut: [...names, shortfall].filter((words) => !printed.includes(withoutSpaces(words))),
+          pastTheMargin: key.filter(({ right }) => right < 10 - WITHIN_MM).length,
+        }).toEqual({ layout: `${paper} ${orientation}`, cut: [], pastTheMargin: 0 });
+      }
+    }
   });
 
   it("draw each obstacle by its kind and each aisle by its side: only obstacles that block are hatched, a power point is a filled marker, the public aisle is dashed, every aisle is labelled with its side, and the legend lists the kinds and sides shown", () => {
