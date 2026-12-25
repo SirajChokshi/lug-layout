@@ -394,6 +394,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
             joint: joint as u32,
             male: gender == 0,
             engaged,
+            whole: false,
         });
     }
     Some(())

@@ -49,6 +49,22 @@ export function exportWorldFile(editor: IEditor): void {
   });
 }
 
+export function exportLdrawFile(editor: IEditor): void {
+  void editor
+    .exportLdraw()
+    .then((exported) => {
+      try {
+        downloadBlob(exported.fileName, new Blob([exported.bytes.slice()], { type: "text/plain" }));
+      } catch (error) {
+        editor.ldrawExported({
+          fileName: exported.fileName,
+          failure: `the download failed: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    })
+    .catch(() => undefined);
+}
+
 function useUnloadGuard(unsavedEdits: boolean): void {
   useEffect(() => {
     if (!unsavedEdits) return;
@@ -126,6 +142,9 @@ export function useFileCommands(
           return;
         case "export-world":
           exportWorldFile(editor);
+          return;
+        case "export-ldraw":
+          exportLdrawFile(editor);
           return;
         default: {
           const unhandled: never = id;
