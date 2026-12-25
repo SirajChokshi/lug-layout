@@ -131,7 +131,7 @@ impl Shapes {
     }
 }
 
-fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<SnapShape>, StagingError> {
+pub(crate) fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<SnapShape>, StagingError> {
     let heads_end = staged
         .shapes
         .checked_mul(SHAPE_WORDS)

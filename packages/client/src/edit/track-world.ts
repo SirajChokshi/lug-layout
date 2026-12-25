@@ -345,6 +345,7 @@ const WITHDRAWN_CAPACITY = 64;
 const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
 const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
+const UNPLACED_MATRIX_FLOATS = 12;
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
 
 @injectable()
@@ -474,7 +475,7 @@ export class TrackWorld implements ITrackWorld {
       partTransforms: {
         count: kit.length,
         partIndex: kit.map((part) => part.partIndex),
-        matrices: new Float64Array(0),
+        matrices: new Float64Array(kit.length * UNPLACED_MATRIX_FLOATS),
       },
     };
     return this.connectorTables.load(tables).then(

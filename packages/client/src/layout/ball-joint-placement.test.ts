@@ -87,9 +87,11 @@ async function scene() {
   return { search, shapes: container.get(SNAP_SHAPES), bodyOf };
 }
 
-it("seats a user's own trailer tongue on the ball joint of the user's own hitch, and not beside it", async () => {
+it("seats a user's own trailer tongue on the ball joint of the user's own hitch, and not beside it, and inside one file pairs the socket only on the ball", async () => {
   declareOutsideParts("my-ball-hitch.ldr", ["ldraw:14417"]);
   declareOutsideParts("my-ball-trailer.ldr", ["ldraw:14418"]);
+  declareOutsideParts("my-hitched-trailer.ldr", ["ldraw:14417", "ldraw:14418"]);
+  declareOutsideParts("my-trailer-on-the-hitch-ball-line.ldr", ["ldraw:14417", "ldraw:14418"]);
   const { search, shapes, bodyOf } = await scene();
   const hitch = await bodyOf("my-ball-hitch.ldr");
   const trailer = await bodyOf("my-ball-trailer.ldr");
@@ -114,6 +116,14 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
     Array.from(trailer.model.axis).filter((axis) => axis >= 6),
   ]).toEqual([[6], [7]]);
   expect(ballsAt({ x: 60, z: -20, yPlates: 0, rot: 1 })).toEqual({ balls: 1, accepted: true });
+
+  const ownMates = hitch.model.internalMates + trailer.model.internalMates;
+  const onTheBall = await bodyOf("my-hitched-trailer.ldr");
+  const alongTheBallsLine = await bodyOf("my-trailer-on-the-hitch-ball-line.ldr");
+  expect([
+    onTheBall.model.internalMates - ownMates,
+    alongTheBallsLine.model.internalMates - ownMates,
+  ]).toEqual([1, 0]);
 });
 
 it("reports axis code 7 for a user's own upright CV joint socket when a turned male seats in it", async () => {
