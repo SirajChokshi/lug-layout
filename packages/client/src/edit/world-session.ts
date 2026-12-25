@@ -3500,9 +3500,7 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         const placed = referencedImports(shards, []);
-        const models = imports.filter(
-          (file) => file.sha256 !== manifest.underlay?.image || placed.has(file.sha256),
-        );
+        const models = imports.filter((file) => placed.has(file.sha256));
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
           this.editedWorld().holdKit(manifest.name, shards),
         );
