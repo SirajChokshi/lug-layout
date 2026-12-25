@@ -31,9 +31,11 @@ export {
   World,
   groupAt,
   ownerAt,
+  type OffGrid,
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
+export { attachCoverage, NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -317,6 +319,7 @@ export {
   heldPlanFacts,
   placementIssues,
   placementKeyText,
+  coverageContext,
   regionContext,
   regionOf,
   trackCrossesSeam,
@@ -338,7 +341,11 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
-export type { ElementsDescriber, RealElementsDescription } from "./plan/real-element-issues.ts";
+export {
+  realElementPairs,
+  type ElementsDescriber,
+  type RealElementsDescription,
+} from "./plan/real-element-issues.ts";
 export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
@@ -388,6 +395,7 @@ export {
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
@@ -398,7 +406,6 @@ export {
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -536,6 +543,12 @@ export {
   type SetMatchInputs,
 } from "./bom/set-match.ts";
 export { RealSetInputs } from "./bom/real-set-inputs.ts";
+export {
+  sheetCopies,
+  withSheetCopies,
+  type RepeatedModel,
+  type SheetCopies,
+} from "./bom/sheet-copies.ts";
 export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
 export {
   realElementsOf,
@@ -651,12 +664,18 @@ export {
   ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
+  TILING_TILE_WORDS,
+  type TilingCover,
+  type TilingInput,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
+  KernelChanges,
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
   type KernelClearance,
   type KernelGuide,
   type KernelGuideway,
@@ -665,6 +684,7 @@ export {
   type KernelTrackPose,
   type KernelZetaPose,
   type KernelEndMiss,
+  type KernelBranchSide,
   type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,
@@ -702,6 +722,8 @@ export {
   type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
+  SCREEN_REACH,
+  SCREEN_FLOATS,
   type KernelCompletion,
   type KernelJoin,
   type KernelProposals,
@@ -721,11 +743,33 @@ export {
   type SolverFamily,
   KernelSeam,
   NOT_JOINED,
+  ownedEndsWords,
+  writeOwnedEnds,
+  type EditCheckOp,
+  PLAN_TRACK_OVERHANGS,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVER_OBSTACLE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OUT_OF_REACH,
+  PLAN_TRACK_CROSSES_PLAN_EDGE,
+  type KernelPlanOutline,
+  PLAN_ASK_FINDINGS,
+  PLAN_ASK_SEAMS,
+  PLAN_ASK_REACH,
+  PLAN_MEETS_TABLE,
+  PLAN_SEAM_CROSSED,
+  PLAN_SEAM_JOINED,
+  PLAN_PIECE_WORDS,
+  PLAN_PIECE_FLOATS,
+  writeNetworkPose,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  RAILS_MIXED,
+  RAILS_BAND_ONLY,
+  type KernelEndRail,
 } from "./layout-kernel.ts";
+export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
-export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
   LAID_TRACK_OWNER,
   NO_EXCEPT,
@@ -785,3 +829,16 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  addRunIssues,
+  carriedRuns,
+  decodeRunVerdict,
+  encodeRunInput,
+  runScene,
+  type CarriedRuns,
+  type RunFrameInput,
+  type RunFrameLookup,
+  type RunMove,
+  type RunScene,
+  type RunVerdict,
+} from "./plan/carried-runs.ts";
