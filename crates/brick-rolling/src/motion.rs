@@ -230,8 +230,6 @@ pub enum MotionError {
 pub struct Railway {
     pub track: Track,
     pub trains: Vec<Train>,
-    train_capacity: usize,
-    vehicle_capacity: usize,
     axles: Vec<[f64; AXLES_PER_VEHICLE]>,
     geometry: Vec<[f64; GEOMETRY_FIELDS]>,
     pub state: State,
@@ -248,7 +246,7 @@ pub struct Railway {
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
-    upcoming: Vec<HeldEdge>,
+    upcoming: Vec<i32>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
 }
@@ -275,8 +273,6 @@ impl Railway {
         Self {
             track,
             trains: Vec::with_capacity(trains),
-            train_capacity: trains,
-            vehicle_capacity: vehicles,
             axles: Vec::with_capacity(vehicles),
             geometry: Vec::with_capacity(vehicles),
             state,
@@ -297,15 +293,6 @@ impl Railway {
             switches_after: vec![0; track_switches],
             upcoming: Vec::with_capacity(PATH_CAPACITY),
         }
-    }
-
-    pub fn vehicles(&self) -> usize {
-        self.axles.len()
-    }
-
-    pub fn room_for(&self, vehicles: usize) -> bool {
-        self.trains.len() < self.train_capacity
-            && self.axles.len() + vehicles <= self.vehicle_capacity
     }
 
     pub fn max_train_length(&self) -> f64 {
@@ -501,25 +488,13 @@ impl Railway {
         if overrun == 0.0 {
             return 0.0;
         }
-        let reversed = self.trains[t].reversed;
-        let front = self.axle_behind_head(
-            t,
-            vehicle,
-            if reversed {
-                FRONT_TRAIL_AXLE
-            } else {
-                FRONT_LEAD_AXLE
-            },
-        );
-        let rear = self.axle_behind_head(
-            t,
-            vehicle,
-            if reversed {
-                REAR_LEAD_AXLE
-            } else {
-                REAR_TRAIL_AXLE
-            },
-        );
+        let (front, rear) = if self.trains[t].reversed {
+            (FRONT_TRAIL_AXLE, REAR_LEAD_AXLE)
+        } else {
+            (FRONT_LEAD_AXLE, REAR_TRAIL_AXLE)
+        };
+        let front = self.axle_behind_head(t, vehicle, front);
+        let rear = self.axle_behind_head(t, vehicle, rear);
         f64::from(u8::from(front <= overrun)) + f64::from(u8::from(rear <= overrun))
     }
 
@@ -540,16 +515,8 @@ impl Railway {
             &self.geometry,
             train.vehicle_start,
             train.vehicle_count,
-            if pivots {
-                Some(&mut self.pivots[..])
-            } else {
-                None
-            },
-            if poses {
-                Some(&mut self.poses[..])
-            } else {
-                None
-            },
+            pivots.then_some(&mut self.pivots[..]),
+            poses.then_some(&mut self.poses[..]),
         );
         self.trains[t].body_length = length;
         self.trains[t].solved_tick = i64::from(self.tick);
@@ -713,11 +680,7 @@ impl Railway {
                 speed = 0.0;
                 break;
             }
-            self.upcoming.push(HeldEdge {
-                edge: next,
-                switch: NO_SWITCH,
-                setting: 0,
-            });
+            self.upcoming.push(next);
             *crossed += 1;
             offset -= length;
             edge = next;
@@ -745,7 +708,7 @@ impl Railway {
         let mut k = 0;
         while offset > self.track.edge_length[edge as usize] && k < self.upcoming.len() {
             offset -= self.track.edge_length[edge as usize];
-            edge = self.upcoming[k].edge;
+            edge = self.upcoming[k];
             k += 1;
             trail.push(edge);
         }
@@ -975,13 +938,13 @@ impl Railway {
     }
 }
 
-fn travelled(track: &Track, start: &Trail, end: &Trail, crossed: &[HeldEdge]) -> f64 {
+fn travelled(track: &Track, start: &Trail, end: &Trail, crossed: &[i32]) -> f64 {
     let mut total = track.edge_length[start.edge as usize] - start.offset;
     if crossed.is_empty() {
         return end.offset - start.offset;
     }
-    for held in &crossed[..crossed.len() - 1] {
-        total += track.edge_length[held.edge as usize];
+    for &edge in &crossed[..crossed.len() - 1] {
+        total += track.edge_length[edge as usize];
     }
     total + end.offset
 }
