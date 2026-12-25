@@ -53,3 +53,18 @@ it("scales the floor plan chosen last, even when an earlier, slower file finishe
   await act(async () => slow.resolve(new ArrayBuffer(0)));
   expect(pictureToScale()).toBe("blob:quick.png");
 });
+
+it("names a floor plan whose file can't be read, and takes it once it can", async () => {
+  show(NO_UNDERLAY);
+  await act(async () => choose("moved.png", Promise.reject(new Error("not found"))));
+  expect({
+    named: document.querySelector("[data-underlay-problem]")?.textContent?.includes("moved.png"),
+    picture: pictureToScale(),
+  }).toEqual({ named: true, picture: null });
+
+  await act(async () => choose("moved.png", Promise.resolve(new ArrayBuffer(0))));
+  expect({
+    problem: document.querySelector("[data-underlay-problem]"),
+    picture: pictureToScale(),
+  }).toEqual({ problem: null, picture: "blob:moved.png" });
+});
