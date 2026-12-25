@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::axis::Axis;
 use crate::ids::PartKey;
 use crate::model_cache::{Counted, ModelCache};
 use crate::stud_lattice::MateClassTable;
@@ -205,6 +206,7 @@ fn turn_sin(rot: usize) -> i32 {
 }
 
 fn turned_axis(axis: u8, rot: usize) -> u8 {
+    let axis = Axis::from_code(axis).map_or(axis, Axis::code);
     let along = dimension(axis);
     if along == Y {
         return axis;
