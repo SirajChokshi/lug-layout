@@ -178,6 +178,7 @@ describe("the brick-layout module through its driver", () => {
         }
         return loaded;
       },
+      separate: kernel,
     });
     const engine = container.get(LAYOUT_KERNEL_INSTALLER);
     const states = [];

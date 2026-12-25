@@ -27,21 +27,18 @@ export abstract class TwinProfiles {
   private mateGroupOf = new Int32Array(INITIAL);
   private leadOf = new Float64Array(INITIAL);
   private reachOf = new Float64Array(INITIAL);
-  private axesOf = new Uint8Array(INITIAL);
   private mirror: (() => void) | null = null;
 
   protected shaped(shape: number, group: number, length: number): number {
-    if (shape === this.axesOf.length) {
+    if (shape === this.leadOf.length) {
       const capacity = shape * 2;
       this.mateGroupOf = grown(this.mateGroupOf, new Int32Array(capacity));
       this.leadOf = grown(this.leadOf, new Float64Array(capacity));
       this.reachOf = grown(this.reachOf, new Float64Array(capacity));
-      this.axesOf = grown(this.axesOf, new Uint8Array(capacity));
     }
     this.mateGroupOf[shape] = group;
     this.leadOf[shape] = 0;
     this.reachOf[shape] = length * SIXTEENTHS_PER_LDU;
-    this.axesOf[shape] = 0;
     this.mirror?.();
     return shape;
   }
@@ -49,14 +46,6 @@ export abstract class TwinProfiles {
   follow(mirror: () => void): void {
     this.mirror = mirror;
     mirror();
-  }
-
-  directionless(shape: number): boolean {
-    return (this.axesOf[shape] ?? 0) !== 0;
-  }
-
-  directionlessAxis(shape: number, gender: number): number {
-    return (((this.axesOf[shape] ?? 0) >> (gender === 0 ? 0 : 4)) & 15) - 1;
   }
 
   mateGroup(shape: number): number {
@@ -71,15 +60,7 @@ export abstract class TwinProfiles {
     return this.reachOf[shape] ?? 0;
   }
 
-  twin(
-    shape: number,
-    axes: number,
-    role: number,
-    lead: number,
-    reach: number,
-    family: string,
-  ): void {
-    this.axesOf[shape] = axes;
+  twin(shape: number, role: number, lead: number, reach: number, family: string): void {
     this.leadOf[shape] = lead;
     this.reachOf[shape] = reach;
     const first = this.firstSection(shape);

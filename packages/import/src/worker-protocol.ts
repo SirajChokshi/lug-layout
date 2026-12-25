@@ -1,4 +1,5 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
+import type { StagedModelTable } from "@brr/domain";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
@@ -121,6 +122,20 @@ export interface PostedCompiler {
 export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
+
+export interface UseLayoutModuleRequest {
+  readonly kind: "useLayoutModule";
+  readonly module: WebAssembly.Module;
+}
+
+export interface ModelTableRequest {
+  readonly kind: "modelTable";
+  readonly staged: StagedModelTable;
+}
+
+export type ModelTableResponse =
+  | { readonly kind: "modelTable"; readonly out: Uint32Array }
+  | { readonly kind: "failed"; readonly message: string };
 
 export interface FlushBakesRequest {
   readonly kind: "flushBakes";
