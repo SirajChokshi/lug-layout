@@ -257,14 +257,10 @@ export class InputController implements IInputController {
 
   mode(): InputMode {
     if (this.shell?.overlayOpen() === true) return "overlay";
-    return this.playing() ? "play" : "edit";
+    return this.play.snapshot().status === "running" ? "play" : "edit";
   }
 
   private playing(): boolean {
-    return this.play.snapshot().status === "running";
-  }
-
-  private inPlay(): boolean {
     return inPlay(this.play.snapshot().status);
   }
 
@@ -400,7 +396,7 @@ export class InputController implements IInputController {
   }
 
   private holdAlt(held: boolean): void {
-    holdPlacementModeOverride(this.editor, held && !this.inPlay());
+    holdPlacementModeOverride(this.editor, held && !this.playing());
   }
 
   private holdSpace(held: boolean): void {
@@ -476,7 +472,7 @@ export class InputController implements IInputController {
     const pending = pointer.touch;
     const toolDrag =
       kind === "click" &&
-      !this.inPlay() &&
+      !this.playing() &&
       !this.viewing() &&
       !pending &&
       this.editor.dragStart(ndcX, ndcY);
@@ -545,7 +541,7 @@ export class InputController implements IInputController {
 
   private settleTouch(active: Drag): void {
     active.pending = false;
-    if (active.kind !== "click" || this.inPlay() || this.viewing()) return;
+    if (active.kind !== "click" || this.playing() || this.viewing()) return;
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
@@ -583,7 +579,7 @@ export class InputController implements IInputController {
       this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
       return;
     }
-    if (this.inPlay()) return;
+    if (this.playing()) return;
     const selectDrag = this.editor.selectDragStart(
       active.startNdcX,
       active.startNdcY,
@@ -659,7 +655,7 @@ export class InputController implements IInputController {
       return;
     }
     if ((finished.kind !== "click" && finished.kind !== "extend") || finished.moved) return;
-    if (this.inPlay()) {
+    if (this.playing()) {
       this.play.click(ndcX, ndcY);
       return;
     }
@@ -692,7 +688,7 @@ export class InputController implements IInputController {
   }
 
   doubleClick(pointer: PointerInput): void {
-    if (this.inPlay() || this.viewing()) return;
+    if (this.playing() || this.viewing()) return;
     this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
   }
 }
