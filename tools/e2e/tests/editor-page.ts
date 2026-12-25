@@ -427,13 +427,15 @@ export async function restingView(page: Page): Promise<string> {
 
 export async function heldRequests(
   page: Page,
-  match: Parameters<BrowserContext["route"]>[0],
+  ...matches: ReadonlyArray<Parameters<BrowserContext["route"]>[0]>
 ): Promise<() => void> {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  await page.context().route(match, async (route) => {
-    await released;
-    await route.fallback();
-  });
+  for (const match of matches) {
+    await page.context().route(match, async (route) => {
+      await released;
+      await route.fallback();
+    });
+  }
   return release;
 }
 
