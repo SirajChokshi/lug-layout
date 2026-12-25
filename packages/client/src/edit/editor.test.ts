@@ -14434,32 +14434,16 @@ class HeldElsewhereLocks implements IWorldLocks {
 }
 
 it("offers none of the world's editing commands in a world another tab holds, and shows its saved tables without drawing more", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   const locks = new HeldElsewhereLocks();
-  container.rebind(WORLD_LOCKS).toConstantValue(locks);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    },
+  );
   const selectBaseplate = () => {
     editor.chooseItem(null);
     backend.aim(0, 0);
