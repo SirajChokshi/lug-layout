@@ -169,12 +169,22 @@ function notesText(
   const count = (kind: BlueBrickNoteIssue["kind"]) =>
     issues.filter((issue) => issue.kind === kind).length;
   const notKept = [
+    [count("skippedLayer"), "layer of a type we can't read", "layers of a type we can't read"],
     [count("gridLayer"), "grid layer", "grid layers"],
+    [count("renamedLayer"), "layer name that was too long", "layer names that were too long"],
     [count("circularRuler"), "circular ruler", "circular rulers"],
     [count("unknownColor"), "note in a colour we can't read", "notes in a colour we can't read"],
     [count("refused"), "note that didn't fit", "notes that didn't fit"],
   ] as const;
-  const kept = notKept.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many));
+  const details = issues.flatMap((issue) =>
+    issue.kind === "eventField"
+      ? [`the map's ${issue.field === "startDate" ? "date" : issue.field}`]
+      : [],
+  );
+  const kept = [
+    ...notKept.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many)),
+    ...details,
+  ];
   return [
     ...(kept.length > 0 ? [`Not kept: ${kept.join(", ")}.`] : []),
     ...(unattached > 0
