@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, type LatticePoint, type Pose } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, type LatticePoint, type Pose } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const DRAG_STEPS = 8;
@@ -171,4 +171,93 @@ test("fills a table shorter than two of a user's own baseplates edge to edge wit
   expect(heldPoses(poses, "ldraw:3857@2").map((pose) => pose.yPlates)).toEqual([0, 0]);
   await editor.undo();
   await expect.poll(async () => (await editor.poses()).length).toBe(0);
+});
+
+function myTanBaseplate(): string {
+  return [
+    "0 my-tan-baseplate.ldr",
+    "0 Name: my-tan-baseplate.ldr",
+    "0 Author: lug-layout e2e (a user's file written at test time from official parts)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 19 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "",
+  ].join("\n");
+}
+
+test("Fill tables with nothing held names a library baseplate that covers an empty table and lays it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(400);
+  await editor.drawTable({ x: 0, z: 0 }, { x: 1280, z: 640 });
+  await editor.escape();
+  await editor.choose(TRACK_ITEM);
+  await editor.chooseMode("plan");
+  const fill = page.locator('[data-action="fill-tables"]');
+  await expect(fill).toBeEnabled();
+  await expect(fill).toHaveText(/^Fill tables with \S+ Baseplate 32 x 32, \S+/u);
+  const named = await fill.textContent();
+  await fill.click();
+  await expect.poll(async () => (await editor.poses()).length).toBe(2);
+  const laid = new Set((await editor.poses()).map((pose) => pose.item));
+  expect(laid.size).toBe(1);
+  expect([...laid][0]).toMatch(/^ldraw:3811@/u);
+  await expect(fill).toHaveText(named ?? "");
+});
+
+test("Fill tables with nothing held reuses the user's own baseplate already on the table", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(400);
+  const file = testInfo.outputPath("my-tan-baseplate.ldr");
+  await writeFile(file, myTanBaseplate());
+  const plate = await editor.importModel(file);
+  expect(plate.status, plate.text).toBe("placeable");
+  await editor.escape();
+  await editor.drawTable({ x: 0, z: 0 }, { x: 1280, z: 640 });
+  await editor.placeAt(plate.item, { x: 320, z: 320 });
+  await editor.escape();
+  await editor.chooseMode("plan");
+  const fill = page.locator('[data-action="fill-tables"]');
+  await expect(fill).toHaveText(/^Fill tables with .*my-tan-baseplate/u);
+  await fill.click();
+  await expect.poll(async () => (await editor.poses()).length).toBe(2);
+  expect(new Set((await editor.poses()).map((pose) => pose.item))).toEqual(new Set([plate.item]));
+});
+
+test("Fill tables with nothing held reuses a user's baseplate hanging half off the table and covers the strips it leaves with smaller plates of its colour", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(400);
+  const file = testInfo.outputPath("my-tan-baseplate.ldr");
+  await writeFile(file, myTanBaseplate());
+  const plate = await editor.importModel(file);
+  expect(plate.status, plate.text).toBe("placeable");
+  await editor.escape();
+  await editor.drawTable({ x: 0, z: 0 }, { x: 1280, z: 640 });
+  await editor.placeAt(plate.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.chooseMode("plan");
+  const held = page.locator("#edit-state");
+  const heldBefore = await held.getAttribute("data-held-item");
+  const fill = page.locator('[data-action="fill-tables"]');
+  await expect(fill).toHaveText(/^Fill tables with .*my-tan-baseplate/u);
+  await fill.click();
+  await expect.poll(async () => (await editor.poses()).length).toBe(4);
+  const poses = await editor.poses();
+  const smaller = poses.filter((pose) => pose.item !== plate.item);
+
+  expect(heldPoses(poses, plate.item)).toHaveLength(2);
+  expect(smaller.map((pose) => pose.item)).toEqual([
+    expect.stringMatching(/^ldraw:\w+@19$/u),
+    expect.stringMatching(/^ldraw:\w+@19$/u),
+  ]);
+  expect(poses.map((pose) => pose.yPlates)).toEqual([0, 0, 0, 0]);
+  expect(await held.getAttribute("data-held-item")).toBe(heldBefore);
+  await editor.undo();
+  await expect.poll(async () => (await editor.poses()).length).toBe(1);
 });
