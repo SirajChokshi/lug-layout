@@ -493,6 +493,7 @@ import {
   type CarriedRails,
   type MixedRailPiece,
   type PlanPieceSource,
+  type TrackRoom,
   type TrackBlock,
   type TrackDrawing,
   type TrackFitMiss,
@@ -1162,6 +1163,7 @@ export interface HoverView {
   readonly streetFacing: StreetFacing | null;
   readonly turnOnR: boolean;
   readonly pastStage: boolean;
+  readonly trackRoom: TrackRoom | null;
 }
 
 export interface PlaceableCoverView {
@@ -4208,6 +4210,7 @@ export class Editor implements IEditor, IEditedWorld {
     distance: Number.POSITIVE_INFINITY,
   };
   private readonly heldStageBox = new Float64Array(BOX_FLOATS);
+  private shownTrackRoom: TrackRoom | null = null;
   private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
   private readonly carriedJoinBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
@@ -10380,6 +10383,7 @@ export class Editor implements IEditor, IEditedWorld {
     const facing = onRails ? null : this.heldStreetFacing(placement?.pose.rot ?? this.placeRot);
     const turnOnR = this.snapTurnOnR();
     const pastStage = !onRails && this.heldPastStage(placement, yPlates);
+    const trackRoom = onRails ? null : this.heldTrackRoom(placement);
     if (
       shown !== null &&
       shown.x === this.hoverX &&
@@ -10395,7 +10399,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.plan === plan &&
       shown.streetFacing === facing &&
       shown.turnOnR === turnOnR &&
-      shown.pastStage === pastStage
+      shown.pastStage === pastStage &&
+      shown.trackRoom === trackRoom
     ) {
       return shown;
     }
@@ -10413,7 +10418,35 @@ export class Editor implements IEditor, IEditedWorld {
       streetFacing: facing,
       turnOnR,
       pastStage,
+      trackRoom,
     };
+  }
+
+  private heldTrackRoom(placement: PlacementHover | null): TrackRoom | null {
+    const held = this.active;
+    const regions = this.plans.tableRegions();
+    const next =
+      held === null || placement === null || regions.length === 0
+        ? null
+        : this.trackWorld.carriedRoom(held, placement.pose, regions);
+    if (next === null || next.pieces === 0) {
+      this.shownTrackRoom = null;
+      return null;
+    }
+    const known = this.shownTrackRoom;
+    if (
+      known !== null &&
+      known.wideLdu === next.wideLdu &&
+      known.deepLdu === next.deepLdu &&
+      known.fit === next.fit &&
+      known.tableWideLdu === next.tableWideLdu &&
+      known.tableDeepLdu === next.tableDeepLdu &&
+      known.tables === next.tables
+    ) {
+      return known;
+    }
+    this.shownTrackRoom = next;
+    return next;
   }
 
   private heldPlanHints(yPlates: number): ReadonlyArray<HeldPlanHint> {
