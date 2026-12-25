@@ -1,14 +1,16 @@
 use lug_engine::track::polygon::{edge_normals, outline_box, rotated, Polygon};
 use lug_engine::track::stroke::{
-    Asked, Entry, Follow, FollowStart, Goal, StrokeError, StrokePath, StrokeSite, StudlessScan,
+    Asked, Entry, Follow, FollowStart, Goal, SeamScene, StrokeError, StrokePath, StrokeSite,
+    StudlessScan,
 };
-use lug_engine::track::{Clearance, KitFrames, Placed, HEADINGS};
+use lug_engine::track::{Clearance, KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
 
 use crate::state::State;
 use crate::track::{
     get, slot, taken, Begin, Job, Tracks, Work, BAD_TRACK_STAGING, CELL_OUT_OF_RANGE,
     FRAME_NOT_IN_KIT, NOTHING_ASKED, UNKNOWN_CLEARANCE, UNKNOWN_CLOSURE, UNKNOWN_KIT,
 };
+use brick_math::zeta16::Pose16;
 
 pub const DRAG_CHANNEL: u32 = u32::MAX - 1;
 const OP_FOLLOW: u32 = 0;
@@ -128,6 +130,17 @@ fn push_float(out: &mut Vec<u32>, value: f64) {
     out.push((bits >> 32) as u32);
 }
 
+fn seam_scene<'a>(
+    seam_kits: &'a [Option<SeamKit>],
+    seam_of_kit: &[Option<u32>],
+    seams: &'a [SeamLine],
+    kit: u32,
+) -> Option<SeamScene<'a>> {
+    let seam_kit = (*seam_of_kit.get(kit as usize)?)?;
+    let kit = seam_kits.get(seam_kit as usize)?.as_ref()?;
+    (!seams.is_empty()).then_some(SeamScene { kit, seams })
+}
+
 fn with_site<R>(
     tracks: &mut Tracks,
     handles: [u32; 3],
@@ -135,14 +148,22 @@ fn with_site<R>(
 ) -> Result<R, i32> {
     let [kit, clearance, tops] = handles;
     let Tracks {
-        clearances, kits, ..
+        clearances,
+        kits,
+        seam_kits,
+        seam_of_kit,
+        seams,
+        siding_drag,
+        ..
     } = tracks;
+    let scene = seam_scene(seam_kits, seam_of_kit, seams, kit).filter(|_| *siding_drag);
     let kit: &KitFrames = get(kits, kit).ok_or(UNKNOWN_KIT)?;
     let (clearance, studless_tops) = taken(clearances, clearance, tops).ok_or(UNKNOWN_CLEARANCE)?;
     Ok(work(&mut StrokeSite {
         kit,
         clearance,
         studless_tops,
+        seams: scene,
     }))
 }
 
@@ -231,6 +252,11 @@ impl State {
         if begin.start_heading as usize >= HEADINGS || begin.final_heading as usize >= HEADINGS {
             return BAD_TRACK_STAGING;
         }
+        let start = Pose16::new(from.start.map(|c| c as i64), from.heading as i64);
+        self.tracks.siding_drag = self
+            .network
+            .index
+            .drag_off_diverging_leg(&start, from.stroke.origin());
         let handles = [begin.kit, begin.clearance, begin.studless_tops];
         match with_site(&mut self.tracks, handles, |site| Follow::new(site, from)) {
             Err(code) => code,
@@ -405,6 +431,10 @@ impl State {
             clearances,
             kits,
             jobs,
+            seam_kits,
+            seam_of_kit,
+            seams,
+            siding_drag,
             ..
         } = &mut self.tracks;
         let Some(Job {
@@ -416,6 +446,7 @@ impl State {
         else {
             return UNKNOWN_CLOSURE;
         };
+        let kit_handle = *kit;
         let Some(kit) = get(kits, *kit) else {
             return UNKNOWN_KIT;
         };
@@ -426,6 +457,7 @@ impl State {
             kit,
             clearance,
             studless_tops,
+            seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
         };
         let out = &mut self.out;
         out.clear();
@@ -493,6 +525,10 @@ impl State {
             clearances,
             kits,
             jobs,
+            seam_kits,
+            seam_of_kit,
+            seams,
+            siding_drag,
             ..
         } = &mut self.tracks;
         let Some(Job {
@@ -504,6 +540,7 @@ impl State {
         else {
             return UNKNOWN_CLOSURE;
         };
+        let kit_handle = *kit;
         let Some(kit) = get(kits, *kit) else {
             return UNKNOWN_KIT;
         };
@@ -514,6 +551,7 @@ impl State {
             kit,
             clearance,
             studless_tops,
+            seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
         };
         let answered = match drag {
             Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
