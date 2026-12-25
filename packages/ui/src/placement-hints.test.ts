@@ -581,6 +581,7 @@ it("offers no pin a full hotbar would refuse, says one of the five pins isn't in
   });
   render(
     createElement(HotbarDock, {
+      editor,
       snapshot: editor.snapshot(),
       hotbar,
       outcomes,

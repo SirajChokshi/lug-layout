@@ -257,6 +257,7 @@ export class PaletteSearch implements IPaletteSearch {
   private setFilterOffTheSetsTab: OmrSetFilter = ANY_OMR_SET;
   private state: PaletteSearchSnapshot;
   private preparing = false;
+  private changing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -309,8 +310,7 @@ export class PaletteSearch implements IPaletteSearch {
     this.setFilter = filter;
     this.setFilterOffTheSetsTab =
       filter.theme.length === 0 ? filter : { modelledOnly: filter.modelledOnly, theme: [] };
-    this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
   }
 
   private omrFilter(): OmrSetFilter {
@@ -332,9 +332,10 @@ export class PaletteSearch implements IPaletteSearch {
     const tabBefore = this.filters.tab;
     this.filters = next;
     this.store.save(next);
-    if (next.current().query !== queryBefore) this.searchSources();
-    else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => {
+      if (next.current().query !== queryBefore) this.searchSources();
+      else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
+    });
   }
 
   private currentQuery(): LibraryQuery {
@@ -355,8 +356,7 @@ export class PaletteSearch implements IPaletteSearch {
 
   private reindexed(): void {
     this.prepareWhenListed();
-    this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
   }
 
   private prepareWhenListed(): void {
@@ -365,7 +365,18 @@ export class PaletteSearch implements IPaletteSearch {
     void idleTime().then(() => this.partIndex.prepare());
   }
 
+  private updateAfter(change: () => void): void {
+    this.changing = true;
+    try {
+      change();
+    } finally {
+      this.changing = false;
+    }
+    this.update();
+  }
+
   private update(): void {
+    if (this.changing) return;
     this.state = this.searched();
     for (const listener of this.listeners) listener();
   }
@@ -407,7 +418,10 @@ export class PaletteSearch implements IPaletteSearch {
               : count,
           ] as const,
       ),
-      ["favorites", index.search(parsed, "all").filter(isFavorite).length],
+      [
+        "favorites",
+        favorites.size === 0 ? 0 : index.search(parsed, "all").filter(isFavorite).length,
+      ],
     ]);
     const parts = libraryCount(libraryView, searching);
     if (parts !== null) counts.set("parts", parts);
