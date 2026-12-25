@@ -33,7 +33,7 @@ import {
   studPrimitiveBoxes,
 } from "./instance-boxes.ts";
 import { obsoleteMagnets } from "./obsolete-magnets.ts";
-import { exactLduText, RunningGearEditor, type GearModelSource } from "./running-gear-editor.ts";
+import { RunningGearEditor, type GearModelSource } from "./running-gear-editor.ts";
 import { MemoryOverrideStore } from "./memory-override-store.test-support.ts";
 import { fixtureBundleLoader } from "../edit/fixture-model.test-support.ts";
 
@@ -118,10 +118,6 @@ function outsideBox(instance: number): RegExp {
   return new RegExp(
     `^the coupling face of part ${instance} lies [\\d.]+ LDU outside that part's box$`,
   );
-}
-
-function typed(value: number): number {
-  return Number(exactLduText(value));
 }
 
 async function turnedFrame(source: GearModelSource) {
@@ -295,7 +291,9 @@ describe("Running gear editor", () => {
   it("names the obsolete magnets a vehicle places itself, not the files they're drawn from, and tells its front coupling from its rear", async () => {
     const loaded = await bundleLoader().loadModel("standard", "10133-1");
     const editor = new RunningGearEditor(new MemoryOverrideStore());
-    await editor.setModels([await gearSource("10133-1")]);
+    const source = await gearSource("10133-1");
+    const vehicle = source.vehicles[0];
+    await editor.setModels([source]);
     editor.select("10133-1", 0);
     const view = editor.snapshot().view;
     const withoutObsoleteParts = {
@@ -307,7 +305,9 @@ describe("Running gear editor", () => {
     expect({
       magnets: view?.obsoleteMagnets,
       ends: view?.couplers.map((coupler) => coupler.end),
-      sources: view?.couplers.map((coupler) => coupler.obsoleteSources.length),
+      sources: [vehicle?.frontCoupler, vehicle?.rearCoupler].map(
+        (coupler) => coupler?.obsoleteSources.length,
+      ),
     }).toEqual({ magnets: ["73092"], ends: ["front", "rear"], sources: [5, 5] });
     expect(obsoleteMagnets(loaded.model, withoutObsoleteParts)).toEqual([[]]);
   });
@@ -359,9 +359,9 @@ describe("Running gear editor", () => {
           editor.select(name, v);
           const shown = editor.snapshot().view;
           if (!shown) throw new Error(`${name} vehicle ${v} has no view`);
-          shown.pivots.forEach((pivot, b) => editor.setPivot(b, typed(pivot[0]), typed(pivot[2])));
+          shown.pivots.forEach((pivot, b) => editor.setPivot(b, pivot[0], pivot[2]));
           for (const coupler of shown.couplers) {
-            editor.setCouplerFace(coupler.instance, typed(coupler.face[0]), typed(coupler.face[2]));
+            editor.setCouplerFace(coupler.instance, coupler.face[0], coupler.face[2]);
             retyped++;
           }
           const after = editor.snapshot().view;

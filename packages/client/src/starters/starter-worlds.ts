@@ -85,7 +85,6 @@ export class StarterWorlds implements IStarterWorlds {
   private state = UNREAD;
   private offer: Offer = "none";
   private ready = false;
-  private seenWorld = false;
   private worldId: string | null = null;
 
   constructor(
@@ -160,8 +159,7 @@ export class StarterWorlds implements IStarterWorlds {
     if (this.ready && world !== null) {
       const empty =
         placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
-      if (!this.seenWorld || world.id !== this.worldId) {
-        this.seenWorld = true;
+      if (world.id !== this.worldId) {
         this.worldId = world.id;
         this.offer = empty && !readOnly ? "emptyWorld" : "none";
       } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {

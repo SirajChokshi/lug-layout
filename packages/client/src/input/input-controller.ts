@@ -68,8 +68,6 @@ export interface PointerInput {
 
 export type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "move";
 
-export type InputMode = "edit" | "play" | "overlay";
-
 export interface Marquee {
   readonly left: number;
   readonly top: number;
@@ -102,7 +100,6 @@ export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
 export interface IInputController {
   subscribe(listener: () => void): () => void;
   snapshot(): InputSnapshot;
-  mode(): InputMode;
   setShell(shell: InputShell | null): void;
   keyDown(press: KeyPress): KeyRoute;
   keyUp(press: KeyPress): boolean;
@@ -253,11 +250,6 @@ export class InputController implements IInputController {
     }
     this.state = next;
     for (const listener of this.listeners) listener();
-  }
-
-  mode(): InputMode {
-    if (this.shell?.overlayOpen() === true) return "overlay";
-    return this.playing() ? "play" : "edit";
   }
 
   private playing(): boolean {
@@ -545,15 +537,6 @@ export class InputController implements IInputController {
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
-  private panView(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
-    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY);
-  }
-
-  private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
-    const anchored = this.editor.surfaceAt(ndcX, ndcY, this.surface);
-    this.camera.pinch(scaleRatio, ndcX, ndcY, anchored ? this.surface : null);
-  }
-
   private moveFingers(move: Float64Array): void {
     this.camera.twoFingerMoveAbout(move, this.fingersAnchor);
   }
@@ -565,10 +548,6 @@ export class InputController implements IInputController {
     out[2] = view.targetZ;
   }
 
-  private orbitView(dxPx: number, dyPx: number): void {
-    this.camera.orbit(dxPx, dyPx);
-  }
-
   private startDragging(active: Drag, pointer: PointerInput): void {
     if (this.viewing()) {
       active.kind = showcaseDrag(active.kind === "extend", this.camera.snapshot().mode === "plan");
@@ -576,7 +555,7 @@ export class InputController implements IInputController {
     }
     if (active.kind === "extend") {
       active.kind = "pan";
-      this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
+      this.camera.pan(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
       return;
     }
     if (this.playing()) return;
@@ -611,9 +590,9 @@ export class InputController implements IInputController {
       if (crossing && (active.kind === "click" || active.kind === "extend")) {
         this.startDragging(active, pointer);
       } else if (active.kind === "orbit") {
-        this.orbitView(pointer.clientX - active.lastX, pointer.clientY - active.lastY);
+        this.camera.orbit(pointer.clientX - active.lastX, pointer.clientY - active.lastY);
       } else if (active.kind === "pan") {
-        this.panView(active.lastNdcX, active.lastNdcY, ndcX, ndcY);
+        this.camera.pan(active.lastNdcX, active.lastNdcY, ndcX, ndcY);
       }
       active.lastX = pointer.clientX;
       active.lastY = pointer.clientY;
@@ -683,7 +662,9 @@ export class InputController implements IInputController {
 
   pinch(scaleRatio: number): void {
     if (this.twoFingers.active) return;
-    this.pinchView(scaleRatio, this.lastNdcX, this.lastNdcY);
+    const { lastNdcX: ndcX, lastNdcY: ndcY } = this;
+    const anchored = this.editor.surfaceAt(ndcX, ndcY, this.surface);
+    this.camera.pinch(scaleRatio, ndcX, ndcY, anchored ? this.surface : null);
     this.editor.pointerMove(this.lastNdcX, this.lastNdcY);
   }
 

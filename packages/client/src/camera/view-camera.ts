@@ -830,25 +830,9 @@ export class ViewCamera {
   }
 
   showsGround(x: number, z: number, marginShare: number): boolean {
-    const { pose } = this;
-    const cosPitch = Math.cos(pose.pitch);
-    const sinPitch = Math.sin(pose.pitch);
-    const cosYaw = Math.cos(pose.yaw);
-    const sinYaw = Math.sin(pose.yaw);
-    const eyeDistance = this.orthographic ? PLAN_EYE_HEIGHT_LDU : pose.distance;
-    const dx = x - (pose.targetX + eyeDistance * cosPitch * cosYaw);
-    const dy = GROUND_Y_LDU - (pose.targetY + eyeDistance * sinPitch);
-    const dz = z - (pose.targetZ + eyeDistance * cosPitch * sinYaw);
-    const ahead = -dx * cosPitch * cosYaw - dy * sinPitch - dz * cosPitch * sinYaw;
-    const across = dx * sinYaw - dz * cosYaw;
-    const along = -dx * sinPitch * cosYaw + dy * cosPitch - dz * sinPitch * sinYaw;
-    if (!this.orthographic && ahead <= 0) return false;
-    const halfX = this.orthographic
-      ? this.halfHeight * this.aspect
-      : ahead * this.tanHalfFov * this.aspect;
-    const halfY = this.orthographic ? this.halfHeight : ahead * this.tanHalfFov;
-    const ndcX = across / halfX;
-    const ndcY = along / halfY;
+    if (!this.ndcOf(x, GROUND_Y_LDU, z, this.ndc)) return false;
+    const ndcX = this.ndc[0] ?? 0;
+    const ndcY = this.ndc[1] ?? 0;
     const left = -1 + (2 * this.safeLeftPx) / this.widthPx + marginShare;
     const right = 1 - (2 * this.safeRightPx) / this.widthPx - marginShare;
     const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx + marginShare;

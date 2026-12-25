@@ -7,13 +7,6 @@ import { RunningGearPanel } from "./running-gear-panel.tsx";
 afterEach(cleanup);
 
 const LOG_TRAIN_SHA256 = "0de2f2be42c8df2921acab04c2646cd2b6f69858669c7bbdd50215da1edd896e";
-const MAGNET_FILES = [
-  "parts/73092.dat",
-  "parts/2959c01.dat",
-  "parts/4106.dat",
-  "parts/2959.dat",
-  "parts/70023.dat",
-];
 const SPEC = { lengthLdu: 630, frontBogieLdu: 175, rearBogieLdu: 455 };
 
 function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
@@ -40,8 +33,8 @@ function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
     pivots: [],
     axles: [],
     couplers: [
-      { end: "front", instance: 5, face: [315, 8, 0], bogie: null, obsoleteSources: MAGNET_FILES },
-      { end: "rear", instance: 9, face: [-315, 8, 0], bogie: 0, obsoleteSources: MAGNET_FILES },
+      { end: "front", instance: 5, face: [315, 8, 0], bogie: null },
+      { end: "rear", instance: 9, face: [-315, 8, 0], bogie: 0 },
     ],
     obsoleteMagnets,
     spec: SPEC,
