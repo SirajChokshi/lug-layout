@@ -155,7 +155,7 @@ export function partsListText({ partsList }: PlanSheet): string {
     partsList.uncounted > 0
       ? `, and ${plural(partsList.uncounted, "item", "items")} it can't count`
       : "";
-  return `Parts list: ${partsList.parts.toLocaleString("en-US")} parts in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${uncounted}`;
+  return `Parts list: ${partsList.parts.toLocaleString("en-US")} ${partsList.parts === 1 ? "part" : "parts"} in ${plural(partsList.lines, "part and colour line", "part and colour lines")}, from ${plural(partsList.placements, "placement", "placements")}${uncounted}`;
 }
 
 export interface LegendEntry {

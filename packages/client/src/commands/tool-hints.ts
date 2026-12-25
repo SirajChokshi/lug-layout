@@ -620,8 +620,8 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${studCount(inLine.studs)} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  const studs = studCount(Math.round(unjoined.studs));
+  return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -1126,7 +1126,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     const { imported, models } = snapshot.opening;
     return {
       tone: "idle",
-      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${counted(models, "model", "models")} in`,
       detail: OPENING_DETAIL,
       hints: [],
     };
