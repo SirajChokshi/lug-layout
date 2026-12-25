@@ -49329,7 +49329,12 @@ function parityRandom(seed: number): () => number {
   };
 }
 
-const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
+const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set([
+  "streetFacing",
+  "turnOnR",
+  "turnRot",
+  "inTheWay",
+]);
 
 function parityText(value: unknown): string {
   const plain: unknown = JSON.parse(

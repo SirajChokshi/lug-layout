@@ -4070,8 +4070,7 @@ export class Editor implements IEditor, IEditedWorld {
   private liftCheckedAt: LatticePose | null = null;
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
-  private overlappedModel: PlacedModel | null = null;
-  private overlappedPartBoxes: Float64Array = new Float64Array(0);
+  private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
   private readonly checkLiftedPose = (): void => {
     const connected = this.liftChecked;
     const pose = this.liftCheckedAt;
@@ -9637,11 +9636,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private partBoxesOfOverlapped(placed: PlacedModel): Float64Array {
-    if (this.overlappedModel !== placed) {
-      this.overlappedModel = placed;
-      this.overlappedPartBoxes = placed.worldPartBoxes();
-    }
-    return this.overlappedPartBoxes;
+    const known = this.overlappedPartBoxes.get(placed);
+    if (known) return known;
+    const boxes = placed.worldPartBoxes();
+    this.overlappedPartBoxes.set(placed, boxes);
+    return boxes;
   }
 
   private refusalHit(overlap: OverlapHit, held: Placeable | null = null): HoverRefusalHit | null {
