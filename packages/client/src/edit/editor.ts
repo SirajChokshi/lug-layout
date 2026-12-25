@@ -15490,8 +15490,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let k = 0; k < held.models.length && !carriesRuns; k++) {
       const model = held.models[k];
       carriesRuns =
-        model !== undefined &&
-        (this.trackWorld.carriedTrackAt(model.placeable, held.frame)?.runs ?? null) !== null;
+        model !== undefined && (this.trackWorld.modelTrack(model.placeable)?.runs.length ?? 0) > 0;
     }
     if (carriesRuns) {
       const shown = this.shownHeld;
