@@ -19,6 +19,7 @@ mod rest;
 #[cfg(feature = "roads")]
 mod roads;
 mod seam;
+mod slanted;
 mod solver;
 mod sparse;
 mod state;
@@ -419,6 +420,59 @@ pub extern "C" fn brr_layout_volumes_body(
         part_key(volumes_low, volumes_high).0,
     );
     STATE.with_borrow_mut(|state| state.volumes_body(handle, key, volumes, words as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_body(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    count: u32,
+    staged: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.slanted_body(
+            handle,
+            part_key(key_low, key_high).0,
+            count as usize,
+            staged as usize,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_seat() -> i32 {
+    STATE.with_borrow_mut(State::slanted_seat)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_settle() -> i32 {
+    STATE.with_borrow_mut(State::slanted_settle)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_joints(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.slanted_joints(handle, part_key(key_low, key_high).0, x, z, y_plates, rot)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_model() -> i32 {
+    STATE.with_borrow_mut(State::slanted_model)
 }
 
 #[allow(unsafe_code)]

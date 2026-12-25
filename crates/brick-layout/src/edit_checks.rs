@@ -1,3 +1,4 @@
+use brick_connect::SnapShape;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bodies::BodyWorld;
@@ -240,6 +241,7 @@ pub struct EditChecks {
     holders: Vec<u32>,
     stud_rest: StudRest,
     stud_holders: Vec<i32>,
+    slanted_holders: Vec<i32>,
     nodes: Vec<u32>,
     partners: Vec<i32>,
 }
@@ -249,6 +251,7 @@ pub struct EditWorlds<'a> {
     pub rests: &'a mut RestFaces,
     pub bodies: &'a BodyWorld,
     pub joints: &'a mut dyn Joints,
+    pub shapes: &'a [SnapShape],
 }
 
 #[derive(Default, Clone, Copy)]
@@ -512,6 +515,16 @@ impl EditChecks {
                         } else {
                             self.nodes.push(holder as u32);
                         }
+                    }
+                }
+                worlds
+                    .bodies
+                    .slanted_holders_into(owner, worlds.shapes, &mut self.slanted_holders);
+                for &holder in &self.slanted_holders {
+                    if !worlds.bodies.holds(holder) {
+                        rooted = true;
+                    } else if !self.nodes.contains(&(holder as u32)) {
+                        self.nodes.push(holder as u32);
                     }
                 }
             }
