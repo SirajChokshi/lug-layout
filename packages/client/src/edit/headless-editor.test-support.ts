@@ -1,6 +1,7 @@
 import type { IAssetFetcher, PartAsset, PartMesh } from "@brr/catalog";
 import type {
   BackendInfo,
+  EdgeMarker,
   BufferMemory,
   ChunkInstances,
   EnvelopeShape,
@@ -178,7 +179,10 @@ export class HeadlessBackend implements ISceneBackend {
     this.verdict = verdict;
   }
   setPlanOverlays(): void {}
-  setMarkers(): void {}
+  markers: ReadonlyArray<EdgeMarker> = [];
+  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
+    this.markers = markers;
+  }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
   trackJoins: ReadonlyArray<TrackJoinMarker> = [];
@@ -211,6 +215,7 @@ export class HeadlessBackend implements ISceneBackend {
   }
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   envelope: EnvelopeShape | null = null;
   setEnvelope(shape: EnvelopeShape | null): void {
