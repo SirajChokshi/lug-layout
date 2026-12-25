@@ -1,14 +1,18 @@
 import { injectable } from "inversify";
 
+export type ScrollGesture = "zoom" | "pan";
+export type ScrollChoice = "auto" | ScrollGesture;
+
 export interface ViewPreferences {
   readonly shadows: boolean | null;
+  readonly scroll: ScrollChoice | null;
 }
 
-const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null };
+const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, scroll: null };
 
 export interface IViewPreferencesStore {
   load(): ViewPreferences;
-  save(preferences: ViewPreferences): void;
+  save(changed: Partial<ViewPreferences>): void;
 }
 
 const STORAGE_KEY = "brr.view";
@@ -21,10 +25,13 @@ function readViewPreferences(raw: string | null): ViewPreferences {
   } catch {
     return NO_VIEW_PREFERENCES;
   }
-  if (typeof parsed !== "object" || parsed === null || !("shadows" in parsed)) {
-    return NO_VIEW_PREFERENCES;
-  }
-  return { shadows: typeof parsed.shadows === "boolean" ? parsed.shadows : null };
+  if (typeof parsed !== "object" || parsed === null) return NO_VIEW_PREFERENCES;
+  const shadows = "shadows" in parsed ? parsed.shadows : null;
+  const scroll = "scroll" in parsed ? parsed.scroll : null;
+  return {
+    shadows: typeof shadows === "boolean" ? shadows : null,
+    scroll: scroll === "auto" || scroll === "zoom" || scroll === "pan" ? scroll : null,
+  };
 }
 
 function storedViewPreferences(): string | null {
@@ -41,7 +48,8 @@ export class LocalStorageViewPreferencesStore implements IViewPreferencesStore {
     return readViewPreferences(storedViewPreferences());
   }
 
-  save(preferences: ViewPreferences): void {
+  save(changed: Partial<ViewPreferences>): void {
+    const preferences = { ...this.load(), ...changed };
     try {
       globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(preferences));
     } catch {

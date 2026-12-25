@@ -33,7 +33,7 @@ export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
                 {COMMANDS.filter((spec) => spec.group === group && spec.keys.length > 0).map(
                   (spec) => (
                     <div key={spec.id} data-command={spec.id}>
-                      <dt>{spec.title}</dt>
+                      <dt>{spec.where ? `${spec.title} (${spec.where})` : spec.title}</dt>
                       <dd>
                         <CommandKeys id={spec.id} />
                       </dd>

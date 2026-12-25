@@ -5,7 +5,15 @@ import { expect, it } from "vitest";
 import { EditorCamera, type WheelInput } from "../camera/editor-camera.ts";
 import type { CameraTarget } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import {
+  EDITOR,
+  HOTBAR,
+  OUTCOMES,
+  PLAN_SERVICE,
+  SHOWCASE,
+  TRAIN_PLAY,
+  VIEW_PREFERENCES_STORE,
+} from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -91,6 +99,7 @@ function wheelOf(deltaY: number): WheelInput {
     deltaMode: 0,
     ctrlKey: false,
     altKey: false,
+    shiftKey: false,
     eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: 0,
     ndcY: 0,
@@ -127,7 +136,7 @@ function zoomRig() {
       originChunkZ: 0,
     });
   }
-  const camera = new EditorCamera(new NoView(), plans);
+  const camera = new EditorCamera(new NoView(), plans, container.get(VIEW_PREFERENCES_STORE));
   camera.resize(WIDTH_PX, HEIGHT_PX);
   camera.lookAt(LAYOUT_MIDDLE_X, 0, false);
   const input = new InputController(
