@@ -48,7 +48,7 @@ function shapeFileName(partId: string): string {
   return `shape-${partId.replace(UNSAFE_FILE_CHARACTERS, "_")}.json`;
 }
 
-function arrayBuffer(bytes: Buffer): ArrayBuffer {
+export function arrayBuffer(bytes: Buffer): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 

@@ -3,17 +3,18 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import * as v from "valibot";
+import { LDRAW_NAMESPACE } from "../catalog/crosswalk.ts";
 import { byCodePoints } from "../code-point-order.ts";
+import { sortedRecord } from "../fetch-ldraw.ts";
 import { modelStructure, parseLdraw, subfileReferences } from "../ldraw/parse.ts";
+import { SEARCH_DIRECTORIES } from "../library-files.ts";
 
 export const STARTER_INPUTS_PIN = "tools/asset-pipeline/starter-inputs.json";
 export const STARTER_OUTSIDE_PARTS = "tools/asset-pipeline/starter-outside-parts.json";
 export const STARTERS_DIRECTORY = "apps/web/starters";
 
 const IMPORTS_DIRECTORY = "imports";
-const SEARCH_DIRECTORIES = ["parts/", "p/"] as const;
 const PART_DIRECTORY = "parts/";
-const LDRAW_NAMESPACE = "ldraw:";
 const DAT_SUFFIX = /\.dat$/iu;
 
 export const StarterInputsPin = v.strictObject({
@@ -22,8 +23,7 @@ export const StarterInputsPin = v.strictObject({
 });
 export type StarterInputsPin = v.InferOutput<typeof StarterInputsPin>;
 
-export const StarterOutsideParts = v.record(v.string(), v.array(v.string()));
-export type StarterOutsideParts = v.InferOutput<typeof StarterOutsideParts>;
+type StarterOutsideParts = Record<string, string[]>;
 
 export interface StarterImport {
   readonly path: string;
@@ -34,10 +34,6 @@ export type LibraryFile = (path: string) => Promise<Uint8Array | undefined>;
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-function sortedRecord(files: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
 function libraryPaths(reference: string): ReadonlyArray<string> {

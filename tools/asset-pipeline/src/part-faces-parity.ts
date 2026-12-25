@@ -15,13 +15,13 @@ import {
 } from "@brr/domain";
 import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { spawnSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "./bundle-data.ts";
+import { runCompilerBin } from "./compiler-bins.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(toolRoot, "..", "..");
@@ -89,15 +89,7 @@ const CONTROLS: ReadonlyArray<readonly [string, Swap]> = [
 ];
 
 function runNative(): void {
-  const args = [
-    "run",
-    "--release",
-    "--quiet",
-    "-p",
-    "brick-compile-cli",
-    "--bin",
-    "part-faces",
-    "--",
+  runCompilerBin("part-faces", [
     "--ldraw",
     join(repoRoot, ".cache", "ldraw"),
     "--shadow",
@@ -115,9 +107,7 @@ function runNative(): void {
     ...CUSTOM_MODELS.flatMap((model) => ["--model", join(repoRoot, model)]),
     "--out",
     nativeOut,
-  ];
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
-  if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
+  ]);
 }
 
 async function json(path: string): Promise<unknown> {

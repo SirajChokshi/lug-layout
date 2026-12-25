@@ -1,26 +1,28 @@
 import { FixtureModels, OmrErrata, Palette, PrimitiveConnectorTable } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
+import type { InputLock } from "./fetch-ldraw.ts";
+import { readDecoded } from "./pin-file.ts";
 
 const PRIMITIVE_FOLDER = "p/";
 
-export async function readPalette(path: string): Promise<Palette> {
-  return decodedOrThrow(decode(Palette, JSON.parse(await readFile(path, "utf8"))), path);
+export async function readLock(path: string): Promise<InputLock> {
+  return JSON.parse(await readFile(path, "utf8")) as InputLock;
 }
 
-export async function readFixtureModels(path: string): Promise<FixtureModels> {
-  return decodedOrThrow(decode(FixtureModels, JSON.parse(await readFile(path, "utf8"))), path);
+export function readPalette(path: string): Promise<Palette> {
+  return readDecoded(Palette, path);
 }
 
-export async function readOmrErrata(path: string): Promise<OmrErrata> {
-  return decodedOrThrow(decode(OmrErrata, JSON.parse(await readFile(path, "utf8"))), path);
+export function readFixtureModels(path: string): Promise<FixtureModels> {
+  return readDecoded(FixtureModels, path);
 }
 
-export async function readPrimitiveTable(path: string): Promise<PrimitiveConnectorTable> {
-  return decodedOrThrow(
-    decode(PrimitiveConnectorTable, JSON.parse(await readFile(path, "utf8"))),
-    path,
-  );
+export function readOmrErrata(path: string): Promise<OmrErrata> {
+  return readDecoded(OmrErrata, path);
+}
+
+export function readPrimitiveTable(path: string): Promise<PrimitiveConnectorTable> {
+  return readDecoded(PrimitiveConnectorTable, path);
 }
 
 export function studPrimitives(table: PrimitiveConnectorTable): ReadonlyArray<string> {

@@ -1,5 +1,6 @@
 import { GithubMirror, LdrawLibraryIndex } from "@brr/schema/bundle";
 import * as v from "valibot";
+import { sameSource } from "../fetch-ldraw.ts";
 import { liveBundleManifestValues } from "../pointer/live-bundles.ts";
 import {
   decodeJsonFile,
@@ -12,10 +13,6 @@ const LDRAW_LIBRARY_POINTER = "index/latest.json";
 
 const PointerFile = v.strictObject({ current: GithubMirror, previous: v.nullable(GithubMirror) });
 const BundleManifestSource = v.object({ source: GithubMirror });
-
-function sameSource(a: GithubMirror, b: GithubMirror): boolean {
-  return a.kind === b.kind && a.repo === b.repo && a.commit === b.commit && a.root === b.root;
-}
 
 function describeSource(source: GithubMirror): string {
   return `${source.repo}@${source.commit}/${source.root}`;

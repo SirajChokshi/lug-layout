@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readTarGz } from "./catalog/tar.ts";
-import { libraryPathIn } from "./library-files.ts";
+import { libraryPathIn, SEARCH_DIRECTORIES } from "./library-files.ts";
 import { parseLdraw, snapIncludeReferences, subfileReferences } from "./ldraw/parse.ts";
 
 export interface LdrawFiles {
@@ -27,7 +27,6 @@ export interface AuditClosureFiles extends ClosureFiles {
   readonly absentParts: ReadonlyArray<string>;
 }
 
-export const SEARCH_DIRECTORIES = ["parts/", "p/"] as const;
 const LOW_RESOLUTION_DIRECTORY = "p/8/";
 const CONNECTIVITY_LICENSE = "LICENSE.md";
 

@@ -1,17 +1,14 @@
 import type { GithubMirror } from "@brr/schema/bundle";
-import { spawnSync } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCompilerBin } from "../compiler-bins.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
+import { readLock } from "../palette.ts";
 import { bundleBaseUrl } from "../pointer/live-bundles.ts";
 import { runPointerCommand, type StoreVariables } from "../publication/pinned-publication.ts";
 import { R2ObjectStore, sha256Hex } from "../r2.ts";
-import {
-  CONNECTOR_SOURCE_USE,
-  extractShadowArchive,
-  pinnedShadowArchive,
-} from "../section-vocabulary.ts";
+import { restoreShadowArchive } from "../section-vocabulary.ts";
 import {
   extractLibrary,
   httpReader,
@@ -45,10 +42,6 @@ const HTTP_NOT_FOUND = 404;
 interface StoreConfig {
   readonly bucket_name?: string;
   readonly public_base_url?: string | null;
-}
-
-async function readLock(): Promise<InputLock> {
-  return JSON.parse(await readFile(lockPath, "utf8")) as InputLock;
 }
 
 async function readStoreConfig(): Promise<StoreConfig> {
@@ -112,7 +105,7 @@ async function publishedCommand(): Promise<void> {
     await writeStepOutput("configured", "false");
     return;
   }
-  const { mirror } = pinnedArchive(await readLock());
+  const { mirror } = pinnedArchive(await readLock(lockPath));
   const published = await isLibraryPublished(store, mirror);
   process.stdout.write(
     `${libraryIndexKey(mirror)}: ${published ? "published" : "not published"}\n`,
@@ -124,7 +117,7 @@ async function publishedCommand(): Promise<void> {
 async function uploadCommand(): Promise<void> {
   const store = await bucketStore();
   if (store === undefined) throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const { index, problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
   if (problems.length > 0) throw new Error(`refusing to publish:\n${problems.join("\n")}`);
   const { uploaded, present } = await uploadLibrary(store, index, extractRoot);
@@ -134,22 +127,12 @@ async function uploadCommand(): Promise<void> {
 }
 
 async function checkCommand(): Promise<void> {
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const { index, problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
   if (problems.length > 0) throw new Error(problems.join("\n"));
   process.stdout.write(
     `${Object.keys(index.files).length} files ready to publish in ${extractRoot}; the archive matches ldraw.lock.json\n`,
   );
-}
-
-async function restoreShadowLibrary(lock: InputLock): Promise<void> {
-  if (lock.catalog === undefined) throw new Error("ldraw.lock.json has no catalog sources");
-  const shadow = pinnedShadowArchive(lock.catalog);
-  const entry = lock.catalog[shadow.name];
-  if (entry?.use !== CONNECTOR_SOURCE_USE) throw new Error(`${shadow.name} is not pinned`);
-  const directory = catalogSourceDirectory(catalogRoot, shadow.name);
-  await restoreFiles(entry.source, entry.files, directory);
-  await extractShadowArchive(join(directory, shadow.file), shadow.sha256, shadowLibraryRoot);
 }
 
 type ShadowPatchesRun =
@@ -177,40 +160,27 @@ function shadowPatchesFlags(run: ShadowPatchesRun): ReadonlyArray<string> {
 }
 
 async function shadowPatchesCommand(run: ShadowPatchesRun): Promise<void> {
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const { problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  await restoreShadowLibrary(lock);
-  const cargo = spawnSync(
-    "cargo",
-    [
-      "run",
-      "--release",
-      "--quiet",
-      "-p",
-      "brick-compile-cli",
-      "--bin",
-      "shadow-patches",
-      "--",
-      "--ldraw",
-      extractRoot,
-      "--patches",
-      shadowPatchesRoot,
-      "--lock",
-      lockPath,
-      "--shadow",
-      shadowLibraryRoot,
-      "--vocabulary",
-      sectionVocabularyPath,
-      "--inferred",
-      inferredConnectorsPath,
-      "--primitives",
-      primitiveConnectorsPath,
-      ...shadowPatchesFlags(run),
-    ],
-    { cwd: repoRoot, stdio: "inherit" },
-  );
-  if (cargo.status !== 0) throw new Error(`shadow-patches exited with ${String(cargo.status)}`);
+  await restoreShadowArchive(lock, catalogRoot, shadowLibraryRoot);
+  runCompilerBin("shadow-patches", [
+    "--ldraw",
+    extractRoot,
+    "--patches",
+    shadowPatchesRoot,
+    "--lock",
+    lockPath,
+    "--shadow",
+    shadowLibraryRoot,
+    "--vocabulary",
+    sectionVocabularyPath,
+    "--inferred",
+    inferredConnectorsPath,
+    "--primitives",
+    primitiveConnectorsPath,
+    ...shadowPatchesFlags(run),
+  ]);
 }
 
 type ServedState = "served" | "absent" | "unknown";
@@ -227,7 +197,7 @@ async function indexState(url: string): Promise<ServedState> {
 
 async function servedCommand(): Promise<void> {
   const baseUrl = await publicBaseUrl();
-  const { mirror } = pinnedArchive(await readLock());
+  const { mirror } = pinnedArchive(await readLock(lockPath));
   if (baseUrl === undefined) {
     process.stdout.write(
       `the LDraw library has no public URL: set LDRAW_LIBRARY_BASE_URL or public_base_url in ${storeConfigPath}\n`,
@@ -246,7 +216,7 @@ async function servedCommand(): Promise<void> {
 async function verifyServedCommand(scope: "pinned" | "all"): Promise<void> {
   const baseUrl = await publicBaseUrl();
   if (baseUrl === undefined) throw new Error("set LDRAW_LIBRARY_BASE_URL");
-  const problems = await verifyServedLibrary(httpReader(baseUrl), await readLock(), scope);
+  const problems = await verifyServedLibrary(httpReader(baseUrl), await readLock(lockPath), scope);
   if (problems.length > 0) {
     process.stderr.write(`${problems.join("\n")}\n`);
     process.exitCode = 1;
@@ -293,7 +263,7 @@ switch (command) {
         storeConfigPath,
         storeVariables: STORE_VARIABLES,
         pointer: libraryPointer,
-        readPin: async () => pinnedArchive(await readLock()).mirror,
+        readPin: async () => pinnedArchive(await readLock(lockPath)).mirror,
         manifestOf: (mirror: GithubMirror) => mirror,
       },
       process.argv.slice(2),

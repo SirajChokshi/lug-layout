@@ -20,7 +20,9 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as v from "valibot";
 import { replaceDirectory } from "../catalog/run-directory.ts";
+import { byCodePoints } from "../code-point-order.ts";
 import { contentAddressedName } from "../publish.ts";
+import { arrayBuffer } from "../records.ts";
 
 export const LIBRARY_BAKE_INDEX = "library-bake.json";
 export const LIBRARY_BAKE_PIN = "tools/asset-pipeline/library-bake.json";
@@ -67,7 +69,7 @@ async function listings(build: string): Promise<PartListing[]> {
     if (seen.has(id)) throw new Error(`${id} is listed by more than one shard`);
     seen.add(id);
   }
-  return parts.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return parts.toSorted((a, b) => byCodePoints(a.id, b.id));
 }
 
 async function moveAddressed(build: string, out: string, file: string): Promise<string> {
@@ -91,12 +93,8 @@ async function servedRowsFit(
   glb: string,
   rows: DiagnosticsRows[string] | undefined,
 ): Promise<boolean> {
-  const bytes = await readFile(join(out, glb));
-  const buffer = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
-  const bands = parseGlb(buffer, glb).document.extras.rolling?.unread ?? [];
+  const bytes = arrayBuffer(await readFile(join(out, glb)));
+  const bands = parseGlb(bytes, glb).document.extras.rolling?.unread ?? [];
   return rows === undefined ? bands.length === 0 : rollingDiagnosticsFit(bands, rows);
 }
 

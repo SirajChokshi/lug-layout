@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  OmrErrata,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -49,6 +50,7 @@ import {
   type DerivedElementExistence,
 } from "./catalog/element-existence.ts";
 import {
+  AssemblyCompositionsFile,
   deriveAssemblyCompositions,
   readAssemblyCompositions,
 } from "./catalog/assembly-compositions.ts";
@@ -171,6 +173,7 @@ import {
 } from "./catalog/omr-sets.ts";
 import {
   readFixtureModels,
+  readLock,
   readOmrErrata,
   readPalette,
   readPrimitiveTable,
@@ -201,7 +204,8 @@ import {
   sectionVocabularyFile,
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
-import { writeOrCheckPin } from "./pin-file.ts";
+import { runCompilerBin } from "./compiler-bins.ts";
+import { readDecoded, reportPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
@@ -278,15 +282,8 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
 const coverCachePrefix = join(toolRoot, "dist", "cover-cache-");
 
-async function readLock(): Promise<InputLock> {
-  return JSON.parse(await readFile(lockPath, "utf8")) as InputLock;
-}
-
-async function readOmrLibrary(): Promise<OmrLibraryPin> {
-  return decodedOrThrow(
-    decode(OmrLibraryPin, JSON.parse(await readFile(omrLibraryPath, "utf8"))),
-    omrLibraryPath,
-  );
+function readOmrLibrary(): Promise<OmrLibraryPin> {
+  return readDecoded(OmrLibraryPin, omrLibraryPath);
 }
 
 async function omrLibraryCommand(subcommand: string | undefined): Promise<void> {
@@ -380,7 +377,7 @@ async function closureRoots(
 
 async function fetchCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
-  const previous = await readLock();
+  const previous = await readLock(lockPath);
   await restoreModels(palette);
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
@@ -461,7 +458,7 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
 }
 
 async function attributionCommand(): Promise<void> {
-  await writeAttribution(await readLock(), await readPalette(palettePath));
+  await writeAttribution(await readLock(lockPath), await readPalette(palettePath));
 }
 
 function connectivityLock(lock: InputLock): ConnectivityLock {
@@ -478,9 +475,9 @@ function catalogLock(lock: InputLock): CatalogLock {
   return lock.catalog;
 }
 
-async function restoreCatalog(lock: InputLock, use: CatalogSourceUse): Promise<void> {
+async function restoreCatalog(lock: InputLock, use?: CatalogSourceUse): Promise<void> {
   for (const [name, entry] of Object.entries(catalogLock(lock))) {
-    if (entry.use !== use) continue;
+    if (use !== undefined && entry.use !== use) continue;
     const { present, downloaded, pruned } = await restoreFiles(
       entry.source,
       entry.files,
@@ -493,7 +490,7 @@ async function restoreCatalog(lock: InputLock, use: CatalogSourceUse): Promise<v
 }
 
 async function restoreCommand(): Promise<void> {
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const targets = [
     { name: "bundle closure", source: lock.source, files: lock.files, directory: ldrawRoot },
     {
@@ -527,16 +524,12 @@ async function restoreCommand(): Promise<void> {
   }
   await restoreModels(await readPalette(palettePath));
   await restoreAllThirdParty(await readThirdPartyTrack(thirdPartyTrackPath), thirdPartyRoot);
-  await restoreCatalog(lock, "crosswalk");
-  await restoreCatalog(lock, "inventory-check");
-  await restoreCatalog(lock, "categories");
-  await restoreCatalog(lock, "connectors");
-  await restoreCatalog(lock, "sets");
+  await restoreCatalog(lock);
 }
 
 async function verifyCommand(): Promise<void> {
   const palette = await readPalette(palettePath);
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
@@ -555,11 +548,7 @@ async function verifyCommand(): Promise<void> {
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
     ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
-    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
-    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
-    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
-    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "connectors")),
-    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "sets")),
+    ...(await verifyCatalogSources(catalogLock(lock), catalogRoot)),
     ...omrLibraryProblems(
       await readOmrLibrary(),
       palette.omrSource,
@@ -594,7 +583,7 @@ function correctedPath(corrected: ReadonlyMap<string, string>, name: string): st
 
 async function inventoryErrataCommand(check: boolean): Promise<void> {
   await restoreCommand();
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const catalog = catalogLock(lock);
   const palette = await readPalette(palettePath);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
@@ -604,7 +593,6 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const existence = new ElementExistence(
     deriveElementExistence({ crosswalk, inventoryColors, ...elementsAndRelationships }, {}).file,
   );
-  const committedText = await readFile(omrErrataPath, "utf8");
   const committed = await readOmrErrata(omrErrataPath);
   const kept = committed.errata.filter((erratum) => !isInventoryErratum(erratum));
   const withSets = palette.models.flatMap((model) => {
@@ -627,13 +615,11 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     ),
   );
   const usesOf = new Map(native.models.map(({ name, uses }) => [name, uses]));
-  const models = withSets.map(({ model, set }) => ({
-    name: model.name,
-    file: model.file,
-    sha256: model.sha256,
-    set,
-    uses: usesOf.get(model.name) ?? [],
-  }));
+  const models = withSets.map(({ model, set }) => {
+    const uses = usesOf.get(model.name);
+    if (uses === undefined) throw new Error(`omr-part-uses reported no parts for ${model.name}`);
+    return { name: model.name, file: model.file, sha256: model.sha256, set, uses };
+  });
   const generated = inventoryErrata({
     models,
     sameComponents: native.sameComponents,
@@ -659,7 +645,6 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   const taken = new Set(kept.map(erratumKey));
   const clashing = errata.filter((erratum) => taken.has(erratumKey(erratum)));
   const added = errata.filter((erratum) => !taken.has(erratumKey(erratum)));
-  const text = `${JSON.stringify({ errata: [...kept, ...added] }, null, 2)}\n`;
   for (const erratum of clashing) {
     process.stdout.write(
       `${erratum.model} line ${erratum.line}: left out, another erratum already edits this line\n`,
@@ -672,19 +657,18 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   }
   const kinds = (kind: string): number => added.filter((e) => e.evidence.kind === kind).length;
   const summary = `${kinds("inventory-colour")} inventory-colour and ${kinds("inventory-part")} inventory-part errata on ${new Set(added.map((e) => e.model)).size} models; ${generated.skipped.length} never-produced pairs left without one`;
-  if (!check) {
-    await writeFile(omrErrataPath, text);
-    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrErrata}: ${summary}\n`);
-    return;
-  }
-  if (text !== committedText) {
-    process.stderr.write(
-      `${BUNDLE_DATA_FILES.omrErrata} differs from the inventory errata the pinned inventories give (${summary}); run inventory-errata and review the change\n`,
-    );
-    process.exitCode = 1;
-    return;
-  }
-  process.stdout.write(`${BUNDLE_DATA_FILES.omrErrata} matches: ${summary}\n`);
+  await reportPin(
+    repoRoot,
+    BUNDLE_DATA_FILES.omrErrata,
+    OmrErrata,
+    { errata: [...kept, ...added] },
+    check,
+    {
+      summary,
+      source: "the inventory errata the pinned inventories give",
+      command: "inventory-errata and review the change",
+    },
+  );
 }
 
 function paletteSets(palette: Palette): ReadonlyMap<string, string> {
@@ -705,7 +689,7 @@ function pinnedOmrSets(pin: OmrLibraryPin): ReadonlyArray<string> {
 
 async function assemblyCompositionsCommand(check: boolean): Promise<void> {
   await restoreCommand();
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const catalog = catalogLock(lock);
   const sets = new Set([
     ...paletteSets(await readPalette(palettePath)).values(),
@@ -728,26 +712,23 @@ async function assemblyCompositionsCommand(check: boolean): Promise<void> {
   for (const { assembly, reason } of generated.reported) {
     process.stdout.write(`${assembly}: left undecomposed, ${reason}\n`);
   }
-  const text = `${JSON.stringify(generated, null, 2)}\n`;
   const summary = `${generated.compositions.length} assembly compositions, ${generated.reported.length} assemblies reported`;
-  if (!check) {
-    await writeFile(assemblyCompositionsPath, text);
-    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.assemblyCompositions}: ${summary}\n`);
-    return;
-  }
-  const committed = await readFile(assemblyCompositionsPath, "utf8");
-  if (text !== committed) {
-    process.stderr.write(
-      `${BUNDLE_DATA_FILES.assemblyCompositions} differs from the compositions the pinned inputs give (${summary}); run assembly-compositions and review the change\n`,
-    );
-    process.exitCode = 1;
-    return;
-  }
-  process.stdout.write(`${BUNDLE_DATA_FILES.assemblyCompositions} matches: ${summary}\n`);
+  await reportPin(
+    repoRoot,
+    BUNDLE_DATA_FILES.assemblyCompositions,
+    AssemblyCompositionsFile,
+    generated,
+    check,
+    {
+      summary,
+      source: "the compositions the pinned inputs give",
+      command: "assembly-compositions and review the change",
+    },
+  );
 }
 
 async function sectionVocabularyCommand(check: boolean): Promise<void> {
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   await restoreCatalog(lock, "connectors");
   const archive = pinnedShadowArchive(catalogLock(lock));
   const files = await extractShadowArchive(
@@ -756,48 +737,27 @@ async function sectionVocabularyCommand(check: boolean): Promise<void> {
     shadowLibraryRoot,
   );
   const derivedPath = join(shadowLibraryRoot, "..", "section-vocabulary.derived.json");
-  runCargo([
-    "run",
-    "--release",
-    "--quiet",
-    "-p",
-    "brick-compile-cli",
-    "--bin",
-    "section-vocabulary",
-    "--",
-    "--shadow",
-    shadowLibraryRoot,
-    "--out",
-    derivedPath,
-  ]);
+  runCompilerBin("section-vocabulary", ["--shadow", shadowLibraryRoot, "--out", derivedPath]);
   const derived = sectionVocabularyFile(archive, JSON.parse(await readFile(derivedPath, "utf8")));
-  const committedPath = join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary);
   const summary = `${derived.sizes.length} sizes and ${derived.lengths.length} lengths from ${files} shadow files of ${archive.source.repo}@${archive.source.commit}`;
-  const outcome = await writeOrCheckPin(committedPath, SectionVocabularyFile, derived, check);
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.sectionVocabulary}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${BUNDLE_DATA_FILES.sectionVocabulary} differs from the vocabulary derived from the pinned shadow archive (${summary}); run section-vocabulary\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${BUNDLE_DATA_FILES.sectionVocabulary} matches: ${summary}\n`);
-  }
+  await reportPin(
+    repoRoot,
+    BUNDLE_DATA_FILES.sectionVocabulary,
+    SectionVocabularyFile,
+    derived,
+    check,
+    {
+      summary,
+      source: "the vocabulary derived from the pinned shadow archive",
+      command: "section-vocabulary",
+    },
+  );
 }
 
 async function deriveRoadCells(): Promise<RoadCellsReport> {
   await mkdir(tablePlaneRoot, { recursive: true });
   const out = join(tablePlaneRoot, "road-cells.json");
-  runCargo([
-    "run",
-    "--release",
-    "--quiet",
-    "-p",
-    "brick-compile-cli",
-    "--bin",
-    "road-cells",
-    "--",
+  runCompilerBin("road-cells", [
     "--ldraw",
     ldrawRoot,
     "--palette",
@@ -807,7 +767,7 @@ async function deriveRoadCells(): Promise<RoadCellsReport> {
     "--out",
     out,
   ]);
-  return decodedOrThrow(decode(RoadCellsReport, JSON.parse(await readFile(out, "utf8"))), out);
+  return readDecoded(RoadCellsReport, out);
 }
 
 async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTablePlane> {
@@ -818,15 +778,7 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
     catalogPath,
     `${JSON.stringify({ pieces: catalog.pieces.map(({ part }) => ({ part })) })}\n`,
   );
-  runCargo([
-    "run",
-    "--release",
-    "--quiet",
-    "-p",
-    "brick-compile-cli",
-    "--bin",
-    "table-plane",
-    "--",
+  runCompilerBin("table-plane", [
     "--ldraw",
     ldrawRoot,
     "--palette",
@@ -856,14 +808,11 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
     "--out",
     derivedPath,
   ]);
-  return decodedOrThrow(
-    decode(DerivedTablePlane, JSON.parse(await readFile(derivedPath, "utf8"))),
-    derivedPath,
-  );
+  return readDecoded(DerivedTablePlane, derivedPath);
 }
 
 async function factsCommand(check: boolean): Promise<void> {
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const palette = await readPalette(palettePath);
   const { audit } = lock;
   if (audit === undefined) throw new Error("ldraw.lock.json has no audit inputs; run fetch-ldraw");
@@ -1016,6 +965,23 @@ async function shortcutDisplayColors(
   return shown;
 }
 
+async function savePalette(
+  palette: Palette,
+  updated: Palette,
+  check: boolean,
+  what: string,
+): Promise<boolean> {
+  if (!check) {
+    await writeFile(palettePath, `${JSON.stringify(updated, null, 2)}\n`);
+    return true;
+  }
+  if (JSON.stringify(updated) !== JSON.stringify(palette)) {
+    process.stderr.write(`palette.json ${what} differ from the Rebrickable export\n`);
+    process.exitCode = 1;
+  }
+  return false;
+}
+
 async function colorsCommand(
   rebrickableDirectory: string | undefined,
   check: boolean,
@@ -1058,15 +1024,7 @@ async function colorsCommand(
       return entry ? { ...colored, producedColors: entry } : colored;
     }),
   };
-  const text = `${JSON.stringify(updated, null, 2)}\n`;
-  if (check) {
-    if (JSON.stringify(updated) !== JSON.stringify(palette)) {
-      process.stderr.write("palette.json producedColors differ from the Rebrickable export\n");
-      process.exitCode = 1;
-    }
-    return;
-  }
-  await writeFile(palettePath, text);
+  if (!(await savePalette(palette, updated, check, "producedColors"))) return;
   process.stdout.write(`produced colours for ${report.parts.size} catalog parts\n`);
 }
 
@@ -1089,23 +1047,12 @@ async function setsCommand(
       return set ? { ...model, set } : model;
     }),
   };
-  if (check) {
-    if (JSON.stringify(updated) !== JSON.stringify(palette)) {
-      process.stderr.write("palette.json OMR sets differ from the Rebrickable export\n");
-      process.exitCode = 1;
-    }
-    return;
-  }
-  await writeFile(palettePath, `${JSON.stringify(updated, null, 2)}\n`);
+  if (!(await savePalette(palette, updated, check, "OMR sets"))) return;
   process.stdout.write(`Rebrickable name, year and theme for ${sets.size} OMR sets\n`);
 }
 
-async function readTrackCatalog(): Promise<TrackCatalog> {
-  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
-  return decodedOrThrow(
-    decode(TrackCatalog, JSON.parse(await readFile(catalogPath, "utf8"))),
-    catalogPath,
-  );
+function readTrackCatalog(): Promise<TrackCatalog> {
+  return readDecoded(TrackCatalog, join(repoRoot, BUNDLE_DATA_FILES.trackCatalog));
 }
 
 async function trackBrushesCommand(
@@ -1144,14 +1091,7 @@ async function trackBrushesCommand(
     trackBrushSource: trackBrushSource(),
     trackBrushes: [...brushes],
   };
-  if (check) {
-    if (JSON.stringify(updated) !== JSON.stringify(palette)) {
-      process.stderr.write("palette.json track brushes differ from the Rebrickable export\n");
-      process.exitCode = 1;
-    }
-    return;
-  }
-  await writeFile(palettePath, `${JSON.stringify(updated, null, 2)}\n`);
+  if (!(await savePalette(palette, updated, check, "track brushes"))) return;
   for (const brush of brushes) {
     const systems = (brush.systems ?? []).map(({ system }) => system).join(", ") || "no systems";
     const colors = (brush.colors ?? []).map(({ ldraw }) => ldraw).join(", ") || "no colours";
@@ -1172,12 +1112,12 @@ async function fileSha256(path: string): Promise<string> {
     .digest("hex");
 }
 
+function readLevelCrossing(): Promise<LevelCrossingFacts> {
+  return readDecoded(LevelCrossingFacts, join(repoRoot, BUNDLE_DATA_FILES.levelCrossing));
+}
+
 async function trackCatalogParts(): Promise<ReadonlySet<string>> {
-  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
-  const catalog: unknown = JSON.parse(await readFile(catalogPath, "utf8"));
-  return new Set(
-    decodedOrThrow(decode(TrackCatalog, catalog), catalogPath).pieces.map((piece) => piece.part),
-  );
+  return new Set((await readTrackCatalog()).pieces.map((piece) => piece.part));
 }
 
 async function addVerifiedFacts(directory: string, palettePathOfBuild: string): Promise<void> {
@@ -1203,10 +1143,9 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decodedCatalog.pieces,
     (part) => displayColors.get(part),
   );
-  const endFacesPath = join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces);
-  const endFaces = decodedOrThrow(
-    decode(LibraryEndFaces, JSON.parse(await readFile(endFacesPath, "utf8"))),
-    endFacesPath,
+  const endFaces = await readDecoded(
+    LibraryEndFaces,
+    join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces),
   );
   const bundledCatalog = {
     n: catalog["n"],
@@ -1215,11 +1154,7 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
   };
-  const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
-  const gate = decodedOrThrow(
-    decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
-    gatePath,
-  );
+  const gate = await readDecoded(TrackGateReport, join(repoRoot, BUNDLE_DATA_FILES.trackGate));
   const trackGate = {
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
@@ -1228,11 +1163,7 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
   const geometryPath = join(repoRoot, BUNDLE_DATA_FILES.geometry);
   const geometry: Record<string, unknown> = JSON.parse(await readFile(geometryPath, "utf8"));
   const tablePlane = decodedOrThrow(decode(TablePlane, geometry["tablePlane"]), geometryPath);
-  const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
-  const crossing = decodedOrThrow(
-    decode(LevelCrossingFacts, JSON.parse(await readFile(crossingPath, "utf8"))),
-    crossingPath,
-  );
+  const crossing = await readLevelCrossing();
   const levelCrossing = { systems: crossing.systems, ramps: crossing.ramps };
   await writeFile(
     manifestPath,
@@ -1253,16 +1184,8 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
 }
 
 async function catalogPlanOutlines(): Promise<CatalogOutlines> {
-  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
-  const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
-  const catalog = decodedOrThrow(
-    decode(TrackCatalog, JSON.parse(await readFile(catalogPath, "utf8"))),
-    catalogPath,
-  );
-  const crossing = decodedOrThrow(
-    decode(LevelCrossingFacts, JSON.parse(await readFile(crossingPath, "utf8"))),
-    crossingPath,
-  );
+  const catalog = await readTrackCatalog();
+  const crossing = await readLevelCrossing();
   const parts = new Set([
     ...catalog.pieces.map((piece) => piece.part),
     ...crossing.ramps.map((ramp) => ramp.part),
@@ -1328,13 +1251,9 @@ function reportThumbnails(
 
 async function reportReusedBundle(buildKey: BundleBuildKey): Promise<void> {
   for (const lod of BundleLod.options) {
-    const manifestPath = join(bundleRoot, lod, MANIFEST_FILE);
-    const { bundleVersion } = decodedOrThrow(
-      decode(
-        v.pick(BundleIndex, ["bundleVersion"]),
-        JSON.parse(await readFile(manifestPath, "utf8")),
-      ),
-      manifestPath,
+    const { bundleVersion } = await readDecoded(
+      v.pick(BundleIndex, ["bundleVersion"]),
+      join(bundleRoot, lod, MANIFEST_FILE),
     );
     process.stdout.write(
       `bundle ${lod} ${bundleVersion}: already built from input key ${buildKey.inputKey} in ${join(bundleRoot, lod)}\n`,
@@ -1507,7 +1426,7 @@ async function bundleCommand(): Promise<void> {
   }
   await forgetBundleBuild(bundleRoot);
   const palette = await readPalette(palettePath);
-  const lock = await readLock();
+  const lock = await readLock(lockPath);
   const catalog = catalogLock(lock);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
   const derived = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));

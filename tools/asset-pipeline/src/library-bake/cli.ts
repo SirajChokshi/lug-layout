@@ -1,25 +1,25 @@
 import { CompilerColors, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
 import { withRunDirectory } from "../catalog/run-directory.ts";
-import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
+import { buildCompilerBins } from "../compiler-bins.ts";
+import type { InputLock } from "../fetch-ldraw.ts";
 import {
-  extractLibrary,
   httpReader,
   pinnedArchive,
   readLibraryFile,
+  restoreLibrary,
 } from "../library/ldraw-library.ts";
-import { readPrimitiveTable, studPrimitives } from "../palette.ts";
+import { readLock, readPrimitiveTable, studPrimitives } from "../palette.ts";
+import { readDecoded, reportPin } from "../pin-file.ts";
 import { bundleBaseUrl, liveBundleLibraryBakeIndexes } from "../pointer/live-bundles.ts";
 import {
   runPointerCommand,
   runPublicationCommand,
-  writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
 import { assembleLibraryBake, LIBRARY_BAKE_PIN } from "./assemble.ts";
@@ -42,15 +42,6 @@ interface PaletteOptions {
   readonly unofficialAllowlist: ReadonlyArray<string>;
 }
 
-async function readLock(): Promise<InputLock> {
-  return JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.lock), "utf8")) as InputLock;
-}
-
-function runCargo(args: ReadonlyArray<string>): void {
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
-  if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
-}
-
 function runShard(args: ReadonlyArray<string>): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
@@ -62,24 +53,15 @@ function runShard(args: ReadonlyArray<string>): Promise<void> {
   });
 }
 
-async function restoreLibrary(lock: InputLock): Promise<string> {
-  const archive = pinnedArchive(lock);
-  const directory = catalogSourceDirectory(catalogRoot, archive.name);
-  await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, directory);
-  const archivePath = join(directory, archive.file);
-  const extracted = await extractLibrary(archivePath, lock, ldrawLibraryRoot);
-  if (extracted.problems.length > 0) throw new Error(extracted.problems.join("; "));
-  return archivePath;
-}
-
 async function libraryLdconfig(archivePath: string, lock: InputLock): Promise<string> {
   return (await readLibraryFile(archivePath, lock, LDCONFIG)).toString("utf8");
 }
 
 async function precompute(check: boolean): Promise<void> {
-  const lock = await readLock();
-  const ldconfig = await libraryLdconfig(await restoreLibrary(lock), lock);
-  runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
+  const lock = await readLock(join(repoRoot, BUNDLE_DATA_FILES.lock));
+  const archivePath = await restoreLibrary(lock, catalogRoot, ldrawLibraryRoot);
+  const ldconfig = await libraryLdconfig(archivePath, lock);
+  buildCompilerBins("library-bake");
   const shards = availableParallelism();
   const started = performance.now();
   const pin = await withRunDirectory(buildPrefix, async (build) => {
@@ -105,11 +87,7 @@ async function precompute(check: boolean): Promise<void> {
     );
     const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
     const primitives = await readPrimitiveTable(primitivesPath);
-    const colorsPath = join(build, COLORS_FILE);
-    const colors = decodedOrThrow(
-      decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
-      colorsPath,
-    );
+    const colors = await readDecoded(CompilerColors, join(build, COLORS_FILE));
     return assembleLibraryBake({
       build,
       out: outRoot,
@@ -124,27 +102,15 @@ async function precompute(check: boolean): Promise<void> {
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records} records, ${pin.failed} failed, index ${pin.index.sha256}`;
-  const outcome = await writeOrCheckPin(
-    join(repoRoot, LIBRARY_BAKE_PIN),
-    LibraryBakePin,
-    pin,
-    check,
-  );
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${LIBRARY_BAKE_PIN}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${LIBRARY_BAKE_PIN} differs from the records the pinned inputs and this code produce (${summary}); run library-bake\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${LIBRARY_BAKE_PIN} matches: ${summary}\n`);
-  }
+  await reportPin(repoRoot, LIBRARY_BAKE_PIN, LibraryBakePin, pin, check, {
+    summary,
+    source: "the records the pinned inputs and this code produce",
+    command: "library-bake",
+  });
 }
 
-async function readPin(): Promise<LibraryBakePin> {
-  const path = join(repoRoot, LIBRARY_BAKE_PIN);
-  return decodedOrThrow(decode(LibraryBakePin, JSON.parse(await readFile(path, "utf8"))), path);
+function readPin(): Promise<LibraryBakePin> {
+  return readDecoded(LibraryBakePin, join(repoRoot, LIBRARY_BAKE_PIN));
 }
 
 const commands = {

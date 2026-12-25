@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   libraryReferences,
   modelStructure,
@@ -14,12 +14,14 @@ import { beingWritten, writeFileAtomically } from "./write-file-atomically.ts";
 import {
   auditClosure,
   bundleClosure,
-  SEARCH_DIRECTORIES,
   type AuditClosureFiles,
   type BundleClosureRoots,
   type ClosureFiles,
   type LdrawFiles,
 } from "./ldraw-closure.ts";
+import { SEARCH_DIRECTORIES } from "./library-files.ts";
+import { bundleFiles } from "./publish.ts";
+import { runAll } from "./run-all.ts";
 import type {
   CatalogLocation,
   CatalogSource,
@@ -94,14 +96,10 @@ function networkFiles(source: CatalogLocation, network: RetryingFetch = NETWORK)
   return {
     async read(paths) {
       const found = new Map<string, Uint8Array>();
-      const pending = [...new Set(paths)];
-      const worker = async (): Promise<void> => {
-        for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
-          const bytes = await download(source, path, network);
-          if (bytes !== undefined) found.set(path, bytes);
-        }
-      };
-      await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+      await runAll(new Set(paths), RESTORE_CONCURRENCY, async (path) => {
+        const bytes = await download(source, path, network);
+        if (bytes !== undefined) found.set(path, bytes);
+      });
       return found;
     },
   };
@@ -176,7 +174,7 @@ export async function fetchClosure(
   };
 }
 
-function sortedRecord(files: Record<string, string>): Record<string, string> {
+export function sortedRecord(files: Readonly<Record<string, string>>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
@@ -214,7 +212,7 @@ export async function fetchAuditInputs(
   };
 }
 
-function sameSource(a: CatalogLocation, b: CatalogLocation): boolean {
+export function sameSource(a: CatalogLocation, b: CatalogLocation): boolean {
   return a.kind === b.kind && a.repo === b.repo && a.commit === b.commit && a.root === b.root;
 }
 
@@ -279,11 +277,9 @@ export function catalogSourceDirectory(catalogDirectory: string, name: string): 
 export async function verifyCatalogSources(
   catalog: CatalogLock,
   catalogDirectory: string,
-  use: CatalogSourceUse,
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const [name, entry] of Object.entries(catalog)) {
-    if (entry.use !== use) continue;
     problems.push(
       ...(await hashProblems(entry.files, catalogSourceDirectory(catalogDirectory, name))),
     );
@@ -329,27 +325,22 @@ export async function restoreFiles(
   directory: string,
   network: RetryingFetch = NETWORK,
 ): Promise<RestoreResult> {
-  const pending = Object.entries(files);
   let present = 0;
   let downloaded = 0;
-  const worker = async (): Promise<void> => {
-    for (let entry = pending.shift(); entry !== undefined; entry = pending.shift()) {
-      const [path, expected] = entry;
-      const target = join(directory, path);
-      if (await hasPinnedBytes(target, expected)) {
-        present += 1;
-        continue;
-      }
-      const bytes = await download(source, path, network);
-      if (!bytes)
-        throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
-      if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
-      await writeFileAtomically(target, bytes);
-      downloaded += 1;
+  await runAll(Object.entries(files), RESTORE_CONCURRENCY, async ([path, expected]) => {
+    const target = join(directory, path);
+    if (await hasPinnedBytes(target, expected)) {
+      present += 1;
+      return;
     }
-  };
-  await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
-  const unpinned = (await listFiles(directory)).filter(
+    const bytes = await download(source, path, network);
+    if (!bytes)
+      throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
+    if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
+    await writeFileAtomically(target, bytes);
+    downloaded += 1;
+  });
+  const unpinned = (await bundleFiles(directory)).filter(
     (path) => !(path in files) && !beingWritten(basename(path)),
   );
   await Promise.all(unpinned.map((path) => rm(join(directory, path))));
@@ -368,16 +359,9 @@ export async function verifyAuditInputs(
   ];
 }
 
-async function listFiles(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(directory, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
-}
-
 export async function verifyClosure(lock: InputLock, directory: string): Promise<string[]> {
   const problems: string[] = [];
-  const present = new Set(await listFiles(directory));
+  const present = new Set(await bundleFiles(directory));
   for (const [path, expected] of Object.entries(lock.files)) {
     if (!present.has(path)) {
       problems.push(`missing ${path}`);

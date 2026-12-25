@@ -1,31 +1,26 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ThirdPartySourceId } from "@brr/schema/bundle";
+import { GithubMirror, Sha256Hex, ThirdPartySourceId } from "@brr/schema/bundle";
 import * as v from "valibot";
-import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
-import { byCodePoints } from "../code-point-order.ts";
-import { restoreFiles, type RestoreResult } from "../fetch-ldraw.ts";
+import { download, restoreFiles, sortedRecord } from "../fetch-ldraw.ts";
 import { LdrawLibrary } from "../ldraw/library.ts";
 import type { MeasuredCurveSource } from "../track/track-catalog.ts";
 
-const Sha256 = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u));
 const Namespace = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9]*$/u));
 
-const GithubMirror = v.strictObject({
-  kind: v.literal("github-mirror"),
-  repo: v.string(),
+const PinnedMirror = v.strictObject({
+  ...GithubMirror.entries,
   commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/u)),
-  root: v.string(),
 });
 
 export const ThirdPartySource = v.strictObject({
   id: ThirdPartySourceId,
   namespace: Namespace,
   vendor: v.string(),
-  source: GithubMirror,
+  source: PinnedMirror,
   track: v.pipe(v.array(v.string()), v.minLength(1)),
-  files: v.record(v.string(), Sha256),
+  files: v.record(v.string(), Sha256Hex),
 });
 export type ThirdPartySource = v.InferOutput<typeof ThirdPartySource>;
 
@@ -38,7 +33,6 @@ export const THIRD_PARTY_CACHE_DIRECTORY = join(".cache", "third-party");
 const SUBFILE_FIELDS_BEFORE_NAME = 14;
 const LDRAW_NAMESPACE = "ldraw";
 const LIBRARY_FOLDER = "parts";
-const NOT_FOUND = 404;
 
 export async function readThirdPartyTrack(path: string): Promise<ThirdPartyTrackFile> {
   return v.parse(ThirdPartyTrackFile, JSON.parse(await readFile(path, "utf8")));
@@ -99,13 +93,6 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function rawUrl(source: ThirdPartySource, path: string): string {
-  const { repo, commit, root } = source.source;
-  return ["https://raw.githubusercontent.com", repo, commit, root, path]
-    .filter((segment) => segment !== "")
-    .join("/");
-}
-
 function referencedFiles(text: string): ReadonlyArray<string> {
   return text.split(/\r?\n/u).flatMap((line) => {
     const tokens = line.trim().split(/\s+/u);
@@ -117,15 +104,13 @@ function referencedFiles(text: string): ReadonlyArray<string> {
 
 export async function pinThirdPartyFiles(
   source: ThirdPartySource,
-  network: RetryingFetch = NETWORK,
 ): Promise<Readonly<Record<string, string>>> {
   const files: Record<string, string> = {};
   const pending = source.track.map((part) => `${part}.dat`);
   for (let path = pending.shift(); path !== undefined; path = pending.shift()) {
     if (path in files) continue;
-    const url = rawUrl(source, path);
-    const { status, bytes } = await fetchWithRetry(url, network);
-    if (status === NOT_FOUND || bytes === null) {
+    const bytes = await download(source.source, path);
+    if (bytes === undefined) {
       throw new Error(
         `${source.id}: ${path} is not in ${source.source.repo}@${source.source.commit}`,
       );
@@ -133,20 +118,7 @@ export async function pinThirdPartyFiles(
     files[path] = sha256(bytes);
     pending.push(...referencedFiles(new TextDecoder().decode(bytes)));
   }
-  return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
-}
-
-async function restoreThirdParty(
-  cacheRoot: string,
-  source: ThirdPartySource,
-  network: RetryingFetch = NETWORK,
-): Promise<RestoreResult> {
-  return restoreFiles(
-    source.source,
-    source.files,
-    join(thirdPartyRoot(cacheRoot, source), LIBRARY_FOLDER),
-    network,
-  );
+  return sortedRecord(files);
 }
 
 async function verifyThirdParty(
@@ -169,7 +141,11 @@ export async function restoreAllThirdParty(
   cacheRoot: string,
 ): Promise<void> {
   for (const source of file.sources) {
-    const { present, downloaded, pruned } = await restoreThirdParty(cacheRoot, source);
+    const { present, downloaded, pruned } = await restoreFiles(
+      source.source,
+      source.files,
+      join(thirdPartyRoot(cacheRoot, source), LIBRARY_FOLDER),
+    );
     process.stdout.write(
       `${source.id}: ${present} present, ${downloaded} downloaded, ${pruned} pruned\n`,
     );

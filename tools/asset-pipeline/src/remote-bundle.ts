@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { bundleFiles, MANIFEST_FILE } from "./publish.ts";
 import { sha256Hex, type ObjectStore } from "./r2.ts";
+import { runAll } from "./run-all.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -94,14 +95,10 @@ export async function uploadPartBundle(
   }
   let uploaded = 0;
   let present = 0;
-  const pending = [...objects];
-  const worker = async (): Promise<void> => {
-    for (let object = pending.shift(); object !== undefined; object = pending.shift()) {
-      if (await putIfAbsent(store, object)) uploaded += 1;
-      else present += 1;
-    }
-  };
-  await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
+  await runAll(objects, UPLOAD_CONCURRENCY, async (object) => {
+    if (await putIfAbsent(store, object)) uploaded += 1;
+    else present += 1;
+  });
   for (const manifest of manifests) {
     if (await putIfAbsent(store, manifest)) uploaded += 1;
     else present += 1;
@@ -124,7 +121,7 @@ export interface PublishWait {
   readonly onWait: (missing: ReadonlyArray<string>) => void;
 }
 
-async function isServed(url: string): Promise<boolean> {
+export async function isServed(url: string): Promise<boolean> {
   try {
     return (await fetch(url, { method: "HEAD" })).ok;
   } catch {

@@ -6,10 +6,10 @@ import {
   type ShadowLibraryPin,
 } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { PATCH_ATTRIBUTION, shadowLibraryAttribution } from "../library-connectors/assemble.ts";
-import { contentAddressedName } from "../publish.ts";
+import { bundleFiles, contentAddressedName } from "../publish.ts";
 import type { PinnedShadowArchive } from "../section-vocabulary.ts";
 
 export const SHADOW_LIBRARY_PIN = "tools/asset-pipeline/shadow-library.json";
@@ -18,7 +18,7 @@ const PATCH_MANIFEST = "manifest.json";
 const PATCH_LICENSE = "LICENSE.md";
 const LIBRARY_FILE_EXTENSION = ".dat";
 
-export interface ShadowLibraryInputs {
+interface ShadowLibraryInputs {
   readonly shadowRoot: string;
   readonly patchesRoot: string;
   readonly out: string;
@@ -30,11 +30,9 @@ function sha256(bytes: Uint8Array): string {
 }
 
 async function libraryFiles(root: string): Promise<string[]> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(LIBRARY_FILE_EXTENSION))
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
-    .toSorted();
+  return (await bundleFiles(root)).filter((path) =>
+    path.toLowerCase().endsWith(LIBRARY_FILE_EXTENSION),
+  );
 }
 
 async function addressed(out: string, file: string, bytes: Uint8Array): Promise<string> {

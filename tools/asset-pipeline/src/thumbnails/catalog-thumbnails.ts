@@ -21,6 +21,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { constants, deflateSync } from "node:zlib";
 import * as v from "valibot";
+import { arrayBuffer } from "../records.ts";
 
 const THUMBNAIL_DIRECTORY = "thumb";
 const THUMBNAIL_LOD: BundleLod = "standard";
@@ -107,10 +108,6 @@ function compose(
         (col === 3 ? (outer[o + row * 4 + 3] ?? 0) : 0);
     }
   }
-}
-
-function arrayBuffer(bytes: Buffer): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 class CompiledBundle {

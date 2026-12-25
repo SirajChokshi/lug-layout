@@ -6,15 +6,10 @@ import { fileURLToPath } from "node:url";
 import { bundleBuildKey, bundleOutputs, isBundleBuiltFrom } from "./built-bundle.ts";
 import { BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { untrackedBundleInputs } from "./bundle-key.ts";
-import {
-  catalogSourceDirectory,
-  hashProblems,
-  verifyModels,
-  type InputLock,
-} from "./fetch-ldraw.ts";
+import { catalogSourceDirectory, hashProblems, verifyModels } from "./fetch-ldraw.ts";
 import { LIBRARY_CONNECTORS_OUT, LIBRARY_CONNECTORS_PIN } from "./library-connectors/assemble.ts";
 import { libraryConnectorsPublication } from "./library-connectors/publish.ts";
-import { readFixtureModels, readPalette } from "./palette.ts";
+import { readFixtureModels, readLock, readPalette } from "./palette.ts";
 import {
   checkPinnedIndex,
   decodeJsonFile,
@@ -95,12 +90,8 @@ async function bundleProblem(): Promise<string | null> {
   return null;
 }
 
-async function readJson<T>(path: string): Promise<T> {
-  return JSON.parse(await readFile(join(REPO_ROOT, path), "utf8")) as T;
-}
-
 async function ldrawProblem(): Promise<string | null> {
-  const lock = await readJson<InputLock>(BUNDLE_DATA_FILES.lock);
+  const lock = await readLock(join(REPO_ROOT, BUNDLE_DATA_FILES.lock));
   const starters = decodeJsonFile(
     StarterInputsPin,
     await readFile(join(REPO_ROOT, STARTER_INPUTS_PIN)),

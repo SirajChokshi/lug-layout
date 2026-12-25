@@ -11,14 +11,20 @@ import {
 } from "@brr/schema/bundle";
 import { archiveTree, discardStaging, publishTree, stagingFor } from "../catalog/extracted-tree.ts";
 import { readTarGz } from "../catalog/tar.ts";
-import type { InputLock } from "../fetch-ldraw.ts";
+import {
+  catalogSourceDirectory,
+  restoreFiles,
+  sameSource,
+  type InputLock,
+} from "../fetch-ldraw.ts";
 import { fetchWithRetry } from "../fetch-retry.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { parseLdraw } from "../ldraw/parse.ts";
+import { libraryPathIn, SEARCH_DIRECTORIES } from "../library-files.ts";
 import { publicBucketNetwork } from "../publication/public-bucket-reads.ts";
 import { encodeObjectPath, sha256Hex, type ObjectStore } from "../r2.ts";
+import { runAll } from "../run-all.ts";
 
-const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
 const LDRAW_EXTENSIONS: ReadonlySet<string> = new Set([".dat", ".ldr", ".mpd"]);
 const ROOT_TEXT_EXTENSION = ".txt";
 const UNOFFICIAL_PREFIX = "Unofficial_";
@@ -69,7 +75,7 @@ function isPublishedPath(path: string): boolean {
   const extension = extname(path).toLowerCase();
   if (!path.includes("/")) return extension === ROOT_TEXT_EXTENSION;
   return (
-    LIBRARY_DIRECTORIES.some((directory) => path.startsWith(directory)) &&
+    SEARCH_DIRECTORIES.some((directory) => path.startsWith(directory)) &&
     LDRAW_EXTENSIONS.has(extension)
   );
 }
@@ -107,15 +113,6 @@ async function fileSha256(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-function libraryPath(entryPath: string, root: string): string | undefined {
-  const slash = entryPath.indexOf("/");
-  if (slash < 0) return undefined;
-  const inRepository = entryPath.slice(slash + 1);
-  if (root === "") return inRepository;
-  const prefix = `${root}/`;
-  return inRepository.startsWith(prefix) ? inRepository.slice(prefix.length) : undefined;
-}
-
 function unofficialProblem(path: string, bytes: Buffer): string | undefined {
   if (!LDRAW_EXTENSIONS.has(extname(path).toLowerCase())) return undefined;
   const { header } = parseLdraw(bytes.toString("utf8"));
@@ -144,9 +141,9 @@ export async function extractLibrary(
   try {
     await readTarGz(
       archivePath,
-      (entryPath) => libraryPath(entryPath, root) !== undefined,
+      (entryPath) => libraryPathIn(entryPath, root) !== undefined,
       (entryPath, bytes) => {
-        const path = libraryPath(entryPath, root);
+        const path = libraryPathIn(entryPath, root);
         if (path === undefined) return;
         const sha256 = sha256Hex(bytes);
         hashes.set(path, sha256);
@@ -184,6 +181,20 @@ export async function extractLibrary(
   };
 }
 
+export async function restoreLibrary(
+  lock: InputLock,
+  catalogRoot: string,
+  directory: string,
+): Promise<string> {
+  const { name, file, sha256, location } = pinnedArchive(lock);
+  const archiveDirectory = catalogSourceDirectory(catalogRoot, name);
+  await restoreFiles(location, { [file]: sha256 }, archiveDirectory);
+  const archivePath = join(archiveDirectory, file);
+  const { problems } = await extractLibrary(archivePath, lock, directory);
+  if (problems.length > 0) throw new Error(problems.join("; "));
+  return archivePath;
+}
+
 export async function readLibraryFile(
   archivePath: string,
   lock: InputLock,
@@ -193,7 +204,7 @@ export async function readLibraryFile(
   const found: Buffer[] = [];
   await readTarGz(
     archivePath,
-    (entryPath) => libraryPath(entryPath, root) === path,
+    (entryPath) => libraryPathIn(entryPath, root) === path,
     (_, bytes) => found.push(bytes),
   );
   const [bytes] = found;
@@ -230,20 +241,15 @@ export async function uploadLibrary(
 ): Promise<UploadResult> {
   let uploaded = 0;
   let present = 0;
-  const pending = Object.entries(index.files);
-  const worker = async (): Promise<void> => {
-    for (let entry = pending.shift(); entry !== undefined; entry = pending.shift()) {
-      const [path, sha256] = entry;
-      const bytes = await readFile(join(directory, path));
-      if (sha256Hex(bytes) !== sha256) {
-        throw new Error(`${join(directory, path)} changed since it was extracted`);
-      }
-      const key = libraryObjectKey(index.source, path);
-      if (await putIfAbsent(store, key, bytes, TEXT_CONTENT_TYPE)) uploaded += 1;
-      else present += 1;
+  await runAll(Object.entries(index.files), UPLOAD_CONCURRENCY, async ([path, sha256]) => {
+    const bytes = await readFile(join(directory, path));
+    if (sha256Hex(bytes) !== sha256) {
+      throw new Error(`${join(directory, path)} changed since it was extracted`);
     }
-  };
-  await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, worker));
+    const key = libraryObjectKey(index.source, path);
+    if (await putIfAbsent(store, key, bytes, TEXT_CONTENT_TYPE)) uploaded += 1;
+    else present += 1;
+  });
   const indexBytes = new TextEncoder().encode(`${JSON.stringify(index)}\n`);
   if (await putIfAbsent(store, libraryIndexKey(index.source), indexBytes, JSON_CONTENT_TYPE)) {
     uploaded += 1;
@@ -293,10 +299,6 @@ async function readIndex(read: ObjectReader, source: GithubMirror): Promise<Inde
     : { kind: "unusable", problem: issueText(decoded.issues) };
 }
 
-function sameMirror(a: GithubMirror, b: GithubMirror): boolean {
-  return a.repo === b.repo && a.commit === b.commit && a.root === b.root;
-}
-
 export async function verifyServedLibrary(
   read: ObjectReader,
   lock: InputLock,
@@ -307,7 +309,7 @@ export async function verifyServedLibrary(
   if (found.kind === "unusable") return [found.problem];
   const { index } = found;
   const problems: string[] = [];
-  if (!sameMirror(index.source, archive.mirror)) {
+  if (!sameSource(index.source, archive.mirror)) {
     problems.push(
       `index describes ${index.source.repo}@${index.source.commit}, not the pinned mirror`,
     );
@@ -323,17 +325,11 @@ export async function verifyServedLibrary(
       problems.push(`index entry for ${path} differs from ldraw.lock.json`);
   }
   const checked = scope === "all" ? Object.entries(index.files) : pinned;
-  const pending = [...checked];
-  const worker = async (): Promise<void> => {
-    for (let entry = pending.shift(); entry !== undefined; entry = pending.shift()) {
-      const [path, expected] = entry;
-      const key = libraryObjectKey(index.source, path);
-      const bytes = await read(key);
-      if (bytes === undefined) problems.push(`${key} is not served`);
-      else if (sha256Hex(bytes) !== expected)
-        problems.push(`${key} differs from its pinned SHA-256`);
-    }
-  };
-  await Promise.all(Array.from({ length: READ_CONCURRENCY }, worker));
+  await runAll(checked, READ_CONCURRENCY, async ([path, expected]) => {
+    const key = libraryObjectKey(index.source, path);
+    const bytes = await read(key);
+    if (bytes === undefined) problems.push(`${key} is not served`);
+    else if (sha256Hex(bytes) !== expected) problems.push(`${key} differs from its pinned SHA-256`);
+  });
   return problems.toSorted();
 }

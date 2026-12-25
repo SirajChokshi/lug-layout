@@ -55,11 +55,8 @@ export function wasmParityInputFiles(
     .toSorted();
 }
 
-export function wasmParityKey(
-  repoRoot: string,
-  inputs: ReadonlyArray<string> = WASM_PARITY_INPUTS,
-): string {
-  const files = wasmParityInputFiles(repoRoot, inputs);
+export function wasmParityKey(repoRoot: string): string {
+  const files = wasmParityInputFiles(repoRoot);
   if (files.length === 0) throw new Error("git lists no WASM parity inputs");
   const key = createHash("sha256");
   for (const file of files) {

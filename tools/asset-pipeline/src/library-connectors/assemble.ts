@@ -20,10 +20,10 @@ import { replaceDirectory } from "../catalog/run-directory.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { connectorPackageIssues } from "../connector-license.ts";
 import { contentAddressedName } from "../publish.ts";
+import { SHADOW_AUTHORS } from "../section-vocabulary.ts";
 
 export const LIBRARY_CONNECTORS_PIN = "tools/asset-pipeline/library-connectors.json";
 export const LIBRARY_CONNECTORS_OUT = "tools/asset-pipeline/dist/library-connectors";
-const SHADOW_AUTHORS = "Roland Melkert and the LDCad Shadow Library contributors";
 export const PATCH_ATTRIBUTION =
   "Brick Railroad shadow patches (tools/asset-pipeline/shadow-patches), CC BY-SA 4.0";
 const PACKAGES: ReadonlyArray<ConnectorPackage> = ["connectivity", "connectors"];

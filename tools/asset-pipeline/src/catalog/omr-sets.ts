@@ -11,8 +11,9 @@ import {
 } from "@brr/schema/bundle";
 import * as v from "valibot";
 import { byCodePoints } from "../code-point-order.ts";
-import { download, downloadUrl } from "../fetch-ldraw.ts";
+import { download, downloadUrl, sameSource } from "../fetch-ldraw.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "../fetch-retry.ts";
+import { runAll } from "../run-all.ts";
 import { csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
 
 const MODEL_FILE = /^(?<set>\d+-\d+)(?!\d)(?<variant>[^/]*)\.mpd$/u;
@@ -67,10 +68,6 @@ function gitBlobSha1(bytes: Uint8Array): string {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
-function sameMirror(a: BundleSource, b: BundleSource): boolean {
-  return a.repo === b.repo && a.commit === b.commit && a.root === b.root;
-}
-
 function byName<T>([a]: readonly [string, T], [b]: readonly [string, T]): number {
   return byCodePoints(a, b);
 }
@@ -86,7 +83,7 @@ export async function fetchOmrLibrary(
   const tree = v.parse(MirrorTree, JSON.parse(new TextDecoder().decode(listed.bytes)));
   if (tree.truncated) throw new Error(`${treeUrl} lists a truncated tree`);
   const prefix = `${source.root}/`;
-  const pending = tree.tree.filter(
+  const listedFiles = tree.tree.filter(
     ({ path, type }) =>
       type === "blob" &&
       path.startsWith(prefix) &&
@@ -94,20 +91,17 @@ export async function fetchOmrLibrary(
   );
   const files: Array<[string, OmrLibraryPin["files"][string]]> = [];
   await mkdir(directory, { recursive: true });
-  const worker = async (): Promise<void> => {
-    for (let entry = pending.shift(); entry !== undefined; entry = pending.shift()) {
-      const file = entry.path.slice(prefix.length);
-      const bytes = await download(source, file, network);
-      if (bytes === undefined || gitBlobSha1(bytes) !== entry.sha) {
-        throw new Error(
-          `${downloadUrl(source, file)} isn't the blob ${entry.sha} that ${source.commit} names`,
-        );
-      }
-      await writeFile(join(directory, file), bytes);
-      files.push([file, { sha256: sha256(bytes), bytes: bytes.length }]);
+  await runAll(listedFiles, FETCH_CONCURRENCY, async ({ path, sha }) => {
+    const file = path.slice(prefix.length);
+    const bytes = await download(source, file, network);
+    if (bytes === undefined || gitBlobSha1(bytes) !== sha) {
+      throw new Error(
+        `${downloadUrl(source, file)} isn't the blob ${sha} that ${source.commit} names`,
+      );
     }
-  };
-  await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
+    await writeFile(join(directory, file), bytes);
+    files.push([file, { sha256: sha256(bytes), bytes: bytes.length }]);
+  });
   return { source, files: Object.fromEntries(files.toSorted(byName)) };
 }
 
@@ -117,7 +111,7 @@ export function omrLibraryProblems(
   models: ReadonlyArray<PaletteModel>,
 ): string[] {
   const problems: string[] = [];
-  if (!sameMirror(pin.source, omrSource)) {
+  if (!sameSource(pin.source, omrSource)) {
     problems.push(
       `omr-library.json pins ${pin.source.repo}@${pin.source.commit}/${pin.source.root}, not the palette's OMR source ${omrSource.repo}@${omrSource.commit}/${omrSource.root}`,
     );

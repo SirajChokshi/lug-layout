@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { byCodePoints } from "./code-point-order.ts";
 import { pinsReference, type InputLock, type UserFile } from "./fetch-ldraw.ts";
+import { SEARCH_DIRECTORIES } from "./library-files.ts";
 import { scriptTokens, type ScriptToken, type ScriptTokenKind } from "./script-tokens.ts";
 
 const SPEC_SOURCE = ".ts";
@@ -13,7 +14,6 @@ const IMPORTED_FILE = /^(?:\.\.\/)*(packages\/\S+\.(?:ldr|mpd))$/u;
 const DAT_NAME = /[\w\\/.-]+\.dat\b/giu;
 const OWN_SECTION = /^\s*0\s+FILE\s+(\S+\.dat)\s*$/gimu;
 const LEADING_RELATIVE = /^(?:\.{0,2}\/)+/u;
-const LIBRARY_DIRECTORIES = ["parts/", "p/"] as const;
 const LINE_BREAK = "\n";
 
 export interface LibraryPick {
@@ -216,9 +216,9 @@ export function unpinnedLibraryPicks(lock: InputLock, picks: ReadonlyArray<Libra
 }
 
 function libraryFileOf(name: string, library: ReadonlySet<string>): string | undefined {
-  const candidates = LIBRARY_DIRECTORIES.some((directory) => name.startsWith(directory))
+  const candidates = SEARCH_DIRECTORIES.some((directory) => name.startsWith(directory))
     ? [name]
-    : LIBRARY_DIRECTORIES.map((directory) => `${directory}${name}`);
+    : SEARCH_DIRECTORIES.map((directory) => `${directory}${name}`);
   return candidates.find((candidate) => library.has(candidate));
 }
 
@@ -228,7 +228,7 @@ export function writtenLibraryReferences(
 ): string[] {
   return written.flatMap(({ name }) => {
     const path = libraryFileOf(name, library);
-    const directory = LIBRARY_DIRECTORIES.find((prefix) => path?.startsWith(prefix));
+    const directory = SEARCH_DIRECTORIES.find((prefix) => path?.startsWith(prefix));
     return path === undefined || directory === undefined ? [] : [path.slice(directory.length)];
   });
 }

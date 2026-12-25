@@ -1,11 +1,11 @@
 import { parseGlb } from "@brr/catalog/glb";
 import { BundleIndex, PartTableFile } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type * as v from "valibot";
 import type { LdrawLibrary } from "../ldraw/library.ts";
+import { readDecoded } from "../pin-file.ts";
 import { MANIFEST_FILE } from "../publish.ts";
+import { arrayBuffer } from "../records.ts";
 import {
   auditPart,
   measurePart,
@@ -27,17 +27,8 @@ export interface StudAuditReport {
   readonly issues: ReadonlyArray<StudAuditIssue>;
 }
 
-async function readDecoded<const TSchema extends v.GenericSchema>(
-  schema: TSchema,
-  path: string,
-): Promise<v.InferOutput<TSchema>> {
-  return decodedOrThrow(decode(schema, JSON.parse(await readFile(path, "utf8"))), path);
-}
-
 async function compiledPart(path: string, id: string): Promise<CompiledPart> {
-  const bytes = await readFile(path);
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const { extras } = parseGlb(buffer as ArrayBuffer, path).document;
+  const { extras } = parseGlb(arrayBuffer(await readFile(path)), path).document;
   return { id, studs: extras.studs, bounds: extras.bounds };
 }
 
@@ -77,18 +68,12 @@ export async function auditBundleStuds(
       measured,
       await compiledPart(join(bundleDirectory, part.file), part.id),
     );
-    for (const [primitive, count] of audit.extracted) {
-      const tally = counts.get(primitive);
-      if (tally !== undefined) {
+    for (const kind of ["extracted", "baked"] as const) {
+      for (const [primitive, count] of audit[kind]) {
+        const tally = counts.get(primitive);
+        if (tally === undefined) continue;
         tally.referenced += count;
-        tally.extracted += count;
-      }
-    }
-    for (const [primitive, count] of audit.baked) {
-      const tally = counts.get(primitive);
-      if (tally !== undefined) {
-        tally.referenced += count;
-        tally.baked += count;
+        tally[kind] += count;
       }
     }
     if (audit.baked.size > 0) partsWithBakedStuds++;

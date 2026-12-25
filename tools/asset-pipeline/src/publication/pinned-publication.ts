@@ -14,9 +14,10 @@ import {
   type PrunableStore,
   type StoredObject,
 } from "../r2.ts";
-import { isContentAddressed, type UploadResult } from "../remote-bundle.ts";
+import { isContentAddressed, isServed, type UploadResult } from "../remote-bundle.ts";
+import { runAll } from "../run-all.ts";
 
-export { decodeJsonFile, writeOrCheckPin, type PinCheck } from "../pin-file.ts";
+export { decodeJsonFile, writeOrCheckPin } from "../pin-file.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONCURRENCY = 16;
@@ -57,14 +58,6 @@ export function publicationIndexKey<TPin>(publication: Publication<TPin>, pin: T
 
 function objectKey<TPin>(publication: Publication<TPin>, file: string): string {
   return `${publication.prefix}/${file}`;
-}
-
-async function runAll<T>(items: ReadonlyArray<T>, work: (item: T) => Promise<void>): Promise<void> {
-  const pending = [...items];
-  const worker = async (): Promise<void> => {
-    for (let item = pending.shift(); item !== undefined; item = pending.shift()) await work(item);
-  };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 }
 
 export type PinnedIndexCheck =
@@ -213,7 +206,7 @@ export async function uploadPublication<TPin>(
   const { index, files } = await publicationFiles(publication, root, pin);
   let uploaded = 0;
   let present = 0;
-  await runAll(files, async (file) => {
+  await runAll(files, CONCURRENCY, async (file) => {
     const bytes = await readFile(join(root, file));
     if (!isContentAddressed(file, bytes))
       throw new Error(`${file} is not named by its content hash`);
@@ -278,7 +271,7 @@ export async function verifyServedPublication<TPin>(
   };
   await descend(publication.list(publication.indexFile, bytes, pin));
   if (scope === "all") {
-    await runAll(leaves, async (file) => {
+    await runAll(leaves, CONCURRENCY, async (file) => {
       const leaf = await read(objectKey(publication, file));
       if (leaf === undefined) problems.push(`${objectKey(publication, file)} is not served`);
       else if (!isContentAddressed(file, leaf))
@@ -353,13 +346,6 @@ async function publicBaseUrl(
   const fromEnv = process.env[variables.baseUrl];
   if (fromEnv) return fromEnv;
   return (await readStoreConfig(storeConfigPath)).public_base_url ?? undefined;
-}
-
-async function isServed(url: string): Promise<boolean> {
-  return fetch(url, { method: "HEAD" }).then(
-    (response) => response.ok,
-    () => false,
-  );
 }
 
 async function waitUntilServed(url: string): Promise<void> {
@@ -449,26 +435,22 @@ async function verifyServedCommand<TPin>(
 export async function runPublicationCommand<TPin>(
   commands: PublicationCommands<TPin>,
   argv: ReadonlyArray<string>,
-): Promise<boolean> {
+): Promise<void> {
   switch (argv[0]) {
     case "published":
-      await publishedCommand(commands);
-      return true;
+      return publishedCommand(commands);
     case "upload":
-      await uploadCommand(commands);
-      return true;
+      return uploadCommand(commands);
     case "served":
-      await servedCommand(commands);
-      return true;
+      return servedCommand(commands);
     case "verify-served":
-      await verifyServedCommand(
+      return verifyServedCommand(
         commands,
         argv.includes("--all") ? "all" : "indexes",
         argv.includes("--wait"),
       );
-      return true;
     default:
-      return false;
+      throw new Error(`unknown publication command ${argv[0]}`);
   }
 }
 
@@ -680,7 +662,7 @@ export async function verifyServedManifest<TManifest>(
       return { indexes: [], files: [] };
     });
   if (scope === "all") {
-    await runAll(listed.files, async (file) => {
+    await runAll(listed.files, CONCURRENCY, async (file) => {
       const bytes = await read(file.key);
       const problem =
         bytes === undefined ? `${file.key} is not served` : digestProblem(file, bytes);
@@ -823,29 +805,25 @@ function pointerFlags(argv: ReadonlyArray<string>, allowed: ReadonlyArray<string
 export async function runPointerCommand<TPin, TManifest>(
   commands: PointerCommands<TPin, TManifest>,
   argv: ReadonlyArray<string>,
-): Promise<boolean> {
+): Promise<void> {
   switch (argv[0]) {
     case "point":
       pointerFlags(argv, []);
-      await pointCommand(commands);
-      return true;
+      return pointCommand(commands);
     case "current":
       pointerFlags(argv, []);
-      await currentCommand(commands);
-      return true;
+      return currentCommand(commands);
     case "verify-pointer": {
       const flags = pointerFlags(argv, ["--all", "--wait"]);
-      await verifyPointerCommand(
+      return verifyPointerCommand(
         commands,
         flags.has("--all") ? "all" : "indexes",
         flags.has("--wait"),
       );
-      return true;
     }
     case "prune":
-      await pruneCommand(commands, pointerFlags(argv, ["--dry-run"]).has("--dry-run"));
-      return true;
+      return pruneCommand(commands, pointerFlags(argv, ["--dry-run"]).has("--dry-run"));
     default:
-      return false;
+      throw new Error(`unknown pointer command ${argv[0]}`);
   }
 }

@@ -1,11 +1,13 @@
 import { LIBRARY_FILES_FORMAT, type GithubMirror, type LibraryFilesFile } from "@brr/schema/bundle";
 import { readTarGz } from "./catalog/tar.ts";
 
-const LISTED_DIRECTORIES = ["parts/", "p/"] as const;
+export const SEARCH_DIRECTORIES = ["parts/", "p/"] as const;
 const LISTED_EXTENSION = ".dat";
 
 export function libraryPathIn(entryPath: string, root: string): string | undefined {
-  const inRepository = entryPath.slice(entryPath.indexOf("/") + 1);
+  const slash = entryPath.indexOf("/");
+  if (slash < 0) return undefined;
+  const inRepository = entryPath.slice(slash + 1);
   if (root === "") return inRepository;
   const prefix = `${root}/`;
   return inRepository.startsWith(prefix) ? inRepository.slice(prefix.length) : undefined;
@@ -14,7 +16,7 @@ export function libraryPathIn(entryPath: string, root: string): string | undefin
 function isListed(path: string): boolean {
   return (
     path.endsWith(LISTED_EXTENSION) &&
-    LISTED_DIRECTORIES.some((directory) => path.startsWith(directory))
+    SEARCH_DIRECTORIES.some((directory) => path.startsWith(directory))
   );
 }
 

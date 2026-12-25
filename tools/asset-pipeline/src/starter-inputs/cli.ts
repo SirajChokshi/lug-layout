@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
-import { download, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
+import { download, restoreFiles } from "../fetch-ldraw.ts";
+import { readLock } from "../palette.ts";
 import { MANIFEST_FILE } from "../publish.ts";
 import {
   pinStarterInputs,
@@ -20,15 +21,12 @@ import {
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
+const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const pinPath = join(repoRoot, STARTER_INPUTS_PIN);
 const startersRoot = join(repoRoot, STARTERS_DIRECTORY);
 const starterLibraryRoot = join(repoRoot, ".cache", "ldraw-starters");
 const outsidePartsPath = join(repoRoot, STARTER_OUTSIDE_PARTS);
 const builtBundleRoot = join(toolRoot, "dist", "bundle", "standard");
-
-async function bundleLock(): Promise<InputLock> {
-  return JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.lock), "utf8")) as InputLock;
-}
 
 async function readPin(): Promise<StarterInputsPin> {
   return decodedOrThrow(
@@ -38,7 +36,7 @@ async function readPin(): Promise<StarterInputsPin> {
 }
 
 async function fetchCommand(): Promise<void> {
-  const lock = await bundleLock();
+  const lock = await readLock(lockPath);
   await rm(starterLibraryRoot, { recursive: true, force: true });
   const pin = await pinStarterInputs(
     lock.source,
@@ -80,7 +78,7 @@ async function builtBundleParts(): Promise<ReadonlySet<string>> {
 }
 
 async function outsidePartsCommand(): Promise<void> {
-  const [lock, pin] = await Promise.all([bundleLock(), readPin()]);
+  const [lock, pin] = await Promise.all([readLock(lockPath), readPin()]);
   const outside = starterOutsideParts(
     await starterImports(startersRoot),
     new Set([...Object.keys(lock.files), ...Object.keys(pin.files)]),
@@ -93,7 +91,7 @@ async function outsidePartsCommand(): Promise<void> {
 }
 
 async function verifyCommand(): Promise<void> {
-  const lock = await bundleLock();
+  const lock = await readLock(lockPath);
   const problems = await starterInputProblems(
     await readPin(),
     lock.source,

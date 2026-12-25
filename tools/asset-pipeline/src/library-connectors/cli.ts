@@ -4,8 +4,7 @@ import {
   LibraryMoves,
   LibrarySeats,
 } from "@brr/schema/bundle";
-import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -13,20 +12,19 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "../bundle-data.ts";
+import { LDRAW_NAMESPACE } from "../catalog/crosswalk.ts";
 import { withRunDirectory } from "../catalog/run-directory.ts";
-import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
-import { extractLibrary, httpReader, pinnedArchive } from "../library/ldraw-library.ts";
+import { buildCompilerBins } from "../compiler-bins.ts";
+import { catalogSourceDirectory, type InputLock } from "../fetch-ldraw.ts";
+import { httpReader, pinnedArchive, restoreLibrary } from "../library/ldraw-library.ts";
+import { readLock } from "../palette.ts";
+import { readDecoded, reportPin } from "../pin-file.ts";
 import { bundleBaseUrl, liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
-import {
-  CONNECTOR_SOURCE_USE,
-  extractShadowArchive,
-  pinnedShadowArchive,
-} from "../section-vocabulary.ts";
+import { restoreShadowArchive } from "../section-vocabulary.ts";
 import {
   reusablePublication,
   runPointerCommand,
   runPublicationCommand,
-  writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
 import {
@@ -41,28 +39,19 @@ import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publis
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
+const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
 const buildPrefix = join(repoRoot, ".cache", "library-connectors-build-");
 const outRoot = join(repoRoot, LIBRARY_CONNECTORS_OUT);
 const binary = join(repoRoot, "target", "release", "library-connectors");
-const LDRAW_NAMESPACE = "ldraw:";
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-
-async function readLock(): Promise<InputLock> {
-  return JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.lock), "utf8")) as InputLock;
-}
 
 async function fileSha256(path: string): Promise<string> {
   return createHash("sha256")
     .update(await readFile(path))
     .digest("hex");
-}
-
-function runCargo(args: ReadonlyArray<string>): void {
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
-  if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
 }
 
 function runShard(args: ReadonlyArray<string>): Promise<void> {
@@ -76,39 +65,9 @@ function runShard(args: ReadonlyArray<string>): Promise<void> {
   });
 }
 
-async function restoreInputs(lock: InputLock): Promise<ReturnType<typeof pinnedShadowArchive>> {
-  const archive = pinnedArchive(lock);
-  const archiveDirectory = catalogSourceDirectory(catalogRoot, archive.name);
-  await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, archiveDirectory);
-  const extracted = await extractLibrary(
-    join(archiveDirectory, archive.file),
-    lock,
-    ldrawLibraryRoot,
-  );
-  if (extracted.problems.length > 0) throw new Error(extracted.problems.join("; "));
-  if (lock.catalog === undefined) throw new Error("ldraw.lock.json has no catalog sources");
-  const shadow = pinnedShadowArchive(lock.catalog);
-  const shadowDirectory = catalogSourceDirectory(catalogRoot, shadow.name);
-  const entry = lock.catalog[shadow.name];
-  if (entry?.use !== CONNECTOR_SOURCE_USE) throw new Error(`${shadow.name} is not pinned`);
-  await restoreFiles(entry.source, entry.files, shadowDirectory);
-  await extractShadowArchive(join(shadowDirectory, shadow.file), shadow.sha256, shadowLibraryRoot);
-  return shadow;
-}
-
-function buildReleaseBinaries(...binaries: ReadonlyArray<string>): void {
-  runCargo([
-    "build",
-    "--release",
-    "--quiet",
-    "-p",
-    "brick-compile-cli",
-    ...binaries.flatMap((name) => ["--bin", name]),
-  ]);
-}
-
 async function precomputeRecords(lock: InputLock, check: boolean): Promise<void> {
-  const shadow = await restoreInputs(lock);
+  await restoreLibrary(lock, catalogRoot, ldrawLibraryRoot);
+  const shadow = await restoreShadowArchive(lock, catalogRoot, shadowLibraryRoot);
   const shards = availableParallelism();
   const started = performance.now();
   const pin = await withRunDirectory(buildPrefix, async (build) => {
@@ -144,27 +103,16 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records.connectivity} connectivity and ${pin.records.connectors} connector records, index ${pin.index.sha256}`;
-  const outcome = await writeOrCheckPin(
-    join(repoRoot, LIBRARY_CONNECTORS_PIN),
-    LibraryConnectorsPin,
-    pin,
-    check,
-  );
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${LIBRARY_CONNECTORS_PIN}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${LIBRARY_CONNECTORS_PIN} differs from the records the pinned inputs and this code produce (${summary}); run library-connectors\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${LIBRARY_CONNECTORS_PIN} matches: ${summary}\n`);
-  }
+  await reportPin(repoRoot, LIBRARY_CONNECTORS_PIN, LibraryConnectorsPin, pin, check, {
+    summary,
+    source: "the records the pinned inputs and this code produce",
+    command: "library-connectors",
+  });
 }
 
 async function precompute(check: boolean): Promise<void> {
-  const lock = await readLock();
-  buildReleaseBinaries("library-connectors", "track-geometry", "library-seats");
+  const lock = await readLock(lockPath);
+  buildCompilerBins("library-connectors", "track-geometry", "library-seats");
   await precomputeRecords(lock, check);
   await surveyOrCheckEndFaces(lock, availableParallelism(), check);
   await surveyOrCheckMoves(lock, check);
@@ -174,11 +122,7 @@ async function precompute(check: boolean): Promise<void> {
 const CatalogParts = v.object({ pieces: v.array(v.object({ part: v.string() })) });
 
 async function catalogTrackParts(): Promise<ReadonlyArray<string>> {
-  const path = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
-  const catalog = decodedOrThrow(
-    decode(CatalogParts, JSON.parse(await readFile(path, "utf8"))),
-    path,
-  );
+  const catalog = await readDecoded(CatalogParts, join(repoRoot, BUNDLE_DATA_FILES.trackCatalog));
   return [...new Set(catalog.pieces.map(({ part }) => part))].filter((part) =>
     part.startsWith(LDRAW_NAMESPACE),
   );
@@ -198,22 +142,11 @@ async function surveyOrCheckEndFaces(
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${survey.parts.length} of ${survey.surveyed} parts have end faces, ${survey.placed.length} place catalog track, ${survey.unreadable.length} unreadable, in ${seconds} s on ${shards} shards`;
-  const outcome = await writeOrCheckPin(
-    join(repoRoot, LIBRARY_END_FACES),
-    LibraryEndFaces,
-    survey,
-    check,
-  );
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${LIBRARY_END_FACES}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${LIBRARY_END_FACES} differs from the survey the pinned library and this code produce (${summary}); run library-connectors\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${LIBRARY_END_FACES} matches: ${summary}\n`);
-  }
+  await reportPin(repoRoot, LIBRARY_END_FACES, LibraryEndFaces, survey, check, {
+    summary,
+    source: "the survey the pinned library and this code produce",
+    command: "library-connectors",
+  });
 }
 
 async function surveyOrCheckSeats(lock: InputLock, check: boolean): Promise<void> {
@@ -227,17 +160,11 @@ async function surveyOrCheckSeats(lock: InputLock, check: boolean): Promise<void
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${survey.unplaceable.length} library parts can't stand on their own, in ${seconds} s`;
-  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_SEATS), LibrarySeats, survey, check);
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${LIBRARY_SEATS}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${LIBRARY_SEATS} differs from the library parts this code can't seat (${summary}); run library-connectors\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${LIBRARY_SEATS} matches: ${summary}\n`);
-  }
+  await reportPin(repoRoot, LIBRARY_SEATS, LibrarySeats, survey, check, {
+    summary,
+    source: "the library parts this code can't seat",
+    command: "library-connectors",
+  });
 }
 
 async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void> {
@@ -248,25 +175,15 @@ async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${survey.moves.length} of ${survey.surveyed} parts move by renumbering, in ${seconds} s`;
-  const outcome = await writeOrCheckPin(join(repoRoot, LIBRARY_MOVES), LibraryMoves, survey, check);
-  if (outcome === "written") {
-    process.stdout.write(`wrote ${LIBRARY_MOVES}: ${summary}\n`);
-  } else if (outcome === "differs") {
-    process.stderr.write(
-      `${LIBRARY_MOVES} differs from the moves the pinned library and this code produce (${summary}); run library-connectors\n`,
-    );
-    process.exitCode = 1;
-  } else {
-    process.stdout.write(`${LIBRARY_MOVES} matches: ${summary}\n`);
-  }
+  await reportPin(repoRoot, LIBRARY_MOVES, LibraryMoves, survey, check, {
+    summary,
+    source: "the moves the pinned library and this code produce",
+    command: "library-connectors",
+  });
 }
 
-async function readPin(): Promise<LibraryConnectorsPin> {
-  const path = join(repoRoot, LIBRARY_CONNECTORS_PIN);
-  return decodedOrThrow(
-    decode(LibraryConnectorsPin, JSON.parse(await readFile(path, "utf8"))),
-    path,
-  );
+function readPin(): Promise<LibraryConnectorsPin> {
+  return readDecoded(LibraryConnectorsPin, join(repoRoot, LIBRARY_CONNECTORS_PIN));
 }
 
 async function builtRecordsArePinned(): Promise<string | null> {
@@ -276,8 +193,8 @@ async function builtRecordsArePinned(): Promise<string | null> {
 async function ensureRecords(): Promise<void> {
   const pinned = await builtRecordsArePinned();
   if (pinned === null) {
-    buildReleaseBinaries("library-connectors");
-    await precomputeRecords(await readLock(), true);
+    buildCompilerBins("library-connectors");
+    await precomputeRecords(await readLock(lockPath), true);
     return;
   }
   process.stdout.write(

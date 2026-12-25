@@ -3,15 +3,15 @@ import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundlePartId, ldrawPartOf } from "../track/track-catalog.ts";
 
 export const LIBRARY_END_FACES = "tools/asset-pipeline/library-end-faces.json";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const TRACK_GEOMETRY = join(REPO_ROOT, "target", "release", "track-geometry");
-const PARTS_FOLDER = "parts";
+export const PARTS_FOLDER = "parts";
 const SUBPARTS_FOLDER = "s";
-const PART_FILE = /\.dat$/iu;
-const LDRAW_NAMESPACE = "ldraw:";
+export const PART_FILE = /\.dat$/iu;
 
 const END_FACE_RULE =
   "a part is listed when the face rule that finds a catalog piece's ends (brick_compile end_faces_of, over the part's own placement tree) finds at least one end face, and its placed catalog track is every catalog track piece its placement tree places, top-most only, at its exact y-up matrix; every file in parts/ and parts/s/ of the pinned library is surveyed, a model reads a part that places catalog track as those pieces, and an import tries the other listed parts, the unreadable ones and every custom part as track";
@@ -54,13 +54,8 @@ function surveyShard(
   });
 }
 
-function partId(name: string): string {
-  return `${LDRAW_NAMESPACE}${name.replaceAll("/", "-")}`;
-}
-
-function libraryReference(id: string): string {
-  if (!id.startsWith(LDRAW_NAMESPACE)) throw new Error(`${id} is no LDraw library part`);
-  return id.slice(LDRAW_NAMESPACE.length);
+export function partId(name: string): string {
+  return bundlePartId(name.replaceAll("/", "-"));
 }
 
 export interface SurveyInputs {
@@ -76,7 +71,7 @@ export async function surveyEndFaces(inputs: SurveyInputs): Promise<LibraryEndFa
   const size = Math.ceil(names.length / inputs.shards);
   const request = {
     roots: [inputs.libraryRoot],
-    catalogParts: [...catalog].map(libraryReference),
+    catalogParts: [...catalog].map(ldrawPartOf),
   };
   const rows = (
     await Promise.all(

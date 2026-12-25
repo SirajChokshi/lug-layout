@@ -8,13 +8,18 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
-import { readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { archiveTree, discardStaging, publishTree, stagingFor } from "./catalog/extracted-tree.ts";
 import { readTarGz } from "./catalog/tar.ts";
-import type { CatalogLock } from "./fetch-ldraw.ts";
+import {
+  catalogSourceDirectory,
+  restoreFiles,
+  type CatalogLock,
+  type InputLock,
+} from "./fetch-ldraw.ts";
+import { bundleFiles } from "./publish.ts";
 
-export const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
+const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
 const SHADOW_EXTENSION = ".dat";
 const APPLE_DOUBLE_PREFIX = "._";
 const MAC_METADATA_DIRECTORY = "__MACOSX";
@@ -64,11 +69,6 @@ function repositoryPath(entryPath: string): string | undefined {
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
 }
 
-async function treeFiles(directory: string): Promise<number> {
-  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
-  return entries.filter((entry) => entry.isFile()).length;
-}
-
 async function extractInto(archivePath: string, staging: string): Promise<void> {
   let files = 0;
   await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
@@ -102,7 +102,21 @@ export async function extractShadowArchive(
     }
   }
   await publishTree(extracted, staging);
-  return treeFiles(extracted.tree);
+  return (await bundleFiles(extracted.tree)).length;
+}
+
+export async function restoreShadowArchive(
+  lock: InputLock,
+  catalogRoot: string,
+  out: string,
+): Promise<PinnedShadowArchive> {
+  if (lock.catalog === undefined) throw new Error("ldraw.lock.json has no catalog sources");
+  const archive = pinnedShadowArchive(lock.catalog);
+  const { file, sha256 } = archive;
+  const directory = catalogSourceDirectory(catalogRoot, archive.name);
+  await restoreFiles(archive.source, { [file]: sha256 }, directory);
+  await extractShadowArchive(join(directory, file), sha256, out);
+  return archive;
 }
 
 function shadowVocabularyAttribution(source: GithubArchive): string {
