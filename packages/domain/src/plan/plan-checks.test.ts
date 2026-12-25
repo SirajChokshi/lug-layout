@@ -2,6 +2,7 @@ import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { lduFromMm, pose16, zeta16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
+import { carriedRuns } from "./carried-runs.ts";
 import { PlanDelta, WRITE_ADD } from "./plan-delta.ts";
 import { PlanEvaluation } from "./plan-evaluation.ts";
 import {
@@ -794,5 +795,27 @@ describe("trains clear the models", () => {
         "brick 1 couldn't be proved clear of where my-log-train.ldr runs: a part only touches the space the train sweeps.",
       ],
     ]);
+  });
+});
+
+describe("verdicts still pending on a model that carries its own track", () => {
+  it("count against the plan the model stands in, not against the other plans", () => {
+    const evaluation = new PlanEvaluation(ON_KERNEL);
+    evaluation.addRegion(region([table("A", 0, 0, 1000, 1000)]));
+    evaluation.addRegion(
+      region([table("B", 0, 0, 1000, 1000)], { id: "other", originChunkX: 100 }),
+    );
+    const delta = new PlanDelta();
+    delta.reset();
+    const entry = delta.write(WRITE_ADD, MODEL_SEGMENT, 0, 0, "own-track", 0, "own track");
+    delta.box.set([400, 0, 400, 800, 24, 800], entry * BOX_STRIDE);
+    delta.carried[entry] = {
+      outlines: [],
+      bodyBox: null,
+      runs: carriedRuns({ frame: new Float64Array(12), runs: new Float64Array(0) }),
+    };
+    evaluation.apply(delta);
+
+    expect([evaluation.pendingRuns(0), evaluation.pendingRuns(1)]).toEqual([1, 0]);
   });
 });
