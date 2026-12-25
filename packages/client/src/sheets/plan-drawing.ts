@@ -1360,9 +1360,19 @@ export class PlanDrawing implements IPlanDrawing {
     const shown = (box: Box): Box | null => (window === null ? box : boxIntersection(box, window));
     const venueInset = frame.type.mm(VENUE_TEXT_INSET_MM);
     const tables = sheet.tables.filter((table) => frame.shows(table.surface));
-    for (const table of tables) {
+    const tableBoxes = tables.map(({ surface }) => frame.box(surface));
+    const offOtherTables = (own: number): ((spot: LabelSpot) => boolean) => {
+      const others = tableBoxes
+        .filter((_, other) => other !== own)
+        .map((other) => insetBox(other, PAINTS.dimension.strokeMm));
+      return (spot) =>
+        this.boxesOf(spot.items).every((drawn) => !others.some((o) => boxesOverlap(drawn, o)));
+    };
+    for (const [at, table] of tables.entries()) {
       const box = shown(frame.box(table.surface));
-      if (box !== null) add(this.tableSpots(sheet, table, box, frame));
+      if (box === null) continue;
+      const spots = this.tableSpots(sheet, table, box, frame);
+      add(spots.filter((spot) => spot.inside !== null || offOtherTables(at)(spot)));
     }
     for (const { rect, name, side } of sheet.aisles) {
       const box = frame.shows(rect) ? shown(frame.box(rect)) : null;
@@ -1385,18 +1395,27 @@ export class PlanDrawing implements IPlanDrawing {
       add(this.dimensionSpots(frame, TextFrame.flat(box), across, AFTER_FIRST, window));
       add(this.dimensionSpots(frame, TextFrame.turned(box), down, AFTER_FIRST, window));
     }
-    for (const { surface } of tables) {
-      const box = frame.box(surface);
-      const across = lengthText(surface.maxX - surface.minX);
-      const down = lengthText(surface.maxZ - surface.minZ);
-      addOverYielding(
-        this.dimensionSpots(frame, TextFrame.flat(box), across, BEFORE_FIRST, window),
-      );
-      addOverYielding(
-        this.dimensionSpots(frame, TextFrame.turned(box), down, BEFORE_FIRST, window),
-      );
+    for (const [at, { surface }] of tables.entries()) {
+      const box = tableBoxes[at] ?? frame.box(surface);
+      const edges = [
+        [TextFrame.flat(box), surface.maxX - surface.minX],
+        [TextFrame.turned(box), surface.maxZ - surface.minZ],
+      ] as const;
+      for (const [edge, ldu] of edges) {
+        const [full = [], short = []] = [lengthText(ldu), `${cmText(ldu)} cm`].map((label) =>
+          this.dimensionSpots(frame, edge, label, BEFORE_FIRST, window).filter(offOtherTables(at)),
+        );
+        const fullFits = full.some((spot) => this.labelWithin(spot, edge.length));
+        addOverYielding(fullFits ? [...full, ...short] : [...short, ...full]);
+      }
     }
     return items;
+  }
+
+  private labelWithin(spot: LabelSpot, length: number): boolean {
+    return this.boxesOf(spot.items.filter((item) => item.kind === "text")).every(
+      (label) => Math.max(label.width, label.height) <= length,
+    );
   }
 
   private badgeBoxes(
@@ -1509,42 +1528,95 @@ export class PlanDrawing implements IPlanDrawing {
     legends: ReadonlyArray<Box>,
   ): DrawItem[] {
     const largestMm = frame.type.mm(TABLE_NUMBER_RADIUS_MM);
+    const smallestMm = largestMm * SMALLEST_TABLE_NUMBER;
     const numbered = sheet.tables
       .filter(({ surface }) => frame.shows(surface))
-      .map(({ number, surface }) => ({
-        number,
-        cx: frame.x((surface.minX + surface.maxX) / 2),
-        cz: frame.z((surface.minZ + surface.maxZ) / 2),
-      }));
-    return numbered.flatMap(({ number, cx, cz }): DrawItem[] => {
+      .map(({ number, surface }) => {
+        const box = frame.box(surface);
+        return {
+          number,
+          box,
+          centre: [
+            frame.x((surface.minX + surface.maxX) / 2),
+            frame.z((surface.minZ + surface.maxZ) / 2),
+          ] as const,
+          insideMm: Math.min(box.width, box.height) / 2 - PAINTS.tableNumber.strokeMm,
+        };
+      });
+    const taken = [...legends, ...numbered.map(({ box }) => box)];
+    const items: DrawItem[] = [];
+    for (const { number, box, centre, insideMm } of numbered) {
       const nearest = numbered.reduce((least, other) => {
-        const apart = Math.hypot(other.cx - cx, other.cz - cz);
+        const apart = Math.hypot(other.centre[0] - centre[0], other.centre[1] - centre[1]);
         return apart > 0 ? Math.min(least, apart) : least;
       }, Number.POSITIVE_INFINITY);
       const shareMm = (nearest - PAINTS.tableNumber.strokeMm) / 2;
-      const fit = Math.max(SMALLEST_TABLE_NUMBER, Math.min(1, shareMm / largestMm));
-      const sizeMm = TABLE_NUMBER_TEXT_MM * fit;
-      const items: DrawItem[] = [
-        {
-          kind: "circle",
-          role: "table-number",
-          paint: PAINTS.tableNumber,
-          center: [cx, cz],
-          radius: largestMm * fit,
-        },
-        {
-          kind: "text",
-          role: "table-number",
-          style: frame.type.style(sizeMm, { anchor: "middle", bold: true }),
-          at: [cx, cz + this.typeface.capHeightMm(frame.type.mm(sizeMm)) / 2],
-          text: String(number),
-          turn: "none",
-        },
+      const roomMm = Math.min(shareMm, insideMm);
+      const fit = Math.max(SMALLEST_TABLE_NUMBER, Math.min(1, roomMm / largestMm));
+      const beside = insideMm < smallestMm ? this.besideTable(frame, box, smallestMm, taken) : null;
+      const drawn = [
+        ...(beside === null ? [] : [beside.leader]),
+        ...this.tableNumberAt(frame, number, beside?.at ?? centre, fit),
       ];
-      return this.boxesOf(items).some((box) => legends.some((legend) => boxesOverlap(box, legend)))
-        ? []
-        : items;
-    });
+      if (this.boxesOf(drawn).some((part) => legends.some((legend) => boxesOverlap(part, legend))))
+        continue;
+      if (beside !== null) taken.push(beside.ring);
+      items.push(...drawn);
+    }
+    return items;
+  }
+
+  private besideTable(
+    frame: DrawingFrame,
+    box: Box,
+    radius: number,
+    taken: ReadonlyArray<Box>,
+  ): { readonly at: Point; readonly ring: Box; readonly leader: DrawItem } | null {
+    for (const { side, ux, uy } of MARKER_DIRECTIONS) {
+      const [ax, ay] = sideAnchor(box, side);
+      const at: Point = [ax + ux * 2 * radius, ay + uy * 2 * radius];
+      const ring = this.bounds.circleBox(at, radius, PAINTS.tableNumber);
+      if (ring === null || !contains(frame.extent, ring)) continue;
+      if (taken.some((other) => boxesOverlap(ring, other))) continue;
+      return {
+        at,
+        ring,
+        leader: {
+          kind: "line",
+          role: "table-number",
+          paint: PAINTS.tableNumberLeader,
+          from: [ax, ay],
+          to: [at[0] - ux * radius, at[1] - uy * radius],
+        },
+      };
+    }
+    return null;
+  }
+
+  private tableNumberAt(
+    frame: DrawingFrame,
+    number: number,
+    [x, y]: Point,
+    fit: number,
+  ): DrawItem[] {
+    const sizeMm = TABLE_NUMBER_TEXT_MM * fit;
+    return [
+      {
+        kind: "circle",
+        role: "table-number",
+        paint: PAINTS.tableNumber,
+        center: [x, y],
+        radius: frame.type.mm(TABLE_NUMBER_RADIUS_MM) * fit,
+      },
+      {
+        kind: "text",
+        role: "table-number",
+        style: frame.type.style(sizeMm, { anchor: "middle", bold: true }),
+        at: [x, y + this.typeface.capHeightMm(frame.type.mm(sizeMm)) / 2],
+        text: String(number),
+        turn: "none",
+      },
+    ];
   }
 
   private numberItems(

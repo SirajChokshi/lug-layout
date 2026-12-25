@@ -39,7 +39,7 @@ import {
   type SheetSelection,
 } from "./sheet-document.ts";
 import { DrawBounds } from "./draw-bounds.ts";
-import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
+import { FINE_MM, PAINTS, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, areaViews } from "./sheet-areas.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -2152,6 +2152,107 @@ describe("a sheet's legend", () => {
       expect({ short, rows }).toEqual({ short: [], rows: [...none, ...none.map(() => heights)] });
     },
   );
+});
+
+const TRESTLE_ROW: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0, 0, 1829, 762],
+  [1829, 0, 1829, 762],
+  [3658, 0, 1829, 762],
+  [5487, 0, 1829, 762],
+  [1829, 762, 475, 518],
+  [2624, 762, 320, 326],
+  [5000, 3000, 150, 150],
+];
+
+function trestleHall(): PlanSheet {
+  return {
+    ...sheetWith([]),
+    room: at(0, 0, 8000, 6000),
+    tables: TRESTLE_ROW.map(([x, z, width, depth], i): TableTop => ({
+      id: `t${i + 1}`,
+      name: `Table ${i + 1}`,
+      number: i + 1,
+      heightMm: 730,
+      surface: at(x, z, width, depth),
+      studs: studsInside(REGION, { x, z, width, depth }),
+    })),
+  };
+}
+
+function trestleHallPage(): SheetPage {
+  const [page] = composer.compose(
+    trestleHall(),
+    { kind: "fit", paper: "a3", orientation: "auto" },
+    TABLE_PLAN,
+  ).pages;
+  if (!page) throw new Error("a fitted sheet has a page");
+  return page;
+}
+
+describe("a table plan of trestles butted end to end, fillers butted under one and a stool-sized table apart", () => {
+  it("draws no dimension line, dimension label or table name across a table, and states a length in centimetres alone where the full label is longer than the edge it measures", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const page = trestleHallPage();
+    const tables = tablesOn(page).map((box) => insetBox(box, PAINTS.dimension.strokeMm));
+    const drawn = walk(page.items).flatMap(({ item, transform, roles }) => {
+      if (!roles.includes("drawing")) return [];
+      if (item.role !== "dimension" && item.role !== "label") return [];
+      const box = bounds.boxOf(item, transform);
+      return box === null ? [] : [{ text: item.kind === "text" ? item.text : "a line", box }];
+    });
+    const acrossATable = drawn
+      .filter(({ box }) => tables.some((table) => boxesOverlap(box, table)))
+      .map(({ text }) => text);
+    const lengths = drawn
+      .map(({ text }) => text)
+      .filter((text) => text.endsWith(" cm") && !text.startsWith("room "));
+
+    expect({ scale: scaleOf(page), acrossATable, lengths }).toEqual({
+      scale: 50,
+      acrossATable: [],
+      lengths: ["182.9 cm", "182.9 cm", "182.9 cm", "76.2 cm", "47.5 cm", "32 cm", "15 cm"],
+    });
+  });
+
+  it("draws every table's number inside its table, smaller on a small one, and beside a table too small to hold the smallest number, on a leader from its edge, so no table is hidden under its number", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const page = trestleHallPage();
+    const tables = tablesOn(page);
+    const numbers = walk(page.items).flatMap(({ item, transform }) => {
+      if (item.role !== "table-number") return [];
+      const box = bounds.boxOf(item, transform);
+      return box === null ? [] : [{ item, box }];
+    });
+    const rings = numbers.filter(({ item }) => item.kind === "circle").map(({ box }) => box);
+    const where = rings.map((ring) => {
+      const inside = tables.findIndex((table) => boxWithin(table, ring));
+      if (inside >= 0) return `inside table ${inside + 1}`;
+      return tables.some((table) => boxesOverlap(table, ring)) ? "over a table" : "beside";
+    });
+    const leaders = numbers.filter(({ item }) => item.kind === "line").map(({ box }) => box);
+    const stool = tables.at(-1);
+    const leaderJoins = leaders.map(
+      (leader) =>
+        stool !== undefined &&
+        boxesOverlap(leader, insetBox(stool, -WITHIN_MM)) &&
+        rings.some((ring) => boxesOverlap(leader, ring)),
+    );
+    const widths = rings.map((ring) => Math.round(ring.width * 10) / 10);
+
+    expect({ where, leaderJoins, widths }).toEqual({
+      where: [
+        "inside table 1",
+        "inside table 2",
+        "inside table 3",
+        "inside table 4",
+        "inside table 5",
+        "inside table 6",
+        "beside",
+      ],
+      leaderJoins: [true],
+      widths: [14.6, 10.9, 14.6, 14.6, 8.9, 5.8, 5.2],
+    });
+  });
 });
 
 describe("table numbers", () => {
