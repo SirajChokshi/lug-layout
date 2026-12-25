@@ -1,4 +1,5 @@
 import {
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   mainThreadModules,
@@ -51,6 +52,7 @@ function FileInputs({ container }: { readonly container: Container }): ReactNode
       held: null,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       sheets: container.get(PLAN_SHEET_SERVICE),
       sheetSets: container.get(SHEET_SETS),
       underlay: container.get(UNDERLAY_SERVICE),
