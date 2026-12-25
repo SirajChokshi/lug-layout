@@ -23,6 +23,7 @@ pub fn grouped_sphere(connector: &Connector) -> Option<(&str, Gender, f64)> {
             bounding: Bounding::Sphere { radius },
             matching: None | Some(GenericMatch::Size),
             free_placement: false,
+            ..
         } if radius > 0.0 => Some((connector.group.as_deref()?, gender, radius)),
         _ => None,
     }

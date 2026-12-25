@@ -23,6 +23,7 @@ pub struct Engagement {
     pub from: f64,
     pub to: f64,
     pub radius: f64,
+    pub whole_parts: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -198,6 +199,9 @@ fn cut_to_engagement(engaged: &Engagement, region: &mut [f64; BOX_INTS]) -> bool
 }
 
 fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
+    if engaged.whole_parts {
+        return None;
+    }
     let on_whole_line = engaged.u % SIXTEENTHS == 0.0 && engaged.v % SIXTEENTHS == 0.0;
     on_whole_line.then(|| Waiver {
         axis: engaged.along as u8,
@@ -209,7 +213,10 @@ fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
 }
 
 fn rising_of(row: &MateRow) -> Rising {
-    let Some(engaged) = row.engaged.filter(|engaged| engaged.along == Y) else {
+    let Some(engaged) = row
+        .engaged
+        .filter(|engaged| engaged.along == Y && !engaged.whole_parts)
+    else {
         return Rising::No;
     };
     let r = engaged.radius;
@@ -334,7 +341,7 @@ impl MateZones {
                 }
             }
         }
-        if let Some(engaged) = &row.engaged {
+        if let Some(engaged) = row.engaged.as_ref().filter(|engaged| !engaged.whole_parts) {
             if !cut_to_engagement(engaged, region) {
                 return;
             }
@@ -512,6 +519,7 @@ mod tests {
                 from: f64::from(-4 * LDU),
                 to: 0.0,
                 radius: f64::from(6 * LDU),
+                whole_parts: false,
             }),
             whole: false,
             slanted: None,

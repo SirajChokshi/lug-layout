@@ -293,6 +293,8 @@ const BALL = noun("ball");
 const BALL_SOCKET = noun("ball socket");
 const SQUARE_PEG = noun("square peg");
 const SQUARE_SOCKET = noun("square socket");
+const SEAT_PLUG = noun("seat plug");
+const SEAT = noun("seat");
 const ROUND_PEG = noun("round peg");
 const ROUND_SOCKET = noun("round socket");
 const DEGREES_PER_QUARTER_TURN = 90;
@@ -324,6 +326,7 @@ function connectorNoun(kind: ConnectorKindView): ConnectorNoun {
   const allRound = kind.sections.every((section) => section.profile === "round");
   if (!male && kind.slides && allRound && counterbored(kind.sections)) return PIN_HOLE;
   if (hasProfile(kind, "square")) return male ? SQUARE_PEG : SQUARE_SOCKET;
+  if (hasProfile(kind, "box")) return male ? SEAT_PLUG : SEAT;
   return male ? ROUND_PEG : ROUND_SOCKET;
 }
 
