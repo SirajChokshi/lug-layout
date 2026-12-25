@@ -61,6 +61,83 @@ test("a user's own trailer tongue seats on the ball joint of the user's own hitc
   expect(placed).toMatchObject({ x: seat.x, z: seat.z, yPlates: 0 });
 });
 
+for (const [name, base, held] of [
+  [
+    "a user's own 8mm CV joint female seats on the user's own CV joint male",
+    "my-cv-joint-male.mpd",
+    "my-cv-joint-female.mpd",
+  ],
+  [
+    "a user's own older 8mm CV joint male ball seats in the user's own 3L CV joint socket",
+    "my-long-cv-socket.mpd",
+    "my-older-cv-male.mpd",
+  ],
+] as const) {
+  test(name, async ({ page }) => {
+    const editor = await EditorPage.open(page);
+    await editor.serveLdrawLibrary();
+    await editor.zoom(300);
+    await editor.placeAt(BASEPLATE, ORIGIN);
+    await editor.escape();
+    const first = await editor.importModel(`${USER_FILES}${base}`);
+    expect(first.status, first.text).toBe("placeable");
+    await editor.clickAt(ORIGIN);
+    await editor.escape();
+    const placed = (await editor.poses()).find((pose) => pose.item === first.item);
+    if (!placed) throw new Error(`${first.item} was not placed`);
+    const second = await editor.importModel(`${USER_FILES}${held}`);
+    expect(second.status, second.text).toBe("placeable");
+    const [baseX, , baseZ] = await editor.frameShift(first.item);
+    const [heldX, , heldZ] = await editor.frameShift(second.item);
+    const seat = { x: placed.x + baseX - heldX, z: placed.z + baseZ - heldZ };
+
+    const { at, hover } = await aimAtSeat(page, editor, seat);
+    expect({ accepted: hover.accepted, balls: ballJoints(hover) }).toEqual({
+      accepted: true,
+      balls: 1,
+    });
+    await expect(page.locator(".placement-chip")).toContainText(/ball/i);
+    await page.mouse.click(at.sx, at.sy);
+    await editor.escape();
+    const joined = (await editor.poses()).find((pose) => pose.item === second.item);
+    expect(joined).toMatchObject({ x: seat.x, z: seat.z, yPlates: placed.yPlates });
+  });
+}
+
+test("a user's own upright 8mm CV joint male turned a quarter turn seats in the user's own CV joint socket", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  await editor.placeAt(BASEPLATE, ORIGIN);
+  await editor.escape();
+  const socket = await editor.importModel(`${USER_FILES}my-upright-cv-socket.mpd`);
+  expect(socket.status, socket.text).toBe("placeable");
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  const placed = (await editor.poses()).find((pose) => pose.item === socket.item);
+  if (!placed) throw new Error(`${socket.item} was not placed`);
+  const male = await editor.importModel(`${USER_FILES}my-upright-cv-male.mpd`);
+  expect(male.status, male.text).toBe("placeable");
+  await editor.turnGhostTo(1);
+  const [socketX, , socketZ] = await editor.frameShift(socket.item);
+  const [maleX, , maleZ] = await editor.frameShift(male.item);
+  const seat = { x: placed.x + socketX - maleX, z: placed.z + socketZ - maleZ };
+
+  const { at, hover } = await aimAtSeat(page, editor, seat);
+  expect({ accepted: hover.accepted, balls: ballJoints(hover), rot: hover.pose.rot }).toEqual({
+    accepted: true,
+    balls: 1,
+    rot: 1,
+  });
+  await expect(page.locator(".placement-chip")).toContainText(/ball/i);
+  await page.mouse.click(at.sx, at.sy);
+  await editor.escape();
+  const joined = (await editor.poses()).find((pose) => pose.item === male.item);
+  expect(joined).toMatchObject({ x: seat.x, z: seat.z, rot: 1 });
+});
+
 test("a user's own ball arm and socket arm, drawn from LDraw's joint-8 primitives, join at their ball joint", async ({
   page,
 }) => {
