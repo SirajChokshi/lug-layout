@@ -23,7 +23,6 @@ export {
   type RoadHeight,
   RoadSnaps,
   type RoadMeetingRows,
-  type RoadTurns,
   type StreetSide,
 } from "./kernel-roads.ts";
 export {
@@ -92,8 +91,6 @@ export {
   ModelAssembly,
   NO_NODE,
   type AssemblyNodeKind,
-  type AssemblySource,
-  type AssemblySubmodels,
   type AssemblyVehicle,
 } from "./assembly/model-assembly.ts";
 export { directAssemblies, type DirectAssembly } from "./assembly/direct-assemblies.ts";
@@ -139,7 +136,6 @@ export {
   pointOnSegment,
   placeSegments,
   segmentsEnd,
-  type PlacedSegment,
   type PlanPose,
   type SimPathSegment,
 } from "./rail/route-geometry.ts";
@@ -147,7 +143,6 @@ export {
   backwardEdge,
   buildSimTrack,
   forwardEdge,
-  trackLift,
   trackPoint,
   type SimRoute,
   type SimTrack,
@@ -169,7 +164,6 @@ export {
   type CouplerGeometry,
   type CouplerMount,
   type GuideGeometry,
-  type PathSampler,
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
 export { pierCourses } from "./track/pier-courses.ts";
@@ -180,7 +174,6 @@ export {
   NO_END,
   NO_SWITCH,
   TrackGraph,
-  type GraphMember,
   type GraphMembers,
 } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
@@ -232,7 +225,6 @@ export {
   RAILS_UNKNOWN,
   RAILS_UNPOWERED,
   pieceRails,
-  type RailColoredConnector,
 } from "./track/track-power.ts";
 export { SidingEndFinder } from "./track/siding-ends.ts";
 export {
@@ -242,7 +234,6 @@ export {
   type EndGap,
   type TrackEnd,
   type TrackFrame,
-  trackEndsJoin,
 } from "./track/end-gaps.ts";
 export {
   floorRects,
@@ -512,15 +503,8 @@ export {
   type Crosswalk,
   type ResolvedLine,
   type UnmappedLine,
-  INHERITED_COLOR,
 } from "./bom/catalog-ids.ts";
 export {
-  setMatch,
-  type AssemblyComponent,
-  type ModelLine,
-  type SetInventory,
-  type SetInventoryCount,
-  type SetMatchInputs,
 } from "./bom/set-match.ts";
 export { RealSetInputs } from "./bom/real-set-inputs.ts";
 export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
@@ -544,7 +528,6 @@ export {
   type OwnBuyLine,
   type OwnedParts,
   type UnknownOwnedPart,
-  type OwnedPartsRead,
 } from "./bom/owned-parts.ts";
 export {
   AXIS_FREE,
@@ -582,7 +565,6 @@ export {
   NO_INSTANCE,
   WORLD_TRACK_RUN,
   type ModelTrackPiece,
-  type ModelTrackPieces,
   offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
@@ -599,7 +581,6 @@ export {
   IdentifiedPoint,
   MODEL_ROOT,
   TRANSFORM_FLOATS,
-  coordinatesAcross,
   identifyDirection,
   identifyPoint,
   type PartInstances,
@@ -624,19 +605,13 @@ export { ProposalProgress } from "./connect/proposal-progress.ts";
 export {
   KernelRestFaces,
   REST_RESTS,
-  REST_TIPS,
   REST_UNTOUCHED,
-  restWords,
   type RestAnswer,
   type RestModel,
-  type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
 export {
   ENVELOPE_BOX_FLOATS,
-  ENVELOPE_SEGMENT_FLOATS,
-  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
-  SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
   LayoutKernel,
@@ -646,9 +621,6 @@ export {
   type KernelGuide,
   type KernelGuideway,
   type KernelRoute,
-  type KernelSegment,
-  type KernelTrackPose,
-  type KernelZetaPose,
   type KernelEndMiss,
   type KernelFitMiss,
   type KernelTrainSection,
@@ -680,11 +652,8 @@ export {
   stagedShapeWords,
   type FaceColumns,
   type KernelShapes,
-  type StagedShapeCounts,
-  type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
-  type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
   type KernelCompletion,
@@ -695,11 +664,9 @@ export {
   type CheckOp,
   type KernelCheckQuery,
   type KernelHeldPins,
-  type KernelPluginMates,
   SEARCH_ANSWER,
   LAYOUT_IMPORTS,
   type KernelPluginPoses,
-  type KernelPoseList,
   type KernelSearchAim,
   type KernelSearchWindow,
   SOLVER_FAMILIES,
@@ -707,21 +674,17 @@ export {
   KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
-  type NetworkEndsJoined,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
   LAID_TRACK_OWNER,
-  NO_EXCEPT,
   NO_TRACK_INSTANCE,
   NetworkMates,
   WORLD_NETWORK_FRAME,
-  latticeNetworkFrame,
   type NetworkEndRef,
   type NetworkHeldEnd,
   type NetworkMember,
-  type NetworkPieceEnd,
   type NetworkWindow,
   type TrackNetworkIndex,
 } from "./track/track-network.ts";
@@ -729,23 +692,16 @@ export { KernelTrackNetwork } from "./track/kernel-track-network.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
-  NO_TECHNIC_ITEM,
   hasTechnicHole,
   modelTechnic,
-  type PosedTechnic,
   type TechnicSet,
 } from "./technic-fit.ts";
 export {
-  NearFootprints,
-  CELL_BOX_INTS,
-  HEIGHT_BOX_INTS,
   NO_OVERLAP,
   NO_PART_INSTANCE,
   type CellParts,
   type CellVolumes,
   type OverlapHit,
-  type OwnerSkip,
-  type VolumeHit,
 } from "./volume-index.ts";
 export {
   PROBE_RAYS,

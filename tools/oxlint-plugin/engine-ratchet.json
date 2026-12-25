@@ -61,7 +61,6 @@
     "packages/domain/src/connect/mate-pairs.ts": 47,
     "packages/domain/src/connect/mate-report.ts": 199,
     "packages/domain/src/connect/mating.ts": 432,
-    "packages/domain/src/connect/model-cache.ts": 78,
     "packages/domain/src/connect/model-connectors.ts": 1079,
     "packages/domain/src/connect/proposal-progress.ts": 29,
     "packages/domain/src/connect/side-connectors.ts": 141,

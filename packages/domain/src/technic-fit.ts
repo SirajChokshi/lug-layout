@@ -24,16 +24,13 @@ export interface TechnicSet {
   readonly radii: ArrayLike<number>;
 }
 
-export interface PosedTechnic extends TechnicSet {
+export interface TechnicColumns extends TechnicSet {
   readonly box: Float64Array;
   readonly axis: Uint8Array;
   readonly atU: Int32Array;
   readonly atV: Int32Array;
   readonly from: Int32Array;
   readonly radii: Int32Array;
-}
-
-export interface TechnicColumns extends PosedTechnic {
   readonly itemOfInstance: Int32Array;
   readonly kind: Uint8Array;
   readonly featureStart: Int32Array;
@@ -78,44 +75,34 @@ class SignedPermutation {
     return true;
   }
 
-  turnFeature(from: TechnicSet, f: number, out: PosedTechnic): void {
-    const axis = from.axis[f] ?? 0;
-    const atU = from.atU[f] ?? 0;
-    const atV = from.atV[f] ?? 0;
-    const start = from.from[f] ?? 0;
-    const bins = from.bins[f] ?? 0;
+  turnFeature(set: TechnicColumns, f: number): void {
+    const axis = set.axis[f] ?? 0;
+    const atU = set.atU[f] ?? 0;
+    const atV = set.atV[f] ?? 0;
+    const start = set.from[f] ?? 0;
+    const bins = set.bins[f] ?? 0;
     const x = axis === 0 ? 0 : atU;
     const y = axis === 0 ? atU : axis === 1 ? 0 : atV;
     const z = axis === 2 ? 0 : atV;
     const image = this.imageOf(axis);
     const sign = this.linear[image * AXES + axis] ?? 0;
     const shift = this.offset[image] ?? 0;
-    out.axis[f] = image;
-    out.atU[f] = this.apply(firstOtherAxis(image), x, y, z);
-    out.atV[f] = this.apply(secondOtherAxis(image), x, y, z);
-    out.from[f] = sign > 0 ? start + shift : shift - start - bins;
-    const r = from.radiusStart[f] ?? 0;
-    if (sign > 0) {
-      for (let k = 0; k < bins; k++) out.radii[r + k] = from.radii[r + k] ?? 0;
-      return;
-    }
+    set.axis[f] = image;
+    set.atU[f] = this.apply(firstOtherAxis(image), x, y, z);
+    set.atV[f] = this.apply(secondOtherAxis(image), x, y, z);
+    set.from[f] = sign > 0 ? start + shift : shift - start - bins;
+    const r = set.radiusStart[f] ?? 0;
+    if (sign > 0) return;
     for (let lo = r, hi = r + bins - 1; lo <= hi; lo++, hi--) {
-      const low = from.radii[lo] ?? 0;
-      out.radii[lo] = from.radii[hi] ?? 0;
-      out.radii[hi] = low;
+      const low = set.radii[lo] ?? 0;
+      set.radii[lo] = set.radii[hi] ?? 0;
+      set.radii[hi] = low;
     }
   }
 
   private imageOf(axis: number): number {
     for (let row = 0; row < AXES; row++) {
       if ((this.linear[row * AXES + axis] ?? 0) !== 0) return row;
-    }
-    return -1;
-  }
-
-  private sourceOf(row: number): number {
-    for (let axis = 0; axis < AXES; axis++) {
-      if ((this.linear[row * AXES + axis] ?? 0) !== 0) return axis;
     }
     return -1;
   }
@@ -216,7 +203,7 @@ export function modelTechnic(
         r += component.radii.length;
       }
     }
-    for (let k = first; k < f; k++) turn.turnFeature(set, k, set);
+    for (let k = first; k < f; k++) turn.turnFeature(set, k);
   }
   set.featureStart[items] = f;
   return set;

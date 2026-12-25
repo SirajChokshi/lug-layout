@@ -7,7 +7,6 @@ import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-p
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { ConnectionSolver } from "./connection-solver.ts";
 import { SnapMating } from "./mating.ts";
-import { MODEL_CACHE_MODELS } from "./model-cache.ts";
 import { ModelConnectors } from "./model-connectors.ts";
 import type { WithdrawnPlacement } from "../plugin-withdrawal.ts";
 import { SnapShapes } from "./snap-shapes.ts";
@@ -20,7 +19,7 @@ const WINDOWS = 20;
 const TEST_TIMEOUT_MS = 5_000;
 const NOTHING = { young: 0, old: 0 };
 const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
-const STUDDED_MODELS = MODEL_CACHE_MODELS + 1;
+const STUDDED_MODELS = 65;
 const TURNS_PER_ROUND = STUDDED_MODELS + 1;
 const ROUNDS_PER_WINDOW = 10;
 const ROUND_WARM_WINDOWS = 7;
