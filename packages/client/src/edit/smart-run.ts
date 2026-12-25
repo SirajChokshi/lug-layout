@@ -82,6 +82,7 @@ export interface SmartParts {
   turnoutsNear(placement: number): ReadonlyArray<SmartFit>;
   pieceUnder(near: number, x: number, z: number): number | null;
   onLaidTrack(x: number, z: number): boolean;
+  endAhead(placement: number, x: number, z: number): Pose16 | null;
   curved(placement: number): boolean;
   level(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
@@ -168,6 +169,13 @@ interface Crossed {
 interface Window {
   readonly fromArc: number;
   readonly toArc: number;
+}
+
+interface LeftThrough {
+  readonly end: Pose16;
+  readonly placement: number;
+  readonly arc: number;
+  readonly offCentre: PlanPoint;
 }
 
 interface CrossedAt {
@@ -439,7 +447,7 @@ export class SmartRun {
     drawn: StrokePath,
     field: DragField,
     followed: FollowedRun,
-    goal: StrokeGoal | null,
+    aimed: StrokeGoal | null,
   ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
     if (first === null) return null;
@@ -460,6 +468,8 @@ export class SmartRun {
     }
     const { clearance, support } = field;
     const base = clearance.count;
+    const extended = start.fixed ? null : this.leftThrough(first, drawn);
+    const goal = extended && aimed?.pose === extended.end ? null : aimed;
     let stroke = drawn;
     try {
       let anchor = start.pose;
@@ -473,6 +483,17 @@ export class SmartRun {
       const replacedAt: number[] = [];
       let segment = followed;
       let blocked: number | null = first;
+      if (extended) {
+        anchor = extended.end;
+        runStart = extended.end;
+        owner = field.pieceOwner(extended.placement);
+        fixed = true;
+        fromArc = extended.arc;
+        stroke = start.strokeMovedBy(-extended.offCentre.x, -extended.offCentre.z);
+        const site: StrokeSite = { clearance, support, startOwner: owner };
+        segment = this.router.follow(anchor, stroke, site, goal, fromArc);
+        blocked = this.liftedBlocker(field, segment, base, replaces);
+      }
       const leaving = fixed ? null : this.pressedOn(first, stroke);
       let kind: StepKind | null = leaving === null ? null : "leave";
       let branched = false;
@@ -526,10 +547,7 @@ export class SmartRun {
         kind = null;
         const site: StrokeSite = { clearance, support, startOwner: owner };
         segment = this.router.follow(anchor, stroke, site, goal, fromArc);
-        blocked =
-          segment.blocker >= 0 && segment.blocker < base
-            ? this.liftedAt(field, segment.blocker, replaces)
-            : null;
+        blocked = this.liftedBlocker(field, segment, base, replaces);
       }
       if (goal === null && segment.blocked !== null && this.aimedPast(branched, stroke)) {
         return this.refused(runStart, segment.blocker, base, null, NO_FIT_MISS);
@@ -619,6 +637,42 @@ export class SmartRun {
       fitMiss,
       goal: null,
     };
+  }
+
+  private liftedBlocker(
+    field: DragField,
+    segment: FollowedRun,
+    base: number,
+    replaced: ReadonlySet<number>,
+  ): number | null {
+    return segment.blocker >= 0 && segment.blocker < base
+      ? this.liftedAt(field, segment.blocker, replaced)
+      : null;
+  }
+
+  private leftThrough(first: number, stroke: StrokePath): LeftThrough | null {
+    let on: number | null = null;
+    const samples = Math.ceil(stroke.length / STUD_LDU);
+    for (let i = 0; i <= samples; i++) {
+      const arc = Math.min(stroke.length, i * STUD_LDU);
+      stroke.pointAt(arc, this.at);
+      const x = this.at[0] ?? 0;
+      const z = this.at[1] ?? 0;
+      const under = this.parts.pieceUnder(on ?? first, x, z);
+      if (under !== null) {
+        on = under;
+        continue;
+      }
+      if (on === null || on >= this.liftable) return null;
+      const end = this.parts.endAhead(on, x, z);
+      if (!end) return null;
+      const at = poseLdu(end);
+      const outward = end.heading * HEADING_RADIANS;
+      const sideways = (z - at.z) * Math.cos(outward) - (x - at.x) * Math.sin(outward);
+      const offCentre = { x: -sideways * Math.sin(outward), z: sideways * Math.cos(outward) };
+      return { end, placement: on, arc, offCentre };
+    }
+    return null;
   }
 
   private pressedOn(first: number, stroke: StrokePath): number | null {

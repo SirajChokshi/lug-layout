@@ -130,6 +130,8 @@ const STROKES_AT_A_LINE: ReadonlyArray<ReadonlyArray<StudPoint>> = [
 ];
 const TURNS_SHORT_OF_THE_LINE_STUDS = [8, 12, 20];
 const TURN_THAT_FITS_STUDS = 56;
+const PRESSED_OFF_THE_MIDDLE_STUDS = [-3, 0, 3];
+const PRESSED_ALONG_THE_LINE_STUDS = [10, 24, 90];
 const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
   [
     [15, 28],
@@ -1694,6 +1696,49 @@ it(
         smart: { inserted: [{ kind: "crossing", count: 2 }] },
       });
       expect(endsJoinedOrOpen(across.layout, allPieces(across.layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke pressed on a line, near its open end or five pieces back, on its middle or off it, and drawn along it and on past that end extends the line from the end with straights and lifts nothing, while one that leaves through the line's side still branches off with a switch, on generated 9V and 6-wide lines and a user's own yard",
+  async () => {
+    for (const lay of [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid]) {
+      const drawn = async (corners: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        await lay(layout);
+        const openEnds = layout.endPoses().length;
+        const { view, outcome } = stroke(layout, polyline(corners));
+        return { layout, openEnds, view, outcome };
+      };
+      for (const along of PRESSED_ALONG_THE_LINE_STUDS) {
+        for (const off of PRESSED_OFF_THE_MIDDLE_STUDS) {
+          const { layout, openEnds, view, outcome } = await drawn([
+            [along, off],
+            [-60, off],
+          ]);
+
+          expect(view, `pressed at ${along}, ${off}`).toMatchObject({
+            straights: 4,
+            curves: 0,
+            replaces: 0,
+            noFit: null,
+            blocked: null,
+          });
+          expect(outcome.change.lift).toEqual([]);
+          expect(layout.endPoses()).toHaveLength(openEnds);
+          expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+        }
+      }
+      const branch = await drawn([
+        [24, 1],
+        [54, 14],
+        [80, 16],
+      ]);
+
+      expect(branch.view).toMatchObject({ smart: { inserted: [{ kind: "switch", count: 1 }] } });
+      expect(branch.layout.endPoses()).toHaveLength(branch.openEnds + 1);
     }
   },
   TIMEOUT_MS,
