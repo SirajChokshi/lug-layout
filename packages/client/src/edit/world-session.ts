@@ -542,6 +542,9 @@ export interface IWorldSession extends IWorldFiles {
     filesCountedIn?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
+  forgetModelFiles(items: ReadonlyArray<string>): void;
+  modelNumber(item: string): number | null;
+  swapModelNumbers(one: string, other: string): ReadonlyMap<string, number>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(
     item: string,
@@ -2499,7 +2502,14 @@ export class WorldSession implements IWorldSession {
         this.update({ opening: opened.view() });
       }
     };
-    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models);
+    const listedAlready = contents.models.filter((sha256) => this.importedFiles.has(sha256));
+    const importing = this.ensureImports(
+      { ...placed, models: listedAlready },
+      fileOf,
+      kept,
+      settle,
+      contents.models,
+    );
     const inTime =
       placedWaiting.length === 0 ||
       (await Promise.race([
@@ -3913,6 +3923,37 @@ export class WorldSession implements IWorldSession {
     this.keepModel(sha256);
   }
 
+  forgetModelFiles(items: ReadonlyArray<string>): void {
+    const forgotten = items.filter((item) =>
+      this.keptModels.delete(item.slice(IMPORT_REF_PREFIX.length)),
+    );
+    if (forgotten.length > 0) this.documentEdited();
+  }
+
+  modelNumber(item: string): number | null {
+    return this.importOf(item)?.number ?? null;
+  }
+
+  swapModelNumbers(one: string, other: string): ReadonlyMap<string, number> {
+    const first = this.importOf(one);
+    const second = this.importOf(other);
+    if (!first || !second || first.name !== second.name) return new Map();
+    const swapped = [
+      { ...first, number: second.number },
+      { ...second, number: first.number },
+    ];
+    for (const file of swapped) this.importedFiles.set(file.sha256, file);
+    const stored = swapped.filter((file) => !this.unstoredOffers.has(file.sha256));
+    if (this.state.storageError === null) this.storeImportedFiles(stored, first.name);
+    return new Map(swapped.map((file) => [`${IMPORT_REF_PREFIX}${file.sha256}`, file.number]));
+  }
+
+  private importOf(item: string): LibraryImport | undefined {
+    return item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+  }
+
   private keepModel(sha256: string): void {
     if (this.keptModels.has(sha256)) return;
     this.keptModels.add(sha256);
@@ -3920,11 +3961,15 @@ export class WorldSession implements IWorldSession {
   }
 
   private storeImportedFile(file: LibraryImport, name: string): void {
+    this.storeImportedFiles([file], name);
+  }
+
+  private storeImportedFiles(files: ReadonlyArray<LibraryImport>, name: string): void {
     void this.backgroundFileAction(
       "model import",
       async () => {
         try {
-          await this.repository.putImportedFiles([file]);
+          await this.repository.putImportedFiles(files);
         } catch (error) {
           this.warnWhileOpen(importedFileStoreFailure(name, error));
           throw error;

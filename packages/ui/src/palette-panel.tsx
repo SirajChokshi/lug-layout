@@ -58,6 +58,7 @@ import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
+import { useImportedRow } from "./use-imported-row.ts";
 import { usePlacedModels } from "./use-editor.ts";
 
 const PALETTE_LIST_ID = "palette-list";
@@ -77,6 +78,8 @@ const PALETTE_FIELDS = [
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
+  "lastImport",
+  "opening",
 ] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
 type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
@@ -87,6 +90,7 @@ interface PaletteProps {
   readonly placedModels: ReadonlyMap<string, number>;
   readonly drag: IPaletteDrag;
   readonly prefetch: IPalettePrefetch;
+  readonly marked: string | null;
 }
 
 interface PalettePanelProps {
@@ -350,11 +354,13 @@ function ItemButton({
   placedModels,
   drag,
   prefetch,
+  marked,
 }: PaletteProps & { readonly item: CatalogItemView }) {
   const placed = placedUnder(item, snapshot.catalog, placedModels);
+  const star = <FavoriteStar entryKey={item.group} title={item.label} />;
   const meta = itemMeta(item);
   return (
-    <li className="palette-item-row">
+    <li className="palette-item-row" data-just-imported={marked === item.id}>
       <Thumbnail item={item} />
       <button
         type="button"
@@ -378,7 +384,23 @@ function ItemButton({
               : meta}
         </span>
       </button>
-      <FavoriteStar entryKey={item.group} title={item.label} />
+      {placed === 0 && editor.removableModel(item.id) ? (
+        <span className="palette-item-side">
+          <button
+            type="button"
+            className="palette-star"
+            data-remove-model={item.id}
+            aria-label={`Remove ${item.label} from Your models`}
+            title="Remove from Your models"
+            onClick={() => editor.removeFromLibrary(item.id)}
+          >
+            <Icon name="delete" />
+          </button>
+          {star}
+        </span>
+      ) : (
+        star
+      )}
     </li>
   );
 }
@@ -747,7 +769,7 @@ function ResultRow({
   readonly color: number | null;
   readonly showsCategory: boolean;
 }) {
-  const { editor, snapshot, drag, prefetch } = props;
+  const { editor, snapshot, drag, prefetch, marked } = props;
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
@@ -760,6 +782,7 @@ function ResultRow({
       className="palette-result"
       data-group={entry.key}
       data-highlighted={highlighted}
+      data-just-imported={marked !== null && row.items.some(({ id }) => id === marked)}
       aria-selected={highlighted}
       role="option"
     >
@@ -1015,12 +1038,15 @@ export const PalettePanel = memo(function PalettePanel({
 }: PalettePanelProps) {
   const { search, memory, thumbnails, libraryPlacer } = palette;
   const placedModels = usePlacedModels(editor);
+  const listRef = useRef<HTMLDivElement>(null);
+  const marked = useImportedRow(snapshot.lastImport, listRef);
   const props: PaletteProps = {
     editor,
     snapshot,
     placedModels,
     drag: palette.drag,
     prefetch: palette.prefetch,
+    marked,
   };
   const {
     query,
@@ -1046,7 +1072,6 @@ export const PalettePanel = memo(function PalettePanel({
   const assemblyPlacement = useAssemblyPlacement(palette.assemblyPlacer);
   const [shown, setShown] = useState(RANKED_ROWS_SHOWN);
   const [highlight, setHighlight] = useState(0);
-  const listRef = useRef<HTMLDivElement>(null);
   const remembered = usePaletteMemory(memory);
   const favorites = useMemo<Favorites>(
     () => ({

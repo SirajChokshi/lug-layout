@@ -839,6 +839,11 @@ export interface ItemUse {
   readonly serial: number;
 }
 
+export interface ItemSwap {
+  readonly from: ReadonlyArray<string>;
+  readonly to: string;
+}
+
 export interface RailTrainView {
   readonly slot: number;
   readonly renamable: boolean;
@@ -1110,6 +1115,8 @@ export interface EditorSnapshot
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
+  readonly lastSwap: ItemSwap | null;
+  readonly lastImport: ItemUse | null;
   readonly holdSerial: number;
   readonly holdFromKeyboard: boolean;
   readonly latencies: ReadonlyArray<LatencySample>;
@@ -1365,6 +1372,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
   removeUnloaded(id: string): void;
+  removableModel(item: string): boolean;
+  removeFromLibrary(item: string): void;
   dump(): EditorDump;
 }
 
@@ -2792,6 +2801,11 @@ function pieceSpecOf(id: string): PieceSpec {
   return pieceOfRef(id) ?? { keep: WHOLE_FILE_PIECE, without: [] };
 }
 
+interface ModuleSwap extends ItemSwap {
+  readonly earlier: string;
+  readonly numberedWith: string | null;
+}
+
 interface OfferedItem {
   readonly item: CatalogItemView;
   readonly credit: ModelCredit;
@@ -3711,6 +3725,8 @@ export class Editor implements IEditor, IEditedWorld {
     },
     lastLatency: null,
     lastUse: null,
+    lastSwap: null,
+    lastImport: null,
     holdSerial: 0,
     holdFromKeyboard: false,
     latencies: [],
@@ -4126,6 +4142,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly rejoinedNames = new Map<string, string>();
   private readonly pendingChecks = new Map<string, PendingCheck>();
   private readonly offeredItems = new Map<string, OfferedItem>();
+  private readonly removedItems = new Set<string>();
+  private readonly moduleSwaps = new WeakMap<EditHistory, Map<number, ModuleSwap>>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
@@ -4987,6 +5005,7 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
+      const removed = this.removedItems.has(id);
       if (notice !== "offer") this.keepOffered(id);
       const pending = this.pendingChecks.get(id);
       if (announced && pending !== undefined) {
@@ -4996,7 +5015,7 @@ export class Editor implements IEditor, IEditedWorld {
           : { kind: "added", item: id, skips: pending.skips };
       }
       if (announced) this.showAlreadyImported(file, id);
-      return { kind: "added", item: id, already: true };
+      return { kind: "added", item: id, ...(removed ? {} : { already: true }) };
     }
     const importing = {
       file: file.name,
@@ -5064,6 +5083,7 @@ export class Editor implements IEditor, IEditedWorld {
         restTie: pending?.restTie ?? null,
         ...(listed ? listedAs(listed) : {}),
       },
+      lastImport: this.importLanded(item),
     });
     if (reportedByOwner) return;
     const moduleUpdate = this.moduleUpdateOffer(item);
@@ -5085,7 +5105,12 @@ export class Editor implements IEditor, IEditedWorld {
     const recorded = this.state.importReports.get(item);
     this.update({
       modelImport: recorded ? { ...recorded, file: file.name } : { ...view, status: "placeable" },
+      lastImport: this.importLanded(item),
     });
+  }
+
+  private importLanded(item: string): ItemUse {
+    return { item, serial: (this.state.lastImport?.serial ?? 0) + 1 };
   }
 
   private async adoptImport(
@@ -5313,7 +5338,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
-    const done = this.replaceCopies(copies, fresh, eventTimeMs);
+    const done = this.replaceCopies(copies, fresh, eventTimeMs, earlier);
     if (done === null) return;
     const name = standing?.item === item ? standing.earlierName : fresh.credit.name;
     const replaced = { name, ...done };
@@ -5352,6 +5377,7 @@ export class Editor implements IEditor, IEditedWorld {
     copies: ReadonlyArray<PlacedModel>,
     fresh: Placeable,
     eventTimeMs: number,
+    earlier: ReadonlyArray<string> | null = null,
   ): Pick<ReplacedCopiesView, "replaced" | "kept"> | null {
     const refId = this.catalog.itemRefId(fresh.id);
     if (refId === null) return null;
@@ -5373,11 +5399,107 @@ export class Editor implements IEditor, IEditedWorld {
         const to = replacementPose(copy, found, this.catalog.itemRefId(found.id) ?? refId);
         return to === null ? [] : [{ placement: copy.placement, to }];
       });
-      this.show(this.history.commit("replace", requests), eventTimeMs, undefined, undefined, extra);
+      const swap =
+        earlier === null ? null : this.moduleSwap(replaced, fresh, earlier, kept.length === 0);
+      if (swap !== null) this.followModuleSwap(swap, "do");
+      const edit = this.history.commit("replace", requests);
+      if (swap !== null) this.rememberModuleSwap(swap);
+      this.show(edit, eventTimeMs, undefined, undefined, extra);
     } else if (kept.length > 0) {
       this.outcomes.report(REPLACE, settleOutcome(extra.changes, extra.reasons, "refused"));
     }
     return { replaced: replaced.length, kept };
+  }
+
+  private listedItem(id: string): string {
+    const view = this.catalog.itemView(id);
+    return view === undefined ? id : catalogItemOf(view);
+  }
+
+  private moduleSwap(
+    replaced: ReadonlyArray<PlacedModel>,
+    fresh: Placeable,
+    earlier: ReadonlyArray<string>,
+    whole: boolean,
+  ): ModuleSwap | null {
+    const to = this.listedItem(fresh.id);
+    const from = [...new Set(earlier.map((id) => this.listedItem(id)))].filter((id) => id !== to);
+    const [first] = replaced;
+    if (first === undefined || from.length === 0) return null;
+    return {
+      from,
+      to,
+      earlier: this.listedItem(first.placeable.id),
+      numberedWith: whole ? this.plainerVersion(to, from, fresh) : null,
+    };
+  }
+
+  private plainerVersion(
+    item: string,
+    earlier: ReadonlyArray<string>,
+    { credit }: Placeable,
+  ): string | null {
+    let lowest = this.session.modelNumber(item);
+    let plainer: string | null = null;
+    if (credit === null || lowest === null) return null;
+    for (const placeable of this.loadedPlaceables()) {
+      const number = this.session.modelNumber(placeable.id);
+      if (number === null || number >= lowest || placeable.credit === null) continue;
+      if (placeable.credit.name !== credit.name) continue;
+      if (!earlier.includes(placeable.id) && !sameAsFile(placeable.credit, credit)) continue;
+      lowest = number;
+      plainer = placeable.id;
+    }
+    return plainer;
+  }
+
+  private rememberModuleSwap(swap: ModuleSwap): void {
+    const serial = this.history.nextUndoSerial();
+    if (serial === null) return;
+    const swaps = this.moduleSwaps.get(this.history) ?? new Map<number, ModuleSwap>();
+    this.moduleSwaps.set(this.history, swaps.set(serial, swap));
+  }
+
+  private followModuleSwap(swap: ModuleSwap, step: HistoryStep): void {
+    if (swap.numberedWith !== null) {
+      this.renumberModels(this.session.swapModelNumbers(swap.to, swap.numberedWith));
+    }
+    const { from, to, earlier } = swap;
+    this.update({ lastSwap: step === "undo" ? { from: [to], to: earlier } : { from, to } });
+  }
+
+  private renumberModels(numbers: ReadonlyMap<string, number>): void {
+    if (numbers.size === 0) return;
+    const views = this.catalog.renumberImports(numbers);
+    const relisted = (item: CatalogItemView): CatalogItemView => views.get(item.id) ?? item;
+    const reported = (report: ModelImportView): ModelImportView => {
+      const view = report.item === null ? undefined : views.get(report.item);
+      if (view === undefined) return report;
+      const { numbered: _before, ...kept } = report;
+      return { ...kept, ...listedAs(view) };
+    };
+    this.catalogItems = this.catalogItems.map(relisted);
+    for (const [id, offered] of this.offeredItems) {
+      this.offeredItems.set(id, { ...offered, item: relisted(offered.item) });
+    }
+    const { catalog, importReports, modelImport } = this.state;
+    const standing = this.shownModuleUpdate;
+    const listed = standing === null ? undefined : views.get(standing.item);
+    this.update(
+      {
+        catalog: catalog.map(relisted),
+        importReports: new Map([...importReports].map(([id, report]) => [id, reported(report)])),
+        ...(modelImport === null ? {} : { modelImport: reported(modelImport) }),
+      },
+      standing === null || listed === undefined ? undefined : { ...standing, file: listed.label },
+    );
+    const placed = this.placed.models().filter(({ placeable }) => views.has(placeable.id));
+    if (placed.length === 0) return;
+    this.flushQueuedFacts();
+    const delta = this.planDelta;
+    delta.reset();
+    writeModelUpdates(delta, placed, placed.length);
+    this.plans.apply(delta);
   }
 
   private holdsVersionOf(item: string): boolean {
@@ -5590,8 +5712,77 @@ export class Editor implements IEditor, IEditedWorld {
     const offered = this.offeredItems.get(item);
     if (!offered) return;
     this.offeredItems.delete(item);
+    this.removedItems.delete(item);
     this.showImportedItem(offered.item, offered.credit, null);
     this.session.keepModelFile(item);
+  }
+
+  private listedFamily(item: string): ReadonlyArray<CatalogItemView> {
+    return this.state.catalog.filter(
+      (view) =>
+        view.id === item || (view.listing?.kind === "variant" && view.listing.item === item),
+    );
+  }
+
+  removableModel(item: string): boolean {
+    const { readOnly, catalog, opening } = this.state;
+    if (readOnly || opening !== null || !wholeImport(item)) return false;
+    const view = catalog.find(({ id }) => id === item);
+    if (view === undefined || view.listing !== undefined) return false;
+    const placed = new Set(this.placedImports());
+    return !this.listedFamily(item).some(({ id }) => placed.has(importedSha256(id) ?? ""));
+  }
+
+  removeFromLibrary(item: string): void {
+    if (!this.removableModel(item)) return;
+    const removed = this.listedFamily(item);
+    const ids = new Set(removed.map(({ id }) => id));
+    const { activeItem, pendingItem, modelImport } = this.state;
+    if (ids.has(activeItem ?? "") || ids.has(pendingItem ?? "")) this.chooseItem(null);
+    const credits = new Set<ModelCredit>();
+    for (const view of removed) {
+      const refId = this.catalog.itemRefId(view.id);
+      const credit = refId === null ? null : this.catalog.placeables()[refId]?.credit;
+      if (!credit) continue;
+      credits.add(credit);
+      this.offeredItems.set(view.id, { item: view, credit });
+      this.removedItems.add(view.id);
+    }
+    const listed = this.state.credits;
+    this.update(
+      {
+        catalog: this.state.catalog.filter(({ id }) => !ids.has(id)),
+        ...(ids.has(modelImport?.item ?? "") ? { modelImport: null } : {}),
+        ...(listed
+          ? {
+              credits: {
+                ...listed,
+                models: listed.models.filter((credit) => !credits.has(credit)),
+              },
+            }
+          : {}),
+      },
+      ids.has(this.shownModuleUpdate?.item ?? "") ? null : undefined,
+    );
+    this.session.forgetModelFiles([...ids]);
+    const label = this.labelOf(item);
+    this.outcomes.report(
+      { name: "Remove", done: "Removed", object: `${label} from Your models` },
+      settleOutcome(
+        [{ kind: "removed", subject: { kind: SUBJECT.catalogItem, id: item, name: label } }],
+        [],
+        "refused",
+      ),
+      "document",
+    );
+  }
+
+  private relistPlacedAgain(): void {
+    if (this.removedItems.size === 0) return;
+    const placed = new Set(this.placedImports());
+    for (const item of this.removedItems) {
+      if (placed.has(importedSha256(item) ?? "")) this.keepPlacedChain(item);
+    }
   }
 
   private showImportedItem(
@@ -5604,7 +5795,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.update(
       {
         catalog: [...this.state.catalog, item],
-        ...(modelImport ? { modelImport } : {}),
+        ...(modelImport ? { modelImport, lastImport: this.importLanded(item.id) } : {}),
         studChecks: this.studChecks.size,
         ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
       },
@@ -11719,8 +11910,8 @@ export class Editor implements IEditor, IEditedWorld {
     const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
     const applied = this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping);
     this.noteJoiningPins(applied, pinned.length);
-    this.show(applied, eventTimeMs);
     this.keepPlacedChain(placeable.id);
+    this.show(applied, eventTimeMs);
   }
 
   private noteJoiningPins(edit: AppliedEdit, pins: number): ReadonlySet<PlacementRef> {
@@ -11985,6 +12176,7 @@ export class Editor implements IEditor, IEditedWorld {
     const view = this.placed.apply(edit, (refId) => this.placeableAt(refId));
     for (const model of view.removed) this.unsearchable(model);
     for (const model of view.added) this.searchable(model);
+    this.relistPlacedAgain();
     const { added } = view;
     let studCheckAdded = false;
     for (let i = 0; i < added.length; i++) {
@@ -12706,8 +12898,8 @@ export class Editor implements IEditor, IEditedWorld {
     fill.cancel();
     const extra = fillSkips(result, cause);
     if (requests.length > 0) {
-      this.dropFill(requests, eventTimeMs, extra);
       this.keepPlacedChain(placeable.id);
+      this.dropFill(requests, eventTimeMs, extra);
     } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
   }
@@ -16793,6 +16985,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(eventTimeMs: number, direction: ReplayDirection): void {
     this.cancelGesture();
+    const serial =
+      direction === "undo" ? this.history.nextUndoSerial() : this.history.nextRedoSerial();
+    const swap = serial === null ? undefined : this.moduleSwaps.get(this.history)?.get(serial);
+    if (swap !== undefined) this.followModuleSwap(swap, direction);
     const edit = direction === "undo" ? this.history.undo() : this.history.redo();
     if (!edit) return;
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;

@@ -575,6 +575,11 @@
   object-fit: contain;
 }
 
+.hotbar-slot .palette-thumb {
+  width: 40px;
+  height: 24px;
+}
+
 .hotbar-size {
   font: var(--weight-strong) 9px / 12px var(--font-mono);
   white-space: nowrap;
@@ -630,6 +635,12 @@
 
 .hotbar li[data-pinned="true"] .hotbar-pin {
   color: var(--tone);
+}
+
+@media (hover: hover) {
+  .hotbar li[data-pinned="false"]:not(:hover, :has(:focus-visible)) .hotbar-pin {
+    opacity: 0;
+  }
 }
 
 .placement-chip {

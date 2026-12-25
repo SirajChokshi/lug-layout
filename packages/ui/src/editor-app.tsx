@@ -595,6 +595,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock
+        thumbnails={snapshot.status === "ready" ? palette.thumbnails : null}
         snapshot={snapshot}
         hotbar={hotbar}
         outcomes={outcomes}

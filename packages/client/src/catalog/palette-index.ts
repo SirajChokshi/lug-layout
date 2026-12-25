@@ -406,7 +406,13 @@ export class PaletteIndex {
     this.indexed = sorted.map((entry, order) => {
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
-      const named = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
+      const given = first?.title === undefined ? [] : [first.title];
+      const named = [
+        entry.title,
+        ...given,
+        CATEGORY_LABEL[entry.category],
+        ...(extra.get(entry.key) ?? []),
+      ]
         .map(searchWords)
         .map(withSpellings);
       const ownWords = [...withStems(named.flat()), ...(first ? sizeWords(first) : [])];
@@ -427,7 +433,7 @@ export class PaletteIndex {
           (word) => entry.partNumber === null || word !== normalizedSearchText(entry.partNumber),
         ),
         ownWords: [
-          ...withSpellingsAndStems(searchWords(entry.title)),
+          ...withSpellingsAndStems([entry.title, ...given].flatMap(searchWords)),
           ...(first ? sizeWords(first) : []),
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,

@@ -360,3 +360,21 @@ it("ranks a part named by the word above parts that only mention it", () => {
     ["track:ldraw:74746", "generated:station-track-siding"],
   );
 });
+
+it("finds a builder's own model by the title its file gives it, as well as by its file name", () => {
+  const mine: CatalogItemView = {
+    ...trackSiding,
+    id: "import:hill",
+    group: "import:hill",
+    label: "dana-07.ldr",
+    groupLabel: "dana-07.ldr",
+    shortLabel: "dana-07.ldr",
+    title: "Hill with a footbridge",
+  };
+  const found = (query: string) =>
+    new PaletteIndex([...catalog, mine])
+      .search(LibraryQuery.parse(query), "all")
+      .map((hit) => [hit.entry.key, hit.quality]);
+  expect(found("footbridge")).toEqual([["import:hill", "named"]]);
+  expect(found("dana-07")).toEqual([["import:hill", expect.any(String)]]);
+});

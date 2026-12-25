@@ -1,3 +1,4 @@
+import { importedSha256 } from "@brr/schema/world";
 import { catalogView } from "../catalog/catalog-listing.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
@@ -21,6 +22,7 @@ export interface HotbarSlotView {
   readonly footprint: HotbarFootprint | null;
   readonly color: string | null;
   readonly sketch: string | null;
+  readonly pictured: boolean;
   readonly pinned: boolean;
   readonly pinnable: boolean;
 }
@@ -34,6 +36,7 @@ interface SlotItem {
   readonly size: ItemSize;
   readonly color: string | null;
   readonly sketch: string | null;
+  readonly pictured: boolean;
 }
 
 export interface ItemCaption {
@@ -59,6 +62,7 @@ function catalogSlot(item: CatalogItemView): SlotItem {
     size: item.size,
     color: item.color?.rgb ?? null,
     sketch: item.planSketch ?? null,
+    pictured: !item.color && !item.planSketch && importedSha256(item.id) !== null,
   };
 }
 
@@ -82,7 +86,10 @@ export function hotbarView(
 ): ReadonlyArray<HotbarSlotView> {
   const hotbar = hotbarInCatalog(kept, catalog);
   const items = hotbar.slots.map((slot) => slotItem(slot, catalog));
-  const longest = Math.max(0, ...items.map((item) => (item?.sketch ? 0 : longestSide(item))));
+  const longest = Math.max(
+    0,
+    ...items.map((item) => (item?.sketch || item?.pictured ? 0 : longestSide(item))),
+  );
   const pinsLeft = canPin(hotbar);
   return hotbar.slots.map(({ item: id, pick, pinned }, slot) => {
     const item = items[slot];
@@ -104,6 +111,7 @@ export function hotbarView(
           : null,
       color: item?.color ?? null,
       sketch: item?.sketch ?? null,
+      pictured: item?.pictured ?? false,
       pinned,
       pinnable: pinned || pinsLeft,
     };

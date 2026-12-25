@@ -43,10 +43,11 @@ function catalogItem(
 }
 
 const PLATE = catalogItem("plate", "Baseplate 32 x 32, Green", 32, 32, GREEN);
-const IMPORTED = catalogItem("import:custom", "Custom_yard", 16, 8, null);
-const LARGE_YARD = catalogItem("import:large", "Large_yard", 120, 88, null);
+const IMPORTED = catalogItem(`import:${"a".repeat(64)}`, "Custom_yard", 16, 8, null);
+const LARGE_SET = catalogItem("omr:large", "Large set", 120, 88, null);
+const LARGE_YARD = catalogItem(`import:${"b".repeat(64)}`, "Large_yard", 120, 88, null);
 const EDITED: CatalogItemView = {
-  ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
+  ...catalogItem(`import:${"c".repeat(64)}`, "Custom_yard (2)", 16, 8, null),
   numbered: { name: "Custom_yard", number: 2 },
 };
 const TREE: CatalogItemView = {
@@ -87,6 +88,7 @@ describe("hotbar view", () => {
         footprint: { studsWide: 32, studsDeep: 32, sizeLabel: "32×32", wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
         sketch: null,
+        pictured: false,
         pinned: true,
         pinnable: true,
       },
@@ -105,6 +107,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
+        pictured: true,
         pinned: false,
         pinnable: true,
       },
@@ -123,6 +126,7 @@ describe("hotbar view", () => {
         },
         color: null,
         sketch: null,
+        pictured: true,
         pinned: false,
         pinnable: true,
       },
@@ -141,6 +145,7 @@ describe("hotbar view", () => {
         },
         color: GREEN.rgb,
         sketch: null,
+        pictured: false,
         pinned: false,
         pinnable: true,
       },
@@ -165,17 +170,21 @@ describe("hotbar view", () => {
     ]);
   });
 
-  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 model of the same size, which draws its shape, shrinks it to 32/120", () => {
+  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, and a 120 × 88 imported model, whose slot draws its picture, leave a 32 × 32 plate's shape the size it is without them, and a set of the same size, which draws its shape, shrinks it to 32/120", () => {
     const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
     const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
     const withLargeYard = hotbarWith(plateOnly, { item: LARGE_YARD.id, pick: LARGE_YARD.id });
+    const withLargeSet = hotbarWith(plateOnly, { item: LARGE_SET.id, pick: LARGE_SET.id });
     const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
       views.find(({ item }) => item === PLATE.id)?.footprint;
 
     expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
       plateShape(hotbarView(plateOnly, [PLATE])),
     );
-    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual({
+    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual(
+      plateShape(hotbarView(plateOnly, [PLATE])),
+    );
+    expect(plateShape(hotbarView(withLargeSet, [PLATE, LARGE_SET]))).toEqual({
       studsWide: 32,
       studsDeep: 32,
       sizeLabel: "32×32",

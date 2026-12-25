@@ -83,6 +83,7 @@ export type {
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ItemUse,
   ModuleUpdateView,
   ReplacedCopiesView,
   RoadSnapState,

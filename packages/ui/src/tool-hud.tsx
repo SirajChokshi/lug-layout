@@ -8,6 +8,7 @@ import {
   type HotbarSlotView,
   type IHotbar,
   type IOutcomes,
+  type IPaletteThumbnails,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -21,6 +22,7 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
+import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
@@ -31,6 +33,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
+  readonly thumbnails: IPaletteThumbnails | null;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
@@ -141,6 +144,12 @@ function shapeStyle({ footprint, color }: HotbarSlotView): CSSProperties {
   return color === null ? size : { ...size, background: color };
 }
 
+function SlotPicture({ slot }: { readonly slot: HotbarSlotView }) {
+  if (slot.sketch !== null) return <img className="hotbar-sketch" src={slot.sketch} alt="" />;
+  if (slot.pictured) return <Thumbnail item={{ id: slot.pick, thumbnail: null }} />;
+  return <span className="hotbar-shape" style={shapeStyle(slot)} />;
+}
+
 function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonProps) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -159,11 +168,7 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       disabled={disabled}
       onClick={onPick}
     >
-      {slot.sketch === null ? (
-        <span className="hotbar-shape" style={shapeStyle(slot)} />
-      ) : (
-        <img className="hotbar-sketch" src={slot.sketch} alt="" />
-      )}
+      <SlotPicture slot={slot} />
       <span className="hotbar-size" aria-hidden="true">
         {footprint?.sizeLabel ?? ""}
       </span>
@@ -302,7 +307,14 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
   );
 }
 
-export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
+export function HotbarDock({
+  thumbnails,
+  snapshot,
+  hotbar,
+  outcomes,
+  shellMode,
+  driving,
+}: HotbarDockProps) {
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
@@ -315,7 +327,9 @@ export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: H
         {shellMode === "play" ? (
           driving
         ) : (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          <ThumbnailsContext value={thumbnails}>
+            <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          </ThumbnailsContext>
         )}
       </div>
     </section>
