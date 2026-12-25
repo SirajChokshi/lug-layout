@@ -32,7 +32,6 @@ describe("shortcut map", () => {
         const input = press(chord.key, {
           ctrlKey: chord.mod ?? false,
           shiftKey: chord.shift ?? false,
-          altKey: chord.alt ?? false,
         });
         const bound = commandsForKey(input, false).map((match) => match.id);
         expect(bound).toContain(spec.id);
@@ -270,6 +269,7 @@ describe("file commands", () => {
     "add-to-world",
     "import-world",
     "export-world",
+    "world-versions",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -296,7 +296,9 @@ describe("file commands", () => {
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
-      FILE_COMMANDS.filter((id) => id !== "new-world" && id !== "open-world"),
+      FILE_COMMANDS.filter(
+        (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
+      ),
       FILE_COMMANDS.filter(
         (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
       ),

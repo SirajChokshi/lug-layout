@@ -1,5 +1,6 @@
 import { RpcEndpoint, SIM_PROTOCOL, type RpcPort } from "@brr/rpc";
 import {
+  installSimEngine,
   loadSession,
   SIM_TICK_SECONDS,
   type LoadedSession,
@@ -50,6 +51,14 @@ export class SimWorkerHost {
     switch (request.kind) {
       case "load": {
         this.setRunning(false);
+        if (request.engine === null) {
+          this.endpoint.reply(id, {
+            kind: "failed",
+            message: "the train simulation engine is not loaded",
+          });
+          return;
+        }
+        installSimEngine(request.engine);
         this.spareFrames.length = 0;
         this.current = loadSession(this.createSession, request.load);
         this.endpoint.reply(id, { kind: "loaded", loaded: this.current.loaded });

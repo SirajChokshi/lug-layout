@@ -88,6 +88,7 @@ struct Stamp {
     cell_x: i32,
     cell_z: i32,
     provenance: u8,
+    pushed: u32,
 }
 
 struct Located {
@@ -480,8 +481,11 @@ impl StudLatticeFinder {
                     let Some(levels) = self.buckets.get(bucket as usize) else {
                         continue;
                     };
-                    let from = levels.partition_point(|level| level.y < y + near);
-                    for level in levels[from..].iter().take_while(|level| level.y <= y + far) {
+                    let from = levels.partition_point(|level| level.y < y.saturating_add(near));
+                    for level in levels[from..]
+                        .iter()
+                        .take_while(|level| level.y <= y.saturating_add(far))
+                    {
                         if self.classes.engages(pair, (level.y - y) * group.axis_sign) {
                             lists.engagements.push(Engagement {
                                 group: g as u32,
@@ -537,9 +541,16 @@ impl StudLatticeFinder {
                 cell_x: stud_cell(reached.x) + centred_cell(tx),
                 cell_z: stud_cell(reached.z) + centred_cell(tz),
                 provenance,
+                pushed: stamps.len() as u32,
             });
         }
-        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
+        stamps.sort_unstable_by_key(|stamp| {
+            (
+                stamp.bucket - u32::from(stamp.provenance),
+                stamp.y,
+                stamp.pushed,
+            )
+        });
         let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied

@@ -1,0 +1,356 @@
+import {
+  emptyFacts,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  NO_MEETINGS,
+  OutlineEdges,
+  PlanDelta,
+  TrackOutline,
+  type MmRect,
+  type OutlineRing,
+} from "@brr/domain";
+import { lduFromMm, pose16, STUD_LDU, zeta16 } from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
+import { Container } from "inversify";
+import { expect, it } from "vitest";
+import type { BillOfMaterials } from "../bom/bom-service.ts";
+import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
+import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
+import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
+import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
+import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
+import type { IPlanSheetSource } from "./plan-sheet-service.ts";
+import type { SheetNote } from "./plan-sheet.ts";
+
+function countedNothing(planId: string): Partial<BillOfMaterials> {
+  return {
+    scope: { kind: "plan", planId },
+    placements: 0,
+    vehicles: 0,
+    listed: { parts: 0, lines: 0 },
+    notCounted: [],
+  };
+}
+
+const useTestEngine = await preloadedLayoutEngine();
+
+function hall(widthMm: number, depthMm: number) {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  useTestEngine(container);
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: widthMm,
+    roomDepthMm: depthMm,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  container.rebind(BOM_SERVICE).toConstantValue({
+    billOfMaterials: async () => countedNothing(planId) as BillOfMaterials,
+    ownVsBuy: async () => {
+      throw new Error("a sheet compares no parts list");
+    },
+  });
+  return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
+}
+
+type Hall = ReturnType<typeof hall>;
+
+function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
+  return {
+    bomInput: () => {
+      throw new Error("a sheet counts no parts here");
+    },
+    bomRevision: () => "0",
+    bomWorld: () => 0,
+    worldName: () => "Show",
+    planSheetNotes: () => notes,
+    planSheetShapes: () => ({
+      partsOf: () => 1,
+      roadwayOf: () => [],
+      coloursOf: () => [],
+      trackOutlineOf: () => [],
+      trackNameOf: () => "",
+      trackRuns: (pieces) => Int32Array.from(pieces),
+      crossingRamps: [],
+    }),
+  };
+}
+
+async function printed(
+  { sheets, planId }: Hall,
+  area: SheetArea,
+  notes: ReadonlyArray<SheetNote> = [],
+): Promise<string> {
+  const outcome = await sheets.download(sourceWith(notes), planId, {
+    selection: { name: "Main plan", content: "placements", area, layers: MAIN_PLAN_LAYERS },
+    layout: { kind: "fit", paper: "a3", orientation: "auto" },
+    format: "svg",
+  });
+  if (!outcome.ok) throw new Error(outcome.refused.join(" "));
+  return new TextDecoder().decode(outcome.file.bytes);
+}
+
+function wallsIn(svg: string): OutlineRing[] {
+  const [, drawn = ""] = /<path class="room" d="([^"]*)"/u.exec(svg) ?? [];
+  return drawn
+    .split("M")
+    .filter((ring) => ring !== "")
+    .map((ring) =>
+      ring.split("L").map((corner): readonly [number, number] => {
+        const [x = Number.NaN, z = Number.NaN] = corner.split(" ").map(Number);
+        return [x, z];
+      }),
+    );
+}
+
+function between(a: number, at: number, b: number): boolean {
+  return at >= Math.min(a, b) - 1e-3 && at <= Math.max(a, b) + 1e-3;
+}
+
+function hasWallAt(walls: ReadonlyArray<OutlineRing>, xMm: number, zMm: number): boolean {
+  const x = lduFromMm(xMm);
+  const z = lduFromMm(zMm);
+  return walls.some(([from, to]) =>
+    from && to ? between(from[0], x, to[0]) && between(from[1], z, to[1]) : false,
+  );
+}
+
+it("draws the walls round a venue's overlapping room rectangles taken together: none where one room opens into another, none across the corner outside them", async () => {
+  const venue = hall(10_000, 8000);
+  const rooms: ReadonlyArray<readonly [string, MmRect]> = [
+    ["Main hall", { x: 0, z: 0, width: 10_000, depth: 4000 }],
+    ["Annex", { x: 6000, z: 3000, width: 4000, depth: 5000 }],
+  ];
+  for (const [name, rect] of rooms) venue.plans.addVenueItem(venue.planId, "rooms", { name, rect });
+
+  const walls = wallsIn(await printed(venue, ROOM_AREA));
+
+  expect({
+    mainHallFront: hasWallAt(walls, 3000, 4000),
+    annexSide: hasWallAt(walls, 6000, 6000),
+    sharedOuterWall: hasWallAt(walls, 10_000, 3500),
+    openingBetweenRooms: hasWallAt(walls, 8000, 4000) || hasWallAt(walls, 8000, 3000),
+    cornerOutside: hasWallAt(walls, 3000, 8000) || hasWallAt(walls, 0, 6000),
+  }).toEqual({
+    mainHallFront: true,
+    annexSide: true,
+    sharedOuterWall: true,
+    openingBetweenRooms: false,
+    cornerOutside: false,
+  });
+});
+
+const SEAM_X_LDU = lduFromMm(2600);
+const ON_TABLES_Z_LDU = lduFromMm(1200);
+
+const MODELS = ["my-bridge", "my-canopy", "my-yard", "my-spur"];
+const STRAIGHT_STUDS = 16;
+const HALF_WIDTH_UNITS = 80 * OUTLINE_UNITS_PER_LDU;
+const LEFT_TAB_UNITS = -9 * OUTLINE_UNITS_PER_LDU;
+const RIGHT_TAB_UNITS = (STRAIGHT_STUDS * STUD_LDU + 9) * OUTLINE_UNITS_PER_LDU;
+const EAST = 0;
+const WEST = 8;
+
+function studsAt(xStuds: number, zStuds: number) {
+  return zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]);
+}
+
+function straightWithTabs(xLdu: number, zLdu: number): TrackOutline {
+  return new TrackOutline(
+    new OutlineEdges([
+      [
+        [LEFT_TAB_UNITS, -HALF_WIDTH_UNITS],
+        [RIGHT_TAB_UNITS, -HALF_WIDTH_UNITS],
+        [RIGHT_TAB_UNITS, HALF_WIDTH_UNITS],
+        [LEFT_TAB_UNITS, HALF_WIDTH_UNITS],
+      ],
+    ]),
+    pose16(studsAt(xLdu / STUD_LDU, zLdu / STUD_LDU), EAST),
+    [pose16(studsAt(0, 0), WEST), pose16(studsAt(STRAIGHT_STUDS, 0), EAST)],
+  );
+}
+
+function standingAcross(
+  order: number,
+  id: string,
+  depth: number,
+  footing: readonly [number, number],
+  body: readonly [number, number],
+  trackFrom: number | null = null,
+): PlanModelSource {
+  const z = ON_TABLES_Z_LDU + depth;
+  return {
+    id: order,
+    order,
+    handle: { chunkKey: 5, slot: order, x: SEAM_X_LDU, z, name: null },
+    placeable: { id, label: id },
+    box: {
+      minX: SEAM_X_LDU + body[0],
+      minY: 0,
+      minZ: z - 100,
+      maxX: SEAM_X_LDU + body[1],
+      maxY: 100,
+      maxZ: z + 100,
+    },
+    shape: {
+      footing: Float64Array.of(footing[0], -100, footing[1], 100),
+      occupancy: Float64Array.of(body[0], -100, body[1], 100),
+    },
+    carried:
+      trackFrom === null
+        ? null
+        : { outlines: [straightWithTabs(SEAM_X_LDU + trackFrom, z)], bodyBox: null },
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+it("lists a user's model standing across two tables on both tables' setup sheets, whether or not the two are marked one top, and one that only overhangs its neighbour, or joins track at the seam, on its own table's alone", async () => {
+  const listed: string[][] = [];
+  for (const oneTop of [false, true]) {
+    const venue = hall(10_000, 8000);
+    const { plans, planId } = venue;
+    const table = { z: 1000, width: 1600, depth: 800 };
+    plans.addTable(planId, { name: "Table 1", rect: { ...table, x: 1000 }, heightMm: 730 });
+    plans.addTable(planId, { name: "Table 2", rect: { ...table, x: 2600 }, heightMm: 730 });
+    if (oneTop) plans.joinTables(planId, 1, 2, true);
+    const delta = new PlanDelta();
+    writeFullRebuild(
+      delta,
+      [
+        standingAcross(1, "my-bridge.ldr", 0, [-400, 380], [-400, 380]),
+        standingAcross(2, "my-canopy.ldr", 200, [-400, 0], [-400, 200]),
+        standingAcross(3, "my-yard.ldr", 400, [-400, 0], [-400, 9], -320),
+        standingAcross(4, "my-spur.ldr", 600, [-400, 0], [-400, 169], -160),
+      ],
+      null,
+    );
+    plans.apply(delta);
+    const pages = (await printed(venue, EACH_TABLE_AREA)).split("<title>").slice(1);
+    listed.push(
+      ["Table 1", "Table 2"].map((name) => {
+        const page = pages.filter((text) => text.split("<", 1)[0]?.includes(name)).join("");
+        return MODELS.filter((model) => page.includes(model)).join(", ");
+      }),
+    );
+  }
+
+  expect(listed).toEqual([
+    ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
+    ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
+  ]);
+});
+
+function textsIn(svg: string): string[] {
+  return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) => match[1] ?? "");
+}
+
+function standingAt(
+  order: number,
+  id: string,
+  xMm: number,
+  zMm: number,
+  fact: readonly [number, number] | null = null,
+): PlanModelSource {
+  const facts = emptyFacts();
+  if (fact !== null) facts[fact[0]] = fact[1];
+  const x = lduFromMm(xMm);
+  const z = lduFromMm(zMm);
+  return {
+    id: order,
+    order,
+    handle: { chunkKey: 5, slot: order, x, z, name: null },
+    placeable: { id, label: id },
+    box: { minX: x, minY: 0, minZ: z, maxX: x + 320, maxY: 100, maxZ: z + 320 },
+    shape: null,
+    carried: null,
+    facts,
+    meetings: NO_MEETINGS,
+  };
+}
+
+function printedWithRailVehicles(railVehicles: number): string[] {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-station.ldr", 600, 600),
+      standingAt(2, "my-signal-box.ldr", 1200, 600),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600),
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const partsList: Partial<BillOfMaterials> = {
+    scope: { kind: "plan", planId },
+    placements: 3 + railVehicles,
+    vehicles: railVehicles,
+    listed: { parts: 40 + 300 * railVehicles, lines: 6 },
+    notCounted: [],
+  };
+  return textsIn(sheets.printable(sourceWith(), planId, partsList as BillOfMaterials)).filter(
+    (text) => /^Parts list:|^Total:|rail vehicle/u.test(text),
+  );
+}
+
+it("counts the rail vehicles in a plan's parts list apart from its placements on a printed sheet, so the key's total agrees with the parts list line, and says under the key that they aren't drawn on the plan", () => {
+  expect({
+    withATrain: printedWithRailVehicles(2),
+    without: printedWithRailVehicles(0),
+  }).toEqual({
+    withATrain: [
+      "Parts list: 640 parts in 6 part and colour lines, from 3 placements and 2 rail vehicles",
+      "Total: 3 placements",
+      "Not drawn on the plan: 2 rail vehicles, counted in the parts list",
+    ],
+    without: [
+      "Parts list: 40 parts in 6 part and colour lines, from 3 placements",
+      "Total: 3 placements",
+    ],
+  });
+});
+
+it("says in a printed key how many part and colour pairs of a model were never produced or can't be checked, as the plan's rows do, not that the model was never made in a colour", () => {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-corner-garage.ldr", 600, 600, [FACT_NEVER_PRODUCED, 4]),
+      standingAt(2, "my-kiosk.ldr", 1200, 600, [FACT_NEVER_PRODUCED, 1]),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600, [FACT_UNVERIFIABLE_ELEMENTS, 3]),
+    ],
+    null,
+  );
+  plans.apply(delta);
+
+  const key = textsIn(
+    sheets.printable(sourceWith(), planId, countedNothing(planId) as BillOfMaterials),
+  ).filter((text) => text.startsWith("my-"));
+
+  expect(key).toEqual([
+    "my-corner-garage.ldr · error: 4 part and colour pairs never produced",
+    "my-kiosk.ldr · error: 1 part and colour pair never produced",
+    "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
+  ]);
+});

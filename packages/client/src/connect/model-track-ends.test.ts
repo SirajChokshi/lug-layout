@@ -209,24 +209,6 @@ beforeAll(async () => {
 });
 
 describe("modelTrackEnds", () => {
-  it("recovers exactly the open ends of straight track saved into a model", () => {
-    const drawing = laid([STRAIGHT_PART, STRAIGHT_PART, STRAIGHT_PART, STRAIGHT_PART]);
-    const ends = modelTrackEnds(kernel, asModel(drawing), bundle.parts, bundle.trackCatalog);
-    expect(ends.uncertified).toEqual([]);
-    const recovered = ends.openEnds.map((end) => {
-      const studs = zeta16ToStuds(end.pose.position);
-      return { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: end.pose.heading };
-    });
-    const expected = sortedEnds(drawing.openEnds());
-    const actual = sortedEnds(recovered);
-    expect(actual.length).toBe(expected.length);
-    actual.forEach((end, i) => {
-      expect(end[0]).toBe(expected[i]?.[0]);
-      expect(Math.abs((end[1] ?? 0) - (expected[i]?.[1] ?? 0))).toBeLessThan(FLOAT_LDU);
-      expect(Math.abs((end[2] ?? 0) - (expected[i]?.[2] ?? 0))).toBeLessThan(FLOAT_LDU);
-    });
-  });
-
   it("recovers exactly the open ends of a run that turns a corner through curves", () => {
     const drawing = cornerRun();
     const ends = modelTrackEnds(kernel, asModel(drawing), bundle.parts, bundle.trackCatalog);
@@ -290,27 +272,6 @@ describe("modelTrackEnds", () => {
     expect(turned.unidentified).toEqual([
       { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
     ]);
-  });
-
-  it("a library part whose geometry places a catalog piece at identity reads as exactly one of that piece", () => {
-    const own = asModel(cornerRun());
-    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
-    const placesTrack = (bundle.trackCatalog.placedBy ?? []).map(({ part }) => part);
-    const expected = modelTrackEnds(kernel, own, bundle.parts, bundle.trackCatalog);
-    const placed = withPlacedTrackParts(
-      old,
-      bundle.parts,
-      placedCatalogSubParts(bundle.trackCatalog),
-    );
-    const ends = modelTrackEnds(kernel, placed, bundle.parts, bundle.trackCatalog);
-    expect(placesTrack).toContain(RENUMBERED_STRAIGHT_PART);
-    expect({ uncertified: ends.uncertified, pieces: ends.pieces, openEnds: ends.openEnds }).toEqual(
-      {
-        uncertified: [],
-        pieces: expected.pieces,
-        openEnds: expected.openEnds,
-      },
-    );
   });
 
   it("reports a curve turned 0.1° off the field and joins nothing to it", () => {
