@@ -627,6 +627,25 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
   });
 }, 120_000);
 
+it("keeps the welcome card up, showing the starter opening, until the starter's world is open and framed, not from the moment its world first shows", async () => {
+  const { editor, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const cardWhileOpening: boolean[] = [];
+  const stop = editor.subscribe(() => {
+    if (editor.snapshot().world?.name !== "Loop and brick") return;
+    if (starters.view().opening !== null) cardWhileOpening.push(starters.view().open);
+  });
+
+  const opened = await starters.open(LOOP);
+  stop();
+
+  expect({
+    opened,
+    cardWhileItsWorldShowed: [...new Set(cardWhileOpening)],
+    cardOnceOpened: starters.view().open,
+  }).toEqual({ opened: true, cardWhileItsWorldShowed: [true], cardOnceOpened: false });
+}, 120_000);
+
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
   const manifest = starterFilePath(LOOP, MANIFEST_FILE);
   const { container, starters } = await startEditor(starterFiles);
