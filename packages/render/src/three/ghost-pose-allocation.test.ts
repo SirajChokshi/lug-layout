@@ -1,9 +1,9 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
 import { Object3D } from "three/webgpu";
 import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import type { ChunkInstances, PartPalette } from "../scene-backend.ts";
+import { part } from "./part-asset.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const ROTS = [0, 1, 2, 3] as const;
@@ -19,33 +19,9 @@ const NOTHING_ALLOCATED: HeapAllocation = { young: 0, old: 0, collections: 0 };
 
 type Rot = (typeof ROTS)[number];
 
-function part(): PartAsset {
-  return {
-    id: "a",
-    title: "a",
-    role: "detail",
-    boundsMin: [0, 0, 0],
-    boundsMax: [PART_LDU, PART_LDU, 0],
-    producedColor: undefined,
-    producedColors: undefined,
-    mesh: {
-      positions: Float32Array.of(0, 0, 0, PART_LDU, 0, 0, 0, PART_LDU, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-    studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
-    studMatrices: new Float32Array(0),
-    technic: null,
-    rolling: null,
-    topSurface: null,
-    outline: null,
-  };
-}
-
 function palette(): PartPalette {
   return {
-    detailed: { parts: [part()], studPrimitives: [] },
+    detailed: { parts: [part("a", PART_LDU)], studPrimitives: [] },
     colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(255)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: 255 }]]),
   };
