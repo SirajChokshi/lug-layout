@@ -190,8 +190,10 @@ dependencies = [
 name = "brick-rolling"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
  "brick-layout",
  "brick-math",
+ "brick-solid",
  "libm",
 ]
 

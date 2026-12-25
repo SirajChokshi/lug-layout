@@ -653,8 +653,21 @@ export class TrackWorld implements ITrackWorld {
     let track = this.modelTracks.get(placeable);
     if (!track) {
       const imported = this.catalog.importedTrack(placeable);
-      if (imported) this.adoptDerived(imported.pieces);
       const parts = this.catalog.parts();
+      if (imported) {
+        this.adoptDerived(
+          imported.pieces.map((piece) => {
+            const part = parts.find((candidate) => candidate.id === piece.part);
+            return part
+              ? {
+                  ...piece,
+                  undersideLdu: -part.boundsMin[1],
+                  riseLdu: part.boundsMax[1] - part.boundsMin[1],
+                }
+              : piece;
+          }),
+        );
+      }
       const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
       const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
       track = modelTrackEnds(

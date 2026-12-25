@@ -279,6 +279,25 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     size: TrackPieceSize,
     partFrame: TrackPartFrame,
+    railTopY: v.optional(
+      v.pipe(
+        ExactDecimalText,
+        v.description(
+          "the measured top of the piece's identified rail head in the piece's own LDraw frame (−Y up); absent when the piece's ends identify to no rail profile",
+        ),
+      ),
+    ),
+    undersideLdu: v.optional(
+      v.pipe(
+        Finite,
+        v.description(
+          "how far the piece's own origin sits above its underside, the height the layout's end plates are measured from",
+        ),
+      ),
+    ),
+    riseLdu: v.optional(
+      v.pipe(Finite, v.description("the piece's own height from its underside to its top")),
+    ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
   }),
@@ -2840,6 +2859,7 @@ const ImportedTrackPiece = v.strictObject({
   ),
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
+  railTopY: ExactDecimalText,
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 
