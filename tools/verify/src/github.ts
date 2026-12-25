@@ -135,18 +135,24 @@ export function stop(run: number): void {
   });
 }
 
-export function latestCheck(commit: string): string {
+function checksOf(commit: string, filter: "latest" | "all"): ReadonlyArray<CheckRun> {
   const { check_runs: runs } = read<{ readonly check_runs: ReadonlyArray<CheckRun> }>(
-    `commits/${commit}/check-runs?check_name=${CHECK}&filter=latest&per_page=100`,
+    `commits/${commit}/check-runs?check_name=${CHECK}&filter=${filter}&per_page=100`,
   );
-  const newest = runs.toSorted((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  return runs.toSorted((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+export function latestCheck(commit: string): string {
+  const newest = checksOf(commit, "latest")[0];
   return newest === undefined ? "missing" : (newest.conclusion ?? "running");
 }
 
 export function newestFinishedMainCheck(commits: ReadonlyArray<string>): string {
   for (const commit of commits) {
-    const conclusion = latestCheck(commit);
-    if (conclusion === "success" || conclusion === "failure") return conclusion;
+    const verdict = checksOf(commit, "all").find(
+      ({ conclusion }) => conclusion === "success" || conclusion === "failure",
+    );
+    if (verdict?.conclusion !== undefined && verdict.conclusion !== null) return verdict.conclusion;
   }
   return "missing";
 }
