@@ -53,6 +53,13 @@ impl QuarterTurn {
             -self.sin() * x + self.cos() * z,
         )
     }
+
+    pub const fn checked_rotate(self, x: i32, z: i32) -> Option<(i32, i32)> {
+        if x == i32::MIN || z == i32::MIN {
+            return None;
+        }
+        Some(self.rotate(x, z))
+    }
 }
 
 #[cfg(test)]
@@ -99,3 +106,6 @@ mod tests {
         assert_eq!(QuarterTurn::from_index(4), None);
     }
 }
+
+#[cfg(kani)]
+pub(crate) mod proofs;
