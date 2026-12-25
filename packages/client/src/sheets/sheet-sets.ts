@@ -46,10 +46,9 @@ export interface SheetSetStore {
   refused(unreadable: UnreadableSheetSets): void;
 }
 
-export interface UnreadableSheetSets {
-  readonly version: unknown;
-  readonly newest: number;
-}
+export type UnreadableSheetSets =
+  | { readonly version: unknown; readonly newest: number }
+  | { readonly error: unknown };
 
 export interface StoredSheetSets {
   readonly version: number;
@@ -518,8 +517,8 @@ export class SheetSets implements ISheetSets {
     if (!store) return;
     this.told();
     store.load().then(
-      (record) => this.landed(store, record),
-      () => this.landed(store, null),
+      (record) => this.landed(store, record, unreadableRecord(record)),
+      (error: unknown) => this.landed(store, null, { error }),
     );
   }
 
@@ -531,7 +530,11 @@ export class SheetSets implements ISheetSets {
     return this.shownThroughReload;
   }
 
-  private landed(store: SheetSetStore, record: unknown): void {
+  private landed(
+    store: SheetSetStore,
+    record: unknown,
+    unreadable: UnreadableSheetSets | null,
+  ): void {
     if (this.unread !== store) return;
     this.unread = null;
     const shown = this.shownThroughReload
@@ -547,7 +550,6 @@ export class SheetSets implements ISheetSets {
     this.renamedWhileUnread = [];
     const restored = this.restoredWhileUnread;
     this.restoredWhileUnread = new Map();
-    const unreadable = unreadableRecord(record);
     if (unreadable) {
       for (const [planId, sets] of restored) {
         this.byPlan.set(planId, sets);
