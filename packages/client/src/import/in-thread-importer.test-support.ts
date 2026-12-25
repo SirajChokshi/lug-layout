@@ -24,6 +24,8 @@ import {
   type ImportResult,
   type ListedFiles,
   type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -721,6 +723,10 @@ export class InThreadModelImporter implements IModelImporter {
 
   async writeLayout(layout: LayoutFileInput): Promise<string> {
     return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

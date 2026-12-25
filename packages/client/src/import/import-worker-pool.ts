@@ -12,6 +12,8 @@ import type {
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   LayoutPartsRequest,
   LibraryBakeSource,
@@ -54,6 +56,8 @@ function failureFrom({ message, libraryFailure, reason }: FailedReply): Error {
   }
 }
 
+type LayoutReply = Extract<ImportWorkerResponse, { readonly kind: "layoutParts" }>;
+
 export type ImportRun = Omit<ImportWorkerRequest, "kind" | "ticket">;
 
 export interface IImportWorkerPool {
@@ -69,6 +73,7 @@ export interface IImportWorkerPool {
     partIds: ReadonlyArray<string>,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   blueBrickLayout(request: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout>;
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
@@ -274,10 +279,24 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     const { primary } = await this.withCompiler();
+    return (await this.askLayout(primary, request)).parts;
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    const { primary } = await this.withCompiler();
+    const { frames } = await this.askLayout(primary, { fileName: "", text: "", frames: pieces });
+    if (frames === undefined) throw new Error("the import worker answered no layout frames");
+    return frames;
+  }
+
+  private async askLayout(
+    primary: Parameters<ImportWorkerPool["ask"]>[0],
+    request: Omit<LayoutPartsRequest, "kind">,
+  ): Promise<LayoutReply> {
     const response = await this.ask(primary, { ...request, kind: "layoutParts" }, []);
     switch (response.kind) {
       case "layoutParts":
-        return response.parts;
+        return response;
       case "failed":
         throw failureFrom(response);
       case "imported":
