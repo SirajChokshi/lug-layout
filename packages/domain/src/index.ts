@@ -719,6 +719,7 @@ export {
   type KernelSegment,
   type KernelTrackPose,
   type KernelZetaPose,
+  type KernelBranchAim,
   type KernelEndFit,
   type KernelModelAt,
   type KernelBranchSide,

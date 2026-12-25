@@ -17573,7 +17573,9 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toMatch(/9V Switch Right 75541/u);
+  expect(lineToLine.released).toMatch(
+    /(^|; )Smart track: the lines aren't a crossover's spacing apart(; |$)/u,
+  );
   expect(towardNear.released).toMatch(
     /(^|; )Smart track: [a-z][^;]*; 9V meets 6 Studs Wide \(rails 6\.25 vs 6\.2 LDU wide\)$/u,
   );
