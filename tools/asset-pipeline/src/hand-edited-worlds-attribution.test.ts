@@ -50,6 +50,7 @@ it("lists every world its sources name, each starter by the name in the starter'
         "| File | What was edited | SHA-256 |",
         "|---|---|---|",
         `| \`worlds/a.brr.zip\` | a.brr.zip with one placement renamed | \`${sha256("a")}\` |`,
+        "",
       ],
       two: [
         "## Hand-edited worlds",
@@ -60,6 +61,7 @@ it("lists every world its sources name, each starter by the name in the starter'
         "|---|---|---|",
         `| \`worlds/a.brr.zip\` | a.brr.zip with one placement renamed | \`${sha256("a")}\` |`,
         `| \`worlds/b.brr.zip\` | b.brr.zip with one placement renamed | \`${sha256("b")}\` |`,
+        "",
       ],
     });
 

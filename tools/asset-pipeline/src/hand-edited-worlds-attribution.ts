@@ -71,5 +71,6 @@ export async function renderHandEditedWorldsAttribution(
     "| File | What was edited | SHA-256 |",
     "|---|---|---|",
     ...rows,
+    "",
   ].join("\n");
 }
