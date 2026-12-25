@@ -30,6 +30,7 @@ export function worldPlacements(
   const placements: PlacementRecordV2[] = [];
   for (const chunk of world.chunks()) {
     const name = world.nameIn(chunk);
+    const offGrid = world.offGridIn(chunk);
     if (chunk.liveCount === 0) continue;
     const superChunk = superChunkOfChunk(chunk.originX / CHUNK_LDU, chunk.originZ / CHUNK_LDU);
     if (only && !only.has(shardName(superChunk))) continue;
@@ -42,6 +43,7 @@ export function worldPlacements(
       const group = groupAt(chunk, slot);
       const owner = ownerAt(chunk, slot);
       const named = name(slot);
+      const phase = offGrid(slot);
       placements.push({
         ref,
         color: chunk.colorId[slot] ?? 0,
@@ -53,6 +55,7 @@ export function worldPlacements(
         ...(owner === null ? {} : { owner }),
         ...(group === null ? {} : { group }),
         ...(named === null ? {} : { name: named }),
+        ...(phase === null ? {} : { offGrid: phase }),
       });
     }
   }
@@ -166,6 +169,7 @@ export function shardPoses(
         group: placement.group ?? null,
         ...(placement.owner === undefined ? {} : { owner: placement.owner }),
         ...(placement.name === undefined ? {} : { name: placement.name }),
+        ...(placement.offGrid === undefined ? {} : { offGrid: placement.offGrid }),
       });
     }
   }
