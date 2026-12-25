@@ -840,6 +840,65 @@ function movedNote(editor: IEditor): string | null {
   return movedParts === null ? null : reasonText(movedParts);
 }
 
+function startFailingCheckEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const inThread = new InThreadModelImporter(loader, servedConnectors(loader));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new FailingStudCheckImporter(inThread));
+  });
+}
+
+function importMyCottage(editor: IEditor): Promise<string> {
+  return importUserFile(editor, "my-cottage.ldr", new TextEncoder().encode(MY_COTTAGE));
+}
+
+function importMyPier(editor: IEditor): Promise<string> {
+  return importUserFile(editor, "my-viaduct-pier.ldr", new TextEncoder().encode(MY_PIER));
+}
+
+async function pierEditorHoldingStuds(store: MemoryRepository | IDBFactory) {
+  const held: StudsLandLaterImporter[] = [];
+  const started = await pierEditor(store, {
+    importer: (inThread) => {
+      const studs = new StudsLandLaterImporter(inThread);
+      held.push(studs);
+      return studs;
+    },
+  });
+  const [studs] = held;
+  if (!studs) throw new Error("the pier editor never built its importer");
+  return { ...started, studs };
+}
+
+async function placeYard(editor: IEditor, backend: AimedBackend) {
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  return west;
+}
+
+type StoredPlacement = WorldArchive["shards"][number]["placements"][number];
+
+async function reopenedWith(
+  editor: IEditor,
+  repository: IWorldRepository,
+  change: (placement: StoredPlacement) => StoredPlacement,
+) {
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map(change),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  return { reopened, shards };
+}
+
 function importsInThread(bound: Container, outsideParts: ReadonlyArray<OutsidePart> = []): void {
   const loader = bound.get(PART_BUNDLE_LOADER);
   const importer = new InThreadModelImporter(loader, servedConnectors(loader));
@@ -14588,14 +14647,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
     bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
     importsInThread(bound);
   });
-  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
-  editor.setPlacementMode("precise");
-  await placer(editor, backend)(yard, 0, 0);
-  const west = editor
-    .dump()
-    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
-    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
-  if (!west) throw new Error("the user's yard has no open end facing west");
+  const west = await placeYard(editor, backend);
   editor.chooseItem(TRACK_ITEM_ID);
   dragTrack(
     editor,
@@ -17734,18 +17786,7 @@ class FailingStudCheckImporter extends WrappedImporterMethods implements IModelI
 }
 
 it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure, and records them in the saved import report", async () => {
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new FailingStudCheckImporter(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
-      );
-  });
+  const { editor } = await startFailingCheckEditor();
   const item = await importUserFile(
     editor,
     MY_STRAY_BRICK_FILE,
@@ -18798,21 +18839,10 @@ it("counts a kept, unplaced import once across a fill drag of several copies whi
   const repository = new MemoryRepository();
   const first = await pierEditor(repository);
   await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
-  await first.editor.importModelFile({
-    name: "my-viaduct-pier.ldr",
-    bytes: new TextEncoder().encode(MY_PIER),
-  });
-  const mine = first.editor.snapshot().modelImport?.item ?? "";
-  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const mine = await importMyPier(first.editor);
   await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
 
-  let studs: StudsLandLaterImporter | null = null;
-  const { editor, backend } = await pierEditor(repository, {
-    importer: (inThread) => {
-      studs = new StudsLandLaterImporter(inThread);
-      return studs;
-    },
-  });
+  const { editor, backend, studs } = await pierEditorHoldingStuds(repository);
   await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
     timeout: 60_000,
   });
@@ -18825,7 +18855,7 @@ it("counts a kept, unplaced import once across a fill drag of several copies whi
   editor.undo(0);
   editor.redo(0);
   const afterUndoRedo = editor.snapshot().studChecks;
-  (studs as StudsLandLaterImporter | null)?.release();
+  studs.release();
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   expect(copies).toBeGreaterThan(1);
   expect({ before, whilePending, afterUndoRedo }).toEqual({
@@ -35108,11 +35138,7 @@ it("warns while a user's own cottage is held over a table edge just as the plan 
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
   plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
-  await editor.importModelFile({
-    name: "my-cottage.ldr",
-    bytes: new TextEncoder().encode(MY_COTTAGE),
-  });
-  await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+  await chosen(editor, await importMyCottage(editor));
   const heldAt = async (x: number, z: number) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
@@ -35790,16 +35816,10 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
     [siding, SIDING_AT],
     [signal, SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING],
   ]);
-  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
-  if (!archive.ok) throw new Error(issueText(archive.issues));
-  const shards = archive.value.shards.map((shard) => ({
-    ...shard,
-    placements: shard.placements.map((placement) => ({
-      ...placement,
-      ...reopenedAt.get(placement.ref),
-    })),
+  const { reopened } = await reopenedWith(editor, repository, (placement) => ({
+    ...placement,
+    ...reopenedAt.get(placement.ref),
   }));
-  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
   await supportChecked(editor);
@@ -40068,15 +40088,16 @@ it("reports a reopened world's raised run as held by its piers as soon as it ope
 interface PierEditorLoads {
   readonly tables?: (inner: IConnectorTables, catalog: IPlaceableCatalog) => IConnectorTables;
   readonly importer?: (inThread: IModelImporter) => IModelImporter;
+  readonly models?: ReadonlyArray<string>;
 }
 
-function pierEditor(repository: MemoryRepository, loads: PierEditorLoads = {}) {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+function pierEditor(store: MemoryRepository | IDBFactory, loads: PierEditorLoads = {}) {
+  return startEditor(loads.models ?? [], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-    const inThread = new InThreadModelImporter(loader, records);
+    const inThread = new InThreadModelImporter(loader, servedConnectors(loader));
     bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
-    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    if (store instanceof MemoryRepository) bound.rebind(WORLD_REPOSITORY).toConstantValue(store);
+    else bound.rebind(INDEXED_DB).toConstantValue(store);
     const tables = bound.get(CONNECTOR_TABLES);
     const catalog = bound.get(PLACEABLE_CATALOG);
     bound.rebind(CONNECTOR_TABLES).toConstantValue(loads.tables?.(tables, catalog) ?? tables);
