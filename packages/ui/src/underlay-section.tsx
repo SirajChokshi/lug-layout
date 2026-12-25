@@ -325,6 +325,12 @@ export function UnderlaySection({
         setProblem(issue);
         if (issue === null) setPicked({ imageUrl: URL.createObjectURL(file), file: chosen });
       })
+      .catch(() => {
+        if (pick !== latestPick.current) return;
+        setProblem(
+          `${file.name} couldn't be read: check it's still on this device, then try again`,
+        );
+      })
       .finally(() => {
         field.value = "";
       });
