@@ -5,10 +5,12 @@ import type {
   PictureStatus,
   ShowcaseSnapshot,
 } from "@brr/client";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { downloadBlob } from "./download.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
+
+const PICTURE_SAVED_SHOWN_MS = 8000;
 
 export function useShowcaseSnapshot(showcase: IShowcase): ShowcaseSnapshot {
   return useSyncExternalStore(
@@ -23,7 +25,17 @@ export function savePictureFile(showcase: IShowcase, scale: PictureScale): void 
   });
 }
 
-export function pictureStatusText(status: PictureStatus): string | null {
+export function useShownPictureStatus(picture: PictureStatus): string | null {
+  const [expired, setExpired] = useState<PictureStatus | null>(null);
+  useEffect(() => {
+    if (picture.kind !== "saved") return undefined;
+    const timer = window.setTimeout(() => setExpired(picture), PICTURE_SAVED_SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [picture]);
+  return picture === expired ? null : pictureStatusText(picture);
+}
+
+function pictureStatusText(status: PictureStatus): string | null {
   switch (status.kind) {
     case "idle":
       return null;
@@ -48,7 +60,7 @@ export function ShowcaseBar({
   readonly input: IInputController;
 }) {
   const { on, picture } = useShowcaseSnapshot(showcase);
-  const status = pictureStatusText(picture);
+  const status = useShownPictureStatus(picture);
   return (
     <section aria-label="Showcase" hidden={!on}>
       <div className="showcase-bar" role="toolbar" aria-label="Showcase view">
