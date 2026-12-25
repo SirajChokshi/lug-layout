@@ -106,6 +106,7 @@ export interface PlanContents {
   readonly clearanceMeasured: boolean;
   readonly trains: number;
   readonly trainsChecked: boolean;
+  readonly trainsBeingChecked: boolean;
 }
 
 const BOM_SUMS = 2;
@@ -262,7 +263,7 @@ class RegionState {
 
   contents(): Omit<
     PlanContents,
-    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked"
+    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked" | "trainsBeingChecked"
   > {
     return {
       placements: this.insideCount,
@@ -666,6 +667,7 @@ export class PlanEvaluation {
         this.countTrackOverRoad(region, MODEL_SEGMENT),
       trains: this.trains,
       trainsChecked: this.trainGap === null,
+      trainsBeingChecked: this.trainGap?.kind === "checking",
     };
   }
 
