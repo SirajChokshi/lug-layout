@@ -123,6 +123,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private idleRelease: ReturnType<typeof setTimeout> | null = null;
   private nextTicket = 1;
   private listening: Listening | null = null;
+  private filesBeingRead = 0;
   private generation = 0;
   private compiler: Promise<PostedCompiler> | null = null;
 
@@ -159,7 +160,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   cancelImports(): void {
     this.generation += 1;
     const primary = this.primary;
-    if (primary === null || this.listening === null) return;
+    if (primary === null || (this.listening === null && this.filesBeingRead === 0)) return;
     this.retire(primary, new ImportCancelled());
   }
 
@@ -176,6 +177,18 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
   ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
+  }
+
+  private async askToRead(
+    primary: Primary,
+    request: PrimaryRequest,
+  ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
+    this.filesBeingRead++;
+    try {
+      return await this.ask(primary, request, []);
+    } finally {
+      this.filesBeingRead--;
+    }
   }
 
   private async runAlone(
@@ -255,7 +268,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async layoutParts(request: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     const { primary } = await this.withCompiler();
-    const response = await this.ask(primary, { ...request, kind: "layoutParts" }, []);
+    const response = await this.askToRead(primary, { ...request, kind: "layoutParts" });
     switch (response.kind) {
       case "layoutParts":
         return response.parts;
@@ -279,7 +292,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
     const { primary } = await this.withCompiler();
-    const response = await this.ask(primary, { ...request, kind: "studioSource" }, []);
+    const response = await this.askToRead(primary, { ...request, kind: "studioSource" });
     switch (response.kind) {
       case "studioSource":
         return response.source;
@@ -303,7 +316,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   async blueBrickLayout(request: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout> {
     const { primary } = await this.withCompiler();
-    const response = await this.ask(primary, { ...request, kind: "blueBrickLayout" }, []);
+    const response = await this.askToRead(primary, { ...request, kind: "blueBrickLayout" });
     switch (response.kind) {
       case "blueBrickLayout":
         return response.layout;
@@ -331,7 +344,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     request: Omit<BlueBrickPartsRequest, "kind">,
   ): Promise<BlueBrickPartPlacements> {
     const { primary } = await this.withCompiler();
-    const response = await this.ask(primary, { ...request, kind: "blueBrickParts" }, []);
+    const response = await this.askToRead(primary, { ...request, kind: "blueBrickParts" });
     switch (response.kind) {
       case "blueBrickParts":
         return response.placements;
