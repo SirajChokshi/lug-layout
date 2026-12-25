@@ -97,7 +97,7 @@ export function lsynthInputs(
 
 export interface UnloadedLine {
   readonly ref: string;
-  readonly ldrawColor: number;
+  readonly ldrawColor: number | null;
   readonly label: string;
   readonly quantity: number;
 }
