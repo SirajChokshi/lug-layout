@@ -1,6 +1,7 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
+import type { StagedModelTable } from "@brr/domain";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -46,6 +47,8 @@ import {
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
 import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { inThreadModelTables } from "../layout/model-tables.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -830,6 +833,7 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   retired = 0;
   held: string | null = null;
   readonly known: Array<ReadonlyArray<string>> = [];
+  private readonly modelTables = inThreadModelTables(new TestLayoutKernelLoader());
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -865,6 +869,10 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
     this.compiler ??= new BrickCompiler(await compiledCompiler());
     return this.compiler.layoutFrames(pieces);
+  }
+
+  modelTable(staged: StagedModelTable): Promise<Uint32Array> {
+    return this.modelTables.modelTable(staged);
   }
 
   private async alone(
