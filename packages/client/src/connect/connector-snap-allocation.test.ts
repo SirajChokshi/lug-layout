@@ -111,7 +111,12 @@ async function switchHeldBesideACurve(): Promise<Laid> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
+      engine: {
+        layout: { bytes: await engineModuleBytes("layout") },
+        compiler: null,
+        sim: null,
+        plan: null,
+      },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

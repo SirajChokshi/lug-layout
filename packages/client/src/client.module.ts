@@ -396,7 +396,7 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       .toDynamicValue((context) => {
         const modules = context.get(ENGINE_MODULES);
         if (startPlan)
-          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
+          runJudge.prepare(() => ({ port: startPlan(), engine: () => modules.module("plan") }));
         return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_KERNEL_INSTALLER));
       })
       .inSingletonScope();

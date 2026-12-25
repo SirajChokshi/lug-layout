@@ -10,11 +10,17 @@ export interface EngineModuleSources {
   readonly layout: EngineModuleSource;
   readonly compiler: EngineModuleSource;
   readonly sim: EngineModuleSource;
+  readonly plan: EngineModuleSource;
 }
 
 export type EngineModuleName = keyof EngineModuleSources;
 
-export const NO_ENGINE_MODULES: EngineModuleSources = { layout: null, compiler: null, sim: null };
+export const NO_ENGINE_MODULES: EngineModuleSources = {
+  layout: null,
+  compiler: null,
+  sim: null,
+  plan: null,
+};
 
 export interface IEngineModules {
   module(name: EngineModuleName): Promise<WebAssembly.Module | null>;

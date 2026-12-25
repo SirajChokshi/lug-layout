@@ -769,6 +769,7 @@ export {
   type KernelEndRail,
 } from "./layout-kernel.ts";
 export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
+export { PlanKernel, PLAN_MODULE_PROTOCOL } from "./plan-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
   LAID_TRACK_OWNER,

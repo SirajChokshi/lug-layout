@@ -13,6 +13,7 @@ members = [
   "crates/brick-math",
   "crates/brick-outcome",
   "crates/brick-pins",
+  "crates/brick-plan-wasm",
   "crates/brick-plugin",
   "crates/brick-roads",
   "crates/brick-rolling",

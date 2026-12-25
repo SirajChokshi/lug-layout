@@ -82,7 +82,12 @@ it("reads the pins that meet and the track ends that join or miss across a held 
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
+      engine: {
+        layout: { bytes: await engineModuleBytes("layout") },
+        compiler: null,
+        sim: null,
+        plan: null,
+      },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

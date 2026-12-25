@@ -5,6 +5,7 @@ const ENGINE_MODULE_FILES = {
   layout: "brick-layout.wasm",
   compiler: "brick-compile.wasm",
   sim: "brick-sim.wasm",
+  plan: "brick-plan.wasm",
 } as const;
 
 export type EngineModuleName = keyof typeof ENGINE_MODULE_FILES;

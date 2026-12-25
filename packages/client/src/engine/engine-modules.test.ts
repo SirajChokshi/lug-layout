@@ -24,7 +24,7 @@ function sha256(bytes: Uint8Array): string {
 }
 
 async function shippedImports(
-  name: "compiler" | "layout",
+  name: "compiler" | "layout" | "plan",
 ): Promise<WebAssembly.ModuleImportDescriptor[]> {
   return WebAssembly.Module.imports(new WebAssembly.Module(await engineModuleBytes(name)));
 }
@@ -63,19 +63,20 @@ afterEach(() => {
 });
 
 describe("engine modules from the sources a composition root passes", () => {
-  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, and brr.pause, whether a walk should pause, for the layout module", async () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, brr.pause, whether a walk should pause, for the layout module, and nothing for the plan module", async () => {
     expect(await shippedImports("compiler")).toEqual([
       { module: "brr", name: "now", kind: "function" },
     ]);
     expect(await shippedImports("layout")).toEqual([
       { module: "brr", name: "pause", kind: "function" },
     ]);
+    expect(await shippedImports("plan")).toEqual([]);
   });
 
   it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
     const bytes = await engineModuleBytes("layout");
     const url = `data:application/wasm;base64,${Buffer.from(bytes).toString("base64")}`;
-    const modules = engineModules({ layout: { url }, compiler: null, sim: null });
+    const modules = engineModules({ layout: { url }, compiler: null, sim: null, plan: null });
     const layout = await modules.module("layout");
     expect(layout).toBeInstanceOf(WebAssembly.Module);
     expect(WebAssembly.Module.exports(layout as WebAssembly.Module)).toContainEqual({
@@ -89,7 +90,7 @@ describe("engine modules from the sources a composition root passes", () => {
   it("names a module by the SHA-256 of the bytes it compiled, so a rebuild served at the same url gets another name", async () => {
     const built = await engineModuleBytes("layout");
     const rebuilt = await engineModuleBytes("compiler");
-    const served = { layout: { url: LAYOUT_URL }, compiler: null, sim: null };
+    const served = { layout: { url: LAYOUT_URL }, compiler: null, sim: null, plan: null };
 
     answering([built]);
     const first = await engineModules(served).digest("layout");
@@ -98,7 +99,7 @@ describe("engine modules from the sources a composition root passes", () => {
 
     expect([first, second]).toEqual([sha256(built), sha256(rebuilt)]);
     expect(
-      await engineModules({ layout: null, compiler: null, sim: null }).digest("layout"),
+      await engineModules({ layout: null, compiler: null, sim: null, plan: null }).digest("layout"),
     ).toBeNull();
   });
 
@@ -109,7 +110,12 @@ describe("engine modules from the sources a composition root passes", () => {
       HTTP_UNAVAILABLE,
       await engineModuleBytes("layout"),
     ]);
-    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null, sim: null });
+    const modules = engineModules({
+      layout: { url: LAYOUT_URL },
+      compiler: null,
+      sim: null,
+      plan: null,
+    });
 
     const loading = modules.module("layout");
     await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
@@ -121,7 +127,12 @@ describe("engine modules from the sources a composition root passes", () => {
   it("fails a module download that hears nothing for 55 s, naming the file", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     answering(["silence"]);
-    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null, sim: null });
+    const modules = engineModules({
+      layout: { url: LAYOUT_URL },
+      compiler: null,
+      sim: null,
+      plan: null,
+    });
 
     const stalled = modules.module("layout");
     stalled.catch(() => undefined);
@@ -145,6 +156,7 @@ describe("engine modules from the sources a composition root passes", () => {
         layout: { url: LAYOUT_URL },
         compiler: null,
         sim: null,
+        plan: null,
       }).module("layout");
       const settled = loading.then(
         () => null,
@@ -162,7 +174,12 @@ describe("engine modules from the sources a composition root passes", () => {
 
   it("forgets a module that failed, so the next request downloads it afresh", async () => {
     const network = answering([HTTP_NOT_FOUND, await engineModuleBytes("layout")]);
-    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null, sim: null });
+    const modules = engineModules({
+      layout: { url: LAYOUT_URL },
+      compiler: null,
+      sim: null,
+      plan: null,
+    });
 
     await expect(modules.module("layout")).rejects.toThrow(
       `the layout module at ${LAYOUT_URL} answered 404`,

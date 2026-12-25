@@ -172,6 +172,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-plan-wasm"
+version = "0.1.0"
+dependencies = [
+ "brick-track",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
 

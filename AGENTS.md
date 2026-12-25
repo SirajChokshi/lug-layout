@@ -38,6 +38,7 @@ crates/                 brick-compile (lib), brick-compile-cli
                         brick-compile-wasm: the compiler module (wasm32-unknown-unknown) and its framed request and reply exports
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
+                        brick-plan-wasm: the plan module (wasm32-unknown-unknown), which judges run frames for the plan worker through `packages/domain/src/plan-kernel.ts`
                         brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` and `@brr/math` read
                         brick-geom (lib): plane geometry on exact numbers: bearings and arcs around a circle, homogeneous points, clipping triangles to boxes
                         brick-connect (lib): the connector model (LDCad SNAP shapes, faces) and its one exact mating rule; its `constants.json` holds the connector codes `@brr/schema` reads

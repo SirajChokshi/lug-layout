@@ -1,4 +1,4 @@
-import { LAYOUT_IMPORTS, LayoutKernel, layoutExportsFrom } from "@brr/domain";
+import { PlanKernel } from "@brr/domain";
 import {
   PLAN_PROTOCOL,
   RpcEndpoint,
@@ -9,16 +9,16 @@ import {
 
 export function servePlan(port: RpcPort): void {
   const endpoint = new RpcEndpoint<PlanWorkerReply, PlanWorkerRequest>(port, PLAN_PROTOCOL);
-  let kernel: Promise<LayoutKernel> | null = null;
+  let kernel: Promise<PlanKernel> | null = null;
   endpoint.listen((message, id) => {
     switch (message.kind) {
-      case "layout":
-        kernel = WebAssembly.instantiate(message.module, LAYOUT_IMPORTS).then(
-          (instance) => new LayoutKernel(layoutExportsFrom(instance.exports)),
+      case "engine":
+        kernel = WebAssembly.instantiate(message.module).then(
+          (instance) => new PlanKernel(instance.exports),
         );
         return;
       case "judge":
-        (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
+        (kernel ?? Promise.reject(new Error("the plan worker has no plan module")))
           .then((loaded) => {
             const output = loaded.runFrame(message.input);
             endpoint.reply(id, { kind: "judged", output }, [output.buffer]);

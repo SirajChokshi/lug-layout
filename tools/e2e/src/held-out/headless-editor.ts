@@ -562,7 +562,12 @@ export async function startHeadlessEditor(
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
       startPlanWorker: inProcessPlanWorker,
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
+      engine: {
+        layout: { bytes: await engineModuleBytes("layout") },
+        compiler: null,
+        sim: null,
+        plan: null,
+      },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));
