@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 67;
+pub const PROTOCOL: u32 = 68;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -838,7 +838,8 @@ pub(crate) mod tests {
     #[cfg(feature = "track")]
     use crate::track::{
         Begin, BAD_TRACK_STAGING, CLOSURE_BLOCKED, CLOSURE_EXACT, ENDS_FLOATS, ENTRY_FLOATS,
-        FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS, NO_RUN, ODD_OUTLINE,
+        FRAME_FLOATS, FRAME_NOT_IN_KIT, INSERTIONS_PREPARE, INSERTIONS_STRAIGHT, KIT_HEADER_FLOATS,
+        NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::REACH_SIXTEENTHS;
@@ -2283,6 +2284,65 @@ pub(crate) mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    #[cfg(feature = "track")]
+    fn insertion_pose(words: &mut Vec<u32>, x: i64, heading: u32) {
+        for coefficient in [x, 0, 0, 0, 0, 0, 0, 0] {
+            let bits = coefficient.cast_unsigned();
+            words.extend([(bits & 0xffff_ffff) as u32, (bits >> 32) as u32]);
+        }
+        words.push(heading);
+    }
+
+    #[cfg(feature = "track")]
+    fn two_joined_straights(far_partner: u32) -> Vec<u32> {
+        let west = HEADINGS as u32 / 2;
+        let mut words = vec![2];
+        for (k, partners) in [[u32::MAX, 2], [1, far_partner]].into_iter().enumerate() {
+            let near = 16 * k as i64;
+            words.extend([0, 0, 0]);
+            insertion_pose(&mut words, near, 0);
+            words.push(2);
+            insertion_pose(&mut words, near, west);
+            words.push(partners[0]);
+            insertion_pose(&mut words, near + 16, 0);
+            words.push(partners[1]);
+        }
+        words
+    }
+
+    #[cfg(feature = "track")]
+    #[test]
+    fn refuses_an_insertion_layout_joined_past_its_ends_and_measures_the_straight_through_a_prepared_run(
+    ) {
+        let mut state = State::new(None);
+        let stage = |state: &mut State, words: &[u32]| {
+            state.words(words.len());
+            state.words[..words.len()].copy_from_slice(words);
+            words.len()
+        };
+        let past = two_joined_straights(4);
+        let length = stage(&mut state, &past);
+        assert_eq!(
+            state.track_insertions(INSERTIONS_PREPARE, 0, 0, length),
+            BAD_TRACK_STAGING
+        );
+        assert_eq!(
+            state.track_insertions(INSERTIONS_STRAIGHT, 0, 2, 0),
+            BAD_TRACK_STAGING
+        );
+        let joined = two_joined_straights(u32::MAX);
+        let length = stage(&mut state, &joined);
+        assert_eq!(state.track_insertions(INSERTIONS_PREPARE, 0, 0, length), 0);
+        assert_eq!(state.track_insertions(INSERTIONS_STRAIGHT, 1, 2, 0), 0);
+        let studs = (f64::from(32_u32)).to_bits();
+        assert_eq!(
+            state.out,
+            [4, 1, (studs & 0xffff_ffff) as u32, (studs >> 32) as u32]
+        );
+        assert_eq!(state.track_insertions(INSERTIONS_STRAIGHT, 1, 0, 0), 0);
+        assert_eq!(state.out[1], 0);
     }
 
     #[cfg(feature = "track")]
