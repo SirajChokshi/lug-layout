@@ -26219,6 +26219,42 @@ it("moves what stands on a dragged table alone with it as one undo step, leaves 
   });
 }, 120_000);
 
+function tableDragger(editor: IEditor, backend: AimedBackend, plans: IPlanService, planId: string) {
+  return (by: number, z: number): void => {
+    const [table] = plans.regionView(planId).tables;
+    const from = ((table?.surface.minX ?? 0) + (table?.surface.maxX ?? 0)) / 2;
+    editor.setTableTool(true);
+    backend.aim(from, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(from + by, z);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+}
+
+it("drops the selection an undo made when the table is dragged again with what stands on it, so turning, deleting and locking a layer afterwards never reach for models that have moved", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const drag = tableDragger(editor, backend, plans, planId);
+  drag(640, 960);
+  editor.undo(0);
+  const afterUndo = editor.snapshot().selection?.members.length;
+  drag(640, 960);
+  editor.setTableTool(false);
+  const afterDrag = editor.snapshot().selection;
+  editor.rotate(0);
+  editor.deleteSelection(0);
+  container.get(LAYER_SERVICE).setLocked(BASE_LAYER_ID, true);
+
+  expect({ afterUndo, afterDrag }).toEqual({ afterUndo: 1, afterDrag: null });
+  expect(layoutState(editor).poses).toEqual([`${BASEPLATE} 960 320 0 0`]);
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);

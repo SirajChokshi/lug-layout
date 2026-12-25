@@ -12462,6 +12462,7 @@ export class Editor implements IEditor, IEditedWorld {
       changes: layoutChanges(applied, this.subjectNames),
       reasons,
     });
+    this.select([]);
   }
 
   private readonly moveTable: TableMove = (planId, tableId, from, to) => {
