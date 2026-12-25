@@ -1,7 +1,13 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
 import type { GraphicsApi } from "@brr/render";
-import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type FileChooser,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
@@ -330,6 +336,21 @@ export async function startEmpty(page: Page): Promise<void> {
   if ((await welcome.count()) === 0) return;
   await welcome.locator('[data-action="start-empty"]').click();
   await expect(welcome).toHaveCount(0);
+}
+
+async function fileChooserInterceptionStarted(page: Page): Promise<void> {
+  await page.evaluate(() => undefined);
+}
+
+export async function fileChooserOpenedBy(
+  page: Page,
+  open: () => Promise<unknown>,
+): Promise<FileChooser> {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    fileChooserInterceptionStarted(page).then(open),
+  ]);
+  return chooser;
 }
 
 export async function chooseFromFileMenu(page: Page, action: string): Promise<void> {

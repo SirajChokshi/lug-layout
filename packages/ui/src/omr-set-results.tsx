@@ -113,8 +113,6 @@ export function OmrSetRow({
       data-omr-set={set.number}
       data-modelled={main !== undefined}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       {main ? (
         <button
