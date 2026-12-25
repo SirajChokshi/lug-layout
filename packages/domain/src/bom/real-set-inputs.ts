@@ -1,5 +1,6 @@
 import type { RealSetInputsFile, RealSetMatch } from "@brr/schema/bundle";
 import type { Crosswalk } from "./catalog-ids.ts";
+import type { OwnedEquivalents } from "./owned-parts.ts";
 import {
   setMatch,
   type AssemblyComponent,
@@ -8,7 +9,7 @@ import {
   type SetInventoryCount,
 } from "./set-match.ts";
 
-export class RealSetInputs {
+export class RealSetInputs implements OwnedEquivalents {
   private readonly partIndex: ReadonlyMap<string, number>;
   private readonly setIndex: ReadonlyMap<string, number>;
   private readonly lineStarts: ReadonlyArray<number>;
@@ -35,11 +36,7 @@ export class RealSetInputs {
       inventory: this.inventory(set),
       lines,
       crosswalk: this.crosswalk,
-      familyOf: (part) => {
-        const index = this.partIndex.get(part);
-        const family = index === undefined ? undefined : this.file.parts.family[index];
-        return family === undefined ? part : this.partName(family);
-      },
+      familyOf: (part) => this.rootOf(part, this.file.parts.family),
       ldrawOf: (part) => {
         const index = this.partIndex.get(part);
         return index === undefined ? null : (this.file.parts.ldraw[index] ?? null);
@@ -48,8 +45,22 @@ export class RealSetInputs {
         const index = this.partIndex.get(part);
         return index === undefined ? null : (this.file.parts.category[index] ?? null);
       },
-      compositionOf: (part) => this.compositions.get(part),
+      compositionOf: (part) => this.compositionOf(part),
     });
+  }
+
+  mouldOf(part: string): string {
+    return this.rootOf(part, this.file.parts.mould);
+  }
+
+  compositionOf(part: string): ReadonlyArray<AssemblyComponent> | undefined {
+    return this.compositions.get(part);
+  }
+
+  private rootOf(part: string, roots: ReadonlyArray<number>): string {
+    const index = this.partIndex.get(part);
+    const root = index === undefined ? undefined : roots[index];
+    return root === undefined ? part : this.partName(root);
   }
 
   private inventory(set: string): SetInventory | null {
