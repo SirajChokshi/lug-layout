@@ -218,6 +218,7 @@ export interface IRailYard {
   conflictedSwitches(): ReadonlyArray<PlacedModel>;
   watchGear(changed: () => void): void;
   remove(handle: ConsistHandle): void;
+  arrange(order: ReadonlyArray<ConsistHandle>): void;
   clear(): void;
   pick(ray: Float64Array, out: RailPick): boolean;
   box(handle: ConsistHandle): WorldBox | null;
@@ -1012,6 +1013,12 @@ export class RailYard implements IRailYard {
     this.parked.splice(index, 1);
     this.changes++;
     this.registerGear();
+  }
+
+  arrange(order: ReadonlyArray<ConsistHandle>): void {
+    const places = new Map(order.map((handle, place) => [handle, place]));
+    const placeOf = ({ handle }: Parked) => places.get(handle) ?? order.length;
+    this.parked.sort((a, b) => placeOf(a) - placeOf(b));
   }
 
   clear(): void {
