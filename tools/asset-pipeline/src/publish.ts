@@ -19,6 +19,7 @@ import {
   LibraryFilesFile,
   ShadowLibraryPin,
   LibraryPartsFile,
+  type MeshPackRef,
   ModelFile,
   OmrSetsFile,
   RealSetInputsFile,
@@ -37,6 +38,7 @@ import { constants as zlib, gzipSync } from "node:zlib";
 import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
+import { meshPacks } from "./mesh-packs.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
 
 export const MANIFEST_FILE = "manifest.json";
@@ -320,6 +322,50 @@ function rollingDiagnosticsIssues(
   return issues;
 }
 
+async function publishMeshPacks(
+  directory: string,
+  manifest: v.InferOutput<typeof CompiledIndex>,
+  partTable: PartTableFile,
+  renamed: ReadonlyMap<string, string>,
+  publish: (file: string) => Promise<Buffer>,
+): Promise<ReadonlyArray<MeshPackRef>> {
+  const partFiles = new Map(partTable.parts.map(({ id, file }) => [id, file]));
+  const partFile = (id: string): string => {
+    const file = partFiles.get(id);
+    if (file === undefined) throw new Error(`${id} has no mesh in the part table`);
+    return publishedName(renamed, file);
+  };
+  const models = await Promise.all(
+    manifest.models.map(async ({ name, file }) => {
+      const path = join(directory, publishedName(renamed, file));
+      const { parts } = decodedOrThrow(
+        decode(ModelFile, JSON.parse(await readFile(path, "utf8"))),
+        file,
+      );
+      return { name: `model-${name}`, files: [...new Set(parts.map(partFile))] };
+    }),
+  );
+  const packs = await meshPacks({
+    catalog: manifest.catalogParts.map(({ id }) => ({
+      name: `part-${id.replaceAll(/[^\w.-]/gu, "_")}`,
+      files: [partFile(id)],
+    })),
+    models,
+    read: (file) => readFile(join(directory, file)),
+  });
+  const refs: MeshPackRef[] = [];
+  for (const { name, bytes, meshes, atStart } of packs) {
+    await writeFile(join(directory, name), bytes);
+    await publish(name);
+    refs.push({
+      file: publishedName(renamed, name),
+      meshes: [...meshes],
+      ...(atStart ? { atStart } : {}),
+    });
+  }
+  return refs;
+}
+
 export async function publishBundle(
   directory: string,
   inputs: v.InferInput<typeof BundleIndex>["inputs"],
@@ -432,6 +478,7 @@ export async function publishBundle(
     gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
   );
   await publish(CATALOG_PACK_FILE);
+  const meshPackRefs = await publishMeshPacks(directory, manifest, partTable, renamed, publish);
   const publishConnectorPackage = async (pkg: ConnectorPackage, file: string) => {
     const { raw: rawIndex, value: index } = await readJson(ConnectorIndexFile, file);
     const records = new Map<string, v.InferOutput<typeof ConnectorRecordFile>>();
@@ -482,7 +529,7 @@ export async function publishBundle(
     connectors: connectors.pack,
   };
   const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
-  const body = { ...addressed, connectorPacks, catalogPack, inputs };
+  const body = { ...addressed, connectorPacks, catalogPack, meshPacks: meshPackRefs, inputs };
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);

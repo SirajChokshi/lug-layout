@@ -1,0 +1,14 @@
+name: Rust tools
+description: Sets up the Rust toolchain with clippy, rustfmt and both WebAssembly targets, and restores main's Rust cache.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.100.0
+        components: clippy, rustfmt
+        targets: wasm32-wasip1, wasm32-unknown-unknown
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: verify
+        save-if: "false"

@@ -80,6 +80,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "crosswalk",
       "connectorPacks",
       "catalogPack",
+      "meshPacks",
       "partTable",
       "creditTable",
       "thumbnails",
