@@ -18590,6 +18590,55 @@ it("cancels every import running or waiting when Cancel is pressed: the second o
   }).toEqual({ cancelled: true, offered: [0, 0], imported: [] });
 }, 120_000);
 
+it.each([
+  {
+    kind: "an LDraw layout",
+    start: (editor: IEditor) =>
+      editor.importLayoutFile({
+        name: "my-hut-layout.ldr",
+        bytes: new TextEncoder().encode(MY_HUT_LAYOUT),
+      }),
+  },
+  {
+    kind: "a BlueBrick map",
+    start: async (editor: IEditor) =>
+      editor.openBlueBrickFile(await blueBrickMap("club-square.bbm")),
+  },
+])(
+  "stops $kind when Cancel is pressed while a part it uses stalls, places and holds nothing of it, and says it was cancelled",
+  async ({ start }) => {
+    let asked = false;
+    const { editor, container } = await startImportingEditor(undefined, [], async (url) => {
+      asked ||= url.endsWith("/3001.dat");
+      return signalBoxStalls(url);
+    });
+
+    const importing = start(editor);
+    await vi.waitFor(() => expect(asked).toBe(true), { timeout: 60_000 });
+    const cancelled = editor.cancelImport();
+    const landed = cancelled ? await importing : null;
+
+    expect({
+      cancelled,
+      landed,
+      status: editor.snapshot().modelImport?.status ?? null,
+      placements: editor.snapshot().placements,
+      laid: editor.dump().laidTrack,
+      holding: editor.snapshot().gesture,
+      said: saidLast(container.get(OUTCOMES))?.detail,
+    }).toEqual({
+      cancelled: true,
+      landed: false,
+      status: null,
+      placements: 0,
+      laid: [],
+      holding: null,
+      said: "you cancelled the import",
+    });
+  },
+  120_000,
+);
+
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
   let serving = false;
   const mirror: FetchFunction = async (url) => {
@@ -46674,6 +46723,38 @@ describe("BlueBrick maps", () => {
     expect(notices.notices().map((notice) => notice.text)).toContain(
       '"club-square.bbm" opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).',
     );
+  }, 240_000);
+
+  it("places nothing of a map in another world a builder opens while the map's parts are still loading, and says to import it again", async () => {
+    const { editor } = await startImportingEditor();
+    await editor.newWorld("Club show");
+    const show = editor.snapshot().world?.id ?? "";
+    const map = await blueBrickMap("club-square.bbm");
+    let switching: Promise<boolean> | null = null;
+    editor.subscribe(() => {
+      if (editor.snapshot().world?.name === "club-square") switching ??= editor.openWorld(show);
+    });
+
+    const opened = await editor.openBlueBrickFile(map);
+    await switching;
+
+    expect({
+      opened,
+      world: editor.snapshot().world?.name,
+      placed: posesOf(editor),
+      laid: editor.dump().laidTrack,
+      notice: editor.snapshot().modelImport,
+    }).toMatchObject({
+      opened: false,
+      world: "Club show",
+      placed: [],
+      laid: [],
+      notice: {
+        file: map.name,
+        status: "refused",
+        reason: expect.stringContaining("import it again"),
+      },
+    });
   }, 240_000);
 
   it("attach a ruler end drawn on a part to that part, so it follows the part once the map is open", async () => {
