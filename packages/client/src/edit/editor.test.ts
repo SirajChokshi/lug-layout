@@ -16374,6 +16374,7 @@ function importReport(
     parts: [],
     inlineParts: [],
     looseGeometry: [],
+    damagedLines: [],
     fileColors: [],
     unknownColors: [],
     directColors: [],

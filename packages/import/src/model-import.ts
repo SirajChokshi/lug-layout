@@ -231,6 +231,7 @@ export interface ImportReport {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly damagedLines: ReadonlyArray<number>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
@@ -1838,6 +1839,7 @@ function assemble(
         parts,
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
+        damagedLines: read.damagedLines,
         fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
