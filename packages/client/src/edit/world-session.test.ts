@@ -5351,7 +5351,9 @@ describe("files of a user's own models", () => {
 
       edited.inUse.push(shed.sha256);
       session.placementsEdited(edited.place(0));
-      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+      await vi.waitFor(() =>
+        expect(session.view().world).toMatchObject({ save: "failed", placements: 1 }),
+      );
 
       expect({
         stored: await repository.importedFile(shed.sha256),
@@ -5679,5 +5681,77 @@ describe("saving", () => {
 
     const stored = await repository.read(id);
     expect(stored.ok && worldNotes(stored.value.notes)).toMatchObject([{ text: "Station" }]);
+  });
+
+  it("never says a world is saved while a model file it places can't be stored, whatever else is saved or checked, and says so once the file is stored", async () => {
+    const disk = { full: true };
+    const edited = new ModelYard();
+    const { session, repository, container } = await sessionOnIndexedDb({
+      edited,
+      storage: (stored) => worldWritesOnFullDisk(stored, disk, ["putImportedFiles"]),
+    });
+    const outcomes = container.get(OUTCOMES);
+    const hut = await contentSha256(MY_SIGNAL_HUT.bytes);
+    await session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const shown = new Set<string | undefined>();
+    const stopWatching = session.subscribe(() => shown.add(session.view().world?.save));
+    const placed = async (column: number) => {
+      session.placementsEdited(edited.place(column));
+      await vi.waitFor(() => expect(session.view().world?.placements).toBe(column + 1));
+      return { unsaved: session.view().unsavedEdits, said: latestSaid(outcomes)?.status };
+    };
+
+    edited.inUse.push(hut);
+    const first = await placed(0);
+    await session.keepStoredWorld();
+    const afterCheck = await placed(1);
+    stopWatching();
+    expect({ first, afterCheck, shown: [...shown] }).toEqual({
+      first: { unsaved: true, said: "refused" },
+      afterCheck: { unsaved: true, said: "refused" },
+      shown: ["saving", "failed"],
+    });
+
+    disk.full = false;
+    await placed(2);
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    expect({
+      file: (await repository.importedFile(hut))?.name,
+      save: session.view().world?.save,
+      told: session.view().fileError,
+      said: latestSaid(outcomes)?.headline,
+    }).toEqual({
+      file: MY_SIGNAL_HUT.name,
+      save: "saved",
+      told: null,
+      said: 'Saved "World 1" in this browser',
+    });
+  });
+
+  it("says a world is saved again once a check that couldn't confirm its stored copy finds it whole", async () => {
+    const { session, edited, repository } = await sessionOnIndexedDb({ storage: watchingNothing });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    vi.spyOn(repository, "checkStored").mockRejectedValueOnce(
+      new DOMException("The database couldn't be opened.", "UnknownError"),
+    );
+    const shown = () => {
+      const { world, unsavedEdits, fileError } = session.view();
+      return { save: world?.save, unsavedEdits, told: fileError };
+    };
+
+    await session.keepStoredWorld();
+    const unconfirmed = shown();
+    await session.keepStoredWorld();
+
+    expect({ unconfirmed, confirmed: shown() }).toEqual({
+      unconfirmed: {
+        save: "failed",
+        unsavedEdits: true,
+        told: expect.stringContaining("can't say whether World 1 is still saved here"),
+      },
+      confirmed: { save: "saved", unsavedEdits: false, told: null },
+    });
   });
 });

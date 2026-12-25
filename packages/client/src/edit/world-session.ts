@@ -1239,6 +1239,7 @@ export class WorldSession implements IWorldSession {
   private saveFailed = false;
   private lastSaveError: string | null = null;
   private copyLost = false;
+  private copyLostText: string | null = null;
   private unstoredModels: ReadonlyArray<string> = [];
   private readonly exportedModels = new Map<string, Set<string>>();
   private unwatchStoredCopy: () => void = NOT_WATCHING;
@@ -1709,21 +1710,25 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  private async storeUsedFiles(): Promise<void> {
-    if (this.unstoredFiles.size === 0) return;
+  private async storeUsedFiles(): Promise<ReadonlyArray<string>> {
+    if (this.unstoredFiles.size === 0) return [];
     const used = [...new Set([...this.keptModels, ...this.editedWorld().placedImports()])];
     const files = used.flatMap((sha256) =>
       this.unstoredFiles.has(sha256) ? (this.importedFiles.get(sha256) ?? []) : [],
     );
-    if (files.length === 0) return;
+    if (files.length === 0) return [];
     const unreported = files.filter(({ sha256 }) => !this.refusedStorage.has(sha256));
     try {
       await this.storeModelFiles(files);
+      return [];
     } catch (error) {
-      if (unreported.length === 0) return;
-      const names = unreported.map(({ name }) => name).join(", ");
-      this.warnWhileOpen(importedFileStoreFailure(names, error));
-      for (const { sha256 } of files) this.refusedStorage.add(sha256);
+      if (unreported.length > 0) {
+        const names = unreported.map(({ name }) => name).join(", ");
+        this.warnWhileOpen(importedFileStoreFailure(names, error));
+      }
+      const unstored = files.map(({ sha256 }) => sha256);
+      for (const sha256 of unstored) this.refusedStorage.add(sha256);
+      return unstored;
     }
   }
 
@@ -1780,9 +1785,10 @@ export class WorldSession implements IWorldSession {
     let landed: "stored" | "restored" | null = null;
     let versionsGone = false;
     let restoredNote: string | null = null;
+    let unstored: ReadonlyArray<string> = [];
     this.worldSavesInFlight += 1;
     try {
-      await this.storeUsedFiles();
+      unstored = await this.storeUsedFiles();
       let restored = false;
       const { id } = current;
       const worldChange = {
@@ -1813,9 +1819,10 @@ export class WorldSession implements IWorldSession {
         this.saves.announce(current.id);
       }
       this.current = { ...current, pinnedBundleVersion: this.bundleVersion };
-      const unsaved = this.unsavedContent() || this.cameraDirty;
+      if (restored) this.copyLost = false;
+      else if (this.placesAny(unstored)) this.copyLacksModels(unstored);
       this.setWorldView(this.current, {
-        save: unsaved ? "saving" : this.unstoredSheetSets === null ? "saved" : "failed",
+        save: this.settledSave(),
         placements: summary.placements,
         track: summary.track,
         shards: summary.shards,
@@ -1823,12 +1830,10 @@ export class WorldSession implements IWorldSession {
       restoredNote = restored ? this.restoredText(current.name, versionsGone) : null;
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
-        ...(this.saveFailed ? { fileError: null } : {}),
+        ...(this.saveFailed && !this.copyLost ? { fileError: null } : {}),
         ...(restoredNote === null ? {} : { fileError: restoredNote }),
       });
-      if (restored) this.copyLost = false;
-      this.saveFailed = false;
-      this.lastSaveError = null;
+      this.clearSaveFailure();
       this.syncUnsaved();
       landed = restored ? "restored" : "stored";
     } catch (error) {
@@ -1853,7 +1858,32 @@ export class WorldSession implements IWorldSession {
     }
     if (landed === "restored" && restoredNote !== null) {
       this.reportRestored(current.name, restoredNote);
-    } else if (landed === "stored") this.reportSavedOnceStored();
+    } else if (landed === "stored") {
+      if (this.copyLost && unstored.length === 0) await this.keepStoredCopy();
+      this.reportSavedOnceStored();
+    }
+  }
+
+  private placesAny(files: ReadonlyArray<string>): boolean {
+    if (files.length === 0) return false;
+    const placed = new Set(this.editedWorld().placedImports());
+    return files.some((sha256) => placed.has(sha256));
+  }
+
+  private copyLacksModels(unstored: ReadonlyArray<string>): void {
+    this.copyLost = true;
+    this.unstoredModels = unstored;
+    this.savePending = true;
+  }
+
+  private settledSave(): SaveState {
+    if (this.unsavedContent() || this.cameraDirty) return "saving";
+    return this.copyLost || this.unstoredSheetSets !== null ? "failed" : "saved";
+  }
+
+  private clearSaveFailure(): void {
+    this.saveFailed = false;
+    this.lastSaveError = null;
   }
 
   private syncUnsaved(): void {
@@ -1880,6 +1910,7 @@ export class WorldSession implements IWorldSession {
   private allStored(): boolean {
     return (
       !this.saveFailed &&
+      !this.copyLost &&
       this.worldSavesInFlight === 0 &&
       !this.unsavedContent() &&
       this.unstoredSheetSets === null &&
@@ -2005,8 +2036,7 @@ export class WorldSession implements IWorldSession {
       const missing = check.missingImports.filter((sha256) => this.heldFile(sha256) !== undefined);
       if (!cleared && missing.length === 0) {
         this.watchStoredCopy();
-        this.copyLost = false;
-        this.syncUnsaved();
+        this.copyFound(current);
         return null;
       }
       failureText = cleared ? unrestoredWorldText : unstoredModelsText;
@@ -2031,13 +2061,9 @@ export class WorldSession implements IWorldSession {
       this.watchStoredCopy();
       this.copyLost = false;
       const note = this.restoredText(current.name, versionsGone);
+      if (!this.unsavedContent()) this.clearSaveFailure();
       this.setWorldView(current, {
-        save:
-          this.unsavedContent() || this.cameraDirty
-            ? "saving"
-            : this.unstoredSheetSets === null
-              ? "saved"
-              : "failed",
+        save: this.settledSave(),
         ...(summary === null
           ? {}
           : { placements: summary.placements, track: summary.track, shards: summary.shards }),
@@ -2055,11 +2081,24 @@ export class WorldSession implements IWorldSession {
       this.syncUnsaved();
       this.setWorldView(current, { save: "failed" });
       const fileError = failureText(current.name, error);
+      this.copyLostText = fileError;
       this.update({ fileError });
       this.reportSavePending(saveRefusal(error, fileError));
       this.watchStoredCopy();
       return null;
     }
+  }
+
+  private copyFound(current: OpenWorld): void {
+    const settles = this.copyLost && !this.unsavedContent();
+    this.copyLost = false;
+    if (this.state.fileError === this.copyLostText) this.update({ fileError: null });
+    if (settles) {
+      this.clearSaveFailure();
+      this.setWorldView(current, { save: this.settledSave() });
+      this.reportSavedOnceStored();
+    }
+    this.syncUnsaved();
   }
 
   private heldFile(sha256: string): StoredImport | undefined {
@@ -2555,7 +2594,7 @@ export class WorldSession implements IWorldSession {
       this.update({ fileError: unstored.fileErrorOnceStored });
     }
     if (this.current && !this.saveFailed && this.state.world?.save === "failed") {
-      this.setWorldView(this.current, { save: this.unsavedContent() ? "saving" : "saved" });
+      this.setWorldView(this.current, { save: this.settledSave() });
     }
   }
 
