@@ -554,6 +554,7 @@ import {
   type PlacedModel,
   type RebuildReport,
   type StudTotals,
+  type LevelHold,
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { crossingRampPreview, rampPreviewTicks } from "./crossing-ramp-preview.ts";
@@ -689,6 +690,7 @@ import {
   NOTE_EDIT_SESSION,
   OUTCOMES,
   PLAN_SERVICE,
+  PLAN_TRACK_HEIGHTS,
   TABLE_GROUND,
   VIEW_PREFERENCES_STORE,
 } from "../tokens.ts";
@@ -721,6 +723,7 @@ import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IPlanTrackHeights, PlanLevelView } from "./plan-track-heights.ts";
 import type { IBuilderColours } from "../contributors/builder-colours.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
@@ -3597,6 +3600,16 @@ function heldLayoutOutcome(
   return settleOutcome([held, ...skipped], omitted, "refused");
 }
 
+interface RaisedChoice {
+  readonly view: PlanLevelView;
+  readonly plates: number;
+  readonly refusal: Reason;
+}
+
+function nothingOnLevel(level: string): string {
+  return `Nothing on ${level} under the pointer`;
+}
+
 function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
@@ -5012,6 +5025,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(TRACK_PATH_SELECTION) private readonly trackPaths: ITrackPathSelection,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
+    @inject(PLAN_TRACK_HEIGHTS) private readonly levels: IPlanTrackHeights,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(VIEW_PREFERENCES_STORE) private readonly viewPreferences: IViewPreferencesStore,
@@ -5036,6 +5050,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack, null, modelTables.prebuilt);
+    this.levels.modelLevelsFrom(() => this.raisedModelLevels());
+    this.levels.onChosen(() => this.levelChosen());
     this.placed.listen(this.kernelRoads);
     builderColours.follow({
       modelsVersion: () => this.placed.version,
@@ -5319,17 +5335,65 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  private readonly holdsLevel: LevelHold = (bottomLdu) => this.levels.holds(bottomLdu);
+  private readonly levelOwners: number[] = [];
+  private aimedOnLevel = false;
+  private raisedLevel: RaisedChoice | null = null;
+  private tableLevel: RaisedChoice | null = null;
+  private levelVersion = -1;
+  private levelOrigins: ReadonlyArray<number> = [];
+
+  private raisedFloorLdu(): number {
+    const chosen = this.levels.levels()?.chosen ?? null;
+    return chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
+  }
+
+  private levelHold(): LevelHold | null {
+    return this.levels.levels()?.chosen == null ? null : this.holdsLevel;
+  }
+
+  private raisedModelLevels(): ReadonlyArray<number> {
+    const version = this.placed.version;
+    if (version === this.levelVersion) return this.levelOrigins;
+    this.levelVersion = version;
+    const origins = new Set<number>();
+    for (const model of this.placed.models()) {
+      if (model.handle.yPlates > 0) origins.add(model.handle.yPlates);
+    }
+    this.levelOrigins = [...origins].toSorted((a, b) => a - b);
+    return this.levelOrigins;
+  }
+
+  private levelChosen(): void {
+    this.hoverStale = true;
+    if (this.levelHold() !== null) {
+      for (const model of this.placed.models()) this.requestMeshes(model.placeable);
+    }
+    const kept = this.selection.members.filter((member) => this.selectable(member));
+    if (kept.length !== this.selection.members.length) this.select(kept);
+    else this.showHoverPick();
+    this.update({ labels: this.labelsOf(this.state) });
+  }
+
+  private trainOnLevel(handle: ConsistHandle): boolean {
+    const holds = this.levelHold();
+    if (holds === null) return true;
+    const box = this.railYard.box(handle);
+    return box === null || holds(box.minY);
+  }
+
   private nearestSurface(ray: Float64Array): number {
     const layers = this.layers.table();
     const models = this.placed.models();
+    const holds = this.levelHold();
     let nearest = Number.POSITIVE_INFINITY;
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       if (!model || layers.isHidden(model.handle.layer)) continue;
-      nearest = Math.min(nearest, model.rayHit(ray));
+      nearest = Math.min(nearest, model.rayHit(ray, holds));
     }
-    if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
-    if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit)) {
+    if (this.railYard.pick(ray, this.trainHit, holds)) nearest = Math.min(nearest, this.trainHit.t);
+    if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit, holds)) {
       nearest = Math.min(nearest, this.pieceHit.distance);
     }
     return Math.min(nearest, this.ground.topHit(ray));
@@ -9575,10 +9639,11 @@ export class Editor implements IEditor, IEditedWorld {
   private measurePartUnderCursor(count: number): void {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
+    const holds = this.levelHold();
     for (let k = 0; k < count; k++) {
       const placed = this.framePlaced[k];
       if (!placed) continue;
-      placed.rayHitRange(this.ray, this.boxHit);
+      placed.rayHitRange(this.ray, this.boxHit, holds);
       const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
       if (boxEntry < entry) {
         entry = boxEntry;
@@ -9590,8 +9655,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private connectorsNearRay(reachLdu: number): number {
     let count = 0;
+    const holds = this.levelHold();
+    const floorLdu = this.raisedFloorLdu();
     for (const model of this.placed.models()) {
       if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
+      if (holds !== null && !model.onLevel(holds) && !model.supports(floorLdu)) continue;
       const connected = this.connected.get(model.placeable.id);
       const handle = model.handle;
       if (!connected || !handle.live) continue;
@@ -9614,11 +9682,27 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
+    const holds = this.levelHold();
+    const target = this.framePlaced[placed];
+    if (
+      holds !== null &&
+      target !== undefined &&
+      !target.seatsOnLevel(
+        x16 / SIXTEENTHS_PER_LDU,
+        y16 / SIXTEENTHS_PER_LDU,
+        z16 / SIXTEENTHS_PER_LDU,
+        holds,
+        this.raisedFloorLdu(),
+      )
+    )
+      return false;
     const depth = sightThrough(this.ray, x16, y16, z16, this.sight);
     if (Number.isNaN(depth)) return true;
     for (let other = 0; other < this.frameCount; other++) {
       if (other === placed) continue;
-      if ((this.framePlaced[other]?.rayHit(this.sight) ?? Number.POSITIVE_INFINITY) < depth) {
+      if (
+        (this.framePlaced[other]?.rayHit(this.sight, holds) ?? Number.POSITIVE_INFINITY) < depth
+      ) {
         return false;
       }
     }
@@ -9740,6 +9824,7 @@ export class Editor implements IEditor, IEditedWorld {
       liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       unseatableRefusal: (placeable, pose) => this.unseatableReason(placeable, pose, NO_MODELS),
+      levelRefusal: (placeable, pose) => this.levelSupportRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
       restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
@@ -10626,14 +10711,18 @@ export class Editor implements IEditor, IEditedWorld {
     best[0] = Number.POSITIVE_INFINITY;
     best[1] = Number.NaN;
     best[2] = Number.NaN;
+    const holds = this.levelHold();
+    const chosen = this.levels.levels()?.chosen ?? null;
+    const floor = chosen ?? RESTS_ON_TABLE_Y_PLATES;
+    const floorLdu = floor > RESTS_ON_TABLE_Y_PLATES ? floor * PLATE_LDU : Number.NaN;
     for (const model of this.placed.models()) {
       if (skip.has(model)) continue;
       const exact = this.trackWorld.exactLayerParts(model);
-      if (model.aimedTop(ray, ground, this.surface, exact)) {
+      if (model.aimedTop(ray, ground, this.surface, exact, holds, floorLdu)) {
         keepNearerAim(this.surface, best);
       }
       if (exact.size === 0) continue;
-      if (this.trackWorld.aimedLayerTop(model, ray, groundX, groundZ, this.surface)) {
+      if (this.trackWorld.aimedLayerTop(model, ray, groundX, groundZ, this.surface, holds)) {
         keepNearerAim(this.surface, best);
       }
     }
@@ -10642,12 +10731,16 @@ export class Editor implements IEditor, IEditedWorld {
     const onTopFace = best[2] === ON_TOP_FACE;
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
-    if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
+    this.aimedOnLevel = Number.isFinite(top);
+    if (!Number.isFinite(top)) return floor;
+    return Math.max(floor, Math.floor(top / PLATE_LDU));
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
-    return this.clearedRailAim(this.railYard.aim(train, ray, reversed), train.label);
+    return this.clearedRailAim(
+      this.railYard.aim(train, ray, reversed, this.levelHold()),
+      train.label,
+    );
   }
 
   private clearedRailAim(aim: RailAim, label: string): RailAim {
@@ -12249,7 +12342,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (picked.kind !== "model" || picked.model.handle.group !== null) return picked;
     const { model } = picked;
     const assembly = this.catalog.assembly(model.placeable);
-    const part = model.rayHitPart(this.ray);
+    const part = model.rayHitPart(this.ray, this.levelHold());
     if (part === NO_PART_HIT || assembly.children(ASSEMBLY_ROOT).length === 0) return picked;
     const current = this.selection.child;
     if (current?.model === model && assembly.holds(current.node, part)) {
@@ -12678,6 +12771,7 @@ export class Editor implements IEditor, IEditedWorld {
     const layers = this.layers.table();
     const filter = this.state.selectionFilter;
     const models = this.placed.models();
+    const holds = this.levelHold();
     let best: PlacedModel | null = null;
     let bestT = Number.POSITIVE_INFINITY;
     for (let i = 0; i < models.length; i++) {
@@ -12685,20 +12779,20 @@ export class Editor implements IEditor, IEditedWorld {
       if (!model) continue;
       const layer = model.handle.layer;
       if (layers.isHidden(layer) || !filterTakes(filter, "model", layer)) continue;
-      const t = model.rayHit(ray);
+      const t = model.rayHit(ray, holds);
       if (t < bestT) {
         bestT = t;
         best = model;
       }
     }
     const trainHit = this.trainHit;
-    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit);
+    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit, holds);
     const pieceHit = this.pieceHit;
     const drawing = this.trackWorld.drawing();
     const track =
       filter.kinds !== "models" &&
       drawing !== null &&
-      drawing.pieceOnRay(ray, layers, pieceHit) &&
+      drawing.pieceOnRay(ray, layers, pieceHit, holds) &&
       filterTakes(filter, "track", drawing.pieceLayer(pieceHit.placement));
     const trainT = train ? trainHit.t : Number.POSITIVE_INFINITY;
     const trackT = track ? pieceHit.distance : Number.POSITIVE_INFINITY;
@@ -12956,6 +13050,64 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlock | null {
     const { x, z, yPlates, rot } = pose;
     return this.modelTrackBlock(placeable, x, z, rot, yPlates, skip, exempt);
+  }
+
+  private levelSupportRefusal(
+    placeable: Placeable,
+    pose: LatticePose,
+    exempt: ReadonlySet<PlacedModel> = NO_MODELS,
+  ): Reason | null {
+    const level = this.raisedChoice();
+    if (level === null) return this.tableLevelRefusal(placeable, pose);
+    if (pose.yPlates >= level.plates) {
+      const volumes = this.connectedOf(placeable).volumes;
+      const owners = this.levelOwners;
+      const count = this.search.restingOnInto(volumes, pose, null, owners);
+      const held = this.heldUnderside(placeable, pose);
+      for (let i = 0; i < count; i++) {
+        const owner = this.searchModels.get(owners[i] ?? -1);
+        if (owner !== undefined && exempt.has(owner)) continue;
+        if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, this.raisedFloorLdu()))
+          return null;
+      }
+    }
+    return level.refusal;
+  }
+
+  private tableLevelRefusal(placeable: Placeable, pose: LatticePose): Reason | null {
+    const view = this.levels.levels();
+    if (view === null || view.chosen === null) return null;
+    const volumes = this.connectedOf(placeable).volumes;
+    const owners = this.levelOwners;
+    const count = this.search.restingOnInto(volumes, pose, null, owners);
+    if (count === 0) return null;
+    const held = this.heldUnderside(placeable, pose);
+    for (let i = 0; i < count; i++) {
+      const owner = this.searchModels.get(owners[i] ?? -1);
+      if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, Number.NaN)) return null;
+    }
+    const known = this.tableLevel;
+    if (known?.view === view) return known.refusal;
+    const row = view.rows.find((each) => each.plates === view.chosen);
+    const next = { view, plates: 0, refusal: explained(nothingOnLevel(row?.text ?? "")) };
+    this.tableLevel = next;
+    return next.refusal;
+  }
+
+  private heldUnderside(placeable: Placeable, pose: LatticePose): number {
+    return pose.yPlates * PLATE_LDU + placeable.box.min[1];
+  }
+
+  private raisedChoice(): RaisedChoice | null {
+    const view = this.levels.levels();
+    const chosen = view?.chosen ?? null;
+    if (view === null || chosen === null || chosen <= RESTS_ON_TABLE_Y_PLATES) return null;
+    const known = this.raisedLevel;
+    if (known?.view === view) return known;
+    const row = view.rows.find((each) => each.plates === chosen);
+    const next = { view, plates: chosen, refusal: explained(nothingOnLevel(row?.text ?? "")) };
+    this.raisedLevel = next;
+    return next;
   }
 
   private heldTrackReason(
@@ -13597,10 +13749,22 @@ export class Editor implements IEditor, IEditedWorld {
     this.session.documentEdited();
   }
 
+  private childOnLevel(model: PlacedModel, node: number): boolean {
+    const holds = this.levelHold();
+    if (holds === null) return true;
+    const boxes = model.worldPartBoxes();
+    for (const instance of this.catalog.assembly(model.placeable).instances(node)) {
+      if (holds(boxes[instance * BOX_FLOATS + 1] ?? 0)) return true;
+    }
+    return false;
+  }
+
   private selectableModel(model: PlacedModel): boolean {
     const table = this.layers.table();
     const layer = model.handle.layer;
-    return !table.isHidden(layer) && !table.isLocked(layer);
+    if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    const holds = this.levelHold();
+    return holds === null || model.onLevel(holds);
   }
 
   private selectablePiece(placement: number): boolean {
@@ -13608,20 +13772,26 @@ export class Editor implements IEditor, IEditedWorld {
     if (!track) return false;
     const table = this.layers.table();
     const layer = track.pieceLayer(placement);
-    return !table.isHidden(layer) && !table.isLocked(layer);
+    if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    const holds = this.levelHold();
+    return holds === null || holds(track.pieceBottom(placement));
   }
 
   private selectable(member: SelectionMember): boolean {
     switch (member.kind) {
       case "model":
-      case "child":
         return this.selectableModel(member.model);
+      case "child":
+        return this.selectableModel(member.model) && this.childOnLevel(member.model, member.node);
       case "track":
         return this.selectablePiece(member.placement);
       case "train":
-        return !this.railYard.trainHidden(member.train);
+        return !this.railYard.trainHidden(member.train) && this.trainOnLevel(member.train);
       case "vehicle":
-        return !this.railYard.vehicleHidden(member.train, member.member);
+        return (
+          !this.railYard.vehicleHidden(member.train, member.member) &&
+          this.trainOnLevel(member.train)
+        );
       default: {
         const unhandled: never = member;
         throw new Error(`unhandled selection member ${String(unhandled)}`);
@@ -13687,6 +13857,8 @@ export class Editor implements IEditor, IEditedWorld {
     const blocker = this.grouping.withGroups([member]).find((mate) => !this.selectable(mate));
     if (!blocker) return null;
     const layer = this.layers.table().layer(this.memberLayer(blocker) ?? BASE_LAYER_ID);
+    if (layer !== undefined && !layer.locked && layer.visible)
+      return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on another level`;
     const state = layer?.locked ? "locked" : "hidden";
     return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on ${state} layer "${layer?.name ?? ""}"`;
   }
@@ -16983,7 +17155,7 @@ export class Editor implements IEditor, IEditedWorld {
     )
       this.ray.set(this.keptAimRay);
     else this.backend.rayThrough(ndcX, ndcY, this.ray);
-    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
+    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false, this.levelHold()));
     const standing = this.railYard.seatOf(train);
     const turned =
       grabbed !== null &&
@@ -17004,7 +17176,7 @@ export class Editor implements IEditor, IEditedWorld {
     else this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
     const aim = this.clearedRailAim(
-      this.railYard.aimStanding(held.train, this.ray, held.reversed),
+      this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
       label,
     );
     this.gesture = { ...held, aim };
@@ -17369,7 +17541,7 @@ export class Editor implements IEditor, IEditedWorld {
     const joined = this.placementMode() === "assist" ? this.trackJoined(held, cursor) : null;
     if (joined) this.leaveGroupQuery();
     const subject = joined ? null : this.queriedGroupOf(held);
-    const placement = this.matedFallback(
+    const found = this.matedFallback(
       held,
       joined ??
         (subject
@@ -17377,8 +17549,71 @@ export class Editor implements IEditor, IEditedWorld {
           : this.heldGroupAt(held, this.shiftedTargets(held, cursor))),
       cursor,
     );
+    const placement = this.heldOnLevel(held, found);
     this.showHeld(held, placement, cursor);
     return placement;
+  }
+
+  private heldOnLevel(held: HeldGroup, placement: GroupPlacement): GroupPlacement {
+    const level = this.raisedChoice();
+    if (level === null) return this.groupOnTableLevel(held, placement);
+    if (placement.waits || placement.refusal !== null) return placement;
+    if (this.aimedOnLevel) return this.liftedOnLevel(held, placement, level.plates);
+    if (this.groupRestsOnLevel(held, placement, level.plates)) return placement;
+    const at = placement.modelPoses[0] ?? held.frame;
+    const track = this.trackWorld.drawing();
+    const item = held.models[0]?.placeable.id ?? (track ? trackToolId(track.activeTool) : null);
+    if (item === null) return placement;
+    return { ...placement, refusal: this.refusedFor(item, at, level.refusal) };
+  }
+
+  private liftedOnLevel(
+    held: HeldGroup,
+    placement: GroupPlacement,
+    plates: number,
+  ): GroupPlacement {
+    for (let i = 0; i < held.models.length; i++) {
+      const member = held.models[i];
+      const pose = placement.modelPoses[i];
+      if (member === undefined || pose === undefined || pose.yPlates <= plates) continue;
+      const refusal = this.levelSupportRefusal(member.placeable, pose, held.exempt);
+      if (refusal !== null)
+        return { ...placement, refusal: this.refusedFor(member.placeable.id, pose, refusal) };
+    }
+    return placement;
+  }
+
+  private groupOnTableLevel(held: HeldGroup, placement: GroupPlacement): GroupPlacement {
+    if (this.levelHold() === null || placement.waits || placement.refusal !== null)
+      return placement;
+    for (let i = 0; i < held.models.length; i++) {
+      const member = held.models[i];
+      const pose = placement.modelPoses[i];
+      if (member === undefined || pose === undefined) continue;
+      const refusal = this.tableLevelRefusal(member.placeable, pose);
+      if (refusal !== null)
+        return { ...placement, refusal: this.refusedFor(member.placeable.id, pose, refusal) };
+    }
+    return placement;
+  }
+
+  private groupRestsOnLevel(held: HeldGroup, placement: GroupPlacement, plates: number): boolean {
+    const owners = this.levelOwners;
+    return held.models.some((member, i) => {
+      const pose = placement.modelPoses[i];
+      if (pose === undefined || pose.yPlates < plates) return false;
+      const count = this.search.restingOnInto(
+        this.connectedOf(member.placeable).volumes,
+        pose,
+        null,
+        owners,
+      );
+      for (let k = 0; k < count; k++) {
+        const owner = this.searchModels.get(owners[k] ?? -1);
+        if (owner !== undefined && !held.exempt.has(owner)) return true;
+      }
+      return false;
+    });
   }
 
   private matedFallback(
