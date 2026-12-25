@@ -3519,14 +3519,14 @@ it("hides a held ghost's studs while any of its parts is still loading, also whe
   const backend = edgeBackend();
   const studsShown = () =>
     backend["ghostStudRows"].some((row) => row !== undefined && row.mesh.visible);
-  backend.expectMesh(0, "detailed");
+  backend.expectMesh(0);
   backend.setGhost(partsAndStudAt(0, 0));
 
   const waiting = studsShown();
   backend["showGhostBody"](false);
   backend["showGhostBody"](true);
   const shownAgain = studsShown();
-  backend.settleMissingMesh(0, "detailed");
+  backend.settleMissingMesh(0);
 
   expect({ waiting, shownAgain, settled: studsShown() }).toEqual({
     waiting: false,

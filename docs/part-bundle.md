@@ -585,6 +585,8 @@ The manifest lists them in `meshPacks`, each with the content-addressed GLB name
 
 `HttpPartBundleLoader` opens the start pack as the palette loads. `loadPartMesh` collects the meshes asked for in one task and reads them from the pack that holds the most of them, then from the next (`packages/catalog/src/mesh-packs.ts`). It opens a pack only when at least a quarter of its meshes are wanted, so one part doesn't download a whole model. A mesh no such pack holds, or whose pack fails to load, is read from its own GLB. A pack's contents are let go once every mesh in it has been read.
 
+The far LOD's part meshes load only while a chunk on screen draws them (`PartMeshStream.hold`), so a view close to a model asks for none. Until a part's far mesh arrives, a chunk that moves away keeps drawing the part's detailed mesh.
+
 ## Local development
 
 `pnpm --filter @brr/asset-pipeline build` writes `tools/asset-pipeline/dist/bundle`, and `vite` serves it at `/bundle/`. The app loads `<lod>/manifest.<input key>.json` there, the name the bucket would serve this checkout's bundle under, so after switching branches or changing a bundle input, rebuild before `vite` starts (*Vercel*, Runtime). To use the published bundle instead:
