@@ -1,6 +1,7 @@
 import { ConnectorRecords, packedConnectorJson } from "@brr/catalog/connector-records";
 import {
   BakeCache,
+  CompiledWheelsets,
   BundleThenLibraryConnectors,
   countingFetch,
   IGNORE_PLACEMENT,
@@ -81,6 +82,7 @@ export type ModelImportEngineFactory = (
   shadowLibrary: IShadowLibrary | null,
   glyphs: PlanGlyphCache,
   bakes: BakeCache,
+  wheelsets: CompiledWheelsets,
 ) => ModelImportEngine;
 
 @injectable()
@@ -95,6 +97,7 @@ export class ImportWorkerService implements IImportWorkerService {
     () => this.files,
   );
   private readonly listings = new Map<string, LibraryListing>();
+  private readonly wheelsets = new CompiledWheelsets();
 
   constructor(
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
@@ -255,6 +258,7 @@ export class ImportWorkerService implements IImportWorkerService {
       shadow,
       new PlanGlyphCache(key, this.assetCache),
       new BakeCache(key, this.bakeWrites),
+      this.wheelsets,
     );
     const files = new PartFileCount(onProgress);
     this.files = files;

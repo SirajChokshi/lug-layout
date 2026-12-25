@@ -737,10 +737,27 @@ export function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 
-export class ModelImportEngine {
-  private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
-    null;
+export class CompiledWheelsets {
+  private kept: {
+    readonly key: string;
+    readonly wheelsets: Promise<ReadonlyArray<PoolWheelset>>;
+  } | null = null;
 
+  once(
+    key: string,
+    compile: () => Promise<ReadonlyArray<PoolWheelset>>,
+  ): Promise<ReadonlyArray<PoolWheelset>> {
+    if (this.kept?.key === key) return this.kept.wheelsets;
+    const kept = { key, wheelsets: compile() };
+    this.kept = kept;
+    kept.wheelsets.catch(() => {
+      if (this.kept === kept) this.kept = null;
+    });
+    return kept.wheelsets;
+  }
+}
+
+export class ModelImportEngine {
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -751,6 +768,7 @@ export class ModelImportEngine {
     private readonly shadowLibrary: IShadowLibrary | null,
     private readonly glyphs: PlanGlyphCache | null = null,
     private readonly bakes: BakeCache | null = null,
+    private readonly wheelsets = new CompiledWheelsets(),
   ) {}
 
   async importText(
@@ -958,8 +976,21 @@ export class ModelImportEngine {
     inputs: ImportTrackInputs,
     spent: TimeSpent,
   ): Promise<ReadonlyArray<PoolWheelset>> {
-    const key = JSON.stringify(inputs.railwayWheelsets);
-    if (this.pool?.key === key) return this.pool.wheelsets;
+    const key = JSON.stringify([
+      libraryKey(job.source),
+      job.studPrimitives,
+      job.unofficialAllowlist,
+      inputs.railwayWheelsets,
+    ]);
+    return this.wheelsets.once(key, () => this.compileWheelsets(job, library, inputs, spent));
+  }
+
+  private async compileWheelsets(
+    job: ImportJob,
+    library: ImportLibrary,
+    inputs: ImportTrackInputs,
+    spent: TimeSpent,
+  ): Promise<ReadonlyArray<PoolWheelset>> {
     const references = [
       ...new Set(inputs.railwayWheelsets.map(({ reference }) => `${reference}${PART_EXTENSION}`)),
     ];
@@ -981,12 +1012,10 @@ export class ModelImportEngine {
           [withoutExtension(reference), rollingSurfaces(closure.parts.get(reference))] as const,
       ),
     );
-    const wheelsets = inputs.railwayWheelsets.flatMap(({ reference, wheelset }) => {
+    return inputs.railwayWheelsets.flatMap(({ reference, wheelset }) => {
       const found = surfaces.get(reference);
       return found ? [{ surfaces: found, wheelset }] : [];
     });
-    this.pool = { key, wheelsets };
-    return wheelsets;
   }
 
   private async fetchNeeded(

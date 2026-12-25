@@ -993,6 +993,37 @@ it("says the editor couldn't start when the renderer fails while the part librar
   }
 }, 120_000);
 
+it.each([
+  ["the catalog pack", /^standard\/catalog-pack\./u],
+  ["a stud", /^standard\/stud[^/]*\.glb$/u],
+])(
+  "says the part library can't be reached when %s doesn't arrive at the start, and starts once Try again gets it",
+  async (_, withheld) => {
+    let refused = 0;
+    const fetcher = new InFlightFetcher(
+      new BundleDirectoryFetcher(),
+      (path) => withheld.test(path) && refused++ === 0,
+    );
+    const seen = new Set<string>();
+    const { editor } = await startEditor([PLACEABLE_SET], fetcher, [], (bound) => {
+      const starting = bound.get(EDITOR);
+      starting.subscribe(() => {
+        const { status, startNotice } = starting.snapshot();
+        seen.add(`${status} ${startNotice ?? "none"}`);
+        if (startNotice === "unreachable") queueMicrotask(() => starting.retryStart());
+      });
+    });
+
+    expect({
+      refused: refused > 0,
+      saidUnreachable: seen.has("error unreachable"),
+      status: editor.snapshot().status,
+      startNotice: editor.snapshot().startNotice,
+    }).toEqual({ refused: true, saidUnreachable: true, status: "ready", startNotice: null });
+  },
+  120_000,
+);
+
 it("starts without the far tier when its files cannot be fetched", async () => {
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), (path) =>
     path.startsWith("far/"),

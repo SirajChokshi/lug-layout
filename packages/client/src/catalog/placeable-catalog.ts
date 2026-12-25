@@ -12,6 +12,7 @@ import {
   type PartModel,
   type PartShapeAsset,
   type PartShapeRecord,
+  type StudPrimitiveAsset,
   type PartVehicle,
 } from "@brr/catalog";
 import { BundlePartUnloaded } from "@brr/catalog/part-library-failures";
@@ -281,8 +282,14 @@ export interface ICatalogAssets {
   claimFarModel(placeable: Placeable): Promise<number | null>;
 }
 
+export interface CatalogStartFiles {
+  readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
+  readonly shapes: ReadonlyArray<PartShapeRecord>;
+}
+
 export interface IPlaceableCatalog extends ICatalogAssets {
-  start(index: BundleIndex): Promise<StartedCatalog>;
+  readStartFiles(index: BundleIndex): Promise<CatalogStartFiles>;
+  start(index: BundleIndex, files?: CatalogStartFiles): Promise<StartedCatalog>;
   parts(): ReadonlyArray<PartAsset>;
   studPrimitiveBoxes(): ReadonlyArray<Float64Array>;
   colors(): ColorTable;
@@ -773,7 +780,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return kernel;
   }
 
-  async start(index: BundleIndex): Promise<StartedCatalog> {
+  async readStartFiles(index: BundleIndex): Promise<CatalogStartFiles> {
+    const [studPrimitives, shapes] = await Promise.all([
+      this.loader.loadStudPrimitives(index.lod),
+      this.loader.loadPartShapes(index.lod, index.catalogParts),
+    ]);
+    return { studPrimitives, shapes };
+  }
+
+  async start(index: BundleIndex, files?: CatalogStartFiles): Promise<StartedCatalog> {
     await this.layout.install();
     this.lod = index.lod;
     this.bundleColors = index.colors;
@@ -781,10 +796,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = new ColorTable(colorSource);
     for (const color of index.colors) colors.indexOfCode(color.code);
     this.colorTable = colors;
-    const [studPrimitives, shapes] = await Promise.all([
-      this.loader.loadStudPrimitives(index.lod),
-      this.loader.loadPartShapes(index.lod, index.catalogParts),
-    ]);
+    const { studPrimitives, shapes } = files ?? (await this.readStartFiles(index));
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
     this.trackPieceParts = trackPieceParts(index);

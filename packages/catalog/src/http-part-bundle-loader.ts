@@ -238,6 +238,21 @@ function bundleRelative(lod: BundleLod, ref: LibraryFilesRef | undefined): Libra
   return ref === undefined ? null : { file: `${lod}/${ref.file}`, sha256: ref.sha256 };
 }
 
+async function reaching<T>(path: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
+      cause: error,
+    });
+  }
+}
+
+async function unpackedFiles(packed: ArrayBuffer, path: string): Promise<CatalogPackFiles> {
+  return decodedOrThrow(decodeCatalogPack(await gunzipped(packed, path)), path);
+}
+
 @injectable()
 export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly indices = new Map<BundleLod, Promise<BundleIndex>>();
@@ -284,14 +299,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
 
   private async manifestIndex(lod: BundleLod): Promise<v.InferOutput<typeof BundleIndex>> {
     const path = `${lod}/${this.manifestFile}`;
-    try {
-      return await this.json(BundleIndex, path);
-    } catch (error) {
-      const cause = error instanceof Error ? error.message : String(error);
-      throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
-        cause: error,
-      });
-    }
+    return reaching(path, () => this.json(BundleIndex, path));
+  }
+
+  private startBytes(path: string): Promise<ArrayBuffer> {
+    return reaching(path, () => this.bytes(path, "structural"));
   }
 
   private bytes(path: string, lane: FetchLane): Promise<ArrayBuffer> {
@@ -336,8 +348,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private async packedFiles(path: string, lane: FetchLane): Promise<CatalogPackFiles> {
-    const unpacked = await gunzipped(await this.bytes(path, lane), path);
-    return decodedOrThrow(decodeCatalogPack(unpacked), path);
+    return unpackedFiles(await this.bytes(path, lane), path);
   }
 
   async loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>> {
@@ -374,10 +385,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     pack: BundleIndex["catalogPack"],
   ): Promise<(file: string) => Promise<Uint8Array<ArrayBuffer>>> {
     if (pack === undefined) {
-      return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
+      return async (file) => new Uint8Array(await this.startBytes(`${lod}/${file}`));
     }
     const path = `${lod}/${pack.file}`;
-    const files = await this.packedFiles(path, "structural");
+    const files = await unpackedFiles(await this.startBytes(path), path);
     return async (file) => {
       const packed = files.get(file);
       if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
@@ -465,10 +476,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     if (cached) return cached;
     const loading = Promise.all(
       manifest.studPrimitives.map(async (primitive): Promise<StudPrimitiveAsset> => {
-        const glb = parseGlb(
-          await this.bytes(`${lod}/${primitive.file}`, "structural"),
-          primitive.file,
-        );
+        const glb = parseGlb(await this.startBytes(`${lod}/${primitive.file}`), primitive.file);
         return { mesh: readInheritColorMesh(glb, primitive.name) };
       }),
     );

@@ -62,7 +62,17 @@ function importWorkerModule(port: RpcPort): ContainerModule {
     bind(MODEL_IMPORT_ENGINE_FACTORY)
       .toDynamicValue((context) => {
         const now = context.get(IMPORT_CLOCK);
-        return (compiler, mirror, connectors, records, helpers, shadowLibrary, glyphs, bakes) =>
+        return (
+          compiler,
+          mirror,
+          connectors,
+          records,
+          helpers,
+          shadowLibrary,
+          glyphs,
+          bakes,
+          wheelsets,
+        ) =>
           new ModelImportEngine(
             compiler,
             mirror,
@@ -73,6 +83,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
             shadowLibrary,
             glyphs,
             bakes,
+            wheelsets,
           );
       })
       .inSingletonScope();

@@ -90,7 +90,12 @@ it("reads every catalog part's shape and plan glyph from the bundle's one catalo
 }, 60_000);
 
 it.each<readonly [string, ServedPack, (packPath: string) => string]>([
-  ["answers 404", () => null, (packPath) => `GET ${packPath} failed with 404`],
+  [
+    "answers 404",
+    () => null,
+    (packPath) =>
+      `The part bundle is unreachable: ${packPath} failed: GET ${packPath} failed with 404`,
+  ],
   [
     "isn't gzip",
     () => Uint8Array.from("not a catalog pack", (c) => c.charCodeAt(0)),

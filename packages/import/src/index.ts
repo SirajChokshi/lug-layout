@@ -89,6 +89,7 @@ export {
 } from "./bluebrick-layout.ts";
 export {
   bundlePartId,
+  CompiledWheelsets,
   ModelImportEngine,
   type IBakeHelper,
   type ColorIssue,

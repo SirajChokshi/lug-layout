@@ -189,12 +189,12 @@ import {
   type ShownState,
 } from "./mesh-page.ts";
 import {
-  emptyGeometryLike,
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
   hasStuddedBody,
   studdedBodyGeometry,
+  studlessBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
@@ -773,14 +773,6 @@ function emptyLevel(): LevelGeometries {
 
 function disposePart(part: PartGeometries | undefined): void {
   part?.dispose();
-}
-
-function studlessBody(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): BufferGeometry {
-  const studded = studdedBodyGeometry(part, studMeshes);
-  if (!studded) throw new Error("a part with a body row has a studded body");
-  const empty = emptyGeometryLike(studded);
-  studded.dispose();
-  return empty;
 }
 
 function disposeLevel(level: LevelGeometries): void {
@@ -2452,7 +2444,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
     const hasBodyRow = hasStuddedBody(part, studMeshes);
     const body =
-      inheritBodyGeometry(part) ?? (hasBodyRow ? studlessBody(part, studMeshes) : undefined);
+      inheritBodyGeometry(part) ??
+      (hasBodyRow ? studlessBodyGeometry(part, studMeshes) : undefined);
     return new PartGeometries(
       part,
       body,

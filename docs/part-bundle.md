@@ -562,6 +562,8 @@ A world's model files import one after another, and each import reads library-ba
 
 Every import also reads the stud primitives' own LDraw files, about 50 small ones, whatever the part. The same prefetch reads those, and the two library indexes, beside the models. `warmCompiler`, which runs when someone uses the part search or the library rows, asks for them with no model queued, so picking the first library part doesn't wait for them. `LdrawMirror` keeps each file it reads in the on-device asset cache under the library's commit, so a later visit reads them without the network and a new pin never reads an old file. It never keeps a failure.
 
+The worker also keeps the railway wheelsets it compiles to find a user's own track (`CompiledWheelsets`), so only its first import that needs them compiles them.
+
 ## Mesh packs
 
 A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed, and r2.dev serves it that way over HTTP/1.1. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
