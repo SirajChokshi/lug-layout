@@ -985,7 +985,6 @@ interface MemberFile {
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly groups: ReadonlyArray<GroupRecordV2>;
   readonly imports: ReadonlyArray<ImportedFile>;
-  readonly vehicleFiles: ReadonlyArray<ImportedFile>;
   readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
   readonly notes: number;
@@ -1028,9 +1027,23 @@ function alreadyLeftOut(pieces: ReadonlyArray<LeftOutPieceV2>): ReadonlyArray<st
   });
 }
 
+interface MemberTrain {
+  readonly label: string;
+  readonly loaded: boolean;
+}
+
+function railAgainText(trains: ReadonlyArray<MemberTrain>): string {
+  const loaded = trains.filter((train) => train.loaded);
+  if (loaded.length === 0) return "";
+  const all = trains.length === 1 ? "the train" : "the trains";
+  const named =
+    loaded.length === trains.length ? all : joinedList(loaded.map(({ label }) => label));
+  return ` Set ${named} on the rails again once it's placed.`;
+}
+
 function leftBehindText(
   member: MemberFile,
-  trains: ReadonlyArray<string>,
+  trains: ReadonlyArray<MemberTrain>,
   { unloaded, unloadedTrack }: LeftUnloaded,
 ): string | null {
   const left = [
@@ -1039,16 +1052,14 @@ function leftBehindText(
     ...alreadyLeftOut(member.leftOut),
     ...(trains.length === 0
       ? []
-      : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
+      : [
+          `its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains.map(({ label }) => label))}`,
+        ]),
     ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
     ...member.plans.map(planLeftBehind),
   ];
   if (left.length === 0) return null;
-  const reset =
-    trains.length === 0
-      ? ""
-      : ` Set ${trains.length === 1 ? "the train" : "the trains"} on the rails again once it's placed.`;
-  return `${member.name} is held without ${joinedList(left)}.${reset}`;
+  return `${member.name} is held without ${joinedList(left)}.${railAgainText(trains)}`;
 }
 
 function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
@@ -1056,18 +1067,16 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
   if (unkept.length > 0) throw new Error(issueText(unkept));
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
-  const placed = referencedImports(shards, []);
+  const trains = manifest.consists ?? [];
+  const brought = referencedImports(shards, trains);
   return {
     name: manifest.name,
     bundleVersion: manifest.bundleVersion,
     shards,
     groups: manifest.groups ?? [],
-    imports: imports.filter((file) => placed.has(file.sha256)),
-    vehicleFiles: imports.filter(
-      (file) => !placed.has(file.sha256) && file.sha256 !== manifest.underlay?.image,
-    ),
+    imports: imports.filter((file) => brought.has(file.sha256)),
     leftOut: manifest.leftOut ?? [],
-    trains: manifest.consists ?? [],
+    trains,
     notes: worldNotes(notes).length,
     plans: plans.value.regions.map(({ name, footprint }) => ({
       name,
@@ -3629,15 +3638,26 @@ export class WorldSession implements IWorldSession {
             unloaded = left;
             return issues;
           },
-          LEAVES_REFUSED_OUT,
+          this.leavingRefusedOut(),
         );
-        const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);
+        const labels = this.editedWorld().trainLabels(member.trains, member.imports);
+        const trains = member.trains.map((train, index) => ({
+          label: labels[index] ?? train.ref,
+          loaded: [...referencedImports([], [train])].every((file) => this.importedFiles.has(file)),
+        }));
         const leftBehind = leftBehindText(member, trains, unloaded);
         this.update({ fileNote: leftBehind });
         if (leftBehind !== null) this.reportHeldWithout(member.name, leftBehind);
       }),
       true,
     );
+  }
+
+  private leavingRefusedOut(): SettledImport {
+    const kept = new Set(this.keptModels);
+    return (sha256, refusal) => {
+      if (refusal !== null && !kept.has(sha256)) this.keptModels.delete(sha256);
+    };
   }
 
   private reportHeldWithout(name: string, leftBehind: string): void {
@@ -3667,7 +3687,6 @@ export class WorldSession implements IWorldSession {
         shards: plan.value.shards.map(migrateShardV1),
         groups: [],
         imports,
-        vehicleFiles: [],
         leftOut: [],
         trains: [],
         notes: 0,
@@ -3718,7 +3737,9 @@ export class WorldSession implements IWorldSession {
     }
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
-      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels, settledEach);
+      const models = imports.map(({ sha256 }) => sha256);
+      const stored = { shards, consists: [], models };
+      await this.ensureImports(stored, carried, this.keptModels, settledEach);
       this.update({ fileError: null });
       return place();
     });
