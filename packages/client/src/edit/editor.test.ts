@@ -4704,6 +4704,32 @@ describe("groups", () => {
     }).toEqual({ poses: redone, groups, clicked: { selected: twoCottages, ...group1 } });
   }, 240_000);
 
+  it("gives a new group the lowest numbered name no group has, so one made after a group was renamed to the next number doesn't repeat that name", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    await place(cottage, 200, 0);
+
+    selectAt(editor, backend, 0, 0);
+    toggleAt(editor, backend, [200, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Group 2" }, 0);
+    selectAt(editor, backend, 0, 0);
+    toggleAt(editor, backend, [-240, 240]);
+    editor.groupSelection(0);
+
+    expect({
+      made: editor.snapshot().history.undoLabel,
+      names: editor.dump().groups.map((group) => group.name),
+    }).toEqual({ made: 'group "Group 1"', names: ["Group 2", "Group 1"] });
+  }, 240_000);
+
   it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection and out of Select everything, and deleting the group then undoing gives every member its group back", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
