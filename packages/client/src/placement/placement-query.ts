@@ -26,6 +26,7 @@ import {
   type PlacementMode,
   type TrackMissed,
   type SeamShortfall,
+  type TrackMixed,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
@@ -99,6 +100,7 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
     except: number | null,
   ): ReadonlyArray<SeamShortfall>;
+  mixedRails(placeable: Placeable, pose: LatticePose): TrackMixed | null;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -623,6 +625,7 @@ export class PlacementQuery<Group> {
       trackJoins: track.trackJoins,
       ...(track.trackJoins < track.trackEnds ? this.host.trackMiss(placeable, pose) : null),
       ...(seam.length > 0 ? { seam } : null),
+      ...(track.trackJoins > 0 ? this.host.mixedRails(placeable, pose) : null),
     };
     this.shown = shown;
     this.shownReason =
