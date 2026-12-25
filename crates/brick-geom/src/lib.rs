@@ -4,4 +4,5 @@ pub mod circle;
 pub mod clip;
 pub mod cover;
 pub mod homogeneous;
+pub mod rings;
 pub mod segment;

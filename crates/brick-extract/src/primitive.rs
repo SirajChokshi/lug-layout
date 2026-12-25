@@ -9,7 +9,7 @@ use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, Malf
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
-use brick_math::vec3::{dot, norm, origin, sub, unit};
+use brick_math::vec3::{dot, norm, normalized, origin, sub};
 
 use super::meta::{parse_metas, Meta};
 use super::{finished, grid_cell, linear_part, malformed_shape, placeable_cells, Issue, Traced};
@@ -174,7 +174,7 @@ pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
 }
 
 fn inward(end: &PlacedEnd) -> Vec3 {
-    unit(column(&end.placement, 1))
+    normalized(column(&end.placement, 1))
 }
 
 fn across(placement: &Affine) -> f64 {
@@ -208,8 +208,8 @@ fn through(a: &PlacedEnd, b: &PlacedEnd, bore: Vec<Section>, pieces: &PieceMap) 
     let start = origin(&a.placement);
     let end = origin(&b.placement);
     let middle = [0, 1, 2].map(|k| (start[k] + end[k]) / 2.0);
-    let x = unit(column(&a.placement, 0));
-    let z = unit(column(&a.placement, 2));
+    let x = normalized(column(&a.placement, 0));
+    let z = normalized(column(&a.placement, 2));
     let placement = Affine::from_ldraw(
         middle,
         [
@@ -539,8 +539,8 @@ impl SplitHole {
     fn of(end: &PlacedEnd, stop: Stop, gap: f64, pieces: &PieceMap) -> SplitHole {
         let along = inward(end);
         let mouth = origin(&end.placement);
-        let x = unit(column(&end.placement, 0));
-        let z = unit(column(&end.placement, 2));
+        let x = normalized(column(&end.placement, 0));
+        let z = normalized(column(&end.placement, 2));
         let sections = merged(
             std::iter::once(Section {
                 shape: SectionShape::Round,
