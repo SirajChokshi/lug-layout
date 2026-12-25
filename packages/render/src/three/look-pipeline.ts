@@ -72,10 +72,17 @@ const BEVEL_SHININESS = 24;
 
 interface GBuffer {
   readonly depth: TextureNode;
-  readonly normalAt: (uv: Node<"vec2">) => Node<"vec3">;
-  readonly surfaceAt: (uv: Node<"vec2">) => Node<"float">;
+  readonly normal: TextureNode;
   readonly id: TextureNode;
   readonly edge: TextureNode;
+}
+
+interface Tap {
+  readonly depth: Node<"float">;
+  readonly viewDepth: Node<"float">;
+  readonly position: Node<"vec3">;
+  readonly normal: Node<"vec3">;
+  readonly detail: (facing: Node<"float">) => Node<"float">;
 }
 
 const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
@@ -95,9 +102,14 @@ const NEIGHBOURS: ReadonlyArray<Neighbour> = [
   { x: 0, y: -1, oneSided: false },
 ];
 
-function isOverlay(gbuffer: GBuffer, uv: Node<"vec2">): Node<"bool"> {
-  const covered = isBackgroundDepth(gbuffer.depth.sample(uv).r).not();
-  return covered.and(gbuffer.id.sample(uv).x.lessThan(NOT_A_PART + 0.5));
+function isOverlay(depth: Node<"float">, id: Node<"vec4">): Node<"bool"> {
+  return isBackgroundDepth(depth)
+    .not()
+    .and(id.x.lessThan(NOT_A_PART + 0.5));
+}
+
+function normalOf(encoded: Node<"vec4">): Node<"vec3"> {
+  return normalize(unpackRGBToNormal(encoded.xyz));
 }
 
 function flag(condition: Node<"bool">): Node<"float"> {
@@ -150,17 +162,15 @@ export class LookPipeline {
       idTexture.type = HalfFloatType;
       idTexture.format = RGFormat;
       scenePass.getTexture(EDGE_OUTPUT).type = UnsignedByteType;
-      const encodedNormal = scenePass.getTextureNode("normal");
       const gbuffer: GBuffer = {
         depth: scenePass.getTextureNode("depth"),
-        normalAt: (uv) => normalize(unpackRGBToNormal(encodedNormal.sample(uv).xyz)),
-        surfaceAt: (uv) => encodedNormal.sample(uv).a,
+        normal: scenePass.getTextureNode("normal"),
         id: scenePass.getTextureNode("id"),
         edge: scenePass.getTextureNode(EDGE_OUTPUT),
       };
       if (look.gtao) color = this.withAmbientOcclusion(color, gbuffer);
       if (look.outlines || look.bevel) color = this.withEdges(color, gbuffer, look);
-      overlay = isOverlay(gbuffer, screenUV);
+      overlay = isOverlay(gbuffer.depth.sample(screenUV).r, gbuffer.id.sample(screenUV));
     }
     const resolved = convertToTexture(renderOutput(color));
     const antialiased = fxaa(resolved);
@@ -174,7 +184,7 @@ export class LookPipeline {
   private withAmbientOcclusion(color: Node<"vec4">, gbuffer: GBuffer): Node<"vec4"> {
     const aoNode = ao(
       gbuffer.depth,
-      sample((uv) => gbuffer.normalAt(uv)),
+      sample((uv) => normalOf(gbuffer.normal.sample(uv))),
       this.camera,
     );
     aoNode.radius.value = AO_RADIUS_LDU;
@@ -185,30 +195,37 @@ export class LookPipeline {
   }
 
   private withEdges(color: Node<"vec4">, gbuffer: GBuffer, look: LookSettings): Node<"vec4"> {
-    const viewDepth = (uv: Node<"vec2">): Node<"float"> =>
-      perspectiveDepthToViewZ(gbuffer.depth.sample(uv).r, this.near, this.far).negate();
-    const viewPosition = (uv: Node<"vec2">): Node<"vec3"> =>
-      getViewPosition(uv, gbuffer.depth.sample(uv).r, this.projectionInverse);
-
     const studPitchPxAtUnitDistance = this.focalPx.mul(STUD_PITCH_LDU);
-    const detailAt = (uv: Node<"vec2">, p: Node<"vec3">, facing: Node<"float">): Node<"float"> =>
-      max(
-        max(
-          gbuffer.surfaceAt(uv),
-          studDetailAtPitch(studPitchPxAt(studPitchPxAtUnitDistance, p), facing),
-        ),
-        flag(isBackgroundDepth(gbuffer.depth.sample(uv).r)),
-      );
+    const tapAt = (uv: Node<"vec2">): Tap => {
+      const depth = gbuffer.depth.sample(uv).r;
+      const encoded = gbuffer.normal.sample(uv);
+      const position = getViewPosition(uv, depth, this.projectionInverse);
+      return {
+        depth,
+        viewDepth: perspectiveDepthToViewZ(depth, this.near, this.far).negate(),
+        position,
+        normal: normalOf(encoded),
+        detail: (facing) =>
+          max(
+            max(
+              encoded.a,
+              studDetailAtPitch(studPitchPxAt(studPitchPxAtUnitDistance, position), facing),
+            ),
+            flag(isBackgroundDepth(depth)),
+          ),
+      };
+    };
 
     const uvC = screenUV;
-    const rawDepthC = gbuffer.depth.sample(uvC).r;
-    const zC = viewDepth(uvC);
-    const nC = gbuffer.normalAt(uvC);
-    const idC = gbuffer.id.sample(uvC).xy;
-    const pC = viewPosition(uvC);
+    const centre = tapAt(uvC);
+    const zC = centre.viewDepth;
+    const nC = centre.normal;
+    const idTexelC = gbuffer.id.sample(uvC);
+    const idC = idTexelC.xy;
+    const pC = centre.position;
     const studPitchPx = studPitchPxAtUnitDistance.div(max(zC, float(1)));
     const facingC = studFacing(pC, nC);
-    const detailC = detailAt(uvC, pC, facingC);
+    const detailC = centre.detail(facingC);
     const outlineFade = smoothstep(OUTLINE_FADE_START_PX, OUTLINE_FADE_END_PX, studPitchPx);
     const creaseFade = smoothstep(CREASE_FADE_START_PX, CREASE_FADE_END_PX, studPitchPx);
     const viewDir = normalize(pC.negate());
@@ -220,20 +237,21 @@ export class LookPipeline {
     let glint: Node<"float"> = float(0);
     for (const neighbour of NEIGHBOURS) {
       const uvN = uvC.add(vec2(neighbour.x, neighbour.y).mul(this.texel));
-      const zN = viewDepth(uvN);
+      const tap = tapAt(uvN);
+      const zN = tap.viewDepth;
       const idN = gbuffer.id.sample(uvN).xy;
       const idDiffers = abs(idN.x.sub(idC.x))
         .add(abs(idN.y.sub(idC.y)))
         .greaterThan(0.5);
-      const pN = viewPosition(uvN);
+      const pN = tap.position;
       const planeGap = dot(nC, pN.sub(pC));
       const offPlane = abs(planeGap).greaterThan(zC.mul(SILHOUETTE_PLANE_GAP_RATIO));
       const neighbourBehind = zN.greaterThan(zC).and(offPlane);
       const sameSurface = abs(planeGap).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
-      const detail = min(detailC, detailAt(uvN, pN, facingC));
+      const detail = min(detailC, tap.detail(facingC));
       silhouette = max(silhouette, flag(neighbourBehind).mul(detail));
       if (!neighbour.oneSided) continue;
-      const nN = gbuffer.normalAt(uvN);
+      const nN = tap.normal;
       seam = max(seam, flag(idDiffers.and(sameSurface)).mul(detail));
       const bends = dot(nC, nN).lessThan(CREASE_COS).and(idDiffers.not());
       const convex = planeGap.lessThan(0);
@@ -256,8 +274,8 @@ export class LookPipeline {
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));
     }
-    const isBackground = isBackgroundDepth(rawDepthC);
-    return vec4(select(isBackground.or(isOverlay(gbuffer, uvC)), color.rgb, rgb), color.a);
+    const untouched = isBackgroundDepth(centre.depth).or(isOverlay(centre.depth, idTexelC));
+    return select(untouched, color, vec4(rgb, color.a));
   }
 
   resize(bufferWidth: number, bufferHeight: number, focalLengthPx: number): void {
