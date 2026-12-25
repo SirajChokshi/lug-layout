@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { argv, env, exit, stderr, stdout } from "node:process";
 import { creditProblems } from "./attribution.ts";
 import {
@@ -21,7 +21,7 @@ import {
 } from "./github.ts";
 import { problems, readReport, withReport, type Report } from "./report.ts";
 import { runSteps } from "./run.ts";
-import { leftToMain, stepsFor } from "./steps.ts";
+import { lanesOf, leftToMain, stepsFor } from "./steps.ts";
 
 const MAIN = "main";
 const MAIN_COMMITS_READ = 30;
@@ -108,6 +108,37 @@ function check(eventFile: string): void {
   stdout.write(`${head} passed all ${expected.steps.length} steps its change needs\n`);
 }
 
+function mergeCommitSteps() {
+  return stepsFor(changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD")));
+}
+
+function planLanes(outputFile: string): void {
+  const lanes = lanesOf(mergeCommitSteps());
+  appendFileSync(outputFile, `lanes=${JSON.stringify(lanes)}\n`);
+  stdout.write(`this change needs ${lanes.join(", ") || "no tests"}\n`);
+}
+
+async function runLane(lane: string | undefined): Promise<void> {
+  const steps = mergeCommitSteps().filter((step) => step.lane === lane);
+  refuseUnless(steps.length > 0, `this change needs no ${lane} steps, so the lane shouldn't run`);
+  const head = git("rev-parse", "HEAD");
+  await runSteps(steps, head, inputHashes(head));
+}
+
+function checkLanes(needsJson: string): void {
+  const needs = JSON.parse(needsJson) as Readonly<Record<string, { readonly result: string }>>;
+  const wanted: ReadonlyArray<string> = lanesOf(mergeCommitSteps());
+  const { plan, ...lanes } = needs;
+  refuseUnless(plan?.result === "success", `the plan job's result is ${plan?.result}`);
+  const missing = wanted.filter((lane) => lanes[lane] === undefined);
+  refuseUnless(missing.length === 0, `no job runs ${missing.join(", ")}`);
+  const wrong = Object.entries(lanes)
+    .filter(([lane, { result }]) => result !== (wanted.includes(lane) ? "success" : "skipped"))
+    .map(([lane, { result }]) => `${lane}: ${result}`);
+  refuseUnless(wrong.length === 0, wrong.join("\n"));
+  stdout.write(`every lane this change needs passed: ${wanted.join(", ") || "none"}\n`);
+}
+
 function refuseOnRedMain(mainTip: string): void {
   const commits = git("rev-list", "--first-parent", "-n", String(MAIN_COMMITS_READ), mainTip);
   const health = newestFinishedMainCheck(commits.split("\n"));
@@ -161,9 +192,14 @@ async function main(): Promise<void> {
   const [command, ...args] = argv.slice(2);
   if (command === "run") return run(!args.includes("--no-post"));
   if (command === "check") return check(env["GITHUB_EVENT_PATH"] ?? "");
+  if (command === "plan") return planLanes(env["GITHUB_OUTPUT"] ?? "/dev/null");
+  if (command === "lane") return runLane(args[0]);
+  if (command === "lanes") return checkLanes(env["NEEDS"] ?? "{}");
   const number = Number(args.find((arg) => /^\d+$/.test(arg)));
   if (command === "land" && number > 0) return land(number, args.includes("--fixes-main"));
-  throw new Error("usage: cli.ts run [--no-post] | check | land <pull request> [--fixes-main]");
+  throw new Error(
+    "usage: cli.ts run [--no-post] | check | plan | lane <lane> | lanes | land <pull request> [--fixes-main]",
+  );
 }
 
 try {

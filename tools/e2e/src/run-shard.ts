@@ -47,17 +47,20 @@ function refuseUnlike(dealt: ReadonlyArray<string>, selected: ReadonlyArray<stri
 }
 
 const args = process.argv.slice(2);
+const options = args.filter((arg) => arg.startsWith("-"));
+const specs = args.filter((arg) => !arg.startsWith("-"));
 const shard = testShardFrom(process.env["E2E_SHARD"]);
 if (shard === null) playwrightTest(args);
-const tests = listedTests([]);
+const tests = listedTests(specs);
 const inShard = testsInShard(tests, TEST_SECONDS, shard);
 const testList = join(mkdtempSync(join(tmpdir(), "e2e-shard-")), "tests.txt");
 writeFileSync(testList, `${inShard.join("\n")}\n`);
 refuseUnlike(inShard, listedTests(["--test-list", testList]));
 const current = new Set(tests);
 const unmeasured = tests.filter((test) => TEST_SECONDS[test] === undefined).length;
-const stale = Object.keys(TEST_SECONDS).filter((test) => !current.has(test)).length;
+const stale =
+  specs.length > 0 ? 0 : Object.keys(TEST_SECONDS).filter((test) => !current.has(test)).length;
 process.stderr.write(
   `E2E_SHARD ${shard.index}/${shard.count}: ${inShard.length} of ${tests.length} tests, dealt by their seconds in test-seconds.json; ${unmeasured} of the ${tests.length} have no entry there and were dealt at the median, and ${stale} of its entries name no test\n`,
 );
-playwrightTest(["--test-list", testList, ...args]);
+playwrightTest(["--test-list", testList, ...options]);

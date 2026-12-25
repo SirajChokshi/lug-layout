@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allocation.ts";
@@ -40,8 +41,20 @@ function testShardFrom(value: string | undefined): TestShard | null {
 }
 
 const testShard = testShardFrom(process.env[TEST_SHARD_VARIABLE]);
-const testShardSetupFiles = testShard === null ? [] : [TEST_SHARD_SETUP];
-const testShardProvide = testShard === null ? {} : { testShard };
+
+function shardedBy(shard: TestShard | null) {
+  return shard === null
+    ? { setupFiles: [], provide: {} }
+    : { setupFiles: [TEST_SHARD_SETUP], provide: { testShard: shard } };
+}
+
+function partsOf(shard: TestShard | null, parts: number): ReadonlyArray<TestShard> {
+  const { index, count } = shard ?? { index: 1, count: 1 };
+  return Array.from({ length: parts }, (_, part) => ({
+    index: part * count + index,
+    count: parts * count,
+  }));
+}
 
 export const GENERATED_INPUTS_CHECK = fileURLToPath(
   new URL("../../../tools/asset-pipeline/src/generated-inputs.ts", import.meta.url),
@@ -72,19 +85,36 @@ export function nodeProjectsWithAllocation(
   execArgv: ReadonlyArray<string> = [],
   globalSetup: ReadonlyArray<string> = [],
   setupFiles: ReadonlyArray<string> = [],
+  partsByFile: Readonly<Record<string, number>> = {},
 ) {
+  const node = (shard: TestShard | null) => {
+    const sharded = shardedBy(shard);
+    return {
+      ...nodePreset.test,
+      execArgv: [...execArgv],
+      globalSetup: [...globalSetup],
+      setupFiles: [...sharded.setupFiles, ...setupFiles],
+      provide: sharded.provide,
+    };
+  };
+  const sharded = shardedBy(testShard);
   return defineConfig({
     test: {
       projects: [
+        ...Object.entries(partsByFile).flatMap(([file, parts]) =>
+          partsOf(testShard, parts).map((part, at) => ({
+            test: {
+              ...node(part),
+              name: `${name}-${basename(file, ".test.ts")}-${at + 1}`,
+              include: [file],
+            },
+          })),
+        ),
         {
           test: {
-            ...nodePreset.test,
+            ...node(testShard),
             name,
-            exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
-            execArgv: [...execArgv],
-            globalSetup: [...globalSetup],
-            setupFiles: [...testShardSetupFiles, ...setupFiles],
-            provide: testShardProvide,
+            exclude: [...configDefaults.exclude, ALLOCATION_TESTS, ...Object.keys(partsByFile)],
           },
         },
         {
@@ -92,12 +122,11 @@ export function nodeProjectsWithAllocation(
             ...nodePreset.test,
             name: `${name}-allocation`,
             include: [ALLOCATION_TESTS],
-            fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
             globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
-            setupFiles: [...testShardSetupFiles, ...setupFiles],
-            provide: testShardProvide,
+            setupFiles: [...sharded.setupFiles, ...setupFiles],
+            provide: sharded.provide,
           },
         },
       ],

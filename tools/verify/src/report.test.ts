@@ -3,8 +3,8 @@ import { problems, readReport, withReport, withoutReport, type Report } from "./
 import type { Step } from "./steps.ts";
 
 const STEPS: ReadonlyArray<Step> = [
-  { id: "lint", command: "pnpm lint" },
-  { id: "rust", command: "pnpm check:rust" },
+  { lane: "checks", id: "lint", command: "pnpm lint" },
+  { lane: "checks", id: "rust", command: "pnpm check:rust" },
 ];
 const REPORT: Report = {
   version: 2,

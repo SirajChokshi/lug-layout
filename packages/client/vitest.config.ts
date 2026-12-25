@@ -5,4 +5,5 @@ export default nodeProjectsWithAllocation(
   [],
   [GENERATED_INPUTS_CHECK, "./vitest.global-setup.ts"],
   ["./src/import/outside-part-teardown.test-support.ts", "./src/sim/sim-engine.test-support.ts"],
+  { "src/edit/editor.test.ts": 12, "src/edit/smart-track.test.ts": 4 },
 );

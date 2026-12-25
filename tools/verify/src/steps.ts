@@ -9,14 +9,26 @@ export interface Change {
 
 export type Check = "verifyRust" | "verifyPipeline" | "verifyCode" | "libraryBake" | "e2e";
 
+export type Lane =
+  | "checks"
+  | "packages"
+  | "client"
+  | "browser"
+  | "rust"
+  | "wasm"
+  | "pipeline"
+  | "library";
+
 export interface Step {
   readonly id: string;
+  readonly lane: Lane | null;
   readonly command: string;
   readonly beside?: boolean;
   readonly readBy?: Check;
 }
 
-interface PlannedStep extends Omit<Step, "command"> {
+interface PlannedStep extends Omit<Step, "command" | "lane"> {
+  readonly lane: Lane | null | ((change: Change) => Lane | null);
   readonly command: string | ((change: Change) => string);
   readonly when: (change: Change) => boolean;
 }
@@ -98,111 +110,163 @@ function clientTests({ base, scope }: Change): string {
 const PLAN: ReadonlyArray<PlannedStep> = [
   {
     id: "restore-ldraw",
+    lane: null,
     command: "pnpm --filter @brr/asset-pipeline restore-ldraw",
     when: any,
   },
-  { id: "lint", command: "pnpm lint", when: verify, beside: true },
+  { id: "lint", lane: "checks", command: "pnpm lint", when: verify, beside: true },
   {
     id: "lint-engine",
+    lane: "checks",
     command: ({ base }) => `pnpm lint:engine --base ${base}`,
     when: verify,
     beside: true,
   },
-  { id: "lint-boundaries", command: "pnpm lint:boundaries", when: verify, beside: true },
-  { id: "strip-only", command: "pnpm check:strip-only", when: verify, beside: true },
-  { id: "format", command: "pnpm format:check", when: verify, beside: true },
+  {
+    id: "lint-boundaries",
+    lane: "checks",
+    command: "pnpm lint:boundaries",
+    when: verify,
+    beside: true,
+  },
+  {
+    id: "strip-only",
+    lane: "checks",
+    command: "pnpm check:strip-only",
+    when: verify,
+    beside: true,
+  },
+  { id: "format", lane: "checks", command: "pnpm format:check", when: verify, beside: true },
   {
     id: "wire-protocol",
+    lane: "checks",
     command: ({ base }) => `pnpm wire-protocol:check --base ${base}`,
     when: verify,
     beside: true,
   },
-  { id: "lint-rust", command: "pnpm lint:rust", when: rust, beside: true },
+  { id: "lint-rust", lane: "checks", command: "pnpm lint:rust", when: rust, beside: true },
   {
     id: "lint-rust-ratchet",
+    lane: "checks",
     command: ({ base }) => `pnpm lint:rust-ratchet --base ${base}`,
     when: rust,
     beside: true,
   },
   {
     id: "infra",
+    lane: "checks",
     command: "pnpm check:infra",
     when: ({ files }) => files.some((file) => file.startsWith("infra/") && !file.endsWith(".md")),
   },
-  { id: "typecheck-build", command: "pnpm turbo run typecheck build", when: any },
-  { id: "wire-corpus", command: "pnpm wire-corpus:check", when: rust, readBy: "verifyRust" },
-  { id: "vehicle-schema", command: "pnpm vehicle-schema:check", when: rust, readBy: "verifyRust" },
-  { id: "rust", command: "pnpm check:rust", when: rust, readBy: "verifyRust" },
-  { id: "wasm", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
-  { id: "pins-parity", command: "pnpm pins-parity", when: pipelineOrRust },
+  { id: "typecheck-build", lane: "checks", command: "pnpm turbo run typecheck build", when: any },
+  {
+    id: "wire-corpus",
+    lane: "wasm",
+    command: "pnpm wire-corpus:check",
+    when: rust,
+    readBy: "verifyRust",
+  },
+  {
+    id: "vehicle-schema",
+    lane: "rust",
+    command: "pnpm vehicle-schema:check",
+    when: rust,
+    readBy: "verifyRust",
+  },
+  { id: "rust", lane: "rust", command: "pnpm check:rust", when: rust, readBy: "verifyRust" },
+  { id: "wasm", lane: "wasm", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
+  { id: "pins-parity", lane: "pipeline", command: "pnpm pins-parity", when: pipelineOrRust },
   {
     id: "verify-ldraw",
+    lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline verify-ldraw",
     when: pipeline,
     readBy: "verifyPipeline",
   },
   {
     id: "facts",
+    lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline facts --check",
     when: pipeline,
     readBy: "verifyPipeline",
   },
   {
     id: "section-vocabulary",
+    lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline section-vocabulary --check",
     when: pipeline,
     readBy: "verifyPipeline",
   },
   {
     id: "inventory-errata",
+    lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline inventory-errata --check",
     when: pipeline,
     readBy: "verifyPipeline",
   },
   {
     id: "assembly-compositions",
+    lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline assembly-compositions --check",
     when: pipeline,
     readBy: "verifyPipeline",
   },
   {
     id: "shadow-library",
+    lane: "packages",
     command: "pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline",
     when: pipelineOrCode,
   },
   {
     id: "part-faces-parity",
+    lane: "checks",
     command: "pnpm --filter @brr/asset-pipeline part-faces-parity",
     when: any,
   },
   {
     id: "connector-records",
+    lane: "packages",
     command:
       "pnpm turbo run library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline",
     when: code,
   },
   {
     id: "package-tests",
+    lane: "packages",
     command: "pnpm turbo run test --concurrency=1 --filter=!@brr/client",
     when: code,
   },
-  { id: "client-tests", command: clientTests, when: code, readBy: "verifyCode" },
-  { id: "bundle-models", command: "pnpm --filter @brr/import test:bundle-models", when: code },
+  { id: "client-tests", lane: "client", command: clientTests, when: code, readBy: "verifyCode" },
+  {
+    id: "bundle-models",
+    lane: "packages",
+    command: "pnpm --filter @brr/import test:bundle-models",
+    when: code,
+  },
   {
     id: "plan-sync",
+    lane: "packages",
     command: "pnpm --filter @brr/client bench:plan-sync probe",
     when: code,
   },
   {
     id: "library-bake",
+    lane: ({ scope }) => (scope.libraryBake ? "library" : null),
     command: "pnpm --filter @brr/asset-pipeline library-bake --check",
     when: browser,
     readBy: "libraryBake",
   },
   {
+    id: "web-build",
+    lane: "browser",
+    command: "pnpm turbo run build --filter=@brr/web",
+    when: browser,
+  },
+  {
     id: "e2e",
+    lane: "browser",
     command: ({ files, specs }) =>
-      `pnpm --filter @brr/e2e exec playwright test --workers=${E2E_WORKERS} ${e2eSpecs(files, specs).join(" ")}`,
+      `pnpm --filter @brr/e2e e2e --workers=${E2E_WORKERS} ${e2eSpecs(files, specs).join(" ")}`,
     when: browser,
     readBy: "e2e",
   },
@@ -217,8 +281,9 @@ const MAIN_ONLY: ReadonlyArray<MainOnlyCheck> = [
 ];
 
 export function stepsFor(change: Change): ReadonlyArray<Step> {
-  return PLAN.filter((step) => step.when(change)).map(({ id, command, beside, readBy }) => ({
+  return PLAN.filter((step) => step.when(change)).map(({ id, lane, command, beside, readBy }) => ({
     id,
+    lane: typeof lane === "function" ? lane(change) : lane,
     command: typeof command === "string" ? command : command(change),
     ...(beside === undefined ? {} : { beside }),
     ...(readBy === undefined ? {} : { readBy }),
@@ -227,4 +292,8 @@ export function stepsFor(change: Change): ReadonlyArray<Step> {
 
 export function leftToMain(scope: Scope): ReadonlyArray<string> {
   return MAIN_ONLY.filter(({ when }) => when(scope)).map(({ name }) => name);
+}
+
+export function lanesOf(steps: ReadonlyArray<Step>): ReadonlyArray<Lane> {
+  return [...new Set(steps.flatMap(({ lane }) => lane ?? []))];
 }
