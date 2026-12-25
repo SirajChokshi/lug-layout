@@ -1673,6 +1673,29 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(rides.status(), "rides", "{}", rides.header);
     corpus.record("wheelset-rides", &compiler, &rides);
+    let mut rounded = surfaces.clone();
+    let tread = rounded
+        .as_array()
+        .expect("the corpus wheelset has surfaces")
+        .iter()
+        .filter_map(|surface| surface["radii"][0].as_i64())
+        .max()
+        .expect("the corpus wheelset has a flange");
+    for surface in rounded.as_array_mut().expect("surfaces") {
+        let radius = surface["radii"][0].as_i64().expect("a grid radius");
+        if radius < tread && radius > tread / 2 {
+            let square = json!({ "root": { "numerator": (radius * radius + 1).to_string(), "denominator": "1" } });
+            surface["radii"] = json!([square.clone(), square]);
+        }
+    }
+    let mut compiler = inputs.compiler();
+    let rides = compiler.call(
+        &json!({ "op": "wheelsetRides", "surfaces": rounded, "heads": heads }),
+        &[],
+        None,
+    );
+    assert_eq!(rides.status(), "rides", "{}", rides.header);
+    corpus.record("wheelset-rides-rounded", &compiler, &rides);
 }
 
 fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
