@@ -3354,7 +3354,9 @@ function editLabel(edit: EditSummary | null): string | null {
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "replace":
-      return `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
+      return edit.pieces > 0
+        ? `replace ${counted(edit.pieces, "piece", "pieces")}`
+        : `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
     case "lay-track": {
       const laid = `lay ${counted(edit.pieces, "piece", "pieces")}`;
       return edit.lifted === 0 ? laid : `${laid} in place of ${edit.lifted}`;
@@ -5346,6 +5348,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
+    if (from.startsWith(TRACK_PIECE_PREFIX)) {
+      this.replaceTrack(from, to, eventTimeMs);
+      return;
+    }
     const fresh = this.importedPlaceable(to);
     if (fresh === null || from === to || importedSha256(from) === null) return;
     const copies = this.placed
@@ -5359,6 +5365,25 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.replaceCopies(copies, fresh, eventTimeMs);
+  }
+
+  private replaceTrack(from: string, to: string, eventTimeMs: number): void {
+    if (this.state.readOnly || this.gesture || this.tracks.piering()) return;
+    const replaced = this.tracks.replacePieces(from, to);
+    if (replaced === null) return;
+    const extra = keptSkips(replaced.kept);
+    if (replaced.change.lay.length > 0) {
+      this.show(
+        this.history.commit("replace", [], replaced.change),
+        eventTimeMs,
+        undefined,
+        undefined,
+        extra,
+      );
+    } else if (replaced.kept.length > 0) {
+      this.outcomes.report(REPLACE, settleOutcome(extra.changes, extra.reasons, "refused"));
+    }
+    this.update(this.tracks.view());
   }
 
   private importedPlaceable(item: string): Placeable | null {
