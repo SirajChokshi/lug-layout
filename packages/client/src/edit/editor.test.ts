@@ -19770,9 +19770,8 @@ class HeldCrosswalkLoader extends ModelSubsetLoader {
 async function heldCrosswalkEditor() {
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = new HeldCrosswalkLoader(bound.get(PART_BUNDLE_LOADER));
-    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    importsInThread(bound);
   });
   const loader = started.container.get(PART_BUNDLE_LOADER);
   if (!(loader instanceof HeldCrosswalkLoader)) throw new Error("the crosswalk isn't held");
@@ -21452,16 +21451,9 @@ async function milsModule(editor: IEditor, file: string): Promise<string> {
 }
 
 function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
-  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
-          outsideParts,
-        ),
-      );
-  });
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    importsInThread(bound, outsideParts),
+  );
 }
 const DECK_TOP_PLATES = 4;
 const CORNER_AT = -1600;
@@ -21769,9 +21761,7 @@ function startPinEditor(
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
     bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    importsInThread(bound);
     bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
   });
 }
@@ -23051,10 +23041,7 @@ it("a click queued while the parts for my own module's lined-up empty holes are 
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
-      const loader = bound.get(PART_BUNDLE_LOADER);
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      importsInThread(bound);
       bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
       const session = bound.get(WORLD_SESSION);
       bound.rebind(WORLD_SESSION).toConstantValue(pinImportsThrowAfter(session, released.promise));
