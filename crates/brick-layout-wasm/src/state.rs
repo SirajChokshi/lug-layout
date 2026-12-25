@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 59;
+pub const PROTOCOL: u32 = 60;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -83,6 +83,7 @@ pub struct State {
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
     pub(crate) solids: Option<std::rc::Rc<std::cell::RefCell<SolidTable>>>,
+    pub(crate) models: crate::model::Models,
 }
 
 fn bounds_at(floats: &[f64]) -> Option<Bounds> {
@@ -231,6 +232,7 @@ impl State {
             connectors: Vec::new(),
             candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
             solids: None,
+            models: crate::model::Models::default(),
         }
     }
 
