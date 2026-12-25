@@ -31800,6 +31800,7 @@ it.each([
     centre: [160, 80],
     offCentre: [30, 20],
     pastTheField: [1080, 250],
+    besidePlaced: 8,
   },
   {
     file: "my-brick-pair.ldr",
@@ -31808,10 +31809,11 @@ it.each([
     centre: [160, 40],
     offCentre: [30, 10],
     pastTheField: [1080, 130],
+    besidePlaced: 4,
   },
 ] as const)(
-  "a fill pressed on a laid tile of a user's own $file, at its centre or off it, and dragged past the field continues that tile's lattice at its own height, counting the field's tiles already there and stacking none on them",
-  async ({ file, parts, pitch, centre, offCentre, pastTheField }) => {
+  "a fill of a user's own $file pressed on a laid tile at its centre or off it, or beside the field off its lattice, and dragged past the field continues the field's lattice at its own height, counting the field's tiles already there and stacking none on them",
+  async ({ file, parts, pitch, centre, offCentre, pastTheField, besidePlaced }) => {
     const { editor, backend, catalog } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -31850,6 +31852,7 @@ it.each([
       field,
       centre: fillAgain(centre),
       offCentre: fillAgain(offCentre),
+      besideOffItsLattice: fillAgain([3 * pitch[0] + 70, pitch[1] + 50]),
     }).toEqual({
       field: [0, 1, 2].flatMap((row) =>
         [0, 1, 2].map((column) => [column * pitch[0], row * pitch[1], 0]),
@@ -31872,7 +31875,71 @@ it.each([
         offTheFieldLattice: 0,
         fieldAfterUndo: 9,
       },
+      besideOffItsLattice: {
+        placed: besidePlaced,
+        alreadyThere: 0,
+        refused: 0,
+        tiles: 9 + besidePlaced,
+        stackedOnTheField: 0,
+        offTheFieldLattice: 0,
+        fieldAfterUndo: 9,
+      },
     });
+  },
+  120_000,
+);
+
+it.each(["assist", "precise"] as const)(
+  "a fill of a user's own brick pair in %s mode, aimed a stud over the edge of a user's own patio, butts against the patio and keeps its rows",
+  async (mode) => {
+    const { editor, backend, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      },
+    );
+    const patioFile = "my-patio.ldr";
+    const patio = await importUserFile(
+      editor,
+      patioFile,
+      usersBricks(patioFile, [
+        "1 72 -40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+        "1 72 40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+      ]),
+    );
+    const pairFile = "my-brick-pair.ldr";
+    const pair = await importUserFile(
+      editor,
+      pairFile,
+      usersBricks(pairFile, [
+        "1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    const patioRef = catalog.itemRefId(patio) ?? -1;
+    const pairRef = catalog.itemRefId(pair) ?? -1;
+    editor.setPlacementMode(mode);
+    await placer(editor, backend)(patio, 0, 0);
+    const [laid] = placedPoses(editor, patioRef);
+    await chosen(editor, pair);
+    dragFill(editor, backend, [140, 20], [500, 140]);
+    const lastFill = editor.snapshot().lastFill;
+    const filled = placedPoses(editor, pairRef);
+
+    expect({
+      laid,
+      first: filled[0],
+      offThePatiosRows: filled.filter(([x, z]) => (x - 160) % 160 !== 0 || (z + 20) % 40 !== 0)
+        .length,
+      refused: lastFill?.refused,
+    }).toEqual({ laid: [0, 0, 0], first: [160, 20, 0], offThePatiosRows: 0, refused: 0 });
+    expect(filled.length).toBeGreaterThan(1);
   },
   120_000,
 );

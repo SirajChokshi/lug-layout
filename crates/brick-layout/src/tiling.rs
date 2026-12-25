@@ -502,9 +502,202 @@ fn tile_greedily(cells: &mut OpenCells, sizes: &[TileSize], placed: &mut Vec<Pla
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TileRect {
+    pub min_x: i32,
+    pub min_z: i32,
+    pub max_x: i32,
+    pub max_z: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileStart {
+    pub corner_x: i32,
+    pub corner_z: i32,
+    pub pitch_x: i32,
+    pub pitch_z: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlignedStart {
+    pub corner_x: i32,
+    pub corner_z: i32,
+    pub neighbour: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    min: i64,
+    max: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TileNeighbour {
+    pub rect: TileRect,
+    pub level: i32,
+    pub top: i32,
+}
+
+fn empty(rect: TileRect) -> bool {
+    rect.max_x <= rect.min_x || rect.max_z <= rect.min_z
+}
+
+fn overlaps(a: TileRect, b: TileRect) -> bool {
+    overlap(x_span(a), x_span(b)) && overlap(z_span(a), z_span(b))
+}
+
+fn holds_centre_of(outer: TileRect, inner: TileRect) -> bool {
+    let centre_x = i64::from(inner.min_x) + i64::from(inner.max_x);
+    let centre_z = i64::from(inner.min_z) + i64::from(inner.max_z);
+    2 * i64::from(outer.min_x) <= centre_x
+        && centre_x < 2 * i64::from(outer.max_x)
+        && 2 * i64::from(outer.min_z) <= centre_z
+        && centre_z < 2 * i64::from(outer.max_z)
+}
+
+fn gap(a: Span, b: Span) -> i64 {
+    (b.min - a.max).max(a.min - b.max).max(0)
+}
+
+fn overlap(a: Span, b: Span) -> bool {
+    a.min < b.max && b.min < a.max
+}
+
+fn nearest_line(seam: i64, pitch: i64, at: i64) -> i64 {
+    let steps = (at - seam + pitch / 2).div_euclid(pitch);
+    seam + steps * pitch
+}
+
+fn aligned_axis(start: Span, pitch: i64, neighbour: Span, along: bool) -> i64 {
+    let centre = start.min + start.max;
+    if !along && neighbour.max + neighbour.max <= centre {
+        let aligned = nearest_line(neighbour.max, pitch, start.min);
+        return aligned.max(neighbour.max);
+    }
+    if !along && centre < neighbour.min + neighbour.min {
+        let aligned = nearest_line(neighbour.min, pitch, start.min);
+        return aligned.min(neighbour.min - (start.max - start.min));
+    }
+    nearest_line(neighbour.min, pitch, start.min)
+}
+
+fn x_span(rect: TileRect) -> Span {
+    Span {
+        min: i64::from(rect.min_x),
+        max: i64::from(rect.max_x),
+    }
+}
+
+fn z_span(rect: TileRect) -> Span {
+    Span {
+        min: i64::from(rect.min_z),
+        max: i64::from(rect.max_z),
+    }
+}
+
+fn reaches(sweep: TileRect, neighbour: TileRect, pitch_x: i64, pitch_z: i64) -> bool {
+    gap(x_span(sweep), x_span(neighbour)) <= pitch_x
+        && gap(z_span(sweep), z_span(neighbour)) <= pitch_z
+}
+
+fn fill_level(tile: TileRect, ghost: i32, neighbours: &[TileNeighbour]) -> i32 {
+    let mut level = ghost;
+    for neighbour in neighbours {
+        if neighbour.level >= ghost || neighbour.top != ghost || empty(neighbour.rect) {
+            continue;
+        }
+        if holds_centre_of(neighbour.rect, tile) {
+            return ghost;
+        }
+        if overlaps(tile, neighbour.rect) {
+            level = level.min(neighbour.level);
+        }
+    }
+    level
+}
+
+pub fn align_to_neighbours(
+    start: TileStart,
+    sweep: TileRect,
+    ghost_level: i32,
+    neighbours: &[TileNeighbour],
+) -> AlignedStart {
+    let pitch_x = i64::from(start.pitch_x.max(1));
+    let pitch_z = i64::from(start.pitch_z.max(1));
+    let tile = TileRect {
+        min_x: start.corner_x,
+        min_z: start.corner_z,
+        max_x: start.corner_x.saturating_add(start.pitch_x.max(1)),
+        max_z: start.corner_z.saturating_add(start.pitch_z.max(1)),
+    };
+    let tile_x = x_span(tile);
+    let tile_z = z_span(tile);
+    let unaligned = AlignedStart {
+        corner_x: start.corner_x,
+        corner_z: start.corner_z,
+        neighbour: None,
+    };
+    let level = fill_level(tile, ghost_level, neighbours);
+    if neighbours.iter().any(|neighbour| {
+        neighbour.level == level && !empty(neighbour.rect) && holds_centre_of(neighbour.rect, tile)
+    }) {
+        return unaligned;
+    }
+    let mut best: Option<(usize, (bool, i64))> = None;
+    for (
+        index,
+        &TileNeighbour {
+            rect: neighbour,
+            level: at,
+            ..
+        },
+    ) in neighbours.iter().enumerate()
+    {
+        if at != level || empty(neighbour) {
+            continue;
+        }
+        if holds_centre_of(sweep, neighbour) || !reaches(sweep, neighbour, pitch_x, pitch_z) {
+            continue;
+        }
+        let gap_x = gap(tile_x, x_span(neighbour));
+        let gap_z = gap(tile_z, z_span(neighbour));
+        let diagonal = gap_x > 0 && gap_z > 0;
+        let rank = (diagonal, gap_x + gap_z);
+        if best.is_none_or(|(_, held)| rank < held) {
+            best = Some((index, rank));
+        }
+    }
+    let Some((index, _)) = best else {
+        return unaligned;
+    };
+    let neighbour = neighbours[index].rect;
+    let neighbour_x = x_span(neighbour);
+    let neighbour_z = z_span(neighbour);
+    let corner_x = aligned_axis(
+        tile_x,
+        pitch_x,
+        neighbour_x,
+        !overlap(tile_z, neighbour_z) && overlap(tile_x, neighbour_x),
+    );
+    let corner_z = aligned_axis(
+        tile_z,
+        pitch_z,
+        neighbour_z,
+        !overlap(tile_x, neighbour_x) && overlap(tile_z, neighbour_z),
+    );
+    AlignedStart {
+        corner_x: i32::try_from(corner_x).unwrap_or(start.corner_x),
+        corner_z: i32::try_from(corner_z).unwrap_or(start.corner_z),
+        neighbour: Some(index),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{tile_exactly, OpenCells, PlacedTile, TileSize};
+    use super::{
+        align_to_neighbours, tile_exactly, AlignedStart, OpenCells, PlacedTile, TileNeighbour,
+        TileRect, TileSize, TileStart,
+    };
 
     const SIXTEEN: TileSize = TileSize {
         width: 16,
@@ -922,5 +1115,209 @@ mod tests {
                 }
             }
         }
+    }
+
+    const PLATE: i32 = 640;
+
+    fn plate(min_x: i32, min_z: i32) -> TileRect {
+        TileRect {
+            min_x,
+            min_z,
+            max_x: min_x + PLATE,
+            max_z: min_z + PLATE,
+        }
+    }
+
+    fn start(corner_x: i32, corner_z: i32, pitch_x: i32, pitch_z: i32) -> TileStart {
+        TileStart {
+            corner_x,
+            corner_z,
+            pitch_x,
+            pitch_z,
+        }
+    }
+
+    fn on(rect: TileRect, level: i32) -> TileNeighbour {
+        TileNeighbour {
+            rect,
+            level,
+            top: level + 1,
+        }
+    }
+
+    fn align(start: TileStart, sweep: TileRect, rects: &[TileRect]) -> AlignedStart {
+        let neighbours: Vec<TileNeighbour> = rects.iter().map(|&rect| on(rect, 0)).collect();
+        align_to_neighbours(start, sweep, 0, &neighbours)
+    }
+
+    fn swept(start: TileStart) -> TileRect {
+        TileRect {
+            min_x: start.corner_x,
+            min_z: start.corner_z,
+            max_x: start.corner_x + 2 * start.pitch_x,
+            max_z: start.corner_z + 2 * start.pitch_z,
+        }
+    }
+
+    #[test]
+    fn a_fill_beside_a_plate_butts_it_and_keeps_its_rows() {
+        let beside = plate(-100, 60);
+        let fill = start(beside.max_x + 140, beside.min_z + 100, PLATE, PLATE);
+        assert_eq!(
+            align(fill, swept(fill), &[beside]),
+            AlignedStart {
+                corner_x: beside.max_x,
+                corner_z: beside.min_z,
+                neighbour: Some(0),
+            }
+        );
+        let before = start(beside.min_x - PLATE - 140, beside.min_z - 60, PLATE, PLATE);
+        let away = TileRect {
+            min_x: before.corner_x - PLATE,
+            min_z: before.corner_z,
+            max_x: before.corner_x + PLATE,
+            max_z: before.corner_z + 2 * PLATE,
+        };
+        assert_eq!(
+            align(before, away, &[beside]),
+            AlignedStart {
+                corner_x: beside.min_x - PLATE,
+                corner_z: beside.min_z,
+                neighbour: Some(0),
+            }
+        );
+    }
+
+    #[test]
+    fn a_smaller_fill_continues_from_the_edge_it_faces() {
+        let beside = TileRect {
+            min_x: 0,
+            min_z: 0,
+            max_x: 330,
+            max_z: 200,
+        };
+        let fill = start(400, 40, 80, 40);
+        assert_eq!(
+            align(fill, swept(fill), &[beside]),
+            AlignedStart {
+                corner_x: 410,
+                corner_z: 40,
+                neighbour: Some(0),
+            }
+        );
+    }
+
+    #[test]
+    fn a_fill_aimed_a_stud_over_a_plates_edge_butts_it_and_keeps_its_rows() {
+        let beside = plate(320, 320);
+        for over in [20, 40] {
+            let east = start(beside.max_x - over, beside.min_z + 20, PLATE, PLATE);
+            assert_eq!(
+                align(east, swept(east), &[beside]),
+                AlignedStart {
+                    corner_x: beside.max_x,
+                    corner_z: beside.min_z,
+                    neighbour: Some(0),
+                }
+            );
+            let west = start(beside.min_x - PLATE + over, beside.min_z - 20, PLATE, PLATE);
+            let away = TileRect {
+                min_x: west.corner_x - PLATE,
+                min_z: west.corner_z,
+                max_x: west.corner_x + PLATE,
+                max_z: west.corner_z + 2 * PLATE,
+            };
+            assert_eq!(
+                align(west, away, &[beside]),
+                AlignedStart {
+                    corner_x: beside.min_x - PLATE,
+                    corner_z: beside.min_z,
+                    neighbour: Some(0),
+                }
+            );
+        }
+        let odd = TileRect {
+            min_x: 0,
+            min_z: 0,
+            max_x: 330,
+            max_z: 200,
+        };
+        let small = start(odd.max_x - 20, 20, 80, 40);
+        assert_eq!(
+            align(small, swept(small), &[odd]),
+            AlignedStart {
+                corner_x: odd.max_x,
+                corner_z: 40,
+                neighbour: Some(0),
+            }
+        );
+        let on_it = start(beside.min_x + 100, beside.min_z + 20, PLATE, PLATE);
+        assert_eq!(align(on_it, swept(on_it), &[beside]).neighbour, None);
+    }
+
+    #[test]
+    fn a_fill_whose_ghost_rests_on_a_plates_edge_lines_up_with_that_plate() {
+        let beside = plate(320, 320);
+        let above = plate(beside.max_x + PLATE, beside.min_z + 100);
+        let fill = start(beside.max_x - 20, beside.min_z + 20, PLATE, PLATE);
+        let neighbours = [on(beside, 0), on(above, 1)];
+        assert_eq!(
+            align_to_neighbours(fill, swept(fill), 1, &neighbours),
+            AlignedStart {
+                corner_x: beside.max_x,
+                corner_z: beside.min_z,
+                neighbour: Some(0),
+            }
+        );
+        let on_top = start(beside.min_x + 100, beside.min_z + 20, PLATE, PLATE);
+        assert_eq!(
+            align_to_neighbours(on_top, swept(on_top), 1, &[on(beside, 0)]).neighbour,
+            None
+        );
+    }
+
+    #[test]
+    fn a_neighbour_the_drag_crosses_is_not_lined_up_with() {
+        let fill = start(0, 0, PLATE, PLATE);
+        let crossed = plate(PLATE + 100, 60);
+        let beside = plate(-PLATE - 40, 100);
+        assert_eq!(
+            align(fill, swept(fill), &[crossed]),
+            AlignedStart {
+                corner_x: 0,
+                corner_z: 0,
+                neighbour: None,
+            }
+        );
+        assert_eq!(
+            align(fill, swept(fill), &[crossed, beside]),
+            AlignedStart {
+                corner_x: -40,
+                corner_z: 100,
+                neighbour: Some(1),
+            }
+        );
+    }
+
+    #[test]
+    fn a_fill_with_nothing_beside_it_keeps_its_start() {
+        let fill = start(0, 0, PLATE, PLATE);
+        let far = plate(4 * PLATE, 0);
+        assert_eq!(
+            align(fill, swept(fill), &[far]),
+            AlignedStart {
+                corner_x: 0,
+                corner_z: 0,
+                neighbour: None,
+            }
+        );
+    }
+
+    #[test]
+    fn an_edge_neighbour_wins_over_a_nearer_corner_one() {
+        let corner = plate(PLATE + 20, PLATE + 20);
+        let edge = plate(-PLATE - 100, 0);
+        let fill = start(0, 0, PLATE, PLATE);
+        assert_eq!(align(fill, swept(fill), &[corner, edge]).neighbour, Some(1));
     }
 }
