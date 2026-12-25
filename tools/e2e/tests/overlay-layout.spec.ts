@@ -175,7 +175,14 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
   }
 }
 
-function measureOverlays(stepPx: number): OverlayBox[] {
+async function measureOverlays(stepPx: number): Promise<OverlayBox[]> {
+  await new Promise<void>((resolve) => {
+    const laidOut = new ResizeObserver(() => {
+      laidOut.disconnect();
+      resolve();
+    });
+    laidOut.observe(document.documentElement);
+  });
   const root = document.querySelector(".editor");
   if (!root) throw new Error("the editor is not mounted");
   const landmarks = [...root.querySelectorAll(":scope > main, :scope > section")];
