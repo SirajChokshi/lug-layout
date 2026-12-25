@@ -13159,17 +13159,6 @@ it("turning road snap off after a snap shows the cursor's pose, and the click ta
   });
 }, 120_000);
 
-it("never pulls or turns a road plate in precise mode: a hover just clear of a road end stays at the cursor", async () => {
-  const { editor, backend, frame } = await startEditor([]);
-  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
-  await chosen(editor, RECESSED_ROAD_PLATE);
-  editor.setPlacementMode("precise");
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
-    pose: [660, 320],
-    snap: "free",
-  });
-}, 120_000);
-
 it.each([
   { mode: "assist", landsAt: 640 },
   { mode: "precise", landsAt: 660 },
