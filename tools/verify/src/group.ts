@@ -27,14 +27,18 @@ const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
 const OWN_CHECK_POLL_MS = 30_000;
 const START_LIMIT_MS = 5 * 60_000;
+const FIRST_LABEL_MS = 90_000;
 const GROUP_LIMIT_MS = 180 * 60_000;
 const OWN_CHECK_LIMIT_MS = 120 * 60_000;
+
+class NoRunStarted extends Error {}
 
 async function finished(
   commit: string,
   event: RunEvent,
   after: number,
   stopped?: AbortSignal,
+  startLimit = START_LIMIT_MS,
 ): Promise<GroupRun> {
   const started = Date.now();
   const limit = event === "push" ? GROUP_LIMIT_MS : OWN_CHECK_LIMIT_MS;
@@ -49,8 +53,8 @@ async function finished(
       if (failed.length > 0) return { passed: false, failed, url };
       if (status === "completed") throw new Error(`${url} ended ${conclusion} with no failed job`);
       if (spent > limit) throw new Error(`${url} hasn't finished in ${limit / 60_000} min`);
-    } else if (spent > START_LIMIT_MS) {
-      throw new Error(`GitHub started no ${event} run of pr.yml for ${commit}`);
+    } else if (spent > startLimit) {
+      throw new NoRunStarted(`GitHub started no ${event} run of pr.yml for ${commit}`);
     }
     await wait(event === "push" ? GROUP_POLL_MS : OWN_CHECK_POLL_MS, undefined, {
       signal: stopped,
@@ -121,11 +125,16 @@ export async function ownCheck(
   if (latestCheck(head) === "success") return "success";
   const before = newestRun(head, "pull_request");
   const running = before !== undefined && before.status !== "completed";
-  if (!running) labelAgain(number, LANDING_LABEL);
-  try {
-    const run = await finished(head, "pull_request", running ? 0 : (before?.id ?? 0), stopped);
-    return run.passed ? latestCheck(head) : `failure in ${run.failed.join(", ")}: ${run.url}`;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+  const after = running ? 0 : (before?.id ?? 0);
+  for (const patience of [FIRST_LABEL_MS, START_LIMIT_MS]) {
+    if (!running) labelAgain(number, LANDING_LABEL);
+    try {
+      const run = await finished(head, "pull_request", after, stopped, patience);
+      return run.passed ? latestCheck(head) : `failure in ${run.failed.join(", ")}: ${run.url}`;
+    } catch (error) {
+      if (error instanceof NoRunStarted && patience === FIRST_LABEL_MS) continue;
+      return error instanceof Error ? error.message : String(error);
+    }
   }
+  return "no run";
 }
