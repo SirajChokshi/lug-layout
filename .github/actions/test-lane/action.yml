@@ -1,23 +1,26 @@
 name: Test lane
-description: Restores everything a lane's steps read (packages, the part bundle, the engine modules, the pinned LDraw inputs and the connector records) as the plan job left it, then runs the steps tools/verify/src/steps.ts gives that lane for this pull request.
+description: Restores everything a lane's steps read (packages, the part bundle, the engine modules, the pinned LDraw inputs and the connector records) as the inputs job left it, then runs the steps tools/verify/src/steps.ts gives that lane for this pull request.
 inputs:
   lane:
     description: The lane in tools/verify/src/steps.ts.
     required: true
   turbo-key:
-    description: The plan job's cache key for turbo's outputs.
-    required: true
+    description: The inputs job's cache key for turbo's outputs, or empty for a lane whose steps read none of them.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/pnpm-install
-    - uses: actions/cache/restore@v4
+    - if: ${{ inputs.turbo-key != '' }}
+      uses: actions/cache/restore@v4
       with:
         path: .turbo/cache
         key: ${{ inputs.turbo-key }}
         fail-on-cache-miss: true
     - uses: ./.github/actions/ldraw-inputs
-    - shell: bash
+    - if: ${{ inputs.turbo-key != '' }}
+      shell: bash
       run: pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
     - shell: bash
       env:

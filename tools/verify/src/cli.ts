@@ -12,6 +12,11 @@ import {
 import { runSteps } from "./run.ts";
 import { laneJobs, leftToMain, stepsFor, type Change } from "./steps.ts";
 
+interface JobResult {
+  readonly result: string;
+  readonly outputs?: Readonly<Record<string, string>>;
+}
+
 const MAIN = "main";
 const MAIN_COMMITS_READ = 30;
 const QUICK_CHECK = "pnpm install --frozen-lockfile && pnpm lint && pnpm turbo run typecheck";
@@ -59,7 +64,9 @@ function mergeCommit(): Change {
 
 function planLanes(outputFile: string): void {
   const jobs = laneJobs(mergeCommit());
-  appendFileSync(outputFile, `jobs=${JSON.stringify(jobs)}\n`);
+  const early = jobs.filter((job) => job.early);
+  const built = jobs.filter((job) => !job.early);
+  appendFileSync(outputFile, `early=${JSON.stringify(early)}\nbuilt=${JSON.stringify(built)}\n`);
   stdout.write(`this change needs ${jobs.map(({ name }) => name).join(", ") || "no tests"}\n`);
 }
 
@@ -71,16 +78,25 @@ async function runLane(lane: string | undefined): Promise<void> {
 }
 
 function check(needsJson: string): void {
-  const { plan, lane } = JSON.parse(needsJson) as Readonly<
-    Record<string, { readonly result: string }>
-  >;
+  const needs = JSON.parse(needsJson) as Readonly<Record<string, JobResult>>;
   refuseClaudeCredit(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD^2"));
-  refuseUnless(plan?.result === "success", `the plan job's result is ${plan?.result}`);
   const change = mergeCommit();
-  const names = laneJobs(change).map(({ name }) => name);
-  const wanted = names.length > 0 ? "success" : "skipped";
-  refuseUnless(lane?.result === wanted, `the jobs' result is ${lane?.result}, not ${wanted}`);
-  stdout.write(`every job this change needs passed: ${names.join(", ") || "none"}\n`);
+  const jobs = laneJobs(change);
+  const early = jobs.some((job) => job.early);
+  const built = jobs.some((job) => !job.early);
+  const wanted = Object.entries({
+    plan: true,
+    inputs: built && needs["plan"]?.outputs?.["ready"] !== "true",
+    early,
+    built,
+  });
+  const wrong = wanted
+    .map(([job, runs]) => [job, needs[job]?.result, runs ? "success" : "skipped"] as const)
+    .filter(([, result, expected]) => result !== expected)
+    .map(([job, result, expected]) => `${job}'s result is ${result}, not ${expected}`);
+  refuseUnless(wrong.length === 0, wrong.join("\n"));
+  const names = jobs.map(({ name }) => name).join(", ") || "none";
+  stdout.write(`every job this change needs passed: ${names}\n`);
   const later = leftToMain(change.scope);
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
 }

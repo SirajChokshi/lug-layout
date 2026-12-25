@@ -11,6 +11,7 @@ export interface Change {
 export type Check = "verifyRust" | "verifyPipeline" | "verifyCode" | "libraryBake" | "e2e";
 
 interface LaneSetup {
+  readonly early?: boolean;
   readonly shards?: number | ((change: Change) => number);
   readonly rust?: boolean;
   readonly terraform?: boolean;
@@ -31,17 +32,18 @@ function browserShards(change: Change): number {
 }
 
 const LANES = {
-  checks: { terraform: true },
+  lint: { early: true, terraform: true },
+  build: {},
   packages: {},
   models: {},
   client: { shards: 8 },
   browser: { shards: browserShards, bake: true },
   webgpu: { bake: true, vulkan: true },
-  "rust-lints": { rust: true },
-  "rust-compiler": { rust: true },
-  "rust-crates": { rust: true },
-  "wasm-tests": { rust: true },
-  "wire-corpus": { rust: true },
+  "rust-lints": { early: true, rust: true },
+  "rust-compiler": { early: true, rust: true },
+  "rust-crates": { early: true, rust: true },
+  "wasm-tests": { early: true, rust: true },
+  "wire-corpus": { early: true, rust: true },
   "pins-parity": { rust: true },
   pipeline: {},
   "library-bake": { rust: true },
@@ -50,6 +52,7 @@ const LANES = {
 export type Lane = keyof typeof LANES;
 
 export interface LaneJob {
+  readonly early: boolean;
   readonly name: string;
   readonly lane: Lane;
   readonly shard: string;
@@ -164,32 +167,32 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     command: "pnpm --filter @brr/asset-pipeline restore-ldraw",
     when: any,
   },
-  { id: "lint", lane: "checks", command: "pnpm lint", when: verify, beside: true },
+  { id: "lint", lane: "lint", command: "pnpm lint", when: verify, beside: true },
   {
     id: "lint-engine",
-    lane: "checks",
+    lane: "lint",
     command: ({ base }) => `pnpm lint:engine --base ${base}`,
     when: verify,
     beside: true,
   },
   {
     id: "lint-boundaries",
-    lane: "checks",
+    lane: "lint",
     command: "pnpm lint:boundaries",
     when: verify,
     beside: true,
   },
   {
     id: "strip-only",
-    lane: "checks",
+    lane: "lint",
     command: "pnpm check:strip-only",
     when: verify,
     beside: true,
   },
-  { id: "format", lane: "checks", command: "pnpm format:check", when: verify, beside: true },
+  { id: "format", lane: "lint", command: "pnpm format:check", when: verify, beside: true },
   {
     id: "wire-protocol",
-    lane: "checks",
+    lane: "lint",
     command: ({ base }) => `pnpm wire-protocol:check --base ${base}`,
     when: verify,
     beside: true,
@@ -204,11 +207,11 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   },
   {
     id: "infra",
-    lane: "checks",
+    lane: "lint",
     command: "pnpm check:infra",
     when: ({ files }) => files.some((file) => file.startsWith("infra/") && !file.endsWith(".md")),
   },
-  { id: "typecheck-build", lane: "checks", command: "pnpm turbo run typecheck build", when: any },
+  { id: "typecheck-build", lane: "build", command: "pnpm turbo run typecheck build", when: any },
   {
     id: "wire-corpus",
     lane: "wire-corpus",
@@ -382,6 +385,7 @@ export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
       name: shards === 1 ? lane : `${lane} ${at + 1}/${shards}`,
       lane,
       shard: shards === 1 ? "" : `${at + 1}/${shards}`,
+      early: setup.early ?? false,
       rust: setup.rust ?? false,
       terraform: setup.terraform ?? false,
       bake: setup.bake ?? false,
