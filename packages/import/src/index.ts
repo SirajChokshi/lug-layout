@@ -13,6 +13,7 @@ export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
+  type OriginFrame,
   type BakeOutcome,
   type BakeInputs,
   type BakePhases,
@@ -79,6 +80,11 @@ export {
   type ListedFiles,
 } from "./library-listing.ts";
 export { framedLayoutParts } from "./layout-frame-lift.ts";
+export {
+  type LayoutFrameMember,
+  type LayoutFramePiece,
+  type LayoutFrames,
+} from "./layout-frames.ts";
 export {
   layoutParts,
   type AuthoredPlacement,
