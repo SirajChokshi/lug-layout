@@ -1,4 +1,7 @@
 use brick_math::zeta16::Pose16;
+use lug_engine::track::branch_side::{
+    same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
+};
 use lug_engine::track::plan_track::{
     laid_findings, laid_outline_reach, laid_place, laid_reach, laid_seams, Axis as PlanAxis,
     Edge as PlanEdge, LaidPiece, Outline as PlanOutline, OutlineEdge as PlanOutlineEdge,
@@ -240,6 +243,98 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
         .map(|_| staged.piece_move())
         .collect::<Option<Vec<PieceMove>>>()?;
     Some((pieces, turnout, moves))
+}
+
+const STROKE_SIDE_FLOATS: usize = 5;
+const BRANCH_CHOICE_FLOATS: usize = 12;
+
+fn point_at(floats: &[f64], at: usize) -> Point {
+    [floats[at], floats[at + 1]]
+}
+
+fn branch_side_input(floats: &[f64]) -> Option<(StrokeSide, Vec<BranchChoice>)> {
+    let header = floats.get(..STROKE_SIDE_FLOATS)?;
+    let rest = &floats[STROKE_SIDE_FLOATS..];
+    if !rest.len().is_multiple_of(BRANCH_CHOICE_FLOATS) {
+        return None;
+    }
+    let stroke = StrokeSide {
+        side: point_at(header, 0),
+        travel: point_at(header, 2),
+    };
+    let merges = header[4] != 0.0;
+    let mut choices = Vec::with_capacity(rest.len() / BRANCH_CHOICE_FLOATS);
+    for at in (0..rest.len()).step_by(BRANCH_CHOICE_FLOATS) {
+        let c = &rest[at..at + BRANCH_CHOICE_FLOATS];
+        let (entry, exit) = (point_at(c, 6), point_at(c, 8));
+        choices.push(BranchChoice {
+            line_from: point_at(c, 0),
+            line_to: point_at(c, 2),
+            free: point_at(c, 4),
+            entry: if merges { exit } else { entry },
+            exit: if merges { entry } else { exit },
+            cost: c[10],
+            clear: c[11] != 0.0,
+        });
+    }
+    Some((stroke, choices))
+}
+
+const RUN_HEADER_WORDS: usize = 3;
+const RUN_PLACEMENT_HEADER: usize = 2;
+
+fn straight_run_of(words: &[u32]) -> Option<Vec<u32>> {
+    let &[start, placements, ends] = words.get(..RUN_HEADER_WORDS)? else {
+        return None;
+    };
+    let (placements, ends) = (placements as usize, ends as usize);
+    if start as usize >= placements || placements > words.len() {
+        return None;
+    }
+    let mut end_start = Vec::with_capacity(placements + 1);
+    let mut straight = Vec::with_capacity(placements);
+    let mut at = RUN_HEADER_WORDS;
+    for _ in 0..placements {
+        let header = words.get(at..at.checked_add(RUN_PLACEMENT_HEADER)?)?;
+        end_start.push(header[0]);
+        let routes = header[1] as usize;
+        at += RUN_PLACEMENT_HEADER;
+        let block = words.get(at..at.checked_add(routes.checked_mul(POSE_WORDS)?)?)?;
+        straight.push(
+            block
+                .as_chunks::<POSE_WORDS>()
+                .0
+                .iter()
+                .map(|pose| pose_of(pose))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        at += block.len();
+    }
+    end_start.push(*words.get(at)?);
+    let partner_at = at + 1;
+    let owner_at = partner_at.checked_add(ends)?;
+    if words.len() != owner_at.checked_add(ends)? {
+        return None;
+    }
+    let end_partner = &words[partner_at..owner_at];
+    let end_placement = &words[owner_at..];
+    let ordered = end_start.windows(2).all(|pair| pair[0] <= pair[1])
+        && end_start[placements] as usize == ends;
+    let joined = end_partner
+        .iter()
+        .all(|&partner| partner == NO_PARTNER || (partner as usize) < ends);
+    if !ordered || !joined {
+        return None;
+    }
+    Some(straight_run(
+        &LaidRuns {
+            end_start: &end_start,
+            end_partner,
+            end_placement,
+            straight: &straight,
+        },
+        start,
+    ))
 }
 
 const UNMATCHED: u32 = 0;
@@ -486,6 +581,29 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
 }
 
 impl State {
+    pub fn track_straight_run(&mut self, words: usize) -> i32 {
+        let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.extend(found);
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
+    pub fn track_branch_side(&mut self, floats: usize) -> i32 {
+        let Some((stroke, choices)) = self.floats.get(..floats).and_then(branch_side_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for at in same_side_branches(&choices, &stroke) {
+            let Ok(index) = u32::try_from(at) else {
+                return CELL_OUT_OF_RANGE;
+            };
+            self.out.push(index);
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_plan(&mut self, words: usize, floats: usize) -> i32 {
         let (Some(words), Some(floats)) = (self.words.get(..words), self.floats.get(..floats))
         else {
@@ -882,6 +1000,18 @@ impl State {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_plan(words: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_plan(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_straight_run(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_straight_run(words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_branch_side(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_branch_side(floats))
 }
 
 #[allow(unsafe_code)]
