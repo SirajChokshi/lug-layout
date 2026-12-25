@@ -83,6 +83,7 @@ function aimOf(reachLdu: number, anchor: number): ConnectorAim {
     risePlates: Number.POSITIVE_INFINITY,
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
+    screen: null,
   };
 }
 
