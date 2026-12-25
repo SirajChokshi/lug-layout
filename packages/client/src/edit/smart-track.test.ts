@@ -1984,38 +1984,42 @@ it(
   TIMEOUT_MS,
 );
 
+async function oneBranchDrawn(
+  lay: (layout: TrackDrawing) => unknown,
+  corners: ReadonlyArray<StudPoint>,
+  offTheLine: StudPoint,
+  said: string,
+) {
+  const layout = drawing(true);
+  await lay(layout);
+  const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+  const { view } = stroke(layout, polyline(corners));
+  const added = layout.openEnds().filter((end) => !before.has(`${end.xLdu},${end.zLdu}`));
+
+  expect(view, `${said}`).toMatchObject({
+    smart: { inserted: [{ kind: "switch", count: 1 }] },
+    noFit: null,
+    blocked: null,
+  });
+  expect(added, `${said}`).toHaveLength(1);
+  expect(
+    added.map((end) =>
+      planeHypot(end.xLdu / STUD_LDU - offTheLine[0], end.zLdu / STUD_LDU - offTheLine[1]),
+    )[0],
+    `${said}`,
+  ).toBeLessThan(CROSSED_STRAIGHT_STUDS);
+  expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+  return view;
+}
+
+function longLine(straightId: string) {
+  return (layout: TrackDrawing) =>
+    layLine(layout, [LONG_LINE_START_STUDS, 0], 0, LONG_LINE_STRAIGHTS, 0, straightId);
+}
+
 it(
   "a stroke that follows a line before it leaves, or runs on along a line after it joins, lays its switch where it leaves or joins and its run along the rest of the stroke, however far it followed the line, on generated 9V and 6-wide lines and a user's own yard, and so does one that runs straight on where a line of an oval or of that yard curves away",
   async () => {
-    const drawn = async (
-      lay: (layout: TrackDrawing) => unknown,
-      corners: ReadonlyArray<StudPoint>,
-      offTheLine: StudPoint,
-      said: string,
-    ) => {
-      const layout = drawing(true);
-      await lay(layout);
-      const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
-      const { view } = stroke(layout, polyline(corners));
-      const added = layout.openEnds().filter((end) => !before.has(`${end.xLdu},${end.zLdu}`));
-
-      expect(view, said).toMatchObject({
-        smart: { inserted: [{ kind: "switch", count: 1 }] },
-        noFit: null,
-        blocked: null,
-      });
-      expect(added, said).toHaveLength(1);
-      expect(
-        added.map((end) =>
-          planeHypot(end.xLdu / STUD_LDU - offTheLine[0], end.zLdu / STUD_LDU - offTheLine[1]),
-        )[0],
-        said,
-      ).toBeLessThan(CROSSED_STRAIGHT_STUDS);
-      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
-      return view;
-    };
-    const longLine = (straightId: string) => (layout: TrackDrawing) =>
-      layLine(layout, [LONG_LINE_START_STUDS, 0], 0, LONG_LINE_STRAIGHTS, 0, straightId);
     for (const { lay, lengths } of [
       { lay: longLine(STRAIGHT), lengths: FOLLOWED_LONG_LINE_STUDS },
       { lay: longLine(SIX_WIDE_STRAIGHT), lengths: FOLLOWED_LONG_LINE_STUDS },
@@ -2030,8 +2034,8 @@ it(
             ...off.map(([x, z]): StudPoint => [at + x, z]),
           ];
           const far = leaving.at(-1) ?? [at, 1];
-          await drawn(lay, leaving, far, `leaves after ${followed}, to ${far.join()}`);
-          const joined = await drawn(
+          await oneBranchDrawn(lay, leaving, far, `leaves after ${followed}, to ${far.join()}`);
+          const joined = await oneBranchDrawn(
             lay,
             leaving.toReversed(),
             far,
@@ -2047,8 +2051,8 @@ it(
       usersYardLaid,
     ]) {
       const far = STRAIGHT_PAST_THE_CURVE.at(-1) ?? [0, 0];
-      await drawn(lay, STRAIGHT_PAST_THE_CURVE, far, "straight on past the curve");
-      const joined = await drawn(
+      await oneBranchDrawn(lay, STRAIGHT_PAST_THE_CURVE, far, "straight on past the curve");
+      const joined = await oneBranchDrawn(
         lay,
         STRAIGHT_PAST_THE_CURVE.toReversed(),
         far,
