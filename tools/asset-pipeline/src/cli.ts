@@ -168,8 +168,17 @@ import {
   fetchOmrLibrary,
   omrLibraryProblems,
   omrModelSet,
+  restoreOmrLibrary,
   type DerivedOmrSets,
 } from "./catalog/omr-sets.ts";
+import {
+  deriveOmrShapes,
+  omrShapesDrift,
+  omrShapesText,
+  readOmrShapes,
+  shapeRules,
+  type ShapeRules,
+} from "./catalog/omr-shapes.ts";
 import {
   readFixtureModels,
   readOmrErrata,
@@ -245,6 +254,7 @@ const fixtureModelsPath = join(repoRoot, BUNDLE_DATA_FILES.fixtureModels);
 const omrErrataPath = join(repoRoot, BUNDLE_DATA_FILES.omrErrata);
 const assemblyCompositionsPath = join(repoRoot, BUNDLE_DATA_FILES.assemblyCompositions);
 const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
+const omrShapesPath = join(repoRoot, BUNDLE_DATA_FILES.omrShapes);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
@@ -291,9 +301,43 @@ async function readOmrLibrary(): Promise<OmrLibraryPin> {
   );
 }
 
+async function omrShapeRules(): Promise<ShapeRules> {
+  return shapeRules({
+    trackCatalog: await readTrackCatalog(),
+    endFacesPath: join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces),
+  });
+}
+
+async function omrShapesCommand(check: boolean): Promise<void> {
+  const pin = await readOmrLibrary();
+  await restoreOmrLibrary(pin, omrLibraryRoot);
+  const shapes = deriveOmrShapes(pin, omrLibraryRoot, await omrShapeRules());
+  const text = omrShapesText(shapes);
+  const shaped = Object.values(shapes.models).filter((model) => model.shape !== null).length;
+  const summary = `${shaped} of ${Object.keys(shapes.models).length} OMR models shaped`;
+  if (!check) {
+    await writeFile(omrShapesPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrShapes}: ${summary}\n`);
+    return;
+  }
+  if (text !== (await readFile(omrShapesPath, "utf8"))) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.omrShapes} differs from the shapes the pinned OMR models give (${summary}); run omr-shapes and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.omrShapes} matches: ${summary}\n`);
+}
+
 async function omrLibraryCommand(subcommand: string | undefined): Promise<void> {
+  if (subcommand === "restore") {
+    await restoreOmrLibrary(await readOmrLibrary(), omrLibraryRoot);
+    process.stdout.write(`OMR library restored into ${omrLibraryRoot}\n`);
+    return;
+  }
   if (subcommand !== "fetch") {
-    process.stderr.write("usage: cli.ts omr-library fetch\n");
+    process.stderr.write("usage: cli.ts omr-library fetch|restore\n");
     process.exitCode = 2;
     return;
   }
@@ -1605,10 +1649,14 @@ async function bundleCommand(): Promise<void> {
     tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
     setOf,
   });
+  const shapes = await readOmrShapes(omrShapesPath);
+  const drift = omrShapesDrift(shapes, await omrShapeRules());
+  if (drift !== null) throw new Error(`${drift}; run omr-shapes`);
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
       palette: palette.models,
+      shapes,
       ...(await readSetCatalog(catalog, catalogRoot)),
     },
     catalogSources(catalog, ["sets"]),
@@ -1807,6 +1855,9 @@ switch (command) {
   case "omr-library":
     await omrLibraryCommand(process.argv[3]);
     break;
+  case "omr-shapes":
+    await omrShapesCommand(process.argv.includes("--check"));
+    break;
   case "section-vocabulary":
     await sectionVocabularyCommand(process.argv.includes("--check"));
     break;
@@ -1845,7 +1896,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

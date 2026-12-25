@@ -82,6 +82,7 @@ export interface ModelRead {
   readonly submodelNames: ReadonlyArray<string>;
   readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
+  readonly shape: string | null;
 }
 
 export interface ModelBakeOptions {
@@ -592,6 +593,7 @@ export class BrickCompiler {
         instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
       },
       authoredIdentification: read.authoredIdentification ?? null,
+      shape: read.shape,
     };
   }
 
