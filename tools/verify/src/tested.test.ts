@@ -6,6 +6,7 @@ import {
   summaryOf,
   TIP_PAUSE_MS,
   TIP_READS,
+  waitsForGreenMain,
   type MainRun,
   type Reads,
 } from "./tested.ts";
@@ -312,5 +313,49 @@ describe("main's run on a commit that is no longer main's tip", () => {
       tip: () => tips.shift() ?? unreadable("main's tip")(),
     });
     expect(outputs).toBe(TESTS_EVERYTHING);
+  });
+});
+
+describe("a tested group while main is red", () => {
+  it("lands without a green main when its run passed the whole suite first time on the files main gets", () => {
+    expect(waitsForGreenMain(COMMIT, reads())).toBeUndefined();
+  });
+
+  it.each<[string, Partial<Reads>, RegExp]>([
+    ["no run passed on those files", { treeOf: () => OTHER_TREE }, /no landing group's run passed/],
+    [
+      "a run failed on those files before one passed",
+      { pushRunsOfGroups: () => [groupRun({ id: 8 }), groupRun({ conclusion: "failure" })] },
+      /didn't pass first time/,
+    ],
+    [
+      "a run on those files was stopped before one passed",
+      { pushRunsOfGroups: () => [groupRun({ id: 8 }), groupRun({ conclusion: "cancelled" })] },
+      /didn't pass first time/,
+    ],
+    [
+      "jobs of its run were started again",
+      { pushRunsOfGroups: () => [groupRun({ run_attempt: 2 })] },
+      /no landing group's run passed first time/,
+    ],
+    [
+      "a second run on those files needed another attempt",
+      { pushRunsOfGroups: () => [groupRun({ id: 8 }), groupRun({ run_attempt: 2 })] },
+      /didn't pass first time/,
+    ],
+    ["its run left tests to main", { leftToMain: () => ["the sweeps"] }, /leaves these to main/],
+    [
+      "what decides which tests run changed since main last passed",
+      { changedSince: () => ["tools/verify/src/steps.ts"] },
+      /steps\.ts changed since/,
+    ],
+    ["main never passed before", { passedOnMain: () => false }, /passed on none of the commits/],
+    [
+      "GitHub can't be read",
+      { pushRunsOfGroups: unreadable("the push runs") },
+      /the push runs can't be read/,
+    ],
+  ])("waits for a green main when %s", (_, changes, why) => {
+    expect(waitsForGreenMain(COMMIT, reads(changes))).toMatch(why);
   });
 });

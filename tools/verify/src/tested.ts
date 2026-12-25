@@ -106,6 +106,23 @@ function alreadyTested({ commit }: MainRun, reads: Reads): Decision {
   return { tests: "nothing", because: "tested", tree, url: run.html_url };
 }
 
+export function waitsForGreenMain(commit: string, reads: Reads): string | undefined {
+  try {
+    const decision = alreadyTested({ event: "push", ref: MAIN_REF, commit }, reads);
+    if (decision.tests === "everything") return decision.why;
+    const tree = reads.treeOf(commit);
+    const other = reads
+      .pushRunsOfGroups()
+      .find((run) => run.head_commit?.tree_id === tree && !testedIt(run, tree));
+    if (other !== undefined) {
+      return `a run on these files didn't pass first time: ${other.html_url}`;
+    }
+    return undefined;
+  } catch (error) {
+    return `looking for a run that tested it failed: ${said(error)}`;
+  }
+}
+
 async function superseded({ commit }: MainRun, reads: Reads): Promise<Decision | undefined> {
   for (let read = 1; read <= TIP_READS; read += 1) {
     const tip = reads.tip();
