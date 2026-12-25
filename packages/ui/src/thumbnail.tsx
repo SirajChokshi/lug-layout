@@ -39,7 +39,7 @@ export function useThumbnailUrl({ id, thumbnail }: Thumbnailed): string | null {
   const thumbnails = useContext(ThumbnailsContext);
   const drawn = useDrawn(thumbnails);
   useEffect(() => {
-    if (thumbnail === null) thumbnails?.request(id);
+    if (thumbnail === null) thumbnails?.request(id, true);
   }, [thumbnails, id, thumbnail]);
   return thumbnail ?? drawn.urls.get(id) ?? null;
 }

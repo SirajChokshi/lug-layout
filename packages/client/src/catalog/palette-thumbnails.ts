@@ -14,7 +14,7 @@ export interface PaletteThumbnailsView {
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
   snapshot(): PaletteThumbnailsView;
-  request(itemId: string): void;
+  request(itemId: string, first?: boolean): void;
 }
 
 const IDLE_WAIT_LIMIT_MS = 1_000;
@@ -63,6 +63,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private view: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
   private readonly asked = new Set<string>();
   private readonly retried = new Set<string>();
+  private readonly first = new Set<string>();
   private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
   private draining = false;
   private readonly quiet = new PointerQuiet();
@@ -83,7 +84,8 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     return this.view;
   }
 
-  request(itemId: string): void {
+  request(itemId: string, first = false): void {
+    if (first) this.bringForward(itemId);
     const retry = this.asked.has(itemId);
     if (retry) {
       if (!this.view.failed.has(itemId) || this.retried.has(itemId)) return;
@@ -93,11 +95,18 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     void this.prepare(itemId, retry);
   }
 
+  private bringForward(itemId: string): void {
+    this.first.add(itemId);
+    const at = this.queue.findIndex((queued) => queued.itemId === itemId);
+    if (at > 0) this.queue.unshift(...this.queue.splice(at, 1));
+  }
+
   private async prepare(itemId: string, retry: boolean): Promise<void> {
     try {
       const source = await this.source(itemId, retry);
       if (!source) return;
-      this.queue.push({ itemId, source });
+      if (this.first.has(itemId)) this.queue.unshift({ itemId, source });
+      else this.queue.push({ itemId, source });
       void this.drain();
     } catch (error) {
       this.notDrawn(itemId, error);

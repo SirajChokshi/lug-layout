@@ -160,3 +160,18 @@ it("draws a thumbnail whose first drawing crashed the import worker when it's as
     unhandled: [],
   });
 });
+
+it("draws a picture asked for ahead of the queue before the library rows still waiting, whether a row had asked for it already or not", async () => {
+  const [depot = ""] = SHOWN_AFTER_EACH_REMOUNT;
+  const drawn: string[] = [];
+  const { thumbnails } = paletteOf([WALL, GATE, SHED, depot], (item) => {
+    drawn.push(item);
+    return null;
+  });
+  for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
+  thumbnails.request(SHED, true);
+  thumbnails.request(depot, true);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(4));
+
+  expect(drawn).toEqual([WALL, depot, SHED, GATE]);
+});
