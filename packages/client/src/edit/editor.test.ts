@@ -25933,53 +25933,44 @@ it("refuses to turn a 16 x 32 baseplate into the 3811 beside it", async () => {
   });
 }, 120_000);
 
-it("seats a set on a module's surface where the cursor's ray reaches the module through its side, as a tilted camera's does", async () => {
-  const { editor, backend, catalog, frame } = await startEditor([
-    PLAIN_MODULE_MODEL,
-    PLACEABLE_SET,
-  ]);
-  await loadCatalogItem(catalog, PLAIN_MODULE);
-  await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
-  await place(PLAIN_MODULE, 320, 320);
-  await chosen(editor, SET);
-  const cameraAt45Degrees = 1;
-  const justInsideTheFrontEdge = 620;
-  backend.aim(320, justInsideTheFrontEdge, cameraAt45Degrees);
-  editor.pointerMove(0, 0);
-  const hover = (await settledHover(editor, frame))?.placement;
+const JUST_INSIDE_THE_MODULES_FRONT_EDGE_Z = 620;
+const TABLE_PAST_THE_MODULES_FAR_EDGE_Z = -12;
 
-  expect({
-    accepted: hover?.accepted,
-    lifted: hover?.lifted,
-    restsOn: hover?.restsOn.map((model) => model.item),
-    studMates: (hover?.mates.length ?? 0) > 0,
-  }).toEqual({ accepted: true, lifted: true, restsOn: [PLAIN_MODULE], studMates: true });
-}, 120_000);
+it.each([
+  {
+    name: "reaches the module through its side, as a tilted camera's does",
+    z: JUST_INSIDE_THE_MODULES_FRONT_EDGE_Z,
+  },
+  {
+    name: "enters the module's top face by its far edge, though the ray reaches the table past the module",
+    z: TABLE_PAST_THE_MODULES_FAR_EDGE_Z,
+  },
+])(
+  "seats a set on a module's surface where the cursor's ray $name",
+  async ({ z }) => {
+    const { editor, backend, catalog, frame } = await startEditor([
+      PLAIN_MODULE_MODEL,
+      PLACEABLE_SET,
+    ]);
+    await loadCatalogItem(catalog, PLAIN_MODULE);
+    await loadCatalogItem(catalog, SET);
+    const place = placer(editor, backend);
+    await place(PLAIN_MODULE, 320, 320);
+    await chosen(editor, SET);
+    const cameraAt45Degrees = 1;
+    backend.aim(320, z, cameraAt45Degrees);
+    editor.pointerMove(0, 0);
+    const hover = (await settledHover(editor, frame))?.placement;
 
-it("seats a set on a module's surface where the cursor's ray enters the module's top face by its far edge, though the ray reaches the table past the module", async () => {
-  const { editor, backend, catalog, frame } = await startEditor([
-    PLAIN_MODULE_MODEL,
-    PLACEABLE_SET,
-  ]);
-  await loadCatalogItem(catalog, PLAIN_MODULE);
-  await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
-  await place(PLAIN_MODULE, 320, 320);
-  await chosen(editor, SET);
-  const cameraAt45Degrees = 1;
-  const tablePastTheFarEdge = -12;
-  backend.aim(320, tablePastTheFarEdge, cameraAt45Degrees);
-  editor.pointerMove(0, 0);
-  const hover = (await settledHover(editor, frame))?.placement;
-
-  expect({
-    accepted: hover?.accepted,
-    lifted: hover?.lifted,
-    restsOn: hover?.restsOn.map((model) => model.item),
-    studMates: (hover?.mates.length ?? 0) > 0,
-  }).toEqual({ accepted: true, lifted: true, restsOn: [PLAIN_MODULE], studMates: true });
-}, 120_000);
+    expect({
+      accepted: hover?.accepted,
+      lifted: hover?.lifted,
+      restsOn: hover?.restsOn.map((model) => model.item),
+      studMates: (hover?.mates.length ?? 0) > 0,
+    }).toEqual({ accepted: true, lifted: true, restsOn: [PLAIN_MODULE], studMates: true });
+  },
+  120_000,
+);
 
 it("seats a user's brick on a stack of three where a low camera's ray meets the stack's top face, though that ray reaches the table beyond assist's reach", async () => {
   const { editor, backend, catalog, frame } = await startEditor(
