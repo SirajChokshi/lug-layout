@@ -19436,6 +19436,7 @@ it("stands a builder's own pin up in the hole of their own brick lying on its si
   pointAt(0);
 
   await vi.waitFor(() => expect(standing()).toBe(true), { timeout: 20_000 });
+  await heldCopySettled(editor);
   expect(offline).toEqual({ standing: false, tipsRefused: 1 });
   expect(editor.snapshot().fileError).toBeNull();
 }, 120_000);
@@ -24163,6 +24164,18 @@ async function settledPins(editor: IEditor, frame: () => Promise<void>) {
 async function pinImportsSettled(editor: IEditor): Promise<void> {
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
+}
+
+async function heldCopySettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(
+    () =>
+      expect({
+        loading: editor.snapshot().pendingItem,
+        building: editor["frameCopyBuilding"],
+      }).toEqual({ loading: null, building: false }),
+    { timeout: 30_000 },
+  );
 }
 
 async function backgroundLoadsSettled(editor: IEditor): Promise<void> {
