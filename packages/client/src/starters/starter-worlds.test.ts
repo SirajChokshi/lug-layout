@@ -634,6 +634,91 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
   });
 }, 120_000);
 
+function holdDownloads(container: Container): () => void {
+  const files = container.get(STARTER_FILES);
+  const read = files.read.bind(files);
+  const held = Promise.withResolvers<void>();
+  vi.spyOn(files, "read").mockImplementation(async (path) => {
+    await held.promise;
+    return read(path);
+  });
+  return held.resolve;
+}
+
+type Started = Awaited<ReturnType<typeof startEditor>>;
+
+type LeaveCard = (starters: Started["starters"], editor: IEditor) => Promise<unknown>;
+
+const closeCard: LeaveCard = async (starters) => starters.dismiss();
+
+it.each<[string, LeaveCard, boolean, string]>([
+  ["the card is closed before its download arrives", closeCard, false, "World 1"],
+  ["the card is closed before its download fails", closeCard, true, "World 1"],
+  [
+    "another world is made before its download arrives",
+    (_starters, editor) => editor.newWorld("Blank"),
+    false,
+    "Blank",
+  ],
+])(
+  "opens no starter and reports nothing when %s, and no longer shows it as opening",
+  async (_left, leave, fails, world) => {
+    const unreachable = new Set<string>();
+    const { editor, starters, container } = await startEditor(starterFiles, unreachable);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const release = holdDownloads(container);
+    if (fails) unreachable.add(starterFilePath(LOOP, MANIFEST_FILE));
+
+    const opening = starters.open(LOOP);
+    const whileDownloading = starters.view().opening;
+    await leave(starters, editor);
+    starters.show();
+    const askedAgain = starters.view().opening;
+    release();
+    const opened = await opening;
+    const card = starters.view();
+
+    expect({
+      opening: [whileDownloading, askedAgain, card.opening],
+      opened,
+      card: { open: card.open, error: card.error },
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+    }).toEqual({
+      opening: [LOOP, null, null],
+      opened: false,
+      card: { open: true, error: null },
+      world,
+      placed: [],
+    });
+  },
+  120_000,
+);
+
+it("opens a starter once when it's picked again while the download a closed card left behind still runs", async () => {
+  const { editor, repository, starters, container } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const release = holdDownloads(container);
+
+  const first = starters.open(LOOP);
+  starters.dismiss();
+  starters.show();
+  const second = starters.open(LOOP);
+  release();
+
+  expect({
+    opened: [await first, await second],
+    opening: starters.view().opening,
+    world: editor.snapshot().world?.name,
+    stored: (await repository.list()).map((entry) => entry.name),
+  }).toEqual({
+    opened: [false, true],
+    opening: null,
+    world: "Loop and brick",
+    stored: ["Loop and brick"],
+  });
+}, 120_000);
+
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
 it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([

@@ -87,6 +87,7 @@ export class StarterWorlds implements IStarterWorlds {
   private ready = false;
   private seenWorld = false;
   private worldId: string | null = null;
+  private download: Promise<unknown> | null = null;
 
   constructor(
     @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
@@ -116,6 +117,7 @@ export class StarterWorlds implements IStarterWorlds {
 
   dismiss(): void {
     this.offer = "none";
+    this.abandonDownload();
     this.publish({ error: null, blockedByUnsaved: null });
   }
 
@@ -125,7 +127,9 @@ export class StarterWorlds implements IStarterWorlds {
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
-      outcome = await this.session.importWorldFiles(await this.filesOf(id));
+      const files = this.filesOf(id);
+      if (!(await this.stillWanted(files))) return false;
+      outcome = await this.session.importWorldFiles(await files);
       if (outcome !== "done") {
         error = this.editor.snapshot().fileError ?? "the starter can't be opened";
       }
@@ -154,6 +158,20 @@ export class StarterWorlds implements IStarterWorlds {
     return this.open(blocked.starter);
   }
 
+  private async stillWanted(download: Promise<unknown>): Promise<boolean> {
+    this.download = download;
+    await Promise.allSettled([download]);
+    if (this.download !== download) return false;
+    this.download = null;
+    return true;
+  }
+
+  private abandonDownload(): void {
+    if (this.download === null) return;
+    this.download = null;
+    this.publish({ opening: null });
+  }
+
   private editorChanged(): void {
     const { status, world, readOnly, placements, track } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
@@ -164,6 +182,7 @@ export class StarterWorlds implements IStarterWorlds {
         this.seenWorld = true;
         this.worldId = world.id;
         this.offer = empty && !readOnly ? "emptyWorld" : "none";
+        this.abandonDownload();
       } else if (this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
