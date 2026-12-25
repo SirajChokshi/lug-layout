@@ -174,8 +174,7 @@ pub struct Outline {
 
 impl Outline {
     pub fn of<L: Library + ?Sized>(library: &L, path: &str) -> Option<Outline> {
-        let borrowed = Borrowed(library);
-        let triangles = Flattener::new(&borrowed, Lod::Standard, &[])
+        let triangles = Flattener::new(library, Lod::Standard, &[])
             .flatten(path)
             .ok()?
             .triangles;
@@ -203,14 +202,6 @@ impl Outline {
             ),
             triangles,
         })
-    }
-}
-
-struct Borrowed<'a, L: ?Sized>(&'a L);
-
-impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
-    fn source(&self, path: &str) -> Option<&str> {
-        self.0.source(path)
     }
 }
 
