@@ -26,6 +26,8 @@ import {
   PLAN_SHEET_FILE,
   REBRICKABLE_CSV_FILE,
   planManifest,
+  planShards,
+  worldShardOfPlan,
   type PlanOutputs,
   type PlanRecordV2,
 } from "@brr/schema/plan";
@@ -36,7 +38,6 @@ import {
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   canonicalJson,
-  migrateShardV1,
   noteShardEntry,
   noteShards,
   referencedImports,
@@ -49,9 +50,9 @@ import {
   issuesReason,
   worldNotes,
   worldShards,
-  worldShardsV1,
   type ConsistRecordV1,
   type EventRecordV2,
+  type GroupRecordV2,
   type ImportedFile,
   type UnderlayRecordV2,
   type LeftOutPieceV2,
@@ -504,7 +505,11 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
-  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
+  holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    groups: ReadonlyArray<GroupRecordV2>,
+  ): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -972,6 +977,7 @@ interface MemberFile {
   readonly name: string;
   readonly bundleVersion: string;
   readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly groups: ReadonlyArray<GroupRecordV2>;
   readonly imports: ReadonlyArray<ImportedFile>;
   readonly vehicleFiles: ReadonlyArray<ImportedFile>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
@@ -1040,6 +1046,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
     name: manifest.name,
     bundleVersion: manifest.bundleVersion,
     shards,
+    groups: manifest.groups ?? [],
     imports: imports.filter((file) => placed.has(file.sha256)),
     vehicleFiles: imports.filter(
       (file) => !placed.has(file.sha256) && file.sha256 !== manifest.underlay?.image,
@@ -1717,6 +1724,7 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
+    if (this.documentDirty) this.dirty.forgetStored();
     this.contentSaving = this.unsavedContent();
     const mended = this.contentSaving ? this.ungrouped : [];
     this.dirty.touchShards(mended);
@@ -1765,6 +1773,7 @@ export class WorldSession implements IWorldSession {
         .finally(() => {
           this.contentSaving = false;
         });
+      this.dirty.accept(change);
       this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       void this.checkStorageKept();
@@ -2838,6 +2847,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async restoreClearedWorld(current: OpenWorld, id: string) {
+    this.dirty.forgetStored();
     if (await this.deletedWorld(id)) {
       this.unlistWorld(id);
       throw this.deletedWorldError(id, current.name);
@@ -2865,6 +2875,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async storeWholeWorld(current: OpenWorld, id: string) {
+    this.dirty.forgetStored();
     const contents = this.editedWorld().contents();
     const whole = this.wholeWorld();
     const header = this.header(current);
@@ -2891,6 +2902,7 @@ export class WorldSession implements IWorldSession {
         this.repository.restore(id, header, whole.shards, whole.notes),
       );
       this.savedNotes.reset(whole.notes);
+      this.dirty.accept(pending);
       return summary;
     } catch (error) {
       this.dirty.restore(pending);
@@ -3507,7 +3519,7 @@ export class WorldSession implements IWorldSession {
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
-    const shards = worldShardsV1(placements, track);
+    const shards = planShards(placements, track);
     const event = this.events.event();
     await this.sheetSetsLoaded();
     const sheets = this.sheetSets.records(planId);
@@ -3548,7 +3560,7 @@ export class WorldSession implements IWorldSession {
         const archive = await this.repository.readPlanArchive(file.bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
-        const shards = archive.value.shards.map(migrateShardV1);
+        const shards = archive.value.shards.map(worldShardOfPlan);
         await this.placeCarried(
           manifest.bundleVersion,
           shards,
@@ -3595,6 +3607,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member.shards,
+              member.groups,
             );
             unloaded = left;
             return issues;
@@ -3633,7 +3646,8 @@ export class WorldSession implements IWorldSession {
       return {
         name: planFileName(fileName, manifest.plan),
         bundleVersion: manifest.bundleVersion,
-        shards: plan.value.shards.map(migrateShardV1),
+        shards: plan.value.shards.map(worldShardOfPlan),
+        groups: [],
         imports,
         vehicleFiles: [],
         trains: [],
