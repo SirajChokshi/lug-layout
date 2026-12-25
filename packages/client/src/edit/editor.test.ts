@@ -19422,6 +19422,26 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
+function seamTables(plans: IPlanService, rows: ReadonlyArray<number>): string {
+  const planId = plans.createPlan({
+    name: "Rows of two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [row, z] of rows.entries()) {
+    for (const [column, x] of [0, 256].entries()) {
+      plans.addTable(planId, {
+        name: `Row ${row + 1} table ${column + 1}`,
+        rect: { x, z, width: 256 + column * 16, depth: 256 },
+        heightMm: 750,
+      });
+    }
+  }
+  return planId;
+}
+
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -19432,22 +19452,7 @@ it("tallies, at each table seam, a user's own modules butted there, pinned acros
   );
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
   const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
-  const planId = plans.createPlan({
-    name: "Two rows of two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [row, z] of [0, 512].entries()) {
-    for (const [column, x] of [0, 256].entries()) {
-      plans.addTable(planId, {
-        name: `Row ${row + 1} table ${column + 1}`,
-        rect: { x, z, width: 256 + column * 16, depth: 256 },
-        heightMm: 750,
-      });
-    }
-  }
+  const planId = seamTables(plans, [0, 512]);
   const place = placer(editor, backend);
   const [butted, pinnedRow] = SEAM_ROW_Z;
   const settled = async () => {
@@ -19524,22 +19529,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
   );
   const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
-  const planId = plans.createPlan({
-    name: "Two rows of two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [row, z] of [0, 512].entries()) {
-    for (const [column, x] of [0, 256].entries()) {
-      plans.addTable(planId, {
-        name: `Row ${row + 1} table ${column + 1}`,
-        rect: { x, z, width: 256 + column * 16, depth: 256 },
-        heightMm: 750,
-      });
-    }
-  }
+  const planId = seamTables(plans, [0, 512]);
   const place = placer(editor, backend);
   const [pinlessRow, tiledRow] = SEAM_ROW_Z;
   const lay = async (plates: number, from: number, to: number, z: number) => {
@@ -19649,20 +19639,7 @@ it("joins a user's track-container module to a user's module beside it at a tabl
     MY_TRACK_CONTAINER_MODULE,
   );
   const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   const settled = async () => {
@@ -19717,20 +19694,7 @@ it("seats a user's platform one plate up on the sleeper studs of a user's track-
     "my-platform.ldr",
     new TextEncoder().encode(MY_PLATFORM),
   );
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   const settled = async () => {
@@ -19868,20 +19832,7 @@ it("joins a user's own modules at a table seam through a 9V straight laid across
     "my-pinless-module.ldr",
     MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
   );
-  const planId = plans.createPlan({
-    name: "Two tables",
-    roomWidthMm: 1000,
-    roomDepthMm: 1000,
-    originChunkX: 0,
-    originChunkZ: 0,
-  });
-  for (const [column, x] of [0, 256].entries()) {
-    plans.addTable(planId, {
-      name: `Table ${column + 1}`,
-      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
-      heightMm: 750,
-    });
-  }
+  const planId = seamTables(plans, [0]);
   const place = placer(editor, backend);
   const [row] = SEAM_ROW_Z;
   drawnAt(editor, 0);
@@ -20241,111 +20192,22 @@ it("keeps a click queued while the held item's tables load through another impor
   expect(editor.snapshot().placements).toBe(2);
 }, 120_000);
 
-class BakedRecordImporter implements IModelImporter {
-  cancelImports(): void {}
-
-  async warmCompiler(): Promise<void> {}
-
-  constructor(private readonly record: ModelRecord) {}
-
-  private imported(fileName: string): ImportResult {
-    const { model, parts } = this.record;
-    return {
-      report: importReport(fileName, model.instanceCount, null),
-      partIds: parts.map((part) => part.id),
-      instanceCount: model.instanceCount,
-      partIndex: Uint32Array.from(model.partIndex),
-      instanceReference: new Uint32Array(model.instanceCount),
-      ldrawColor: model.ldrawColor,
-      fileColors: [],
-      matrices: model.matrices,
-      partTransforms: model.partTransforms,
-      submodels: model.submodels,
-      compiled: [],
-      connectors: [],
-      track: { parts: [], pieces: [], placed: [] },
-      lsynth: [],
-      bake: {
-        lattice: model.lattice,
-        latticeIssue: null,
-        latticeReason: null,
-        seatRefusals: [],
-        studCover: model.studCover,
-        cells: model.cells,
-        vehicles: model.vehicles,
-        vehicleIssue: null,
-        glyph: null,
-        glyphIssue: null,
-      },
-    };
-  }
-
-  async importText(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  async importPiece(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  async importStudio(fileName: string): Promise<ImportResult> {
-    return this.imported(fileName);
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return {};
-  }
-
-  layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
-    return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
-  }
-
-  blueBrickLayout(): Promise<BlueBrickLayout> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<BlueBrickPartPlacements> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-}
-
 it("draws nothing in place of a part whose mesh fails to load and names it, and counts a part an import brings with its mesh as loaded", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
   const baseplatePart = BASEPLATE.split("@")[0] ?? "";
   const baseplateMesh = (await partMeshPaths("standard")).get(baseplatePart);
   const userModel = "brick-2x4";
   const record = await fixtureBundleLoader().loadModelRecord("standard", userModel);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
+  const { editor, backend } = await startEditor(
+    [],
+    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === baseplateMesh),
+    [],
+    (bound) => {
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new RefusingModelImporter((name) => importedRecord(name, record)));
+    },
   );
-  container
-    .rebind(ASSET_FETCHER)
-    .toConstantValue(
-      new InFlightFetcher(new BundleDirectoryFetcher(), (path) => path === baseplateMesh),
-    );
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-  container.rebind(MODEL_IMPORTER).toConstantValue(new BakedRecordImporter(record));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
   const imported = await editor.importModelFile({
     name: `${userModel}.ldr`,
     bytes: new TextEncoder().encode(`0 ${userModel}\n`),
@@ -20378,35 +20240,16 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
 }, 120_000);
 
 it("shows only the world that is open: no studs or far models after New World, the placed ones again on reopening", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container
-    .rebind(PART_BUNDLE_LOADER)
-    .toConstantValue(new ModelSubsetLoader(realLoader, [PLACEABLE_SET]));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend, catalog } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(WORLD_REPOSITORY).toConstantValue(repository),
+  );
   expect((await farTierSettled(editor)).farTier).toBe("ready");
   const set = `omr:${PLACEABLE_SET}`;
-  await loadCatalogItem(container.get(PLACEABLE_CATALOG), set);
+  await loadCatalogItem(catalog, set);
   const shown = () => ({
     studs: editor.snapshot().studs,
     farModels: [...backend.farModels.values()],
@@ -21367,15 +21210,7 @@ it.each(["paste", "drag"] as const)(
 );
 
 it("my own module held across a green and a tan table plate replaces both and lays no plates around it, as the plates it would lay take one colour, and one undo puts both back", async () => {
-  const { editor, backend, frame, catalog } = await startEditor(
-    [USER_BRICK],
-    new BundleDirectoryFetcher(),
-    [USER_BRICK],
-    (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend, frame, catalog } = await startImportingEditor();
   const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
   await loadCatalogItem(catalog, TAN_BASEPLATE);
   const place = placer(editor, backend);
@@ -21525,15 +21360,9 @@ const OVER_ITS_TRACK_END = [40, 320] as const;
 const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
 
 it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
-  const { editor, backend, catalog, frame } = await startEditor(
-    [CABOOSE.slice(4)],
-    new BundleDirectoryFetcher(),
-    [],
-    (bound) =>
-      bound
-        .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
-  );
+  const { editor, backend, catalog, frame } = await startImportingEditor(undefined, [
+    CABOOSE.slice(4),
+  ]);
   const held = await importUserFile(editor, "my-capped-brick.ldr", MY_CAPPED_BRICK);
   const carrying = await importUserFile(
     editor,
@@ -21680,10 +21509,10 @@ const DECK_TOP_PLATES = 4;
 const CORNER_AT = -1600;
 const DECK_AT = 1600;
 const BARE_TABLE_Z = 1920;
-const CURVE_DRAG: ReadonlyArray<readonly [number, number]> = [
+const CURVE_DRAG = [
   [-300, -100],
   [100, 300],
-];
+] as const;
 
 it("holds level track lying on a raised studded top, curves off the stud grid included: my own MILS corner's R40 curves, and R40 curves I draw at 4 plates across my own raised deck, while the same drag at 4 plates over the bare table isn't held", async () => {
   const { editor, backend, container } = await startMilsEditor();
@@ -21695,13 +21524,9 @@ it("holds level track lying on a raised studded top, curves off the stud grid in
   editor.chooseItem(TRACK_ITEM_ID);
   editor.setTrackBuildPiers(false);
   editor.raiseTrack(DECK_TOP_PLATES);
+  const [[fromX, fromZ], [toX, toZ]] = CURVE_DRAG;
   const drag = (x: number, z: number) =>
-    dragTrack(
-      editor,
-      backend,
-      [x + (CURVE_DRAG[0]?.[0] ?? 0), z + (CURVE_DRAG[0]?.[1] ?? 0)],
-      [x + (CURVE_DRAG[1]?.[0] ?? 0), z + (CURVE_DRAG[1]?.[1] ?? 0)],
-    );
+    dragTrack(editor, backend, [x + fromX, z + fromZ], [x + toX, z + toZ]);
   drag(DECK_AT, 0);
   editor.dropTrackEnd();
   drag(0, BARE_TABLE_Z);
