@@ -31,6 +31,8 @@ import {
   shortTableTypes,
   tableNeeds,
   tableShortText,
+  mmRectFromWorld,
+  wallBounds,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -259,10 +261,14 @@ function positive(mm: number): boolean {
 
 function TableFields({
   table,
+  leftWallMm,
+  backWallMm,
   typed,
   onChange,
 }: {
   readonly table: PlanTable;
+  readonly leftWallMm: number;
+  readonly backWallMm: number;
   readonly typed: boolean;
   readonly onChange: (patch: Partial<Pick<PlanTable, "rect" | "heightMm">>) => void;
 }) {
@@ -286,14 +292,14 @@ function TableFields({
       <StudCmFields
         label="From left wall"
         name={`${table.id}-x`}
-        mm={rect.x}
-        onCommit={(x) => onChange({ rect: { ...rect, x } })}
+        mm={rect.x - leftWallMm}
+        onCommit={(mm) => onChange({ rect: { ...rect, x: leftWallMm + mm } })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
-        mm={rect.z}
-        onCommit={(z) => onChange({ rect: { ...rect, z } })}
+        mm={rect.z - backWallMm}
+        onCommit={(mm) => onChange({ rect: { ...rect, z: backWallMm + mm } })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -493,6 +499,8 @@ function FillTablesButton({
 const TableRow = memo(function TableRow({
   planId,
   table,
+  leftWallMm,
+  backWallMm,
   type,
   studs,
   plans,
@@ -500,6 +508,8 @@ const TableRow = memo(function TableRow({
 }: {
   readonly planId: string;
   readonly table: PlanTable;
+  readonly leftWallMm: number;
+  readonly backWallMm: number;
   readonly type: TableType | undefined;
   readonly studs: string;
   readonly plans: IPlanService;
@@ -533,6 +543,8 @@ const TableRow = memo(function TableRow({
       </div>
       <TableFields
         table={table}
+        leftWallMm={leftWallMm}
+        backWallMm={backWallMm}
         typed={type !== undefined}
         onChange={(patch) => plans.updateTable(planId, table.id, patch)}
       />
@@ -555,11 +567,6 @@ const ADD_TABLE_HINT =
 const ADD_TABLE_FLOOR_FULL =
   "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
 
-interface FloorFull {
-  readonly planId: string;
-  readonly tables: number;
-}
-
 function TablesEditor({
   editor,
   drawing,
@@ -579,12 +586,12 @@ function TablesEditor({
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
-  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
-  const tables = plan.footprint.tables.length;
-  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
+  const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
+  const walls = mmRectFromWorld(plan, wallBounds(plan));
+  const refused = fullFootprint === plan.footprint;
   const addTable = () => {
     const added = plans.addNextTable(plan.id);
-    setFloorFull(added === null ? { planId: plan.id, tables } : null);
+    setFullFootprint(added === null ? plan.footprint : null);
   };
   return (
     <section className="plan-section">
@@ -608,6 +615,8 @@ function TablesEditor({
             key={table.id}
             planId={plan.id}
             table={table}
+            leftWallMm={walls.x}
+            backWallMm={walls.z}
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
             plans={plans}

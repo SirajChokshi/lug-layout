@@ -262,6 +262,7 @@ export {
   roomOriginCentredOn,
   roomRect,
   studsInside,
+  wallBounds,
   type EndMark,
   type LduRect,
   type IsolatedLoop,
