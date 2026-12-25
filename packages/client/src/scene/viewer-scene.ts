@@ -91,12 +91,6 @@ export class ColorTable {
     return this.bundle.colors.find((c) => c.code === code) ?? null;
   }
 
-  indexOfName(name: string): number {
-    const entry = this.bundle.colors.find((c) => c.name === name);
-    if (!entry) throw new Error(`LDConfig colour ${name} is missing from the bundle`);
-    return this.indexOfCode(entry.code);
-  }
-
   toSrgb(): Uint8Array {
     const lookup = this.ldrawColors();
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
