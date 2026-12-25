@@ -27,7 +27,7 @@ import {
   pose16Equals,
   zeta16,
   type Pose16,
-  planeHypot,
+  planeHypotInto,
 } from "@brr/math";
 import {
   NO_FIT_MISS,
@@ -363,6 +363,10 @@ export class DragField {
       this.solidRectOf.forEach((rect, k) => {
         if (owners.has(this.obstacles.owners[rect] ?? NO_OBSTACLE)) ids.push(this.rectBase + k);
       });
+      const outlineBase = this.rectBase + this.solidRectOf.length;
+      this.obstacles.outlineOwners.forEach((owner, k) => {
+        if (owners.has(owner)) ids.push(outlineBase + k);
+      });
     }
     return Int32Array.from(ids);
   }
@@ -373,6 +377,40 @@ export class DragField {
       if ((owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE) === owner)
         into.push(this.rectBase + k);
     }
+    const outlines = this.obstacles.outlineOwners;
+    const outlineBase = this.rectBase + this.solidRectOf.length;
+    for (let k = 0; k < outlines.length; k++) {
+      if (outlines[k] === owner) into.push(outlineBase + k);
+    }
+  }
+
+  get ownerCount(): number {
+    return this.clearance.count;
+  }
+
+  writeOwners(out: Int32Array, at: number): number {
+    for (let id = 0; id < this.rectBase; id++) out[at + id] = NO_OBSTACLE;
+    for (let k = 0; k < this.solidRectOf.length; k++) {
+      out[at + this.rectBase + k] = this.obstacles.owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE;
+    }
+    const outlines = this.obstacles.outlineOwners;
+    const outlineBase = this.rectBase + this.solidRectOf.length;
+    for (let k = 0; k < outlines.length; k++)
+      out[at + outlineBase + k] = outlines[k] ?? NO_OBSTACLE;
+    return outlineBase + outlines.length;
+  }
+
+  get flatTopOwners(): Int32Array {
+    return this.obstacles.flatTopOwners;
+  }
+
+  ownerOf(blocker: number): number {
+    if (blocker < this.rectBase) return NO_OBSTACLE;
+    const rect = blocker - this.rectBase;
+    if (rect < this.solidRectOf.length) {
+      return this.obstacles.owners[this.solidRectOf[rect] ?? -1] ?? NO_OBSTACLE;
+    }
+    return this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? NO_OBSTACLE;
   }
 
   solidOwner(blocker: number): number {
@@ -441,6 +479,7 @@ export class TrackDrag {
     () => null,
   );
   private readonly at = new Float64Array(2);
+  private readonly missSpan = new Float64Array(2);
   private field: DragField;
   private site: StrokeSite;
   private seatsPending: boolean;
@@ -570,6 +609,12 @@ export class TrackDrag {
     this.reroute();
   }
 
+  private armRamp: ((field: DragField, target: number | null) => void) | null = null;
+
+  armRamps(arm: (field: DragField, target: number | null) => void): void {
+    this.armRamp = arm;
+  }
+
   reroute(): void {
     const { hitX, hitZ } = this;
     this.revised++;
@@ -578,6 +623,7 @@ export class TrackDrag {
     const start = this.start;
     if (!start) return;
     const target = this.ends.near(hitX, hitZ, this.fromEnd);
+    this.armRamp?.(this.field, target);
     const goal = target === null ? this.ownStartGoal(start, hitX, hitZ) : this.goalAt(target);
     this.target = target;
     this.goal = goal?.pose ?? null;
@@ -603,10 +649,10 @@ export class TrackDrag {
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
     const end = this.runEnd(this.runStart, this.moves);
-    this.readout[MISS_STUDS] = planeHypot(
-      end.endXStuds - hitX / STUD_LDU,
-      end.endZStuds - hitZ / STUD_LDU,
-    );
+    const miss = this.missSpan;
+    miss[0] = end.endXStuds - hitX / STUD_LDU;
+    miss[1] = end.endZStuds - hitZ / STUD_LDU;
+    planeHypotInto(miss, 0, this.readout, MISS_STUDS);
   }
 
   private skipAt(blocker: number): SmartSkip | null {

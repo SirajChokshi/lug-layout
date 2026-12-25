@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 2;
+export const SIM_ENGINE_PROTOCOL = 3;
 
 export type SimEngineModule = object;
 
@@ -25,6 +25,8 @@ interface SimExports {
   brr_sim_drive(train: number, signed: number): void;
   brr_sim_top_speed(train: number): void;
   brr_sim_cancel_turn(train: number): void;
+  brr_sim_throttle_share(train: number, share: number): void;
+  brr_sim_unblock(train: number): void;
   brr_sim_turn_pending(train: number): number;
   brr_sim_reversed(train: number): number;
   brr_sim_rerail(train: number): void;
@@ -196,6 +198,14 @@ export class SimEngine {
 
   cancelTurn(train: number): void {
     this.wasm.brr_sim_cancel_turn(train);
+  }
+
+  throttleShare(train: number, share: number): void {
+    this.wasm.brr_sim_throttle_share(train, share);
+  }
+
+  unblock(train: number): void {
+    this.wasm.brr_sim_unblock(train);
   }
 
   turnPending(train: number): boolean {

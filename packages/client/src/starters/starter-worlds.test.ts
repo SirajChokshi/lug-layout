@@ -851,6 +851,7 @@ interface ModelSource {
   readonly partIds: ReadonlyArray<string>;
   readonly model: PartModel;
   readonly source: ReadonlyArray<SourceInstance>;
+  readonly placedSource: ReadonlyArray<SourceInstance>;
 }
 
 interface RigidBodySource {
@@ -981,8 +982,10 @@ function movedRigidly(drawn: ReadonlyArray<Orientation>, source: RigidBodySource
   );
 }
 
+const CUSTOM_DIGEST = /^custom:[^/]+\//u;
+
 function orientationKey(partId: string, orientation: Orientation): string {
-  return `${partId} ${orientation.map((value) => String(value + 0)).join(" ")}`;
+  return `${partId.replace(CUSTOM_DIGEST, "custom:")} ${orientation.map((value) => String(value + 0)).join(" ")}`;
 }
 
 function tally(keys: ReadonlyArray<string>): Map<string, number> {
@@ -1008,7 +1011,7 @@ async function modelSource(container: Container, name: string): Promise<ModelSou
   if (walked.join(" ") !== partIds.join(" ")) {
     throw new Error(`walking ${name}'s source file doesn't give the parts its bake draws`);
   }
-  return { partIds, model, source };
+  return { partIds, model, source, placedSource: await sourceInstances(entry, "carried") };
 }
 
 function omrModelName(ref: string): string | null {
@@ -1032,8 +1035,8 @@ async function sourcePlacedParts(
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
     } else if (name !== null) {
-      const { source } = await modelSource(container, name);
-      for (const instance of source) {
+      const { placedSource } = await modelSource(container, name);
+      for (const instance of placedSource) {
         const stored = instance.orientation.map((value) => Math.fround(value));
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }

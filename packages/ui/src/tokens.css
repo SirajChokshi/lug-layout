@@ -97,6 +97,10 @@
   --route-set: var(--ref-blue-600);
   --route-closed: var(--ref-gray-600);
   --route-halo: var(--ref-gray-0);
+  --train-route-1: var(--ref-blue-600);
+  --train-route-2: var(--ref-orange-600);
+  --train-route-3: var(--ref-violet-600);
+  --train-route-4: var(--ref-green-600);
 
   --icon-ink: var(--ref-gray-800);
   --icon-tone: var(--ref-gray-400);

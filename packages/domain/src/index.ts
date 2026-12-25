@@ -459,6 +459,14 @@ export {
 } from "./track/closure.ts";
 export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
+export {
+  TRACK_DRAG_RAMP_BAND,
+  TRACK_DRAG_RAMP_DRAG,
+  TRACK_DRAG_RAMP_KIT,
+  TRACK_DRAG_RAMP_REST,
+  TRACK_DRAG_RAMP_END,
+  type TrackDrag as TrackDragEngine,
+} from "./kernel-track-drag.ts";
 export { bindSeamKit } from "./kernel-track-drag.ts";
 export { BASIS_X, BASIS_Z, KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
@@ -699,9 +707,19 @@ export {
   type KernelRidingLink,
   type KernelRidingTrain,
   type KernelRoute,
+  type KernelRouteGraph,
+  type KernelTrainRoute,
+  ROUTE_FOLLOW_OFF,
+  ROUTE_FOLLOW_TURN,
+  ROUTE_MOTION_HOLD,
+  ROUTE_MOTION_MANUAL,
+  ROUTE_MOTION_RUN,
+  ROUTE_MOTION_TURN,
+  ROUTE_MOTION_LOST,
   type KernelSegment,
   type KernelTrackPose,
   type KernelZetaPose,
+  type KernelBranchAim,
   type KernelEndFit,
   type KernelModelAt,
   type KernelBranchSide,
@@ -789,6 +807,7 @@ export {
   type KernelBesidePiece,
   type KernelBesideSite,
   SOLVER_FAMILIES,
+  boxSeatOf,
   type SolverFamily,
   KernelSeam,
   NOT_JOINED,
@@ -832,6 +851,7 @@ export {
   type KernelEndRail,
 } from "./layout-kernel.ts";
 export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
+export { instanceRotations, withInstanceRotations } from "./instance-rotations.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
   LAID_TRACK_OWNER,
