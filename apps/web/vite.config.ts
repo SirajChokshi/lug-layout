@@ -80,7 +80,8 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
   const sameOrigin = (url) => url.startsWith(location.origin + "/");
   const thisPage = document.URL.split("#")[0];
   const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
-  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
+  const scriptFile = (event) => event.filename.split(" line ")[0].split("#")[0];
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && scriptFile(event) !== thisPage;
   addEventListener("error", function appCouldNotStart(event) {
     if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
     removeEventListener("error", appCouldNotStart, true);
