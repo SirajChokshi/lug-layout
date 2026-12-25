@@ -72,6 +72,10 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' }}
         id: scope
         uses: ./.github/actions/run-scope
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+        with:
+          share: "true"
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
@@ -653,6 +657,9 @@ jobs:
         name: Reuse main's pass of the track geometry parity sweep, whose inputs are byte-identical to this run's
         run: cat .cache/wasm-parity-pass/pass.txt
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Restore the pinned third-party track sources, which the measured-import parity reads
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: .cache/catalog
@@ -663,9 +670,6 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline ldraw-library check
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/library-bake
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        name: Restore the pinned third-party track sources, which the measured-import parity reads
-        run: pnpm --filter @brr/asset-pipeline third-party-track restore
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
