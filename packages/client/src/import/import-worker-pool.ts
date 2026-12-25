@@ -190,10 +190,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
-  private async askToRead(
-    primary: Primary,
-    request: PrimaryRequest,
-  ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
+  private async askToRead(primary: Primary, request: PrimaryRequest): Promise<ImportWorkerMessage> {
     this.filesBeingRead++;
     try {
       return await this.ask(primary, request, []);
