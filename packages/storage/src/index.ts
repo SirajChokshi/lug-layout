@@ -34,6 +34,7 @@ export type {
 export {
   contentSha256,
   IMPORT_DATABASE,
+  MOST_VERSIONS,
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
   WorldNotStored,

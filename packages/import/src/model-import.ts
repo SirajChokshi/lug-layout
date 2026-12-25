@@ -44,6 +44,7 @@ import {
   CONNECTOR_STATUS,
   submodelTreeFits,
   type CompilerColor,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type FileColor,
   type InferredConnectorRecords,
@@ -89,6 +90,7 @@ export interface ImportJob {
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: SectionVocabulary;
+  readonly flexibleDonors?: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly bundlePartIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
@@ -232,6 +234,7 @@ export interface ImportReport {
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
   readonly damagedLines: ReadonlyArray<number>;
+  readonly flexiblePaths: ReadonlyArray<FlexiblePathReport>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
@@ -303,6 +306,7 @@ export interface IBakeHelper {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake>;
+  useFlexibleDonors?(donors: CompilerFlexibleDonors | null): void;
 }
 
 export interface ImportResult {
@@ -428,6 +432,7 @@ function joinedShards(
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
+    originFrame: baked.originFrame ?? null,
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
@@ -764,6 +769,47 @@ export function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 
+const LDCAD_META = /^\s*0\s+!LDCAD\s/iu;
+const PATH_PART_ATTRIBUTE = /\[(donPart|part)=([^\]]+)\]/gu;
+const PATH_PART_LINE = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 ";
+
+function withPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (!LDCAD_META.test(line)) return [line];
+      const parts: string[] = [];
+      const emptied = line.replace(PATH_PART_ATTRIBUTE, (_whole, key: string, name: string) => {
+        parts.push(`${PATH_PART_LINE}${name.trim()}`);
+        return `[${key}=]`;
+      });
+      return [emptied, ...parts];
+    })
+    .join("\n");
+}
+
+function withoutPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? "";
+    if (!LDCAD_META.test(line)) {
+      out.push(line);
+      continue;
+    }
+    out.push(
+      line.replace(/\[(donPart|part)=\]/gu, (_whole, key: string) => {
+        const next = lines[at + 1] ?? "";
+        at += 1;
+        return `[${key}=${next.trim().split(/\s+/u).slice(14).join(" ")}]`;
+      }),
+    );
+  }
+  return out.join("\n");
+}
+
 export class CompiledWheelsets {
   private kept: {
     readonly key: string;
@@ -806,6 +852,9 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
+    const donors = job.flexibleDonors ?? null;
+    this.compiler.useFlexibleDonors(donors);
+    for (const helper of this.helpers) helper.useFlexibleDonors?.(donors);
     const catalogTrack = trackPoseParts(job.track);
     const identifying = (authoredPoseParts: ReadonlyArray<string>) => ({
       omrAuthoringIdentification: true,
@@ -1134,13 +1183,27 @@ export class ModelImportEngine {
         rounds: 0,
       };
     }
-    const sources = new Map([...mpdSections(job.text), ...studioFiles]);
+    const sources = new Map(
+      [...mpdSections(job.text), ...studioFiles].map(([name, text]) => [
+        name,
+        withPathPartLines(text),
+      ]),
+    );
     const closures = await Promise.all(
       parts.map((part, index) => {
         const origin = origins[index] ?? null;
         return origin === null ? null : customClosure(part.reference, sources);
       }),
     );
+    for (const [index, closure] of closures.entries()) {
+      if (closure === null || closure.kind === "cycle") continue;
+      closures[index] = {
+        ...closure,
+        files: new Map(
+          [...closure.files].map(([path, text]) => [path, withoutPathPartLines(text)]),
+        ),
+      };
+    }
     const resolved = [...parts];
     const candidates: CustomCandidate[] = [];
     for (const [index, closure] of closures.entries()) {
@@ -1220,7 +1283,7 @@ export class ModelImportEngine {
       parts: resolved,
       compiled,
       paths,
-      bakeSource: renameReferences(job.text, renames),
+      bakeSource: withoutPathPartLines(renameReferences(withPathPartLines(job.text), renames)),
       renames,
       unofficialAllowlist,
       rounds: outcomes.rounds,
@@ -1778,6 +1841,14 @@ export interface LsynthElementLine {
   readonly ldrawColor: number;
   readonly count: number;
   readonly segments: ReadonlyArray<LsynthSegment>;
+  readonly unverified?: boolean;
+  readonly provenance?: ReadonlyArray<string>;
+}
+
+export interface FlexiblePathReport {
+  readonly label: string;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
 }
 
 const NO_LSYNTH_ELEMENT = -1;
@@ -1814,11 +1885,17 @@ function lsynthElementLines(
       const before = merged.get(at)?.instances ?? 0;
       merged.set(at, { ...segment, instances: before + segment.instances });
     }
+    const unverified = (lines.get(key)?.unverified ?? false) || (read.unverified[element] ?? false);
+    const provenance = [
+      ...new Set([...(lines.get(key)?.provenance ?? []), ...(read.provenance[element] ?? [])]),
+    ];
     lines.set(key, {
       label,
       ldrawColor,
       count: (lines.get(key)?.count ?? 0) + 1,
       segments: [...merged.values()],
+      ...(unverified ? { unverified } : {}),
+      ...(provenance.length > 0 ? { provenance } : {}),
     });
   });
   return [...lines.values()];
@@ -1940,6 +2017,11 @@ function assemble(
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
         damagedLines: read.damagedLines,
+        flexiblePaths: read.lsynth.labels.flatMap((label, at) => {
+          const unverified = read.lsynth.unverified[at] ?? false;
+          const provenance = read.lsynth.provenance[at] ?? [];
+          return unverified || provenance.length > 0 ? [{ label, unverified, provenance }] : [];
+        }),
         fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],

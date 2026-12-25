@@ -33,8 +33,8 @@ use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
-    UndrawnSections,
+    bake_model_with, official_reference, submodel_index, AuthoredColumns, BakeOptions,
+    ModelInstance, RationalText, UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -707,7 +707,7 @@ fn run(args: &Args) -> Result<(), String> {
         },
         &mut files,
     )?;
-    let library = FsLibrary { files };
+    let mut library = FsLibrary { files };
     let palette: Value = serde_json::from_slice(
         &fs::read(&args.palette).map_err(|e| format!("{}: {e}", args.palette.display()))?,
     )
@@ -747,7 +747,7 @@ fn run(args: &Args) -> Result<(), String> {
         "primitives": primitive_table,
         "cavityProbe": probe_part,
     });
-    let part_options = CompileOptions {
+    let mut part_options = CompileOptions {
         lod: args.lod,
         stud_primitives: stud_primitives.clone(),
         unofficial_allowlist: unofficial_allowlist.clone(),
@@ -757,7 +757,8 @@ fn run(args: &Args) -> Result<(), String> {
     fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
     let ldconfig = library
         .source(LDCONFIG)
-        .ok_or("LDConfig.ldr is missing from the LDraw library")?;
+        .ok_or("LDConfig.ldr is missing from the LDraw library")?
+        .to_string();
     let geometry: Value = serde_json::from_slice(
         &fs::read(&args.geometry).map_err(|e| format!("{}: {e}", args.geometry.display()))?,
     )
@@ -765,11 +766,44 @@ fn run(args: &Args) -> Result<(), String> {
     let table_depth = geometry["tablePlane"]["depthBelowTopLdu"]
         .as_f64()
         .ok_or("geometry.tablePlane.depthBelowTopLdu must be a number")?;
+    let mut unofficial_allowlist = unofficial_allowlist;
+    for entry in palette["models"].as_array().cloned().unwrap_or_default() {
+        let (Some(name), Some(file)) = (entry["name"].as_str(), entry["file"].as_str()) else {
+            continue;
+        };
+        let root = match entry["origin"].as_str() {
+            Some("omr") => &args.omr,
+            Some("generated") => &args.fixtures,
+            _ => continue,
+        };
+        let Ok(source) = fs::read(root.join(file)) else {
+            continue;
+        };
+        let pinned = PinnedModel {
+            name,
+            file,
+            sha256: entry["sha256"].as_str().unwrap_or_default(),
+        };
+        let errata = read_errata(&args.omr_errata)?;
+        let (text, _) = apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
+            .map_err(|e| format!("{name}: {e}"))?;
+        for (section, part) in
+            brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors())
+        {
+            let official = official_reference(&section);
+            let path = format!("parts/{}", official.replace('\\', "/"));
+            if !unofficial_allowlist.contains(&path) {
+                unofficial_allowlist.push(path.clone());
+                part_options.unofficial_allowlist.push(path.clone());
+            }
+            library.files.insert(path, part);
+        }
+    }
     let mut baker = ModelBaker::new(
         &library,
         stud_primitives.clone(),
         unofficial_allowlist,
-        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -906,10 +940,17 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
             ),
-            Some("generated") => (&args.fixtures, BakeOptions::default()),
+            Some("generated") => (
+                &args.fixtures,
+                BakeOptions {
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                    ..BakeOptions::default()
+                },
+            ),
             other => return Err(format!("{file}: unknown model origin {other:?}")),
         };
         let path = root.join(file);
@@ -923,6 +964,7 @@ fn run(args: &Args) -> Result<(), String> {
             apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
                 .map_err(|e| format!("{name}: {e}"))?;
         let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
+        let paths = brick_ldraw::model::path_sources(&text, brick_compile_cli::flexible_donors());
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         let mut not_drawn: Vec<Value> = Vec::new();
         let mut used: HashSet<String> = HashSet::new();
@@ -952,6 +994,9 @@ fn run(args: &Args) -> Result<(), String> {
                     .map(|(color, count)| json!({ "color": color, "instances": count }))
                     .collect();
                 not_drawn.push(json!({ "section": part.inline, "kind": "customPart", "instances": instances, "colors": colors, "reason": reason }));
+                continue;
+            }
+            if paths.contains_key(&part.inline) {
                 continue;
             }
             let comparison = compare_inline_part(&library, &text, &part.inline, &part.official)
@@ -1026,6 +1071,14 @@ fn run(args: &Args) -> Result<(), String> {
                     let shape =
                         with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
                     pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
+                    let mut summary = summary;
+                    if let Some(source) = instance
+                        .inline
+                        .as_ref()
+                        .and_then(|inline| paths.get(inline))
+                    {
+                        summary["flexibleHeader"] = json!(source);
+                    }
                     part_index.insert(instance.part.clone(), parts.len());
                     parts.push(summary);
                     shapes.push(shape);
@@ -1198,6 +1251,32 @@ fn run(args: &Args) -> Result<(), String> {
         if !not_drawn.is_empty() {
             model["notDrawn"] = json!(not_drawn);
         }
+        if !baked.lsynth.labels.is_empty() {
+            let mut drawn_at = 0usize;
+            let mut elements: Vec<Vec<usize>> = vec![Vec::new(); baked.lsynth.labels.len()];
+            for (index, element) in baked.lsynth.instance_element.iter().enumerate() {
+                if !drawn_mask.get(index).copied().unwrap_or(false) {
+                    continue;
+                }
+                if let Ok(element) = usize::try_from(*element) {
+                    elements[element].push(drawn_at);
+                }
+                drawn_at += 1;
+            }
+            model["lsynth"] = json!(baked
+                .lsynth
+                .labels
+                .iter()
+                .enumerate()
+                .map(|(element, label)| json!({
+                    "label": label,
+                    "color": baked.lsynth.colors[element],
+                    "unverified": baked.lsynth.unverified[element],
+                    "provenance": baked.lsynth.provenance[element],
+                    "instances": elements[element],
+                }))
+                .collect::<Vec<_>>());
+        }
         if let Some(issue) = vehicle_issue {
             model["vehicleIssue"] = json!(issue);
         }
@@ -1271,7 +1350,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         third_party_options.unofficial_allowlist.clone(),
-        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -1358,12 +1437,12 @@ fn run(args: &Args) -> Result<(), String> {
         fs::write(args.out.join(file), text).map_err(|e| format!("{file}: {e}"))?;
     }
 
-    let ldconfig_header = parse_ldraw(ldconfig).header;
+    let ldconfig_header = parse_ldraw(&ldconfig).header;
     credits.insert(
         LDCONFIG.to_string(),
         credit(&ldconfig_header.name, &ldconfig_header),
     );
-    let colors = ldconfig_colors_json(ldconfig)?;
+    let colors = ldconfig_colors_json(&ldconfig)?;
 
     let manifest = json!({
         "unit": "LDU",
