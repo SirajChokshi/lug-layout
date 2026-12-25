@@ -2,21 +2,24 @@ import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
 import { commitOf, filesChanged, git, succeeds, treeOf } from "./git.ts";
 import {
-  failedJobs,
   groupRuns,
+  jobsOf,
   labelAgain,
   latestCheck,
   newestRun,
   pullRequest,
   stop,
+  type Job,
   type RunEvent,
   type WorkflowRun,
 } from "./github.ts";
+import { RETRY_BRANCH_PREFIX, retryNote } from "./retry.ts";
 
 export interface GroupRun {
   readonly passed: boolean;
   readonly failed: ReadonlyArray<string>;
   readonly url: string;
+  readonly restPassed: boolean;
 }
 
 export interface Flake {
@@ -26,6 +29,9 @@ export interface Flake {
 
 const GROUP_PREFIX = "land-group/";
 const GROUP_BRANCH = `${GROUP_PREFIX}queue`;
+const RETRY_BRANCH = `${RETRY_BRANCH_PREFIX}queue`;
+const WORKFLOW_FILE = ".github/workflows/pr.yml";
+const JOBS_AROUND_THE_LANES = ["plan", "inputs", "check"];
 const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
 const OWN_CHECK_POLL_MS = 30_000;
@@ -38,12 +44,32 @@ const TEST_MERGE_LIMIT_MS = 90_000;
 
 class NoRunStarted extends Error {}
 
+function broke({ conclusion }: Job): boolean {
+  return conclusion === "failure" || conclusion === "timed_out";
+}
+
+function failure(jobs: ReadonlyArray<Job>, url: string, done: boolean): GroupRun | undefined {
+  const broken = jobs.filter(broke).map(({ name }) => name);
+  const lanes = broken.filter((name) => !JOBS_AROUND_THE_LANES.includes(name));
+  if (broken.length === 0) return undefined;
+  const aroundPassed = jobs.every(
+    (job) => !JOBS_AROUND_THE_LANES.includes(job.name) || job.name === "check" || !broke(job),
+  );
+  const othersPassed = jobs.every(
+    ({ name, conclusion }) =>
+      broken.includes(name) || conclusion === "success" || conclusion === "skipped",
+  );
+  const restPassed = done && lanes.length > 0 && aroundPassed && othersPassed;
+  return { passed: false, failed: lanes.length > 0 ? lanes : broken, url, restPassed };
+}
+
 async function finished(
   commit: string,
   event: RunEvent,
   after: number,
   stopped?: AbortSignal,
   startLimit = START_LIMIT_MS,
+  untilDone = false,
 ): Promise<GroupRun> {
   const started = Date.now();
   const limit = event === "push" ? GROUP_LIMIT_MS : OWN_CHECK_LIMIT_MS;
@@ -52,11 +78,14 @@ async function finished(
     const spent = Date.now() - started;
     if (run !== undefined && run.id > after) {
       const { status, conclusion, html_url: url } = run;
-      if (status === "completed" && conclusion === "success")
-        return { passed: true, failed: [], url };
-      const failed = event === "push" || status === "completed" ? failedJobs(run.id) : [];
-      if (failed.length > 0) return { passed: false, failed, url };
-      if (status === "completed") throw new Error(`${url} ended ${conclusion} with no failed job`);
+      const done = status === "completed";
+      if (done && conclusion === "success") {
+        return { passed: true, failed: [], url, restPassed: true };
+      }
+      const read = done || (event === "push" && !untilDone);
+      const failed = read ? failure(jobsOf(run.id), url, done) : undefined;
+      if (failed !== undefined) return failed;
+      if (done) throw new Error(`${url} ended ${conclusion} with no failed job`);
       if (spent > limit) throw new Error(`${url} hasn't finished in ${limit / 60_000} min`);
     } else if (spent > startLimit) {
       throw new NoRunStarted(`GitHub started no ${event} run of pr.yml for ${commit}`);
@@ -65,6 +94,10 @@ async function finished(
       signal: stopped,
     });
   }
+}
+
+function retriesJobs(tree: string): boolean {
+  return git("show", `${tree}:${WORKFLOW_FILE}`).includes(RETRY_BRANCH_PREFIX);
 }
 
 function known(commit: string): boolean {
@@ -90,26 +123,36 @@ export function groupTester(
 ): { passes(landings: ReadonlyArray<Landing>): Promise<boolean>; done(): void } {
   const verdicts = new Map<string, boolean>();
   let pushed: string | undefined;
-  const testedOnce = (landings: ReadonlyArray<Landing>, attempt: number): Promise<GroupRun> => {
+  const awaited = (commit: string, tree: string): Promise<GroupRun> => {
+    pushed = commit;
+    return finished(commit, "push", 0, undefined, START_LIMIT_MS, retriesJobs(tree));
+  };
+  const tested = (
+    landings: ReadonlyArray<Landing>,
+    attempt: number,
+    only?: ReadonlyArray<string>,
+  ): Promise<GroupRun> => {
     const last = landings.at(-1);
     if (last === undefined) throw new Error("a group needs a pull request");
     const subject = `Test ${names(landings)} together, try ${attempt}`;
-    pushed = commitOf(last.tree, [base, last.commit], [subject]);
-    git("push", "--quiet", "--force", "origin", `${pushed}:refs/heads/${GROUP_BRANCH}`);
-    return finished(pushed, "push", 0);
+    const paragraphs = only === undefined ? [subject] : [subject, retryNote(only)];
+    const branch = only === undefined ? GROUP_BRANCH : RETRY_BRANCH;
+    const commit = commitOf(last.tree, [base, last.commit], paragraphs);
+    git("push", "--quiet", "--force", "origin", `${commit}:refs/heads/${branch}`);
+    return awaited(commit, last.tree);
   };
   const firstTest = (landings: ReadonlyArray<Landing>, same: ReadonlyArray<WorkflowRun>) => {
     const going = same.find(({ status }) => status !== "completed");
     if (going === undefined) {
       said(`testing ${names(landings)} together on GitHub`);
-      return testedOnce(landings, 1);
+      return tested(landings, 1);
     }
     said(`${names(landings)} together are already being tested: ${going.html_url}`);
-    pushed = going.head_sha;
-    return finished(going.head_sha, "push", 0);
+    return awaited(going.head_sha, landings.at(-1)?.tree ?? "");
   };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
-    const same = testsOfTheSameFiles(base, landings.at(-1)?.tree ?? "");
+    const tree = landings.at(-1)?.tree ?? "";
+    const same = testsOfTheSameFiles(base, tree);
     const before = same.find(({ conclusion }) => conclusion === "success");
     if (before !== undefined) {
       said(`${names(landings)} together are files that already passed: ${before.html_url}`);
@@ -117,8 +160,10 @@ export function groupTester(
     }
     const first = await firstTest(landings, same);
     if (first.passed) return true;
-    said(`${first.failed.join(", ")} failed (${first.url}); running the same files again`);
-    const second = await testedOnce(landings, 2);
+    const only = first.restPassed && retriesJobs(tree) ? first.failed : undefined;
+    const again = only === undefined ? "the same files" : "those jobs";
+    said(`${first.failed.join(", ")} failed (${first.url}); running ${again} again`);
+    const second = await tested(landings, 2, only);
     if (second.passed) flaky({ jobs: first.failed, url: first.url });
     else said(`${second.failed.join(", ")} failed again (${second.url})`);
     return second.passed;

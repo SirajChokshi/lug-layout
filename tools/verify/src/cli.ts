@@ -22,6 +22,7 @@ import {
 } from "./git.ts";
 import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
 import { groupTester, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
+import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
 import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
 
@@ -90,8 +91,11 @@ function lanesOf(change: Change): {
   readonly inGroup: ReadonlyArray<LaneJob>;
 } {
   const jobs = laneJobs(change);
-  if (env["GITHUB_EVENT_NAME"] !== "pull_request") return { here: jobs, inGroup: [] };
-  return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
+  if (env["GITHUB_EVENT_NAME"] === "pull_request") {
+    return { here: jobs.filter(inOwnCheck), inGroup: jobs.filter((job) => !inOwnCheck(job)) };
+  }
+  const message = git("log", "-1", "--format=%B", "HEAD");
+  return { here: jobsToRunAgain(env["GITHUB_REF_NAME"] ?? "", message, jobs), inGroup: [] };
 }
 
 function planLanes(outputFile: string): void {

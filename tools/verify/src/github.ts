@@ -29,7 +29,7 @@ export interface WorkflowRun {
   readonly head_branch: string | null;
 }
 
-interface Job {
+export interface Job {
   readonly name: string;
   readonly conclusion: string | null;
 }
@@ -122,13 +122,11 @@ export function groupRuns(prefix: string): ReadonlyArray<WorkflowRun> {
   return runs.filter((run) => run.head_branch?.startsWith(prefix) === true);
 }
 
-export function failedJobs(run: number): ReadonlyArray<string> {
+export function jobsOf(run: number): ReadonlyArray<Job> {
   const { jobs } = read<{ readonly jobs: ReadonlyArray<Job> }>(
     `actions/runs/${run}/jobs?filter=latest&per_page=100`,
   );
-  return jobs
-    .filter(({ conclusion }) => conclusion === "failure" || conclusion === "timed_out")
-    .map(({ name }) => name);
+  return jobs;
 }
 
 export function stop(run: number): void {
