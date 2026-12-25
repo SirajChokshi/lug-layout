@@ -330,6 +330,7 @@ export interface ITrackEditSession {
   chooseBrush(id: string): boolean;
   pick(id: string): boolean;
   itemInstances(id: string): ChunkInstances | null;
+  itemLaidInstances(id: string): ChunkInstances | null;
   drop(): void;
   holding(): boolean;
   dragging(): boolean;
@@ -2151,6 +2152,14 @@ export class TrackEditSession implements ITrackEditSession {
       wanted: null,
     };
     return true;
+  }
+
+  itemLaidInstances(id: string): ChunkInstances | null {
+    const track = this.trackWorld.drawing();
+    if (!track) return null;
+    const source = this.sourceOf(track, id);
+    const pieces = (source && this.arrangementOf(track, source)?.pieces) ?? [];
+    return pieces.length === 0 ? null : track.pricedLaidInstances(pieces, toolOfRow(id, source));
   }
 
   itemInstances(id: string): ChunkInstances | null {

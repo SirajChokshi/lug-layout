@@ -2005,6 +2005,12 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
+export interface LaidPartCount {
+  readonly partIndex: number;
+  readonly ldrawColor: number;
+  readonly count: number;
+}
+
 interface MovedRailPiece {
   readonly catalogIndex: number;
   placement: Pose16;
@@ -2631,6 +2637,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return brush ? this.useBrush(brush.key) : this.useSystem(tool);
   }
 
+  private brushForTool(tool: string): TrackBrushView | null {
+    const brush = this.brushOfTool(tool);
+    if (brush) return brush;
+    const active = this.activeBrush;
+    if (active?.system === tool) return active;
+    return this.brushList.find((candidate) => candidate.system === tool) ?? null;
+  }
+
   private brushOfTool(tool: string): TrackBrushView | null {
     return this.brushList.find((candidate) => toolKeyOf(candidate) === tool) ?? null;
   }
@@ -2980,6 +2994,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       pieces.push(p);
     }
     return pieces;
+  }
+
+  laidPartCounts(): ReadonlyMap<string, LaidPartCount> {
+    const counts = new Map<string, { partIndex: number; ldrawColor: number; count: number }>();
+    for (let p = 0; p < this.layout.count; p++) {
+      const { part } = this.placedAt(p);
+      const ldrawColor = this.layout.color(p) ?? this.colors.codeAt(part.color);
+      const key = `${part.partIndex}:${ldrawColor}`;
+      const known = counts.get(key);
+      if (known) known.count++;
+      else counts.set(key, { partIndex: part.partIndex, ldrawColor, count: 1 });
+    }
+    return counts;
   }
 
   countPiece(counter: PartSink, placement: number): void {
@@ -4938,6 +4965,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (!visibility.isHidden(this.layout.layer(placement))) shown.push(this.laidPiece(placement));
     }
     return this.piecesGhost(shown, ORIGIN_FRAME);
+  }
+
+  pricedLaidInstances(pieces: ReadonlyArray<ArrangedPiece>, tool: string | null): ChunkInstances {
+    const brush = tool === null ? this.activeBrush : this.brushForTool(tool);
+    const lifted = pieces.map(({ piece, placement }) => ({
+      piece,
+      pose: placement,
+      yPlates: 0,
+      rise: 0,
+      color: this.colorIn(brush, this.pieceByIndex(piece)),
+    }));
+    return this.piecesGhost(lifted, ORIGIN_FRAME);
   }
 
   piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PieceFrame): ChunkInstances {

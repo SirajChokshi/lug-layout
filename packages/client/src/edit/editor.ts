@@ -121,6 +121,7 @@ import {
   roadwayCells,
   trackRuns,
   PartTally,
+  type BomLine,
   type PartSink,
   outlinesOverlap,
   GENDER_MALE,
@@ -292,6 +293,8 @@ import {
   type BomInput,
   type BomScope,
   type IBomSource,
+  type ItemParts,
+  type PlacedParts,
   type PartNames,
 } from "../bom/bom-service.ts";
 import { importGapItems } from "../bom/import-gaps.ts";
@@ -343,6 +346,7 @@ import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
+  TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
   type ExtensionAttempt,
   type ITrackEditSession,
@@ -4064,6 +4068,29 @@ interface HeldTrackMiss {
   miss: TrackMissed | null;
 }
 
+const LIBRARY_PART_ITEM = /^(?<part>ldraw:.+)@(?<color>\d+)$/u;
+const MODEL_HOLDER = "model:";
+const TRACK_HOLDER = "track:";
+
+class ItemPartLines implements PartSink {
+  private readonly counted = new Map<string, BomLine>();
+
+  constructor(private readonly parts: ReadonlyArray<PartAsset>) {}
+
+  add(partIndex: number, ldrawColor: number, quantity: number): void {
+    const part = this.parts[partIndex]?.id;
+    if (part === undefined)
+      throw new RangeError(`part index ${partIndex} is not in the part table`);
+    const key = `${part}\u0000${ldrawColor}`;
+    const known = this.counted.get(key);
+    this.counted.set(key, { part, ldrawColor, quantity: (known?.quantity ?? 0) + quantity });
+  }
+
+  lines(): ReadonlyArray<BomLine> {
+    return [...this.counted.values()];
+  }
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -4209,6 +4236,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly movedPlanPieces = new MovedPlanPieces();
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private placedRevision = 0;
+  private readonly placeableItemParts = new WeakMap<Placeable, ItemParts>();
+  private readonly trackItemParts = new Map<string, ItemParts>();
   private selectionRevision = 0;
   private worldsForgotten = 0;
   private history: EditHistory;
@@ -6667,6 +6697,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private layoutChanged(): void {
     this.partsRevision++;
+    this.placedRevision++;
     this.snapTurnTaken = false;
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
@@ -6690,6 +6721,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private forgetLayout(): void {
     this.partsRevision++;
+    this.placedRevision++;
     this.worldsForgotten++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
@@ -14270,6 +14302,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refreshTrains(): void {
     this.carryModelTrains();
     this.partsRevision++;
+    this.placedRevision++;
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
       const standing = members.filter(
@@ -15715,6 +15748,120 @@ export class Editor implements IEditor, IEditedWorld {
     return kind === "selection"
       ? `${this.partsRevision} ${this.selectionRevision}`
       : `${this.partsRevision}`;
+  }
+
+  placedPartsRevision(): number {
+    return this.placedRevision;
+  }
+
+  private placeableParts(placeable: Placeable): ItemParts {
+    const known = this.placeableItemParts.get(placeable);
+    if (known) return known;
+    const colors = this.bundleColors;
+    if (!colors) throw new Error("the editor has not loaded");
+    const counter = new ItemPartLines(this.catalog.parts());
+    this.addPlaceableParts(counter, placeable);
+    const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
+    const notDrawn = this.catalog
+      .notDrawn(placeable)
+      .reduce(
+        (sum, section) =>
+          section.kind === "customPart" && section.colors === undefined
+            ? sum + (section.instances ?? 0)
+            : sum,
+        0,
+      );
+    const made: ItemParts = {
+      lines: counter.lines(),
+      lsynth: lsynthInputs(model, this.catalog.lsynth(placeable), 1, colorNamer(colors)),
+      unresolved: this.catalog.unresolved(placeable) + notDrawn,
+      singlePart: false,
+    };
+    this.placeableItemParts.set(placeable, made);
+    return made;
+  }
+
+  placedParts(): PlacedParts {
+    const counts = new Map<string, number>();
+    const placeables = this.catalog.placeables();
+    const addRef = (refId: number, count: number): void => {
+      const key = `${MODEL_HOLDER}${refId}`;
+      counts.set(key, (counts.get(key) ?? 0) + count);
+    };
+    for (const [refId, count] of this.placedCounts.of(this.world)) addRef(refId, count);
+    for (const handle of this.consists.consists()) {
+      for (const refId of vehicleRefs(handle.pose)) addRef(refId, 1);
+    }
+    const track = this.trackWorld.drawing()?.laidPartCounts();
+    const trackParts = new Map<string, ItemParts>();
+    const catalogParts = this.catalog.parts();
+    for (const [key, { partIndex, ldrawColor, count }] of track ?? []) {
+      const holder = `${TRACK_HOLDER}${key}`;
+      counts.set(holder, count);
+      const part = catalogParts[partIndex]?.id;
+      if (part === undefined) throw new Error(`laid track names unknown part ${partIndex}`);
+      let parts = this.trackItemParts.get(holder);
+      if (!parts) {
+        parts = {
+          lines: [{ part, ldrawColor, quantity: 1 }],
+          lsynth: [],
+          unresolved: 0,
+          singlePart: true,
+        };
+        this.trackItemParts.set(holder, parts);
+      }
+      trackParts.set(holder, parts);
+    }
+    return {
+      lod: "standard",
+      counts,
+      partsOf: (holder) => {
+        const laid = trackParts.get(holder) ?? this.trackItemParts.get(holder);
+        if (laid) return laid;
+        const placeable = placeables[Number(holder.slice(MODEL_HOLDER.length))];
+        if (!placeable) throw new Error(`the world holds unknown placeable ${holder}`);
+        return this.placeableParts(placeable);
+      },
+    };
+  }
+
+  async itemParts(itemId: string): Promise<ItemParts | null> {
+    const colors = this.bundleColors;
+    if (!colors) return null;
+    const newCounter = () => new ItemPartLines(this.catalog.parts());
+    const refId = this.catalog.itemRefId(itemId);
+    if (refId !== null) {
+      const parts = this.placeableParts(await this.catalog.load(refId));
+      const [only] = parts.lines;
+      return parts.lines.length === 1 && only?.quantity === 1 && parts.unresolved === 0
+        ? { ...parts, singlePart: true }
+        : parts;
+    }
+    const library = LIBRARY_PART_ITEM.exec(itemId)?.groups;
+    if (library?.["part"] !== undefined && library["color"] !== undefined) {
+      return {
+        lines: [{ part: library["part"], ldrawColor: Number(library["color"]), quantity: 1 }],
+        lsynth: [],
+        unresolved: 0,
+        singlePart: true,
+      };
+    }
+    if (!itemId.startsWith(TRACK_PIECE_PREFIX) && !itemId.startsWith(TRACK_BLUEPRINT_PREFIX)) {
+      return null;
+    }
+    const instances = this.tracks.itemLaidInstances(itemId);
+    if (!instances) return null;
+    const counter = newCounter();
+    const codes = this.catalog.colors();
+    for (let i = 0; i < instances.count; i++) {
+      counter.add(instances.partIndex[i] ?? 0, codes.codeAt(instances.colorIndex[i] ?? 0), 1);
+    }
+    return {
+      lines: counter.lines(),
+      lsynth: [],
+      unresolved: 0,
+      singlePart: itemId.startsWith(TRACK_PIECE_PREFIX),
+    };
   }
 
   bomWorld(): number {
