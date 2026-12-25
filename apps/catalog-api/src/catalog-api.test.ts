@@ -117,8 +117,13 @@ async function loadRelease(env: TestEnv, path: string, promote: boolean): Promis
   return { id, sha256 };
 }
 
-async function get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+async function get(
+  path: string,
+  headers: Record<string, string> = {},
+  method: "GET" | "HEAD" = "GET",
+): Promise<Response> {
   return server.fetch(`http://catalog.test${path}`, {
+    method,
     headers: { "cf-connecting-ip": "192.0.2.10", ...headers },
     redirect: "manual",
   });
@@ -317,7 +322,11 @@ describe("catalog API over a loaded release", () => {
     expect(beyond.headers.get("content-range")).toBe(`bytes */${size}`);
     const mismatch = await get(path, { "if-match": '"not-this-file"' });
     expect(mismatch.status).toBe(412);
+    const uncached = await get(path, {}, "HEAD");
+    expect(uncached.status).toBe(200);
+    expect(uncached.headers.get("content-length")).toBe(String(size));
     const full = await get(path);
+    expect(Object.fromEntries(uncached.headers)).toEqual(Object.fromEntries(full.headers));
     expect(
       createHash("sha256")
         .update(Buffer.from(await full.arrayBuffer()))
@@ -327,6 +336,11 @@ describe("catalog API over a loaded release", () => {
     const again = await get(path);
     await again.arrayBuffer();
     expect(again.headers.get("x-cache")).toBe("HIT");
+    const cached = await get(path, {}, "HEAD");
+    expect(cached.status).toBe(200);
+    for (const name of ["x-cache", "etag", "content-length", "cache-control"]) {
+      expect([name, cached.headers.get(name)]).toEqual([name, again.headers.get(name)]);
+    }
   });
 
   it("keeps the current pointer when the current release is reloaded without promotion", async () => {
