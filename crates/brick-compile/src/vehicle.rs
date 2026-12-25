@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
 use crate::rolling::{read_rolling, Roundness};
+use crate::track_geometry::rational;
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
@@ -741,13 +742,6 @@ impl RationalText {
     }
 }
 
-fn rational_text(value: &ExactRational) -> Value {
-    json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HeadBandText {
@@ -822,7 +816,7 @@ fn rides_reply(
             let contacts: Vec<Value> = riding
                 .contacts
                 .iter()
-                .map(|contact| contact.as_ref().map_or(Value::Null, rational_text))
+                .map(|contact| contact.as_ref().map_or(Value::Null, rational))
                 .collect();
             json!({ "wheelset": riding.profile.to_json(), "contacts": contacts })
         })
