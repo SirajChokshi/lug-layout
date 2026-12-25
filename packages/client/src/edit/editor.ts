@@ -2564,6 +2564,7 @@ interface KeptRoadSnap {
 const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
 const NO_RAMP_PREVIEW: ReadonlyMap<number, ChunkInstances> = new Map();
 const NO_RAMP_TICKS: ReadonlyArray<EdgeMarker> = [];
+const NO_JOIN_MARKERS: ReadonlyArray<EdgeMarker> = [];
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -4641,7 +4642,8 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
   private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
-  private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
+  private joinMarkers = NO_JOIN_MARKERS;
+  private joinMarkersOf: ReadonlyArray<RoadEdgeSegment> | null = null;
   private shownMarkers: {
     readonly segments: ReadonlyArray<RoadEdgeSegment>;
     readonly ramps: ReadonlyArray<EdgeMarker>;
@@ -14368,10 +14370,27 @@ export class Editor implements IEditor, IEditedWorld {
     )
       return;
     this.shownMarkers = { segments, ramps, layers };
-    const joins = segments
-      .filter((segment) => !this.roadHidden(segment.placement, layers))
-      .map((segment) => this.joinMarkerOf(segment));
+    const joins = segments.length === 0 ? NO_JOIN_MARKERS : this.shownJoinMarkers(segments, layers);
     this.backend.setMarkers(ramps.length === 0 ? joins : [...joins, ...ramps]);
+  }
+
+  private shownJoinMarkers(
+    segments: ReadonlyArray<RoadEdgeSegment>,
+    layers: LayerTable,
+  ): ReadonlyArray<EdgeMarker> {
+    const markers = this.roadJoinMarkers();
+    let shown: EdgeMarker[] | null = null;
+    for (let at = 0; at < segments.length; at++) {
+      const segment = segments[at];
+      const marker = markers[at];
+      if (segment === undefined || marker === undefined) continue;
+      if (this.roadHidden(segment.placement, layers)) {
+        shown ??= markers.slice(0, at);
+      } else if (shown !== null) {
+        shown.push(marker);
+      }
+    }
+    return shown ?? markers;
   }
 
   private roadHidden(placement: number, layers: LayerTable): boolean {
@@ -14423,13 +14442,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
-    let marker = this.joinMarkers.get(segment);
-    if (!marker) {
-      marker = { box: markerBox(segment), kind: segment.status };
-      this.joinMarkers.set(segment, marker);
+  private roadJoinMarkers(): ReadonlyArray<EdgeMarker> {
+    const { segments } = this.liveRoads.report;
+    if (segments !== this.joinMarkersOf) {
+      this.joinMarkersOf = segments;
+      this.joinMarkers = segments.map((segment) => ({
+        box: markerBox(segment),
+        kind: segment.status,
+      }));
     }
-    return marker;
+    return this.joinMarkers;
   }
 
   setShowGrid(show: boolean): void {
