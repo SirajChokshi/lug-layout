@@ -54,6 +54,7 @@ function reads(changes: Partial<Reads> = {}, pauses: number[] = []): Reads {
     leftToMain: () => [],
     pushRunsOfGroups: () => [groupRun()],
     mainBefore: () => [UNSETTLED_BEFORE, PASSED_BEFORE],
+    reusedIn: () => [],
     passedOnMain: (commit) => commit === PASSED_BEFORE,
     changedSince: () => ["packages/client/src/edit/editor.ts", "docs/ci.md"],
     tip: () => COMMIT,
@@ -233,6 +234,7 @@ describe("main's run on a commit a landing group already tested", () => {
       leftToMain: unreadable("the plan"),
       pushRunsOfGroups: unreadable("the runs"),
       mainBefore: unreadable("main's commits"),
+      reusedIn: unreadable("the run's jobs"),
       passedOnMain: unreadable("main's runs"),
       changedSince: unreadable("the changed files"),
       tip: unreadable("the tip"),
@@ -342,6 +344,11 @@ describe("a tested group while main is red", () => {
       "a second run on those files needed another attempt",
       { pushRunsOfGroups: () => [groupRun({ id: 8 }), groupRun({ run_attempt: 2 })] },
       /didn't pass first time/,
+    ],
+    [
+      "a job of its run reused an earlier pass",
+      { reusedIn: () => ["track-parity (2)"] },
+      /reused an earlier pass in track-parity \(2\)/,
     ],
     ["its run left tests to main", { leftToMain: () => ["the sweeps"] }, /leaves these to main/],
     [
