@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 47;
+pub const PROTOCOL: u32 = 48;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -1873,6 +1873,106 @@ pub(crate) mod tests {
         state.words[0] = 0;
         assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
         assert_eq!(state.volumes_withhold(world, 1), 0);
+    }
+
+    #[test]
+    fn a_volume_load_without_surfaces_ignores_the_surfaces_an_earlier_load_staged() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let payload = [0, 0, 0, 24, 0, 0];
+        let mark = 0x5355_5246;
+        let broken_tail = [mark, 1, 1, 5, 0];
+        state.words(payload.len() + broken_tail.len());
+        state.words[..payload.len()].copy_from_slice(&payload);
+        state.words[payload.len()..payload.len() + broken_tail.len()].copy_from_slice(&broken_tail);
+        let load = |key| crate::volumes::LoadVolumes {
+            key,
+            cells: 1,
+            groups: 0,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(
+            state.volumes_load(world, load(3)),
+            crate::lattice::BAD_STAGING
+        );
+        state.words[..payload.len()].copy_from_slice(&payload);
+        assert_eq!(state.volumes_load(world, load(4)), 0);
+    }
+
+    fn slanted_meshes(instances: usize) -> brick_layout::surface_contact::SharedMeshes {
+        let mut shared = brick_layout::surface_contact::SharedMeshes::default();
+        for k in 0..40 {
+            let a = k as f32 * 0.5;
+            let quad = [
+                [a, 0.0, 0.0],
+                [a + 10.0, 8.0, 0.0],
+                [a + 10.0, 8.0, 10.0],
+                [a, 0.0, 10.0],
+            ];
+            let base = (shared.vertices.len() / 3) as u32;
+            for p in quad {
+                shared.vertices.extend(p);
+            }
+            shared
+                .indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        shared.meshes.extend([
+            0,
+            (shared.vertices.len() / 3) as u32,
+            0,
+            shared.indices.len() as u32,
+        ]);
+        for _ in 0..instances {
+            shared.instance_mesh.push(0);
+            shared
+                .instance_matrix
+                .extend([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        }
+        shared
+    }
+
+    #[test]
+    fn surface_checks_while_the_pointer_moves_allocate_nothing() {
+        use brick_layout::surface_contact::{box_meets_part, parts_cross, Frame, Surfaces};
+        let a = std::rc::Rc::new(Surfaces::shared(slanted_meshes(2)).unwrap());
+        let b = std::rc::Rc::new(Surfaces::shared(slanted_meshes(2)).unwrap());
+        let frame = |x: f64| Frame {
+            cos: 1.0,
+            sin: 0.0,
+            x,
+            y: 0.0,
+            z: 0.0,
+        };
+        let ident = frame(0.0);
+        let hover = |from: f64| {
+            let mut crosses = 0;
+            for k in 0..200 {
+                let x = from + f64::from(k) * 0.125;
+                if parts_cross(&a, &ident, 0, &b, &frame(x), 1) == Some(true) {
+                    crosses += 1;
+                }
+                if box_meets_part([x, 1.0, 1.0], [x + 3.0, 4.0, 4.0], &a, &ident, 0) == Some(true) {
+                    crosses += 1;
+                }
+            }
+            crosses
+        };
+        hover(1.0);
+        let (crosses, bytes) = bytes_allocated_by(|| hover(1.0) + hover(5.0) + hover(-3.0));
+        assert!(crosses > 0);
+        assert_eq!(bytes, 0);
+    }
+
+    #[test]
+    fn shared_surface_meshes_are_kept_once_however_many_instances_place_them() {
+        use brick_layout::surface_contact::Surfaces;
+        let one = Surfaces::shared(slanted_meshes(1)).unwrap();
+        let many = Surfaces::shared(slanted_meshes(101)).unwrap();
+        let per_instance = 4 * 13 + 48;
+        assert_eq!(many.stored_bytes() - one.stored_bytes(), 100 * per_instance);
     }
 
     #[test]
