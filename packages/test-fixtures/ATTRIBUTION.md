@@ -2463,6 +2463,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-mils-corner.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-mils-straight.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-raised-deck.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `my-tall-bricks.mpd` | lug-layout test | (no !LICENSE line) |  |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `my-tall-brick.dat` | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt | 1999-02-01 [PTadmin] Official Update 1999-01; 2007-06-06 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2013-12-14 [mikeheide] BFC'ed; 2013-12-14 [MMR1988] Closed gaps at reinforcements, used stugs; 2014-06-21 [PTadmin] Official Update 2014-01; 2025-02-21 [KnightOfTarenta] Sub-filed; 2025-11-30 [OrionP] Official Update 2025-11; 2025-12-25 [OrionP] Minor header edits; 2025-12-25 [OrionP] Official Update 2025-12; 2026-12-22 [lug-layout test] Modified from LDraw parts/30144.dat: renamed my-tall-brick.dat, with a new title, so an import reads it as a builder's own part |
+| `packages/test-fixtures/mils/my-tall-bricks.mpd` | `s/30144s01.dat` | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt | 2025-02-21 [KnightOfTarenta] Sub-filed from 30144 by Steve Bliss [sbliss]; 2025-11-30 [OrionP] Official Update 2025-11 |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-viaduct-module.ldr` | `` | lug-layout screening | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-angled-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2589,6 +2592,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/relay-bluebrick.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
+| `packages/test-fixtures/compiler-wire/track-geometry-pier-courses.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides-rounded.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
