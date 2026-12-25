@@ -35002,8 +35002,8 @@ it("refuses a kit, a member's world and a plan file that lay third-party track w
   if (!single || !kit || !plan) throw new Error(`not saved: ${editor.snapshot().fileError}`);
 
   const other = (await storingEditor(new IDBFactory())).editor;
-  expect(await other.addKitFile(single.bytes)).toBe(true);
-  expect(await other.addKitFile(kit.bytes)).toBe(true);
+  expect(await other.addKitFiles(oneKitFile(single.bytes))).toBe(true);
+  expect(await other.addKitFiles(oneKitFile(kit.bytes))).toBe(true);
   const kitId = (name: string) =>
     other.snapshot().kits.find((saved) => saved.name === name)?.id ?? "";
   const refused = async (placed: Promise<boolean>) => ({
