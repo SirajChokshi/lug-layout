@@ -3786,6 +3786,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
+        dropsBranch: (branched, aim, finished) =>
+          this.kernel().trackBranchEnd(branched, aim, finished),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
