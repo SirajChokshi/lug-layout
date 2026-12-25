@@ -1,5 +1,6 @@
 export const SUBJECT = {
   placement: "core:placement",
+  loosePart: "lug:loose-part",
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
@@ -152,6 +153,9 @@ export const REMEDY = {
   reopenPlan: "lug:reopen-plan",
   exportAnotherPlan: "lug:export-another-plan",
   unlockLayer: "lug:unlock-layer",
+  showLayer: "lug:show-layer",
 } as const;
+
+export type LayerReasonCode = typeof REASON.layerLocked | typeof REASON.layerHidden;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

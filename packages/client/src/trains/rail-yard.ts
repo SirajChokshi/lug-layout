@@ -103,6 +103,7 @@ export type RailAim =
 
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
+const HELD_IN_HAND = "It";
 const OFF_THE_RAILS = { kind: "off" } as const;
 const STRETCH_EDGE = 0;
 const STRETCH_LO = 1;
@@ -533,7 +534,7 @@ export class RailYard implements IRailYard {
     const rails = this.track;
     if (!rails) return OFF_THE_RAILS;
     const held = [{ model, reversed: false }];
-    const aimed = this.seatAt(held, model.label, ray, reversed, rails);
+    const aimed = this.seatAt(held, HELD_IN_HAND, ray, reversed, rails);
     if (aimed.kind !== "seat") return aimed;
     const holder = this.clashing(aimed.seat, NO_PARKED, rails);
     return holder ? this.couple(held, aimed.seat, holder, null, rails) : aimed;
@@ -605,7 +606,7 @@ export class RailYard implements IRailYard {
   ): RailAim {
     const standing = holder.seat;
     const label = trainLabel(holder.members);
-    const heldLabel = trainLabel(held);
+    const heldLabel = dragged === null ? HELD_IN_HAND : trainLabel(held);
     const blocked = `${heldLabel} would stand on track that ${label} already stands on. Put it on a free stretch of track, or right behind or in front of it on the same line to couple it.`;
     if (!standing) return { kind: "refused", reason: blocked, seat: stood };
     const sameWay = this.runsSameWay(stood, standing);

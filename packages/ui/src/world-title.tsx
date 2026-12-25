@@ -12,7 +12,7 @@ function plural(count: number, one: string, many: string): string {
 }
 
 function contentsText(world: WorldFileView): string {
-  const placements = plural(world.placements, "placement", "placements");
+  const placements = plural(world.placements, "piece", "pieces");
   return world.track > 0
     ? `${placements} · ${plural(world.track, "track piece", "track pieces")}`
     : placements;

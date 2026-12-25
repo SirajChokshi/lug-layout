@@ -65,6 +65,7 @@ import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import type { LayerReason } from "../layers/layer-service.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -357,7 +358,7 @@ export interface ITrackEditSession {
   buildsPiers(): boolean;
   setBuildPiers(on: boolean): void;
   abandonLay(): void;
-  refuseOnLayer(): void;
+  refuseOnLayer(reason: LayerReason): void;
   raise(plates: number): number | null;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
@@ -1848,8 +1849,9 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = "refused-changed";
   }
 
-  refuseOnLayer(): void {
+  refuseOnLayer(reason: LayerReason): void {
     this.lastCommit = "refused-layer";
+    this.lastBlock = reason;
   }
 
   raise(plates: number): number | null {

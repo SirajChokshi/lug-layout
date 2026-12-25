@@ -329,7 +329,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
-  [CORE_REASON.noSupport]: "nothing here to rest on",
+  [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
@@ -455,7 +455,8 @@ function turnText(turn: number | undefined): string {
 
 const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
-  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
+  [CORE_REMEDY.clear]: ({ subjects }) =>
+    `move or delete ${subjects.length === 0 ? "it" : builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
@@ -473,6 +474,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
+  [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 

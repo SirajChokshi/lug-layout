@@ -276,7 +276,7 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
           aria-live={view.speech === null ? "polite" : "off"}
         >
           <span className="tool-title" title={title}>
-            {view.title}
+            <span className="tool-name">{view.title}</span>
             {detail !== null && <span className="tool-detail">{detail}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (

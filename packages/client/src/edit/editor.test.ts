@@ -3247,7 +3247,7 @@ it("shops for a user's loose brick in a translucent colour its file defines on a
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
 
   expect(shoppingLines(bom.shopping?.asParts)).toEqual([
-    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+    ["parts", [[expect.stringMatching(/^3001 Brick 2 × 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
   ]);
 }, 120_000);
 
@@ -4256,10 +4256,11 @@ describe("layers", () => {
           detail: 'Layer "Cottages" is locked · click its lock in Layers to unlock it',
         },
       },
-      lockedBox: { boxed: [BASEPLATE], refusal: "2 parts on locked layers left out." },
+      lockedBox: { boxed: [BASEPLATE], refusal: "2 models on locked layers left out." },
       lockedPlace: {
         placements: 3,
-        reason: 'Layer "Cottages" is locked, so nothing can be added to it',
+        reason:
+          'Layer "Cottages" is locked, so nothing can be added to it · click its lock in Layers to unlock it',
       },
       undoLabel: 'lock layer "Cottages"',
       undone: {
@@ -4373,7 +4374,7 @@ describe("layers", () => {
         items: laidStraights(onLine),
         primary: expect.any(Array),
       },
-      runRefusal: `${onSpur} ${onSpur === 1 ? "part" : "parts"} on locked layers left out.`,
+      runRefusal: `${onSpur} ${onSpur === 1 ? "track piece" : "track pieces"} on locked layers left out.`,
       lockedPiece: { took: true, tally: null, items: [], primary: undefined },
       lockedRefusal: 'Layer "Spur" is locked · click its lock in Layers to unlock it',
     });
@@ -4642,7 +4643,7 @@ describe("groups", () => {
         groups: [],
         loose: otherPieces.length,
         refusal:
-          "1 part on locked layers left out. 1 part in groups with parts on locked or hidden layers left out.",
+          "1 part on locked layers left out. 1 track piece in groups with parts on locked or hidden layers left out.",
       },
       hiddenClick: {
         selected: [],
@@ -9715,13 +9716,13 @@ it("says which placements sit off the stud grid when a world opens from storage 
     opened: {
       placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 650,30 y0`],
       shown:
-        '"Off grid" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+        '"Off grid" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 × 32, Green by 10 LDU in x and 10 LDU in z.',
     },
     openedOnGrid: { placed: [`${BASEPLATE} 0,0 y0`], shown: null },
     imported: {
       placed: [`${BASEPLATE} 10,30 y0`],
       shown:
-        '"World 1" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+        '"World 1" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 × 32, Green by 10 LDU in x and 10 LDU in z.',
     },
   });
 }, 120_000);
@@ -11153,8 +11154,8 @@ it("says what a gesture did or why it didn't: a table moved out from under a mod
     },
     clickRefused: {
       status: "refused",
-      headline: `Place ${label}`,
-      detail: "overlaps another 3811 Baseplate 32 × 32, Green",
+      headline: "Can't place",
+      detail: "overlaps another 3811 Baseplate 32 × 32, Green · move or delete it first",
     },
     trackClick: {
       status: "no-change",
@@ -12558,12 +12559,12 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
 
   const laidRun = ["74746 Train Track 9V Straight, Dark Bluish Grey", 3, 1];
-  const baseplates = ["baseplates", [["3811 Baseplate 32 x 32, Green", 2, 1]]];
+  const baseplates = ["baseplates", [["3811 Baseplate 32 × 32, Green", 2, 1]]];
   const road = [
     "road",
     [
       [
-        "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark Bluish Grey",
+        "44336p04 Baseplate 32 × 32 Road 6-Stud Straight with White Road Edge Pattern, Dark Bluish Grey",
         1,
         1,
       ],
@@ -12577,7 +12578,7 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     road,
     ["sets", [["7936-1 Level Crossing (2010)", 1, setParts]]],
     models,
-    ["parts", [["3001 Brick 2 x 4, Red", 1, 1]]],
+    ["parts", [["3001 Brick 2 × 4, Red", 1, 1]]],
   ]);
   expect(shoppingLines(bom.shopping?.asParts)?.slice(0, -1)).toEqual([
     ["track", [["53401 Train Track 6 Studs Wide Straight, Dark Bluish Grey", 4, 1], laidRun]],
@@ -14580,7 +14581,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     coverageMatching: "ok",
     mismatchedWider: 4,
     coverageWider: "failing",
-    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    namedWider: ["30225b Baseplate 32 × 32 Road 8-Stud Dual, Dark Bluish Grey", file],
     notMade: 2,
     roadChecksNotMade: [],
     verdict: expect.stringContaining("2 checks not made yet"),
@@ -24294,7 +24295,8 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     lockedActive: {
       placements: 4,
       refusedClicks: 2,
-      reason: 'Layer "Modules" is locked, so nothing can be added to it',
+      reason:
+        'Layer "Modules" is locked, so nothing can be added to it · click its lock in Layers to unlock it',
     },
     unlockedHint: FOUR_PLATES_OFFER,
     lifted: 1 + FOUR_PLATES_REFILLED.length,
@@ -24680,7 +24682,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
   }).toEqual({
     hit: "ldraw:91405: Plate 16 x 16 with Underside Ribs in my-mils-straight.ldr",
     hint: "Magnetic · 0° · Overlaps my-mils-straight",
-    looseParts: ["parts", [["91405 Plate 16 x 16 with Underside Ribs, Light Bluish Grey", 1, 1]]],
+    looseParts: ["parts", [["91405 Plate 16 × 16 with Underside Ribs, Light Bluish Grey", 1, 1]]],
   });
 }, 120_000);
 
@@ -28459,7 +28461,7 @@ describe("selection groups", () => {
     expect({ oneOverAir, overTheCaboose, carried }).toEqual({
       oneOverAir: {
         poses: apart.laid,
-        refusal: "Can't move them there. brick-2x4: nothing here to rest on",
+        refusal: "Can't move them there. 1 of 2 has nothing to rest on: brick-2x4",
         undoDepth: apart.undoDepth,
         refusedAt: [200, 400],
       },
@@ -28672,7 +28674,7 @@ describe("selection groups with laid track", () => {
     expect({ partial, pulledOff, rejoined }).toEqual({
       partial: {
         kind: "box",
-        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0, looseParts: 1 },
         selected: [HELD_BRICK, STRAIGHT_PIECE].toSorted(),
         outlined: 2,
       },
@@ -28691,7 +28693,7 @@ describe("selection groups with laid track", () => {
       rejoined: partialSelected,
     });
     expect(whole.selected).toEqual([HELD_BRICK, STRAIGHT_PIECE, STRAIGHT_PIECE, STRAIGHT_PIECE]);
-    expect(wholeTitle).toBe("1 model and 3 track pieces selected");
+    expect(wholeTitle).toBe("1 part and 3 track pieces selected");
     expect(laid.joins).toBe(2);
     expect({ nudged, nudgeUndone, nudgeRedone }).toEqual({
       nudged: {
@@ -30813,7 +30815,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
   });
   expect(said).toEqual({
     status: "partly-applied",
-    headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
+    headline: expect.stringMatching(/^Filled 3811 Baseplate 32 × 32.*, skipped 2 parts$/u),
     detail: expect.stringMatching(
       /^3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
     ),
@@ -34109,7 +34111,7 @@ it("still refuses the user's wagons held in front of the user's caboose where th
   expect(editor.snapshot().engine.layout.state).toBe("loaded");
   expect({ ...held, trains: trainLabels(editor) }).toEqual({
     couples: null,
-    refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
+    refusal: `It doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
     trains: [MY_BLUE_CABOOSE_FILE],
   });
 }, 120_000);
@@ -38093,8 +38095,8 @@ it("opens a world whose kept placement resolves once the catalog gains its colou
     placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 640,0 y0`, `${red} 640,0 y0`],
     note: null,
     overlaps: [
-      "3811 Baseplate 32 x 32, Green at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Red at stud 32, 0.",
-      "3811 Baseplate 32 x 32, Red at stud 32, 0 overlaps 3811 Baseplate 32 x 32, Green at stud 32, 0.",
+      "3811 Baseplate 32 × 32, Green at stud 32, 0 overlaps 3811 Baseplate 32 × 32, Red at stud 32, 0.",
+      "3811 Baseplate 32 × 32, Red at stud 32, 0 overlaps 3811 Baseplate 32 × 32, Green at stud 32, 0.",
     ],
   });
 }, 180_000);
@@ -38139,7 +38141,7 @@ it("marks each joined track run, and identical placements laid side by side, onc
   }).toEqual({
     marks: 4,
     rows: [
-      ["2", expect.stringMatching(/^2 × 3811 Baseplate 32 x 32, Green · side by side\b/u)],
+      ["2", expect.stringMatching(/^2 × 3811 Baseplate 32 × 32, Green · side by side\b/u)],
       ["11", "my-cottage.ldr"],
       ["2", expect.stringMatching(/^Track run, 2 pieces: 2 × Train Track 9V Straight\b/u)],
       ["3", expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u)],
@@ -38209,7 +38211,7 @@ it("marks each joined track run and each set of identical placements laid side b
       described: own.every((page) => page.description.startsWith(`${table} · `)),
       marks: own.reduce((sum, page) => sum + page.marks, 0),
       runs: key.match(/Track run, \d+ pieces: \d+ × Train Track 9V Straight/gu) ?? [],
-      sideBySide: key.match(/\d+ × 3811 Baseplate 32 x 32, Green · side by side/gu) ?? [],
+      sideBySide: key.match(/\d+ × 3811 Baseplate 32 × 32, Green · side by side/gu) ?? [],
       totals: own.flatMap((page) => (page.total === null ? [] : [page.total])),
     };
   });
@@ -38235,7 +38237,7 @@ it("marks each joined track run and each set of identical placements laid side b
         described: true,
         marks: 2,
         runs: ["Track run, 3 pieces: 3 × Train Track 9V Straight"],
-        sideBySide: ["2 × 3811 Baseplate 32 x 32, Green · side by side"],
+        sideBySide: ["2 × 3811 Baseplate 32 × 32, Green · side by side"],
         totals: ["Total: 5 placements"],
       },
     ],
@@ -38624,7 +38626,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
     "Table 1",
     "1",
     "1",
-    "44336p04 Baseplate 32 x 32 Road 6-Stud Straight with White Road Edge Pattern, Dark_Bluish_Grey",
+    "44336p04 Baseplate 32 × 32 Road 6-Stud Straight with White Road Edge Pattern, Dark Bluish Grey",
     "3",
     "3",
     expect.stringMatching(/^Track run, 3 pieces: 3 × Train Track 9V Straight\b/u),
@@ -42970,7 +42972,7 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     before: { placements: 2, suggested: before.suggested, placed: 0, drawn: placed },
     placed: before.suggested,
     after: { placements: 2 + placed, suggested: 0, placed, drawn: 0 },
-    ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
+    ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 × 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
@@ -45629,7 +45631,7 @@ it("a placement keeps its number on the plan's sheet when a user's model is move
     "1 my-cottage.ldr",
     expect.stringMatching(/^2 44336p04 /u),
     expect.stringMatching(/^3 44336p01 /u),
-    "4 3811 Baseplate 32 x 32, Green",
+    "4 3811 Baseplate 32 × 32, Green",
   ]);
   expect(lift).toEqual({ placements: 4, refusedClicks: 0, reason: null });
   expect({ moved, turned, deleteUndone, roadMoved, liftUndone }).toEqual({

@@ -872,7 +872,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           part,
           palette.indexOf(part.id),
           code,
-          colorOf(index.colors, code).name,
+          colorDisplayName(colorOf(index.colors, code).name),
           palette.parts,
           colors,
           index.tablePlane.depthBelowTopLdu,

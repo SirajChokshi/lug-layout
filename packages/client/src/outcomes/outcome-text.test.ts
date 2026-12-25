@@ -9,6 +9,13 @@ const model = (id: string, name?: string): Subject => ({
 });
 const piece = (id: string): Subject => ({ kind: "lug:track-piece", id });
 const part = (id: string): Subject => ({ kind: "core:part", id });
+const loose = (id: string): Subject => ({ kind: "lug:loose-part", id });
+
+function deleted(...subjects: Subject[]): string {
+  const changes = subjects.map((subject): Change => ({ kind: "removed", subject }));
+  return outcomeText({ name: "Delete", done: "Deleted" }, settleOutcome(changes, [], "refused"))
+    .headline;
+}
 
 describe("outcomeText", () => {
   it("names what a command took away besides what it made, and counts mixed subjects by kind", () => {
@@ -50,5 +57,13 @@ describe("outcomeText", () => {
       headline: "Imported pile.ldr, skipped 3 parts",
       detail: "99999999.dat isn't in the library; colour 9999 is unknown",
     });
+  });
+
+  it("calls loose parts parts, models models and a mix pieces", () => {
+    expect([
+      deleted(loose("1"), loose("2")),
+      deleted(model("1"), model("2")),
+      deleted(loose("1"), model("2"), piece("3")),
+    ]).toEqual(["Deleted 2 parts", "Deleted 2 models", "Deleted 2 pieces and 1 track piece"]);
   });
 });

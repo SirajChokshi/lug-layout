@@ -140,9 +140,11 @@ async function builder(outsidePart?: string) {
       .toSorted();
   const refusal = () => editor.snapshot().selectionRefusal;
   const said = () => container.get(OUTCOMES).latest()?.text ?? null;
+  const shown = () => container.get(OUTCOMES).shown();
   const layers = container.get(LAYER_SERVICE);
   return {
     editor,
+    backend,
     imported,
     place,
     select,
@@ -154,6 +156,7 @@ async function builder(outsidePart?: string) {
     track,
     refusal,
     said,
+    shown,
     layers,
     search: container.get(PLACEMENT_SEARCH),
   };
@@ -214,7 +217,7 @@ it(
       selected: alone,
     });
     expect(gesture).toMatchObject({ kind: "move", models: 1, riders: 2, refusal: null });
-    expect(title).toBe("Moving 1 model, +2 on it");
+    expect(title).toBe("Moving 1 part, +2 on it");
     expect(JSON.stringify(hints)).toContain("Ctrl- or Cmd-drag");
     expect(dragged).toEqual({
       standing: [
@@ -397,6 +400,78 @@ it(
     expect([one.riders, four.riders]).toEqual([1, 4]);
     expect(one.calls).toBeGreaterThan(0);
     expect(four.calls).toBe(one.calls);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "refuses a track stroke on a locked layer while it is being drawn, naming the layer and what unlocks it, and lays nothing",
+  async () => {
+    const { editor, backend, place, track, said, layers } = await builder();
+    await place(BASEPLATE, [0, 0]);
+    layers.setLocked(BASE_LAYER_ID, true);
+    editor.chooseItem(TRACK_ITEM_ID);
+    backend.aim(-300, 500);
+    editor.dragStart(0, 0);
+    backend.aim(300, 500);
+    editor.dragMove(0, 0);
+    const midStroke = { said: said(), hint: toolHints(editor.snapshot()).title };
+    editor.dragEnd(0, 0, 0);
+
+    expect(midStroke.said).toEqual({
+      tone: "refused",
+      headline: "Can't lay track",
+      detail:
+        'layer "Parts" is locked, so nothing can be added to it · click its lock in Layers to unlock it',
+    });
+    expect(midStroke.hint).not.toContain("Laying");
+    expect(track()).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says why a baseplate can't stand on another and what to do, without repeating the held name, and drops that once a user's own model is picked",
+  async () => {
+    const { editor, backend, imported, place, said, shown } = await builder();
+    const pump = await imported(PUMP, await readFile(FUEL_PUMP));
+    await place(BASEPLATE, [0, 0]);
+    await chosen(editor, BASEPLATE);
+    backend.aim(STUD, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const refused = { said: said(), shown: shown().length };
+    await chosen(editor, pump);
+
+    expect(refused.said).toEqual({
+      tone: "refused",
+      headline: "Can't place",
+      detail: "overlaps another 3811 Baseplate 32 × 32, Green · move or delete it first",
+    });
+    expect(refused.shown).toBeGreaterThan(0);
+    expect(shown()).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "counts a user's model and a baseplate as pieces, and says the click is refused while their copy can't be pasted",
+  async () => {
+    const { editor, backend, toggle, select, said } = await stackOnABaseplate();
+    select(PLATE_CORNER);
+    toggle([100, 100]);
+    editor.copySelection();
+    const copied = said()?.headline;
+    backend.aim(...PLATE_CORNER);
+    editor.pasteClipboard();
+    editor.pointerMove(0, 0);
+    const { title, hints } = toolHints(editor.snapshot());
+    editor.click(0, 0, 0);
+
+    expect(copied).toBe("Copied 2 pieces");
+    expect(title).toBe("Pasting 2 pieces");
+    expect(JSON.stringify(hints)).toContain("refused here");
+    expect(said()).toMatchObject({ tone: "refused", headline: "Can't paste" });
   },
   TIMEOUT_MS,
 );
