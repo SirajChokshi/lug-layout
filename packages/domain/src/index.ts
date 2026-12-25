@@ -337,7 +337,11 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
-export type { ElementsDescriber, RealElementsDescription } from "./plan/real-element-issues.ts";
+export {
+  realElementPairs,
+  type ElementsDescriber,
+  type RealElementsDescription,
+} from "./plan/real-element-issues.ts";
 export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,

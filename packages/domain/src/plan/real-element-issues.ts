@@ -59,13 +59,22 @@ function neverProducedText(
   return `${label} uses ${pairsText(count, "was never produced", "were never produced")}${listedText(pairs)}.`;
 }
 
+interface RealElementsIssue extends PlanIssue {
+  readonly pairs: number;
+}
+
+export function realElementPairs(issue: PlanIssue): number | null {
+  return "pairs" in issue && typeof issue.pairs === "number" ? issue.pairs : null;
+}
+
 function elementsIssue(
   rule: RealElementsRuleId,
   severity: IssueSeverity,
   key: PlacementKey,
+  pairs: number,
   message: string,
-): PlanIssue {
-  return { rule, severity, placements: [key], message, ...ON_THE_TABLES };
+): RealElementsIssue {
+  return { rule, severity, placements: [key], pairs, message, ...ON_THE_TABLES };
 }
 
 export function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): void {
@@ -77,6 +86,7 @@ export function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): 
         "realElements",
         "error",
         key,
+        never,
         neverProducedText(label, never, placement.realElements?.neverProduced),
       ),
     );
@@ -88,6 +98,7 @@ export function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): 
         "realElements",
         "warning",
         key,
+        explained,
         neverProducedText(label, explained, placement.realElements?.explained),
       ),
     );
@@ -99,6 +110,7 @@ export function realElementsIssues(placement: PlanPlacement, out: PlanIssue[]): 
         "realElementsUnverifiable",
         "warning",
         key,
+        unverifiable,
         `${label} has ${pairsText(unverifiable, "can't be checked against real elements", "can't be checked against real elements")}${listedText(placement.realElements?.unverifiable)}.`,
       ),
     );

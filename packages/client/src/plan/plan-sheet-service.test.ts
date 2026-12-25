@@ -1,5 +1,7 @@
 import {
   emptyFacts,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
@@ -248,7 +250,15 @@ function textsIn(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) => match[1] ?? "");
 }
 
-function standingAt(order: number, id: string, xMm: number, zMm: number): PlanModelSource {
+function standingAt(
+  order: number,
+  id: string,
+  xMm: number,
+  zMm: number,
+  fact: readonly [number, number] | null = null,
+): PlanModelSource {
+  const facts = emptyFacts();
+  if (fact !== null) facts[fact[0]] = fact[1];
   const x = lduFromMm(xMm);
   const z = lduFromMm(zMm);
   return {
@@ -259,7 +269,7 @@ function standingAt(order: number, id: string, xMm: number, zMm: number): PlanMo
     box: { minX: x, minY: 0, minZ: z, maxX: x + 320, maxY: 100, maxZ: z + 320 },
     shape: null,
     carried: null,
-    facts: emptyFacts(),
+    facts,
     meetings: NO_MEETINGS,
   };
 }
@@ -309,4 +319,34 @@ it("counts the rail vehicles in a plan's parts list apart from its placements on
       "Total: 3 placements",
     ],
   });
+});
+
+it("says in a printed key how many part and colour pairs of a model were never produced or can't be checked, as the plan's rows do, not that the model was never made in a colour", () => {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-corner-garage.ldr", 600, 600, [FACT_NEVER_PRODUCED, 4]),
+      standingAt(2, "my-kiosk.ldr", 1200, 600, [FACT_NEVER_PRODUCED, 1]),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600, [FACT_UNVERIFIABLE_ELEMENTS, 3]),
+    ],
+    null,
+  );
+  plans.apply(delta);
+
+  const key = textsIn(
+    sheets.printable(sourceWith(), planId, countedNothing(planId) as BillOfMaterials),
+  ).filter((text) => text.startsWith("my-"));
+
+  expect(key).toEqual([
+    "my-corner-garage.ldr · error: 4 part and colour pairs never produced",
+    "my-kiosk.ldr · error: 1 part and colour pair never produced",
+    "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
+  ]);
 });
