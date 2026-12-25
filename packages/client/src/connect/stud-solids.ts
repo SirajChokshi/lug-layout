@@ -13,7 +13,7 @@ import {
   type ModelConnectors,
   type PartInstances,
 } from "@brr/domain";
-import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { STUD_SIXTEENTHS } from "@brr/math";
 import { ConnectorLines, acrossU, acrossV } from "./connector-lines.ts";
 import { boxSixteenths, highSixteenths, lowSixteenths } from "./part-boxes.ts";
 
@@ -27,7 +27,6 @@ const ROW = 4;
 const TRANSLATION = 3;
 const CORNERS = 8;
 const NO_CONNECTOR = -1;
-const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
 type StuddedPart = Pick<PartShapeAsset, "studPrimitiveIndex" | "studMatrices">;
