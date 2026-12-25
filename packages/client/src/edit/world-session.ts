@@ -793,12 +793,16 @@ const MODELS_GRACE_MS = 2000;
 
 class OpeningModels {
   private readonly settled = new Set<string>();
+  private readonly refused = new Set<string>();
   readonly refusals: string[] = [];
 
   constructor(private readonly awaited: ReadonlySet<string>) {}
 
   settle(sha256: string, refusal: string | null): boolean {
-    if (refusal !== null) this.refusals.push(refusal);
+    if (refusal !== null) {
+      this.refusals.push(refusal);
+      this.refused.add(sha256);
+    }
     if (!this.awaited.has(sha256)) return false;
     this.settled.add(sha256);
     return true;
@@ -808,20 +812,22 @@ class OpeningModels {
     return { models: this.awaited.size, imported: this.settled.size };
   }
 
-  waiting(): ReadonlySet<string> {
-    return new Set([...this.awaited].filter((sha256) => !this.settled.has(sha256)));
+  missing(): ReadonlySet<string> {
+    return new Set(
+      [...this.awaited].filter((sha256) => !this.settled.has(sha256) || this.refused.has(sha256)),
+    );
   }
 }
 
-function withoutRulersOn(stored: StoredContents, waiting: ReadonlySet<string>): StoredContents {
-  const onWaiting = (ref: string): boolean => {
+function withoutRulersOn(stored: StoredContents, missing: ReadonlySet<string>): StoredContents {
+  const onMissing = (ref: string): boolean => {
     const sha256 = importedSha256(ref);
-    return sha256 !== null && waiting.has(sha256);
+    return sha256 !== null && missing.has(sha256);
   };
   const notes = stored.notes.filter(
     (note) =>
       note.kind !== "ruler" ||
-      ![note.from, note.to].some((end) => end.on === "model" && onWaiting(end.ref)),
+      ![note.from, note.to].some((end) => end.on === "model" && onMissing(end.ref)),
   );
   return notes.length === stored.notes.length ? stored : { ...stored, notes };
 }
@@ -1244,6 +1250,7 @@ export class WorldSession implements IWorldSession {
   private unstoredSheetSets: UnstoredSheetSets | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
   private readonly refusedFiles = new Map<string, LibraryImport>();
+  private readonly foundFileNames = new Map<string, string>();
   private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
   private readonly deletedWorlds = new Set<string>();
@@ -1363,7 +1370,7 @@ export class WorldSession implements IWorldSession {
   }
 
   modelFileName(sha256: string): string | null {
-    return (this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256))?.name ?? null;
+    return this.importedFiles.get(sha256)?.name ?? this.foundFileNames.get(sha256) ?? null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -2500,21 +2507,17 @@ export class WorldSession implements IWorldSession {
       }
     };
     const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models);
-    const inTime =
-      placedWaiting.length === 0 ||
-      (await Promise.race([
-        importing.then(
-          () => true,
-          () => true,
-        ),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
-      ]));
-    if (inTime) {
-      await importing;
-      const [refusal] = opened.refusals;
-      if (refusal !== undefined) throw new Error(refusal);
-    }
-    const shown = inTime ? contents : withoutRulersOn(contents, opened.waiting());
+    const allIn = importing.then(
+      () => opened.refusals.length === 0,
+      () => false,
+    );
+    const inTime = await (placedWaiting.length === 0
+      ? allIn
+      : Promise.race([
+          allIn,
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
+        ]));
+    const shown = inTime ? contents : withoutRulersOn(contents, opened.missing());
     await this.loadShards(id, stored.value, shown, started, opening, held, underlay);
     this.keptModels = kept;
     if (inTime && keptWaiting.length === 0) {
@@ -2587,6 +2590,7 @@ export class WorldSession implements IWorldSession {
       const file = this.importedFiles.get(sha256) ?? (await fileOf(sha256));
       if (file) {
         found.push(file);
+        this.foundFileNames.set(sha256, file.name);
         continue;
       }
       const unstored = `it places an imported file (sha256 ${sha256}) that isn't stored here`;
