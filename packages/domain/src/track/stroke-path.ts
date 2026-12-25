@@ -34,24 +34,12 @@ export class StrokePath {
     this.zs[1] = z;
   }
 
-  get points(): number {
-    return this.count;
-  }
-
   get length(): number {
     return this.arcs[this.count - 1] ?? 0;
   }
 
   get fixedLength(): number {
     return this.count < 2 ? 0 : (this.arcs[this.count - 2] ?? 0);
-  }
-
-  get startX(): number {
-    return this.xs[0] ?? 0;
-  }
-
-  get startZ(): number {
-    return this.zs[0] ?? 0;
   }
 
   extend(x: number, z: number): void {
