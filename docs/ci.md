@@ -36,7 +36,7 @@ So a regression only those catch reaches `main` and is found after the merge. `p
 
 1. Each PR needs its own green `check` before it merges. One without it gets the `landing` label, which starts that run while the group is tested. A PR whose own check then fails is left out, and the rest are tested again without it.
 2. The PRs are stacked on `main`'s tip in the order given, each as the squash commit it would land as. One that conflicts with `main` or the PRs before it, or changes nothing, is left out.
-3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to a `land-group/` branch, and `pr.yml` runs every step the group's files need on it. When a job fails, the same files run once more. A pass then counts, and the job is reported as flaky.
+3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to the `land-group/queue` branch, and `pr.yml` runs every step the group's files need on it. The branch is kept between groups, so a group reads the build outputs the group before it saved in the Actions cache, and a new group's push stops whatever is left of the last one's run. When a job fails, the same files run once more. A pass then counts, and the job is reported as flaky.
 4. A group that passes lands as one squash commit per PR, in order, once `main`'s newest finished check is green (it waits up to two hours for that; `--fixes-main` skips the wait). Before each merge `main` must still be where the group was tested, and after it `main`'s files must be exactly the tested ones, or landing stops.
 5. A group that fails twice is halved until the first PR that fails is found. The PRs before it land, it is left out, and the ones after it go round again on the new `main`.
 

@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
-import { commitOf, git, succeeds } from "./git.ts";
+import { commitOf, git } from "./git.ts";
 import { failedJobs, labelAgain, latestCheck, newestRun, stop, type RunEvent } from "./github.ts";
 
 export interface GroupRun {
@@ -14,7 +14,7 @@ export interface Flake {
   readonly url: string;
 }
 
-export const GROUP_BRANCHES = "land-group";
+const GROUP_BRANCH = "land-group/queue";
 const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
 const OWN_CHECK_POLL_MS = 30_000;
@@ -55,7 +55,6 @@ export function groupTester(
   flaky: (flake: Flake) => void,
   said: (line: string) => void,
 ): { passes(landings: ReadonlyArray<Landing>): Promise<boolean>; done(): void } {
-  const branch = `${GROUP_BRANCHES}/${base.slice(0, 12)}`;
   const verdicts = new Map<string, boolean>();
   let pushed: string | undefined;
   const testedOnce = (landings: ReadonlyArray<Landing>, attempt: number): Promise<GroupRun> => {
@@ -63,7 +62,7 @@ export function groupTester(
     if (last === undefined) throw new Error("a group needs a pull request");
     const subject = `Test ${names(landings)} together, try ${attempt}`;
     pushed = commitOf(last.tree, [base, last.commit], [subject]);
-    git("push", "--quiet", "--force", "origin", `${pushed}:refs/heads/${branch}`);
+    git("push", "--quiet", "--force", "origin", `${pushed}:refs/heads/${GROUP_BRANCH}`);
     return finished(pushed, "push", 0);
   };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
@@ -87,7 +86,6 @@ export function groupTester(
       if (pushed === undefined) return;
       const run = newestRun(pushed, "push");
       if (run !== undefined && run.status !== "completed") stop(run.id);
-      succeeds("git", ["push", "--quiet", "origin", "--delete", branch]);
     },
   };
 }
