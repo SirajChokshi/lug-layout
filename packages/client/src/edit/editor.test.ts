@@ -232,6 +232,7 @@ import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE, NOTE_COVER_FLOATS } from "../notes/note-edit-session.ts";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   FetchFunction,
@@ -5384,6 +5385,10 @@ class HeldImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -9510,6 +9515,350 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
     ({ turn, at }) => `${turn} at ${at.map((v, axis) => v - (origin?.at[axis] ?? 0)).join(" ")}`,
   );
 }
+
+interface WorldPart {
+  readonly part: string;
+  readonly color: number;
+  readonly matrix: ReadonlyArray<number>;
+}
+
+function placedWorldParts(editor: IEditor, catalog: IPlaceableCatalog): WorldPart[] {
+  const { placements } = editor.dump();
+  const parts = catalog.parts();
+  const colors = catalog.colors();
+  const quarter = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+  ];
+  const out: WorldPart[] = [];
+  placements.refId.forEach((refId, i) => {
+    const placeable = catalog.placeables()[refId];
+    const [c = 1, s = 0] = quarter[placements.rot[i] ?? 0] ?? [];
+    if (!placeable) throw new Error(`placement ${i} isn't loaded`);
+    const { count, matrices, partIndex } = placeable.partTransforms;
+    const px = placements.x[i] ?? 0;
+    const py = (placements.yPlates[i] ?? 0) * PLATE_LDU;
+    const pz = placements.z[i] ?? 0;
+    for (let k = 0; k < count; k++) {
+      const m = Array.from(matrices.subarray(k * 12, k * 12 + 12));
+      const at = (index: number): number => m[index] ?? 0;
+      out.push({
+        part: parts[partIndex[k] ?? 0]?.id ?? "",
+        color: colors.codeAt(placeable.parts.colorIndex[k] ?? 0),
+        matrix: [
+          c * at(0) + s * at(8),
+          c * at(1) + s * at(9),
+          c * at(2) + s * at(10),
+          px + c * at(3) + s * at(11),
+          at(4),
+          at(5),
+          at(6),
+          py + at(7),
+          -s * at(0) + c * at(8),
+          -s * at(1) + c * at(9),
+          -s * at(2) + c * at(10),
+          pz - s * at(3) + c * at(11),
+        ],
+      });
+    }
+  });
+  return out;
+}
+
+function samePartsMoved(
+  original: ReadonlyArray<WorldPart>,
+  reopened: ReadonlyArray<WorldPart>,
+): { readonly unmatched: ReadonlyArray<string>; readonly shift: ReadonlyArray<number> } {
+  const key = (part: WorldPart): string =>
+    `${part.part.replace(/:[^/]*\//u, ":").replace(/(^|[:\\])\d+ - /u, "$1")} ${part.color}`;
+  const anchor = original[0];
+  const candidates = reopened.filter((part) => anchor !== undefined && key(part) === key(anchor));
+  let best = { unmatched: original.map(key), shift: [0, 0, 0] };
+  for (const candidate of candidates) {
+    if (anchor === undefined) break;
+    const shift = [3, 7, 11].map((i) => (candidate.matrix[i] ?? 0) - (anchor.matrix[i] ?? 0));
+    const used = new Set<number>();
+    const unmatched: string[] = [];
+    for (const part of original) {
+      const found = reopened.findIndex((other, index) => {
+        if (used.has(index) || key(other) !== key(part)) return false;
+        return part.matrix.every((value, i) => {
+          const moved = i % 4 === 3 ? value + (shift[i >> 2] ?? 0) : value;
+          return Math.abs(moved - (other.matrix[i] ?? 0)) <= 1e-6;
+        });
+      });
+      if (found < 0)
+        unmatched.push(`${key(part)} at ${[3, 7, 11].map((i) => part.matrix[i]).join(",")}`);
+      else used.add(found);
+    }
+    if (unmatched.length < best.unmatched.length) best = { unmatched, shift };
+    if (unmatched.length === 0) break;
+  }
+  return best;
+}
+
+function exportedLeaves(text: string): WorldPart[] {
+  const sections = new Map<string, string[]>();
+  let current: string[] = [];
+  let main = "";
+  for (const raw of text.split(/\r?\n/u)) {
+    const line = raw.trim();
+    if (line.startsWith("0 FILE ")) {
+      const name = line.slice(7).trim().toLowerCase();
+      current = [];
+      sections.set(name, current);
+      if (main === "") main = name;
+    } else if (line.startsWith("1 ")) {
+      current.push(line);
+    }
+  }
+  const leaves: WorldPart[] = [];
+  const walk = (name: string, outer: ReadonlyArray<number>, colour: number): void => {
+    for (const line of sections.get(name) ?? []) {
+      const tokens = line.split(/\s+/u);
+      const own = Number(tokens[1]);
+      const n = tokens.slice(2, 14).map(Number);
+      const inner = [
+        n[3] ?? 0,
+        n[4] ?? 0,
+        n[5] ?? 0,
+        n[0] ?? 0,
+        n[6] ?? 0,
+        n[7] ?? 0,
+        n[8] ?? 0,
+        n[1] ?? 0,
+        n[9] ?? 0,
+        n[10] ?? 0,
+        n[11] ?? 0,
+        n[2] ?? 0,
+      ];
+      const product = Array.from({ length: 12 }, (_, i) => {
+        const row = i >> 2;
+        const column = i & 3;
+        let sum = column === 3 ? (outer[row * 4 + 3] ?? 0) : 0;
+        for (let k = 0; k < 3; k++) sum += (outer[row * 4 + k] ?? 0) * (inner[k * 4 + column] ?? 0);
+        return sum;
+      });
+      const colourHere = own === 16 ? colour : own;
+      const reference = tokens.slice(14).join(" ").toLowerCase();
+      if (sections.has(reference)) walk(reference, product, colourHere);
+      else leaves.push({ part: reference, color: colourHere, matrix: product });
+    }
+  };
+  walk(main, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], 16);
+  return leaves;
+}
+
+it("exports a whole layout as one LDraw .mpd that reopens with every placed part at its exact pose", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor(undefined, [
+    PLACEABLE_SET,
+  ]);
+  const layers = container.get(LAYER_SERVICE);
+  const cottage = await importUserFile(
+    editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  drawOval(editor, backend, TRACK_ITEM_ID, 400);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(cottage, -200, -200);
+  selectAt(editor, backend, -200, -200);
+  editor.rotate(0);
+  editor.chooseItem(null);
+  if (![...editor.dump().placements.rot].includes(1)) throw new Error("the cottage wasn't turned");
+  const created = layers.create("Station", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  const settled = settledPlacer(editor, backend);
+  const set = await settled(`omr:${PLACEABLE_SET}`, 2400, 2400);
+  if (set.reason) throw new Error(`set refused: ${JSON.stringify(set)}`);
+  layers.setActiveLayer(0);
+  editor.chooseItem(null);
+
+  const original = placedWorldParts(editor, catalog);
+  const laidTrack = editor.dump().laidTrack.length;
+  const exported = await editor.exportLdraw();
+  const text = new TextDecoder().decode(exported.bytes);
+
+  expect(exported.fileName).toMatch(/\.mpd$/u);
+  expect(text).toMatch(/^0 FILE my-cottage\.mpd$/mu);
+  expect(text).toMatch(/^0 FILE Station\.ldr$/mu);
+  expect(text).toContain("0 // unused");
+
+  const reopening = await startImportingEditor(undefined, [PLACEABLE_SET]);
+  const held = await reopening.editor.importLayoutFile({
+    name: exported.fileName,
+    bytes: exported.bytes,
+  });
+  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
+    timeout: 120_000,
+  });
+  reopening.backend.aim(OPEN_TABLE_X, 0);
+  reopening.editor.pointerMove(0, 0);
+  reopening.editor.click(0, 0, 0);
+  expect(held).toBe(true);
+  expect(reopening.editor.snapshot().modelImport?.reason ?? null).toBeNull();
+
+  const reopened = placedWorldParts(reopening.editor, reopening.catalog);
+  expect(laidTrack).toBeGreaterThan(0);
+  expect(reopened.length).toBe(original.length + laidTrack);
+  expect(samePartsMoved(original, reopened).unmatched).toEqual([]);
+  const again = await reopening.editor.exportLdraw();
+  const leaves = exportedLeaves(text);
+  const leavesAgain = exportedLeaves(new TextDecoder().decode(again.bytes));
+  expect(leaves.length).toBe(original.length + laidTrack);
+  expect(leavesAgain.length).toBe(leaves.length);
+  expect(samePartsMoved(leaves, leavesAgain).unmatched).toEqual([]);
+  expect(text).not.toMatch(/^0 FILE my-brick\.dat$/mu);
+  expect(text).toMatch(/^0 FILE \S+ - my-brick\.dat$/mu);
+  expect(leaves.filter((leaf) => leaf.part.startsWith("parts"))).toEqual([]);
+  expect(
+    reopened
+      .filter((part) => part.part.startsWith("custom:"))
+      .map((part) => part.part.split("/").at(-1) ?? ""),
+  ).toEqual(expect.arrayContaining([expect.stringMatching(/ - my-brick\.dat$/u)]));
+}, 240_000);
+
+const MY_COLOURED_PIECES = [
+  "0 FILE my-coloured-pieces.mpd",
+  "0 My coloured pieces",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 glass-top.ldr",
+  "1 16 200 0 0 1 0 0 0 1 0 0 0 1 teal-top.ldr",
+  "0 FILE glass-top.ldr",
+  "0 Glass top",
+  "0 !COLOUR My_Glass CODE 500 VALUE #40A0E0 EDGE #203040 ALPHA 96",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 500 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 s\\3001s01.dat",
+  "1 1 40 -8 0 1 0 0 0 1 0 0 0 1 s\\3023s01.dat",
+  "0 FILE s\\3023s01.dat",
+  "0 My own subpart",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE teal-top.ldr",
+  "0 Teal top",
+  "0 !COLOUR My_Teal CODE 500 VALUE #20A0A0 EDGE #103030",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 500 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+const MY_PREAMBLED_SHED = [
+  "0 A shed saved by an editor that writes its title before the first file",
+  "0 FILE my-shed.mpd",
+  "0 My shed",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+const MY_SEATED_FRAME = [
+  "0 My seated frame",
+  "0 !BRR FRAME ORIGIN",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 2 0.25 -8 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("exports the layout as it stood when the export began, though a placement is deleted while it waits", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = settledPlacer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 1000, 0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(2);
+
+  const pending = editor.exportLdraw();
+  selectAt(editor, backend, 1000, 0);
+  editor.deleteSelection(0);
+  expect(editor.dump().placements.refId.length).toBe(1);
+  const text = new TextDecoder().decode((await pending).bytes);
+  expect(text.split(/\r?\n/u).filter((line) => /^1 .*\b3811\.dat$/u.test(line))).toHaveLength(2);
+}, 120_000);
+
+it("exports a model whose file opens with a preamble and a frame that seats a part off the grid, on two layers, and reopens both layers with every part where it was", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
+  const shed = await importUserFile(
+    editor,
+    "my-shed.mpd",
+    new TextEncoder().encode(MY_PREAMBLED_SHED),
+  );
+  const frame = await importUserFile(
+    editor,
+    "my-seated-frame.ldr",
+    new TextEncoder().encode(MY_SEATED_FRAME),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(shed, 0, 0);
+  const created = layers.create("Upper", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await place(frame, 600, 0);
+  selectAt(editor, backend, 600, 0);
+  editor.rotate(0);
+  layers.setActiveLayer(0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(3);
+
+  const original = placedWorldParts(editor, catalog);
+  const exported = await editor.exportLdraw();
+  const text = new TextDecoder().decode(exported.bytes);
+  expect(text).toMatch(/^0 FILE my-shed\.mpd$/mu);
+  expect(text).toMatch(/^0 FILE Upper\.ldr$/mu);
+
+  const reopening = await startImportingEditor();
+  const held = await reopening.editor.importLayoutFile({
+    name: exported.fileName,
+    bytes: exported.bytes,
+  });
+  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  reopening.backend.aim(OPEN_TABLE_X, 0);
+  reopening.editor.pointerMove(0, 0);
+  reopening.editor.click(0, 0, 0);
+  expect(held).toBe(true);
+  expect(reopening.editor.snapshot().modelImport?.reason ?? null).toBeNull();
+  const reopened = placedWorldParts(reopening.editor, reopening.catalog);
+  expect(reopened.length).toBe(original.length);
+  expect(samePartsMoved(original, reopened).unmatched).toEqual([]);
+}, 240_000);
+
+it("exports a layout's pieces with the colours their file gave them, library subparts by their library names, and custom subparts renamed clear of the library's", async () => {
+  const { editor, backend, catalog } = await startImportingEditor();
+  declareOutsideParts("my-coloured-pieces.mpd", ["ldraw:s-3001s01"]);
+  const whole = await importUserFile(
+    editor,
+    "my-coloured-pieces.mpd",
+    new TextEncoder().encode(MY_COLOURED_PIECES),
+  );
+  const glass = await pieceItem(catalog, whole, "Glass-top", "set");
+  const teal = await pieceItem(catalog, whole, "Teal-top", "set");
+  const place = placer(editor, backend);
+  await place(glass, 0, 0);
+  await place(teal, 300, 0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(2);
+
+  const exported = await editor.exportLdraw();
+  const text = new TextDecoder().decode(exported.bytes);
+  const leaves = exportedLeaves(text);
+  expect(text).toContain("0 !COLOUR My_Glass CODE 5000 VALUE #40A0E0 EDGE #203040 ALPHA 96\r\n");
+  expect(text).toMatch(/^1 0x220A0A0 /mu);
+  expect(text).toContain(" s\\3001s01.dat\r\n");
+  expect(text).not.toContain("0 FILE s\\3023s01.dat");
+  expect(text).toContain("0 FILE s\\1 - 3023s01.dat\r\n");
+  expect(text).toContain(" s\\1 - 3023s01.dat\r\n");
+  expect(
+    leaves.filter(
+      (leaf) => leaf.color >= 0x1000000 && (leaf.color < 0x2000000 || leaf.color > 0x2ffffff),
+    ),
+  ).toEqual([]);
+}, 240_000);
 
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
@@ -17202,6 +17551,10 @@ class RefusingModelImporter implements IModelImporter {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
 
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
+  }
+
   blueBrickLayout(): Promise<BlueBrickLayout> {
     return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
@@ -18843,6 +19196,10 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -18910,6 +19267,10 @@ class FailingStudCheckImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   blueBrickLayout(): Promise<never> {
@@ -19463,6 +19824,10 @@ class CrashingImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -19961,6 +20326,10 @@ class GatedModelImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -21678,6 +22047,10 @@ class BakedRecordImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -31045,6 +31418,10 @@ class ImporterBringing implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -42583,6 +42960,10 @@ class StudsLandLaterImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

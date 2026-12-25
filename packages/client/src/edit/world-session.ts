@@ -309,6 +309,17 @@ export interface WorldFileView {
   readonly openMs: number;
 }
 
+export interface LdrawExportOutcome {
+  readonly fileName: string;
+  readonly failure: string | null;
+}
+
+export interface LdrawExportHeader {
+  readonly worldName: string;
+  readonly disclaimer: string;
+  readonly credits: string;
+}
+
 export interface ExportedWorld {
   readonly fileName: string;
   readonly bytes: Uint8Array;
@@ -524,6 +535,7 @@ export interface IWorldFiles {
   compareWithVersion(version: number | null): Promise<boolean>;
   removeVersion(version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
+  ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
   retryWorldImport(): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
@@ -537,6 +549,7 @@ export interface IWorldFiles {
 }
 
 export interface IWorldSession extends IWorldFiles {
+  ldrawExportHeader(): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
@@ -723,6 +736,7 @@ interface OpenedReport {
 
 const SAVE: OutcomeAction = { name: "Save", done: "Saved" };
 const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
+const EXPORT_LDRAW: OutcomeAction = { name: "Export as LDraw", done: "Exported" };
 
 function issuesError(issues: ReadonlyArray<Issue>): Error {
   const text = issueText(issues);
@@ -3260,6 +3274,29 @@ export class WorldSession implements IWorldSession {
       reportRefused(this.outcomes, EXPORT, failedBecause(errorText(error)), "document");
       throw error;
     }
+  }
+
+  ldrawExportHeader(): Promise<LdrawExportHeader> {
+    return this.inFileQueue(async () => {
+      const current = this.current;
+      if (!current) throw new Error("no world is open");
+      const edited = this.editedWorld();
+      const imported = this.importedModelCredits(edited.importedCredits());
+      const credits = this.credits.exportText(
+        creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
+      );
+      return { worldName: current.name, disclaimer: this.disclaimer, credits };
+    });
+  }
+
+  ldrawExported({ fileName, failure }: LdrawExportOutcome): void {
+    if (failure !== null) {
+      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(failure), "document");
+      return;
+    }
+    this.reportDone(EXPORT_LDRAW, `${quotedName(this.current?.name ?? "")} to ${fileName}`, [
+      { kind: "added", subject: { kind: SUBJECT.file, id: fileName } },
+    ]);
   }
 
   private packWorld(): Promise<WorldExport> {
