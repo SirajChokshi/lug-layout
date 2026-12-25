@@ -238,4 +238,47 @@ mod tests {
         let mut none = vec![false; 16];
         assert_eq!(tiles(&mut none, 4, &[SIXTEEN]), Some(Vec::new()));
     }
+
+    fn tiles_by_first_open_cell(open: &[bool], width: usize, sizes: &[TileSize]) -> bool {
+        let Some(first) = open.iter().position(|&open| open) else {
+            return true;
+        };
+        sizes.iter().any(|size| {
+            let mut left = open.to_vec();
+            let (x, z) = (first % width, first / width);
+            x + size.width <= width
+                && z + size.depth <= open.len() / width
+                && (0..size.width * size.depth).all(|cell| {
+                    let at = first + cell % size.width + cell / size.width * width;
+                    std::mem::replace(&mut left[at], false)
+                })
+                && tiles_by_first_open_cell(&left, width, sizes)
+        })
+    }
+
+    #[test]
+    fn tiles_every_small_region_that_can_be_tiled_and_refuses_every_other() {
+        let size = |width, depth| TileSize { width, depth };
+        let sets = [
+            vec![size(2, 1)],
+            vec![size(2, 1), size(1, 2)],
+            vec![size(2, 2), size(3, 1), size(1, 3)],
+            vec![size(3, 2), size(2, 1), size(1, 1)],
+        ];
+        for (width, depth) in [(1, 4), (3, 3), (4, 3), (3, 4), (4, 4)] {
+            for region in 0u32..1 << (width * depth) {
+                let open: Vec<bool> = (0..width * depth).map(|c| region >> c & 1 == 1).collect();
+                for sizes in &sets {
+                    let placed = tiles(&mut open.clone(), width, sizes);
+                    assert_eq!(
+                        placed.is_some(),
+                        tiles_by_first_open_cell(&open, width, sizes)
+                    );
+                    if let Some(placed) = placed {
+                        covers_exactly(&open, width, sizes, &placed);
+                    }
+                }
+            }
+        }
+    }
 }

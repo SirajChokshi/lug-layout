@@ -37,6 +37,8 @@ const COMMON_WORDS = new Set(
   ),
 );
 const E2E_WORKERS = 3;
+const PROVEN =
+  /^(?:crates\/brick-(?:math|connect|layout)\/.*|Cargo\.(?:lock|toml)|rust-toolchain\.toml|tools\/prove\.sh)$/;
 const LAVAPIPE_SPECS = ["webgpu-plan-ghosts.spec.ts", "transparent-order-webgpu.spec.ts"];
 const SMOKE_SPECS = [
   "engine-modules.spec.ts",
@@ -54,6 +56,7 @@ const SMOKE_SPECS = [
 const verify = ({ scope }: Change): boolean => scope.verify;
 const code = ({ scope }: Change): boolean => scope.code;
 const rust = ({ scope }: Change): boolean => scope.rust;
+const proven = ({ files }: Change): boolean => files.some((file) => PROVEN.test(file));
 const pipeline = ({ scope }: Change): boolean => scope.pipeline;
 const pipelineOrRust = ({ scope }: Change): boolean => scope.pipeline || scope.rust;
 const pipelineOrCode = ({ scope }: Change): boolean => scope.pipeline || scope.code;
@@ -133,6 +136,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
   { id: "wire-corpus", command: "pnpm wire-corpus:check", when: rust, readBy: "verifyRust" },
   { id: "vehicle-schema", command: "pnpm vehicle-schema:check", when: rust, readBy: "verifyRust" },
   { id: "rust", command: "pnpm check:rust", when: rust, readBy: "verifyRust" },
+  { id: "prove", command: "pnpm prove", when: proven },
   { id: "wasm", command: "pnpm test:wasm", when: rust, readBy: "verifyRust" },
   { id: "pins-parity", command: "pnpm pins-parity", when: pipelineOrRust },
   {
