@@ -296,6 +296,7 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
+  REST_FACES,
   TRACK_END_FINDER,
   CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
@@ -536,7 +537,14 @@ import {
   cellsWithin,
   platesWithin,
 } from "./cursor-pick.ts";
-import { PlanFacts, type PlanTrackFacts, type TrackOverlap } from "./plan-facts.ts";
+import type { RestFaces } from "../connect/rest-faces.ts";
+import { CarriedAlongFinder, NOTHING_CARRIED, type CarriedAlong } from "./carried-along.ts";
+import {
+  PlanFacts,
+  type PlanTrackFacts,
+  type SearchedModels,
+  type TrackOverlap,
+} from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
 import {
   describeRealElements,
@@ -814,6 +822,7 @@ export type GestureView =
       readonly refusal: string | null;
       readonly cause: Reason | null;
       readonly opensJoins: number;
+      readonly riders?: number;
       readonly trackJoins: number;
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
@@ -2054,6 +2063,7 @@ interface GroupEdit extends ModelCheck {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly riders?: CarriedAlong;
   readonly landing: HeldLanding | null;
   readonly builders?: ReadonlyArray<ContributorRecordV2>;
 }
@@ -2062,6 +2072,17 @@ interface RulerAnchor {
   readonly note: number;
   readonly end: "from" | "to";
   readonly member: number;
+}
+
+interface GroupRiders extends CarriedAlong {
+  readonly strandsNone: boolean;
+}
+
+const NO_RIDERS: GroupRiders = { ...NOTHING_CARRIED, strandsNone: false };
+
+interface ChosenCounts {
+  readonly models: number;
+  readonly pieces: number;
 }
 
 type FramedGroup = GroupEdit & { readonly frameModel: number | null };
@@ -3103,8 +3124,16 @@ function moveRefusedText(members: number): string {
   return members === 1 ? "Can't move it there." : "Can't move them there.";
 }
 
+function chosenIn({ models, pieces, riders = NOTHING_CARRIED }: GroupEdit): ChosenCounts {
+  return {
+    models: models.length - riders.models.length,
+    pieces: pieces.length - riders.pieces.length,
+  };
+}
+
 function moveRefused(edit: GroupEdit): string {
-  return moveRefusedText(edit.models.length + edit.pieces.length);
+  const { models, pieces } = chosenIn(edit);
+  return moveRefusedText(models + pieces);
 }
 
 const OFF_THE_RAILS: RailAim = { kind: "off" };
@@ -3127,11 +3156,13 @@ function reselected(
   edit: AppliedEdit,
   direction: ReplayDirection,
 ): ReadonlyArray<PlacedModel> {
-  if (direction === "redo" || edit.kind === "remove") return added;
-  const movedBack = new Set(
-    edit.changes.flatMap((change) => (change.from === null ? [] : [change.placement])),
+  const everyChange = direction === "redo" || edit.kind === "remove";
+  const chosen = new Set(
+    edit.changes.flatMap(({ placement, from, ridesAlong }) =>
+      ridesAlong || (from === null && !everyChange) ? [] : [placement],
+    ),
   );
-  return added.filter((model) => movedBack.has(model.placement));
+  return added.filter((model) => chosen.has(model.placement));
 }
 
 function restoredMembers(
@@ -3142,7 +3173,9 @@ function restoredMembers(
   return [
     ...trains.map((train): SelectionMember => ({ kind: "train", train })),
     ...added.map((model): SelectionMember => ({ kind: "model", model })),
-    ...track.lay.map((at): SelectionMember => ({ kind: "track", placement: at.index })),
+    ...track.lay.flatMap(({ index }): SelectionMember[] =>
+      track.ridesAlong?.has(index) ? [] : [{ kind: "track", placement: index }],
+    ),
   ];
 }
 
@@ -4128,6 +4161,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly offeredItems = new Map<string, OfferedItem>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
+  private readonly carriedAlong: CarriedAlongFinder;
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
   private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
@@ -4476,6 +4510,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor" | "contributors" | "adopt">,
     @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
+    @inject(REST_FACES) restFaces: Pick<RestFaces, "kernel">,
   ) {
     this.heldSeam = new HeldSeam(solver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
@@ -4488,13 +4523,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
     this.placed.listen(this.kernelRoads);
     this.trackBridges = new TrackBridges(search);
+    const searched: SearchedModels = {
+      idOf: (model) => this.searchIds.get(model.id),
+      modelAt: (id) => this.searchModels.get(id),
+    };
+    this.carriedAlong = new CarriedAlongFinder({
+      searched,
+      bridges: this.trackBridges,
+      kernel: () => this.layoutKernel.kernel,
+      restIndex: () => restFaces.kernel.index,
+      drawing: () => this.trackWorld.drawing(),
+      laidOwner: (placement) => this.laidOwnerOf(placement),
+      modelsTouching: (box) => {
+        const touching: PlacedModel[] = [];
+        this.placed.touching(box, touching);
+        return touching;
+      },
+      isLocked: this.layerLocks.isLocked,
+    });
     this.facts = new PlanFacts(
       this.placed,
       search,
-      {
-        idOf: (model) => this.searchIds.get(model.id),
-        modelAt: (id) => this.searchModels.get(id),
-      },
+      searched,
       catalog,
       RESTS_ON_TABLE_Y_PLATES,
       this.planTrack,
@@ -13946,9 +13996,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnRefused(edit: GroupEdit, turns: number): string {
-    const [only, second] = edit.models;
-    const pieces = edit.pieces.length;
-    if (only && !second && pieces === 0) {
+    const [only] = edit.models;
+    const { models, pieces } = chosenIn(edit);
+    if (only && models === 1 && pieces === 0) {
       return `Can't turn to ${quarterTurned(only.pose.rot, turns) * DEGREES_PER_QUARTER_TURN}°.`;
     }
     return !only && pieces === 1 ? PIECE_TURN_REFUSED : GROUP_TURN_REFUSED;
@@ -14056,6 +14106,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.refuse(edit.block, `${DELETE_REFUSED} ${edit.block.reason}`, DELETE);
       return;
     }
+    const leaving = this.leavesStanding(edit);
     const requests = edit.models.map(({ model }) => {
       if (!model) throw new Error("a deleted selection holds a model that isn't placed");
       return { placement: model.placement, to: null };
@@ -14065,8 +14116,23 @@ export class Editor implements IEditor, IEditedWorld {
     this.show(
       this.history.commit("remove", requests, change, null, null, null, consists),
       eventTimeMs,
+      undefined,
+      undefined,
+      leaving,
     );
     this.select([]);
+  }
+
+  private leavesStanding({ exempt, pieces }: GroupEdit): EditExtra | null {
+    this.flushQueuedFacts();
+    const indices = pieces.flatMap(({ index }) => index ?? []);
+    const left = this.carriedAlong.with([...exempt], indices, () => false);
+    const subjects = [
+      ...left.models.map(modelSubject),
+      ...left.pieces.map((index): Subject => ({ kind: SUBJECT.trackPiece, id: String(index) })),
+    ];
+    if (subjects.length === 0) return null;
+    return { changes: [], reasons: [reasonFor(REASON.leftStanding, subjects)] };
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
@@ -14430,7 +14496,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.groundHit(ndcX, ndcY)
     ) {
       this.pinSelectedModels();
-      const edit = this.groupEdit(this.selection.acting, "move");
+      const edit = this.groupEdit(this.selection.acting, "move", additive);
       const grabbedModel = grabbed.kind === "model" ? grabbed.model : null;
       const grabbedIndex = edit.models.findIndex((member) => member.model === grabbedModel);
       const frameModel = grabbedIndex >= 0 ? grabbedIndex : edit.models.length > 0 ? 0 : null;
@@ -15474,10 +15540,12 @@ export class Editor implements IEditor, IEditedWorld {
     trackJoins: number,
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
+    const { riders = NOTHING_CARRIED } = held;
+    const carried = riders.models.length + riders.pieces.length;
     return {
       kind: held.kind,
-      models: held.models.length,
-      pieces: held.pieces.length,
+      ...chosenIn(held),
+      ...(carried > 0 && { riders: carried }),
       trains: held.trains.length,
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
@@ -15693,9 +15761,37 @@ export class Editor implements IEditor, IEditedWorld {
     return drag.additive ? [...this.selection.members, ...inside] : inside;
   }
 
-  private groupEdit(chosen: ReadonlyArray<SelectionMember>, action: GroupAction): GroupEdit {
-    const models = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
-    const indices = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
+  private carriedWith(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): GroupRiders {
+    if (models.length + pieces.length === 0) return NO_RIDERS;
+    this.flushQueuedFacts();
+    const hanging: PlacedModel[] = [];
+    for (;;) {
+      const carried = this.carriedAlong.with([...models, ...hanging], pieces);
+      const riders = { ...carried, models: [...hanging, ...carried.models] };
+      const laid = this.laidSupportsOf([...pieces, ...carried.pieces]);
+      const stranding = this.strandedBy([...models, ...riders.models], NO_SWAPPING, laid);
+      if (stranding.kind === "none") return { ...riders, strandsNone: true };
+      const next = this.searchModels.get(stranding.rider.searchId);
+      if (!next || this.layers.isLocked(next.handle.layer)) {
+        return { ...riders, strandsNone: false };
+      }
+      hanging.push(next);
+    }
+  }
+
+  private groupEdit(
+    chosen: ReadonlyArray<SelectionMember>,
+    action: GroupAction,
+    alone = false,
+  ): GroupEdit {
+    const picked = chosen.flatMap((member) => (member.kind === "model" ? [member.model] : []));
+    const laid = chosen.flatMap((member) => (member.kind === "track" ? [member.placement] : []));
+    const riders = alone || action === "delete" ? NO_RIDERS : this.carriedWith(picked, laid);
+    const models = [...picked, ...riders.models];
+    const indices = [...laid, ...riders.pieces];
     const trains = chosen.flatMap((member) => (member.kind === "train" ? [member.train] : []));
     const exempt = new Set(models);
     const pieces = this.pieceMembers(indices);
@@ -15707,10 +15803,11 @@ export class Editor implements IEditor, IEditedWorld {
       exempt,
       placedRoads: this.roadsWithout(exempt),
       block:
-        this.supportBlock(models, pieces, action) ??
+        (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
       trackSkip: this.trackSkip(pieces, exempt),
+      riders,
       landing: null,
       trains: riding.trains,
       riding: new Set(riding.trains.map((train) => train.handle)),
@@ -16247,7 +16344,9 @@ export class Editor implements IEditor, IEditedWorld {
       supports:
         partners.size === 0
           ? NO_LAID_SUPPORTS
-          : this.laidSupportsOf(edit.pieces).filter((support) => partners.has(support.owner)),
+          : this.laidSupportsOf(edit.pieces.flatMap(({ index }) => index ?? [])).filter((support) =>
+              partners.has(support.owner),
+            ),
       tables: new Map<string, ModelConnectors | null>(),
     };
     this.carriedLaid.set(edit.pieces, carried);
@@ -16481,7 +16580,7 @@ export class Editor implements IEditor, IEditedWorld {
     staged: StagedPieces = NOTHING_STAGED,
   ): RefusedClick | null {
     const [only, second] = chosen;
-    const laid = this.laidSupportsOf(pieces);
+    const laid = this.laidSupportsOf(pieces.flatMap(({ index }) => index ?? []));
     if (!only && laid.length === 0) return null;
     const stranding = this.strandedBy(chosen, NO_SWAPPING, laid, staged.placed);
     const verb = ACTION_VERBS[action];
@@ -16555,12 +16654,16 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private laidSupportsOf(pieces: ReadonlyArray<PieceMember>): ReadonlyArray<LaidSupport> {
+  private laidOwnerOf(placement: number): number | null {
+    const key = this.trackWorld.drawing()?.laidStudSetKey(placement);
+    return (key === undefined ? undefined : this.laidSets.get(key)?.owner) ?? null;
+  }
+
+  private laidSupportsOf(pieces: ReadonlyArray<number>): ReadonlyArray<LaidSupport> {
     const track = this.trackWorld.drawing();
     if (!track || pieces.length === 0) return NO_LAID_SUPPORTS;
     const supports: LaidSupport[] = [];
-    for (const { index } of pieces) {
-      if (index === null) continue;
+    for (const index of pieces) {
       const fixed = this.laidSets.get(track.laidStudSetKey(index));
       if (fixed?.supports) supports.push({ index, owner: fixed.owner, box: fixed.supports });
     }
@@ -16623,10 +16726,15 @@ export class Editor implements IEditor, IEditedWorld {
       to: null,
     }));
     const builders = this.buildersHere(edit);
+    const { riders = NOTHING_CARRIED } = edit;
+    const riding = new Set(riders.models.map((model) => model.placement));
     const moves: PlacementRequest[] = edit.models.map((member, index) => {
       const to = placement.modelPoses[index];
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
-      if (member.model) return { placement: member.model.placement, to };
+      if (member.model) {
+        const ref = member.model.placement;
+        return { placement: ref, to, ...(riding.has(ref) && { ridesAlong: true }) };
+      }
       const layer = landed?.modelLayers[index];
       const tagged = withBuilder(this.asNewPlacement(to, group), builders);
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
@@ -16640,12 +16748,10 @@ export class Editor implements IEditor, IEditedWorld {
       to: { ...pin, layer: edit.models[0]?.pose.layer ?? this.layers.activeLayer(), group },
     }));
     const requests = [...lifts, ...moves, ...(placement.refill ?? NO_REFILL_REQUESTS), ...pinned];
-    const change = this.trackChange(
-      edit.pieces,
-      placement.piecePoses,
-      group,
-      landed?.pieceLayers ?? null,
-    );
+    const change: TrackChange = {
+      ...this.trackChange(edit.pieces, placement.piecePoses, group, landed?.pieceLayers ?? null),
+      ...(riders.pieces.length > 0 && { ridesAlong: new Set(riders.pieces) }),
+    };
     const consists = this.ridingRequests(edit, placement);
     const applied = this.history.commit(
       kind,
@@ -16661,9 +16767,9 @@ export class Editor implements IEditor, IEditedWorld {
     const view = this.show(applied, eventTimeMs);
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
-      pins.length === 0
+      pins.length + riding.size === 0
         ? view.added
-        : view.added.filter((model) => !seatedPins.has(model.placement));
+        : view.added.filter(({ placement: ref }) => !seatedPins.has(ref) && !riding.has(ref));
     const [moved, other] = members;
     if (child && moved?.placeable === child.model.placeable && !other) {
       this.select([{ kind: "child", model: moved, node: child.node }], pivot);

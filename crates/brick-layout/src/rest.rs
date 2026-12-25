@@ -53,6 +53,8 @@ struct Shape {
     tops: Box<[FlatTop]>,
     footings: Box<[Footing]>,
     bottoms: Box<[i32]>,
+    top_span: Option<[i32; 4]>,
+    footing_span: Option<[i32; 4]>,
     weight: i128,
     moment: [i128; 2],
     placed: u32,
@@ -72,6 +74,7 @@ pub struct RestFaces {
     cells: FxHashMap<(i32, i32), Vec<Top>>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
+    under: Vec<PlacementId>,
 }
 
 fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
@@ -92,6 +95,20 @@ fn posed_area(pose: LatticePose, area: [i32; 4]) -> Option<[i32; 4]> {
     let (ax, _, az) = pose.place((area[0], 0, area[1]))?;
     let (bx, _, bz) = pose.place((area[2], 0, area[3]))?;
     Some([ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)])
+}
+
+fn span_of(cells: impl Iterator<Item = (i32, i32)>) -> Option<[i32; 4]> {
+    cells.fold(None, |span, (x, z)| {
+        let [x0, z0, x1, z1] = span.unwrap_or([x, z, x, z]);
+        Some([x0.min(x), z0.min(z), x1.max(x), z1.max(z)])
+    })
+}
+
+fn world_span(pose: LatticePose, span: Option<[i32; 4]>) -> Option<[i32; 4]> {
+    let [x0, z0, x1, z1] = span?;
+    let near = world_cell(pose, x0, z0)?;
+    let far = world_cell(pose, x1, z1)?;
+    span_of([near, far].into_iter())
 }
 
 fn turned(turn: QuarterTurn, x: i128, z: i128) -> (i128, i128) {
@@ -190,6 +207,8 @@ impl Shape {
         bottoms.sort_unstable();
         bottoms.dedup();
         Ok(Shape {
+            top_span: span_of(tops.iter().map(|face| (face.cell_x, face.cell_z))),
+            footing_span: span_of(footings.iter().map(|f| (f.cell_x, f.cell_z))),
             tops: tops.into(),
             footings: footings.into(),
             bottoms: bottoms.into(),
@@ -310,6 +329,53 @@ impl RestFaces {
         except: Option<PlacementId>,
         owners: &mut Vec<PlacementId>,
     ) -> Result<Rest, RestError> {
+        self.rests_on(part, pose, |owner| Some(owner) != except, owners)
+    }
+
+    pub fn rests_among(
+        &mut self,
+        placement: PlacementId,
+        among: impl Fn(PlacementId) -> bool,
+    ) -> bool {
+        let Some(&(part, pose)) = self.placed.get(&placement) else {
+            return false;
+        };
+        let mut owners = std::mem::take(&mut self.under);
+        let rest = self.rests_on(
+            part,
+            pose,
+            |owner| owner != placement && among(owner),
+            &mut owners,
+        );
+        self.under = owners;
+        rest == Ok(Rest::Rests)
+    }
+
+    pub fn resting_on(&mut self, owner: PlacementId, out: &mut Vec<PlacementId>) {
+        out.clear();
+        let Some([x0, z0, x1, z1]) = self.placed.get(&owner).and_then(|&(part, pose)| {
+            let shape = self.shapes.get(&part)?;
+            world_span(pose, shape.top_span)
+        }) else {
+            return;
+        };
+        out.extend(self.placed.iter().filter_map(|(&above, &(part, pose))| {
+            let shape = self.shapes.get(&part)?;
+            let [ax0, az0, ax1, az1] = world_span(pose, shape.footing_span)?;
+            (above != owner && ax0 <= x1 && x0 <= ax1 && az0 <= z1 && z0 <= az1).then_some(above)
+        }));
+        out.retain(|&above| {
+            self.rests_among(above, |_| true) && self.under.binary_search(&owner).is_ok()
+        });
+    }
+
+    fn rests_on(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        carries: impl Fn(PlacementId) -> bool,
+        owners: &mut Vec<PlacementId>,
+    ) -> Result<Rest, RestError> {
         owners.clear();
         self.corners.clear();
         let (ox, base, oz) = reach(pose)?;
@@ -324,7 +390,7 @@ impl RestFaces {
             let before = owners.len();
             owners.extend(
                 tops.iter()
-                    .filter(|top| top.top == bottom && Some(top.owner) != except)
+                    .filter(|top| top.top == bottom && carries(top.owner))
                     .map(|top| top.owner),
             );
             if owners.len() == before {
