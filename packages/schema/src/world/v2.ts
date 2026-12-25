@@ -87,6 +87,14 @@ export const TrackRecordV2 = v.strictObject(
   {
     ...TrackRecordV1.entries,
     ...RecordTags,
+    runFrame: v.exactOptional(
+      v.pipe(
+        v.strictObject({ xLdu: v.number(), zLdu: v.number() }),
+        v.description(
+          "the offset of the model run frame the piece was laid in, written only for track laid beside a model's off-grid run",
+        ),
+      ),
+    ),
     color: v.exactOptional(
       v.pipe(
         Count,

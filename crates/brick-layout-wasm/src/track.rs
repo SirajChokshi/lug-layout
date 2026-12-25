@@ -9,11 +9,12 @@ use lug_engine::track::plan_track::{
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    cut_in_survey, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
-    rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance, ClosureEnds, CutIn,
-    DescentError, DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames,
-    LaidAt, LaidEnds, ModelAt, Outcome, PieceMove, Placed, Step, StraightThrough, SupportQuery,
-    Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
+    beside_sites, cut_in_survey, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
+    rests_on_studded_top, yard_ladder, Algebraic, BesideCandidate, BesideEnd, BesidePiece,
+    BesideRole, BesideRoute, BesideSite, ClearClosure, Clearance, ClosureEnds, CutIn, DescentError,
+    DescentStart, EndAt, EndRail, Entry, Exchange, Frame, HeldBlueprint, KitFrames, LaidAt,
+    LaidEnds, ModelAt, Outcome, PieceMove, Placed, Step, StraightThrough, SupportQuery, Turnout,
+    WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -45,6 +46,12 @@ pub(crate) const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
 pub(crate) const NO_RUN: u32 = u32::MAX;
+const BESIDE_STANDING: u32 = 0;
+const BESIDE_TURNOUT: u32 = 0;
+const BESIDE_CROSSING: u32 = 1;
+const BESIDE_LIFTABLE: u32 = 1;
+const BESIDE_ATTACHED: u32 = 2;
+const BESIDE_REACHED: u32 = 3;
 const RUN_MIN_WORDS: usize = 1;
 const POINT_FLOATS: usize = 2;
 
@@ -679,6 +686,97 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
     })
 }
 
+fn word_signed(word: usize) -> i32 {
+    i32::from_ne_bytes((word as u32).to_ne_bytes())
+}
+
+fn routes_of(staged: &mut Staged<'_>) -> Option<Vec<BesideRoute>> {
+    let count = staged.word()?;
+    let mut routes = Vec::with_capacity(count.min(staged.words.len()));
+    for _ in 0..count {
+        routes.push(BesideRoute {
+            from: staged.word()?,
+            to: staged.word()?,
+        });
+    }
+    Some(routes)
+}
+
+fn routes_within(routes: &[BesideRoute], ends: usize) -> bool {
+    routes
+        .iter()
+        .all(|route| route.from < ends && route.to < ends)
+}
+
+fn beside_input(words: &[u32]) -> Option<(Vec<BesidePiece>, Vec<BesideCandidate>)> {
+    let mut staged = Staged { words, at: 0 };
+    let piece_count = staged.word()?;
+    let candidate_count = staged.word()?;
+    let mut end_total = 0usize;
+    let mut pieces = Vec::with_capacity(piece_count.min(words.len()));
+    for _ in 0..piece_count {
+        let liftable = staged.word()? != 0;
+        let routes = routes_of(&mut staged)?;
+        let count = staged.word()?;
+        let mut ends = Vec::with_capacity(count.min(words.len()));
+        for _ in 0..count {
+            let pose = staged.pose()?;
+            let y_plates = word_signed(staged.word()?);
+            let frame = u32::try_from(staged.word()?).ok()?;
+            let partner = u32::try_from(staged.word()?).ok()?;
+            ends.push(BesideEnd {
+                pose,
+                y_plates,
+                frame,
+                partner: (partner != NO_PARTNER).then_some(partner as usize),
+            });
+        }
+        if !routes_within(&routes, ends.len()) {
+            return None;
+        }
+        end_total += ends.len();
+        pieces.push(BesidePiece {
+            liftable,
+            ends,
+            routes,
+        });
+    }
+    let mut candidates = Vec::with_capacity(candidate_count.min(words.len()));
+    for _ in 0..candidate_count {
+        let routes = routes_of(&mut staged)?;
+        let count = staged.word()?;
+        let mut ends = Vec::with_capacity(count.min(words.len()));
+        for _ in 0..count {
+            ends.push(staged.pose()?);
+        }
+        if !routes_within(&routes, ends.len()) {
+            return None;
+        }
+        candidates.push(BesideCandidate { ends, routes });
+    }
+    let partners_known = pieces
+        .iter()
+        .flat_map(|piece| &piece.ends)
+        .all(|end| end.partner.is_none_or(|partner| partner < end_total));
+    (partners_known && staged.at == words.len()).then_some((pieces, candidates))
+}
+
+fn push_pose(out: &mut Vec<u32>, pose: &Pose16) {
+    for &coefficient in &pose.position {
+        let bits = coefficient.cast_unsigned();
+        out.push(bits as u32);
+        out.push((bits >> 32) as u32);
+    }
+    out.push(pose.heading as u32);
+}
+
+fn role_word(role: BesideRole) -> u32 {
+    match role {
+        BesideRole::Turnout => BESIDE_TURNOUT,
+        BesideRole::Crossing => BESIDE_CROSSING,
+    }
+}
+
 impl State {
     pub fn track_straight_run(&mut self, words: usize) -> i32 {
         let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
@@ -757,6 +855,90 @@ impl State {
             }
         }
         i32::try_from(self.out.len()).unwrap_or(BAD_TRACK_STAGING)
+    }
+
+    pub fn track_beside(&mut self, start: u32, words: usize) -> i32 {
+        let Some((pieces, candidates)) = self.words.get(..words).and_then(beside_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let sites = beside_sites(&pieces, &candidates, start as usize);
+        self.out.clear();
+        for site in &sites {
+            match *site {
+                BesideSite::Standing {
+                    piece,
+                    role,
+                    matched,
+                    carries,
+                    frame,
+                } => {
+                    self.out.extend_from_slice(&[
+                        BESIDE_STANDING,
+                        piece as u32,
+                        0,
+                        role_word(role),
+                        matched[0] as u32,
+                        matched[1] as u32,
+                        carries[0] as u32,
+                        carries[1] as u32,
+                        frame,
+                    ]);
+                    push_pose(&mut self.out, &Pose16::IDENTITY);
+                }
+                BesideSite::Liftable { piece } => {
+                    self.out.extend_from_slice(&[
+                        BESIDE_LIFTABLE,
+                        piece as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ]);
+                    push_pose(&mut self.out, &Pose16::IDENTITY);
+                }
+                BesideSite::Reached { piece } => {
+                    self.out.extend_from_slice(&[
+                        BESIDE_REACHED,
+                        piece as u32,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ]);
+                    push_pose(&mut self.out, &Pose16::IDENTITY);
+                }
+                BesideSite::Attached {
+                    piece,
+                    candidate,
+                    role,
+                    matched,
+                    carries,
+                    frame,
+                    placement,
+                    ..
+                } => {
+                    self.out.extend_from_slice(&[
+                        BESIDE_ATTACHED,
+                        piece as u32,
+                        candidate as u32,
+                        role_word(role),
+                        matched[0] as u32,
+                        matched[1] as u32,
+                        carries[0] as u32,
+                        carries[1] as u32,
+                        frame,
+                    ]);
+                    push_pose(&mut self.out, &placement);
+                }
+            }
+        }
+        i32::try_from(sites.len()).unwrap_or(i32::MAX)
     }
 
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
@@ -1225,6 +1407,12 @@ pub extern "C" fn brr_layout_track_branch_side(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_cut_in(liftable: u32, through: u32, words: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_cut_in(liftable, through, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_beside(start: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_beside(start, words))
 }
 
 #[allow(unsafe_code)]
