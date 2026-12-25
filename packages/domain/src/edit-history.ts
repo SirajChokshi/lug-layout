@@ -235,11 +235,14 @@ interface Edit {
   readonly leftOut?: LeftOutChange;
 }
 
-export function labelsOf(handle: Pick<PlacementHandle, "owner" | "name">): PlacementLabels {
-  const { owner, name } = handle;
+export function labelsOf(
+  handle: Pick<PlacementHandle, "owner" | "name" | "offGrid">,
+): PlacementLabels {
+  const { owner, name, offGrid } = handle;
   return {
     ...(owner === null ? {} : { owner }),
     ...(name === null ? {} : { name }),
+    ...(offGrid === null || offGrid === undefined ? {} : { offGrid }),
   };
 }
 
@@ -519,7 +522,12 @@ export class EditHistory {
     return this.commit(
       "label",
       requests.map(({ placement, labels }) => {
-        const { owner: _owner, name: _name, ...unlabelled } = poseOf(this.liveHandle(placement));
+        const {
+          owner: _owner,
+          name: _name,
+          offGrid: _offGrid,
+          ...unlabelled
+        } = poseOf(this.liveHandle(placement));
         return { placement, to: { ...unlabelled, ...labels } };
       }),
     );

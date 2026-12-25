@@ -31,10 +31,11 @@ export {
   World,
   groupAt,
   ownerAt,
+  type OffGrid,
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
-export { NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
+export { attachCoverage, NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -318,6 +319,7 @@ export {
   heldPlanFacts,
   placementIssues,
   placementKeyText,
+  coverageContext,
   regionContext,
   regionOf,
   trackCrossesSeam,
@@ -682,6 +684,7 @@ export {
   type KernelTrackPose,
   type KernelZetaPose,
   type KernelEndMiss,
+  type KernelBranchSide,
   type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,
@@ -719,6 +722,8 @@ export {
   type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
+  SCREEN_REACH,
+  SCREEN_FLOATS,
   type KernelCompletion,
   type KernelJoin,
   type KernelProposals,
@@ -741,12 +746,29 @@ export {
   ownedEndsWords,
   writeOwnedEnds,
   type EditCheckOp,
+  PLAN_TRACK_OVERHANGS,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVER_OBSTACLE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OUT_OF_REACH,
+  PLAN_TRACK_CROSSES_PLAN_EDGE,
+  type KernelPlanOutline,
+  PLAN_ASK_FINDINGS,
+  PLAN_ASK_SEAMS,
+  PLAN_ASK_REACH,
+  PLAN_MEETS_TABLE,
+  PLAN_SEAM_CROSSED,
+  PLAN_SEAM_JOINED,
+  PLAN_PIECE_WORDS,
+  PLAN_PIECE_FLOATS,
+  writeNetworkPose,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
   RAILS_MIXED,
   RAILS_BAND_ONLY,
   type KernelEndRail,
 } from "./layout-kernel.ts";
+export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export {
   LAID_TRACK_OWNER,

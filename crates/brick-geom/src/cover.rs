@@ -378,6 +378,93 @@ fn scaled_frame(
     (frame, subjects, covers)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lattice {
+    shift: u32,
+}
+
+impl Lattice {
+    pub fn of(values: impl IntoIterator<Item = f64>) -> Lattice {
+        let values: Vec<f64> = values
+            .into_iter()
+            .map(|value| if value.is_finite() { value } else { 0.0 })
+            .collect();
+        Lattice {
+            shift: Frame::new(values.iter()).shift,
+        }
+    }
+
+    pub fn int(&self, value: f64) -> BigInt {
+        let value = if value.is_finite() { value } else { 0.0 };
+        Frame { shift: self.shift }.of(value)
+    }
+
+    pub fn one(&self) -> BigInt {
+        BigInt::from(1) << self.shift
+    }
+
+    pub fn rect(&self, rect: Rect) -> [BigInt; 4] {
+        let exact = Frame { shift: self.shift }.rect(if rect.finite() {
+            rect
+        } else {
+            Rect {
+                min_x: 0.0,
+                min_z: 0.0,
+                max_x: 0.0,
+                max_z: 0.0,
+            }
+        });
+        [exact.min_x, exact.min_z, exact.max_x, exact.max_z]
+    }
+}
+
+impl Rect {
+    pub fn finite(self) -> bool {
+        self.values().iter().all(|value| value.is_finite())
+    }
+}
+
+pub fn certified_cover(cover: Rect, by: f64) -> Option<Rect> {
+    grow(cover, by)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactArea {
+    pub min_x: BigInt,
+    pub min_z: BigInt,
+    pub max_x: BigInt,
+    pub max_z: BigInt,
+}
+
+impl ExactArea {
+    fn of(rect: &ExactRect) -> ExactArea {
+        ExactArea {
+            min_x: rect.min_x.clone(),
+            min_z: rect.min_z.clone(),
+            max_x: rect.max_x.clone(),
+            max_z: rect.max_z.clone(),
+        }
+    }
+
+    fn int(&self) -> ExactRect {
+        ExactRect {
+            min_x: self.min_x.clone(),
+            min_z: self.min_z.clone(),
+            max_x: self.max_x.clone(),
+            max_z: self.max_z.clone(),
+        }
+    }
+}
+
+pub fn uncovered_areas(subject: &ExactArea, covers: &[ExactArea]) -> Vec<ExactArea> {
+    let covers: Vec<ExactRect> = covers.iter().map(ExactArea::int).collect();
+    exact_uncovered(&subject.int(), &covers)
+        .iter()
+        .filter(|piece| piece.min_x < piece.max_x && piece.min_z < piece.max_z)
+        .map(ExactArea::of)
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Held {
     Kept,

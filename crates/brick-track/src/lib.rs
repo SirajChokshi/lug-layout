@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod branch_side;
 pub mod clear_closure;
 pub mod clearance;
 pub mod kit;
@@ -8,9 +9,11 @@ pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
+pub mod plan_track;
 pub mod polygon;
 pub mod rails;
 pub mod run_frame;
+pub mod stroke;
 pub mod studded_top;
 pub mod swap;
 pub mod wide;
