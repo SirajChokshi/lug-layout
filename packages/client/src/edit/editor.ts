@@ -19150,7 +19150,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.session.ldrawExportHeader(),
       this.catalog.ldrawCatalog(),
     ]);
-    const stem = exportFileStem(header.worldName);
+    const stem = exportFileStem(this.exportName());
     const input = await layoutLdrawInput(
       header,
       source,
