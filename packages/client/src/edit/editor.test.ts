@@ -190,7 +190,7 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
-import { SUBJECT } from "../outcomes/outcome-codes.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { heightText, sizeText } from "./size-labels.ts";
 import { inheritedColorOf, type FileColored } from "../scene/file-colors.ts";
 import type { Reason } from "@brr/schema/outcome";
@@ -42801,6 +42801,32 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     after: { placements: 2 + placed, suggested: 0, placed, drawn: 0 },
     ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
+  });
+}, 180_000);
+
+it("says the active layer is locked when a level crossing's ramps can't be placed on it, and places them once it's unlocked", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.chooseItem(null);
+  const suggested = editor.snapshot().track?.crossings[0]?.suggested ?? 0;
+  layers.setLocked(BASE_LAYER_ID, true);
+  const placedLocked = await editor.placeCrossingRamps(0, 0);
+  const outcome = container.get(OUTCOMES).latest()?.outcome;
+  layers.setLocked(BASE_LAYER_ID, false);
+
+  expect(suggested).toBeGreaterThan(0);
+  expect({
+    placedLocked,
+    status: outcome?.status,
+    reasons: outcome?.reasons.map((reason) => reason.code),
+    placedUnlocked: await editor.placeCrossingRamps(0, 0),
+  }).toEqual({
+    placedLocked: 0,
+    status: "refused",
+    reasons: [REASON.layerLocked],
+    placedUnlocked: suggested,
   });
 }, 180_000);
 
