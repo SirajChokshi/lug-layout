@@ -138,6 +138,8 @@ import {
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
+import { runInNewContext } from "node:vm";
+import { setFlagsFromString } from "node:v8";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -187,6 +189,7 @@ import {
   type IAssetCache,
   type IWorldSaves,
   type ImportName,
+  type WorldNotice,
   type LibraryImport,
   type StoredImport,
   type StoredNames,
@@ -7926,6 +7929,18 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
 
 class SharedWorldSaves implements IWorldSaves {
   private readonly listening = new Map<string, Set<() => void>>();
+  private readonly hearing = new Map<string, Set<(notice: WorldNotice, tab: string) => void>>();
+
+  tell(id: string, notice: WorldNotice, tab: string): void {
+    for (const heard of this.hearing.get(id) ?? []) heard(notice, tab);
+  }
+
+  hear(id: string, heard: (notice: WorldNotice, tab: string) => void): () => void {
+    const listeners = this.hearing.get(id) ?? new Set();
+    listeners.add(heard);
+    this.hearing.set(id, listeners);
+    return () => listeners.delete(heard);
+  }
 
   announce(id: string): void {
     for (const saved of this.listening.get(id) ?? []) saved();
@@ -14461,6 +14476,12 @@ class SavedElsewhere implements IWorldSaves {
 
   announce(): void {}
 
+  tell(): void {}
+
+  hear(): () => void {
+    return () => undefined;
+  }
+
   listen(id: string, saved: () => void): () => void {
     const listening = this.listeners.get(id) ?? new Set<() => void>();
     listening.add(saved);
@@ -17325,7 +17346,10 @@ class HeldElsewhereLocks implements IWorldLocks {
   async hold(id: string): Promise<WorldLease> {
     return {
       exclusive: !this.held.has(id),
+      canHandOver: true,
       whenExclusive: new Promise<void>(() => undefined),
+      whenLost: new Promise<void>(() => undefined),
+      handBack: () => undefined,
       release: () => undefined,
     };
   }
@@ -43055,8 +43079,19 @@ class LeaseWatch implements IWorldLocks {
     const lease = await this.locks.hold(id);
     this.released.delete(id);
     return {
-      exclusive: lease.exclusive,
-      whenExclusive: lease.whenExclusive,
+      get exclusive() {
+        return lease.exclusive;
+      },
+      get canHandOver() {
+        return lease.canHandOver;
+      },
+      get whenExclusive() {
+        return lease.whenExclusive;
+      },
+      get whenLost() {
+        return lease.whenLost;
+      },
+      handBack: () => lease.handBack(),
       release: () => {
         this.released.add(id);
         this.releaseCounts.set(id, this.releasesOf(id) + 1);
@@ -43066,31 +43101,73 @@ class LeaseWatch implements IWorldLocks {
   }
 }
 
+const NO_LEASE_SIGNAL = (): void => undefined;
+
 class SharedWorldLocks implements IWorldLocks {
-  private readonly holders = new Set<string>();
+  private readonly holders = new Map<string, () => void>();
   private readonly waiting = new Map<string, Array<() => boolean>>();
 
   async hold(id: string): Promise<WorldLease> {
-    if (!this.holders.has(id)) {
-      this.holders.add(id);
-      return this.exclusiveLease(id);
-    }
-    let state: "waiting" | "holding" | "gone" = "waiting";
-    let grant: (() => void) | null = null;
-    const whenExclusive = new Promise<void>((resolve) => {
-      grant = resolve;
-    });
-    const queue = this.waiting.get(id) ?? [];
-    queue.push(() => {
-      if (state !== "waiting") return false;
+    const first = !this.holders.has(id);
+    let state: "waiting" | "holding" | "gone" = first ? "holding" : "waiting";
+    let granted = Promise.resolve();
+    let grant: () => void = NO_LEASE_SIGNAL;
+    let lost = Promise.resolve();
+    let lose: () => void = NO_LEASE_SIGNAL;
+    const armGrant = (): void => {
+      granted = new Promise<void>((resolve) => {
+        grant = resolve;
+      });
+    };
+    const armLoss = (): void => {
+      lost = new Promise<void>((resolve) => {
+        lose = resolve;
+      });
+    };
+    const stolen = (): void => {
+      state = "waiting";
+      lose();
+      armLoss();
+      armGrant();
+      this.enqueue(id, turn);
+    };
+    const hold = (): void => {
       state = "holding";
-      grant?.();
+      this.holders.set(id, stolen);
+      grant();
+      armGrant();
+    };
+    const turn = (): boolean => {
+      if (state !== "waiting") return false;
+      hold();
       return true;
-    });
-    this.waiting.set(id, queue);
+    };
+    armLoss();
+    if (first) this.holders.set(id, stolen);
+    else {
+      armGrant();
+      this.enqueue(id, turn);
+    }
     return {
-      exclusive: false,
-      whenExclusive,
+      get exclusive() {
+        return state === "holding";
+      },
+      canHandOver: true,
+      get whenExclusive() {
+        return granted;
+      },
+      get whenLost() {
+        return lost;
+      },
+      handBack: () => {
+        if (state !== "holding") return;
+        state = "waiting";
+        lose();
+        armLoss();
+        armGrant();
+        this.enqueue(id, turn);
+        this.free(id);
+      },
       release: () => {
         if (state === "holding") this.free(id);
         state = "gone";
@@ -43098,17 +43175,10 @@ class SharedWorldLocks implements IWorldLocks {
     };
   }
 
-  private exclusiveLease(id: string): WorldLease {
-    let held = true;
-    return {
-      exclusive: true,
-      whenExclusive: Promise.resolve(),
-      release: () => {
-        if (!held) return;
-        held = false;
-        this.free(id);
-      },
-    };
+  private enqueue(id: string, turn: () => boolean): void {
+    const queue = this.waiting.get(id) ?? [];
+    queue.push(turn);
+    this.waiting.set(id, queue);
   }
 
   private free(id: string): void {
@@ -54649,7 +54719,7 @@ it("closes every broadcast channel and stored-copy watcher an editor opened once
   CountingBroadcastChannel.closed = 0;
   vi.stubGlobal("BroadcastChannel", CountingBroadcastChannel);
   const watchers = { opened: 0, live: 0 };
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     const repository = bound.get(WORLD_REPOSITORY);
     const watch = repository.watchStored.bind(repository);
@@ -54665,6 +54735,7 @@ it("closes every broadcast channel and stored-copy watcher an editor opened once
       };
     });
   });
+  expect(await container.get(WORLD_SESSION).newWorld("Disposed")).toBe(true);
   const opened = CountingBroadcastChannel.opened;
   const watched = watchers.opened;
   editor.dispose();
@@ -55018,3 +55089,41 @@ it("a held user's straight held across the end of laid 9V track a few studs past
     along: { pose: { x: 800, z: 0, yPlates: 0, rot: 0 }, trackJoins: 1 },
   });
 }, 240_000);
+
+const SESSIONS_OPENED = 6;
+const HEAP_GROWTH_PER_SESSION_LIMIT = 1_000_000;
+
+async function collectedHeap(): Promise<number> {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  for (let round = 0; round < 5; round++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    collect();
+  }
+  return process.memoryUsage().heapUsed;
+}
+
+async function disposedSession(): Promise<WeakRef<object>> {
+  const { container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+  const session = container.get(WORLD_SESSION);
+  expect(await session.newWorld("Disposed")).toBe(true);
+  for (const editor of startedEditors.splice(0)) editor.dispose();
+  return new WeakRef(session);
+}
+
+it("leaves no live sessions once opened sessions are disposed, so the heap doesn't grow per session", async () => {
+  await disposedSession();
+  await disposedSession();
+  const before = await collectedHeap();
+  const disposed: WeakRef<object>[] = [];
+  for (let i = 0; i < SESSIONS_OPENED; i++) disposed.push(await disposedSession());
+  await disposedSession();
+  const after = await collectedHeap();
+
+  expect({
+    liveSessions: disposed.filter((session) => session.deref() !== undefined).length,
+    heapGrew: after - before >= HEAP_GROWTH_PER_SESSION_LIMIT * SESSIONS_OPENED,
+  }).toEqual({ liveSessions: 0, heapGrew: false });
+}, 120_000);

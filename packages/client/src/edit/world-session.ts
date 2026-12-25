@@ -97,6 +97,7 @@ import {
   type PersistentStorage,
   type IWorldRepository,
   type IWorldSaves,
+  type WorldNotice,
   type LibraryImport,
   type StoredImport,
   type StoredNames,
@@ -501,6 +502,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   ): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  settleGesture(): Promise<boolean>;
   addArrived(worldName: string): Promise<ReadonlyArray<Issue>>;
   addImportedModel(
     file: LibraryImport,
@@ -539,6 +541,8 @@ export interface IWorldFiles {
   openWorld(id: string): Promise<boolean>;
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
+  takeEditing(): Promise<boolean>;
+  giveBackEditing(): void;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
@@ -819,6 +823,12 @@ type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
 const NOT_FOLLOWING = (): void => undefined;
+const TAKE_RETRY_MS = 250;
+const TAKE_POLL_MS = 20;
+const TAKE_DEADLINE_MS = 8000;
+const GRANT_WAIT_MS = 2000;
+const HANDOFF_PASS_MS = 1000;
+const HANDOFF_RELEASE_MS = 50;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
 const REPLACES_UNTOUCHED_FIRST_WORLD = true;
@@ -1242,6 +1252,14 @@ export class WorldSession implements IWorldSession {
   private modelsIn: Promise<void> = Promise.resolve();
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
+  private readonly tab = `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  private stopHearing: () => void = NOT_FOLLOWING;
+  private grantTimer: ReturnType<typeof setTimeout> | null = null;
+  private grantedTab: string | null = null;
+  private handedTo: string | null = null;
+  private intended: { readonly tab: string; readonly until: number } | null = null;
+  private taking: Promise<boolean> | null = null;
+  private tookOver = false;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
   private readonly stopHearingDeletes: () => void;
   private readonly reloadsQueued = new Set<WorldLease>();
@@ -1765,6 +1783,7 @@ export class WorldSession implements IWorldSession {
   private canSave(): boolean {
     return (
       this.lease !== null &&
+      this.lease.exclusive &&
       this.current !== null &&
       this.current.id !== null &&
       this.state.storageError === null &&
@@ -1896,6 +1915,49 @@ export class WorldSession implements IWorldSession {
         this.sheetSetsUnsaved() ||
         this.copyLost);
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
+  }
+
+  takeEditing(): Promise<boolean> {
+    const id = this.current?.id;
+    const lease = this.lease;
+    if (id === undefined || id === null || lease === null) return Promise.resolve(false);
+    if (!this.state.readOnly) return Promise.resolve(true);
+    if (!lease.canHandOver || this.state.savedElsewhere) return Promise.resolve(false);
+    if (this.taking !== null) return this.taking;
+    this.tookOver = true;
+    const ask = (): void => this.saves.tell(id, "edit-wanted", this.tab);
+    ask();
+    const again = setInterval(ask, TAKE_RETRY_MS);
+    const taking = new Promise<boolean>((resolve) => {
+      const deadline = performance.now() + TAKE_DEADLINE_MS;
+      const poll = (): void => {
+        if (this.lease !== lease) {
+          done(false);
+          return;
+        }
+        if (!this.state.readOnly) {
+          done(true);
+          return;
+        }
+        if (performance.now() > deadline) {
+          done(false);
+          return;
+        }
+        setTimeout(poll, TAKE_POLL_MS);
+      };
+      const done = (taken: boolean): void => {
+        clearInterval(again);
+        this.taking = null;
+        if (!taken) {
+          this.tookOver = false;
+          reportRefused(this.outcomes, SAVE, reasonFor(REASON.otherTabKeptEditing), "document");
+        }
+        resolve(taken);
+      };
+      poll();
+    });
+    this.taking = taking;
+    return taking;
   }
 
   retrySave(): Promise<void> {
@@ -2299,12 +2361,6 @@ export class WorldSession implements IWorldSession {
     this.update({ storageError: reason, worlds: [] });
   }
 
-  private releaseLease(): void {
-    this.openSheetSets = null;
-    this.lease?.release();
-    this.lease = null;
-  }
-
   private followSaves(id: string, next: NextLease): () => void {
     if (next.lease.exclusive) return NOT_FOLLOWING;
     return this.saves.listen(id, () => {
@@ -2320,23 +2376,152 @@ export class WorldSession implements IWorldSession {
     this.stopFollowingSaves = next.stopFollowing;
     this.lease = lease;
     this.update({ readOnly: !lease.exclusive });
-    if (lease.exclusive) return;
+    this.stopHearing = this.saves.hear(id, (notice, tab) => this.heard(id, lease, notice, tab));
+    if (lease.exclusive) {
+      this.watchLoss(id, lease);
+      return;
+    }
     if (next.savedWhileOpening) this.otherTabSaved(id, lease);
-    void lease.whenExclusive.then(() =>
-      this.backgroundFileAction("reopen", async () => {
-        if (this.lease !== lease) return;
+    this.awaitTurn(id, lease, false);
+  }
+
+  private releaseLease(): void {
+    this.openSheetSets = null;
+    if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+    this.grantTimer = null;
+    this.stopHearing();
+    this.stopHearing = NOT_FOLLOWING;
+    this.lease?.release();
+    this.lease = null;
+  }
+
+  private heard(id: string, lease: WorldLease, notice: WorldNotice, tab: string): void {
+    if (this.lease !== lease) return;
+    if (notice === "edit-returned") {
+      if (this.state.readOnly && this.handedTo === tab) void this.takeEditing();
+      return;
+    }
+    if (notice === "edit-wanted") {
+      if (!lease.exclusive || !lease.canHandOver) return;
+      if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
+      else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
+      return;
+    }
+    if (notice === "edit-ready") {
+      if (lease.exclusive && this.grantedTab === tab) {
+        this.grantedTab = null;
+        if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+        this.grantTimer = setTimeout(() => {
+          this.grantTimer = null;
+          if (this.lease === lease && lease.exclusive && this.state.readOnly) lease.handBack();
+        }, HANDOFF_RELEASE_MS);
+      }
+      return;
+    }
+    if (tab === this.tab) {
+      if (this.taking === null) return;
+      this.intended = null;
+      this.saves.tell(id, "edit-ready", tab);
+      return;
+    }
+    this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
+  }
+
+  private watchLoss(id: string, lease: WorldLease): void {
+    void lease.whenLost.then(() => {
+      if (this.lease !== lease || lease.exclusive) return;
+      if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+      this.grantTimer = null;
+      this.stopWatchingStoredCopy();
+      this.update({ readOnly: true });
+      this.stopFollowingSaves();
+      this.stopFollowingSaves = this.saves.listen(id, () => {
+        if (this.lease === lease) this.otherTabSaved(id, lease);
+      });
+      this.awaitTurn(id, lease, true);
+    });
+  }
+
+  private async yieldEditing(id: string, lease: WorldLease, tab: string): Promise<void> {
+    await this.inFileQueue(async () => {
+      if (this.lease !== lease || this.state.readOnly || !lease.canHandOver) return;
+      if (!(await this.editedWorld().settleGesture())) return;
+      await this.saveNow();
+      await this.storeUnstoredSheetSets();
+      if (!this.safelyStored()) return;
+      this.stopWatchingStoredCopy();
+      this.update({ readOnly: true });
+      this.stopFollowingSaves();
+      this.stopFollowingSaves = this.saves.listen(id, () => {
+        if (this.lease === lease) this.otherTabSaved(id, lease);
+      });
+      this.grantedTab = tab;
+      this.handedTo = tab;
+      this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
+      this.saves.tell(id, "edit-granted", tab);
+      this.grantTimer = setTimeout(() => {
+        if (this.grantedTab !== tab) return;
+        this.grantedTab = null;
+        this.intended = null;
+        if (this.lease === lease && lease.exclusive && this.state.readOnly) {
+          this.saves.tell(id, "edit-granted", this.tab);
+          this.update({ readOnly: false });
+          this.stopFollowingSaves();
+          this.stopFollowingSaves = NOT_FOLLOWING;
+          this.watchStoredCopy();
+        }
+      }, GRANT_WAIT_MS);
+    });
+  }
+
+  private safelyStored(): boolean {
+    return (
+      this.canSave() &&
+      this.allStored() &&
+      !this.unsavedContent() &&
+      !this.contentSaving &&
+      !this.unstoredContent() &&
+      !this.sheetSetsUnsaved() &&
+      !this.copyLost
+    );
+  }
+
+  giveBackEditing(): void {
+    const id = this.current?.id;
+    if (id === undefined || id === null || this.state.readOnly) return;
+    this.saves.tell(id, "edit-returned", this.tab);
+  }
+
+  private awaitTurn(id: string, lease: WorldLease, quiet: boolean): void {
+    void lease.whenExclusive.then(() => {
+      const intended = this.intended;
+      if (intended !== null && intended.tab !== this.tab && performance.now() < intended.until) {
+        lease.handBack();
+        this.awaitTurn(id, lease, quiet);
+        return;
+      }
+      this.intended = null;
+      void this.backgroundFileAction("reopen", async () => {
+        if (this.lease !== lease || !lease.exclusive) return;
+        if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+        this.grantTimer = null;
+        this.watchLoss(id, lease);
         this.stopFollowingSaves();
         this.stopFollowingSaves = NOT_FOLLOWING;
         try {
-          await this.loadWorld(id);
+          await this.loadWorld(id, "reloaded");
+          if (!lease.exclusive) return;
           this.update({ readOnly: false });
           this.watchStoredCopy();
-          this.reportOpened(
-            FILE_ACTIONS.reopen,
-            quotedName(this.current?.name ?? ""),
-            [reasonFor(REASON.otherTabLetGo)],
-            "canvas",
-          );
+          if (!quiet && !this.tookOver) {
+            this.reportOpened(
+              FILE_ACTIONS.reopen,
+              quotedName(this.current?.name ?? ""),
+              [reasonFor(REASON.otherTabLetGo)],
+              "canvas",
+            );
+          }
+          this.tookOver = false;
         } catch (error) {
           const name = this.current?.name ?? "";
           this.releaseLease();
@@ -2356,8 +2541,8 @@ export class WorldSession implements IWorldSession {
           );
         }
         await this.refreshWorlds();
-      }),
-    );
+      });
+    });
   }
 
   private async openHolding(id: string, open: (next: NextLease) => Promise<void>): Promise<void> {

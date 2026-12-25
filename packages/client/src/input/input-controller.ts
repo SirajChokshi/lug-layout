@@ -31,7 +31,7 @@ import {
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -49,6 +49,14 @@ export interface KeyPress extends KeyInput {
 }
 
 export type KeyRoute = "editor" | "editor-layout" | "native" | "native-then-layout";
+
+export interface EditPress {
+  readonly onLayout: boolean;
+  readonly onLockedControl: boolean;
+  readonly additive: boolean;
+  readonly ndcX: number;
+  readonly ndcY: number;
+}
 
 export interface PointerInput {
   readonly pointerId: number;
@@ -104,6 +112,11 @@ export interface IInputController {
   snapshot(): InputSnapshot;
   mode(): InputMode;
   setShell(shell: InputShell | null): void;
+  followingOtherTab(): boolean;
+  keyWantsEditing(press: KeyPress): boolean;
+  pressIntent(press: EditPress): LayoutEditIntent;
+  takeEditing(): Promise<boolean>;
+  giveBackEditing(): void;
   keyDown(press: KeyPress): KeyRoute;
   keyUp(press: KeyPress): boolean;
   pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
@@ -272,6 +285,43 @@ export class InputController implements IInputController {
     return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
   }
 
+  followingOtherTab(): boolean {
+    const snapshot = this.editor.snapshot();
+    return snapshot.readOnly && snapshot.opening === null && !snapshot.savedElsewhere;
+  }
+
+  takeEditing(): Promise<boolean> {
+    return this.editor.takeEditing();
+  }
+
+  giveBackEditing(): void {
+    this.editor.giveBackEditing();
+  }
+
+  pressIntent(press: EditPress): LayoutEditIntent {
+    if (!this.followingOtherTab()) return "none";
+    if (press.onLockedControl) return "now";
+    if (!press.onLayout || press.additive || this.state.spaceHeld || this.playing()) return "none";
+    if (this.viewing()) return "none";
+    return this.editor.layoutEditIntent(press.ndcX, press.ndcY);
+  }
+
+  keyWantsEditing(press: KeyPress): boolean {
+    if (press.composing || !this.followingOtherTab()) return false;
+    const { focus, key } = press;
+    if (focus.kind === "text" || !this.editorTakes(focus, key)) return false;
+    const snapshot = this.editor.snapshot();
+    const editing = { ...snapshot, readOnly: false };
+    const play = this.play.snapshot();
+    const match = commandForKey(press, false, (id) =>
+      commandEnabled(id, editing, play, this.viewing()),
+    );
+    if (match === null) return false;
+    if (commandBlocker(match.id, editing, play, this.viewing()) !== null) return false;
+    if (commandBlocker(match.id, snapshot, play, this.viewing()) !== null) return true;
+    return match.id === "delete" && (snapshot.noteTool !== null || snapshot.mode === "table");
+  }
+
   noteKeyboardActivation(): void {
     this.keyboardPick = true;
   }
@@ -386,6 +436,7 @@ export class InputController implements IInputController {
   }
 
   blur(): void {
+    this.editor.holdPointer(false);
     this.altDown = false;
     this.holdAlt(false);
     this.holdSpace(false);
@@ -476,6 +527,7 @@ export class InputController implements IInputController {
       !this.viewing() &&
       !pending &&
       this.editor.dragStart(ndcX, ndcY);
+    this.editor.holdPointer(true);
     this.drag = {
       kind: toolDrag ? "tool" : kind,
       pending,
@@ -631,6 +683,7 @@ export class InputController implements IInputController {
   }
 
   pointerUp(pointer: PointerInput, cancelled: boolean): void {
+    this.editor.holdPointer(false);
     if (this.twoFingers.holds(pointer.pointerId)) {
       this.liftTwoFingers(pointer.pointerId);
       return;

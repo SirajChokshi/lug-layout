@@ -59,3 +59,24 @@ it("still tells another tab of a deletion announced after the sender closes, and
   expect(CountedChannel.open).toBe(open);
   expect(await heard).toBe("world-2");
 });
+
+it("sends no editing hand-over notice once the sender closes, and opens no channel for it", async () => {
+  vi.stubGlobal("BroadcastChannel", CountedChannel);
+  const heard: string[] = [];
+  const stop = new BroadcastWorldSaves().hear("world-1", (notice, tab) => {
+    heard.push(`${notice} from ${tab}`);
+  });
+  const closedTab = new BroadcastWorldSaves();
+  closedTab.close();
+  const open = CountedChannel.open;
+
+  closedTab.tell("world-1", "edit-wanted", "closed-tab");
+
+  expect(CountedChannel.open).toBe(open);
+  const liveTab = new BroadcastWorldSaves();
+  liveTab.tell("world-1", "edit-ready", "live-tab");
+  await vi.waitFor(() => expect(heard).toContain("edit-ready from live-tab"));
+  stop();
+  liveTab.close();
+  expect(heard).toEqual(["edit-ready from live-tab"]);
+});
