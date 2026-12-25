@@ -124,9 +124,11 @@ impl Poser {
         geometry: &[[f64; GEOMETRY_FIELDS]],
         first: usize,
         count: usize,
-        mut pivots: Option<&mut [f64]>,
-        mut poses: Option<&mut [f64]>,
+        pivots: Option<&mut [f64]>,
+        poses: Option<&mut [f64]>,
     ) -> f64 {
+        let mut pivots = pivots;
+        let mut poses = poses;
         self.front_coupler_distance = 0.0;
         for k in 0..count {
             let v = if mirrored {
@@ -346,7 +348,7 @@ impl Poser {
             self.rig.guides[side].chord = length(a[0] - b[0], a[1] - b[1]);
             let yaw = atan2(a[1] - b[1], a[0] - b[0]);
             let u = pivot_x - (lead + trail_axle) / 2.0;
-            let w = g[at + G_PIVOT_Z] - g[at + G_AXLE_Z];
+            let w = pivot_x_z(&g, at);
             let pivot = [
                 (a[0] + b[0]) / 2.0 + u * cos(yaw) - w * sin(yaw),
                 (a[1] + b[1]) / 2.0 + u * sin(yaw) + w * cos(yaw),
@@ -431,6 +433,10 @@ impl Poser {
             yaw + facing,
         )
     }
+}
+
+fn pivot_x_z(g: &[f64; GEOMETRY_FIELDS], at: usize) -> f64 {
+    g[at + G_PIVOT_Z] - g[at + G_AXLE_Z]
 }
 
 pub fn rigid_frame(poses: &[f64], vehicle_at: usize, rigid: usize, lift: f64) -> [f64; 12] {
