@@ -530,7 +530,7 @@ export class SmartRun {
             ? this.liftedAt(field, segment.blocker, replaces)
             : null;
       }
-      if (goal === null && segment.blocked !== null && this.aimedPast(branched, goal, stroke)) {
+      if (goal === null && segment.blocked !== null && this.aimedPast(branched, stroke)) {
         return this.refused(runStart, segment.blocker, base, null, NO_FIT_MISS);
       }
       return this.finish(
@@ -561,9 +561,8 @@ export class SmartRun {
     return !this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
   }
 
-  private aimedPast(branched: boolean, goal: StrokeGoal | null, stroke: StrokePath): boolean {
+  private aimedPast(branched: boolean, stroke: StrokePath): boolean {
     if (!branched) return false;
-    if (goal !== null) return true;
     stroke.pointAt(stroke.length, this.at);
     return this.parts.onLaidTrack(this.at[0] ?? 0, this.at[1] ?? 0);
   }
@@ -766,13 +765,12 @@ export class SmartRun {
     return stepped;
   }
 
-  private readded(crossed: Crossed | null, clearance: TrackClearance): Crossed | null {
-    if (!crossed) return null;
+  private readded(crossed: Crossed | null, clearance: TrackClearance): void {
+    if (!crossed) return;
     const id = clearance.add(crossed.fit.outline);
     if (id !== crossed.owner)
       throw new Error("a remembered smart part no longer fits the same clearance");
     this.addMoves(clearance, crossed.start, crossed.lead);
-    return crossed;
   }
 
   private stepFresh(

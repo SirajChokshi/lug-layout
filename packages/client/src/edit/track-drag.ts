@@ -30,6 +30,7 @@ import {
   planeHypot,
 } from "@brr/math";
 import {
+  NO_FIT_MISS,
   NO_REPLACEMENTS,
   type NoFit,
   type Replacements,
@@ -41,19 +42,11 @@ import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts"
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
-import { NO_FIT_MISS } from "./smart-run.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 
 export type LiftRefusalOf = (placement: number) => TrackBlock | null;
 
-export type ClosureState =
-  | "exact"
-  | "impossible"
-  | "blocked"
-  | "limit"
-  | "pending"
-  | "too-steep"
-  | null;
+export type ClosureState = "exact" | TrackRefusal | null;
 export type TrackRefusal = "impossible" | "blocked" | "limit" | "pending" | "too-steep";
 export type DragRefusal = Exclude<TrackRefusal, "pending">;
 export type JoinWithheld = "unsupported" | "pending";
@@ -554,10 +547,7 @@ export class TrackDrag {
       this.blocker = smart.blocker;
       this.withheld = smart.withheld;
     } else if (!goal) {
-      this.closure = null;
-      this.moves = followed.moves;
-      this.blockedMove = followed.blocked;
-      this.blocker = followed.blocker;
+      this.keepFollowed(followed);
     } else if (this.seatsPending) {
       this.withhold("pending", this.unjoined(followed), NO_OBSTACLE);
     } else {
@@ -647,9 +637,6 @@ export class TrackDrag {
     };
   }
 
-  private readonly closeWholeHere = (site: ClosureSite): ClosureResult | null =>
-    this.closeWhole(site);
-
   private joinOrWithhold(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
     if (followed.joined) {
       this.joinLanded(start, followed, goal);
@@ -657,14 +644,7 @@ export class TrackDrag {
     }
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const join = this.router.join(
-      start,
-      this.stroke,
-      followed,
-      goal,
-      this.site,
-      this.closeWholeHere,
-    );
+    const join = this.router.join(start, this.stroke, followed, goal, this.site, this.closeWhole);
     if (join.kind === "searching") {
       this.search(followed);
       return;
@@ -694,14 +674,7 @@ export class TrackDrag {
     const short = this.unjoined(followed);
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const detour = this.router.join(
-      start,
-      this.stroke,
-      short,
-      goal,
-      this.site,
-      this.closeWholeHere,
-    );
+    const detour = this.router.join(start, this.stroke, short, goal, this.site, this.closeWhole);
     if (detour.kind === "exact") this.joined(detour.moves);
     else if (detour.kind === "searching") this.search(short);
     else this.withhold("unsupported", short, top);
@@ -730,7 +703,7 @@ export class TrackDrag {
     this.blocker = joinBlocker === NO_OBSTACLE ? followed.blocker : joinBlocker;
   }
 
-  private closeWhole(site: ClosureSite): ClosureResult | null {
+  private readonly closeWhole = (site: ClosureSite): ClosureResult | null => {
     const start = this.solvingStart;
     const goal = this.solvingGoal;
     if (!start || !goal) throw new Error("a whole closure needs the start and goal being joined");
@@ -745,7 +718,7 @@ export class TrackDrag {
     }
     byGoal.set(goal.pose, result);
     return result;
-  }
+  };
 
   private newRunStart(): Pose16 | null {
     const { press, stroke } = this;

@@ -1,15 +1,7 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import type { ConnectionSolver } from "@brr/domain";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -18,110 +10,23 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
+import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-const RAY_HEIGHT_LDU = 10_000;
-const VIEW_HALF_WIDTH_LDU = 4_000;
-const VIEW_HALF_HEIGHT_LDU = 3_000;
-const NDC_X = 0;
-const NDC_Y = 1;
+export type { AimedBackend };
+
 const IMPORT_TIMEOUT_MS = 60_000;
 const USERS_LICENSE = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-export class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
-  private readonly ndc = new Float64Array(2);
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-      shadows: false,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setPlanOverlays(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    this.ndc[NDC_X] = ndcX;
-    this.ndc[NDC_Y] = ndcY;
-    this.rayThroughNdc(this.ndc, out);
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    out[0] = this.aimX + (ndc[NDC_X] ?? 0) * VIEW_HALF_WIDTH_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - (ndc[NDC_Y] ?? 0) * VIEW_HALF_HEIGHT_LDU;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
+export const BASEPLATE_LDU = 640;
+export const SPACING_Z_LDU = 1400;
+const SPACING_X_LDU = 2800;
+const COLUMNS = 3;
+const BASEPLATES_ACROSS = 4;
+const BASEPLATES_DEEP = 2;
+const BASE_CENTRE_X_LDU = 960;
+const BASE_CENTRE_Z_LDU = 320;
 
 export async function startAimedEditor(): Promise<{
   editor: IEditor;
@@ -138,7 +43,7 @@ export async function startAimedEditor(): Promise<{
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);
   container
@@ -173,4 +78,41 @@ export async function importUsersBricks(
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
   return item;
+}
+
+export async function placeAt(
+  editor: IEditor,
+  backend: Pick<AimedBackend, "aim">,
+  item: string,
+  x: number,
+  z: number,
+): Promise<void> {
+  await chosen(editor, item);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+}
+
+export function displayBase(k: number): ReadonlyArray<string> {
+  const lines: string[] = [];
+  for (let i = 0; i < BASEPLATES_ACROSS; i++) {
+    for (let j = 0; j < BASEPLATES_DEEP; j++) {
+      lines.push(
+        `1 ${k + 1} ${i * BASEPLATE_LDU} 0 ${j * BASEPLATE_LDU} 1 0 0 0 1 0 0 0 1 3811.dat`,
+      );
+    }
+  }
+  return lines;
+}
+
+export function siteOf(k: number): { readonly x: number; readonly z: number } {
+  return {
+    x: ((k % COLUMNS) - 1) * SPACING_X_LDU,
+    z: (Math.floor(k / COLUMNS) - 1) * SPACING_Z_LDU,
+  };
+}
+
+export function centreOf(k: number): { readonly x: number; readonly z: number } {
+  const site = siteOf(k);
+  return { x: site.x + BASE_CENTRE_X_LDU, z: site.z + BASE_CENTRE_Z_LDU };
 }

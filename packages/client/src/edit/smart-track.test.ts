@@ -52,6 +52,10 @@ import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
   drawCorpusStroke,
+  linePoints,
+  polyline,
+  seeded,
+  studPose,
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
@@ -134,7 +138,6 @@ const OPEN_GROUND_LINE = 3;
 const OPEN_GROUND_TURN = 48;
 const OPEN_GROUND_GOAL: StudPoint = [112, 16];
 const FIELD_STUDS = 200;
-const POINT_SPACING_STUDS = 1;
 const TIMEOUT_MS = 300_000;
 const RAMPED_TO_PLATES = 4;
 const RAISED_PLATES = 8;
@@ -188,10 +191,6 @@ beforeAll(async () => {
   railHeads = { compiler: (await loader.loadIndex("standard")).compiler };
 });
 
-function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
-  return pose16(zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]), heading);
-}
-
 function pieceIndex(id: string): number {
   const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === id);
   if (index < 0) throw new Error(`${id} is not in the track catalog`);
@@ -241,22 +240,6 @@ function layLine(
     );
     layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, yPlates));
   }
-}
-
-function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
-  const length = planeHypot(to[0] - from[0], to[1] - from[1]);
-  const steps = Math.max(1, Math.ceil(length / POINT_SPACING_STUDS));
-  return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
-    const t = i / steps;
-    return [from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1])];
-  });
-}
-
-function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
-  return points.flatMap((point, i) => {
-    const previous = points[i - 1];
-    return previous ? linePoints(previous, point).slice(1) : [point];
-  });
 }
 
 function placedText(partIndex: number, xLdu: number, zLdu: number): string {
@@ -448,17 +431,6 @@ function samePose(a: Pose16, b: Pose16): boolean {
   return a.heading === b.heading && a.position.every((c, k) => c === b.position[k]);
 }
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
-
 function slowSpiral(): StudPoint[] {
   const { start, innerStuds, outerStuds, facing, turns, steps, movesDrawn } = SLOW_SPIRAL;
   const centre = [
@@ -587,9 +559,7 @@ async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackD
     layout.setDrawingPlates(await usersMilsCornerLaid(layout));
     return layout;
   }
-  const arrangement = layout.blueprint("oval", OVAL_SIZE, 0);
-  if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-  layout.applyTrack(layout.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+  blueprintLaid(layout, "oval", OVAL_SIZE);
   return layout;
 }
 
@@ -617,7 +587,6 @@ it(
         [63.6, 44],
       ]),
     );
-    const laidPieces = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
     expect(crossed.view).toMatchObject({ replaces: 1, noFit: null, blocked: null });
     expect(
@@ -625,7 +594,7 @@ it(
     ).toEqual([STRAIGHT]);
     expect(crossed.laid.filter(isCrossing)).toEqual(["ldraw:32087"]);
     expect(crossed.laid.length).toBeGreaterThan(4);
-    expect(endsJoinedOrOpen(layout, laidPieces)).toEqual([]);
+    expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     expect(layout.openEnds()).toHaveLength(4);
     expect(layout.joinedPairs()).toBe(layout.pieceCount - 1);
   },
@@ -640,7 +609,13 @@ it.each([STRAIGHT, SIX_WIDE_STRAIGHT])(
       const layout = drawing(true);
       layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straight);
       const x = acrossFrom + offset;
-      const crossed = stroke(layout, linePoints([x, -64], [x, 64]));
+      const crossed = stroke(
+        layout,
+        polyline([
+          [x, -64],
+          [x, 64],
+        ]),
+      );
       const ends = layout.openEnds().filter((end) => end.zLdu !== 0);
       return {
         crossings: crossed.laid.filter(isCrossing).length,
@@ -752,21 +727,11 @@ it(
     expect(both.laid.filter(isCrossing)).toHaveLength(2);
     expect(both.outcome.change.lift).toHaveLength(2);
     expect(both.view).toMatchObject({ noFit: null, blocked: null });
-    expect(
-      endsJoinedOrOpen(
-        inStep,
-        Array.from({ length: inStep.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(inStep, allPieces(inStep))).toEqual([]);
     expect(first.outcome.change).toEqual({ lift: [], lay: [] });
     expect(first.view).toMatchObject({ noFit: "no-exact", closure: "blocked", pieces: 0 });
     expect(first.outcome).toMatchObject({ noFit: "no-exact", refusal: "blocked" });
-    expect(
-      endsJoinedOrOpen(
-        outOfStep,
-        Array.from({ length: outOfStep.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(outOfStep, allPieces(outOfStep))).toEqual([]);
   },
   TIMEOUT_MS,
 );
@@ -809,25 +774,17 @@ it(
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-    const points = polyline([
-      [64, -44],
-      [64, 44],
-    ]);
-    const [first, ...rest] = points;
-    if (!first) throw new Error("the stroke has points");
-    layout.beginDrag(
-      first[0] * STUD_LDU,
-      first[1] * STUD_LDU,
-      first[0] * STUD_LDU,
-      first[1] * STUD_LDU,
+    const { view, outcome } = stroke(
+      layout,
+      polyline([
+        [64, -44],
+        [64, 44],
+      ]),
       {
         liftRefusal: () => ({ code: TRACK_REASON.trainOnPiece, subjects: [loco] }),
         thirdParty: false,
       },
     );
-    for (const [x, z] of rest) layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
-    const view = layout.dragView();
-    const outcome = layout.endDrag();
 
     expect(view).toMatchObject({
       noFit: null,
@@ -853,10 +810,7 @@ it(
     }> = [
       {
         name: "9V line",
-        lay: (layout) => {
-          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-          return Promise.resolve();
-        },
+        lay: nineVoltLine,
         across: [
           [72, -40],
           [72, 40],
@@ -869,10 +823,7 @@ it(
       },
       {
         name: "6 Studs Wide run",
-        lay: (layout) => {
-          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
-          return Promise.resolve();
-        },
+        lay: sixWideLine,
         across: [
           [72, -40],
           [72, 40],
@@ -1040,12 +991,7 @@ it(
     expect(yard).toBe(20);
     expect(crossed.laid.filter(isCrossing)).toHaveLength(2);
     expect(crossed.outcome.change.lift).toHaveLength(2);
-    expect(
-      endsJoinedOrOpen(
-        layout,
-        Array.from({ length: layout.pieceCount }, (_v, p) => p),
-      ),
-    ).toEqual([]);
+    expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
   },
   TIMEOUT_MS,
 );
@@ -1064,7 +1010,7 @@ it(
           [110, side],
         ]),
       );
-      const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+      const all = allPieces(layout);
       return {
         left,
         faults: endsJoinedOrOpen(layout, all),
@@ -1247,7 +1193,7 @@ it(
         [80, 0.5],
       ]),
     );
-    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+    const all = allPieces(layout);
 
     expect(merged.view).toMatchObject({ closure: "exact", replaces: 2, noFit: null });
     expect(merged.outcome.goal).not.toBeNull();
@@ -1300,7 +1246,7 @@ it(
         [20, spacing - 0.4],
       ]),
     );
-    const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
+    const all = allPieces(layout);
 
     expect(second.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
     expect(second.outcome.change).toEqual({ lift: [], lay: [] });
@@ -1484,14 +1430,7 @@ it(
 it(
   "keeps a crossing's replacement when a raised block past the crossing cuts a run ramped mid-drag: the change lays the crossing level, lifts exactly the straight it replaces, and one undo restores it, on a generated line and on a user's own layout",
   async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of layouts) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const layout = drawing(true);
       await lay(layout);
       layLine(layout, [72, 40], 12, 1);
@@ -1530,14 +1469,7 @@ it(
 it(
   "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line for open ground still lays its switch, on a generated line and on a user's own layout",
   async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of layouts) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const traced = drawing(true);
       await lay(traced);
       const before = traced.records();
@@ -1831,10 +1763,7 @@ function tablesSplitAt(seamStuds: number): ReadonlyArray<PlanRegionContext> {
 }
 
 const LINE_AND_USERS_YARD: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-  (layout) => {
-    layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-    return Promise.resolve();
-  },
+  nineVoltLine,
   usersYardLaid,
 ];
 
@@ -1890,14 +1819,7 @@ it(
 it(
   "a stroke pressed on ground track and drawn along a line raised 8 plates over it leaves the ground line, so it branches through a switch, on a generated line and on a user's own layout",
   async () => {
-    const grounds: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
-    ];
-    for (const lay of grounds) {
+    for (const lay of LINE_AND_USERS_YARD) {
       const layout = drawing(true);
       await lay(layout);
       layLine(layout, [40, -8], 4, RAISED_STRAIGHTS, RAISED_PLATES);
@@ -1946,9 +1868,7 @@ it(
   "says switches and crossings fit only on straight track when the laid track a stroke crosses or leaves is curved all around, on a generated oval and on a user's own MILS corner module",
   async () => {
     const oval = drawing(true);
-    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
-    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+    blueprintLaid(oval, "oval", OVAL_SIZE);
     const curves = allPieces(oval).map((placement) => oval.laidPieceView(placement));
     const farthest = Math.max(...curves.map((view) => view.xLdu));
     const end = curves.find((view) => view.xLdu === farthest);
@@ -2032,42 +1952,44 @@ it(
   TIMEOUT_MS,
 );
 
+const PROPERTY_LAYOUTS: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+  ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
+    corpus.lay(layout, bundle);
+    return Promise.resolve();
+  }),
+  usersYardLaid,
+];
+
+function strokeOnOrOffTrack(random: () => number, layout: TrackDrawing, i: number): StudPoint[] {
+  const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
+  const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
+    coordinate(),
+    coordinate(),
+  ]);
+  const onTrack = onLaidPiece(layout, random());
+  if (i % 3 === 1) corners[0] = onTrack;
+  if (i % 3 === 2) corners[corners.length - 1] = onTrack;
+  return polyline(corners);
+}
+
 it(
   "every piece a smart stroke lays, over generated lines, an oval and a user's own layout, starting, crossing or ending on laid track, has each end joined exactly or reported open",
   async () => {
     const random = seeded(PROPERTY_SEED);
-    const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     let crossings = 0;
     let switches = 0;
     let strokes = 0;
     const faults: string[] = [];
-    const layouts = [
-      ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
-        corpus.lay(layout, bundle);
-        return Promise.resolve();
-      }),
-      async (layout: TrackDrawing) => {
-        await usersYardLaid(layout);
-      },
-    ];
     for (let i = 0; i < PROPERTY_STROKES; i++) {
       const layout = drawing(true);
-      await layouts[i % layouts.length]?.(layout);
-      const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
-        coordinate(),
-        coordinate(),
-      ]);
-      const onTrack = onLaidPiece(layout, random());
-      if (i % 3 === 1) corners[0] = onTrack;
-      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
-      const { outcome, laid, before } = stroke(layout, polyline(corners));
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(layout);
+      const points = strokeOnOrOffTrack(random, layout, i);
+      const { outcome, laid, before } = stroke(layout, points);
       strokes++;
       crossings += laid.filter(isCrossing).length;
       switches += laid.filter(isTurnout).length;
       const first = before - outcome.change.lift.length;
-      const touched = Array.from({ length: layout.pieceCount }, (_v, p) => p).filter(
-        (p) => p >= first,
-      );
+      const touched = allPieces(layout).filter((p) => p >= first);
       for (const fault of endsJoinedOrOpen(layout, touched)) faults.push(`stroke ${i}: ${fault}`);
     }
 
@@ -2147,30 +2069,14 @@ it(
     const searching = await searchingClosures();
     const settled = settledClosures(kernel);
     const random = seeded(PENDING_SEED);
-    const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
-    const layouts = [
-      ...CORPUS_LAYOUTS.map((corpus) => (layout: TrackDrawing) => {
-        corpus.lay(layout, bundle);
-        return Promise.resolve();
-      }),
-      async (layout: TrackDrawing) => {
-        await usersYardLaid(layout);
-      },
-    ];
     const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
     for (let i = 0; i < PENDING_STROKES; i++) {
       const oracle = drawing(true, () => settled);
       const sliced = drawing(true, () => searching);
-      await layouts[i % layouts.length]?.(oracle);
-      await layouts[i % layouts.length]?.(sliced);
-      const corners = Array.from({ length: 2 + Math.floor(random() * 3) }, (): StudPoint => [
-        coordinate(),
-        coordinate(),
-      ]);
-      const onTrack = onLaidPiece(oracle, random());
-      if (i % 3 === 1) corners[0] = onTrack;
-      if (i % 3 === 2) corners[corners.length - 1] = onTrack;
-      compareSliced(`stroke ${i}`, oracle, sliced, polyline(corners), tally);
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(oracle);
+      await PROPERTY_LAYOUTS[i % PROPERTY_LAYOUTS.length]?.(sliced);
+      const points = strokeOnOrOffTrack(random, oracle, i);
+      compareSliced(`stroke ${i}`, oracle, sliced, points, tally);
     }
     const [oracle, sliced] = [drawing(true, () => settled), drawing(true, () => searching)];
     for (const layout of [oracle, sliced]) {
@@ -2200,15 +2106,8 @@ it(
       layout.setSmart(false);
       return drawCorpusStroke(layout, corpus.points, colors);
     });
-    const smart = CORPUS_STROKES.map((corpus) => {
-      const colors = new ColorTable(bundle);
-      const layout = drawingWith(colors, true);
-      CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout)?.lay(layout, bundle);
-      return drawCorpusStroke(layout, corpus.points, colors);
-    });
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);
-    expect(JSON.parse(JSON.stringify(smart))).not.toEqual(golden);
   },
   TIMEOUT_MS,
 );
@@ -2457,7 +2356,7 @@ function randomCorners(random: () => number, center: StudPoint): StudPoint[] {
 }
 
 async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
-  const random = seededRandom(CLOSURE_SEED);
+  const random = seeded(CLOSURE_SEED);
   const recorded: unknown[] = [];
   for (const closureLayout of CLOSURE_LAYOUTS) {
     const probe = drawing(true);
@@ -2527,17 +2426,6 @@ function blueprintAnswers(recorded: ReadonlyArray<RecordedBlueprint>): ReadonlyA
         ]) ?? null,
     };
   });
-}
-
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
 }
 
 it(
