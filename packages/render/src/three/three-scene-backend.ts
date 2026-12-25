@@ -1324,6 +1324,10 @@ function mergeCovers(mergedTier: number, tier: number): boolean {
   return tier === mergedTier || (mergedTier === TIER_MID && tier === TIER_FAR);
 }
 
+function mergesOverlap(a: number, b: number): boolean {
+  return mergeCovers(a, b) || mergeCovers(b, a);
+}
+
 const NOTHING_LEFT_OUT: ReadonlyArray<LeftOutRows> = [];
 
 class ChunkRecord {
@@ -1408,7 +1412,7 @@ class ChunkRecord {
   bytesReplacedAt(tier: number): number {
     let replaced = 0;
     for (const merged of this.merged) {
-      if (mergeCovers(tier, merged.tier) && !this.isElsewhere(merged)) replaced += merged.bytes;
+      if (mergesOverlap(tier, merged.tier) && !this.isElsewhere(merged)) replaced += merged.bytes;
     }
     return replaced;
   }
@@ -2405,7 +2409,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.merge = null;
     this.dropMerged(
       record,
-      record.merged.filter(({ tier }) => mergeCovers(merge.tier, tier)),
+      record.merged.filter(({ tier }) => mergesOverlap(merge.tier, tier)),
     );
     record.holdMerged(merge.finish(material));
     this.noteLeftOut(record, merge.tier, merge.leftOut);
@@ -2437,7 +2441,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private noteLeftOut(record: ChunkRecord, tier: number, leftOut: LeftOutRows | null): void {
-    const others = record.leftOut.filter((held) => !mergeCovers(tier, held.tier));
+    const others = record.leftOut.filter((held) => !mergesOverlap(tier, held.tier));
     record.leftOut = leftOut ? [...others, leftOut] : others;
     if (record.leftOut.length > 0) record.merging.outOfRoom.add(record);
     else record.merging.outOfRoom.delete(record);
