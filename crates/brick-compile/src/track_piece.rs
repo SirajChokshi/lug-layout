@@ -8,18 +8,17 @@ use crate::rail_scan::{
 };
 use crate::track_ends::{
     entry_inward_angle, part_frame_heading_grid, relative_to_entry, EndPose, RelativeEnd,
-    LDU_PER_STUD,
+    HALF_STEPS_PER_TURN, LDU_PER_STUD,
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
-    conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
-    to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
+    conjugate, direction, js_round, normalize_heading, scale, step_radians, subtract, to_studs,
+    unit, Zeta16, HALF_TURN, ORDER, ZERO,
 };
 
 const ROUTE_HEADING_DIFFERENCES: [i64; 3] = [HALF_TURN - 1, HALF_TURN, HALF_TURN + 1];
-const HALF_STEPS_PER_TURN: f64 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceKind {
@@ -196,8 +195,12 @@ fn residual_ldu(position: &Zeta16, end: &RelativeEnd) -> f64 {
         * LDU_PER_STUD
 }
 
-pub fn unit(steps: i64) -> Zeta16 {
-    rotate(&ONE, steps)
+pub fn arc_exit(radius_studs: f64, turn: i64) -> Zeta16 {
+    let quarter = ORDER / 4;
+    scale(
+        &subtract(&unit(quarter), &unit(quarter + turn)),
+        turn.signum() * radius_studs as i64,
+    )
 }
 
 pub fn signed_turn(heading: i64) -> i64 {
@@ -294,9 +297,7 @@ fn arc_from_help(
     if !fits {
         return None;
     }
-    let quarter = ORDER / 4;
-    let chord = subtract(&unit(quarter), &unit(quarter + turn));
-    let position = scale(&chord, turn * radius_studs as i64);
+    let position = arc_exit(radius_studs, turn);
     Some(ExactEnd {
         residual_ldu: residual_ldu(&position, exit),
         position,
@@ -356,17 +357,8 @@ fn order_connectors(ends: &[ExactEnd]) -> Vec<usize> {
     let Some(entry) = ends.first() else {
         return Vec::new();
     };
-    let others: Vec<usize> = (1..ends.len()).collect();
-    let opposite: Vec<usize> = others
-        .iter()
-        .copied()
-        .filter(|&index| heading_difference(ends[index].heading, entry.heading) == HALF_TURN)
-        .collect();
-    let rest: Vec<usize> = others
-        .iter()
-        .copied()
-        .filter(|index| !opposite.contains(index))
-        .collect();
+    let (opposite, rest): (Vec<usize>, Vec<usize>) = (1..ends.len())
+        .partition(|&index| heading_difference(ends[index].heading, entry.heading) == HALF_TURN);
     std::iter::once(0).chain(opposite).chain(rest).collect()
 }
 

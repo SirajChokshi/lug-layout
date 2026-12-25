@@ -7,7 +7,7 @@ use brick_math::units;
 use brick_math::zeta16::{encode, find_representation, js_round, step_radians, ORDER};
 
 pub const LDU_PER_STUD: f64 = units::STUD_LDU as f64;
-const HALF_STEPS_PER_TURN: f64 = 32.0;
+pub const HALF_STEPS_PER_TURN: f64 = 32.0;
 
 #[derive(Clone, Debug)]
 pub struct FieldSearch {
