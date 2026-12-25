@@ -76,7 +76,7 @@ export abstract class DraggedNoteTool<Note extends DraggableNote> implements Not
   release(pointer: NotePointer | null): void {
     if (pointer) this.drag(pointer);
     const { moving, placing } = this;
-    this.cancel();
+    this.dropPress();
     if (placing) this.place(placing);
     if (!moving) return;
     const { entry, note, dx, dz } = moving;
@@ -87,10 +87,14 @@ export abstract class DraggedNoteTool<Note extends DraggableNote> implements Not
     }
   }
 
-  cancel(): boolean {
-    const moving = this.moving !== null;
+  dropPress(): void {
     this.moving = null;
     this.placing = null;
+  }
+
+  cancel(): boolean {
+    const moving = this.moving !== null;
+    this.dropPress();
     return moving;
   }
 
