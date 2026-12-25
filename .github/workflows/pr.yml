@@ -120,7 +120,7 @@ jobs:
 
   check:
     needs: [plan, inputs, library, early, built]
-    if: ${{ always() }}
+    if: ${{ (github.event_name == 'pull_request' && always()) || !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
