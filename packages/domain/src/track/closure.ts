@@ -480,6 +480,7 @@ function completeClosure(
   start: Pose16,
   goal: Pose16,
   allowance: SearchAllowance,
+  known: TrackRun | null,
 ): ClosureResult {
   const chords = chordsOf(kit);
   const length = Number(kit.straightStuds);
@@ -497,13 +498,15 @@ function completeClosure(
     if (mod(value, length) !== 0) return { kind: "impossible" };
   }
   const problem = new ClosureChain(chain, parity, h0, h1);
-  const incumbent: Incumbent = { pieces: Number.POSITIVE_INFINITY, curves: undefined };
+  const incumbent: Incumbent = { pieces: known?.pieces ?? Infinity, curves: undefined };
   for (const box of BOX_SIZES) {
-    searchBox(problem, box, incumbent, allowance, length);
+    searchBox(problem, Math.min(box, incumbent.pieces - 1), incumbent, allowance, length);
     if (allowance.exhausted || incumbent.pieces <= box) break;
   }
   const curves = incumbent.curves;
-  if (!curves) return { kind: "limit" };
+  if (!curves) {
+    return known && !allowance.exhausted ? { kind: "exact", run: known } : { kind: "limit" };
+  }
   const moves = trailMoves(kit, problem.crossings(curves), h0, h1);
   if (!posesJoin16(layMoves(start, moves).end, goal)) {
     throw new Error("the complete closure laid a run that does not join its goal");
@@ -525,14 +528,11 @@ function algebraicClosure(
 ): Algebraic {
   const withinTurns = closuresWithinTurns(kit, start, goal);
   const simple = fewestWithinTurns(withinTurns);
-  const complete = completeClosure(kit, start, goal, new SearchAllowance(budget));
-  const fewestPieces =
-    complete.kind === "exact" ? Math.min(complete.run.pieces, simple?.pieces ?? Infinity) : 0;
-  if (!simple) return { result: complete, fewestPieces, withinTurns };
-  if (complete.kind === "exact" && complete.run.pieces < simple.pieces) {
-    return { result: complete, fewestPieces, withinTurns };
-  }
-  return { result: { kind: "exact", run: simple }, fewestPieces, withinTurns };
+  const complete = completeClosure(kit, start, goal, new SearchAllowance(budget), simple);
+  const fewestPieces = complete.kind === "exact" ? complete.run.pieces : 0;
+  const result: ClosureResult =
+    simple && complete.kind !== "exact" ? { kind: "exact", run: simple } : complete;
+  return { result, fewestPieces, withinTurns };
 }
 
 export function solveClosure(
