@@ -18,7 +18,7 @@ const FIXTURE_RUNS_TIMEOUT_MS = 60_000;
 interface FixtureRun {
   readonly status: number | null;
   readonly stderr: string;
-  readonly outcomes: ReadonlyMap<string, string>;
+  readonly outcomes: ReadonlyArray<readonly [name: string, status: string]>;
 }
 
 interface JsonReport {
@@ -56,10 +56,8 @@ function runFixture(testShard: string | null): FixtureRun {
     return {
       status: run.status,
       stderr: run.stderr,
-      outcomes: new Map(
-        (report?.testResults ?? []).flatMap(({ assertionResults }) =>
-          assertionResults.map(({ fullName, status }) => [fullName, status] as const),
-        ),
+      outcomes: (report?.testResults ?? []).flatMap(({ assertionResults }) =>
+        assertionResults.map(({ fullName, status }) => [fullName, status] as const),
       ),
     };
   } finally {
@@ -67,33 +65,32 @@ function runFixture(testShard: string | null): FixtureRun {
   }
 }
 
+function passes(outcomes: FixtureRun["outcomes"], name: string): number {
+  return outcomes.filter(([each, status]) => each === name && status === "passed").length;
+}
+
 describe("TEST_SHARD", () => {
   it(
-    "runs each test of every project in exactly one shard, spreads a file's top-level tests over the shards but keeps a top-level block's tests together, and runs every test without it",
+    "runs each test of every project in exactly one shard, spreads the top-level tests of a file split into parts over the shards but keeps a top-level block's tests together, and runs every test once without it",
     () => {
       const whole = runFixture(null);
       const shards = Array.from({ length: SHARD_COUNT }, (_, at) =>
         runFixture(`${at + 1}/${SHARD_COUNT}`),
       );
-      const names = [...whole.outcomes.keys()];
-      const passedIn = (name: string) =>
-        shards.flatMap((shard, at) => (shard.outcomes.get(name) === "passed" ? [at + 1] : []));
+      const names = [...new Set(whole.outcomes.map(([name]) => name))];
+      const sharded = shards.flatMap(({ outcomes }) => outcomes);
 
       expect({
-        whole: [...whole.outcomes.values()].filter((status) => status !== "passed"),
+        wholeNotOnce: names.filter((name) => passes(whole.outcomes, name) !== 1),
         exits: [whole, ...shards].map(({ status }) => status),
         tests: names.length,
-        notOnce: names.filter((name) => passedIn(name).length !== 1),
-        notSkipped: shards.flatMap(({ outcomes }) =>
-          [...outcomes].filter(([, status]) => status !== "passed" && status !== "skipped"),
-        ),
+        notOnce: names.filter((name) => passes(sharded, name) !== 1),
+        notSkipped: sharded.filter(([, status]) => status !== "passed" && status !== "skipped"),
         shardsSplittingAFile: shards.filter(({ outcomes }) =>
-          [...outcomes].some(
-            ([name, status]) => name.startsWith(TOP_LEVEL_TEST) && status === "passed",
-          ),
+          outcomes.some(([name, status]) => name.startsWith(TOP_LEVEL_TEST) && status === "passed"),
         ).length,
       }).toEqual({
-        whole: [],
+        wholeNotOnce: [],
         exits: [0, 0, 0, 0],
         tests: 10,
         notOnce: [],

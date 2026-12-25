@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "brick-railroad",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "dist" },
+  "routes": [{ "pattern": "brickrailroad.chokshi.org", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false
+}
