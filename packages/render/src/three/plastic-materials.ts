@@ -524,6 +524,7 @@ export class PlasticMaterials {
     );
     withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
     material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
+    material.mrtNode = material.lookOutputs;
     return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
   }
 
