@@ -52,6 +52,7 @@ import {
   worldShards,
   type ConsistRecordV1,
   type EventRecordV2,
+  type GroupRecordV2,
   type ImportedFile,
   type UnderlayRecordV2,
   type LeftOutPieceV2,
@@ -504,7 +505,11 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
-  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
+  holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    groups: ReadonlyArray<GroupRecordV2>,
+  ): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -972,6 +977,7 @@ interface MemberFile {
   readonly name: string;
   readonly bundleVersion: string;
   readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly groups: ReadonlyArray<GroupRecordV2>;
   readonly imports: ReadonlyArray<ImportedFile>;
   readonly vehicleFiles: ReadonlyArray<ImportedFile>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
@@ -1040,6 +1046,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
     name: manifest.name,
     bundleVersion: manifest.bundleVersion,
     shards,
+    groups: manifest.groups ?? [],
     imports: imports.filter((file) => placed.has(file.sha256)),
     vehicleFiles: imports.filter(
       (file) => !placed.has(file.sha256) && file.sha256 !== manifest.underlay?.image,
@@ -3595,6 +3602,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member.shards,
+              member.groups,
             );
             unloaded = left;
             return issues;
@@ -3634,6 +3642,7 @@ export class WorldSession implements IWorldSession {
         name: planFileName(fileName, manifest.plan),
         bundleVersion: manifest.bundleVersion,
         shards: plan.value.shards.map(worldShardOfPlan),
+        groups: [],
         imports,
         vehicleFiles: [],
         trains: [],
