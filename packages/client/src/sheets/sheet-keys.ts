@@ -2,12 +2,12 @@ import type { LduRect, TableTop } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { cmText, studsText } from "../edit/size-labels.ts";
 import { issueNote, mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
-import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetPlacement, SheetTable } from "../plan/plan-sheet.ts";
 import type { DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
-import { drawableRings } from "./plan-drawing.ts";
+import { drawableRings, ringsBounds } from "./plan-drawing.ts";
 import { homeTable, placementsBox, tableLabel } from "./sheet-areas.ts";
 import { longestNamePiece, wrappedName } from "./sheet-names.ts";
-import { plural, text, type Block } from "./sheet-blocks.ts";
+import { plural, railVehiclesText, text, type Block } from "./sheet-blocks.ts";
 import { PAINTS, SMALL_MM, TEXT_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
@@ -30,6 +30,7 @@ const SWATCH_WIDTH_MM = 6;
 const SWATCH_HEIGHT_MM = 3;
 const PLACEMENT_TITLE = "Key: numbers on the plan, by table";
 const TABLE_TITLE = "Tables: numbers on the plan";
+const SEVERAL_TABLES = "Tables";
 const OFF_TABLES = "Not on a table";
 const OFF_TABLES_FROM_WALLS = "Not on a table (from the room walls)";
 const CONTINUED = " (continued)";
@@ -137,6 +138,12 @@ function entryParts({ placements }: KeyEntry): number {
   return placements.reduce((sum, placement) => sum + placement.parts, 0);
 }
 
+function notDrawnText(railVehicles: number): string | null {
+  return railVehicles > 0
+    ? `Not drawn on the plan: ${railVehiclesText(railVehicles)}, counted in the parts list`
+    : null;
+}
+
 interface PlacedEntry {
   readonly entry: KeyEntry;
   readonly line: string;
@@ -159,26 +166,70 @@ function measured(box: LduRect | null, from: LduRect | null): string {
   return `${studsText(left)}, ${studsText(back)} studs · ${cmText(left)}, ${cmText(back)} cm`;
 }
 
+function tablesUnder(
+  { placements }: KeyEntry,
+  tables: ReadonlyArray<TableTop>,
+): ReadonlyArray<TableTop> {
+  const under = new Set<string>();
+  for (const placement of placements) {
+    if (!drawableRings(placement.rings)) continue;
+    const across = placements.length > 1 ? placement.acrossTables : undefined;
+    const home = across ? null : homeTable(ringsBounds(placement.rings), tables);
+    for (const id of across ?? (home ? [home.id] : [])) under.add(id);
+  }
+  return tables.filter((table) => under.has(table.id));
+}
+
+function severalTablesTitle(tables: ReadonlyArray<TableTop>): string {
+  const spans: Array<[number, number]> = [];
+  for (const number of tables.map((table) => table.number).toSorted((a, b) => a - b)) {
+    const last = spans.at(-1);
+    if (last && number === last[1] + 1) last[1] = number;
+    else spans.push([number, number]);
+  }
+  const named = spans.flatMap(([first, last]) =>
+    last - first > 1
+      ? [`${first} to ${last}`]
+      : last > first
+        ? [`${first}`, `${last}`]
+        : [`${first}`],
+  );
+  const leading = named.slice(0, -1).join(", ");
+  return `${SEVERAL_TABLES} ${leading === "" ? "" : `${leading} and `}${named.at(-1) ?? ""}`;
+}
+
+function listedUnder<Group>(groups: Map<Group, PlacedEntry[]>, group: Group): PlacedEntry[] {
+  const listed = groups.get(group);
+  if (listed) return listed;
+  const started: PlacedEntry[] = [];
+  groups.set(group, started);
+  return started;
+}
+
 function entryGroups(
   sheet: PlanSheet,
   entries: ReadonlyArray<KeyEntry>,
   positions: boolean,
 ): EntryGroup[] {
   const byTable = new Map<TableTop | null, PlacedEntry[]>();
+  const acrossTables = new Map<string, PlacedEntry[]>();
   for (const entry of entries) {
     const box = placementsBox(entry.placements);
-    const table = box === null ? null : homeTable(box, sheet.tables);
+    const under = positions ? null : tablesUnder(entry, sheet.tables);
+    const table =
+      under === null ? (box === null ? null : homeTable(box, sheet.tables)) : (under[0] ?? null);
     const from = table === null ? (finiteRect(sheet.room) ? sheet.room : null) : table.surface;
     const placed: PlacedEntry = { entry, line: entryLine(entry), where: measured(box, from) };
-    const listed = byTable.get(table);
-    if (listed) listed.push(placed);
-    else byTable.set(table, [placed]);
+    if (under !== null && under.length > 1) {
+      listedUnder(acrossTables, severalTablesTitle(under)).push(placed);
+    } else listedUnder(byTable, table).push(placed);
   }
   const groups: EntryGroup[] = [];
   for (const table of sheet.tables) {
     const listed = byTable.get(table);
     if (listed) groups.push({ title: tableLabel(table), entries: listed });
   }
+  for (const [title, listed] of acrossTables) groups.push({ title, entries: listed });
   const off = byTable.get(null);
   if (off) {
     const fromWalls = positions && finiteRect(sheet.room);
@@ -191,7 +242,8 @@ function entryGroups(
 type PlacementRow =
   | { readonly kind: "title"; readonly text: string }
   | { readonly kind: "header" }
-  | { readonly kind: "group"; readonly title: string; readonly continued: boolean }
+  | { readonly kind: "group"; readonly text: string }
+  | { readonly kind: "group-continuation"; readonly text: string }
   | {
       readonly kind: "placement";
       readonly placed: PlacedEntry;
@@ -199,14 +251,25 @@ type PlacementRow =
       readonly group: string | null;
     }
   | { readonly kind: "continuation"; readonly text: string; readonly group: string | null }
-  | { readonly kind: "total" };
+  | { readonly kind: "total" }
+  | { readonly kind: "not-drawn"; readonly text: string };
 
-const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set(["title", "header", "group"]);
-const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set(["continuation"]);
+const KEPT_WITH_NEXT: ReadonlySet<PlacementRow["kind"]> = new Set([
+  "title",
+  "header",
+  "group",
+  "group-continuation",
+]);
+const KEPT_WITH_PREVIOUS: ReadonlySet<PlacementRow["kind"]> = new Set([
+  "group-continuation",
+  "continuation",
+  "not-drawn",
+]);
 
 interface KeyColumns {
   readonly partsRight: number;
   readonly label: number;
+  readonly labelWidth: number;
   readonly where: number;
   readonly width: number;
 }
@@ -219,6 +282,7 @@ export class PlacementKey implements KeyTable {
   private readonly rows: ReadonlyArray<PlacementRow>;
   private readonly placementCount: number;
   private readonly partTotal: number;
+  private readonly notDrawn: string | null;
 
   constructor(
     private readonly typeface: ISheetTypeface,
@@ -233,6 +297,7 @@ export class PlacementKey implements KeyTable {
     const groups = entryGroups(sheet, entries, positions);
     this.placementCount = sheet.placements.length;
     this.partTotal = sheet.placements.reduce((sum, placement) => sum + placement.parts, 0);
+    this.notDrawn = positions ? null : notDrawnText(sheet.partsList?.vehicles ?? 0);
     this.columns = this.columnsFor(groups, maxWidthMm);
     this.widthMm = this.columns.width;
     this.rows = this.rowsFor(groups);
@@ -265,7 +330,7 @@ export class PlacementKey implements KeyTable {
     const rows: PlacementRow[] = [
       ...(continuing && placementsContinue ? [{ kind: "header" } satisfies PlacementRow] : []),
       ...(continuing && midGroup !== null
-        ? [{ kind: "group", title: midGroup, continued: true } satisfies PlacementRow]
+        ? [{ kind: "group", text: this.continuedTitle(midGroup) } satisfies PlacementRow]
         : []),
       ...shown,
     ];
@@ -307,6 +372,7 @@ export class PlacementKey implements KeyTable {
     const fixed = label + whereWidth;
     const natural = Math.max(
       this.widthOf(HEADERS.placement, size),
+      this.notDrawn === null ? 0 : this.widthOf(this.notDrawn, size),
       ...placed.map(({ line }) => this.widthOf(line, size)),
       ...groups.map((group) =>
         group.title === null ? 0 : this.widthOf(`${group.title}${CONTINUED}`, size) - label,
@@ -321,14 +387,41 @@ export class PlacementKey implements KeyTable {
     const width = Math.max(
       Math.min(fixed + natural, Math.max(maxWidthMm, fixed + narrowest)),
       Math.min(titleWidth, maxWidthMm),
+      label + this.widthOf(this.totalLine, size),
     );
-    const labelWidth = Math.max(width - fixed, narrowest);
-    return { partsRight, label, where: label + labelWidth + gap, width };
+    const labelWidth = Math.max(
+      width - fixed,
+      Math.min(natural, Math.max(maxWidthMm - fixed, narrowest)),
+    );
+    return { partsRight, label, labelWidth, where: label + labelWidth + gap, width };
+  }
+
+  private groupRows(title: string): ReadonlyArray<PlacementRow> {
+    const { lines } = wrappedName(
+      this.typeface,
+      title,
+      this.keyType.type.smallMm,
+      this.columns.width,
+    );
+    return lines.map((line, i): PlacementRow => ({
+      kind: i === 0 ? "group" : "group-continuation",
+      text: line,
+    }));
+  }
+
+  private continuedTitle(title: string): string {
+    const { smallMm } = this.keyType.type;
+    const room = this.columns.width - this.widthOf(CONTINUED, smallMm);
+    return `${this.typeface.fitted(title, smallMm, room)}${CONTINUED}`;
+  }
+
+  private get totalLine(): string {
+    return `Total: ${plural(this.placementCount, "placement", "placements")}`;
   }
 
   private rowsFor(groups: ReadonlyArray<EntryGroup>): ReadonlyArray<PlacementRow> {
     const size = this.keyType.type.smallMm;
-    const labelWidth = this.columns.where - this.columns.label;
+    const { labelWidth } = this.columns;
     const rows: PlacementRow[] = [
       ...this.typeface
         .wrapped(PLACEMENT_TITLE, this.keyType.type.textMm, this.columns.width)
@@ -336,7 +429,7 @@ export class PlacementKey implements KeyTable {
       { kind: "header" },
     ];
     for (const group of groups) {
-      if (group.title !== null) rows.push({ kind: "group", title: group.title, continued: false });
+      if (group.title !== null) rows.push(...this.groupRows(group.title));
       for (const placed of group.entries) {
         const [label = "", ...more] = wrappedName(
           this.typeface,
@@ -355,6 +448,11 @@ export class PlacementKey implements KeyTable {
       }
     }
     rows.push({ kind: "total" });
+    if (this.notDrawn !== null) {
+      for (const line of wrappedName(this.typeface, this.notDrawn, size, labelWidth).lines) {
+        rows.push({ kind: "not-drawn", text: line });
+      }
+    }
     return rows;
   }
 
@@ -373,14 +471,8 @@ export class PlacementKey implements KeyTable {
           ...(this.positions ? [text([columns.where, y], HEADERS.where, keyType.smallBold)] : []),
         ];
       case "group":
-        return [
-          text(
-            [0, y],
-            row.continued ? `${row.title}${CONTINUED}` : row.title,
-            keyType.smallBold,
-            "key-group",
-          ),
-        ];
+      case "group-continuation":
+        return [text([0, y], row.text, keyType.smallBold, "key-group")];
       case "placement": {
         const { entry, where } = row.placed;
         return [
@@ -399,6 +491,7 @@ export class PlacementKey implements KeyTable {
         ];
       }
       case "continuation":
+      case "not-drawn":
         return [text([columns.label, y], row.text, keyType.small)];
       case "total":
         return [
@@ -412,11 +505,7 @@ export class PlacementKey implements KeyTable {
                   keyType.smallBoldEnd,
                 ),
               ]),
-          text(
-            [columns.label, y],
-            `Total: ${plural(this.placementCount, "placement", "placements")}`,
-            keyType.smallBold,
-          ),
+          text([columns.label, y], this.totalLine, keyType.smallBold),
         ];
       default: {
         const unhandled: never = row;
@@ -443,6 +532,17 @@ type ScheduleRow =
       readonly continues: boolean;
     };
 
+function scheduledNames(tables: ReadonlyArray<SheetTable>): ReadonlyArray<string> {
+  if (tables.every((table) => table.broughtBy === undefined)) {
+    return tables.map((table) => table.name);
+  }
+  return tables.map(({ name, broughtBy }) =>
+    broughtBy === undefined
+      ? `${name} · nobody brings it yet`
+      : `${name} · brought by ${broughtBy}`,
+  );
+}
+
 export class TableSchedule implements KeyTable {
   readonly widthMm: number;
   readonly rowHeightMm: number;
@@ -462,6 +562,7 @@ export class TableSchedule implements KeyTable {
     this.keyType = new KeyType(type);
     this.rowHeightMm = this.keyType.rowMm;
     const { tables, room } = sheet;
+    const names = scheduledNames(tables);
     this.columns = [
       { header: "No.", values: tables.map((table) => String(table.number)) },
       { header: "Height", values: tables.map((t) => `${cmText(lduFromMm(t.heightMm))} cm`) },
@@ -482,7 +583,7 @@ export class TableSchedule implements KeyTable {
           (t) => `${cmText(t.surface.minX - room.minX)}, ${cmText(t.surface.minZ - room.minZ)} cm`,
         ),
       },
-      { header: "Table", values: tables.map((t) => t.name) },
+      { header: "Table", values: names },
     ];
     const size = type.smallMm;
     const lefts: number[] = [];
@@ -502,10 +603,10 @@ export class TableSchedule implements KeyTable {
     this.rows = [
       { kind: "title" },
       { kind: "header" },
-      ...tables.flatMap((table, index): ScheduleRow[] => {
+      ...names.flatMap((scheduled, index): ScheduleRow[] => {
         const [name = "", ...more] = wrappedName(
           typeface,
-          table.name,
+          scheduled,
           size,
           this.widthMm - nameLeftMm,
         ).lines;
