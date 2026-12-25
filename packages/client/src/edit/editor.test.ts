@@ -134,6 +134,8 @@ import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
   CREDITS_FILE,
+  LABEL_MAX_LENGTH,
+  TEXT_HEIGHT_STUDS_MAX,
   decodeWorldShard,
   importPath,
   noteShardEntry,
@@ -4015,6 +4017,83 @@ describe("note tools", () => {
       notes: [["zone", NOTES_LAYER.id]],
       steps: 1,
       tone: "place",
+    });
+  }, 240_000);
+
+  it("say in plain words why a zone, label, ruler or legend is refused, never with the note's field names", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const notes = container.get(NOTE_EDIT_SESSION);
+    const refusal = () => editor.snapshot().noteTool?.refusal;
+    const selected = () => editor.snapshot().noteTool?.selected?.note;
+
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const zone = selected();
+    if (zone?.kind !== "zone") throw new Error("no zone was drawn");
+    const { index: _zone, ...zoneBody } = zone;
+    notes.updateSelected({ ...zoneBody, name: " " });
+    const unnamed = refusal();
+    notes.updateSelected({ ...zoneBody, name: "x".repeat(LABEL_MAX_LENGTH + 1) });
+    const longName = refusal();
+    noteDrag(editor, backend, [200, 0], [0, 0]);
+    const cornerOnTheNext = refusal();
+    noteDrag(editor, backend, [200, 0], [-200, 0]);
+    const evenBowTie = refusal();
+    editor.cancelGesture();
+    for (const corner of [
+      [400, 400],
+      [600, 400],
+      [800, 400],
+    ] as const) {
+      noteClick(editor, backend, corner);
+    }
+    editor.finishNote();
+    const cornersInLine = refusal();
+
+    editor.setNoteTool("text");
+    noteClick(editor, backend, [400, 0]);
+    const label = selected();
+    if (label?.kind !== "text") throw new Error("no label was placed");
+    const { index: _label, ...labelBody } = label;
+    notes.updateSelected({ ...labelBody, text: "" });
+    const blankLabel = refusal();
+    notes.updateSelected({ ...labelBody, heightStuds: 0 });
+    const flatLabel = refusal();
+
+    editor.setNoteTool("ruler");
+    noteDrag(editor, backend, [0, 400], [200, 400]);
+    noteDrag(editor, backend, [200, 400], [0, 400]);
+    const endOnTheOther = refusal();
+
+    editor.setNoteTool("legend");
+    noteClick(editor, backend, [400, 200]);
+    const legend = selected();
+    if (legend?.kind !== "legend") throw new Error("no legend was placed");
+    const { index: _legend, ...legendBody } = legend;
+    notes.updateSelected({ ...legendBody, entries: [{ color: zone.color, label: "" }] });
+    const blankRow = refusal();
+
+    expect({
+      unnamed,
+      longName,
+      cornerOnTheNext,
+      evenBowTie,
+      cornersInLine,
+      blankLabel,
+      flatLabel,
+      endOnTheOther,
+      blankRow,
+    }).toEqual({
+      unnamed: "A zone needs a name",
+      longName: `A zone's name can be at most ${LABEL_MAX_LENGTH} characters`,
+      cornerOnTheNext: "Two corners are on the same spot",
+      evenBowTie: "The outline crosses or runs back over itself",
+      cornersInLine: "The corners are all in one line",
+      blankLabel: "A label needs some text",
+      flatLabel: `A label's height can be 1 to ${TEXT_HEIGHT_STUDS_MAX} studs`,
+      endOnTheOther: "Both ends of the ruler are on the same spot",
+      blankRow: "A legend row needs some text",
     });
   }, 240_000);
 

@@ -8,7 +8,6 @@ import {
   SCENE_BACKEND,
   type ISceneBackend,
 } from "@brr/render";
-import { issueText } from "@brr/schema/decode";
 import type {
   LayerRecordV2,
   LegendNoteV2,
@@ -41,6 +40,7 @@ import {
   type LegendEntry,
 } from "./legend-frame.ts";
 import { LegendTool } from "./legend-tool.ts";
+import { noteRefusal } from "./note-refusal.ts";
 import { RulerTool } from "./ruler-tool.ts";
 import {
   textCorners,
@@ -65,6 +65,7 @@ export const DEFAULT_NOTE_STYLE: NoteStyle = {
 
 const NO_NOTES_LAYER = "No notes layer";
 const NO_OPEN_NOTES_LAYER = "Notes layers hidden or locked";
+const NOT_DELETED = "That note can't be deleted";
 const ATTACHED_MARK_HALF_LDU = STUD_LDU / 4;
 const QUARTER_TURNS = 4;
 
@@ -243,8 +244,7 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     this.act((tool) => {
       const id = this.selectedId;
       if (tool.takeBack() || id === null) return;
-      const issues = this.annotations.remove(id);
-      if (issues.length > 0) this.refuse(issueText(issues));
+      if (this.annotations.remove(id).length > 0) this.refuse(NOT_DELETED);
       else this.choose(null);
     }, null);
   }
@@ -476,13 +476,13 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   add(body: NoteBody): string | null {
     const added = this.annotations.add(body);
     if (added.ok) return added.value;
-    this.refuse(issueText(added.issues));
+    this.refuse(noteRefusal(body, added.issues));
     return null;
   }
 
   update(id: string, body: NoteBody): boolean {
     const issues = this.annotations.update(id, body);
-    if (issues.length > 0) this.refuse(issueText(issues));
+    if (issues.length > 0) this.refuse(noteRefusal(body, issues));
     return issues.length === 0;
   }
 
