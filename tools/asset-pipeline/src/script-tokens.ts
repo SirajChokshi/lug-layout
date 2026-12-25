@@ -17,6 +17,7 @@ export interface ScriptToken {
 const KEYWORDS_BEFORE_EXPRESSION = new Set([
   "await",
   "case",
+  "default",
   "delete",
   "do",
   "else",
@@ -30,42 +31,43 @@ const KEYWORDS_BEFORE_EXPRESSION = new Set([
   "void",
   "yield",
 ]);
-const CLOSERS = new Set([")", "]", "}"]);
+const STATEMENT_HEADS = new Set(["for", "if", "while", "with"]);
 const IDENTIFIER_START = /[A-Za-z_$#]/u;
 const IDENTIFIER_PART = /[\w$]/u;
 const DIGIT = /\d/u;
 const NUMBER_PART = /[\w.]/u;
 const WHITESPACE = /\s/u;
 const REGEX_FLAG = /[a-z]/u;
+const UPDATE_SIGN = /[+-]/u;
 const ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t", "0": "\0" };
 
 function unescaped(raw: string): string {
   return raw.replaceAll(/\\(.)/gsu, (_, character: string) => ESCAPES[character] ?? character);
 }
 
-function regexMayStart(previous: ScriptToken | undefined): boolean {
-  if (previous === undefined) return true;
-  switch (previous.kind) {
-    case "identifier":
-      return KEYWORDS_BEFORE_EXPRESSION.has(previous.text);
-    case "punctuator":
-      return !CLOSERS.has(previous.text);
-    case "template":
-      return previous.beforeExpression;
-    case "number":
-    case "string":
-    case "regex":
-      return false;
-    default: {
-      const unknown: never = previous.kind;
-      throw new Error(`unknown token kind ${String(unknown)}`);
-    }
-  }
+function isDot(token: ScriptToken | undefined): boolean {
+  return token?.kind === "punctuator" && token.text === ".";
+}
+
+function endsWithKeyword(
+  tokens: ReadonlyArray<ScriptToken>,
+  keywords: ReadonlySet<string>,
+  at = -1,
+): boolean {
+  const token = tokens.at(at);
+  const isMember = isDot(tokens.at(at - 1)) && !isDot(tokens.at(at - 2));
+  return token?.kind === "identifier" && keywords.has(token.text) && !isMember;
+}
+
+function endsWithStatementHead(tokens: ReadonlyArray<ScriptToken>): boolean {
+  return endsWithKeyword(tokens, STATEMENT_HEADS, tokens.at(-1)?.text === "await" ? -2 : -1);
 }
 
 export function scriptTokens(path: string, source: string): ScriptToken[] {
   const tokens: ScriptToken[] = [];
   const openExpressions: number[] = [];
+  const openParens: boolean[] = [];
+  let operandNext = true;
   let index = 0;
   let line = 1;
 
@@ -82,6 +84,23 @@ export function scriptTokens(path: string, source: string): ScriptToken[] {
       afterExpression: around.after ?? false,
       beforeExpression: around.before ?? false,
     });
+    operandNext =
+      kind === "template"
+        ? (around.before ?? false)
+        : endsWithKeyword(tokens, KEYWORDS_BEFORE_EXPRESSION);
+  }
+
+  function readPunctuator(character: string): void {
+    const isUpdate = UPDATE_SIGN.test(character) && source[index + 1] === character;
+    const operandWasNext = operandNext;
+    if (character === "(") openParens.push(endsWithStatementHead(tokens));
+    for (let count = isUpdate ? 2 : 1; count > 0; count -= 1) {
+      push("punctuator", character, line);
+      index += 1;
+    }
+    if (isUpdate || character === "!") operandNext = operandWasNext;
+    else if (character === ")") operandNext = openParens.pop() ?? false;
+    else operandNext = character !== "]";
   }
 
   function unterminated(what: string, startLine: number): Error {
@@ -196,7 +215,7 @@ export function scriptTokens(path: string, source: string): ScriptToken[] {
       push("identifier", character + readWhile(IDENTIFIER_PART), line);
     } else if (DIGIT.test(character)) {
       push("number", readWhile(NUMBER_PART), line);
-    } else if (character === "/" && regexMayStart(tokens.at(-1)) && readRegex()) {
+    } else if (character === "/" && operandNext && readRegex()) {
       continue;
     } else {
       const depth = openExpressions.length - 1;
@@ -204,8 +223,7 @@ export function scriptTokens(path: string, source: string): ScriptToken[] {
         openExpressions[depth] = (openExpressions[depth] ?? 0) + 1;
       if (character === "}" && depth >= 0)
         openExpressions[depth] = (openExpressions[depth] ?? 0) - 1;
-      push("punctuator", character, line);
-      index += 1;
+      readPunctuator(character);
     }
   }
   if (openExpressions.length > 0) throw unterminated("template literal", line);

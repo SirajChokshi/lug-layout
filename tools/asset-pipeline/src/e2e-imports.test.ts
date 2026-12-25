@@ -107,6 +107,26 @@ describe("specImports' written LDraw", () => {
       "s/3005s01.dat",
     ]);
   });
+
+  it.each([
+    ["a division after a postfix ++", 'const a = i++ / 2; add("3001.dat"); half(1 / 2);'],
+    ["a division after a non-null !", 'const a = size! / 2; add("3001.dat"); half(1 / 2);'],
+    ["a division after a call", 'const a = f(1) / 2; add("3001.dat"); half(1 / 2);'],
+    ["a division after a member named like a keyword", 'a.of / 2; add("3001.dat"); half(1 / 2);'],
+    ["a regex after an if's condition", 'if (ok) /["]/u.test(line); add("3001.dat");'],
+    [
+      "a regex after a for await's head",
+      'for await (const a of b) /["]/u.test(a); add("3001.dat");',
+    ],
+    [
+      "a regex that starts a statement after a block",
+      'if (ok) {}\n/["]/u.test(line); add("3001.dat");',
+    ],
+  ])("reads the names past %s", (_, spec) => {
+    expect(specImports(SPEC, spec, NOT_A_DEFINITION).written.map(({ name }) => name)).toEqual([
+      "3001.dat",
+    ]);
+  });
 });
 
 describe("specImports' imported files", () => {
