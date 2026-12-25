@@ -132,8 +132,8 @@ const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
   },
 ];
 
-function showPlanFiles(): Map<string, string> {
-  const shards = planShards(placements, track);
+function showPlanFiles(laid: ReadonlyArray<PlanTrackRecordV1> = track): Map<string, string> {
+  const shards = planShards(placements, laid);
   const manifest = planManifest(
     {
       bundleVersion: "1fd935a2278f8b65",
@@ -191,6 +191,20 @@ describe("plan archive files", () => {
     }).toEqual({
       show: [PLAN_SCHEMA_VERSION, EVENT, SHEETS],
       older: [PLAN_SCHEMA_VERSION, undefined, undefined],
+    });
+  });
+
+  it("still read a plan file written at schema 4 as it was written, byte for byte but for the schema number", () => {
+    const files = withManifest(showPlanFiles([uncoloredPiece]), { schemaVersion: 4 });
+    const read = readPlanFiles(files);
+
+    const { manifest, shards } = read.ok ? read.value : { manifest: {}, shards: [] };
+    expect({
+      manifest: canonicalJson({ ...manifest, schemaVersion: 4 }),
+      shards: shards.map(canonicalJson),
+    }).toEqual({
+      manifest: files.get(MANIFEST_FILE),
+      shards: [...files].filter(([name]) => name.startsWith("shards/")).map(([, text]) => text),
     });
   });
 
