@@ -5,6 +5,7 @@ use crate::volume::VolumePose;
 pub const NO_TECHNIC_ITEM: i32 = -1;
 pub const BOX_INTS: usize = 6;
 const AXES: usize = 3;
+const TURNS: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TechnicKind {
@@ -110,7 +111,11 @@ pub struct Turn {
 
 impl Turn {
     pub fn of(pose: VolumePose) -> Self {
-        let (cos, sin) = (pose.rot.cos(), pose.rot.sin());
+        let rot = if pose.rot < TURNS { pose.rot } else { 0 };
+        let (cos, sin) = (
+            [1, 0, -1, 0][usize::from(rot)],
+            [0, 1, 0, -1][usize::from(rot)],
+        );
         Self {
             linear: [[cos, 0, sin], [0, 1, 0], [-sin, 0, cos]],
             offset: [pose.x, pose.y_plates * PLATE_LDU, pose.z],
@@ -289,7 +294,6 @@ pub fn items_overlap(a: &PosedItem<'_>, b: &PosedItem<'_>, waivers: &[Waiver]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::turn::QuarterTurn;
     use crate::units::SIXTEENTHS_PER_LDU;
 
     const BORE: i32 = 96;
@@ -300,7 +304,7 @@ mod tests {
             x,
             z,
             y_plates,
-            rot: QuarterTurn::ALL[usize::from(rot)],
+            rot,
         }
     }
 

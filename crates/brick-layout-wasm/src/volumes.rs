@@ -7,7 +7,7 @@ use brick_layout::technic_fit::{Feature, TechnicError, TechnicKind, TechnicSet};
 use brick_layout::volume::{
     CellParts, Ignore, LocalVolumes, OverlapHit, PosedCells, VolumeError, VolumePose, NO_OVERLAP,
 };
-use brick_layout::{Axis, QuarterTurn};
+use brick_layout::Axis;
 
 use crate::lattice::{BAD_POSE, BAD_STAGING};
 use crate::mate::classes_of;
@@ -54,7 +54,7 @@ pub struct Held {
 }
 
 pub fn volume_pose(x: i32, z: i32, y_plates: i32, rot: u32) -> Option<VolumePose> {
-    let rot = QuarterTurn::from_index(u8::try_from(rot).ok()?)?;
+    let rot = u8::try_from(rot).ok().filter(|&rot| rot < 4)?;
     Some(VolumePose {
         x,
         z,

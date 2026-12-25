@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS};
 
 const CHUNK_STUDS: i32 = 32;
@@ -87,7 +86,7 @@ pub struct VolumePose {
     pub x: i32,
     pub z: i32,
     pub y_plates: i32,
-    pub rot: QuarterTurn,
+    pub rot: u8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -111,7 +110,8 @@ pub(crate) fn turn_sin(rot: u8) -> i32 {
 }
 
 fn turning(pose: VolumePose) -> (i32, i32) {
-    (pose.rot.cos(), pose.rot.sin())
+    let rot = if pose.rot < TURNS { pose.rot } else { 0 };
+    (turn_cos(rot), turn_sin(rot))
 }
 
 pub fn posed_cell(cell_x: i32, cell_z: i32, pose: VolumePose) -> (i32, i32) {
@@ -137,7 +137,8 @@ impl PosedCells {
     }
 
     pub fn place(&mut self, local: &LocalVolumes, pose: VolumePose) {
-        let (cos, sin) = turning(pose);
+        let rot = if pose.rot < TURNS { pose.rot } else { 0 };
+        let (cos, sin) = (turn_cos(rot), turn_sin(rot));
         let y_ldu = pose.y_plates * PLATE_LDU;
         self.cell_x.clear();
         self.cell_z.clear();
@@ -156,7 +157,7 @@ impl PosedCells {
             self.parts_at.push(local.parts_at[c]);
         }
         self.parts = Rc::clone(&local.parts);
-        self.turn = (local.turn + pose.rot.index()) % TURNS;
+        self.turn = (local.turn + rot) % TURNS;
         self.sixteenths_up = local.sixteenths_up + y_ldu * SIXTEENTHS_PER_LDU;
     }
 
@@ -1035,7 +1036,7 @@ impl VolumeWorld {
         self.scratch.place(local, pose);
         let (cell_x0, cell_z0, width, depth) = self.scratch.bounds();
         let y_ldu = pose.y_plates * PLATE_LDU;
-        let turn = pose.rot.index();
+        let turn = if pose.rot < TURNS { pose.rot } else { 0 };
         let grid = match self.grids.get_mut(&(key, turn)) {
             Some((grid, uses)) => {
                 if grid.width != width || grid.depth != depth {
@@ -1068,7 +1069,7 @@ impl VolumeWorld {
             .remove(&owner)
             .ok_or(VolumeError::NotIndexed(owner as u32))?;
         self.index.remove(row)?;
-        let turn = pose.rot.index();
+        let turn = if pose.rot < TURNS { pose.rot } else { 0 };
         if let Some((_, uses)) = self.grids.get_mut(&(key, turn)) {
             *uses -= 1;
             if *uses == 0 {
@@ -1118,7 +1119,7 @@ mod tests {
             x,
             z,
             y_plates,
-            rot: QuarterTurn::R0,
+            rot: 0,
         }
     }
 

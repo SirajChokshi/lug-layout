@@ -5,11 +5,13 @@ use rustc_hash::FxHashMap;
 use crate::axis::Axis;
 use crate::mate_zones::posed_box;
 use crate::stud_lattice::MateClassTable;
+use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 use crate::volume::{CellParts, LocalVolumes, VolumePose};
 
 pub const SOLID_INTS: usize = 6;
 const AXES: usize = 3;
+const TURNS: u8 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StudSolids {
@@ -178,6 +180,10 @@ fn across_v(dimension: usize) -> usize {
     (dimension + 2) % AXES
 }
 
+fn quarter_turn(rot: u8) -> QuarterTurn {
+    QuarterTurn::from_index(rot % TURNS).unwrap_or(QuarterTurn::R0)
+}
+
 impl BodyConnectors {
     pub fn new(connectors: Vec<BodyConnector>) -> Self {
         let mut lines: Vec<(LineKey, u32)> = connectors
@@ -270,7 +276,7 @@ pub fn solid_meets(
 
 fn origin_in(origin: [i32; AXES], from: VolumePose, to: VolumePose) -> [i32; AXES] {
     let [x, y, z] = origin;
-    let (from_turn, to_turn) = (from.rot, to.rot);
+    let (from_turn, to_turn) = (quarter_turn(from.rot), quarter_turn(to.rot));
     let (world_x, world_z) = from_turn.rotate(x, z);
     let world_x = world_x + (from.x - to.x) * SIXTEENTHS_PER_LDU;
     let world_z = world_z + (from.z - to.z) * SIXTEENTHS_PER_LDU;
@@ -311,7 +317,7 @@ fn engages_on_line(
     other: PosedStuds<'_>,
     classes: &MateClassTable,
 ) -> bool {
-    let (own_turn, other_turn) = (own.pose.rot, other.pose.rot);
+    let (own_turn, other_turn) = (quarter_turn(own.pose.rot), quarter_turn(other.pose.rot));
     own.studs.lines(stud).any(|l| {
         let connector = &own.connectors.connectors[own.studs.line_connector[l] as usize];
         let Some(axis) = connector.axis else {
@@ -346,7 +352,7 @@ pub fn clear_or_mated(
     classes: &MateClassTable,
 ) -> bool {
     let solid = posed_box(own.studs.solid[stud], own.pose);
-    let axis = own.studs.axis[stud].map(|axis| axis.turned(own.pose.rot));
+    let axis = own.studs.axis[stud].map(|axis| axis.turned(quarter_turn(own.pose.rot)));
     if !solid_meets(&solid, axis, region) {
         return true;
     }
@@ -356,7 +362,6 @@ pub fn clear_or_mated(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::turn::QuarterTurn;
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
 
@@ -419,20 +424,20 @@ mod tests {
             x: 40,
             z: -20,
             y_plates: 3,
-            rot: QuarterTurn::R90,
+            rot: 1,
         };
         let to = VolumePose {
             x: -20,
             z: 60,
             y_plates: 1,
-            rot: QuarterTurn::R270,
+            rot: 3,
         };
         let origin = [5 * LDU, 8 * LDU, -7 * LDU];
         let turned = origin_in(origin, from, to);
         let back = origin_in(turned, to, from);
         assert_eq!(back, origin);
-        let (wx, wz) = from.rot.rotate(origin[0], origin[2]);
-        let (tx, tz) = to.rot.rotate(turned[0], turned[2]);
+        let (wx, wz) = quarter_turn(from.rot).rotate(origin[0], origin[2]);
+        let (tx, tz) = quarter_turn(to.rot).rotate(turned[0], turned[2]);
         assert_eq!(
             (tx + to.x * LDU, tz + to.z * LDU),
             (wx + from.x * LDU, wz + from.z * LDU)
