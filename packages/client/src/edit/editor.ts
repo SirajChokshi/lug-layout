@@ -19099,6 +19099,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.openWorld(id);
   }
 
+  versionCount(id: string): Promise<number> {
+    return this.session.versionCount(id);
+  }
+
   deleteWorld(id: string): Promise<boolean> {
     return this.session.deleteWorld(id);
   }

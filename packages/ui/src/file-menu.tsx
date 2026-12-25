@@ -223,6 +223,12 @@ export function useFileCommands(
   return { run, dialogOpen: worlds !== null || versions, closeDialog, elements };
 }
 
+function deletePrompt(name: string, versions: number): string {
+  if (versions === 0) return `Delete "${name}"?`;
+  const going = versions === 1 ? "named version" : `${versions} named versions`;
+  return `Delete "${name}" and its ${going}?`;
+}
+
 function WorldRow({
   editor,
   item,
@@ -236,8 +242,9 @@ function WorldRow({
   readonly disabled: boolean;
   readonly onOpened: () => void;
 }) {
-  const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
+  const onDelete = async (): Promise<void> => {
+    const versions = await editor.versionCount(item.id);
+    if (window.confirm(deletePrompt(item.name, versions))) await editor.deleteWorld(item.id);
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -260,7 +267,7 @@ function WorldRow({
           Open
         </button>
       )}
-      <button type="button" disabled={disabled} onClick={onDelete}>
+      <button type="button" disabled={disabled} onClick={() => void onDelete()}>
         Delete
       </button>
     </li>

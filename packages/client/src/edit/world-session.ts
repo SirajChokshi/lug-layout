@@ -526,6 +526,7 @@ export interface IWorldFiles {
   worldNameIssue(name: string): string | null;
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
+  versionCount(id: string): Promise<number>;
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
   saveWorld(): Promise<boolean>;
@@ -3067,6 +3068,13 @@ export class WorldSession implements IWorldSession {
     return opened;
   }
 
+  versionCount(id: string): Promise<number> {
+    return this.repository.versions(id).then(
+      (versions) => versions.length,
+      () => 0,
+    );
+  }
+
   deleteWorld(id: string): Promise<boolean> {
     return this.fileAction(
       "delete",
@@ -3254,13 +3262,18 @@ export class WorldSession implements IWorldSession {
     try {
       const packed = await this.packWorld();
       const name = this.current?.name ?? "";
+      const count = this.savedVersions.length;
+      const staying = count === 0 ? [] : [{ code: REASON.versionsStay, subjects: [], count }];
       return {
         ...packed,
         delivered: () => {
           packed.delivered();
-          this.reportDone(EXPORT, `${quotedName(name)} to ${packed.fileName}`, [
-            { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
-          ]);
+          this.reportDone(
+            EXPORT,
+            `${quotedName(name)} to ${packed.fileName}`,
+            [{ kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } }],
+            staying,
+          );
         },
         undelivered: (error) => {
           reportRefused(
