@@ -2864,6 +2864,10 @@ function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefin
   return anchor;
 }
 
+function isWholeOrHeldStuds(studs: number, heldLdu: number): boolean {
+  return Number.isSafeInteger(studs) || studs === heldLdu / STUD_LDU;
+}
+
 function offWholeLdu(ldu: number): number {
   return Math.abs(ldu - Math.round(ldu));
 }
@@ -14038,7 +14042,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void {
     const pivot = this.selection.turnPivot(this.views);
-    if (!pivot || !Number.isSafeInteger(xStuds) || !Number.isSafeInteger(zStuds)) return;
+    if (!pivot) return;
+    if (!isWholeOrHeldStuds(xStuds, pivot.x) || !isWholeOrHeldStuds(zStuds, pivot.z)) return;
     const dx = nearestStud(xStuds * STUD_LDU - pivot.x);
     const dz = nearestStud(zStuds * STUD_LDU - pivot.z);
     const box = unionBox(this.selection.boxes(this.views));
