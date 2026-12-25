@@ -31,6 +31,7 @@ export {
   World,
   groupAt,
   ownerAt,
+  type OffGrid,
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
@@ -724,6 +725,8 @@ export {
   type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
+  SCREEN_REACH,
+  SCREEN_FLOATS,
   type KernelCompletion,
   type KernelJoin,
   type KernelProposals,
