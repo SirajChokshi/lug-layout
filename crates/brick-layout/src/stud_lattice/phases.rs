@@ -212,3 +212,6 @@ impl StudPhases {
         &self.raster[start..start + (group.rows * group.words) as usize]
     }
 }
+
+#[cfg(kani)]
+mod proofs;

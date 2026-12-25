@@ -25,14 +25,14 @@ export interface LayoutPart {
 }
 
 const DRAWING_LINE = /^\s*[1-5](?:\s|$)/u;
+const EXCHANGE_LINE = /^\s*0\s+BUFEXCHG\s/iu;
 const POSITION_TOKEN = 2;
 const TURN_TOKEN = 5;
 
 function authoredPlacement(line: string): AuthoredPlacement {
   const tokens = line.trim().split(/\s+/u).map(Number);
   const at = (index: number): number => tokens[index] ?? Number.NaN;
-  const p = POSITION_TOKEN;
-  const t = TURN_TOKEN;
+  const [p, t] = [POSITION_TOKEN, TURN_TOKEN];
   return {
     position: [at(p), at(p + 1), at(p + 2)],
     turn: [
@@ -74,13 +74,9 @@ export function layoutParts(
 ): ReadonlyArray<LayoutPart> {
   const inlineParts = new Set(compiler.readModel(text).inlineParts.map((part) => part.inline));
   const sections = sectionList(text);
-  const [main] = sections;
+  const main = sections.find((s) => s.name !== null || s.lines.some((l) => DRAWING_LINE.test(l)));
   if (main === undefined) return [];
-  const named = new Map(
-    sections.flatMap((section) =>
-      section.name === null ? [] : [[section.name, section] as const],
-    ),
-  );
+  const named = new Map(sections.flatMap((s) => (s.name === null ? [] : [[s.name, s] as const])));
   const isSubmodel = (line: string): boolean => {
     const reference = lineReference(line);
     return reference !== null && named.has(reference) && !inlineParts.has(reference);
@@ -90,7 +86,9 @@ export function layoutParts(
     keep: (line: string, at: number) => boolean,
     placedAt: AuthoredPlacement | null,
   ): LayoutPart => {
-    const kept = main.lines.filter((line, at) => !DRAWING_LINE.test(line) || keep(line, at));
+    const kept = main.lines.filter((line, at) =>
+      DRAWING_LINE.test(line) ? keep(line, at) : !EXCHANGE_LINE.test(line),
+    );
     const reached = reachedSections(kept, named);
     const closure = sections.filter(
       (section) =>

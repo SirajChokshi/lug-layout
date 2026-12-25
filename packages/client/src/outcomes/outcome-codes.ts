@@ -21,6 +21,7 @@ export const SUBJECT = {
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
   studioLine: "lug:studio-line",
+  modelLine: "lug:model-line",
   table: "lug:table",
   plan: "lug:plan",
 } as const;
@@ -120,6 +121,7 @@ export const REASON = {
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
   studioLineNotRead: "lug:studio-line-not-read",
+  damagedLine: "lug:damaged-line",
   layerLocked: "lug:layer-locked",
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
