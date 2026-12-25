@@ -2361,6 +2361,16 @@ interface RidingTrain {
   readonly carrier: number | null;
 }
 
+interface CopiedTrain {
+  readonly pose: ConsistPose;
+  readonly seat: RailSeat;
+  readonly label: string;
+  readonly piece: number | null;
+  readonly carrier: number | null;
+}
+
+type TrainCarrier = Pick<CopiedTrain, "seat" | "piece" | "carrier">;
+
 interface RidingTrains {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
@@ -2372,6 +2382,8 @@ interface GroupEdit extends ModelCheck {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
   readonly landing: HeldLanding | null;
+  readonly copiedTrains: ReadonlyArray<CopiedTrain>;
+  readonly copiedGroups: GroupTable | null;
 }
 
 interface RulerAnchor {
@@ -2485,6 +2497,8 @@ interface Copied {
   readonly models: ReadonlyArray<ModelMember>;
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly pivot: LatticePoint;
+  readonly trains: ReadonlyArray<CopiedTrain>;
+  readonly groups: GroupTable | null;
 }
 
 interface SupportRider {
@@ -2724,6 +2738,17 @@ class RoadSnapQuery {
 }
 const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
+const NO_COPIED_TRAINS: ReadonlyArray<CopiedTrain> = [];
+
+type NewGroupOf = (copied: number | null) => number | null;
+
+interface CommitGrouping {
+  readonly change: GroupTableChange | null;
+  readonly groupOf: NewGroupOf;
+}
+
+const NO_GROUP: NewGroupOf = () => null;
+const LOOSE_GROUPING: CommitGrouping = { change: null, groupOf: NO_GROUP };
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
 const NO_SWAPPING: ReadonlySet<number> = new Set();
 const NO_CARRIED_PIECES: ReadonlySet<number> = new Set();
@@ -2966,7 +2991,7 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
-const TRAINS_NOT_COPIED = "trains on the rails aren't copied yet";
+const TRAINS_NOT_COPIED = "a train is copied only with all the track it stands on";
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -4831,6 +4856,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly posedModel = new PosedPlaceable();
   private readonly clash = clashOut();
+  private readonly copiedTrainClash = clashOut();
   private readonly modelClash = clashOut();
   private partClash: PartClash | null = null;
   private solidsAwaited = false;
@@ -6333,6 +6359,8 @@ export class Editor implements IEditor, IEditedWorld {
       block: this.replacedTrackBlock(copy),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -17037,17 +17065,22 @@ export class Editor implements IEditor, IEditedWorld {
   copySelection(): void {
     if (this.refusedForChild("copy")) return;
     if (!this.selection.movable) return;
+    const models = this.selection.models;
+    const pieces = this.pieceMembers(this.selection.pieces);
+    const trains = this.trainsAboard(models, pieces);
     this.copied = {
-      models: this.modelMembers(this.selection.models).map((member) => ({
+      models: this.modelMembers(models).map((member) => ({
         ...member,
         pose: this.poseWithBuilder(member.pose),
         model: null,
       })),
-      pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
+      pieces: pieces.map((piece) => ({ ...piece, index: null })),
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
+      trains,
+      groups: this.groupTable,
     };
-    const copied = this.copied.models.length + this.copied.pieces.length;
-    const trainsLeft = this.trainsLeftOutOfCopy();
+    const copied = this.copied.models.length + this.copied.pieces.length + trains.length;
+    const trainsLeft = this.trainsLeftOutOfCopy(models, pieces) - trains.length;
     this.update({
       clipboard: copied,
       selectionRefusal: null,
@@ -17057,10 +17090,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.reportCopied(trainsLeft);
   }
 
-  private trainsLeftOutOfCopy(): number {
+  private trainsLeftOutOfCopy(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<PieceMember>,
+  ): number {
     const chosen = this.selection.trains;
-    const models = this.selection.models;
-    const pieces = this.pieceMembers(this.selection.pieces);
     const laid = this.trackWorld.pieceCount;
     const carries = (placement: number): boolean =>
       movingPieceMember(pieces, placement) !== null ||
@@ -17073,17 +17107,20 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private reportCopied(trainsLeft: number): void {
-    const subjects = this.selection.members.flatMap((member, index) =>
-      member.kind === "train"
-        ? []
-        : [
-            {
-              kind: SUBJECT.selection,
-              id: String(index),
-              ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
-            },
-          ],
-    );
+    const picked = this.selection.members.filter((member) => member.kind !== "train");
+    const trains = this.copied?.trains ?? NO_COPIED_TRAINS;
+    const subjects = [
+      ...picked.map((member, index) => ({
+        kind: SUBJECT.selection,
+        id: String(index),
+        ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
+      })),
+      ...trains.map((train, index) => ({
+        kind: SUBJECT.selection,
+        id: String(picked.length + index),
+        name: train.label,
+      })),
+    ];
     this.outcomes.report(
       { name: "Copy", done: "Copied" },
       settleOutcome(
@@ -17189,7 +17226,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdStored(
     name: string,
-    { models, pieces }: Omit<Copied, "pivot">,
+    { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
   ): ReadonlyArray<Issue> {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
@@ -17204,7 +17241,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
-    this.holdCopied({ models, pieces, pivot }, name);
+    this.holdCopied({ models, pieces, pivot, trains: NO_COPIED_TRAINS, groups: null }, name);
     return [];
   }
 
@@ -17215,6 +17252,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdGroup({
       kind: "paste",
       ...this.pasteEdit(copied.models, copied.pieces),
+      copiedTrains: copied.trains,
+      copiedGroups: kitName === null ? copied.groups : null,
       frameModel: copied.models.length > 0 ? 0 : null,
       frame: copied.models[0]?.pose ?? WORLD_FRAME,
       grabX: grab.x,
@@ -17666,14 +17705,20 @@ export class Editor implements IEditor, IEditedWorld {
       ghosts.push({ placeable: { parts: pieces, studs: pieces.studs }, pose: held.frame });
     }
     for (const { seat, handle } of held.trains) {
-      const { instances, x, z } = this.railYard.ghost(seat);
-      const { refId, colorId } = handle.pose;
-      ghosts.push({
-        placeable: { parts: instances, studs: instances.studs },
-        pose: { refId, colorId, x, z, yPlates: 0, rot: 0 },
-      });
+      ghosts.push(this.trainGhost(seat, handle.pose));
+    }
+    for (const { seat, pose } of held.copiedTrains) {
+      ghosts.push(this.trainGhost(seat, pose));
     }
     return groupGhost(ghosts, held.frame);
+  }
+
+  private trainGhost(seat: RailSeat, { refId, colorId }: ConsistPose): GhostMember {
+    const { instances, x, z } = this.railYard.ghost(seat);
+    return {
+      placeable: { parts: instances, studs: instances.studs },
+      pose: { refId, colorId, x, z, yPlates: 0, rot: 0 },
+    };
   }
 
   private heldGhostGlyphs(held: HeldGroup, ghost: ChunkInstances): GhostGlyphs | null {
@@ -17698,6 +17743,10 @@ export class Editor implements IEditor, IEditedWorld {
       ...member,
       pose: turnedAbout(member.pose, pivot, direction),
     }));
+    const pieces = held.pieces.map((piece) => ({
+      ...piece,
+      pose: pieceTurnedAbout(piece.pose, pivot, direction),
+    }));
     const frameModel = held.frameModel === null ? undefined : models[held.frameModel];
     const { leftOut } = held;
     this.holdGroup({
@@ -17709,15 +17758,33 @@ export class Editor implements IEditor, IEditedWorld {
         },
       }),
       models,
-      pieces: held.pieces.map((piece) => ({
-        ...piece,
-        pose: pieceTurnedAbout(piece.pose, pivot, direction),
-      })),
+      pieces,
+      copiedTrains: this.turnedTrains(held, held.copiedTrains, models, pieces),
+      trains: this.turnedTrains(held, held.trains, models, pieces),
       frame: frameModel?.pose ?? turnedAbout(held.frame, pivot, direction),
       grabX: pivot.x,
       grabZ: pivot.z,
       placement: null,
     });
+  }
+
+  private turnedTrains<T extends TrainCarrier>(
+    held: HeldGroup,
+    trains: ReadonlyArray<T>,
+    models: ReadonlyArray<ModelMember>,
+    pieces: ReadonlyArray<PieceMember>,
+  ): ReadonlyArray<T> {
+    if (trains.length === 0) return trains;
+    const targets: GroupTargets = {
+      modelPoses: models.map(({ pose }) => pose),
+      piecePoses: pieces.map(({ pose }) => pose),
+    };
+    const move = this.ridingSeatMove;
+    return trains.map((train) =>
+      this.ridingMove(held, train, targets, move)
+        ? { ...train, seat: this.railYard.keptSeat(train.seat, move) }
+        : train,
+    );
   }
 
   private cursorShift(held: HeldGroup): { readonly dx: number; readonly dz: number } {
@@ -18515,7 +18582,7 @@ export class Editor implements IEditor, IEditedWorld {
       kind: held.kind,
       models: held.models.length,
       pieces: held.pieces.length,
-      trains: held.trains.length,
+      trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
@@ -18759,6 +18826,8 @@ export class Editor implements IEditor, IEditedWorld {
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
       trackSkip: this.trackSkip(pieces, exempt),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: riding.trains,
       riding: new Set(riding.trains.map((train) => train.handle)),
     };
@@ -18828,7 +18897,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       if (selected) {
         const reason = `${label} stands on track that isn't selected, so ${verb} it with the selection would leave it off the rails. Select the track it stands on too, or move the train along the rails.`;
-        return { trains: riding, block: this.trainRefusal(handle, seat, reason) };
+        return { trains: riding, block: this.seatRefusal(handle.pose.refId, seat, reason) };
       }
       const takeAlong = `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
       const carrierIndex =
@@ -18842,10 +18911,46 @@ export class Editor implements IEditor, IEditedWorld {
       const block =
         firstMoving !== null && firstMoving < laid
           ? this.laidPieceRefusal(firstMoving, reason)
-          : this.trainRefusal(handle, seat, reason);
+          : this.seatRefusal(handle.pose.refId, seat, reason);
       return { trains: riding, block };
     }
     return { trains: riding, block: null };
+  }
+
+  private trainsAboard(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<PieceMember>,
+  ): ReadonlyArray<CopiedTrain> {
+    const rails = this.railYard.rails();
+    if (!rails) return [];
+    const laid = this.trackWorld.pieceCount;
+    const aboard: CopiedTrain[] = [];
+    for (const { handle } of this.railYard.trains()) {
+      const seat = this.railYard.seatOf(handle);
+      if (!seat || seat.pieces.size === 0) continue;
+      let carried = 0;
+      for (const placement of seat.pieces) {
+        if (
+          movingPieceMember(pieces, placement) !== null ||
+          this.carrierMember(models, laid, placement) !== null
+        ) {
+          carried++;
+        }
+      }
+      if (carried < seat.pieces.size) continue;
+      const head = rails.placementOf(seat.head.edge);
+      const piece = movingPieceMember(pieces, head);
+      const carrier = piece === null ? this.carrierMember(models, laid, head) : null;
+      if (piece === null && carrier === null) continue;
+      aboard.push({
+        pose: handle.pose,
+        seat: this.railYard.keptSeat(seat, null),
+        label: this.trainLabelOf(handle.pose),
+        piece,
+        carrier,
+      });
+    }
+    return aboard;
   }
 
   private replacedTrackBlock(copy: PlacedModel): RefusedClick | null {
@@ -18862,19 +18967,19 @@ export class Editor implements IEditor, IEditedWorld {
     return null;
   }
 
-  private trainRefusal(handle: ConsistHandle, seat: RailSeat, reason: string): RefusedClick {
+  private seatRefusal(refId: number, seat: RailSeat, reason: string): RefusedClick {
     const { bounds } = seat.solids;
     const at = {
       x: nearestStud(((bounds[0] ?? 0) + (bounds[3] ?? 0)) / 2),
       z: nearestStud(((bounds[2] ?? 0) + (bounds[5] ?? 0)) / 2),
       rot: 0,
     };
-    return refusedAt(this.placeableAt(handle.pose.refId).id, at, reason);
+    return refusedAt(this.placeableAt(refId).id, at, reason);
   }
 
   private ridingMove(
     edit: GroupEdit,
-    train: RidingTrain,
+    train: TrainCarrier,
     targets: GroupTargets,
     out: Writable<SeatMove>,
   ): boolean {
@@ -18959,58 +19064,125 @@ export class Editor implements IEditor, IEditedWorld {
     return false;
   }
 
+  private copiedAnchor(train: CopiedTrain, targets: GroupTargets): ConsistPose | null {
+    const { pose } = train;
+    const { anchor } = pose;
+    const { track } = anchor;
+    if (train.piece !== null && track.kind === "laid") {
+      const placement = targets.piecePoses[train.piece];
+      return placement ? { ...pose, anchor: { ...anchor, track: { ...track, placement } } } : null;
+    }
+    if (train.carrier !== null && track.kind === "carried") {
+      const to = targets.modelPoses[train.carrier];
+      if (!to) return null;
+      const carrier = { ...track.carrier, x: to.x, z: to.z, yPlates: to.yPlates, rot: to.rot };
+      return { ...pose, anchor: { ...anchor, track: { ...track, carrier } } };
+    }
+    return null;
+  }
+
   private ridingRequests(edit: GroupEdit, targets: GroupTargets): ConsistRequest[] {
-    return edit.trains.map((train) => ({
+    const requests: ConsistRequest[] = edit.trains.map((train) => ({
       consist: train.ref,
       to: edit.action === "delete" ? null : this.movedAnchor(edit, train, targets),
       ridesAlong: !train.selected,
     }));
+    for (const train of edit.copiedTrains) {
+      const to = this.copiedAnchor(train, targets);
+      if (to) requests.push({ consist: null, to, ridesAlong: true });
+    }
+    return requests;
   }
 
   private ridingRefusal(edit: GroupEdit, targets: GroupTargets): RefusedClick | null {
-    if (edit.action === "delete" || edit.trains.length === 0) return null;
-    const track = this.trackWorld.drawing();
-    const { moving } = edit.trackSkip;
-    const move = this.ridingSeatMove;
+    if (edit.action === "delete") return null;
     for (let t = 0; t < edit.trains.length; t++) {
       const train = edit.trains[t];
-      if (!train || !this.ridingMove(edit, train, targets, move)) continue;
-      const seat = this.railYard.movedSeat(train.seat, move);
-      const meetsTrack =
-        track !== null && track.raisedCount() > 0 && this.meetsRaisedTrack(seat, track, moving);
-      if (meetsTrack) {
-        const reason = `${train.label} would run into raised track there.`;
-        return this.trainRefusal(train.handle, seat, reason);
-      }
-      const model = this.modelMeetingSeat(seat, edit.exempt);
-      if (!model) continue;
-      const { kind, part } = this.clash;
-      const modelLabel = model.placeable.label;
-      switch (kind) {
-        case "clear":
-          continue;
-        case "clash":
-          return this.trainRefusal(
-            train.handle,
-            seat,
-            `${train.label} would run into ${modelLabel}.`,
-          );
-        case "waiting":
-          this.solidsAwaited = true;
-          return this.trainRefusal(train.handle, seat, shapesWaitText(train.label, modelLabel));
-        case "missing":
-          return this.trainRefusal(
-            train.handle,
-            seat,
-            `${train.label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`,
-          );
-        default: {
-          const unhandled: never = kind;
-          throw new Error(`unhandled clash ${String(unhandled)}`);
+      if (!train) continue;
+      const refused = this.carrierRefusal(edit, targets, train, train.handle.pose.refId, false);
+      if (refused) return refused;
+    }
+    const copies = edit.copiedTrains;
+    for (let t = 0; t < copies.length; t++) {
+      const train = copies[t];
+      if (!train) continue;
+      const refused = this.carrierRefusal(edit, targets, train, train.pose.refId, true);
+      if (refused) return refused;
+    }
+    return null;
+  }
+
+  private carrierRefusal(
+    edit: GroupEdit,
+    targets: GroupTargets,
+    train: TrainCarrier & { readonly label: string },
+    refId: number,
+    newTrain: boolean,
+  ): RefusedClick | null {
+    const move = this.ridingSeatMove;
+    if (!this.ridingMove(edit, train, targets, move)) return null;
+    const track = this.trackWorld.drawing();
+    const seat = this.railYard.movedSeat(train.seat, move);
+    const meetsTrack =
+      track !== null &&
+      track.raisedCount() > 0 &&
+      this.meetsRaisedTrack(seat, track, edit.trackSkip.moving);
+    if (meetsTrack) {
+      return this.seatRefusal(refId, seat, `${train.label} would run into raised track there.`);
+    }
+    if (newTrain) {
+      const standing = this.railYard.standingClash(
+        seat.solids,
+        NO_SKIP,
+        this.partClashes(),
+        this.copiedTrainClash,
+      );
+      if (standing !== null) {
+        const { kind, part } = this.copiedTrainClash;
+        switch (kind) {
+          case "clear":
+            break;
+          case "clash":
+            return this.seatRefusal(refId, seat, `${train.label} would run into ${standing}.`);
+          case "waiting":
+            this.solidsAwaited = true;
+            return this.seatRefusal(refId, seat, shapesWaitText(train.label, standing));
+          case "missing":
+            return this.seatRefusal(
+              refId,
+              seat,
+              `${train.label} can't be checked against ${standing}: ${this.partTitle(part)}'s shape didn't load.`,
+            );
+          default: {
+            const unhandled: never = kind;
+            throw new Error(`unhandled ${String(unhandled)}`);
+          }
         }
       }
     }
-    return null;
+    const model = this.modelMeetingSeat(seat, edit.exempt);
+    if (!model) return null;
+    const { kind, part } = this.clash;
+    const modelLabel = model.placeable.label;
+    switch (kind) {
+      case "clear":
+        return null;
+      case "clash":
+        return this.seatRefusal(refId, seat, `${train.label} would run into ${modelLabel}.`);
+      case "waiting":
+        this.solidsAwaited = true;
+        return this.seatRefusal(refId, seat, shapesWaitText(train.label, modelLabel));
+      case "missing":
+        return this.seatRefusal(
+          refId,
+          seat,
+          `${train.label} can't be checked against ${modelLabel}: ${this.partTitle(part)}'s shape didn't load.`,
+        );
+      default: {
+        const unhandled: never = kind;
+        throw new Error(`unhandled clash ${String(unhandled)}`);
+      }
+    }
   }
 
   private poseWithBuilder(pose: TaggedPose): TaggedPose {
@@ -19076,7 +19248,7 @@ export class Editor implements IEditor, IEditedWorld {
   private trackChange(
     pieces: ReadonlyArray<PieceMember>,
     targets: ReadonlyArray<Pose16> | null,
-    newGroup: number | null = null,
+    newGroup: NewGroupOf = NO_GROUP,
     newLayers: ReadonlyArray<number> | null = null,
   ): TrackChange {
     const track = this.trackWorld.drawing();
@@ -19090,7 +19262,7 @@ export class Editor implements IEditor, IEditedWorld {
       const pose = targets?.[member];
       if (!pose) return;
       const newLayer = newLayers?.[member] ?? active;
-      const tags = index === null ? { layer: newLayer, group: newGroup } : { layer, group };
+      const tags = index === null ? { layer: newLayer, group: newGroup(group) } : { layer, group };
       lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, color, ...tags });
     });
     return { lift: lift.toSorted(byIndex), lay: lay.toSorted(byIndex) };
@@ -19114,6 +19286,8 @@ export class Editor implements IEditor, IEditedWorld {
       block: this.seatsBlock(pieces, NO_MODELS),
       trackSkip: this.trackSkip(pieces, NO_MODELS),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -19652,8 +19826,7 @@ export class Editor implements IEditor, IEditedWorld {
       edit.landing === null ? null : this.landedDocument(edit, edit.landing, placement);
     const leftOutChange =
       leftOut.length === 0 ? null : { before: this.leftOut, after: [...this.leftOut, ...leftOut] };
-    const grouping = kitName === null ? null : this.newGroup(kitName);
-    const group = grouping?.groups[0] ?? null;
+    const grouping = kitName === null ? this.copiedGrouping(edit) : this.kitGrouping(kitName);
     const lifts: PlacementRequest[] = (placement.lifts ?? []).map((model) => ({
       placement: model.placement,
       to: null,
@@ -19663,7 +19836,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
       if (member.model) return { placement: member.model.placement, to };
       const layer = landed?.modelLayers[index];
-      const tagged = this.asNewPlacement(to, group);
+      const tagged = this.asNewPlacement(to, grouping.groupOf(member.pose.group));
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
     const pins =
@@ -19674,13 +19847,19 @@ export class Editor implements IEditor, IEditedWorld {
     const pinLayer = first?.model ? first.pose.layer : this.layers.activeLayer();
     const pinned = pins.map((pin) => ({
       placement: null,
-      to: { ...pin, layer: pinLayer, group },
+      to: {
+        ...pin,
+        layer: pinLayer,
+        group: grouping.groupOf(
+          pinFrame === null ? null : (edit.models[pinFrame]?.pose.group ?? null),
+        ),
+      },
     }));
     const requests = [...lifts, ...moves, ...pinned, ...(placement.refill ?? NO_REFILL_REQUESTS)];
     const change = this.trackChange(
       edit.pieces,
       placement.piecePoses,
-      group,
+      grouping.groupOf,
       landed?.pieceLayers ?? null,
     );
     const consists = this.ridingRequests(edit, placement);
@@ -19696,7 +19875,7 @@ export class Editor implements IEditor, IEditedWorld {
       requests,
       change,
       null,
-      grouping,
+      grouping.change,
       leftOutChange,
       consists,
       landed?.document ?? null,
@@ -19778,11 +19957,33 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private newGroup(name: string): GroupTableChange {
+  private kitGrouping(name: string): CommitGrouping {
     const created = this.groupTable.created([], () => name);
     if (!created.ok) throw new Error(`group "${name}" can't be made: ${issueText(created.issues)}`);
     const { table, id } = created.value;
-    return { action: "group", groups: [id], before: this.groupTable, after: table };
+    return {
+      change: { action: "group", groups: [id], before: this.groupTable, after: table },
+      groupOf: () => id,
+    };
+  }
+
+  private copiedGrouping(edit: GroupEdit): CommitGrouping {
+    const source = edit.copiedGroups;
+    if (!source) return LOOSE_GROUPING;
+    const tags = [
+      ...edit.models.map(({ pose }) => pose.group),
+      ...edit.pieces.map(({ group }) => group),
+    ];
+    if (tags.every((tag) => tag === null)) return LOOSE_GROUPING;
+    const copies = this.groupTable.copiesOf(source, tags);
+    if (!copies.ok) {
+      throw new Error(`copied groups can't be made: ${issueText(copies.issues)}`);
+    }
+    const { table, groups, copyOf } = copies.value;
+    return {
+      change: { action: "group", groups, before: this.groupTable, after: table },
+      groupOf: copyOf,
+    };
   }
 
   undo(eventTimeMs: number): void {
@@ -20130,7 +20331,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async storedMembers(
     shards: ReadonlyArray<WorldShardV2>,
-  ): Promise<Decoded<Omit<Copied, "pivot">>> {
+  ): Promise<Decoded<Omit<Copied, "pivot" | "trains" | "groups">>> {
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
     if (!poses.ok) return poses;
