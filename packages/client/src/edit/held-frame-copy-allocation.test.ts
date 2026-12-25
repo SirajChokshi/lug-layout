@@ -69,6 +69,8 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.warmCompiler();
   }
 
+  async prefetchRecords(): Promise<void> {}
+
   importText(
     fileName: string,
     text: string,
