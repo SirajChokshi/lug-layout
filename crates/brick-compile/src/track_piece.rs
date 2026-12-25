@@ -8,7 +8,7 @@ use crate::rail_scan::{
 };
 use crate::track_ends::{
     entry_inward_angle, part_frame_heading_grid, relative_to_entry, EndPose, RelativeEnd,
-    HALF_STEPS_PER_TURN, LDU_PER_STUD,
+    LDU_PER_STUD,
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
@@ -19,6 +19,7 @@ use brick_math::zeta16::{
 };
 
 const ROUTE_HEADING_DIFFERENCES: [i64; 3] = [HALF_TURN - 1, HALF_TURN, HALF_TURN + 1];
+const HALF_STEPS_PER_TURN: f64 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceKind {
@@ -357,8 +358,17 @@ fn order_connectors(ends: &[ExactEnd]) -> Vec<usize> {
     let Some(entry) = ends.first() else {
         return Vec::new();
     };
-    let (opposite, rest): (Vec<usize>, Vec<usize>) = (1..ends.len())
-        .partition(|&index| heading_difference(ends[index].heading, entry.heading) == HALF_TURN);
+    let others: Vec<usize> = (1..ends.len()).collect();
+    let opposite: Vec<usize> = others
+        .iter()
+        .copied()
+        .filter(|&index| heading_difference(ends[index].heading, entry.heading) == HALF_TURN)
+        .collect();
+    let rest: Vec<usize> = others
+        .iter()
+        .copied()
+        .filter(|index| !opposite.contains(index))
+        .collect();
     std::iter::once(0).chain(opposite).chain(rest).collect()
 }
 
