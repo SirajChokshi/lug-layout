@@ -92,6 +92,7 @@ export const REASON = {
   noHeldSwitch: "lug:no-held-switch",
   noHeldTrack: "lug:no-held-track",
   noOpenEnd: "lug:no-open-end",
+  noTrackToExtend: "lug:no-track-to-extend",
   noTrackChoice: "lug:no-track-choice",
   notDrawingTrack: "lug:not-drawing-track",
   noGap: "lug:no-gap",
