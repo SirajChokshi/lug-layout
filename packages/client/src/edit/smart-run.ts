@@ -83,7 +83,7 @@ export interface SmartParts {
   pieceUnder(near: number, x: number, z: number): number | null;
   onLaidTrack(x: number, z: number): boolean;
   curved(placement: number): boolean;
-  level(placement: number): boolean;
+  atDragHeight(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
   fitMissed(anchor: Pose16, entry: Pose16): KernelFitMiss | null;
 }
@@ -734,7 +734,7 @@ export class SmartRun {
   ): number | null {
     const placement = field.placementOf(blocker);
     if (placement === null || placement >= this.liftable || replaced.has(placement)) return null;
-    return this.parts.level(placement) && this.liftableCached(placement) ? placement : null;
+    return this.parts.atDragHeight(placement) && this.liftableCached(placement) ? placement : null;
   }
 
   private liftableCached(placement: number): boolean {
