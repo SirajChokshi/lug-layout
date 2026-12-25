@@ -1,11 +1,12 @@
 use std::collections::{HashSet, VecDeque};
 
-use crate::ldraw::{header_of, normalize_reference, subfile_reference};
-use crate::model::split_sections;
+use crate::ldraw::{header_of, normalize_reference, subfile_reference, Header};
+use crate::model::{declares_model, split_sections, PART_FILE_EXTENSION};
 
 const LIGHT_BLUISH_GREY: u32 = 71;
 const IDENTITY_AT_ORIGIN: &str = "0 0 0 1 0 0 0 1 0 0 0 1";
 const DRAWING_LINE_KINDS: [&str; 5] = ["1", "2", "3", "4", "5"];
+const SURFACE_LINE_KINDS: [&str; 2] = ["3", "4"];
 
 pub struct ChosenFile {
     pub name: String,
@@ -28,7 +29,7 @@ struct PartFile<'a> {
     from: usize,
     file: &'a ChosenFile,
     name: String,
-    stated_name: Option<String>,
+    foldered_name: Option<String>,
     body: String,
     inner: Vec<Section>,
 }
@@ -48,16 +49,42 @@ fn sections(text: &str) -> Vec<Section> {
         .collect()
 }
 
+fn sections_from_main(text: &str) -> Vec<Section> {
+    let mut all = sections(text);
+    if matches!(all.as_slice(), [first, _, ..] if first.name.is_empty() && !draws(&first.body)) {
+        all.remove(0);
+    }
+    all
+}
+
+fn has_line_of(text: &str, kinds: &[&str]) -> bool {
+    text.lines().any(|line| {
+        line.split_whitespace()
+            .next()
+            .is_some_and(|kind| kinds.contains(&kind))
+    })
+}
+
+fn is_model(main: &Section) -> bool {
+    declares_model(&header_of(&main.body)).unwrap_or_else(|| {
+        !main.name.is_empty()
+            && !main.name.ends_with(PART_FILE_EXTENSION)
+            && !has_line_of(&main.body, &SURFACE_LINE_KINDS)
+    })
+}
+
+fn foldered_name(header: &Header, file_name: &str) -> Option<String> {
+    let stated = part_name(&header.name);
+    let folder = stated.strip_suffix(file_name)?;
+    folder.ends_with('/').then_some(stated)
+}
+
 fn part_name(name: &str) -> String {
     normalize_reference(&name.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 fn draws(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.split_whitespace()
-            .next()
-            .is_some_and(|kind| DRAWING_LINE_KINDS.contains(&kind))
-    })
+    has_line_of(text, &DRAWING_LINE_KINDS)
 }
 
 fn references(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -69,18 +96,21 @@ fn section(name: &str, body: &str) -> String {
 }
 
 impl<'a> PartFile<'a> {
-    fn read(from: usize, file: &'a ChosenFile) -> Self {
-        let mut all = sections(&file.text).into_iter();
-        let body = all.next().map(|main| main.body).unwrap_or_default();
-        let stated = part_name(&header_of(&body).name);
-        PartFile {
+    fn read(from: usize, file: &'a ChosenFile) -> Option<Self> {
+        if !file.part || !draws(&file.text) {
+            return None;
+        }
+        let mut all = sections_from_main(&file.text).into_iter();
+        let main = all.next().filter(|main| !is_model(main))?;
+        let name = part_name(&file.name);
+        Some(PartFile {
             from,
             file,
-            name: part_name(&file.name),
-            stated_name: (!stated.is_empty()).then_some(stated),
-            body,
+            foldered_name: foldered_name(&header_of(&main.body), &name),
+            name,
+            body: main.body,
             inner: all.collect(),
-        }
+        })
     }
 
     fn model_name(&self) -> String {
@@ -96,15 +126,11 @@ impl<'a> PartFile<'a> {
 fn part_named<'a>(parts: &'a [PartFile<'a>], reference: &str) -> Option<&'a PartFile<'a>> {
     parts
         .iter()
-        .find(|part| part.name == reference)
-        .or_else(|| {
-            parts
-                .iter()
-                .find(|part| part.stated_name.as_deref() == Some(reference))
-        })
+        .find(|part| part.foldered_name.as_deref().unwrap_or(&part.name) == reference)
+        .or_else(|| parts.iter().find(|part| part.name == reference))
 }
 
-fn with_parts(model: &str, text: &str, parts: &[PartFile]) -> Embedded {
+fn with_parts(model: &str, text: &str, placed: Option<&PartFile>, parts: &[PartFile]) -> Embedded {
     let own = sections(text);
     let has_sections = own.iter().any(|section| !section.name.is_empty());
     let mut defined: HashSet<String> = own.into_iter().map(|section| section.name).collect();
@@ -115,7 +141,10 @@ fn with_parts(model: &str, text: &str, parts: &[PartFile]) -> Embedded {
         if defined.contains(&reference) {
             continue;
         }
-        let Some(part) = part_named(parts, &reference) else {
+        let Some(part) = placed
+            .filter(|part| part.name == reference)
+            .or_else(|| part_named(parts, &reference))
+        else {
             continue;
         };
         added.push_str(&section(&reference, &part.body));
@@ -155,7 +184,7 @@ fn one_part_model(part: &PartFile, parts: &[PartFile]) -> Embedded {
         "0 {title}\n0 Name: {model}\n{author}1 {LIGHT_BLUISH_GREY} {IDENTITY_AT_ORIGIN} {}\n",
         part.name
     );
-    with_parts(&model, &placed, parts)
+    with_parts(&model, &placed, Some(part), parts)
 }
 
 fn models_of_unused(parts: &[PartFile], used: &HashSet<usize>) -> Vec<AssembledFile> {
@@ -190,8 +219,7 @@ pub fn assemble_part_files(files: &[ChosenFile]) -> Vec<AssembledFile> {
     let parts: Vec<PartFile> = files
         .iter()
         .enumerate()
-        .filter(|(_, file)| file.part && draws(&file.text))
-        .map(|(from, file)| PartFile::read(from, file))
+        .filter_map(|(from, file)| PartFile::read(from, file))
         .collect();
     let part_indices: HashSet<usize> = parts.iter().map(|part| part.from).collect();
     let mut used = HashSet::new();
@@ -200,11 +228,9 @@ pub fn assemble_part_files(files: &[ChosenFile]) -> Vec<AssembledFile> {
         if part_indices.contains(&from) {
             continue;
         }
-        let embedded = (!file.part).then(|| with_parts(&file.name, &file.text, &parts));
-        let text = embedded.and_then(|embedded| {
-            used.extend(&embedded.used);
-            (!embedded.used.is_empty()).then_some(embedded.text)
-        });
+        let embedded = with_parts(&file.name, &file.text, None, &parts);
+        used.extend(&embedded.used);
+        let text = (!embedded.used.is_empty()).then_some(embedded.text);
         assembled.push(AssembledFile { from, text });
     }
     assembled.extend(models_of_unused(&parts, &used));
@@ -300,5 +326,58 @@ mod tests {
                 text: None
             }
         );
+    }
+
+    #[test]
+    fn a_chosen_part_keeps_its_own_shape_when_another_file_shares_its_name_or_it_opens_with_a_comment(
+    ) {
+        let files = [
+            file("Hut.dat", "0 First\n3 16 first\n".to_string()),
+            file(
+                "hut.dat",
+                "0 // saved twice\n0 FILE hut.dat\n0 Second\n3 16 second\n".to_string(),
+            ),
+        ]
+        .map(|file| ChosenFile { part: true, ..file });
+        let bodies: Vec<String> = assemble_part_files(&files)
+            .into_iter()
+            .flat_map(|model| sections(&model.text.unwrap_or_default()))
+            .filter(|section| section.name == "hut.dat")
+            .map(|section| section.body)
+            .collect();
+        assert_eq!(bodies, ["0 First\n3 16 first\n", "0 Second\n3 16 second\n"]);
+    }
+
+    #[test]
+    fn a_part_copied_with_the_old_name_in_its_header_never_replaces_the_part_a_model_places() {
+        let files = [
+            file("hut.ldr", format!("1 1 {PLACED} 3001.dat\n")),
+            file(
+                "my brick.dat",
+                "0 Mine\n0 Name: 3001.dat\n3 16 mine\n".to_string(),
+            ),
+        ];
+        let assembled = assemble_part_files(&files);
+        assert_eq!(assembled[0].text, None);
+        assert_eq!(names(&assembled[1]), ["my brick.ldr", "my brick.dat"]);
+    }
+
+    #[test]
+    fn a_model_saved_as_a_dat_stays_a_model() {
+        let files = [
+            file(
+                "train.dat",
+                format!("0 FILE main.ldr\n1 1 {PLACED} train.dat\n0 FILE train.dat\n3 16 a\n"),
+            ),
+            file(
+                "yard.dat",
+                format!("0 Yard\n0 !LDRAW_ORG Model\n1 1 {PLACED} shed.dat\n"),
+            ),
+            file("shed.dat", "0 Shed\n3 16 a\n".to_string()),
+        ];
+        let assembled = assemble_part_files(&files);
+        assert_eq!(assembled.len(), 2);
+        assert_eq!(assembled[0].text, None);
+        assert_eq!(names(&assembled[1]), ["yard.dat", "shed.dat"]);
     }
 }

@@ -14,7 +14,7 @@ const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
-const PART_FILE_EXTENSION: &str = ".dat";
+pub(crate) const PART_FILE_EXTENSION: &str = ".dat";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const EXACT_PRINT_DECIMALS: u32 = 2;
@@ -554,14 +554,8 @@ impl Section {
     }
 
     fn is_part(&self) -> bool {
-        let declared = self
-            .header
-            .ldraw_org
-            .as_deref()
-            .and_then(|org| org.split_whitespace().next())
-            .map(str::to_ascii_lowercase);
-        match declared {
-            Some(kind) => kind.trim_start_matches(UNOFFICIAL_PREFIX) != MODEL_ORG,
+        match declares_model(&self.header) {
+            Some(model) => !model,
             None => self.name.ends_with(PART_FILE_EXTENSION) || self.has_geometry(),
         }
     }
@@ -575,6 +569,15 @@ impl Section {
                 _ => (triangles, quads),
             })
     }
+}
+
+pub(crate) fn declares_model(header: &Header) -> Option<bool> {
+    let kind = header.ldraw_org.as_deref()?.split_whitespace().next()?;
+    Some(
+        kind.to_ascii_lowercase()
+            .trim_start_matches(UNOFFICIAL_PREFIX)
+            == MODEL_ORG,
+    )
 }
 
 fn main_section(sections: &[Section]) -> usize {
