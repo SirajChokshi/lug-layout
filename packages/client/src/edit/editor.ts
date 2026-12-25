@@ -15060,7 +15060,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private officialSetOf(ref: string): string | null {
-    return this.catalog.realSetOf(ref)?.set ?? null;
+    return this.catalog.pinnedSetOf(ref);
   }
 
   private describeElements(ref: string): RealElementsDescription | null {
