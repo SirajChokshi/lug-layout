@@ -137,10 +137,6 @@ pub fn faces_path(part: &str) -> String {
     format!("{}.faces.dat", path.strip_suffix(".dat").unwrap_or(&path))
 }
 
-pub fn canonical<L: Library + ?Sized>(library: &L, path: &str) -> Option<Canonical> {
-    canonical_of(&Outline::of(library, path)?)
-}
-
 pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     let triangles = &outline.triangles;
     let mut best: Option<Vec<Face>> = None;
@@ -222,7 +218,7 @@ pub fn inverted(at: &Affine) -> Affine {
 
 impl GeometryCopy {
     pub fn measured<L: Library + ?Sized>(library: &L, part: &str) -> Option<GeometryCopy> {
-        let found = canonical(library, &patch_path(part))?;
+        let found = canonical_of(&Outline::of(library, &patch_path(part))?)?;
         Some(GeometryCopy {
             part: part.to_string(),
             digest: found.digest,
@@ -273,12 +269,8 @@ impl GeometryCopy {
             .collect()
     }
 
-    pub fn digests_alike(&self, copy: &Canonical) -> bool {
-        copy.digest == self.digest
-    }
-
     pub fn placements_into(&self, copy: &Canonical, faces: &str) -> Vec<Affine> {
-        if !self.digests_alike(copy) || copy.faces != faces.trim_end_matches('\n') {
+        if copy.digest != self.digest || copy.faces != faces.trim_end_matches('\n') {
             return Vec::new();
         }
         let mut out = Vec::new();

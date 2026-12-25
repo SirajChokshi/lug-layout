@@ -168,14 +168,6 @@ fn placeable(cylinders: &[Affine]) -> Vec<Affine> {
         .collect()
 }
 
-fn is_cylinder_primitive(path: &str) -> bool {
-    cylinder_fraction(path).is_some()
-}
-
-fn is_full_cylinder_primitive(path: &str) -> bool {
-    cylinder_fraction(path).is_some_and(|(numerator, denominator)| numerator == denominator)
-}
-
 pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
     library: &'a L,
     table: PrimitiveTable,
@@ -788,9 +780,9 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     if let Some(templates) = self.table.where_open.get(&child) {
                         out.where_open.extend(templates.iter().map(template));
                     }
-                    if is_cylinder_primitive(&child) {
+                    if let Some((numerator, denominator)) = cylinder_fraction(&child) {
                         out.cylinders.push(matrix);
-                        if is_full_cylinder_primitive(&child) {
+                        if numerator == denominator {
                             out.full_cylinders.push(matrix);
                         }
                         continue;
