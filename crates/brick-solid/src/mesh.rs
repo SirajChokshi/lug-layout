@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::disjoint::DisjointSet;
 use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
+use brick_math::vec3::{cross, norm, sub};
 
 pub const WELD_EPSILON_LDU: f64 = 0.05;
 const MIN_SMOOTHING_COSINE: f64 = 0.5;
@@ -69,55 +71,11 @@ fn weld_key(p: Vec3) -> WeldKey {
     )
 }
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn length(v: Vec3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
 fn edge_key(a: u32, b: u32) -> (u32, u32) {
     if a < b {
         (a, b)
     } else {
         (b, a)
-    }
-}
-
-struct DisjointSet {
-    parent: Vec<usize>,
-}
-
-impl DisjointSet {
-    fn new(size: usize) -> Self {
-        DisjointSet {
-            parent: (0..size).collect(),
-        }
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            self.parent[x] = self.parent[self.parent[x]];
-            x = self.parent[x];
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra != rb {
-            self.parent[ra] = rb;
-        }
     }
 }
 
@@ -153,7 +111,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
             }
             let [a, b, c] = corners.map(|i| positions[i as usize]);
             let normal = cross(sub(b, a), sub(c, a));
-            if length(normal) == 0.0 {
+            if norm(normal) == 0.0 {
                 continue;
             }
             welded.push((corners, triangle.color));
@@ -199,7 +157,7 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
         .face_normals
         .iter()
         .map(|n| {
-            let l = length(*n);
+            let l = norm(*n);
             [n[0] / l, n[1] / l, n[2] / l]
         })
         .collect();
@@ -248,7 +206,7 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
             let index = *vertex_of.entry((position_index, root)).or_insert_with(|| {
                 let p = welded.positions[position_index as usize];
                 let n = accumulated[&root];
-                let l = length(n);
+                let l = norm(n);
                 mesh.positions
                     .extend([p[0] as f32, p[1] as f32, p[2] as f32]);
                 mesh.normals

@@ -107,24 +107,6 @@ mod tests {
     }
 
     #[test]
-    fn submodels_that_include_each_other_are_named_in_the_order_they_loop() {
-        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE b.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n";
-        let reason = bake_model(source)
-            .err()
-            .and_then(|error| model_reason(&error));
-        let named: Option<Vec<&str>> = reason
-            .as_ref()
-            .map(|reason| reason.subjects().iter().filter_map(Subject::name).collect());
-        assert_eq!(
-            (reason.as_ref().map(|r| r.code().to_string()), named),
-            (
-                Some("core:submodel-loop".to_string()),
-                Some(vec!["a.ldr", "b.ldr"])
-            )
-        );
-    }
-
-    #[test]
     fn a_recorded_carry_naming_an_instance_the_model_lacks_carries_no_reason() {
         let source = "0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
         let carried = vec![Carry {

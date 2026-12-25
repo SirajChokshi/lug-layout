@@ -22,6 +22,7 @@ use brick_math::trig::planar_length;
 pub use brick_math::identify::IDENTIFY_LDU;
 use brick_math::identify::{identified, sixteenths, IDENTIFY_REPRESENTATION_GUARD_LDU};
 use brick_math::units;
+use brick_math::vec3::{cross, sub};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const CERTAIN_LDU: f64 = 1e-6;
@@ -557,18 +558,6 @@ fn floored(value: f64) -> i64 {
 
 fn axis_key(value: f64) -> i64 {
     floored(value / IDENTIFY_LDU)
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 const PLAN_BUDGET: f64 = 65_536.0;

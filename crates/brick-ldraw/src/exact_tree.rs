@@ -6,7 +6,7 @@ use num_bigint::BigInt;
 
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{normalize_reference, parse_color};
-use crate::library::Library;
+use crate::library::{resolve_reference, Library, Lod};
 use brick_math::exact::{Decimal, Exact, ExactRational};
 
 pub type ExactPoint = [Exact; 3];
@@ -15,7 +15,6 @@ pub type FloatMatrix = [f64; 12];
 
 const SUBFILE_NUMBERS: usize = 12;
 const SUBFILE_HEADER_TOKENS: usize = SUBFILE_NUMBERS + 1;
-const SEARCH_FOLDERS: [&str; 2] = ["parts", "p"];
 const STUD_PREFIX: &str = "stud";
 const PART_EXTENSION: &str = ".dat";
 const FLOAT_IDENTITY: FloatMatrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
@@ -209,11 +208,8 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
     }
 
     fn source(&self, reference: &str) -> Option<&'a str> {
-        SEARCH_FOLDERS
-            .iter()
-            .map(|folder| format!("{folder}/{reference}"))
-            .chain(std::iter::once(reference.to_string()))
-            .find_map(|path| self.library.source(&path))
+        self.library
+            .source(&resolve_reference(self.library, Lod::Standard, reference)?)
     }
 
     fn lines(&mut self, reference: &str) -> Result<Rc<Vec<TreeLine>>, TreeError> {
