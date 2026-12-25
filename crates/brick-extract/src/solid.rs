@@ -5,7 +5,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 use super::depth_bands::DepthBands;
-use super::profile::Point;
+use super::profile::{point_segment, Point};
 use brick_geom::circle::{
     approximate_span, certainly_uncovered, contains as arc_contains,
     covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns, span,
@@ -801,15 +801,7 @@ fn contains(polygon: &[Local], point: [f64; 2]) -> bool {
 }
 
 fn segment_radius(a: Local, b: Local) -> f64 {
-    let du = b[0] - a[0];
-    let dv = b[1] - a[1];
-    let span = du * du + dv * dv;
-    let t = if span == 0.0 {
-        0.0
-    } else {
-        (-(a[0] * du + a[1] * dv) / span).clamp(0.0, 1.0)
-    };
-    planar_length(a[0] + t * du, a[1] + t * dv)
+    point_segment([0.0; 2], [a[0], a[1]], [b[0], b[1]])
 }
 
 fn nearest_radius(polygon: &[Local]) -> f64 {
@@ -819,17 +811,6 @@ fn nearest_radius(polygon: &[Local]) -> f64 {
     (0..polygon.len())
         .map(|k| segment_radius(polygon[k], polygon[(k + 1) % polygon.len()]))
         .fold(f64::INFINITY, f64::min)
-}
-
-fn point_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let (du, dv) = (b[0] - a[0], b[1] - a[1]);
-    let span = du * du + dv * dv;
-    let t = if span == 0.0 {
-        0.0
-    } else {
-        (((p[0] - a[0]) * du + (p[1] - a[1]) * dv) / span).clamp(0.0, 1.0)
-    };
-    planar_length(p[0] - a[0] - t * du, p[1] - a[1] - t * dv)
 }
 
 fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
@@ -1364,30 +1345,13 @@ impl Solid {
     }
 
     fn around(&self, probe: &Probe, reach: f64, depths: (f64, f64), distance: f64) -> Vec<u32> {
-        let mut out = Vec::new();
-        self.each_around(probe, (reach, distance), depths, |index| {
-            out.push(index);
-            true
-        });
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    fn each_around(
-        &self,
-        probe: &Probe,
-        (reach, distance): (f64, f64),
-        depths: (f64, f64),
-        found: impl FnMut(u32) -> bool,
-    ) -> bool {
         let (i, j) = plan_axes(probe.axis);
         let margin = distance + IDENTIFY_LDU;
         let plan = [
             [probe.entrance[i] - margin, probe.entrance[j] - margin],
             [probe.entrance[i] + margin, probe.entrance[j] + margin],
         ];
-        self.each(probe, reach, depths, Some(&plan), found)
+        self.gather(probe, reach, depths, Some(&plan))
     }
 
     fn gather(
@@ -1423,18 +1387,7 @@ impl Solid {
         if let Some(found) = self.lines.borrow().get(&key) {
             return Rc::clone(found);
         }
-        let mut indices = Vec::new();
-        self.each_around(
-            probe,
-            (reach, distance),
-            (f64::NEG_INFINITY, f64::INFINITY),
-            |index| {
-                indices.push(index);
-                true
-            },
-        );
-        indices.sort_unstable();
-        indices.dedup();
+        let indices = self.around(probe, reach, ANY_DEPTH, distance);
         if indices.is_empty() {
             return Rc::clone(&self.no_line);
         }
