@@ -9,6 +9,8 @@ pub mod clearance;
 mod closed_sides;
 pub mod descent;
 pub mod insertion;
+#[cfg(feature = "joints")]
+pub mod joint_replies;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
@@ -17,12 +19,14 @@ pub mod miss;
 pub mod model_ends;
 #[cfg(feature = "layout")]
 pub mod network;
+pub mod outer_loop;
 #[cfg(feature = "facts")]
 pub mod pier_course;
-pub mod outer_loop;
 pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
+#[cfg(feature = "joints")]
+pub mod rail_joints;
 pub mod rails;
 pub mod ramp_rest;
 pub mod run_frame;
@@ -31,6 +35,8 @@ pub mod seams;
 pub mod seat;
 pub mod stroke;
 pub mod studded_top;
+#[cfg(feature = "joints")]
+pub mod subplacements;
 pub mod swap;
 pub mod wide;
 

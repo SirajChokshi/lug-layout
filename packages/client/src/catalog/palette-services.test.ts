@@ -855,7 +855,12 @@ describe("palette search over the editor's catalog", () => {
       rows: rowKeys(fourAndAHalfVolt.rows),
       chosen: fourAndAHalfVolt.track?.chosen?.name,
     }).toEqual({
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
       chosen: "4.5V",
     });
     expect(byBrushName).toEqual(
@@ -880,7 +885,12 @@ describe("palette search over the editor's catalog", () => {
     expect(held).toBe("ldraw:74747");
     expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
       chosen: "4.5V",
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
     });
   }, 120_000);
 
@@ -1671,7 +1681,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight, whose brush has no curve to draw with, under no tool", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight listed under its brush's 4.5V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -1703,13 +1713,12 @@ describe("palette item capabilities", () => {
       toggleable: true,
       listedUnder: TRACK_ITEM_ID,
     });
-    const toolless = pieces.filter((candidate) => candidate.listedUnder === null);
-    expect(toolless.map(capabilities)).toEqual([
-      { draggable: false, toggleable: true, listedUnder: null },
-    ]);
-    expect(toolless.map((candidate) => candidate.id)).toEqual([
-      `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
-    ]);
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:3228bc01`))).toEqual({
+      draggable: false,
+      toggleable: true,
+      listedUnder: trackToolId("ldraw:3228bc01"),
+    });
+    expect(pieces.filter((candidate) => candidate.listedUnder === null)).toEqual([]);
     const listed = [...pieces.filter((candidate) => candidate.listedUnder !== null), ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
