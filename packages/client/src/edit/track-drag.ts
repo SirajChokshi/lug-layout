@@ -5,7 +5,6 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
-  type ClearedBlock,
   type ClosureResult,
   type ObstacleSkips,
   type ClosureSite,
@@ -30,6 +29,7 @@ import {
   planeHypot,
 } from "@brr/math";
 import {
+  NO_FIT_MISS,
   NO_REPLACEMENTS,
   type NoFit,
   type Replacements,
@@ -41,19 +41,11 @@ import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts"
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
-import { NO_FIT_MISS } from "./smart-run.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 
 export type LiftRefusalOf = (placement: number) => TrackBlock | null;
 
-export type ClosureState =
-  | "exact"
-  | "impossible"
-  | "blocked"
-  | "limit"
-  | "pending"
-  | "too-steep"
-  | null;
+export type ClosureState = "exact" | TrackRefusal | null;
 export type TrackRefusal = "impossible" | "blocked" | "limit" | "pending" | "too-steep";
 export type DragRefusal = Exclude<TrackRefusal, "pending">;
 export type JoinWithheld = "unsupported" | "pending";
@@ -84,7 +76,10 @@ export interface RailMismatch {
   readonly run: string;
   readonly pieceRailsLdu: string | null;
   readonly runRailsLdu: string | null;
+  readonly mixedSystems: boolean;
 }
+
+export const NO_RAIL_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 
 export interface SmartPieces {
   readonly inserted: ReadonlyArray<NamedPieceCount>;
@@ -127,6 +122,7 @@ export interface TrackDragView {
   readonly straights: number;
   readonly curves: number;
   readonly smart: SmartPieces | null;
+  readonly mixedJoins: ReadonlyArray<RailMismatch>;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlock | null;
@@ -220,7 +216,6 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_CLEARING = (): ClearedBlock | null => null;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -253,6 +248,7 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
+      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
@@ -447,7 +443,6 @@ export class TrackDrag {
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
     private readonly skipOf: SmartSkipOf | null = null,
-    private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
     private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
@@ -471,10 +466,7 @@ export class TrackDrag {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
     const { clearance, support } = field;
     const startOwner = field.pieceOwner(start);
-    const cleared = this.clearedIn(field);
-    return cleared
-      ? { clearance, support, startOwner, cleared }
-      : { clearance, support, startOwner };
+    return { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
@@ -520,10 +512,7 @@ export class TrackDrag {
       this.blocker = smart.blocker;
       this.withheld = smart.withheld;
     } else if (!goal) {
-      this.closure = null;
-      this.moves = followed.moves;
-      this.blockedMove = followed.blocked;
-      this.blocker = followed.blocker;
+      this.keepFollowed(followed);
     } else if (this.seatsPending) {
       this.withhold("pending", this.unjoined(followed), NO_OBSTACLE);
     } else {
@@ -608,9 +597,6 @@ export class TrackDrag {
     };
   }
 
-  private readonly closeWholeHere = (site: ClosureSite): ClosureResult | null =>
-    this.closeWhole(site);
-
   private joinOrWithhold(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
     if (followed.joined) {
       this.joinLanded(start, followed, goal);
@@ -618,14 +604,7 @@ export class TrackDrag {
     }
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const join = this.router.join(
-      start,
-      this.stroke,
-      followed,
-      goal,
-      this.site,
-      this.closeWholeHere,
-    );
+    const join = this.router.join(start, this.stroke, followed, goal, this.site, this.closeWhole);
     if (join.kind === "searching") {
       this.search(followed);
       return;
@@ -655,14 +634,7 @@ export class TrackDrag {
     const short = this.unjoined(followed);
     this.solvingStart = start;
     this.solvingGoal = goal;
-    const detour = this.router.join(
-      start,
-      this.stroke,
-      short,
-      goal,
-      this.site,
-      this.closeWholeHere,
-    );
+    const detour = this.router.join(start, this.stroke, short, goal, this.site, this.closeWhole);
     if (detour.kind === "exact") this.joined(detour.moves);
     else if (detour.kind === "searching") this.search(short);
     else this.withhold("unsupported", short, top);
@@ -691,7 +663,7 @@ export class TrackDrag {
     this.blocker = joinBlocker === NO_OBSTACLE ? followed.blocker : joinBlocker;
   }
 
-  private closeWhole(site: ClosureSite): ClosureResult | null {
+  private readonly closeWhole = (site: ClosureSite): ClosureResult | null => {
     const start = this.solvingStart;
     const goal = this.solvingGoal;
     if (!start || !goal) throw new Error("a whole closure needs the start and goal being joined");
@@ -706,7 +678,7 @@ export class TrackDrag {
     }
     byGoal.set(goal.pose, result);
     return result;
-  }
+  };
 
   private newRunStart(): Pose16 | null {
     const { press, stroke } = this;
@@ -805,6 +777,7 @@ export class TrackDrag {
         straights,
         curves: moves.length - straights,
         smart: null,
+        mixedJoins: NO_RAIL_MISMATCHES,
         closure: this.closure,
         blocked: route.blocked,
         withheld: this.withheld,
