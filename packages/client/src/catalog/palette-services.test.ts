@@ -2465,6 +2465,17 @@ describe("on-demand sets", () => {
         sha256: [sha256],
         bytes: [bytes.length],
         set: [0],
+        shape: [null],
+      },
+      palette: {
+        file: [],
+        variant: [],
+        set: [],
+        sha256: [],
+        shape: [],
+        name: [],
+        year: [],
+        theme: [],
       },
     };
     const { container, editor } = await startEditor((loading) => {

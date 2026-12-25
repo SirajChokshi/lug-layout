@@ -1130,6 +1130,7 @@ export interface ModelImportView {
   readonly offLattice: ReadonlyArray<OffLatticePart>;
   readonly restTie: RestTie | null;
   readonly numbered?: NumberedName;
+  readonly recognisedAs?: string;
   readonly replaced?: ReplacedCopiesView;
   readonly realElements?: RealElementsView;
   readonly realSetUnread?: RealSetUnread;
@@ -1461,8 +1462,12 @@ const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
 
-function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
-  return item.numbered ? { numbered: item.numbered } : {};
+function recognisedAs(item: CatalogItemView | undefined): Pick<ModelImportView, "recognisedAs"> {
+  return item?.officialSet === true ? { recognisedAs: item.label } : {};
+}
+
+function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered" | "recognisedAs"> {
+  return { ...(item.numbered ? { numbered: item.numbered } : {}), ...recognisedAs(item) };
 }
 
 function unreadRealSet(unread: RealSetUnread | null): Pick<ModelImportView, "realSetUnread"> {
@@ -6752,7 +6757,8 @@ export class Editor implements IEditor, IEditedWorld {
       const result = { kind: "already", file: file.name, item: added.item } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
-    const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
+    const item = this.state.catalog.find((entry) => entry.id === added.item);
+    const numbered = item?.numbered;
     const view = this.state.modelImport;
     const ours = view?.item === added.item ? view : undefined;
     const realSetUnread = ours?.realSetUnread;
@@ -6760,6 +6766,7 @@ export class Editor implements IEditor, IEditedWorld {
       kind: "added",
       file: file.name,
       item: added.item,
+      ...recognisedAs(item),
       ...(realSetUnread === undefined ? {} : { realSetUnread }),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);

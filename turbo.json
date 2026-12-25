@@ -33,6 +33,7 @@
         "omr-errata.json",
         "assembly-compositions.json",
         "omr-library.json",
+        "omr-shapes.json",
         "primitive-connectors.json",
         "inferred-connectors.json",
         "section-vocabulary.json",
